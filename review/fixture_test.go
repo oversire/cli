@@ -218,6 +218,7 @@ type rig struct {
 	bindings fakeBindings
 	events   []wire.ReviewEvent
 	rows     []wire.EventDraft
+	from     map[string]string // row id to the session that Add got
 	mu       sync.Mutex
 }
 
@@ -247,8 +248,12 @@ func (f fakeBindings) Children(parent string) []wire.WorktreeBinding {
 }
 
 // Add takes the event rows of the engine.
-func (r *rig) Add(_ string, d wire.EventDraft) {
+func (r *rig) Add(session string, d wire.EventDraft) {
 	r.mu.Lock()
+	if r.from == nil {
+		r.from = map[string]string{}
+	}
+	r.from[d.ID] = session
 	r.rows = append(r.rows, d)
 	r.mu.Unlock()
 }

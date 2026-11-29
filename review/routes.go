@@ -12,6 +12,7 @@ const maxBody = 1 << 20
 
 // Routes serves the reviews of the engine. The reads and the writes of the user are for members.
 // The agent calls (reply, ready, plan) are only on loopback. A daemon of the group only reads.
+// A merge with a caller is an agent call: only loopback sends it.
 type Routes struct{ engine *Engine }
 
 func NewRoutes(e *Engine) *Routes { return &Routes{engine: e} }
@@ -114,6 +115,10 @@ func (rt *Routes) submit(w http.ResponseWriter, r *http.Request) {
 func (rt *Routes) merge(w http.ResponseWriter, r *http.Request) {
 	var m wire.MergeRequest
 	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &m) {
+		return
+	}
+	if c, _ := server.CallerFrom(r.Context()); m.Caller != nil && !c.Loopback {
+		server.WriteError(w, http.StatusForbidden, "Only an agent on this machine names its session.")
 		return
 	}
 	res, err := rt.engine.Merge(r.Context(), pathKey(r), m)

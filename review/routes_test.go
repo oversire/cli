@@ -184,3 +184,21 @@ func TestRoutes(t *testing.T) {
 		t.Fatal(code, body)
 	}
 }
+
+func TestMergeCallerOnlyOnLoopback(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	loop, tailnet := serve(t, r.Engine)
+	body := `{"removeGroup":false,"caller":{"harnessSession":"h1"}}`
+	code, text := send(t, "POST", tailnet+"/v1/reviews/APP-1/merge", body, "Authorization", "Bearer good")
+	if code != 403 || !strings.Contains(text, "Only an agent on this machine") {
+		t.Fatal(code, text)
+	}
+	if code, text = send(t, "POST", loop+"/v1/reviews/APP-1/merge", `{"removeGroup":false,"caller":{}}`); code != 400 {
+		t.Fatal(code, text)
+	}
+	code, text = send(t, "POST", loop+"/v1/reviews/APP-1/merge", body)
+	if res := decodeAs[wire.MergeResult](t, text); code != 200 || !res.Merged {
+		t.Fatal(code, text)
+	}
+}

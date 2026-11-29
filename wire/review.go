@@ -326,6 +326,45 @@ type MergeRequest struct {
 	RemoveGroup bool `json:"removeGroup"`
 	// Items are the groups to merge as all or none. Empty: the key of the path only.
 	Items []string `json:"items,omitempty"`
+	// Caller is the agent session that asks for the merge. Nil: the app asks.
+	Caller *MergeCaller `json:"caller,omitempty"`
+}
+
+// MergeCaller names the agent session of a merge by its env. The merge check skips this session only.
+type MergeCaller struct {
+	Session        string `json:"session,omitempty"`        // OVERSIRE_SESSION
+	PaneKey        string `json:"paneKey,omitempty"`        // ORCA_PANE_KEY
+	HarnessSession string `json:"harnessSession,omitempty"` // the harness session id
+}
+
+func (c MergeCaller) Empty() bool {
+	return c.Session == "" && c.PaneKey == "" && c.HarnessSession == ""
+}
+
+// Find gives the book session of the caller. The pane comes first, then OVERSIRE_SESSION, as in Runner.Claim.
+// The harness session id is the last step: it finds a plain terminal session. A session with another harness session id is not the caller.
+func (c MergeCaller) Find(all []DaemonSession) (DaemonSession, bool) {
+	same := func(s DaemonSession) bool {
+		return c.HarnessSession == "" || s.HarnessSession == "" || s.HarnessSession == c.HarnessSession
+	}
+	for _, id := range []string{c.PaneKey, c.Session} {
+		if id == "" {
+			continue
+		}
+		for _, s := range all {
+			if s.ID == id && same(s) {
+				return s, true
+			}
+		}
+	}
+	if c.HarnessSession != "" {
+		for _, s := range all {
+			if s.HarnessSession == c.HarnessSession {
+				return s, true
+			}
+		}
+	}
+	return DaemonSession{}, false
 }
 
 type MergeOutcome string

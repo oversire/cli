@@ -186,3 +186,20 @@ func TestHeadsRestore(t *testing.T) {
 		t.Fatal("not back at the first head")
 	}
 }
+
+func TestMergeItemsSkipsCaller(t *testing.T) {
+	t.Parallel()
+	w := foldWS(t, "oversire-400", "oversire-401")
+	r := boundRig(t, family(w.root), w.root)
+	s := session("s-land", wire.PhaseWorking, r.clock.now(), w.root)
+	s.Key, s.HarnessSession = "work:OVERSIRE-400", "h1"
+	r.book.put(s)
+	res, err := r.Merge(context.Background(), "OVERSIRE-400", wire.MergeRequest{
+		Items: []string{"OVERSIRE-401", "OVERSIRE-400"}, Caller: &wire.MergeCaller{HarnessSession: "h1"}})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if got, want := itemsOf(res), []string{"OVERSIRE-401:merged", "OVERSIRE-400:rebased"}; !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+}

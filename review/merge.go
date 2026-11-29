@@ -59,6 +59,13 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 	if !validKey(key) {
 		return res, server.Refuse(server.Invalid, "The key %q is not valid.", key)
 	}
+	var self wire.DaemonSession
+	if m.Caller != nil {
+		if m.Caller.Empty() {
+			return res, server.Refuse(server.Invalid, "Give the session of the caller.")
+		}
+		self, _ = m.Caller.Find(e.d.Sessions.All())
+	}
 	e.send.Lock()
 	defer e.send.Unlock()
 	many := len(m.Items) > 0
@@ -77,7 +84,12 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 		parts = []part{{key: key, g: g}}
 	}
 	for i := range parts {
-		repos, err := e.checkMerge(ctx, parts[i].g)
+		if m.Caller != nil {
+			if err := e.checkAgentMerge(parts[i].key); err != nil {
+				return res, err
+			}
+		}
+		repos, err := e.checkMerge(ctx, parts[i].g, self.ID)
 		var rf *server.Refusal
 		if many && errors.As(err, &rf) {
 			err = server.Refuse(rf.Kind, "%s: %s", parts[i].key, rf.Text)
@@ -190,6 +202,10 @@ parts:
 			e.changed(rec, wire.EventReviewMerged)
 		}
 		e.mu.Unlock()
+		actor := wire.ActorHuman
+		if m.Caller != nil {
+			actor = wire.ActorAgent
+		}
 		for _, p := range parts {
 			var names []string
 			for _, m := range rows {
@@ -203,13 +219,13 @@ parts:
 				if m.rm.Result == wire.MergeRebased {
 					mode = "rebase"
 				}
-				e.event(p.key, "git:"+strings.TrimSpace(sha)+":refs/heads/"+m.repo.Base, wire.KindGitMerge, wire.ActorHuman,
+				e.eventBy(self.ID, p.key, "git:"+strings.TrimSpace(sha)+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
 					fmt.Sprintf("Merged %s into %s (%s)", m.repo.Branch, m.repo.Base, m.repo.Name),
 					map[string]any{"sha": strings.TrimSpace(sha), "ref": "refs/heads/" + m.repo.Base, "branch": m.repo.Branch, "mode": mode,
 						"commits": m.repo.Ahead, "worktree": m.g.primary(m.repo.Name)})
 			}
 			if len(names) > 0 {
-				e.event(p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, wire.ActorHuman,
+				e.eventBy(self.ID, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, actor,
 					"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": p.g.Rel()})
 			}
 		}
@@ -283,10 +299,49 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 	return out, nil
 }
 
-// checkMerge gives the repos of g in merge order when the merge can start.
-func (e *Engine) checkMerge(ctx context.Context, g group) ([]wire.ReviewRepo, error) {
+// workingSession gives a session of the code review of key that works and is not self. It takes all matches of sessionOf.
+func (e *Engine) workingSession(key, dir, self string) (wire.DaemonSession, bool) {
+	e.mu.Lock()
+	last, sentAt := "", e.sent[id(wire.ReviewCode, key)]
+	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+		last = r.Session
+	}
+	e.mu.Unlock()
+	for _, s := range e.d.Sessions.All() {
+		if s.ID == self && self != "" {
+			continue
+		}
+		if s.Key == "work:"+key || s.ID == last || inside(s.Cwd, dir) || inside(s.Repo, dir) {
+			if e.reviewSession(s, sentAt).State == wire.ReviewSessionWorking {
+				return s, true
+			}
+		}
+	}
+	return wire.DaemonSession{}, false
+}
+
+// checkAgentMerge refuses the merge of an agent while the user reviews the code of key.
+func (e *Engine) checkAgentMerge(key string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
+		for _, c := range r.Comments {
+			if c.State == wire.CommentPending || c.State == wire.CommentSubmitted {
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		return server.Refuse(server.Conflict, "The user reviews %s now: %d comments wait. Do not merge. Answer them, then run oversire review ready.", key, n)
+	}
+	return nil
+}
+
+// checkMerge gives the repos of g in merge order when the merge can start. The session self does not stop it.
+func (e *Engine) checkMerge(ctx context.Context, g group, self string) ([]wire.ReviewRepo, error) {
 	key := g.Key()
-	if _, rs := e.sessionOf(wire.ReviewCode, key, g.Dir()); rs.State == wire.ReviewSessionWorking {
+	if _, busy := e.workingSession(key, g.Dir(), self); busy {
 		return nil, server.Refuse(server.Conflict, "The session of %s works. Wait for its hand-off.", key)
 	}
 	var repos []wire.ReviewRepo

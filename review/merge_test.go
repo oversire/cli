@@ -288,3 +288,105 @@ func TestNotPushedItems(t *testing.T) {
 		t.Fatal("pushed")
 	}
 }
+
+// landRig is codeRig with the working session s-land of the merging agent.
+func landRig(t *testing.T) (*ws, *rig, string) {
+	t.Helper()
+	w, r, g := codeRig(t)
+	s := session("s-land", wire.PhaseWorking, r.clock.now(), w.root)
+	s.Key, s.HarnessSession = "work:APP-1", "h-land"
+	r.book.put(s)
+	return w, r, g
+}
+
+func TestMergeSkipsCallerSession(t *testing.T) {
+	t.Parallel()
+	w, r, g := landRig(t)
+	ctx := context.Background()
+	_, err := r.Merge(ctx, "APP-1", wire.MergeRequest{})
+	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "The session of APP-1 works") {
+		t.Fatal(err)
+	}
+	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if w.git(filepath.Join(w.root, "app"), "rev-parse", "main") != w.git(filepath.Join(g, "app"), "rev-parse", "HEAD") {
+		t.Fatal("main is not the branch head")
+	}
+}
+
+func TestMergeCallerStillWaitsForOthers(t *testing.T) {
+	t.Parallel()
+	w, r, g := landRig(t)
+	old := w.git(filepath.Join(w.root, "app"), "rev-parse", "main")
+	r.book.put(session("s-worker", wire.PhaseWorking, r.clock.now(), filepath.Join(g, "app")))
+	_, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "works") {
+		t.Fatal(err)
+	}
+	if w.git(filepath.Join(w.root, "app"), "rev-parse", "main") != old {
+		t.Fatal("merged")
+	}
+}
+
+func TestMergeByAgentRows(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	g := w.group("app-1", "app")
+	head := w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, w.root)
+	s := session("s-land", wire.PhaseWorking, r.clock.now(), w.root)
+	s.HarnessSession = "h-land"
+	r.book.put(s)
+	res, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := r.row(wire.KindGitMerge)
+	if !ok || m.ID != "git:"+head+":refs/heads/main" {
+		t.Fatalf("%+v", m)
+	}
+	sh, ok := r.row(wire.KindItemShipped)
+	if !ok {
+		t.Fatal("no item.shipped row")
+	}
+	for _, d := range []wire.EventDraft{m, sh} {
+		if d.ActorType != wire.ActorAgent || d.Via != "cli" || r.from[d.ID] != "s-land" {
+			t.Fatalf("%s: %+v from %q", d.Kind, d, r.from[d.ID])
+		}
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Fatalf("%s: %v", d.Kind, p)
+		}
+	}
+}
+
+func TestMergeEmptyCaller(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	if _, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{}}); !kindIs(err, server.Invalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeByAgentRefusesUserComments(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	ctx := context.Background()
+	if _, err := r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-none"}})
+	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "The user reviews APP-1 now") {
+		t.Fatal(err)
+	}
+	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+}

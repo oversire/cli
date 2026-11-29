@@ -671,6 +671,11 @@ func (e *Engine) save(r *record) {
 
 // event writes one row about the item key.
 func (e *Engine) event(key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
+	e.eventBy("", key, id, kind, actor, summary, payload)
+}
+
+// eventBy writes one row about the item key for a book session. The writer fills the actor and the user from the session.
+func (e *Engine) eventBy(session, key, id, kind string, actor wire.ActorType, summary string, payload map[string]any) {
 	if e.d.Events == nil {
 		return
 	}
@@ -682,7 +687,7 @@ func (e *Engine) event(key, id, kind string, actor wire.ActorType, summary strin
 		d.Via = "cli"
 	}
 	d.Payload, _ = json.Marshal(payload)
-	e.d.Events.Add("", d)
+	e.d.Events.Add(session, d)
 }
 
 func (e *Engine) now() time.Time { return e.d.Clock().UTC().Truncate(time.Second) }
