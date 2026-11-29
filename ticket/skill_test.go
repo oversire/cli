@@ -227,7 +227,7 @@ func TestLandBodyOrder(t *testing.T) {
 		}
 		at += i + len(want)
 	}
-	for _, want := range []string{"--sub-items", "--remove-group", "Never push", "Exit 4", "Do not delegate", "workspace root"} {
+	for _, want := range []string{"--sub-items", "--remove-group", "Never push", "Exit 4", "Do not use `oversire ticket skill delegate`", "workspace root"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("land body has no %q", want)
 		}

@@ -6,7 +6,7 @@ Goal: one run takes a ticket from its text to a local merge and Done. The user a
 
 - Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.
 - `oversire review ready` prints "Do not merge." That line is for the other commands. In `land`, step 5 merges.
-- Work in this session. Do not delegate.
+- Work in this session. Do not use `oversire ticket skill delegate`. Subagents in this session are allowed.
 - Run `land` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
 - Ask only about open design decisions, in one prompt (use AskUserQuestion when it exists).
 - Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`.
@@ -55,7 +55,7 @@ Goal: one run takes a ticket from its text to a local merge and Done. The user a
 ## 7. Report
 
 - Give the URL, the merged head of each repo, and the "Not pushed" lines.
-- Tell the user to push. A push of `oversire` `main` makes a release. To release the CLI, the user pushes a tag `v*`.
+- Tell the user which bases to push. Do not push. Follow the release rules of the root: for example, a push or a tag can start a release.
 
 ## Stops
 
