@@ -23,12 +23,12 @@ The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed,
 
 const maxActivityLimit = 200
 
-// optionalProject gives the normal project of --project, or "" when the flag is not set.
-func (f *appFlags) optionalProject() (string, error) {
-	if *f.project == "" {
+// optionalProject is like projectArg, but it gives "" when there is no --project and no key.
+func (f *appFlags) optionalProject(keys ...string) (string, error) {
+	if *f.project == "" && len(keys) == 0 {
 		return "", nil
 	}
-	return f.projectArg()
+	return f.projectArg(keys...)
 }
 
 // people runs `oversire people list`.

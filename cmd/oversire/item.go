@@ -110,7 +110,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.StringVar(&it.priority, "priority", "", "a priority name")
 		fs.StringVar(&it.parent, "parent", "", "the key of the parent item")
 		fs.Var(&it.labels, "label", "a label name; repeat for more")
-		fs.StringVar(&it.epic, "epic", "", "the epic id or title")
+		fs.StringVar(&it.epic, "epic", "", "the short ID, id or title of the epic")
 		it.registerSchedule(fs)
 		it.registerWorktree(fs)
 		fs.BoolVar(&it.makeGroup, "make-group", false, "make the worktree folder on this Mac")

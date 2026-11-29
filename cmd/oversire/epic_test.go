@@ -144,22 +144,138 @@ func TestEpicListText(t *testing.T) {
 	app := appDaemon(t, c)
 	app.answer = func(call wire.AppCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "2 epics.", Data: json.RawMessage(`[
-			{"project":"OVERSIRE","id":"e1","title":"Project Plan tab","state":"active","progress":"6 of 9 done","next":["OVERSIRE-484"],"lateDays":2},
-			{"project":"OVERSIRE","id":"e2","title":"Review desk","state":"active","progress":"3 of 3 done","next":[],"readyToClose":true}]`)}
+			{"project":"OVERSIRE","id":"e1","shortId":"bec97f","title":"Project Plan tab","state":"active","progress":"6 of 9 done","next":["OVERSIRE-484"],"lateDays":2},
+			{"project":"OVERSIRE","id":"e2","shortId":"ACME-142","title":"Review desk","state":"active","progress":"3 of 3 done","next":[],"readyToClose":true}]`)}
 	}
 	if err := c.dispatch(context.Background(), []string{"epic", "list", "--project", "oversire"}); err != nil {
 		t.Fatal(err)
 	}
 	want := `2 epics.
-PROJECT   EPIC              STATE                   PROGRESS     LATE  NEXT
-OVERSIRE  Project Plan tab  active                  6 of 9 done  2d    OVERSIRE-484
-OVERSIRE  Review desk       active, ready to close  3 of 3 done  -     -
+PROJECT   ID        EPIC              STATE                   PROGRESS     LATE  NEXT
+OVERSIRE  bec97f    Project Plan tab  active                  6 of 9 done  2d    OVERSIRE-484
+OVERSIRE  ACME-142  Review desk       active, ready to close  3 of 3 done  -     -
 `
 	if out.String() != want {
 		t.Fatalf("got\n%s", out)
 	}
 	if call := app.last(t); call.Action != "epic.list" || string(call.Args) != `{"project":"OVERSIRE"}` || call.Agent != "" {
 		t.Fatal(call)
+	}
+}
+
+func TestEpicListOldAppShowsDash(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
+			`[{"project":"OVERSIRE","id":"e1","title":"Plan","state":"active","progress":"1 of 2 done","next":[]}]`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "list"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `S.
+PROJECT   ID  EPIC  STATE   PROGRESS     LATE  NEXT
+OVERSIRE  -   Plan  active  1 of 2 done  -     -
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+}
+
+func TestEpicShowWithoutProject(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	if err := c.dispatch(context.Background(), []string{"epic", "show", "bec97f"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "epic.show" || string(call.Args) != `{"epic":"bec97f"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	for _, args := range [][]string{{"update", "bec97f", "--state", "paused"}, {"close", "bec97f"}, {"plan", "bec97f"}} {
+		if err := c.dispatch(context.Background(), append([]string{"epic"}, args...)); err != nil {
+			t.Fatal(args, err)
+		}
+		if _, ok := app.args(t)["project"]; ok {
+			t.Fatalf("%v sent a project", args)
+		}
+	}
+}
+
+func TestEpicShowPrintsShortID(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
+			`{"shortId":"bec97f","title":"Plan","state":"active","progress":{"done":1,"total":2,"open":1,"started":0},"forecast":{"start":"2026-11-19"}}`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "show", "bec97f"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "S.\nId: bec97f\nState: active.") {
+		t.Fatalf("got\n%s", out)
+	}
+	out.Reset()
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"state":"active","forecast":{"start":"2026-11-19"}}`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "show", "Plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "S.\nState: active.") {
+		t.Fatalf("got\n%s", out)
+	}
+}
+
+func TestEpicPlanPrintsShortID(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
+			`{"epics":[{"shortId":"bec97f","title":"Plan","state":"active","forecast":{"start":"2026-11-19"}},{"title":"Old","state":"active","forecast":{"start":"2026-11-19"}}]}`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "plan", "--project", "OVERSIRE"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"\nbec97f Plan (active): starts 2026-11-19.\n", "\nOld (active): starts 2026-11-19.\n"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("no %q in\n%s", s, out)
+		}
+	}
+}
+
+func TestEpicPlanWithoutEpicNeedsProject(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	err := c.dispatch(context.Background(), []string{"epic", "plan"})
+	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 2 {
+		t.Fatal(err)
+	}
+	if app.count() != 0 {
+		t.Fatal("an app call")
+	}
+}
+
+func TestEpicCreatePrintsShortID(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"id":"4dc93800-c1e5-4c38-9cb2-49b367bec97f","shortId":"bec97f"}`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "create", "--project", "OVERSIRE", "--title", "Plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "S.\nId: bec97f (full id 4dc93800-c1e5-4c38-9cb2-49b367bec97f)\n" {
+		t.Fatalf("got\n%s", out)
+	}
+	out.Reset()
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"id":"e9"}`)}
+	}
+	if err := c.dispatch(context.Background(), []string{"epic", "create", "--project", "OVERSIRE", "--title", "Plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "S.\nId: e9\n" {
+		t.Fatalf("got\n%s", out)
 	}
 }
 

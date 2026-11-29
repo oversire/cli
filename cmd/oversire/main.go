@@ -51,12 +51,13 @@ Usage:
   oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]
                                                        end a runbook step (the agent of the step runs it)
   oversire epic list [--project P]                     list the epics (the app on this Mac runs each epic command)
-  oversire epic show <epic> --project P                show an epic: progress, forecast and numbered steps
-  oversire epic plan [<epic>] --project P              show the plan of the open epics, or of one epic
+  oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
+  oversire epic plan --project P                       show the plan of the open epics
+  oversire epic plan <epic> [--project P]              show the plan of one epic
   oversire epic create --project P --title T [--goal G] [--start D] [--target D] [--lead ID]
-  oversire epic update <epic> --project P [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
+  oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
                          [--health on_track|at_risk|off_track [--note-file F]]
-  oversire epic close <epic> --project P               set an epic to done
+  oversire epic close <epic> [--project P]             set an epic to done
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
   oversire project north-star --project P [--set TEXT] show or set the north star of a project

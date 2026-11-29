@@ -23,13 +23,13 @@ Each part is one ticket that can merge alone. Prefer three to eight tickets. If 
 For each part:
 
 - Make the ticket as `oversire ticket skill new` tells (title, description with its spec, state, lead, assignee).
-- Add the tickets to the epic: `oversire epic add "<epic>" <KEY>...`. One command takes all the keys. `<epic>` is the title or the id of the epic.
+- Add the tickets to the epic: `oversire epic add "<epic>" <KEY>...`. One command takes all the keys. `<epic>` is the short ID of the epic (the ID column of `oversire epic list`), or its title.
 
 An item is in one epic. If an item is in a different epic already, ask the user before you move it. `oversire epic add` moves it. `oversire epic remove <KEY>...` takes items out of their epic.
 
 {{template "todo" .}}
 ## 4. Report
 
-Run `oversire epic show "<epic>" --project <PROJECT>`. It gives the URL, the progress, the numbered steps in the order to do them, and the forecast. `oversire epic plan --project <PROJECT>` gives the plan of all open epics.
+Run `oversire epic show <short ID>`. It gives the URL, the progress, the numbered steps in the order to do them, and the forecast. `oversire epic plan --project <PROJECT>` gives the plan of all open epics.
 
 Give the name and the URL of the epic, the keys of the tickets in the order of the steps, and one line for each ticket. Do not paste the specs.

@@ -21,15 +21,17 @@ import (
 
 const epicUsage = `usage:
   oversire epic list [--project P]
-  oversire epic show <epic> --project P
+  oversire epic show <epic> [--project P]
   oversire epic create --project P --title T [--goal G] [--start YYYY-MM-DD] [--target YYYY-MM-DD] [--lead ID]
-  oversire epic update <epic> --project P [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
+  oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
                        [--health on_track|at_risk|off_track [--note-file F]]
-  oversire epic close <epic> --project P
+  oversire epic close <epic> [--project P]
   oversire epic add <epic> KEY... [--project P]
   oversire epic remove KEY... [--project P]
-  oversire epic plan [<epic>] --project P
-Each command takes --json, --harness H and --session ID. <epic> is the id or the title of the epic.
+  oversire epic plan --project P
+  oversire epic plan <epic> [--project P]
+Each command takes --json, --harness H and --session ID. <epic> is the short ID, the id, the key or the title of the epic.
+Without --project, the search covers all projects.
 The state is planned, active, paused, done or canceled. The value none removes a date or the lead.
 A health or a note file posts an epic update. --note-file takes a path, or - for stdin.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
@@ -247,12 +249,22 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	if sub != "list" {
+	switch {
+	case sub == "list":
+	case sub == "create" || (sub == "plan" && len(pos) == 0):
 		p, err := f.projectArg(keys...)
 		if err != nil {
 			return f.usage(epicUsage, err)
 		}
 		a["project"] = p
+	default:
+		p, err := f.optionalProject(keys...)
+		if err != nil {
+			return f.usage(epicUsage, err)
+		}
+		if p != "" {
+			a["project"] = p
+		}
 	}
 	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
 		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan"}[sub]
@@ -430,15 +442,24 @@ func (c *cli) printData(data json.RawMessage) error {
 }
 
 func (c *cli) printID(data json.RawMessage) error {
-	var e struct{ ID string }
-	if json.Unmarshal(data, &e) == nil && e.ID != "" {
-		fmt.Fprintln(c.out, "Id: "+e.ID)
+	var e struct {
+		ID      string
+		ShortID string `json:"shortId"`
 	}
+	if json.Unmarshal(data, &e) != nil || e.ID == "" {
+		return nil
+	}
+	if e.ShortID != "" {
+		fmt.Fprintf(c.out, "Id: %s (full id %s)\n", e.ShortID, e.ID)
+		return nil
+	}
+	fmt.Fprintln(c.out, "Id: "+e.ID)
 	return nil
 }
 
 type epicRow struct {
 	Project, ID, Title, State, Progress, Health string
+	ShortID                                     string `json:"shortId"`
 	Next                                        []string
 	LateDays                                    *int
 	ReadyToClose                                bool
@@ -453,7 +474,7 @@ func (c *cli) printEpicList(data json.RawMessage) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "PROJECT\tEPIC\tSTATE\tPROGRESS\tLATE\tNEXT")
+	fmt.Fprintln(tw, "PROJECT\tID\tEPIC\tSTATE\tPROGRESS\tLATE\tNEXT")
 	for _, r := range rows {
 		state := r.State
 		if r.Health != "" {
@@ -462,7 +483,7 @@ func (c *cli) printEpicList(data json.RawMessage) error {
 		if r.ReadyToClose {
 			state += ", ready to close"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Project, r.Title, state, r.Progress, days(r.LateDays), dash(strings.Join(r.Next, " ")))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Project, dash(r.ShortID), r.Title, state, r.Progress, days(r.LateDays), dash(strings.Join(r.Next, " ")))
 	}
 	return tw.Flush()
 }
@@ -513,6 +534,7 @@ func (s slot) key() string {
 func (c *cli) printEpic(data json.RawMessage) error {
 	var e struct {
 		Title, State, URL, Goal, StartDate, TargetDate, Health string
+		ShortID                                                string `json:"shortId"`
 		Forecast                                               forecast
 		Relations                                              relations
 		Progress                                               struct{ Done, Total, Open, Started int }
@@ -526,6 +548,9 @@ func (c *cli) printEpic(data json.RawMessage) error {
 	}
 	if err := json.Unmarshal(data, &e); err != nil {
 		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	if e.ShortID != "" {
+		fmt.Fprintln(c.out, "Id: "+e.ShortID)
 	}
 	line := fmt.Sprintf("State: %s. Progress: %d of %d done, %d started. Forecast: %s.", e.State, e.Progress.Done, e.Progress.Total, e.Progress.Started, e.Forecast)
 	if e.StartDate != "" || e.TargetDate != "" {
@@ -570,6 +595,7 @@ func (c *cli) printPlan(data json.RawMessage) error {
 		Critical  []string
 		Epics     []struct {
 			Title, State string
+			ShortID      string `json:"shortId"`
 			Forecast     forecast
 			Steps        []struct {
 				slot
@@ -581,7 +607,11 @@ func (c *cli) printPlan(data json.RawMessage) error {
 		return fmt.Errorf("The app answer is not valid: %w", err)
 	}
 	for _, e := range p.Epics {
-		fmt.Fprintf(c.out, "\n%s (%s): %s.\n", e.Title, e.State, e.Forecast)
+		title := e.Title
+		if e.ShortID != "" {
+			title = e.ShortID + " " + title
+		}
+		fmt.Fprintf(c.out, "\n%s (%s): %s.\n", title, e.State, e.Forecast)
 		if len(e.Steps) == 0 {
 			continue
 		}
