@@ -849,6 +849,7 @@
       "domain": "human",
       "actorTypes": [
         "human",
+        "agent",
         "system"
       ],
       "private": false,

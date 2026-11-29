@@ -1,0 +1,8 @@
+{
+  "removeGroup": true,
+  "items": ["OVERSIRE-401", "OVERSIRE-400"],
+  "caller": {
+    "paneKey": "p-7",
+    "harnessSession": "3f6c0e2a-1b7d-4c55-9a43-0d2b8e6f1c11"
+  }
+}

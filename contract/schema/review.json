@@ -367,13 +367,24 @@
       "additionalProperties": false
     },
     "MergeRequest": {
-      "description": "The body of POST /v1/reviews/{key}/merge. The app sets Done on each merged sub-item. It sets Done on the parent only when all its groups are merged. HTTP 409 when a check fails.",
+      "description": "The body of POST /v1/reviews/{key}/merge. The app sets Done on each merged sub-item. It sets Done on the parent only when all its groups are merged. HTTP 409 when a check fails. A merge with `caller` comes from `oversire review merge`. The app sets no Done for it: the agent does.",
       "type": "object",
       "properties": {
         "removeGroup": { "description": "Remove the worktrees, the branches and the links of the group after all repos merge.", "type": "boolean" },
-        "items": { "description": "The groups to merge as all or none: the key of the path and its sub-items. The daemon merges the sub-items in key order, then the parent. Absent: the group of the key only. An older daemon refuses the field with HTTP 400.", "type": "array", "items": { "$ref": "#/$defs/Key" }, "minItems": 1 }
+        "items": { "description": "The groups to merge as all or none: the key of the path and its sub-items. The daemon merges the sub-items in key order, then the parent. Absent: the group of the key only. An older daemon refuses the field with HTTP 400.", "type": "array", "items": { "$ref": "#/$defs/Key" }, "minItems": 1 },
+        "caller": { "$ref": "#/$defs/MergeCaller" }
       },
       "required": ["removeGroup"],
+      "additionalProperties": false
+    },
+    "MergeCaller": {
+      "description": "The agent session that asks for the merge. The merge check skips this session only. Only a loopback call can send it. An older daemon refuses the field with HTTP 400.",
+      "type": "object",
+      "properties": {
+        "session": { "description": "The value of OVERSIRE_SESSION.", "type": "string", "minLength": 1 },
+        "paneKey": { "description": "The value of ORCA_PANE_KEY.", "type": "string", "minLength": 1 },
+        "harnessSession": { "description": "The session id of the harness.", "type": "string", "minLength": 1 }
+      },
       "additionalProperties": false
     },
     "RepoMerge": {
