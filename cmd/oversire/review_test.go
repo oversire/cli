@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,6 +293,8 @@ func TestReviewUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"review"},
 		{"review", "merge"},
+		{"review", "merge", "APP-1", "APP-2"},
+		{"review", "merge", "APP-1", "--bogus"},
 		{"review", "ready", "--kind", "plan"},
 		{"review", "ready", "--plan", "p.md", "--kind", "code"},
 		{"review", "ready"},
@@ -311,5 +315,183 @@ func TestParsePlan(t *testing.T) {
 	}
 	if p.Title != "" || strings.Join(ids, " ") != "goal goal-2 block" || p.Version != 1 || p.Key != "APP-1" || p.Root != "/w" {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// mergeSetup starts the daemon, names the root with review ready, and adds a working plain terminal session in the group.
+// It gives the root, the worktree and the frames. The caller runs the merge from the root.
+func mergeSetup(t *testing.T, c *cli, x *binding.Index) (root, wt string, frames <-chan wire.ReviewEvent) {
+	t.Helper()
+	book, frames := reviewDaemonWith(t, c, x)
+	root, wt = gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	h1, working := "h1", wire.PhaseWorking
+	book.Apply(sessions.Patch{ID: "cli:h1", Source: sessions.SourceHook, HarnessSession: &h1, Cwd: &wt, State: &working})
+	c.wd = root
+	return root, wt, frames
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %s", args, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestReviewMerge(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	root, wt, frames := mergeSetup(t, c, nil)
+	head := gitOut(t, wt, "rev-parse", "HEAD")
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--remove-group"}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{"APP-1 is merged. Nothing is pushed.", "oversire item done APP-1", "The group is removed."} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+	if !strings.HasPrefix(s, "APP-1 is merged. Nothing is pushed.") {
+		t.Error(s)
+	}
+	if got := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main"); got != head {
+		t.Errorf("main is %s, want %s", got, head)
+	}
+	if isDir(filepath.Join(root, ".wt", "app-1")) {
+		t.Error("the group stays")
+	}
+	awaitReview(t, frames, wire.EventReviewMerged)
+}
+
+func TestReviewMergeRefusedForWorkingSession(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	root, wt, _ := mergeSetup(t, c, nil)
+	old := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main")
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if err == nil || !strings.Contains(err.Error(), "The session of APP-1 works") {
+		t.Fatal(err)
+	}
+	if e, ok := errors.AsType[*exitError](err); ok && e.code != 1 {
+		t.Fatal(e.code)
+	}
+	if gitOut(t, filepath.Join(root, "app"), "rev-parse", "main") != old || !isDir(wt) {
+		t.Fatal("main moved")
+	}
+}
+
+func TestReviewMergeConflict(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	root, _, _ := mergeSetup(t, c, nil)
+	app := filepath.Join(root, "app")
+	os.WriteFile(filepath.Join(app, "n.go"), []byte("package app\n\nfunc Other() {}\n"), 0o644)
+	gitOut(t, app, "add", "-A")
+	gitOut(t, app, "commit", "-q", "-m", "Other")
+	out.Reset()
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	e, ok := errors.AsType[*exitError](err)
+	if !ok || e.code != 4 {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "APP-1 is not merged") || !strings.Contains(s, "n.go") {
+		t.Fatal(s)
+	}
+}
+
+func TestReviewMergeJSON(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	mergeSetup(t, c, nil)
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var res wire.MergeResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || !res.Merged {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestReviewMergeSubItems(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	root, _ := gitGroup(t)
+	dir := filepath.Join(root, "quick-fix")
+	gitOut(t, filepath.Join(root, "app"), "worktree", "add", "-q", "-b", "quick-fix", dir, "main")
+	os.WriteFile(filepath.Join(dir, "q.go"), []byte("package app\n"), 0o644)
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "commit", "-q", "-m", "Quick fix")
+	x := binding.NewIndex("mbp", nil)
+	rec, _ := json.Marshal(wire.WorktreeBinding{Key: "APP-7", Machine: "mbp", Root: root, Group: "quick-fix", Parent: "APP-1", Mode: wire.WorktreeOwn, Source: "link"})
+	x.Apply([]wire.StoreOp{{Collection: wire.CollectionWorktreeBindings, ID: "APP-7", Op: wire.StorePut, Record: rec}})
+	book, _ := reviewDaemonWith(t, c, x)
+	ctx := context.Background()
+	c.wd = dir
+	if err := c.dispatch(ctx, []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	c.wd = filepath.Join(root, ".wt", "app-1", "app")
+	if err := c.dispatch(ctx, []string{"review", "ready", "--key", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	h1, working := "h1", wire.PhaseWorking
+	book.Apply(sessions.Patch{ID: "cli:h1", Source: sessions.SourceHook, HarnessSession: &h1, Cwd: &root, State: &working})
+	c.wd = root
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"review", "merge", "APP-1", "--sub-items"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if s := out.String(); !strings.Contains(s, "APP-7/app") || !strings.Contains(s, "APP-1/app") {
+		t.Fatal(s)
+	}
+}
+
+func TestReviewMergeOldDaemon(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"The body is not valid JSON: json: unknown field \"caller\""}`))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.ServeConfig{Port: srv.Listener.Addr().(*net.TCPAddr).Port}
+	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if err == nil || !strings.Contains(err.Error(), "Run oversire update") {
+		t.Fatal(err)
 	}
 }

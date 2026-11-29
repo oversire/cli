@@ -77,3 +77,16 @@ func TestInstallListsDelegate(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallListsLand(t *testing.T) {
+	home := t.TempDir()
+	if _, err := NewInstaller(home).Install("claude"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
+	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|land|done|groom|sweep", "land OVERSIRE-12"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %q in\n%s", want, b)
+		}
+	}
+}

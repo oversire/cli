@@ -18,7 +18,7 @@ func TestBodyRendersEachVerb(t *testing.T) {
 			t.Errorf("main body has no %q", want)
 		}
 	}
-	if len(s.Verbs()) != 9 {
+	if len(s.Verbs()) != 10 {
 		t.Fatalf("verbs %v", s.Verbs())
 	}
 	for _, v := range s.Verbs() {
@@ -210,5 +210,47 @@ func TestMainBodyHasNoVendorSkillLoad(t *testing.T) {
 	b, _ := NewSkill().Body("", Context{})
 	if strings.Contains(b, "Load the skill of that vendor CLI") {
 		t.Error("main body still tells the agent to load the vendor skill")
+	}
+}
+
+func TestLandBodyOrder(t *testing.T) {
+	b, err := NewSkill().Body("land", Context{Session: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := 0
+	for _, want := range []string{"oversire ticket work", "oversire ticket skill plan", "oversire ticket skill work", "oversire review ready",
+		"oversire review merge", "oversire ticket skill done", "oversire ticket done"} {
+		i := strings.Index(b[at:], want)
+		if i < 0 {
+			t.Fatalf("land body has no %q after offset %d", want, at)
+		}
+		at += i + len(want)
+	}
+	for _, want := range []string{"--sub-items", "--remove-group", "Never push", "Exit 4", "Do not delegate", "workspace root"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("land body has no %q", want)
+		}
+	}
+}
+
+func TestLandBodyStops(t *testing.T) {
+	b, _ := NewSkill().Body("land", Context{})
+	if !strings.Contains(b, "## Stops") {
+		t.Fatal("no Stops heading")
+	}
+	for _, want := range []string{"S1.", "S2.", "S3.", "S4.", "S5.", "S6.", "open design", "conflict"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("land body has no %q", want)
+		}
+	}
+}
+
+func TestMainBodyListsLand(t *testing.T) {
+	b, _ := NewSkill().Body("", Context{})
+	for _, want := range []string{"`land <KEY>`", "land OVERSIRE-12", "Only `land` merges"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("main body has no %q", want)
+		}
 	}
 }

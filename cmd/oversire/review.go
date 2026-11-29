@@ -6,6 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,7 +24,11 @@ import (
 const reviewUsage = `usage:
   oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>]
   oversire review reply [--key K] <comment id> "<text>"
-  oversire review ls [--kind code|plan] [--json]`
+  oversire review ls [--kind code|plan] [--json]
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]`
+
+// exitMergeStopped is the exit code of a merge that did not happen: a conflict, or a stop of the engine.
+const exitMergeStopped = 4
 
 // review is the hand-off of an agent to the review gate of the daemon, through the loopback API.
 func (c *cli) review(ctx context.Context, args []string) error {
@@ -36,6 +42,8 @@ func (c *cli) review(ctx context.Context, args []string) error {
 		return c.reviewReply(ctx, args[1:])
 	case "ls":
 		return c.reviewList(ctx, args[1:])
+	case "merge":
+		return c.reviewMerge(ctx, args[1:])
 	}
 	return &exitError{2, errors.New(reviewUsage)}
 }
@@ -261,6 +269,110 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Not pushed: %s/%s %s has %d commits.\n", np.Root, np.Repo, np.Base, np.Ahead)
 	}
 	return nil
+}
+
+// reviewMerge merges the group of a key through the daemon, as the app does, for an agent session.
+func (c *cli) reviewMerge(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("review merge", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	subItems := fs.Bool("sub-items", false, "merge the open sub-items too, all or none")
+	removeGroup := fs.Bool("remove-group", false, "remove the worktree group after the merge")
+	session := fs.String("session", c.env("CLAUDE_CODE_SESSION_ID"), "the harness session id of the caller")
+	asJSON := fs.Bool("json", false, "print the result as JSON")
+	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 {
+		return &exitError{2, errors.New(reviewUsage)}
+	}
+	key, err := ticket.NormalKey(fs.Arg(0))
+	if err != nil {
+		return &exitError{2, err}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	req := wire.MergeRequest{RemoveGroup: *removeGroup, Caller: c.mergeCaller(*session)}
+	if *subItems {
+		if req.Items, err = openParts(ctx, d, key); err != nil {
+			return err
+		}
+	}
+	var res wire.MergeResult
+	if err := d.call(ctx, "POST", "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res); err != nil {
+		var de *daemonError
+		if errors.As(err, &de) && de.Status == http.StatusBadRequest && strings.Contains(de.Msg, `unknown field "caller"`) {
+			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then merge again.")
+		}
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(c.out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			return err
+		}
+	} else {
+		printMerge(c.out, key, res)
+	}
+	if !res.Merged {
+		return &exitError{exitMergeStopped, errSilent}
+	}
+	return nil
+}
+
+// mergeCaller names the agent session of this process. A human in a terminal has none: the merge is then a merge of the human.
+func (c *cli) mergeCaller(session string) *wire.MergeCaller {
+	sess := c.env("OVERSIRE_SESSION")
+	if session == "" && sess == "" {
+		return nil
+	}
+	return &wire.MergeCaller{Session: sess, PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: session}
+}
+
+// openParts gives the keys of the parts of the review of key that are not merged, the sub-items first.
+// It gives nil when the review has no parts: the merge then takes the key only.
+func openParts(ctx context.Context, d daemonClient, key string) ([]string, error) {
+	var det wire.ReviewDetail
+	if err := d.call(ctx, "GET", "/v1/reviews/"+url.PathEscape(key)+"?kind=code&fold=1", nil, &det); err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, p := range det.Summary.Parts {
+		if p.State != wire.ReviewMerged && p.MergedAt == nil {
+			keys = append(keys, p.Key)
+		}
+	}
+	return keys, nil
+}
+
+func printMerge(w io.Writer, key string, res wire.MergeResult) {
+	if res.Merged {
+		fmt.Fprintf(w, "%s is merged. Nothing is pushed.\n", key)
+	} else {
+		fmt.Fprintf(w, "%s is not merged: %s\n", key, res.Error)
+	}
+	for _, r := range res.Repos {
+		name := r.Name
+		if r.Item != "" {
+			name = r.Item + "/" + name
+		}
+		detail := r.Head
+		if len(r.ConflictFiles) > 0 {
+			detail = strings.Join(r.ConflictFiles, ", ")
+		}
+		fmt.Fprintf(w, "  %s  %s  %s\n", name, r.Result, detail)
+	}
+	if res.Removed {
+		fmt.Fprintln(w, "The group is removed.")
+	}
+	if res.Merged && res.Error != "" {
+		fmt.Fprintln(w, res.Error)
+	}
+	for _, np := range res.NotPushed {
+		fmt.Fprintf(w, "Not pushed: %s/%s %s has %d commits.\n", np.Root, np.Repo, np.Base, np.Ahead)
+	}
+	if res.Merged {
+		fmt.Fprintf(w, "OverSire does not set %s to Done after this merge. Set it with: oversire item done %s\n", key, key)
+	}
 }
 
 // boundKey gives the binding whose folder holds dir, from the local daemon. ok is false on any failure.

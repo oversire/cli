@@ -113,6 +113,8 @@ Usage:
                                                        hand off a group or a plan for review (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
   oversire review ls [--kind code|plan] [--json]       show the reviews of this machine
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]
+                                                       merge the group locally, as the app does (the land agent runs it; exit 4: conflict)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
   oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
                                                        start the worker session of an item and oversee it (the overseer runs it)
@@ -131,7 +133,7 @@ Usage:
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
   oversire visor ls | session | workdir | project | harness | status
                                                        show and control the agent sessions of the daemon
-  oversire ticket skill [new|epic|plan|work|delegate|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
+  oversire ticket skill [new|epic|plan|work|delegate|land|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)

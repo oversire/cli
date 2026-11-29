@@ -1,0 +1,67 @@
+# oversire land <KEY>: plan, work, merge and close a ticket
+
+Goal: one run takes a ticket from its text to a local merge and Done. The user asked for the plan and the merge. Do not ask for approval. Stop only for the stops at the end of this text.
+
+## Rules
+
+- Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.
+- `oversire review ready` prints "Do not merge." That line is for the other commands. In `land`, step 5 merges.
+- Work in this session. Do not delegate.
+- Run `land` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
+- Ask only about open design decisions, in one prompt (use AskUserQuestion when it exists).
+- Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`.
+
+## 1. Load the ticket
+
+- Run `oversire ticket work <KEY>`. It binds this session and gives it the start key `work:<KEY>`.
+- Read the ticket with `oversire item show <KEY>`. For the sub-items, run `oversire item show <KEY> --json` and read `subItems`.
+
+## 2. Plan
+
+- If the description has `## Changes` with signatures and `## Tests`, skip this step.
+- Else run `oversire ticket skill plan`. Do only steps 2 to 4 of "One ticket": the brief, the planner and checker subagents, the open questions, `oversire item edit`, and `oversire item create ... --parent <KEY>` for the sub-items. Skip its step 1 (this session is bound) and its step 5 (the report). "Set the plan to Todo" is optional here.
+- Stop S1 applies to the open questions.
+
+## 3. Work
+
+- Run `oversire ticket skill work`. Do only its step 2: `oversire item start <KEY>`, the worktree group with the `worktree-groups` skill, one subagent at a time, a read of each diff, and the tests.
+- When the tests of a sub-item pass, run `oversire item comment <SUB> --body-file -` with a comment that names the commit. Then run `oversire item done <SUB>`.
+- Run the tests of the spec and of each repository. Commit all changes in the group.
+- Stop S2 applies.
+
+## 4. Hand off
+
+- Run `oversire review ready --key <KEY> --kind code --note "<what changed>"`. It names the root for the daemon and shows the review in OverSire.
+- If it prints comments with no answer, answer each one with `oversire review reply`. Then run `oversire review ready` again.
+
+## 5. Merge
+
+- Go to the workspace root. Run `oversire review merge <KEY> --sub-items --remove-group`.
+- Read the exit code:
+  - Exit 0: the merge is done. Go on.
+  - Exit 4: stop S3.
+  - Exit 1: read the text. If it names a worktree of the group with changes that are not committed, commit them and run the merge one more time. Else stop S4.
+- For each repo with the result `rebased`, run the tests of that repo in its primary checkout `<root>/<repo>`. Stop S5 applies.
+
+## 6. Close
+
+- Run `oversire ticket skill done`. Do its steps 2 to 4:
+  - Post the result comment: `oversire item comment <KEY> --body-file <file>`.
+  - Set the ticket to Done: `oversire item done <KEY>`.
+  - For each sub-item, run `oversire item comment <SUB> --body-file -`, then `oversire item done <SUB>`.
+  - Run `oversire ticket done <KEY>`. Delete the old transcript attachments with `oversire vendor run --project <PROJECT> -- wi attachment list|delete`. Upload the new files with `oversire item attach`.
+- OverSire does not set Done after `oversire review merge`. This step sets it. Ignore the rule of `done` about a different tool that sets Done.
+
+## 7. Report
+
+- Give the URL, the merged head of each repo, and the "Not pushed" lines.
+- Tell the user to push. A push of `oversire` `main` makes a release. To release the CLI, the user pushes a tag `v*`.
+
+## Stops
+
+- S1. The planner returns open design questions. Ask them in one prompt. Put the answers into the spec. Then go on. This is the only question to the user.
+- S2. A test still fails after two fix rounds, or a test of the base fails before the change. Stop before the hand-off. Tell the user the test, the error and what you tried. The item stays In Progress.
+- S3. The merge has a conflict (exit 4). Nothing is merged. Tell the user the repo and the conflict files. Do not fix it with git on the base. The user picks "Fix with agent" in OverSire, or tells you to rebase the group.
+- S4. The daemon refuses the merge for a reason outside your group: another session works, the primary checkout has changes in files of the branch, no group, or an old daemon. Tell the user the text. Do not change the primary checkout.
+- S5. The tests fail in the base after a rebased merge. Do not reset the base. Tell the user. The merge is local and not pushed.
+- S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.
