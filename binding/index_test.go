@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -17,8 +19,16 @@ type recs map[string]json.RawMessage
 
 func (r recs) Records(string) (map[string]json.RawMessage, error) { return r, nil }
 
+// abs makes a Unix test path absolute on this OS.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
+
 func bind(key, machine, group, parent string, mode wire.WorktreeMode) wire.WorktreeBinding {
-	return wire.WorktreeBinding{Key: key, Machine: machine, Root: "/w", Group: group, Branch: "b", Parent: parent, Mode: mode,
+	return wire.WorktreeBinding{Key: key, Machine: machine, Root: abs("/w"), Group: group, Branch: "b", Parent: parent, Mode: mode,
 		Source: "create", UpdatedAt: time.Unix(0, 0).UTC()}
 }
 
@@ -72,18 +82,18 @@ func TestIndexApplyDelete(t *testing.T) {
 }
 
 func TestIndexAt(t *testing.T) {
-	x := index(t, bind("A-1", "mbp", ".wt/a-1", "", wire.WorktreeOwn), bind("A-2", "mbp", "/w/.wt/a-1/cli/sub", "", wire.WorktreeOwn),
-		bind("A-3", "mini", "/w/other", "", wire.WorktreeOwn), bind("A-4", "mbp", ".wt/a-1", "A-1", wire.WorktreeParent))
-	if b, ok := x.At("/w/.wt/a-1/oversire/Sources"); !ok || b.Key != "A-1" {
+	x := index(t, bind("A-1", "mbp", ".wt/a-1", "", wire.WorktreeOwn), bind("A-2", "mbp", abs("/w/.wt/a-1/cli/sub"), "", wire.WorktreeOwn),
+		bind("A-3", "mini", abs("/w/other"), "", wire.WorktreeOwn), bind("A-4", "mbp", ".wt/a-1", "A-1", wire.WorktreeParent))
+	if b, ok := x.At(abs("/w/.wt/a-1/oversire/Sources")); !ok || b.Key != "A-1" {
 		t.Fatalf("at = %v %v", b.Key, ok)
 	}
-	if b, ok := x.At("/w/.wt/a-1/cli/sub/x"); !ok || b.Key != "A-2" {
+	if b, ok := x.At(abs("/w/.wt/a-1/cli/sub/x")); !ok || b.Key != "A-2" {
 		t.Fatalf("the longest folder wins: %v", b.Key)
 	}
-	if _, ok := x.At("/w/other"); ok {
+	if _, ok := x.At(abs("/w/other")); ok {
 		t.Fatal("a binding of another machine")
 	}
-	if _, ok := x.At("/w/.wt/a-10"); ok {
+	if _, ok := x.At(abs("/w/.wt/a-10")); ok {
 		t.Fatal("a folder with the same prefix")
 	}
 	if x.GroupPath("A-1") != ".wt/a-1" || x.GroupPath("A-3") != "" {
@@ -113,7 +123,7 @@ func TestBindingsRoute(t *testing.T) {
 	if code, p := get("parent=P"); code != 200 || len(p.Bindings) != 2 {
 		t.Fatalf("parent: %d %+v", code, p)
 	}
-	if code, p := get("dir=/nowhere"); code != 200 || p.Bindings == nil || len(p.Bindings) != 0 {
+	if code, p := get("dir=" + url.QueryEscape(abs("/nowhere"))); code != 200 || p.Bindings == nil || len(p.Bindings) != 0 {
 		t.Fatalf("dir: %d %+v", code, p)
 	}
 	if code, p := get("key=p-2"); code != 200 || len(p.Bindings) != 1 {

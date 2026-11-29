@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,10 @@ func TestScannerGuessOrder(t *testing.T) {
 		{"session elsewhere", wt("/w/quick", ""), fakeSessions{{ID: "s1", Cwd: "/w/quick2", Key: "X-5"}}, nil},
 	}
 	for _, c := range cases {
+		c.wt.Path = abs(c.wt.Path)
+		for i := range c.sessions {
+			c.sessions[i].Cwd = abs(c.sessions[i].Cwd)
+		}
 		_, got := guess(c.wt, c.sessions)
 		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
@@ -117,7 +122,7 @@ func TestScannerNoPromptText(t *testing.T) {
 }
 
 func TestWorktreesRoute(t *testing.T) {
-	s := NewScanner(fakeList{wt("/w/a", "a"), wt("/v/b", "b")}, &fakeGit{}, fakeSessions{}, clockAt(time.Unix(100, 0)))
+	s := NewScanner(fakeList{wt(abs("/w/a"), "a"), wt(abs("/v/b"), "b")}, &fakeGit{}, fakeSessions{}, clockAt(time.Unix(100, 0)))
 	get := func(q string) (int, wire.WorktreesPage) {
 		w := httptest.NewRecorder()
 		s.serve(w, httptest.NewRequest(http.MethodGet, "/v1/worktrees?"+q, nil))
@@ -128,7 +133,7 @@ func TestWorktreesRoute(t *testing.T) {
 	if code, p := get(""); code != 200 || len(p.Worktrees) != 2 {
 		t.Fatalf("all: %d %+v", code, p)
 	}
-	if code, p := get("dir=/w"); code != 200 || len(p.Worktrees) != 1 || p.Worktrees[0].Path != "/w/a" {
+	if code, p := get("dir=" + url.QueryEscape(abs("/w"))); code != 200 || len(p.Worktrees) != 1 || p.Worktrees[0].Path != abs("/w/a") {
 		t.Fatalf("dir: %d %+v", code, p)
 	}
 	if code, p := get("changed=1"); code != 200 || p.Worktrees == nil || len(p.Worktrees) != 0 {

@@ -249,11 +249,12 @@ func TestItemBind(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	answerWith(app, wire.AppCallOK, "ACME-4 works in /x on mbp.", `{"worktree":{"group":"/x","machine":"mbp","branch":""}}`)
-	call, got, err := runItem(t, c, app, "item", "bind", "acme-4", "--worktree", "/x")
+	dir := t.TempDir()
+	call, got, err := runItem(t, c, app, "item", "bind", "acme-4", "--worktree", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs(t, "item.bindWorktree", map[string]any{"key": "ACME-4", "worktree": "/x", "machine": c.machine()}, call, got)
+	wantArgs(t, "item.bindWorktree", map[string]any{"key": "ACME-4", "worktree": dir, "machine": c.machine()}, call, got)
 	if out.String() != "ACME-4 works in /x on mbp.\nWorktree: /x on mbp\n" {
 		t.Fatalf("got %q", out)
 	}

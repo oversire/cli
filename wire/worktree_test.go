@@ -1,6 +1,9 @@
 package wire
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestWorktreeBindingRoundTrip(t *testing.T) {
 	roundTrip[WorktreeBinding](t, "worktree-binding")
@@ -9,10 +12,11 @@ func TestWorktreeBindingRoundTrip(t *testing.T) {
 }
 
 func TestWorktreeBindingDirJoinsARelativeGroup(t *testing.T) {
-	if got := (WorktreeBinding{Root: "/w", Group: ".wt/x-1"}).Dir(); got != "/w/.wt/x-1" {
+	root, quick := t.TempDir(), filepath.Join(t.TempDir(), "quick")
+	if got := (WorktreeBinding{Root: root, Group: ".wt/x-1"}).Dir(); got != filepath.Join(root, ".wt", "x-1") {
 		t.Fatal(got)
 	}
-	if got := (WorktreeBinding{Root: "/w", Group: "/tmp/quick"}).Dir(); got != "/tmp/quick" {
+	if got := (WorktreeBinding{Root: root, Group: quick}).Dir(); got != quick {
 		t.Fatal(got)
 	}
 }
