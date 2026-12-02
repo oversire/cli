@@ -699,6 +699,7 @@ type ciWaiter struct {
 	json, events    bool
 	pr              ciPrinter
 	prev            *wire.CIRollup
+	shown           string
 	staleSince      time.Time
 	watched         time.Time
 }
@@ -829,7 +830,7 @@ func (w *ciWaiter) progress(r wire.CIRollup) {
 			w.c.ciJSONLine(e)
 		}
 	case !w.json:
-		w.pr.Progress(r)
+		w.shown = w.pr.Progress(r, w.shown)
 	}
 }
 
@@ -1095,11 +1096,57 @@ func (p ciPrinter) Rollup(r wire.CIRollup) error {
 	return nil
 }
 
-// Progress prints one line for a change in wait.
-func (p ciPrinter) Progress(r wire.CIRollup) {
+// Progress prints one wait line that names the open runs and checks. It skips the line when its key is shown.
+// The key is the line with no ETA, so a new ETA alone prints nothing.
+func (p ciPrinter) Progress(r wire.CIRollup, shown string) string {
 	p.Fresh(r.CIFreshness)
 	failed, total := ciCounts(r)
-	fmt.Fprintf(p.w, "%s: %d of %d failed\n", r.State, failed, total)
+	done := 0
+	var open, keys []string
+	for _, run := range r.Runs {
+		if run.Conclusion != "" {
+			done++
+			continue
+		}
+		name := run.Workflow
+		if name == "" {
+			name = run.Name
+		}
+		var jobs []string
+		for _, j := range run.Jobs {
+			if j.Conclusion == "" && j.Status == "in_progress" {
+				jobs = append(jobs, j.Name)
+			}
+		}
+		if len(jobs) > 0 {
+			name += " › " + strings.Join(jobs, ", ")
+		}
+		keys = append(keys, name)
+		if d := ciDuration(run.ETAS); d != "" {
+			name += " (eta " + d + ")"
+		}
+		open = append(open, name)
+	}
+	for _, ck := range r.Checks {
+		if ck.State == wire.CICheckPending || ck.State == wire.CICheckRunning {
+			open, keys = append(open, ck.Name), append(keys, ck.Name)
+			continue
+		}
+		done++
+	}
+	head := fmt.Sprintf("%s: %d of %d done, %d failed", r.State, done, total, failed)
+	key := head
+	if len(keys) > 0 {
+		key += "; waiting on " + strings.Join(keys, "; ")
+	}
+	if key == shown {
+		return shown
+	}
+	if len(open) > 0 {
+		head += "; waiting on " + strings.Join(open, "; ")
+	}
+	fmt.Fprintln(p.w, head)
+	return key
 }
 
 func (p ciPrinter) Runs(page wire.CIRunsPage) error {

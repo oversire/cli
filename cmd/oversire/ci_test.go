@@ -589,3 +589,34 @@ func TestCIWatchesLists(t *testing.T) {
 }
 
 const sha1c = "9d1e07a2c4b85f10e3a6d7b9c1f2e4a8b0d3c5e7"
+
+func progressRollup(job string, eta int) wire.CIRollup {
+	return wire.CIRollup{State: wire.CIRunning, Runs: []wire.CIRunView{
+		{ID: "1", Workflow: "Build", Status: "completed", Conclusion: "success"},
+		{ID: "2", Workflow: "Deploy", Status: "in_progress", ETAS: eta, Jobs: []wire.CIJob{
+			{ID: "a", Name: "deploy", Status: "completed", Conclusion: "success"},
+			{ID: "b", Name: job, Status: "in_progress"},
+		}},
+	}, Checks: []wire.CICheck{{Name: "Pages", State: wire.CICheckPending}}}
+}
+
+func TestCIProgressNamesOpenRuns(t *testing.T) {
+	var out strings.Builder
+	ciPrinter{w: &out, now: time.Now}.Progress(progressRollup("test", 287), "")
+	want := "running: 1 of 3 done, 0 failed; waiting on Deploy › test (eta 4m47s); Pages\n"
+	if out.String() != want {
+		t.Fatalf("got %q, want %q", out.String(), want)
+	}
+}
+
+func TestCIProgressSkipsSameText(t *testing.T) {
+	var out strings.Builder
+	p := ciPrinter{w: &out, now: time.Now}
+	shown := p.Progress(progressRollup("test", 300), "")
+	shown = p.Progress(progressRollup("test", 240), shown)
+	p.Progress(progressRollup("e2e", 120), shown)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], "Deploy › e2e (eta 2m0s)") {
+		t.Fatalf("lines %q", lines)
+	}
+}
