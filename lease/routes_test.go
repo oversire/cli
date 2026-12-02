@@ -19,7 +19,7 @@ type fakeGroup struct {
 }
 
 func (f *fakeGroup) Snapshot() (wire.Group, bool) { return f.g, f.ok }
-func (f *fakeGroup) Self() wire.GroupMember        { return wire.GroupMember{Machine: f.self} }
+func (f *fakeGroup) Self() wire.GroupMember       { return wire.GroupMember{Machine: f.self} }
 
 func serve(t *testing.T, g *fakeGroup) *httptest.Server {
 	t.Helper()

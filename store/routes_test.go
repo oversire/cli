@@ -122,7 +122,9 @@ func TestRoutesWhenNotHome(t *testing.T) {
 			t.Fatalf("%s: %d %s", m, code, data)
 		}
 	}
-	h.group.set(func(g *wire.Group) { g.Home, g.Cloud = "mbp", &wire.GroupCloud{Hub: "https://hub.oversire.dev", Account: "a1"} })
+	h.group.set(func(g *wire.Group) {
+		g.Home, g.Cloud = "mbp", &wire.GroupCloud{Hub: "https://hub.oversire.dev", Account: "a1"}
+	})
 	code, data := h.call(t, http.MethodGet, "/v1/store/ops", nil)
 	if code != http.StatusConflict ||
 		string(bytes.TrimSpace(data)) != `{"error":"the cloud is home","cloud":{"hub":"https://hub.oversire.dev","account":"a1"}}` {

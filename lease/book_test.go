@@ -11,8 +11,8 @@ import (
 
 type fakeClock struct{ now time.Time }
 
-func (c *fakeClock) Now() time.Time          { return c.now }
-func (c *fakeClock) add(d time.Duration)     { c.now = c.now.Add(d) }
+func (c *fakeClock) Now() time.Time      { return c.now }
+func (c *fakeClock) add(d time.Duration) { c.now = c.now.Add(d) }
 func req(holder string, take bool) wire.LeaseRequest {
 	return wire.LeaseRequest{Holder: holder, HolderName: "m-" + holder, TTLSeconds: 90, Take: take}
 }
