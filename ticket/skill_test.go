@@ -254,3 +254,145 @@ func TestMainBodyListsLand(t *testing.T) {
 		}
 	}
 }
+
+func reviewCtx(mode string) Context {
+	c := Context{Version: "v1", Machine: "mba", Cwd: "/w", Session: "s1", Harness: "claude"}
+	switch mode {
+	case "pr":
+		c.Review = SkillReview{Mode: "pr", Base: "main", Merge: "squash", LandMerges: true, Cleanup: true,
+			Line: "- Review: pull request. Base: main. Merge: squash. Land merges: yes."}
+	case "local":
+		c.Review = SkillReview{Mode: "local", Line: "- Review: in OverSire. Land merges locally. No push."}
+	case "unknown":
+		c.Review = SkillReview{Mode: "unknown", Line: UnknownReviewLine}
+	}
+	return c
+}
+
+func TestSkillThisSessionReviewLine(t *testing.T) {
+	for _, mode := range []string{"pr", "local", "unknown"} {
+		c := reviewCtx(mode)
+		b, err := NewSkill().Body("", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "- Machine: mba. Folder: /w.\n" + c.Review.Line + "\n- Tickets of this session: none."
+		if !strings.Contains(b, want) {
+			t.Errorf("%s: no %q in\n%s", mode, want, b)
+		}
+	}
+	b, _ := NewSkill().Body("", reviewCtx("pr"))
+	if !strings.Contains(b, "Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.") {
+		t.Error("the PR rule is missing")
+	}
+	// No line: the block is as before.
+	b, _ = NewSkill().Body("", reviewCtx(""))
+	if !strings.Contains(b, "- Machine: mba. Folder: /w.\n- Tickets of this session: none.") {
+		t.Error(b)
+	}
+}
+
+func TestSkillLandPRVariant(t *testing.T) {
+	s := NewSkill()
+	b, err := s.Body("land", reviewCtx("pr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"a merged pull request and Done",
+		"Do not push by hand. Only `oversire review ready` pushes.",
+		"into main",
+		"oversire review merge <KEY> --sub-items --remove-group`. It waits for CI",
+		"Exit 5: CI failed. Run `oversire ci why <run>`",
+		"at most three times, then stop S7",
+		"Exit 6: CI did not finish.",
+		"then stop S8",
+		"Exit 4: stop S9",
+		"OverSire sets Done after the PR merge.",
+		"URL of each PR",
+		"- S7.", "- S8.", "- S9.",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("no %q in\n%s", want, b)
+		}
+	}
+	for _, old := range []string{"Never push.", "OverSire does not set Done", "Not pushed"} {
+		if strings.Contains(b, old) {
+			t.Errorf("the PR variant has %q", old)
+		}
+	}
+
+	// Land does not merge: --ci-only, and a person merges.
+	c := reviewCtx("pr")
+	c.Review.LandMerges, c.Review.Cleanup = false, false
+	b, _ = s.Body("land", c)
+	if !strings.Contains(b, "review merge <KEY> --sub-items --ci-only") || strings.Contains(b, "--remove-group`. It waits") ||
+		!strings.Contains(b, "A person merges the PR on GitHub.") || !strings.Contains(b, "a person merges each PR on GitHub") {
+		t.Error(b)
+	}
+	// Cleanup off: no --remove-group.
+	c = reviewCtx("pr")
+	c.Review.Cleanup = false
+	b, _ = s.Body("land", c)
+	if !strings.Contains(b, "Run `oversire review merge <KEY> --sub-items`. It waits") {
+		t.Error(b)
+	}
+
+	for _, v := range []string{"work", "delegate", "done"} {
+		b, err := s.Body(v, reviewCtx("pr"))
+		if err != nil || strings.Contains(b, "{{") {
+			t.Fatal(v, err, b)
+		}
+		want := map[string]string{
+			"work":     "It pushes the branch and opens a ready PR into main.",
+			"delegate": "A person merges the PR on GitHub, or `land` merges it.",
+			"done":     "OverSire sets Done when the PR merges.",
+		}[v]
+		if !strings.Contains(b, want) {
+			t.Errorf("%s has no %q", v, want)
+		}
+	}
+}
+
+// The local and the unknown modes keep the text from before OVERSIRE-615.
+func TestSkillLocalUnchanged(t *testing.T) {
+	s := NewSkill()
+	old := map[string][]string{
+		"": {"- Only `land` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.\n"},
+		"land": {
+			"Goal: one run takes a ticket from its text to a local merge and Done.",
+			"- Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.\n",
+			"## 4. Hand off\n\n- Run `oversire review ready --key <KEY> --kind code --note \"<what changed>\"`. It names the root for the daemon and shows the review in OverSire.\n",
+			"- Go to the workspace root. Run `oversire review merge <KEY> --sub-items --remove-group`.\n- Read the exit code:\n  - Exit 0: the merge is done. Go on.\n  - Exit 4: stop S3.\n",
+			"- OverSire does not set Done after `oversire review merge`. This step sets it.",
+			"- Give the URL, the merged head of each repo, and the \"Not pushed\" lines.\n",
+			"- S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.\n",
+		},
+		"work":     {"Else hand off as the rules of the repository tell.\n"},
+		"delegate": {"- Tell the user the result in a few lines. Do not merge. The user merges. Then `oversire ticket skill done` stops the worker"},
+		"done":     {"- Set the ticket to Done with `oversire item done <KEY>`."},
+	}
+	for _, mode := range []string{"", "local", "unknown"} {
+		for verb, wants := range old {
+			b, err := s.Body(verb, reviewCtx(mode))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range wants {
+				if !strings.Contains(b, want) {
+					t.Errorf("%s %q: no %q", mode, verb, want)
+				}
+			}
+			for _, pr := range []string{"pull request mode", "--ci-only", "- S7.", "gh pr create", "In pull request mode"} {
+				if strings.Contains(b, pr) {
+					t.Errorf("%s %q has %q", mode, verb, pr)
+				}
+			}
+		}
+		// The land body ends as before: with the S6 line and one newline.
+		b, _ := s.Body("land", reviewCtx(mode))
+		if !strings.HasSuffix(b, "Tell the user to open the OverSire app.\n") {
+			t.Errorf("%s: the land body ends with %q", mode, b[len(b)-40:])
+		}
+	}
+}

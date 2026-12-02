@@ -22,10 +22,13 @@ import (
 )
 
 const reviewUsage = `usage:
-  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>]
+  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
   oversire review reply [--key K] <comment id> "<text>"
   oversire review ls [--kind code|plan] [--json]
-  oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]`
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+In pull request mode, ready pushes the branches and opens or updates the PRs. --title and --body-file set the title and the body of the PR.
+In pull request mode, merge waits for CI on all PRs and then merges them. --ci-only stops after CI.
+Exit codes of merge: 0 merged, 1 refused or failed, 2 usage, 3 no daemon or no app, 4 merge stopped or refused by GitHub, 5 CI failed, 6 CI pending at the timeout.`
 
 // exitMergeStopped is the exit code of a merge that did not happen: a conflict, or a stop of the engine.
 const exitMergeStopped = 4
@@ -55,6 +58,8 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	kind := fs.String("kind", "", "code or plan; empty is plan with --plan, else code")
 	note := fs.String("note", "", "one line for the user (300 characters at most)")
 	planFile := fs.String("plan", "", "the Markdown file of the plan, for --kind plan")
+	title := fs.String("title", "", "the title of the PR, in pull request mode")
+	bodyFile := fs.String("body-file", "", "the file with the body of the PR, in pull request mode")
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
 	}
@@ -128,15 +133,34 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 			}
 		}
 	}
+	if k == wire.ReviewCode {
+		prs, err := c.prReady(ctx, K, wd, rd.Root, b, isBound, *note, *title, *bodyFile)
+		if err != nil {
+			return err
+		}
+		if len(prs) > 0 {
+			rd.Mode, rd.PRs = wire.ReviewModePR, prs
+		}
+	}
 	var s wire.ReviewSummary
 	if err := d.call(ctx, "POST", path+"/ready", rd, &s); err != nil {
+		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusBadRequest && rd.Mode != "" &&
+			(strings.Contains(de.Msg, `unknown field "mode"`) || strings.Contains(de.Msg, `unknown field "prs"`)) {
+			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then run review ready again.")
+		}
 		return err
 	}
 	what := K
 	if k == wire.ReviewPlan {
 		what = "the plan of " + K
 	}
-	fmt.Fprintf(c.out, "Review of %s is ready. The user reviews it in OverSire. Do not merge.\n", what)
+	if rd.Mode == wire.ReviewModePR {
+		for _, p := range rd.PRs {
+			fmt.Fprintf(c.out, "PR #%d is open: %s. Your team reviews it on GitHub.\n", p.Number, p.URL)
+		}
+	} else {
+		fmt.Fprintf(c.out, "Review of %s is ready. The user reviews it in OverSire. Do not merge.\n", what)
+	}
 	tab := "changes"
 	if k == wire.ReviewPlan {
 		tab = "plan"
@@ -279,7 +303,9 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	removeGroup := fs.Bool("remove-group", false, "remove the worktree group after the merge")
 	session := fs.String("session", c.env("CLAUDE_CODE_SESSION_ID"), "the harness session id of the caller")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
-	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 {
+	ciOnly := fs.Bool("ci-only", false, "in pull request mode, stop after CI passes")
+	timeout := fs.Duration("timeout", defaultCITimeout, "in pull request mode, the longest wait for CI")
+	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 || *timeout <= 0 {
 		return &exitError{2, errors.New(reviewUsage)}
 	}
 	key, err := ticket.NormalKey(fs.Arg(0))
@@ -289,6 +315,13 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
+	}
+	if c.mergesPR(ctx, d, key) {
+		return c.reviewMergePR(ctx, d, key, mergeOpts{subItems: *subItems, removeGroup: *removeGroup, ciOnly: *ciOnly,
+			json: *asJSON, timeout: *timeout, session: *session})
+	}
+	if *ciOnly {
+		return &exitError{2, errors.New("--ci-only is for pull request mode. This review is local.")}
 	}
 	req := wire.MergeRequest{RemoveGroup: *removeGroup, Caller: c.mergeCaller(*session)}
 	if *subItems {

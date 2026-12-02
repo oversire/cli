@@ -38,6 +38,7 @@ func (rt *Routes) Routes() []server.Route {
 		member("POST /v1/reviews/{key}/submit", app(rt.submit)),
 		member("POST /v1/reviews/{key}/merge", app(rt.merge)),
 		member("POST /v1/reviews/{key}/fix", app(rt.fix)),
+		member("PUT /v1/reviews/{key}/prs", app(rt.updatePR)),
 		local("POST /v1/reviews/{key}/comments/{id}/reply", rt.reply),
 		local("POST /v1/reviews/{key}/ready", rt.ready),
 		local("PUT /v1/reviews/{key}/plan", rt.plan),
@@ -122,6 +123,15 @@ func (rt *Routes) merge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := rt.engine.Merge(r.Context(), pathKey(r), m)
+	reply(w, http.StatusOK, res, err)
+}
+
+func (rt *Routes) updatePR(w http.ResponseWriter, r *http.Request) {
+	var u wire.PRUpdate
+	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &u) {
+		return
+	}
+	res, err := rt.engine.UpdatePR(r.Context(), pathKey(r), u)
 	reply(w, http.StatusOK, res, err)
 }
 

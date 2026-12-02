@@ -65,6 +65,8 @@ Usage:
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
+                                                       show or set how a project reviews code
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items (the app on this Mac runs each item command)
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
@@ -110,12 +112,12 @@ Usage:
   oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
   oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
   oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI
-  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>]
-                                                       hand off a group or a plan for review (the agent runs it)
+  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
+                                                       hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
   oversire review ls [--kind code|plan] [--json]       show the reviews of this machine
-  oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]
-                                                       merge the group locally, as the app does (the land agent runs it; exit 4: conflict)
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+                                                       merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
   oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
                                                        start the worker session of an item and oversee it (the overseer runs it)

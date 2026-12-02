@@ -1,0 +1,15 @@
+{
+  "project": "OVERSIRE",
+  "mode": "local",
+  "effective": "local",
+  "detected": "The workspace folder holds many repos.",
+  "root": "/Users/fritz/Projects/oversire-workspace",
+  "repos": [
+    { "folder": "oversire", "repo": "oversire/oversire", "githubDefault": "main" },
+    { "folder": "cli", "repo": "oversire/cli", "githubDefault": "main" }
+  ],
+  "merge": "squash",
+  "landMerges": true,
+  "cleanup": true,
+  "line": "- Review: in OverSire. Land merges locally. No push."
+}

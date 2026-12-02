@@ -15,6 +15,9 @@ If a check fails, tell the user and stop.
 
 - Post a result comment on the ticket with `oversire item comment <KEY> --body-file <file>`: what changed, the commits, the tests, and each difference from the spec.
 - Set the ticket to Done with `oversire item done <KEY>`. If the rules of the root say that a different tool sets Done (for example after a merge), do not set it.
+{{if eq .Review.Mode "pr" -}}
+- In pull request mode, OverSire sets Done when the PR merges. Do not set Done for an open PR.
+{{end -}}
 - List the sub-items with `oversire item show <KEY> --json` (`subItems`). For each finished sub-item, run `oversire item comment <SUB> --body-file -` with a comment that names the commit, then `oversire item done <SUB>`.
 
 ## 4. Stop the worker and attach the transcripts

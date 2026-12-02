@@ -390,3 +390,149 @@ func TestMergeByAgentRefusesUserComments(t *testing.T) {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
+
+// prRig is codeRig after a PR hand-off: the group app-1 with one open PR at the branch head.
+func prRig(t *testing.T) (*ws, *rig, string, wire.ReviewPR) {
+	t.Helper()
+	w, r, g := codeRig(t)
+	wt := filepath.Join(g, "app")
+	pr := prOf("app", w.git(wt, "branch", "--show-current"), w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+		t.Fatal(err)
+	}
+	return w, r, g, pr
+}
+
+func TestMergeRefusesPRMode(t *testing.T) {
+	t.Parallel()
+	w, r, _, _ := prRig(t)
+	old := w.git(filepath.Join(w.root, "app"), "rev-parse", "main")
+	_, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{})
+	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "This review is a pull request") {
+		t.Fatal(err)
+	}
+	if w.git(filepath.Join(w.root, "app"), "rev-parse", "main") != old {
+		t.Fatal("merged")
+	}
+}
+
+func TestUpdatePRMergedRemovesGroup(t *testing.T) {
+	t.Parallel()
+	w, r, g, pr := prRig(t)
+	ctx := context.Background()
+	branch := pr.Branch
+	pr.State = wire.PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	if err != nil || !res.Merged || !res.Removed || res.Kept != "" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if _, err := os.Stat(g); !os.IsNotExist(err) {
+		t.Fatal("the group stays", err)
+	}
+	// The branch is ahead of its base, so only -D removes it.
+	if got := w.git(filepath.Join(w.root, "app"), "branch", "--list", branch); got != "" {
+		t.Fatalf("the branch stays: %q", got)
+	}
+	sh, ok := r.row(wire.KindItemShipped)
+	if !ok || sh.ActorType != wire.ActorSystem || sh.Item != "APP-1" || !strings.HasPrefix(sh.ID, "review:code:APP-1:shipped:") {
+		t.Fatalf("%+v", sh)
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cat.Problems(sh); len(p) > 0 {
+		t.Fatal(p)
+	}
+	if !slices.Contains(r.eventNames(), wire.EventReviewMerged) {
+		t.Fatal(r.eventNames())
+	}
+	d, err := r.Get(ctx, "APP-1", "", Fold{})
+	if err != nil || d.Summary.State != wire.ReviewMerged || d.Summary.Mode != wire.ReviewModePR || d.Summary.PRs[0].State != wire.PRMerged {
+		t.Fatalf("%v %+v", err, d.Summary)
+	}
+	// A second call is quiet: no second item.shipped row.
+	n := len(r.rows)
+	if res, err = r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true}); err != nil || !res.Merged || !res.Removed || len(r.rows) != n {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestUpdatePRKeepsMovedBranch(t *testing.T) {
+	t.Parallel()
+	w, r, g, pr := prRig(t)
+	w.commit(filepath.Join(g, "app"), "More", map[string]string{"m.go": "package lib\n"})
+	pr.State = wire.PRMerged
+	res, err := r.UpdatePR(context.Background(), "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	if err != nil || !res.Merged || res.Removed || res.Kept != "moved" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if _, err := os.Stat(g); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdatePRKeepsDirtyGroup(t *testing.T) {
+	t.Parallel()
+	w, r, g, pr := prRig(t)
+	w.write(filepath.Join(g, "app", "n.go"), "changed\n")
+	pr.State = wire.PRMerged
+	res, err := r.UpdatePR(context.Background(), "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	if err != nil || res.Removed || res.Kept != "dirty" {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestUpdatePRKeepsWorkingSession(t *testing.T) {
+	t.Parallel()
+	_, r, g, pr := prRig(t)
+	ctx := context.Background()
+	r.book.put(session("s-worker", wire.PhaseWorking, r.clock.now(), filepath.Join(g, "app")))
+	caller := session("s-land", wire.PhaseWorking, r.clock.now(), r.Engine.allRoots(ctx)[0])
+	caller.Key, caller.HarnessSession = "work:APP-1", "h-land"
+	r.book.put(caller)
+	pr.State = wire.PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
+	if err != nil || res.Removed || res.Kept != "working" {
+		t.Fatalf("%v %+v", err, res)
+	}
+	// Only the caller works: the group goes.
+	r.book.put(session("s-worker", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	if res, err = r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{HarnessSession: "h-land"}}); err != nil || !res.Removed {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestUpdatePRPartial(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("oversire")
+	w.repo("cli")
+	g := w.group("os-5", "cli", "oversire")
+	var prs []wire.ReviewPR
+	for i, name := range []string{"oversire", "cli"} {
+		wt := filepath.Join(g, name)
+		w.commit(wt, "Part", map[string]string{"x.txt": name + "\n"})
+		prs = append(prs, prOf(name, w.git(wt, "branch", "--show-current"), w.git(wt, "rev-parse", "HEAD"), i+1, wire.PROpen))
+	}
+	r := newRig(t, w.root)
+	ctx := context.Background()
+	if _, err := r.Ready(ctx, "OS-5", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: prs}); err != nil {
+		t.Fatal(err)
+	}
+	prs[0].State = wire.PRMerged
+	res, err := r.UpdatePR(ctx, "OS-5", wire.PRUpdate{PRs: prs[:1], Cleanup: true})
+	if err != nil || res.Merged || res.Removed {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if _, ok := r.row(wire.KindItemShipped); ok {
+		t.Fatal("shipped too early")
+	}
+	if d, err := r.Get(ctx, "OS-5", "", Fold{}); err != nil || d.Summary.State == wire.ReviewMerged {
+		t.Fatalf("%v %+v", err, d.Summary)
+	}
+	prs[1].State = wire.PRMerged
+	if res, err = r.UpdatePR(ctx, "OS-5", wire.PRUpdate{PRs: prs[1:], Cleanup: true}); err != nil || !res.Merged || !res.Removed {
+		t.Fatalf("%v %+v", err, res)
+	}
+}

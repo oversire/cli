@@ -12,6 +12,48 @@
       "description": "ready: your turn. waiting: a session of the key works. conflict: a merge or a rebase stopped on a conflict. merged: the merge is done.",
       "enum": ["ready", "waiting", "conflict", "merged"]
     },
+    "ReviewMode": {
+      "description": "local: the user reviews the diff in OverSire and land merges locally. pr: the review is a GitHub pull request.",
+      "enum": ["local", "pr"]
+    },
+    "ReviewPR": {
+      "description": "One pull request of a review in pull request mode.",
+      "type": "object",
+      "properties": {
+        "repo": { "description": "owner/name.", "type": "string", "minLength": 1 },
+        "folder": { "description": "The repo folder name in the group.", "type": "string", "minLength": 1 },
+        "number": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "minLength": 1 },
+        "branch": { "type": "string", "minLength": 1 },
+        "base": { "type": "string", "minLength": 1 },
+        "headSha": { "type": "string", "minLength": 4 },
+        "state": { "enum": ["open", "merged", "closed"] }
+      },
+      "required": ["repo", "number", "url", "branch", "base", "headSha", "state"],
+      "additionalProperties": false
+    },
+    "PRUpdate": {
+      "description": "The body of PUT /v1/reviews/{key}/prs. The owner app tells the daemon the state of the pull requests. When all are merged, the daemon marks the review merged. With cleanup, it removes the group if the group is safe to remove.",
+      "type": "object",
+      "properties": {
+        "prs": { "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } },
+        "cleanup": { "type": "boolean" },
+        "caller": { "$ref": "#/$defs/MergeCaller" }
+      },
+      "required": ["prs", "cleanup"],
+      "additionalProperties": false
+    },
+    "PRUpdateResult": {
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/Key" },
+        "merged": { "description": "All pull requests of the review are merged.", "type": "boolean" },
+        "removed": { "description": "The group is gone.", "type": "boolean" },
+        "kept": { "description": "The reason the group stays: dirty, moved or working.", "type": "string" }
+      },
+      "required": ["key", "merged", "removed"],
+      "additionalProperties": false
+    },
     "MergeMode": {
       "description": "fastForward: the base did not move. rebase: the base moved and git merge-tree finds no conflict. conflict: git merge-tree finds a conflict.",
       "enum": ["fastForward", "rebase", "conflict"]
@@ -83,7 +125,9 @@
         "note": { "description": "The note of the last hand-off (oversire review ready --note).", "type": "string" },
         "readyAt": { "$ref": "#/$defs/Date" },
         "updatedAt": { "$ref": "#/$defs/Date" },
-        "parts": { "description": "The groups of a folded parent row (GET ?fold=1): the sub-items in key order, then the parent when it has a group. Absent when the row is not folded.", "type": "array", "items": { "$ref": "#/$defs/ReviewPart" } }
+        "parts": { "description": "The groups of a folded parent row (GET ?fold=1): the sub-items in key order, then the parent when it has a group. Absent when the row is not folded.", "type": "array", "items": { "$ref": "#/$defs/ReviewPart" } },
+        "mode": { "description": "How the review lands. Absent: local.", "$ref": "#/$defs/ReviewMode" },
+        "prs": { "description": "The pull requests of a review in pull request mode.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } }
       },
       "required": ["key", "kind", "machine", "state", "round", "pending", "unanswered", "root", "repos", "subitems", "updatedAt"],
       "additionalProperties": false
@@ -362,7 +406,9 @@
       "properties": {
         "kind": { "$ref": "#/$defs/Kind" },
         "root": { "description": "The workspace root, when the daemon cannot find the group from its repos.", "type": "string" },
-        "note": { "type": "string", "maxLength": 300 }
+        "note": { "type": "string", "maxLength": 300 },
+        "mode": { "description": "pr: the agent pushed the branches and opened the pull requests. Absent: local.", "$ref": "#/$defs/ReviewMode" },
+        "prs": { "description": "The pull requests that the agent opened or updated, one for each repo.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } }
       },
       "additionalProperties": false
     },

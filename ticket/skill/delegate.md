@@ -94,9 +94,9 @@ The Overseer ends with a message that starts with READY or BLOCKED. Another star
 ## 5. Review
 
 - Read the diff in the group and run the tests. Do not fix code yourself. Send the gaps to the Overseer with SendMessage as one list. This is the next round of the Overseer. It sends them to the worker.
-- When the work is good, run `oversire review ready --key <KEY> --note "<what changed>"`.
+- When the work is good, run `oversire review ready --key <KEY> --note "<what changed>"`.{{if eq .Review.Mode "pr"}} It pushes the branch and opens the PR. A person merges the PR on GitHub, or `land` merges it. Do not merge it.{{end}}
 - Review comments of the user go straight to the worker as `[you]` turns. The worker answers with `oversire review reply`. You do nothing for them.
-- Tell the user the result in a few lines. Do not merge. The user merges. Then `oversire ticket skill done` stops the worker and ends the Overseer.
+- Tell the user the result in a few lines. Do not merge. {{if eq .Review.Mode "pr"}}A person merges the PR.{{else}}The user merges.{{end}} Then `oversire ticket skill done` stops the worker and ends the Overseer.
 
 ## 6. Recovery
 

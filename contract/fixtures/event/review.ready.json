@@ -19,6 +19,10 @@
     "round": 2,
     "repos": [
       "cli"
+    ],
+    "mode": "pr",
+    "prs": [
+      214
     ]
   }
 }

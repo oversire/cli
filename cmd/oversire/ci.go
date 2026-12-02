@@ -319,11 +319,7 @@ func (c *cli) ciRepo(ctx context.Context, flagRepo string) (string, error) {
 
 func (c *cli) gitDir() gitDir {
 	wd, _ := c.workdir()
-	run := c.git
-	if run == nil {
-		run = runGit
-	}
-	return gitDir{dir: wd, run: run}
+	return gitDir{dir: wd, run: c.gitRun()}
 }
 
 // ciRef gives the ref argument, or the SHA of HEAD.

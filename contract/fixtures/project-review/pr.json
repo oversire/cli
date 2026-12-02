@@ -1,0 +1,14 @@
+{
+  "project": "BIG",
+  "mode": "auto",
+  "effective": "pr",
+  "detected": "The workspace folder is one git repo.",
+  "root": "/Users/fritz/BTD/big-timer",
+  "repos": [
+    { "folder": "big-timer", "repo": "Big-Time-Data/big-timer", "base": "main", "githubDefault": "main" }
+  ],
+  "merge": "squash",
+  "landMerges": true,
+  "cleanup": true,
+  "line": "- Review: pull request. Base: main. Merge: squash. Land merges: yes."
+}

@@ -17,6 +17,8 @@ func TestReviewFixtures(t *testing.T) {
 	roundTrip[MergeResult](t, "merge-result")
 	roundTrip[PlanDoc](t, "plan-doc")
 	roundTrip[ReviewEvent](t, "review-event")
+	roundTrip[PRUpdate](t, "pr-update")
+	roundTrip[PRUpdateResult](t, "pr-update-result")
 }
 
 func TestMergeCallerFind(t *testing.T) {

@@ -115,15 +115,15 @@ func (g group) read() (group, bool) {
 // group, whose root is the parent of its main checkout. ok is false when the folder is missing.
 func readBound(b wire.WorktreeBinding, key string) (group, bool) {
 	g := group{Root: b.Root, Name: strings.ToLower(key), dir: b.Dir()}
-	if primary, ok := mainCheckout(g.dir); ok {
+	if primary, ok := MainCheckout(g.dir); ok {
 		g.Root, g.Repos, g.single = filepath.Dir(primary), []string{filepath.Base(primary)}, true
 		return g, true
 	}
 	return g.read()
 }
 
-// mainCheckout gives the main checkout of the git worktree dir. ok is false when dir is not a linked worktree.
-func mainCheckout(dir string) (string, bool) {
+// MainCheckout gives the main checkout of the git worktree dir. ok is false when dir is not a linked worktree.
+func MainCheckout(dir string) (string, bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ".git"))
 	if err != nil {
 		return "", false

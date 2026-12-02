@@ -264,9 +264,15 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 		e.addRoot(rd.Root)
 		e.mu.Unlock()
 	}
+	if rd.Mode != "" && rd.Mode != wire.ReviewModeLocal && rd.Mode != wire.ReviewModePR {
+		return wire.ReviewSummary{}, server.Refuse(server.Invalid, "The mode %q is not local or pr.", rd.Mode)
+	}
 	kind, err := e.kindOf(ctx, key, rd.Kind)
 	if err != nil {
 		return wire.ReviewSummary{}, err
+	}
+	if kind == wire.ReviewPlan && (rd.Mode == wire.ReviewModePR || len(rd.PRs) > 0) {
+		return wire.ReviewSummary{}, server.Refuse(server.Invalid, "A plan has no pull request.")
 	}
 	var g group
 	if kind == wire.ReviewCode {
@@ -289,6 +295,10 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	r.Note, r.ReadyAt, r.Conflict, r.Approved = strings.TrimSpace(rd.Note), &now, false, false
 	if kind == wire.ReviewCode {
 		r.Root, r.MergedAt = g.Root, nil
+		r.Mode, r.PRs = rd.Mode, slices.Clone(rd.PRs)
+		if r.Mode == wire.ReviewModeLocal {
+			r.Mode = ""
+		}
 	}
 	if n := len(r.Rounds); n > 0 && r.Rounds[n-1].AnsweredAt == nil {
 		r.Rounds[n-1].AnsweredAt = &now
@@ -305,8 +315,16 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	if note := strings.TrimSpace(rd.Note); note != "" {
 		summary += ": " + note
 	}
-	e.event(key, fmt.Sprintf("review:%s:%s:ready:%d", kind, key, now.UnixMilli()), wire.KindReviewReady, wire.ActorAgent, summary,
-		map[string]any{"kind": kind, "round": round})
+	payload := map[string]any{"kind": kind, "round": round}
+	if rd.Mode == wire.ReviewModePR {
+		payload["mode"] = rd.Mode
+		nums := []int{}
+		for _, p := range rd.PRs {
+			nums = append(nums, p.Number)
+		}
+		payload["prs"] = nums
+	}
+	e.event(key, fmt.Sprintf("review:%s:%s:ready:%d", kind, key, now.UnixMilli()), wire.KindReviewReady, wire.ActorAgent, summary, payload)
 	if kind == wire.ReviewPlan {
 		return e.planSummary(key), nil
 	}

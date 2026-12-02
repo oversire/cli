@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -41,7 +42,9 @@ const projectUsage = `usage:
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
+review with no change flag shows how this project reviews code. With no project, it takes the project of the working folder. --base REPO= clears a base.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 const appUsage = "usage: oversire app run <action> ['<args as a JSON object>'] [--json]"
@@ -280,6 +283,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(projectUsage)}
 	}
 	sub := args[0]
+	if sub == "review" {
+		return c.projectReview(ctx, args[1:])
+	}
 	reads := map[string]struct {
 		action string
 		show   func(json.RawMessage) error
@@ -700,4 +706,127 @@ func (c *cli) printPeople(data json.RawMessage) error {
 		fmt.Fprintf(tw, "%s\t%s\n", name, r.ID)
 	}
 	return tw.Flush()
+}
+
+// reviewSwitch reads on or off.
+func reviewSwitch(v string) (bool, bool) {
+	switch v {
+	case "on":
+		return true, true
+	case "off":
+		return false, true
+	}
+	return false, false
+}
+
+// projectReview runs `oversire project review`: it shows or sets how a project reviews code.
+func (c *cli) projectReview(ctx context.Context, args []string) error {
+	f := newAppFlags("project review")
+	var mode, merge, landMerge, cleanup string
+	var bases stringList
+	f.fs.StringVar(&mode, "mode", "", "auto, local or pr")
+	f.fs.Var(&bases, "base", "REPO=BRANCH; repeat for more; an empty BRANCH clears the base")
+	f.fs.StringVar(&merge, "merge", "", "squash, merge or rebase")
+	f.fs.StringVar(&landMerge, "land-merge", "", "on or off")
+	f.fs.StringVar(&cleanup, "cleanup", "", "on or off")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(projectUsage, err)
+	}
+	if len(pos) > 1 {
+		return f.usage(projectUsage, nil)
+	}
+	if len(pos) == 1 {
+		if *f.project != "" && !strings.EqualFold(*f.project, pos[0]) {
+			return f.usage(projectUsage, errors.New("the project argument and --project differ"))
+		}
+		*f.project = pos[0]
+	}
+	set := map[string]any{}
+	if mode != "" {
+		if mode != "auto" && mode != "local" && mode != "pr" {
+			return f.usage(projectUsage, errors.New("--mode is auto, local or pr"))
+		}
+		set["mode"] = mode
+	}
+	if merge != "" {
+		if merge != "squash" && merge != "merge" && merge != "rebase" {
+			return f.usage(projectUsage, errors.New("--merge is squash, merge or rebase"))
+		}
+		set["merge"] = merge
+	}
+	for _, sw := range []struct{ flag, arg, v string }{{"land-merge", "landMerges", landMerge}, {"cleanup", "cleanup", cleanup}} {
+		if sw.v == "" {
+			continue
+		}
+		on, ok := reviewSwitch(sw.v)
+		if !ok {
+			return f.usage(projectUsage, fmt.Errorf("--%s is on or off", sw.flag))
+		}
+		set[sw.arg] = on
+	}
+	if len(bases) > 0 {
+		m := map[string]string{}
+		for _, b := range bases {
+			repo, branch, ok := strings.Cut(b, "=")
+			if repo = strings.TrimSpace(repo); !ok || repo == "" {
+				return f.usage(projectUsage, errors.New("--base is REPO=BRANCH"))
+			}
+			m[repo] = strings.TrimSpace(branch)
+		}
+		set["bases"] = m
+	}
+	project := ""
+	if *f.project != "" {
+		if project, err = ticket.NormalProject(*f.project); err != nil {
+			return f.usage(projectUsage, err)
+		}
+	}
+	wd, _ := c.workdir()
+	dirs := []string{wd}
+	if main, ok := review.MainCheckout(wd); ok {
+		dirs = append(dirs, main)
+	}
+	read := map[string]any{"dirs": dirs}
+	if project != "" {
+		read["project"] = project
+	}
+	if len(set) == 0 {
+		return c.runApp(ctx, f, "project.review", read, c.printProjectReview)
+	}
+	if project == "" {
+		res, err := c.callApp(ctx, f, "project.review", read)
+		if err != nil {
+			return err
+		}
+		var cur wire.ProjectReview
+		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &cur) != nil || cur.Project == "" {
+			return &exitError{1, errors.New(res.Summary)}
+		}
+		project = cur.Project
+	}
+	set["project"] = project
+	return c.runApp(ctx, f, "project.setReview", set, c.printProjectReview)
+}
+
+// printProjectReview prints the review setting of a project: the line of the skill, then the values.
+func (c *cli) printProjectReview(data json.RawMessage) error {
+	var r wire.ProjectReview
+	if err := json.Unmarshal(data, &r); err != nil {
+		return c.printData(data)
+	}
+	fmt.Fprintf(c.out, "Project: %s\n", r.Project)
+	fmt.Fprintf(c.out, "Setting: %s. In use: %s. %s\n", r.Mode, r.Effective, r.Detected)
+	fmt.Fprintf(c.out, "Merge: %s. Land merges: %s. Remove the group after the merge: %s.\n", r.Merge, onOff(r.LandMerges), onOff(r.Cleanup))
+	for _, repo := range r.Repos {
+		base := repo.Base
+		if base == "" {
+			base = "GitHub default"
+			if repo.GithubDefault != "" {
+				base += " (" + repo.GithubDefault + ")"
+			}
+		}
+		fmt.Fprintf(c.out, "Base of %s: %s\n", repo.Folder, base)
+	}
+	return nil
 }

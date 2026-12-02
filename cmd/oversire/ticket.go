@@ -113,7 +113,7 @@ func (c *cli) ticket(args []string) error {
 		if verb == "" {
 			_ = c.ticketRefresh(true)
 		}
-		return c.ticketSkill(verb, h, *session)
+		return c.ticketSkill(context.Background(), verb, h, *session)
 	case "new", "plan", "work":
 		if fs.NArg() == 0 {
 			return &exitError{2, fmt.Errorf("a ticket key is missing\n\n%s", ticketUsage)}
@@ -168,22 +168,52 @@ func interleave(args []string) []string {
 
 func takesValue(flag string) bool {
 	switch strings.TrimLeft(flag, "-") {
-	case "session", "harness", "out", "file", "project", "root", "stale":
+	case "session", "harness", "out", "file", "project", "root", "stale", "timeout":
 		return true
 	}
 	return false
 }
 
-func (c *cli) ticketSkill(verb, harness, session string) error {
+func (c *cli) ticketSkill(ctx context.Context, verb, harness, session string) error {
 	items, _ := c.ledger().Items(session)
 	body, err := ticket.NewSkill().Body(verb, ticket.Context{
 		Version: version, Machine: c.machine(), Cwd: c.wd, Session: session, Harness: harness, Items: items,
+		Review: c.skillReview(ctx, items),
 	})
 	if err != nil {
 		return &exitError{2, err}
 	}
 	_, err = fmt.Fprint(c.out, body)
 	return err
+}
+
+// skillReviewWait is the longest wait for the app when the skill loads.
+const skillReviewWait = 5 * time.Second
+
+// skillReview asks the app how the project of this folder reviews code. A failure gives the unknown line.
+func (c *cli) skillReview(ctx context.Context, items []string) ticket.SkillReview {
+	wd, err := c.workdir()
+	if err != nil {
+		return ticket.SkillReview{Mode: "unknown", Line: ticket.UnknownReviewLine}
+	}
+	key := ""
+	if len(items) > 0 {
+		key = items[0]
+	}
+	ctx, cancel := context.WithTimeout(ctx, skillReviewWait)
+	defer cancel()
+	r := c.reviewMode(ctx, newAppFlags("ticket skill"), key, wd)
+	if r.Effective == "unknown" {
+		return ticket.SkillReview{Mode: "unknown", Line: ticket.UnknownReviewLine}
+	}
+	sr := ticket.SkillReview{Mode: r.Effective, Line: r.Line, Merge: r.Merge, LandMerges: r.LandMerges, Cleanup: r.Cleanup}
+	if len(r.Repos) == 1 {
+		sr.Base = r.Repos[0].Base
+		if sr.Base == "" {
+			sr.Base = r.Repos[0].GithubDefault
+		}
+	}
+	return sr
 }
 
 func (c *cli) ticketInstall(harnesses string) error {
@@ -592,7 +622,7 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		return enc.Encode(rep)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "KEY\tSIGNAL\tREVIEW\tSESSIONS\tGROUP\tBASE\tLAST")
+	fmt.Fprintln(tw, "KEY\tSIGNAL\tREVIEW\tPR\tSESSIONS\tGROUP\tBASE\tLAST")
 	for _, r := range rep.Rows {
 		live := 0
 		for _, s := range r.Sessions {
@@ -607,7 +637,7 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		if r.LastWork != nil {
 			last = r.LastWork.Local().Format("2006-01-02 15:04")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%s\t%d\t%s\n", r.Key, r.Signal, cmp.Or(string(r.Review), "-"), live, len(r.Sessions),
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%d\t%s\n", r.Key, r.Signal, cmp.Or(string(r.Review), "-"), prCell(r.PRs), live, len(r.Sessions),
 			group, len(r.OnBase), last)
 	}
 	tw.Flush()
@@ -615,6 +645,18 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		fmt.Fprintf(c.out, "warning: %s\n", w)
 	}
 	return nil
+}
+
+// prCell tells the PRs of a row for the sweep table, for example "#12 merged, #13 open".
+func prCell(prs []wire.ReviewPR) string {
+	if len(prs) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(prs))
+	for i, p := range prs {
+		parts[i] = fmt.Sprintf("#%d %s", p.Number, p.State)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // sweepRoot is the root of the group of the folder, else the first parent with a .wt folder, else the folder.

@@ -34,6 +34,8 @@ Then run `oversire ticket skill <command>` and do its steps.
 
 - Harness: {{.Harness}}. Session: {{or .Session "unknown"}}.
 - Machine: {{.Machine}}. Folder: {{.Cwd}}.
+{{- if .Review.Line}}
+{{.Review.Line}}{{end}}
 - Tickets of this session: {{if .Items}}{{join .Items ", "}}{{else}}none{{end}}.
 
 ## Rules for all commands
@@ -51,6 +53,10 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Use the writing rules of the user and of the repository for all ticket text.
 - Do not change the OverSire block of a description: the lines from "OverSire block ▾" to "OverSire block ▴". When you write a new description, keep the block at the end with no change.
 - Write the files for the tracker in your scratchpad folder if you have one, else in a temporary folder.
+{{if eq .Review.Mode "pr" -}}
+- Only `land` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
+{{else -}}
 - Only `land` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
+{{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.
 - In commit messages, add the trailer line `Item: <KEY>`, unless the repository has a different rule.

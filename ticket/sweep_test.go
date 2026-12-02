@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,5 +179,29 @@ func TestSweepBaseCommits(t *testing.T) {
 	}
 	if len(a12.OnBase) != 1 || a12.OnBase[0].Subject != "A-12: other work" || a1.Signal != SignalMerged {
 		t.Fatalf("%+v %s", a12.OnBase, a1.Signal)
+	}
+}
+
+// A review whose PRs are merged is merged, and the row keeps the PR links.
+func TestSweepPRMerged(t *testing.T) {
+	prs := []wire.ReviewPR{
+		{Repo: "o/app", Folder: "app", Number: 12, URL: "https://github.com/o/app/pull/12", Branch: "a-1", Base: "main", HeadSHA: "abc", State: wire.PRMerged},
+		{Repo: "o/lib", Folder: "lib", Number: 3, URL: "https://github.com/o/lib/pull/3", Branch: "a-1", Base: "main", HeadSHA: "def", State: wire.PROpen},
+	}
+	d := fakeSweepDaemon{reviews: map[string]wire.ReviewDetail{
+		"A-1": {Summary: wire.ReviewSummary{Key: "A-1", State: wire.ReviewMerged, Mode: wire.ReviewModePR, PRs: prs}},
+	}}
+	s, _ := sweepRig(t, d)
+	rep, err := s.Sweep(context.Background(), []string{"A-1"}, "")
+	if err != nil || len(rep.Rows) != 1 {
+		t.Fatal(rep, err)
+	}
+	r := rep.Rows[0]
+	if r.Signal != SignalMerged || len(r.PRs) != 2 || r.PRs[0].Number != 12 || r.PRs[1].State != wire.PROpen {
+		t.Fatalf("%+v", r)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"prs"`) {
+		t.Fatal(string(b))
 	}
 }

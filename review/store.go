@@ -33,6 +33,9 @@ type record struct {
 	Root     string     `json:"root,omitempty"`
 	Conflict bool       `json:"conflict,omitempty"`
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
+	// Mode is pr after a hand-off that opened pull requests. Empty: local.
+	Mode wire.ReviewMode `json:"mode,omitempty"`
+	PRs  []wire.ReviewPR `json:"prs,omitempty"`
 	// Approved is true after a plan round that approves. A new plan or a hand-off clears it.
 	Approved bool `json:"approved,omitempty"`
 	// Agent is the agent of the last known session, for a new session after it ended.

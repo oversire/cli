@@ -74,6 +74,7 @@ type SweepRow struct {
 	Approved  bool              `json:"approved"`
 	Group     string            `json:"group,omitempty"`
 	Repos     []wire.ReviewRepo `json:"repos,omitempty"`
+	PRs       []wire.ReviewPR   `json:"prs,omitempty"`
 	OnBase    []BaseCommit      `json:"onBase,omitempty"`
 	NotPushed []wire.NotPushed  `json:"notPushed,omitempty"`
 	LastWork  *time.Time        `json:"lastWork,omitempty"`
@@ -280,6 +281,7 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s: review: %v", key, err))
 		default:
 			r.Review, r.Repos, reviewAt = d.Summary.State, d.Summary.Repos, d.Summary.UpdatedAt
+			r.PRs = d.Summary.PRs
 			if n := len(d.Rounds); n > 0 && d.Rounds[n-1].Verdict == wire.VerdictApprove {
 				r.Approved = true
 			}

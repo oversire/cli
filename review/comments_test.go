@@ -2,8 +2,11 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,5 +259,52 @@ func TestAChangeClearsTheViewedMark(t *testing.T) {
 	}
 	if d, _ = r.Get(ctx, "APP-2", "", Fold{}); !d.Files[0].Viewed || d.Files[0].ViewedStale {
 		t.Fatalf("%+v", d.Files)
+	}
+}
+
+func prOf(folder, branch, head string, n int, state wire.PRState) wire.ReviewPR {
+	return wire.ReviewPR{Repo: "acme/" + folder, Folder: folder, Number: n, URL: "https://github.com/acme/" + folder + "/pull/" + strconv.Itoa(n),
+		Branch: branch, Base: "main", HeadSHA: head, State: state}
+}
+
+func TestReadyStoresPRs(t *testing.T) {
+	t.Parallel()
+	w, r, g := codeRig(t)
+	ctx := context.Background()
+	head := w.git(filepath.Join(g, "app"), "rev-parse", "HEAD")
+	pr := prOf("app", "app-1/work", head, 7, wire.PROpen)
+	s, err := r.Ready(ctx, "APP-1", wire.ReviewReady{Note: "PR open.", Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}})
+	if err != nil || s.Mode != wire.ReviewModePR || !reflect.DeepEqual(s.PRs, []wire.ReviewPR{pr}) {
+		t.Fatalf("%v %+v", err, s)
+	}
+	// A new engine on the same store reads them again.
+	d, err := r.engine(w.root).Get(ctx, "APP-1", "", Fold{})
+	if err != nil || d.Summary.Mode != wire.ReviewModePR || len(d.Summary.PRs) != 1 {
+		t.Fatalf("%v %+v", err, d.Summary)
+	}
+	row, ok := r.row(wire.KindReviewReady)
+	if !ok {
+		t.Fatal("no review.ready row")
+	}
+	var p struct {
+		Mode string `json:"mode"`
+		PRs  []int  `json:"prs"`
+	}
+	if err := json.Unmarshal(row.Payload, &p); err != nil || p.Mode != "pr" || !slices.Equal(p.PRs, []int{7}) {
+		t.Fatalf("%v %s", err, row.Payload)
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := cat.Problems(row); len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	// A local hand-off clears them.
+	if s, err = r.Ready(ctx, "APP-1", wire.ReviewReady{}); err != nil || s.Mode != "" || s.PRs != nil {
+		t.Fatalf("%v %+v", err, s)
+	}
+	if _, err := r.Ready(ctx, "APP-1", wire.ReviewReady{Mode: "x"}); !kindIs(err, server.Invalid) {
+		t.Fatal(err)
 	}
 }

@@ -52,6 +52,72 @@ type ReviewCommit struct {
 	Items   []string `json:"items,omitempty"`
 }
 
+// ReviewMode: local is the review in OverSire. pr is a GitHub pull request.
+type ReviewMode string
+
+const (
+	ReviewModeLocal ReviewMode = "local"
+	ReviewModePR    ReviewMode = "pr"
+)
+
+// PRState is the state of a pull request of a review.
+type PRState string
+
+const (
+	PROpen   PRState = "open"
+	PRMerged PRState = "merged"
+	PRClosed PRState = "closed"
+)
+
+// ReviewPR is one pull request of a review in pull request mode.
+type ReviewPR struct {
+	Repo    string  `json:"repo"` // owner/name
+	Folder  string  `json:"folder,omitempty"`
+	Number  int     `json:"number"`
+	URL     string  `json:"url"`
+	Branch  string  `json:"branch"`
+	Base    string  `json:"base"`
+	HeadSHA string  `json:"headSha"`
+	State   PRState `json:"state"`
+}
+
+// PRUpdate is the body of PUT /v1/reviews/{key}/prs.
+type PRUpdate struct {
+	PRs     []ReviewPR   `json:"prs"`
+	Cleanup bool         `json:"cleanup"`
+	Caller  *MergeCaller `json:"caller,omitempty"`
+}
+
+// PRUpdateResult is the answer of PUT /v1/reviews/{key}/prs. Kept is dirty, moved or working.
+type PRUpdateResult struct {
+	Key     string `json:"key"`
+	Merged  bool   `json:"merged"`
+	Removed bool   `json:"removed"`
+	Kept    string `json:"kept,omitempty"`
+}
+
+// ProjectReview is the data of the app call project.review and the args of project.setReview.
+type ProjectReview struct {
+	Project    string              `json:"project"`
+	Mode       string              `json:"mode"`      // auto, local or pr
+	Effective  string              `json:"effective"` // local, pr or unknown
+	Detected   string              `json:"detected"`
+	Root       string              `json:"root,omitempty"`
+	Repos      []ProjectReviewRepo `json:"repos"`
+	Merge      string              `json:"merge"` // squash, merge or rebase
+	LandMerges bool                `json:"landMerges"`
+	Cleanup    bool                `json:"cleanup"`
+	Line       string              `json:"line"`
+}
+
+// ProjectReviewRepo is one repo of the workspace folder of a project.
+type ProjectReviewRepo struct {
+	Folder        string `json:"folder"`
+	Repo          string `json:"repo,omitempty"`
+	Base          string `json:"base,omitempty"`
+	GithubDefault string `json:"githubDefault,omitempty"`
+}
+
 // ReviewRepo is one repo of a group that has a worktree.
 type ReviewRepo struct {
 	Name          string         `json:"name"`
@@ -90,6 +156,9 @@ type ReviewSummary struct {
 	UpdatedAt  time.Time      `json:"updatedAt"`
 	// Parts are the groups of a folded parent row: the sub-items in key order, then the parent.
 	Parts []ReviewPart `json:"parts,omitempty"`
+	// Mode is pr when the agent opened pull requests. Empty: local.
+	Mode ReviewMode `json:"mode,omitempty"`
+	PRs  []ReviewPR `json:"prs,omitempty"`
 }
 
 // ReviewPart is one group of a folded parent row.
@@ -319,6 +388,9 @@ type ReviewReady struct {
 	Kind ReviewKind `json:"kind,omitempty"`
 	Root string     `json:"root,omitempty"`
 	Note string     `json:"note,omitempty"`
+	// Mode is pr when the agent pushed the branches and opened the pull requests.
+	Mode ReviewMode `json:"mode,omitempty"`
+	PRs  []ReviewPR `json:"prs,omitempty"`
 }
 
 // MergeRequest is the body of POST /v1/reviews/{key}/merge.

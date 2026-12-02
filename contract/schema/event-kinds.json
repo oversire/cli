@@ -372,6 +372,20 @@
               "type": "string"
             },
             "maxItems": 20
+          },
+          "mode": {
+            "enum": [
+              "local",
+              "pr"
+            ]
+          },
+          "prs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxItems": 20
           }
         },
         "additionalProperties": false,

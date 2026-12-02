@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -200,5 +201,36 @@ func TestMergeCallerOnlyOnLoopback(t *testing.T) {
 	code, text = send(t, "POST", loop+"/v1/reviews/APP-1/merge", body)
 	if res := decodeAs[wire.MergeResult](t, text); code != 200 || !res.Merged {
 		t.Fatal(code, text)
+	}
+}
+
+func TestUpdatePRRoute(t *testing.T) {
+	t.Parallel()
+	w, r, g := codeRig(t)
+	wt := filepath.Join(g, "app")
+	pr := prOf("app", w.git(wt, "branch", "--show-current"), w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+		t.Fatal(err)
+	}
+	loop, tailnet := serve(t, r.Engine)
+	app := []string{"Authorization", "Bearer good"}
+	peer := []string{"Authorization", "Bearer peer"}
+	pr.State = wire.PRMerged
+	data, _ := json.Marshal(wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true})
+	if code, body := send(t, "PUT", tailnet+"/v1/reviews/APP-1/prs", string(data), peer...); code != 403 {
+		t.Fatal("a peer daemon writes", code, body)
+	}
+	if code, body := send(t, "PUT", tailnet+"/v1/reviews/APP-9/prs", string(data), app...); code != 404 {
+		t.Fatal(code, body)
+	}
+	if code, body := send(t, "PUT", tailnet+"/v1/reviews/APP-1/prs", `{"prs":[],"cleanup":true,"extra":1}`, app...); code != 400 {
+		t.Fatal(code, body)
+	}
+	code, body := send(t, "PUT", tailnet+"/v1/reviews/APP-1/prs", string(data), app...)
+	if res := decodeAs[wire.PRUpdateResult](t, body); code != 200 || res.Key != "APP-1" || !res.Merged || !res.Removed {
+		t.Fatal(code, body)
+	}
+	if code, body = send(t, "PUT", loop+"/v1/reviews/APP-1/prs", string(data)); code != 200 {
+		t.Fatal(code, body)
 	}
 }

@@ -20,6 +20,20 @@ var files embed.FS
 type Context struct {
 	Version, Machine, Cwd, Session, Harness string
 	Items                                   []string // the tickets bound to the session
+	Review                                  SkillReview
+}
+
+// UnknownReviewLine is the review line when the app does not tell how the project reviews code.
+const UnknownReviewLine = "- Review: unknown. Set the workspace folder in Project settings › Links."
+
+// SkillReview is how the project of the session reviews code (OVERSIRE-615). The app writes the line.
+// Mode is "pr", "local" or "unknown". An empty Mode is the local text with no line.
+type SkillReview struct {
+	Mode                string
+	Line                string
+	Base                string // the base branch of the PR; empty is the default of the repo
+	Merge               string // squash, merge or rebase
+	LandMerges, Cleanup bool
 }
 
 type Skill struct {

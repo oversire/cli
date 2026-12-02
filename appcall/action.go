@@ -17,7 +17,7 @@ type Action struct {
 var readActions = map[string]bool{
 	"item.get": true, "item.list": true, "item.history": true, "item.markdown": true,
 	"epic.list": true, "epic.show": true, "epic.plan": true,
-	"project.northStar": true, "project.statuses": true, "project.labels": true, "project.people": true,
+	"project.northStar": true, "project.review": true, "project.statuses": true, "project.labels": true, "project.people": true,
 	"search.all":  true,
 	"mirror.read": true, "people.get": true, "people.list": true, "question.list": true,
 	"queue.list": true, "run.explain": true, "run.log": true,

@@ -345,7 +345,7 @@ func (e *Engine) summary(g group, st groupState) wire.ReviewSummary {
 	case r != nil && r.Conflict,
 		r != nil && r.ReadyAt != nil && slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Merge == wire.MergeConflict }):
 		s.State = wire.ReviewConflict
-	case r != nil && r.MergedAt != nil && !slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 }):
+	case r != nil && r.MergedAt != nil && (r.Mode == wire.ReviewModePR || !slices.ContainsFunc(s.Repos, func(x wire.ReviewRepo) bool { return x.Ahead > 0 })):
 		s.State = wire.ReviewMerged
 	}
 	return s
@@ -413,6 +413,7 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 		e.save(r)
 	}
 	s.Round, s.Note, s.ReadyAt = len(r.Rounds), r.Note, r.ReadyAt
+	s.Mode, s.PRs = r.Mode, slices.Clone(r.PRs)
 	for _, c := range r.Comments {
 		switch c.State {
 		case wire.CommentPending:

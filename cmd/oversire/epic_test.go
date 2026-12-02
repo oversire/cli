@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -674,5 +675,104 @@ func TestEpicShowAndListHealth(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Health: off track.") {
 		t.Fatal(out)
+	}
+}
+
+func reviewAnswer(call wire.AppCall) wire.AppCallResult {
+	b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "auto", Effective: "pr", Detected: "The workspace folder is one git repo.",
+		Root: "/w", Merge: "squash", LandMerges: true, Cleanup: false,
+		Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Repo: "o/big-timer", Base: "dev", GithubDefault: "main"}, {Folder: "lib", GithubDefault: "main"}, {Folder: "x"}},
+		Line:  "- Review: pull request. Base: dev. Merge: squash. Land merges: yes."})
+	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "- Review: pull request. Base: dev. Merge: squash. Land merges: yes.", Data: b}
+}
+
+func TestProjectReviewShow(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.wd = "/w/sub"
+	app := appDaemon(t, c)
+	app.answer = reviewAnswer
+	if err := c.dispatch(context.Background(), []string{"project", "review"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `- Review: pull request. Base: dev. Merge: squash. Land merges: yes.
+Project: BIG
+Setting: auto. In use: pr. The workspace folder is one git repo.
+Merge: squash. Land merges: on. Remove the group after the merge: off.
+Base of big-timer: dev
+Base of lib: GitHub default (main)
+Base of x: GitHub default
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+	if call := app.last(t); call.Action != "project.review" || string(call.Args) != `{"dirs":["/w/sub"]}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"project", "review", "big", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); string(call.Args) != `{"dirs":["/w/sub"],"project":"BIG"}` || !strings.Contains(out.String(), `"effective\\": \\"pr\\"`) && !strings.Contains(out.String(), "effective") {
+		t.Fatal(string(call.Args), out)
+	}
+}
+
+func TestProjectReviewSet(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.wd = "/w"
+	app := appDaemon(t, c)
+	app.answer = reviewAnswer
+	args := []string{"project", "review", "big", "--mode", "pr", "--base", "cli=dev", "--base", "lib=", "--merge", "rebase", "--land-merge", "off", "--cleanup", "on"}
+	if err := c.dispatch(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	call := app.last(t)
+	if call.Action != "project.setReview" || app.count() != 1 {
+		t.Fatal(call.Action, app.count())
+	}
+	var got map[string]any
+	json.Unmarshal(call.Args, &got)
+	want := map[string]any{"project": "BIG", "mode": "pr", "bases": map[string]any{"cli": "dev", "lib": ""}, "merge": "rebase", "landMerges": false, "cleanup": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+	if !strings.Contains(out.String(), "Project: BIG") {
+		t.Fatal(out)
+	}
+
+	// No project: the app finds it from the folder first.
+	app.calls = nil
+	if err := c.dispatch(context.Background(), []string{"project", "review", "--mode", "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.count() != 2 || app.calls[0].Action != "project.review" || app.calls[1].Action != "project.setReview" ||
+		string(app.calls[1].Args) != `{"mode":"local","project":"BIG"}` {
+		t.Fatal(app.calls)
+	}
+	// An agent run names the agent.
+	app.calls = nil
+	if err := c.dispatch(context.Background(), []string{"project", "review", "BIG", "--cleanup", "off", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Agent != "claude s1" {
+		t.Fatalf("%+v", call)
+	}
+}
+
+func TestProjectReviewBadFlags(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = reviewAnswer
+	for _, args := range [][]string{
+		{"--mode", "both"}, {"--merge", "fast"}, {"--land-merge", "yes"}, {"--cleanup", "1"},
+		{"--base", "cli"}, {"--base", "=dev"}, {"BIG", "OTHER"}, {"--project", "OTHER", "BIG", "--mode", "pr"}, {"--nope"},
+	} {
+		err := c.dispatch(context.Background(), append([]string{"project", "review"}, args...))
+		if e, ok := errors.AsType[*exitError](err); !ok || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if app.count() != 0 {
+		t.Fatal("a bad call reached the app")
 	}
 }

@@ -731,3 +731,60 @@ func TestTicketBindSkipsAnotherSession(t *testing.T) {
 		t.Fatalf("%d calls\n%s", calls, out)
 	}
 }
+
+// With no app, the skill still loads. It tells that the review mode is unknown, and the text is the local text.
+func TestTicketSkillNoApp(t *testing.T) {
+	c, out := ticketTest(t)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	if err := c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: port}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ticket([]string{"skill", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Folder: /w.\n"+ticket.UnknownReviewLine+"\n") {
+		t.Fatal(out)
+	}
+	if strings.Contains(out.String(), "pull request mode") {
+		t.Fatal(out)
+	}
+	out.Reset()
+	if err := c.ticket([]string{"skill", "land"}); err != nil || !strings.Contains(out.String(), "a local merge and Done") {
+		t.Fatal(err, out)
+	}
+}
+
+// The app tells the mode. The skill prints its line and follows the mode.
+func TestTicketSkillReviewLine(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home, c.wd = t.TempDir(), "/w"
+	app := appDaemon(t, c)
+	line := "- Review: pull request. Base: dev. Merge: squash. Land merges: yes."
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", LandMerges: true, Cleanup: true,
+			Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: line, Data: b}
+	}
+	if err := c.ticket([]string{"new", "BIG-3", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.ticket([]string{"skill", "work", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "opens a ready PR into dev.") {
+		t.Fatal(out)
+	}
+	if a := app.args(t); a["key"] != "BIG-3" || a["dirs"].([]any)[0] != "/w" {
+		t.Fatal(a)
+	}
+	out.Reset()
+	if err := c.ticket([]string{"skill", "--session", "s1"}); err != nil || !strings.Contains(out.String(), "Folder: /w.\n"+line+"\n- Tickets of this session: BIG-3.") {
+		t.Fatal(err, out)
+	}
+}

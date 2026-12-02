@@ -17,11 +17,11 @@ Run `oversire item list --project <PROJECT> --group progress,review,blocked --li
 - Run `oversire ticket sweep <KEY>... --json` with the keys of step 2.
 - Run it one more time with `--project <PROJECT>` and no keys. This finds local work whose item is not started. These items are the orphans.
 
-Each row has a signal: merged, conflict, approved, ready, working, stalled, open or none. It also has the sessions, the review state, the worktree group, the repos and the commits on the base branches.
+Each row has a signal: merged, conflict, approved, ready, working, stalled, open or none. It also has the sessions, the review state, the PR links, the worktree group, the repos and the commits on the base branches.
 
 ## 4. Check the PRs
 
-For a repository with a remote, run `gh pr list --search <KEY> --state all`. A merged PR counts as merged.
+A row with PR links shows the PR state from OverSire. A merged PR counts as merged. Run `gh pr list --search <KEY> --state all` only for keys with no PR links, and only for a repository with a remote.
 
 ## 5. Sort into buckets
 

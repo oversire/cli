@@ -188,6 +188,37 @@
       },
       "required": ["vendor", "binary", "action"],
       "additionalProperties": false
+    },
+    "ProjectReview": {
+      "description": "The data of the app call project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "minLength": 1 },
+        "mode": { "enum": ["auto", "local", "pr"] },
+        "effective": { "enum": ["local", "pr", "unknown"] },
+        "detected": { "type": "string" },
+        "root": { "description": "The workspace folder of the project.", "type": "string" },
+        "repos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "folder": { "type": "string", "minLength": 1 },
+              "repo": { "description": "owner/name.", "type": "string" },
+              "base": { "description": "The base branch of the setting. Absent: the GitHub default.", "type": "string" },
+              "githubDefault": { "type": "string" }
+            },
+            "required": ["folder"],
+            "additionalProperties": false
+          }
+        },
+        "merge": { "enum": ["squash", "merge", "rebase"] },
+        "landMerges": { "description": "An agent may merge the pull request when CI passes.", "type": "boolean" },
+        "cleanup": { "description": "Remove the worktree group after the merge.", "type": "boolean" },
+        "line": { "type": "string" }
+      },
+      "required": ["project", "mode", "effective", "detected", "repos", "merge", "landMerges", "cleanup", "line"],
+      "additionalProperties": false
     }
   }
 }

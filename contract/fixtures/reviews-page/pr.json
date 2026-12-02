@@ -1,0 +1,37 @@
+{
+  "reviews": [
+    {
+      "key": "BIG-3",
+      "kind": "code",
+      "title": "Export hours as CSV",
+      "machine": "mba",
+      "state": "ready",
+      "round": 0,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/BTD/big-timer",
+      "group": ".wt/big-3",
+      "repos": [
+        { "name": "big-timer", "branch": "big-3/export-csv", "base": "main", "ahead": 2, "behind": 0, "added": 88, "removed": 4, "files": 3, "dirty": false, "merge": "fastForward" }
+      ],
+      "subitems": [],
+      "note": "Ready for review.",
+      "readyAt": "2026-11-20T10:00:00Z",
+      "updatedAt": "2026-11-20T10:00:00Z",
+      "mode": "pr",
+      "prs": [
+        {
+          "repo": "Big-Time-Data/big-timer",
+          "folder": "big-timer",
+          "number": 214,
+          "url": "https://github.com/Big-Time-Data/big-timer/pull/214",
+          "branch": "big-3/export-csv",
+          "base": "main",
+          "headSha": "9d1e07a2c0ff",
+          "state": "open"
+        }
+      ]
+    }
+  ],
+  "notPushed": []
+}

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +60,9 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 	if !validKey(key) {
 		return res, server.Refuse(server.Invalid, "The key %q is not valid.", key)
 	}
+	if e.prMode(key) {
+		return res, errPRMode
+	}
 	var self wire.DaemonSession
 	if m.Caller != nil {
 		if m.Caller.Empty() {
@@ -84,6 +88,9 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 		parts = []part{{key: key, g: g}}
 	}
 	for i := range parts {
+		if e.prMode(parts[i].key) {
+			return res, errPRMode
+		}
 		if m.Caller != nil {
 			if err := e.checkAgentMerge(parts[i].key); err != nil {
 				return res, err
@@ -232,7 +239,7 @@ parts:
 		if m.RemoveGroup {
 			var errs []string
 			for _, p := range parts {
-				if err := e.removeGroup(ctx, p.g); err != nil {
+				if err := e.removeGroup(ctx, p.g, false); err != nil {
 					errs = append(errs, prefix(p.key)+err.Error())
 				}
 			}
@@ -251,6 +258,125 @@ parts:
 	}
 	res.NotPushed = e.notPushed(ctx, roots)
 	return res, nil
+}
+
+var errPRMode = server.Refuse(server.Conflict, "This review is a pull request. Run oversire review merge, which merges the PR on GitHub.")
+
+// prMode tells if the code review of key lands as a pull request.
+func (e *Engine) prMode(key string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := e.recs[id(wire.ReviewCode, key)]
+	return r != nil && r.Mode == wire.ReviewModePR
+}
+
+// UpdatePR keeps the state of the pull requests of the code review of key. When all are merged, the review is merged.
+// With u.Cleanup it then removes the group, but only when the group is safe: no session other than the caller
+// works in it, each worktree is clean, and each branch tip is the head of its pull request. Else Kept names the reason.
+func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wire.PRUpdateResult, error) {
+	res := wire.PRUpdateResult{Key: key}
+	if !validKey(key) {
+		return res, server.Refuse(server.Invalid, "The key %q is not valid.", key)
+	}
+	var self wire.DaemonSession
+	if u.Caller != nil {
+		if u.Caller.Empty() {
+			return res, server.Refuse(server.Invalid, "Give the session of the caller.")
+		}
+		self, _ = u.Caller.Find(e.d.Sessions.All())
+	}
+	e.send.Lock()
+	defer e.send.Unlock()
+	e.mu.Lock()
+	r := e.recs[id(wire.ReviewCode, key)]
+	if r == nil || r.Mode != wire.ReviewModePR {
+		e.mu.Unlock()
+		return res, server.Refuse(server.NotFound, "%s has no review in pull request mode.", key)
+	}
+	for _, p := range u.PRs {
+		i := slices.IndexFunc(r.PRs, func(x wire.ReviewPR) bool { return x.Repo == p.Repo && x.Number == p.Number })
+		if i < 0 {
+			r.PRs = append(r.PRs, p)
+			continue
+		}
+		if p.Folder == "" {
+			p.Folder = r.PRs[i].Folder
+		}
+		r.PRs[i] = p
+	}
+	prs := slices.Clone(r.PRs)
+	merged := len(prs) > 0 && !slices.ContainsFunc(prs, func(p wire.ReviewPR) bool { return p.State != wire.PRMerged })
+	first := merged && r.MergedAt == nil
+	if first {
+		now := e.now()
+		r.MergedAt, r.Conflict = &now, false
+		e.changed(r, wire.EventReviewMerged)
+	} else {
+		e.changed(r, wire.EventReviewChanged)
+	}
+	root := r.Root
+	e.mu.Unlock()
+	res.Merged = merged
+	if !merged {
+		return res, nil
+	}
+	g, haveGroup := e.groupOf(ctx, key)
+	if first {
+		var names []string
+		for _, p := range prs {
+			names = append(names, cmp.Or(p.Folder, p.Repo))
+		}
+		rel := ".wt/" + strings.ToLower(key)
+		if haveGroup {
+			rel = g.Rel()
+		}
+		e.event(key, fmt.Sprintf("review:code:%s:shipped:%d", key, e.d.Clock().UnixMilli()), wire.KindItemShipped, wire.ActorSystem,
+			"Shipped "+strings.Join(names, ", "), map[string]any{"repos": names, "group": rel})
+	}
+	if !u.Cleanup {
+		return res, nil
+	}
+	if !haveGroup {
+		res.Removed = root != ""
+		return res, nil
+	}
+	if res.Kept = e.unsafeToRemove(ctx, g, prs, self.ID); res.Kept != "" {
+		return res, nil
+	}
+	if err := e.removeGroup(ctx, g, true); err != nil {
+		return res, server.Refuse(server.Conflict, "The PRs are merged, but the group stays: %v", err)
+	}
+	res.Removed = true
+	return res, nil
+}
+
+// unsafeToRemove gives why the group g must stay (working, dirty or moved), or "" when it is safe to remove.
+func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewPR, self string) string {
+	if _, busy := e.workingSession(g.Key(), g.Dir(), self); busy {
+		return "working"
+	}
+	git := e.d.Git
+	for _, name := range g.Repos {
+		wt := g.worktree(name)
+		if out, err := git.Run(ctx, wt, "status", "--porcelain"); err != nil || out != "" {
+			return "dirty"
+		}
+		tip, err := git.Run(ctx, wt, "rev-parse", "HEAD")
+		if err != nil {
+			return "moved"
+		}
+		branch, _ := git.Run(ctx, wt, "branch", "--show-current")
+		i := slices.IndexFunc(prs, func(p wire.ReviewPR) bool { return p.Folder == name || p.Folder == "" && p.Branch == branch })
+		if i < 0 || !sameSHA(tip, prs[i].HeadSHA) {
+			return "moved"
+		}
+	}
+	return ""
+}
+
+// sameSHA tells if the two ids name one commit. One of them may be short.
+func sameSHA(a, b string) bool {
+	return len(a) >= 4 && len(b) >= 4 && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
 // mergeOrder gives the parts of a merge of items from the review of parent: each item is parent or one of its
@@ -406,7 +532,12 @@ func (e *Engine) conflict(key string, state bool) {
 
 // removeGroup removes each worktree and its merged branch, then the links, then the empty group folder.
 // It never removes a folder with its contents: git removes the worktrees, and a folder that is not empty stays.
-func (e *Engine) removeGroup(ctx context.Context, g group) error {
+// With force, the branch goes with git branch -D. A squash merge leaves the branch ahead of its base.
+func (e *Engine) removeGroup(ctx context.Context, g group, force bool) error {
+	del := "-d"
+	if force {
+		del = "-D"
+	}
 	git := e.d.Git
 	var errs []string
 	for _, name := range g.Repos {
@@ -420,7 +551,7 @@ func (e *Engine) removeGroup(ctx context.Context, g group) error {
 			continue
 		}
 		if branch != "" {
-			if _, err := git.Run(ctx, g.primary(name), "branch", "-d", branch); err != nil {
+			if _, err := git.Run(ctx, g.primary(name), "branch", del, branch); err != nil {
 				errs = append(errs, err.Error())
 			}
 		}
