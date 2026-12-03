@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -751,7 +752,7 @@ func NewMachineSetup() Detector {
 func MachineRepo(machine string) string { return "machine:" + machine }
 
 func under(p, base string) bool {
-	p, base = path.Clean(p), path.Clean(base)
+	p, base = path.Clean(filepath.ToSlash(p)), path.Clean(filepath.ToSlash(base))
 	return p == base || strings.HasPrefix(p, strings.TrimSuffix(base, "/")+"/")
 }
 
