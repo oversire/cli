@@ -3,6 +3,7 @@ package testmap
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -20,7 +21,7 @@ func TestCargoBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(run.calls) != 1 || !slices.Contains(run.calls[0], "--no-deps") || !slices.Contains(run.calls[0], "/ROOT/Cargo.toml") {
+	if len(run.calls) != 1 || !slices.Contains(run.calls[0], "--no-deps") || !slices.Contains(run.calls[0], filepath.Join("/ROOT", "Cargo.toml")) {
 		t.Fatalf("calls = %v", run.calls)
 	}
 	var names []string

@@ -3,6 +3,7 @@ package testmap
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -31,7 +32,7 @@ func TestXcodeBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(run.calls) != 1 || run.calls[0][0] != "plutil" || run.calls[0][len(run.calls[0])-1] != "testdata/xcode/App.xcodeproj/project.pbxproj" {
+	if len(run.calls) != 1 || run.calls[0][0] != "plutil" || run.calls[0][len(run.calls[0])-1] != filepath.Join("testdata", "xcode", "App.xcodeproj", "project.pbxproj") {
 		t.Fatalf("calls = %v", run.calls)
 	}
 	if len(g.Units) != 2 {
