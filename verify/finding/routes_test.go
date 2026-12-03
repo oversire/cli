@@ -143,3 +143,38 @@ func TestFindingsRoutesForwardToHome(t *testing.T) {
 		t.Fatal("the member wrote an event")
 	}
 }
+
+func TestFindingsAIRoute(t *testing.T) {
+	rg := serve(t, "")
+	rg.do(t, "POST", "/v1/verify/findings/run", "")
+	page, _ := rg.st.List(Query{})
+	id := page.Findings[0].ID
+	rows, told := len(rg.ev.rows), len(rg.told)
+	body := `{"week":"2026-W50","at":"2026-12-07T09:05:00Z","model":"m","findings":[{"id":"` + id + `","rank":1,"why":"w","fix":"workOrder","fixShape":"timeout"},` +
+		`{"id":"vf_none","rank":2,"why":"x","fix":"item"}],"note":{"text":"a\nb","period":{"since":"2026-11-30T00:00:00Z","until":"2026-12-07T00:00:00Z"}}}`
+	code, b := rg.do(t, "POST", "/v1/verify/findings/ai", body)
+	if code != 200 || strings.TrimSpace(string(b)) != `{"updated":1}` {
+		t.Fatalf("ai: %d %s", code, b)
+	}
+	if len(rg.told) != told+1 || rg.told[told].Rank != 1 || len(rg.ev.rows) != rows {
+		t.Fatalf("told %d rows %d", len(rg.told)-told, len(rg.ev.rows)-rows)
+	}
+	for name, bad := range map[string]string{"fix": strings.Replace(body, `"workOrder"`, `"patch"`, 1), "json": `{`, "week": strings.Replace(body, "2026-W50", "W50", 1)} {
+		if code, b := rg.do(t, "POST", "/v1/verify/findings/ai", bad); code != 400 {
+			t.Fatalf("%s: %d %s", name, code, b)
+		}
+	}
+	code, b = rg.do(t, "GET", "/v1/verify/note", "")
+	var n wire.VerifyNote
+	json.Unmarshal(b, &n)
+	if code != 200 || n.Week != "2026-W50" || n.Text != "a\nb" || n.Since == nil {
+		t.Fatalf("note: %d %s", code, b)
+	}
+}
+
+func TestVerifyNoteRoute404WhenEmpty(t *testing.T) {
+	rg := serve(t, "")
+	if code, b := rg.do(t, "GET", "/v1/verify/note", ""); code != 404 || !strings.Contains(string(b), "no note") {
+		t.Fatalf("got %d %s", code, b)
+	}
+}

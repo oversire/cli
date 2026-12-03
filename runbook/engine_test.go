@@ -290,8 +290,17 @@ func TestLinearRunToDone(t *testing.T) {
 	if r.Steps[0].Note != "3 sub-items." || r.Steps[0].Ended == nil {
 		t.Fatalf("plan %+v", r.Steps[0])
 	}
+	if _, ok := g.e.RunEnd(r.ID); ok {
+		t.Fatal("an open run has an end")
+	}
 	r = g.done(t, r.ID, "build", wire.VerdictDone, "")
 	expect(t, r, wire.RunDone, "", "plan.1:done build.1:done")
+	if end, ok := g.e.RunEnd(r.ID); !ok || !end.Equal(r.Updated) {
+		t.Fatalf("end %v %v", end, ok)
+	}
+	if _, ok := g.e.RunEnd("rb_none"); ok {
+		t.Fatal("an unknown run has an end")
+	}
 	if g.l.count() != 2 || g.frameCount() < 3 {
 		t.Fatalf("%d launches, %d frames", g.l.count(), g.frameCount())
 	}

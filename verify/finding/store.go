@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,11 @@ import (
 )
 
 const (
-	fixedKeep    = 90 * 24 * time.Hour
+	fixedKeep = 90 * 24 * time.Hour
+	// backAfter is the time after the end of the fix run. Evidence from a later run opens the finding again.
+	backAfter = 24 * time.Hour
+	// fixWait is the time that a finding with no known end of the fix stays in progress.
+	fixWait      = 14 * 24 * time.Hour
 	defaultLimit = 100
 	maxLimit     = 500
 )
@@ -28,13 +33,27 @@ const (
 var (
 	ErrNotFound = errors.New("finding: not found")
 	ErrBadState = errors.New("finding: bad state change")
+	ErrBadAI    = errors.New("finding: bad AI write")
 )
 
-// badState is a refused state change with the text for the caller.
-type badState string
+// refusal is a refused change with the text for the caller.
+type refusal struct {
+	kind error
+	text string
+}
 
-func (e badState) Error() string        { return string(e) }
-func (e badState) Is(target error) bool { return target == ErrBadState }
+func (e refusal) Error() string        { return e.text }
+func (e refusal) Is(target error) bool { return target == e.kind }
+
+func badState(text string) error { return refusal{ErrBadState, text} }
+func badAI(text string) error    { return refusal{ErrBadAI, text} }
+
+var weekPattern = regexp.MustCompile(`^[0-9]{4}-W[0-9]{2}$`)
+
+// RunEnds gives the end time of a runbook run. ok is false when the run is not known or did not end.
+type RunEnds interface {
+	RunEnd(id string) (end time.Time, ok bool)
+}
 
 // Query picks findings. Empty fields match all.
 type Query struct {
@@ -48,6 +67,9 @@ type Query struct {
 
 // Store keeps the findings in <data>/findings.db.
 type Store struct {
+	// RunEnds gives the end of the fix run of a finding in progress. nil: the end is never known.
+	RunEnds RunEnds
+
 	db  *sql.DB
 	now func() time.Time
 }
@@ -69,7 +91,9 @@ func OpenStore(path string, now func() time.Time) (*Store, error) {
 		CREATE TABLE IF NOT EXISTS findings (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, detector TEXT NOT NULL, repo TEXT NOT NULL,
 			subject TEXT NOT NULL, state TEXT NOT NULL, changed INTEGER NOT NULL, body TEXT NOT NULL);
 		CREATE INDEX IF NOT EXISTS findings_detector ON findings(detector, repo, state);
-		CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`)
+		CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS notes (week TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL,
+			since INTEGER, until INTEGER);`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("finding: open %s: %w", path, err)
@@ -101,6 +125,7 @@ func scan(r row) (wire.VerifyFinding, error) {
 }
 
 type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 	Exec(query string, args ...any) (sql.Result, error)
 }
@@ -132,24 +157,67 @@ func put(q querier, f wire.VerifyFinding) error {
 func (s *Store) Get(id string) (wire.VerifyFinding, bool, error) { return get(s.db, id) }
 
 // Upsert writes the finding of a candidate. A new key makes a `new` finding and opened is true. A `fixed` finding opens again.
-// An `ignored` finding stays ignored until its `until` time. The evidence of each finding is the newest.
+// An `ignored` finding stays ignored until its `until` time. An `inProgress` finding opens again by the rule of back.
+// The evidence of each finding is the newest. The AI fields stay, and the AI fix replaces the fix of the detector.
 func (s *Store) Upsert(c Candidate) (f wire.VerifyFinding, opened bool, err error) {
+	f, opened, _, err = s.upsert(c)
+	return f, opened, err
+}
+
+// upsert is Upsert. reason tells why the finding opened again, or is empty.
+func (s *Store) upsert(c Candidate) (f wire.VerifyFinding, opened bool, reason string, err error) {
 	id, now := FindingID(c.Detector, c.Repo, c.Subject), s.now().UTC()
 	old, ok, err := get(s.db, id)
 	if err != nil {
-		return f, false, err
+		return f, false, "", err
 	}
 	f = old
 	if !ok {
 		f = wire.VerifyFinding{ID: id, Repo: c.Repo, Detector: c.Detector, Subject: c.Subject, State: wire.FindingNew, OpenedAt: now, ChangedBy: wire.ByDetector}
 	}
-	f.Severity, f.Title, f.Evidence, f.Minutes30d, f.Fix, f.Rule, f.Workflow = c.Severity, c.Title, c.Evidence, c.Minutes30d, c.Fix, c.Rule, c.Workflow
+	f.Severity, f.Title, f.Evidence, f.Minutes30d, f.Rule, f.Workflow = c.Severity, c.Title, c.Evidence, c.Minutes30d, c.Rule, c.Workflow
+	if f.AIAt == nil {
+		f.Fix = c.Fix
+	}
 	f.LastSeen = &now
-	switch {
-	case ok && f.State == wire.FindingFixed, ok && f.State == wire.FindingIgnored && f.Until != nil && !now.Before(*f.Until):
+	if ok {
+		switch {
+		case f.State == wire.FindingFixed:
+			reason = "The waste came back."
+		case f.State == wire.FindingIgnored && f.Until != nil && !now.Before(*f.Until):
+			reason = "The time to ignore the finding ended."
+		case f.State == wire.FindingInProgress:
+			reason = s.back(f, c, now)
+		}
+	}
+	if reason != "" {
 		f.State, f.ChangedAt, f.ChangedBy, f.Reason, f.Until = wire.FindingOpen, &now, wire.ByDetector, "", nil
 	}
-	return f, !ok, put(s.db, f)
+	return f, !ok, reason, put(s.db, f)
+}
+
+// back tells why a finding in progress opens again, or gives "". With a known end of the fix run, evidence from a run that
+// started more than 24 h after the end opens it. Else it opens 14 days after the change to inProgress.
+// The runbook run lives on the daemon that ran it. When that is not this daemon, the end is not known and the 14 days apply.
+func (s *Store) back(f wire.VerifyFinding, c Candidate, now time.Time) string {
+	if f.Run != "" && s.RunEnds != nil {
+		if end, ok := s.RunEnds.RunEnd(f.Run); ok {
+			for _, r := range c.Evidence.Runs {
+				if r.At != nil && r.At.After(end.Add(backAfter)) {
+					return "The waste came back after the fix."
+				}
+			}
+			return ""
+		}
+	}
+	since := f.OpenedAt
+	if f.ChangedAt != nil {
+		since = *f.ChangedAt
+	}
+	if !now.Before(since.Add(fixWait)) {
+		return "The fix did not end in 14 days."
+	}
+	return ""
 }
 
 // Resolve marks the active findings of the detector in the repo as fixed, unless their subject is in seen.
@@ -175,7 +243,7 @@ func (s *Store) Resolve(detector, repo string, seen []string, at time.Time) ([]w
 
 // Active gives the new, open and in-progress findings of the detector in the repo.
 func (s *Store) Active(detector, repo string) ([]wire.VerifyFinding, error) {
-	return s.read("SELECT body FROM findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
+	return read(s.db, "SELECT body FROM findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
 }
 
 // ActiveCount gives the number of new, open and in-progress findings of the repo. An error gives 0.
@@ -203,8 +271,8 @@ func (s *Store) ActiveRepos(detector string) ([]string, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) read(query string, args ...any) ([]wire.VerifyFinding, error) {
-	rows, err := s.db.Query(query, args...)
+func read(q querier, query string, args ...any) ([]wire.VerifyFinding, error) {
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +311,7 @@ func rank(s wire.VerifySeverity) int {
 // List gives a page of the findings that match q: high severity first, then the most minutes. Counts cover all states of the
 // findings that match the repos and orgs of q.
 func (s *Store) List(q Query) (wire.VerifyFindingsPage, error) {
-	all, err := s.read("SELECT body FROM findings ORDER BY id")
+	all, err := read(s.db, "SELECT body FROM findings ORDER BY id")
 	if err != nil {
 		return wire.VerifyFindingsPage{}, err
 	}
@@ -288,7 +356,11 @@ func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire
 		return f, ErrNotFound
 	}
 	switch ch.State {
-	case wire.FindingNew, wire.FindingOpen, wire.FindingInProgress:
+	case wire.FindingNew, wire.FindingOpen:
+	case wire.FindingInProgress:
+		if ch.Item == "" && ch.Session == "" && f.Item == "" && f.Session == "" {
+			return f, badState("Give an item or a session for a finding in progress.")
+		}
 	case wire.FindingFixed:
 		if by != string(wire.ByDetector) {
 			return f, badState("Only the detector sets a finding to fixed.")
@@ -312,7 +384,121 @@ func (s *Store) SetState(id string, ch wire.VerifyFindingPatch, by string) (wire
 	if ch.Run != "" {
 		f.Run = ch.Run
 	}
+	if ch.Session != "" {
+		f.Session = ch.Session
+	}
+	if ch.PR != "" {
+		f.PR = ch.PR
+	}
 	return f, put(s.db, f)
+}
+
+func validAI(in wire.VerifyFindingsAI) error {
+	if !weekPattern.MatchString(in.Week) {
+		return badAI(fmt.Sprintf("The week %q is not an ISO week such as 2026-W50.", in.Week))
+	}
+	for _, a := range in.Findings {
+		switch {
+		case a.ID == "":
+			return badAI("Each finding needs an id.")
+		case a.Rank < 1:
+			return badAI(fmt.Sprintf("The rank of %s is less than 1.", a.ID))
+		case !a.Fix.Valid():
+			return badAI(fmt.Sprintf("The fix %q of %s is not workOrder, item or mapChange.", a.Fix, a.ID))
+		case a.FixShape != "" && !a.FixShape.Valid():
+			return badAI(fmt.Sprintf("The fix shape %q of %s is not timeout, concurrency, cache, guard or other.", a.FixShape, a.ID))
+		}
+	}
+	if in.Note != nil && strings.TrimSpace(in.Note.Text) == "" {
+		return badAI("The note has no text.")
+	}
+	return nil
+}
+
+// PutAI writes the result of the weekly AI job. It refuses all of in with ErrBadAI when one part is bad. It writes the AI fields
+// of each finding that in names and keeps the state. It skips an unknown id. A new rank list removes the rank of the other
+// active findings. A missing note keeps the old note. updated counts the named findings. changed holds all findings that
+// changed.
+func (s *Store) PutAI(in wire.VerifyFindingsAI) (updated int, changed []wire.VerifyFinding, err error) {
+	if err := validAI(in); err != nil {
+		return 0, nil, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback()
+	at := in.At.UTC()
+	named := map[string]int{}
+	for _, a := range in.Findings {
+		f, ok, err := get(tx, a.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !ok {
+			continue
+		}
+		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = a.Rank, a.Why, a.Fix, a.FixShape, a.Diff, a.Steps, &at, in.Model
+		if err := put(tx, f); err != nil {
+			return 0, nil, err
+		}
+		if i, ok := named[f.ID]; ok {
+			changed[i] = f
+			continue
+		}
+		named[f.ID] = len(changed)
+		changed = append(changed, f)
+	}
+	updated = len(changed)
+	if len(in.Findings) > 0 {
+		all, err := read(tx, "SELECT body FROM findings WHERE state IN ('new', 'open', 'inProgress') ORDER BY id")
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, f := range all {
+			if _, ok := named[f.ID]; ok || f.Rank == 0 {
+				continue
+			}
+			f.Rank = 0
+			if err := put(tx, f); err != nil {
+				return 0, nil, err
+			}
+			changed = append(changed, f)
+		}
+	}
+	if n := in.Note; n != nil {
+		_, err := tx.Exec(`INSERT INTO notes (week, text, at, model, since, until) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(week) DO UPDATE SET text = excluded.text, at = excluded.at, model = excluded.model, since = excluded.since, until = excluded.until`,
+			in.Week, n.Text, at.UnixMilli(), in.Model, n.Period.Since.UnixMilli(), n.Period.Until.UnixMilli())
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	return updated, changed, tx.Commit()
+}
+
+// Note gives the newest What changed note. ok is false when there is none.
+func (s *Store) Note() (n wire.VerifyNote, ok bool, err error) {
+	var at int64
+	var since, until sql.NullInt64
+	err = s.db.QueryRow("SELECT week, text, at, model, since, until FROM notes ORDER BY at DESC, week DESC LIMIT 1").
+		Scan(&n.Week, &n.Text, &at, &n.Model, &since, &until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, false, nil
+	}
+	if err != nil {
+		return n, false, err
+	}
+	n.At = time.UnixMilli(at).UTC()
+	if since.Valid {
+		t := time.UnixMilli(since.Int64).UTC()
+		n.Since = &t
+	}
+	if until.Valid {
+		t := time.UnixMilli(until.Int64).UTC()
+		n.Until = &t
+	}
+	return n, true, nil
 }
 
 // Prune drops the fixed findings that are 90 days old.

@@ -1,0 +1,36 @@
+{
+  "week": "2026-W50",
+  "at": "2026-12-07T09:05:00Z",
+  "model": "claude-opus-5-5",
+  "findings": [
+    {
+      "id": "vf_5e1a7c9b2d4f6081",
+      "rank": 1,
+      "why": "The release job has no timeout-minutes, so GitHub stops it only after 6 hours of each job. The two runs waited on the notarization step until a person cancelled them.",
+      "fix": "workOrder",
+      "fixShape": "timeout",
+      "diff": "--- a/.github/workflows/release.yml\n+++ b/.github/workflows/release.yml\n@@ -3,4 +3,5 @@ jobs:\n   release:\n     runs-on: macos-15\n+    timeout-minutes: 30\n     steps:\n",
+      "steps": [
+        "Add timeout-minutes: 30 to the release job.",
+        "Run Verify.",
+        "Open a PR."
+      ]
+    },
+    {
+      "id": "vf_0a1b2c3d4e5f6071",
+      "rank": 2,
+      "why": "Most second attempts are manual reruns after the notify-pro job fails with HTTP 502. The code passes each time.",
+      "fix": "item",
+      "steps": [
+        "Add a retry with backoff to notify-pro."
+      ]
+    }
+  ],
+  "note": {
+    "text": "Two hung trebi-ui release runs make 54% of the minutes of this week.\ntrebi ran 13 of 35 runs a second time (37%).",
+    "period": {
+      "since": "2026-11-30T00:00:00Z",
+      "until": "2026-12-07T00:00:00Z"
+    }
+  }
+}

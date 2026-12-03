@@ -154,7 +154,7 @@ func (r *Runner) apply(d Detector, in Input, long []ciRun, rep *Report) error {
 		if err != nil {
 			return err
 		}
-		f, opened, err := r.st.Upsert(c)
+		f, opened, reason, err := r.st.upsert(c)
 		if err != nil {
 			return err
 		}
@@ -165,10 +165,6 @@ func (r *Runner) apply(d Detector, in Input, long []ciRun, rep *Report) error {
 			r.notify(f)
 		case had && before.State != f.State:
 			rep.Changed++
-			reason := "The waste came back."
-			if before.State == wire.FindingIgnored {
-				reason = "The time to ignore the finding ended."
-			}
 			r.emit(changedDraft(f, before.State, string(wire.ByDetector), reason))
 			r.notify(f)
 		}

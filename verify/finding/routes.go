@@ -11,7 +11,11 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const maxBody = 1 << 16
+const (
+	maxBody = 1 << 16
+	// maxAIBody holds 40 findings with diffs.
+	maxAIBody = 1 << 20
+)
 
 // Routes are the /v1/verify/findings routes. Home keeps the findings, so a member forwards.
 type Routes struct {
@@ -33,6 +37,8 @@ func (r *Routes) Routes() []server.Route {
 	routes := []server.Route{
 		{Pattern: "GET /v1/verify/findings", Access: server.Member, Handle: r.list},
 		{Pattern: "POST /v1/verify/findings/run", Access: server.Member, Handle: r.runNow},
+		{Pattern: "POST /v1/verify/findings/ai", Access: server.Member, Handle: r.putAI},
+		{Pattern: "GET /v1/verify/note", Access: server.Member, Handle: r.note},
 		{Pattern: "GET /v1/verify/findings/{id}", Access: server.Member, Handle: r.get},
 		{Pattern: "POST /v1/verify/findings/{id}/state", Access: server.Member, Handle: r.setState},
 	}
@@ -120,4 +126,37 @@ func (r *Routes) runNow(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, rep)
+}
+
+// putAI writes the weekly AI result. The AI changes no state, so it writes no event row.
+func (r *Routes) putAI(w http.ResponseWriter, req *http.Request) {
+	var in wire.VerifyFindingsAI
+	if !server.Decode(w, req, maxAIBody, "findings ai: ", &in) {
+		return
+	}
+	n, changed, err := r.st.PutAI(in)
+	switch {
+	case errors.Is(err, ErrBadAI):
+		server.Fail(w, server.Refuse(server.Invalid, "%s", err.Error()))
+		return
+	case err != nil:
+		server.Fail(w, err)
+		return
+	}
+	for _, f := range changed {
+		r.notify(f)
+	}
+	server.WriteJSON(w, http.StatusOK, wire.VerifyFindingsAIResult{Updated: n})
+}
+
+func (r *Routes) note(w http.ResponseWriter, req *http.Request) {
+	n, ok, err := r.st.Note()
+	switch {
+	case err != nil:
+		server.Fail(w, err)
+	case !ok:
+		server.Fail(w, server.Refuse(server.NotFound, "The home has no note yet."))
+	default:
+		server.WriteJSON(w, http.StatusOK, n)
+	}
 }

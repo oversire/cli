@@ -2,6 +2,7 @@ package finding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -222,5 +223,48 @@ func TestCandidateKeyAndTraits(t *testing.T) {
 	}
 	if !TraitsOf(NewNoTimeout()).PerRun || TraitsOf(NewPassedInputs()).PerRun || !TraitsOf(NewMapError()).Global || TraitsOf(NewFlaky()).Quiet != 3*24*time.Hour {
 		t.Fatal("traits")
+	}
+}
+
+func TestInProgressBackAfterFix(t *testing.T) {
+	in := &fixedInput{runs: slowRuns(), covered: map[string]time.Time{"acme/app": t0}}
+	r, st, c, ev := newRunner(t, in, NewNoTimeout())
+	ends := runEnds{}
+	st.RunEnds = ends
+	r.Once(context.Background())
+	page, _ := st.List(Query{})
+	f := page.Findings[0]
+	var last time.Time
+	for _, run := range f.Evidence.Runs {
+		if run.At != nil && run.At.After(last) {
+			last = *run.At
+		}
+	}
+	if last.IsZero() {
+		t.Fatal("the evidence has no run time")
+	}
+	st.SetState(f.ID, wire.VerifyFindingPatch{State: wire.FindingInProgress, Item: "OVERSIRE-1", Run: "rb_1"}, "human")
+	n := len(ev.rows)
+	// The evidence run started 2 h after the end of the fix run: no change.
+	ends["rb_1"] = last.Add(-2 * time.Hour)
+	c.add(time.Hour)
+	if rep, _ := r.Once(context.Background()); rep.Changed != 0 || len(ev.rows) != n {
+		t.Fatalf("2 h: %+v %v", rep, ev.kinds())
+	}
+	if g, _, _ := st.Get(f.ID); g.State != wire.FindingInProgress {
+		t.Fatalf("2 h: %s", g.State)
+	}
+	ends["rb_1"] = last.Add(-25 * time.Hour)
+	c.add(time.Hour)
+	rep, _ := r.Once(context.Background())
+	g, _, _ := st.Get(f.ID)
+	if rep.Changed != 1 || g.State != wire.FindingOpen || g.ChangedBy != wire.ByDetector || len(ev.rows) != n+1 {
+		t.Fatalf("25 h: %+v %+v %v", rep, g, ev.kinds())
+	}
+	row := ev.rows[n]
+	var p map[string]any
+	json.Unmarshal(row.Payload, &p)
+	if row.Kind != wire.KindVerifyFindingChanged || p["from"] != "inProgress" || p["to"] != "open" || p["reason"] != "The waste came back after the fix." {
+		t.Fatalf("row %+v %v", row, p)
 	}
 }

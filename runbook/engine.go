@@ -410,6 +410,15 @@ func (e *Engine) Get(run string) (wire.RunbookRun, bool) {
 	return clone(r), true
 }
 
+// RunEnd gives the time of the last change of a run that ended. ok is false for an unknown run and for an open run.
+func (e *Engine) RunEnd(id string) (time.Time, bool) {
+	r, ok := e.Get(id)
+	if !ok || r.State.Open() {
+		return time.Time{}, false
+	}
+	return r.Updated, true
+}
+
 // change runs f on an open run under the lock, then saves and tells the change.
 func (e *Engine) change(run string, f func(r *wire.RunbookRun) error) (wire.RunbookRun, error) {
 	e.mu.Lock()
