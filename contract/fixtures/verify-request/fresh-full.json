@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "swift",
+    "test",
+    "--filter",
+    "ContractTests"
+  ],
+  "dir": "/Users/fritz/Projects/oversire-workspace/oversire",
+  "env": {
+    "CI": "1"
+  },
+  "full": true,
+  "fresh": true
+}

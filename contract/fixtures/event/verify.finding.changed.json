@@ -1,0 +1,22 @@
+{
+  "seq": 517,
+  "id": "verify:vf_6f2b8d0c3e5a7192:ignored:1796289000",
+  "at": "2026-12-03T09:10:00Z",
+  "seenAt": "2026-12-03T09:10:01Z",
+  "kind": "verify.finding.changed",
+  "project": "big-timer",
+  "repo": "big-time-data/big-timer",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "fritz",
+  "via": "verify",
+  "summary": "Ignored finding: main after merge in big-timer",
+  "payload": {
+    "finding": "vf_6f2b8d0c3e5a7192",
+    "repo": "big-time-data/big-timer",
+    "from": "open",
+    "to": "ignored",
+    "reason": "The release needs a run on main.",
+    "until": "2027-01-02T00:00:00Z"
+  }
+}

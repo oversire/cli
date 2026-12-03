@@ -1,0 +1,33 @@
+{
+  "seq": 514,
+  "id": "verify:vr_0a1b2c3d4e5f6071:ended",
+  "at": "2026-12-03T10:02:11Z",
+  "seenAt": "2026-12-03T10:02:12Z",
+  "kind": "verify.run.ended",
+  "item": "OVERSIRE-633",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-633",
+  "onBehalf": "flarco@gmail.com",
+  "actorType": "agent",
+  "actor": "claude/opus-5-5",
+  "via": "verify",
+  "summary": "Verify passed: go test in 2m 10s on mini",
+  "payload": {
+    "run": "vr_0a1b2c3d4e5f6071",
+    "key": "3f9a1c7e5b2d",
+    "repo": "oversire/cli",
+    "tool": "go test",
+    "state": "passed",
+    "exit": 0,
+    "durationMs": 130000,
+    "machine": "mini",
+    "requester": "mini",
+    "full": true,
+    "clean": true,
+    "failed": 0,
+    "shared": 1,
+    "cached": 3
+  }
+}

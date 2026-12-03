@@ -1,0 +1,21 @@
+{
+  "repo": "oversire/cli",
+  "pushCheck": "warn",
+  "jobs": [
+    {
+      "workflow": "ci",
+      "job": "test",
+      "commands": [
+        "go test ./..."
+      ]
+    }
+  ],
+  "env": [
+    "CI"
+  ],
+  "links": [
+    "oversire/oversire"
+  ],
+  "runOn": "mini",
+  "updatedAt": "2026-12-03T09:00:00Z"
+}

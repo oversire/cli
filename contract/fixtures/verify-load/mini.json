@@ -1,0 +1,21 @@
+{
+  "machine": "mini",
+  "slots": 4,
+  "running": 2,
+  "queued": 1,
+  "takeRemote": true,
+  "toolchains": [
+    {
+      "name": "go",
+      "version": "go1.25.1 darwin/arm64"
+    },
+    {
+      "name": "swift",
+      "version": "Swift 6.1 (swiftlang-6.1.0.110.21)"
+    }
+  ],
+  "warm": [
+    "oversire/oversire",
+    "oversire/cli"
+  ]
+}

@@ -31,7 +31,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check the event kinds of the Go code
         run: scripts/event-kinds-check.sh
-      - name: Check out the app contract
+      # A contract change has a branch with the same name in oversire/oversire. Use it, else main.
+      - name: Check out the app contract of the same branch
+        id: same
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: oversire/oversire
+          ref: ${{ github.head_ref || github.ref_name }}
+          path: oversire
+          sparse-checkout: Contract
+      - name: Check out the app contract of main
+        if: steps.same.outcome != 'success'
         uses: actions/checkout@v4
         continue-on-error: true
         with:

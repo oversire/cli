@@ -6,10 +6,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 catalog="$root/contract/schema/event-kinds.json"
 
-kinds="$(grep -o '"kind": *"[a-z_]*\.[a-z_]*"' "$catalog" | sed 's/.*"\([a-z_]*\.[a-z_]*\)"$/\1/' | sort -u)"
+kinds="$(grep -oE '"kind": *"[a-z_]+(\.[a-z_]+)+"' "$catalog" | sed -E 's/.*"([a-z_]+(\.[a-z_]+)+)"$/\1/' | sort -u)"
 
-used="$(cd "$root" && grep -rhoE --include='*.go' --exclude='*_test.go' 'Kind([A-Z][A-Za-z]*[[:space:]]*=|:)[[:space:]]*"[a-z_]+\.[a-z_]+"' . |
-  sed 's/.*"\([a-z_]*\.[a-z_]*\)"$/\1/' | sort -u)"
+used="$(cd "$root" && grep -rhoE --include='*.go' --exclude='*_test.go' 'Kind([A-Z][A-Za-z]*[[:space:]]*=|:)[[:space:]]*"[a-z_]+(\.[a-z_]+)+"' . |
+  sed -E 's/.*"([a-z_]+(\.[a-z_]+)+)"$/\1/' | sort -u)"
 
 status=0
 for k in $used; do

@@ -47,7 +47,8 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindQuestionAnswered, KindReviewSubmitted, KindReviewApproved, KindWorktreeAdded, KindWorktreeRemoved, KindGitCommit,
 		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindRunbookStepStarted,
 		KindRunbookStepEnded, KindAutomationRan, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
-		KindWorkerDone, KindLinkOpened} {
+		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyFindingOpened,
+		KindVerifyFindingChanged, KindVerifyMapChanged} {
 		if _, ok := cat[k]; !ok {
 			t.Errorf("constant %s is not in the catalog", k)
 		}

@@ -190,6 +190,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "verifyRedirects": {
+            "type": "integer",
+            "minimum": 0
+          },
           "interrupted": {
             "type": "boolean"
           },
@@ -2922,6 +2926,290 @@
         "required": [
           "keys",
           "machine"
+        ]
+      }
+    },
+    {
+      "kind": "verify.run.ended",
+      "domain": "ci",
+      "actorTypes": [
+        "agent",
+        "human",
+        "system"
+      ],
+      "private": false,
+      "summary": "state, tool, time and machine, never the command line or the output",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "repo": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "passed",
+              "failed",
+              "cancelled",
+              "timedOut",
+              "error"
+            ]
+          },
+          "exit": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "machine": {
+            "type": "string"
+          },
+          "requester": {
+            "type": "string"
+          },
+          "full": {
+            "type": "boolean"
+          },
+          "clean": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shared": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cached": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "repo",
+          "tool",
+          "state",
+          "machine"
+        ]
+      }
+    },
+    {
+      "kind": "verify.status.posted",
+      "domain": "ci",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the job and the short SHA",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "tree": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "success"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "repo",
+          "sha",
+          "job",
+          "run"
+        ]
+      }
+    },
+    {
+      "kind": "verify.finding.opened",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the detector title and the repo",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "detector": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "minutes30d": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "finding",
+          "repo",
+          "detector",
+          "severity"
+        ]
+      }
+    },
+    {
+      "kind": "verify.finding.changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the new state of the finding",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "from": {
+            "enum": [
+              "new",
+              "open",
+              "inProgress",
+              "fixed",
+              "ignored"
+            ]
+          },
+          "to": {
+            "enum": [
+              "new",
+              "open",
+              "inProgress",
+              "fixed",
+              "ignored"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "item": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "finding",
+          "repo",
+          "to"
+        ]
+      }
+    },
+    {
+      "kind": "verify.map.changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the repo and the change",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "action": {
+            "enum": [
+              "created",
+              "edited",
+              "refreshed",
+              "proposed",
+              "approved",
+              "rejected",
+              "restored"
+            ]
+          },
+          "source": {
+            "enum": [
+              "default",
+              "user",
+              "ai"
+            ]
+          },
+          "suites": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "units": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "repo",
+          "action"
         ]
       }
     }

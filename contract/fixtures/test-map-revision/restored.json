@@ -1,0 +1,73 @@
+{
+  "repo": "oversire/oversire",
+  "revision": 8,
+  "at": "2026-12-03T09:45:00Z",
+  "actorType": "human",
+  "actor": "fritz",
+  "via": "app@mbp",
+  "action": "restored",
+  "summary": "Restored revision 6",
+  "map": {
+    "repo": "oversire/oversire",
+    "revision": 8,
+    "state": "active",
+    "suites": [
+      {
+        "id": "swiftpm:.",
+        "kind": "swiftpm",
+        "root": ".",
+        "command": [
+          "swift",
+          "test"
+        ],
+        "units": [
+          {
+            "name": "ContractTests",
+            "globs": [
+              "Contract/**",
+              "Tests/ContractTests/**"
+            ],
+            "args": [
+              "--filter",
+              "ContractTests"
+            ]
+          },
+          {
+            "name": "OverSireCoreTests",
+            "globs": [
+              "Sources/OverSireCore/**",
+              "Tests/OverSireCoreTests/**"
+            ]
+          }
+        ],
+        "rules": [
+          {
+            "glob": "docs/**",
+            "target": "none",
+            "source": "default",
+            "note": "Docs need no test."
+          },
+          {
+            "glob": "Package.swift",
+            "target": "all",
+            "source": "default"
+          },
+          {
+            "glob": "Sources/OverSireCore/Event.swift",
+            "target": "units",
+            "units": [
+              "OverSireCoreTests",
+              "ContractTests"
+            ],
+            "source": "user"
+          }
+        ],
+        "options": {
+          "scheme": "oversire"
+        }
+      }
+    ],
+    "updatedAt": "2026-12-03T09:45:00Z",
+    "updatedBy": "fritz"
+  }
+}

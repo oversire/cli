@@ -1,0 +1,286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/test-map.json",
+  "title": "OverSire test maps",
+  "description": "The test map of a repo (OVERSIRE-633). It tells which tests a changed path needs. The home daemon keeps it in the group store with a history. The behavior and the derived views are in the Verify tickets for the maps. They can add optional fields with no new version.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "TestMapKind": {
+      "enum": [
+        "swiftpm",
+        "go",
+        "xcode",
+        "node",
+        "cargo",
+        "ai",
+        "manual"
+      ]
+    },
+    "TestMapState": {
+      "enum": [
+        "active",
+        "off"
+      ]
+    },
+    "TestMapTarget": {
+      "description": "What a changed path selects: every test, no test or the listed units.",
+      "enum": [
+        "all",
+        "none",
+        "units"
+      ]
+    },
+    "TestMapSource": {
+      "enum": [
+        "default",
+        "user",
+        "ai"
+      ]
+    },
+    "TestMapAction": {
+      "enum": [
+        "created",
+        "edited",
+        "refreshed",
+        "proposed",
+        "approved",
+        "rejected",
+        "restored"
+      ]
+    },
+    "TestMapRule": {
+      "description": "A path rule.",
+      "type": "object",
+      "properties": {
+        "glob": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/TestMapTarget"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/TestMapSource"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "glob",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "TestMapUnit": {
+      "description": "A test unit, for example a SwiftPM test target or a Go package.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "globs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "globs"
+      ],
+      "additionalProperties": false
+    },
+    "TestMapSuite": {
+      "description": "One suite of a repo.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "<kind>:<root>",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TestMapKind"
+        },
+        "root": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestMapUnit"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestMapRule"
+          }
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "TestMapProposal": {
+      "description": "A change that waits for approval.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "draft",
+            "check"
+          ]
+        },
+        "base": {
+          "description": "The revision that the proposal follows.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "suites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestMapSuite"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "engine": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "mode",
+        "base",
+        "suites",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "TestMap": {
+      "description": "The test map of one repo. It lives in the home store, not in the repo.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/TestMapState"
+        },
+        "suites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestMapSuite"
+          }
+        },
+        "pending": {
+          "$ref": "#/$defs/TestMapProposal"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "revision",
+        "state",
+        "suites",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "TestMapRevision": {
+      "description": "One entry of the history of a test map.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        },
+        "actorType": {
+          "enum": [
+            "human",
+            "agent",
+            "system"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/TestMapAction"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "map": {
+          "$ref": "#/$defs/TestMap"
+        }
+      },
+      "required": [
+        "repo",
+        "revision",
+        "at",
+        "actorType",
+        "actor",
+        "action",
+        "map"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

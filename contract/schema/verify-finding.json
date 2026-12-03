@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/verify-finding.json",
+  "title": "OverSire Verify findings",
+  "description": "The findings of the Verify detectors (OVERSIRE-633). A detector reads the CI runs and the ledger and finds waste. Each finding has the evidence, a severity and a state.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "VerifyFindingState": {
+      "enum": [
+        "new",
+        "open",
+        "inProgress",
+        "fixed",
+        "ignored"
+      ]
+    },
+    "VerifySeverity": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "VerifyEvidence": {
+      "description": "The proof of a finding.",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "description": "A run that shows the waste.",
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "minutes": {
+                "type": "number"
+              },
+              "at": {
+                "$ref": "#/$defs/Date"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "minutes": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFixKind": {
+      "enum": [
+        "workOrder",
+        "item",
+        "mapChange"
+      ]
+    },
+    "VerifyFinding": {
+      "description": "One finding of a detector.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "detector": {
+          "description": "For example noTimeout.",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/VerifySeverity"
+        },
+        "state": {
+          "$ref": "#/$defs/VerifyFindingState"
+        },
+        "title": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/VerifyEvidence"
+        },
+        "minutes30d": {
+          "type": "number"
+        },
+        "fix": {
+          "$ref": "#/$defs/VerifyFixKind"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        },
+        "item": {
+          "type": "string"
+        },
+        "run": {
+          "description": "A runbook run id.",
+          "type": "string"
+        },
+        "openedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "changedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "detector",
+        "severity",
+        "state",
+        "title",
+        "evidence",
+        "openedAt"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFindingPatch": {
+      "description": "The body of PATCH /v1/verify/findings/{id}.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/VerifyFindingState"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "until": {
+          "$ref": "#/$defs/Date"
+        },
+        "item": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFindingsPage": {
+      "description": "A page of findings.",
+      "type": "object",
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyFinding"
+          }
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "findings"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
