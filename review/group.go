@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,6 +40,8 @@ type group struct {
 	Links      []string
 	dir        string
 	single     bool
+	pr         bool              // the review is in PR mode: compare with the remote base
+	prBase     map[string]string // base branch of the PR, by repo folder
 }
 
 func (g group) Key() string { return strings.ToUpper(g.Name) }
@@ -178,6 +181,28 @@ func findGroup(roots []string, key string) (group, bool) {
 	return group{}, false
 }
 
+// baseOf gives the ref that r compares with. In local mode it is the base branch. In PR mode it is the first that
+// resolves: origin/<base>, the upstream of <base>, then the local base.
+func (gt Git) baseOf(ctx context.Context, g group, r wire.ReviewRepo) string {
+	if !g.pr {
+		return r.Base
+	}
+	primary := g.primary(r.Name)
+	b := cmp.Or(g.prBase[r.Name], r.Base)
+	if ref := "refs/remotes/origin/" + b; gt.has(ctx, primary, ref) {
+		return ref
+	}
+	if up, err := gt.Run(ctx, primary, "rev-parse", "--symbolic-full-name", b+"@{upstream}"); err == nil && up != "" {
+		return up
+	}
+	return r.Base
+}
+
+func (gt Git) has(ctx context.Context, dir, ref string) bool {
+	_, err := gt.Run(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
+}
+
 // repo gives the state of the worktree name of g, and the time of its newest commit.
 func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, time.Time, error) {
 	var at time.Time
@@ -196,14 +221,15 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 	if r.Base == "" {
 		r.Base = "HEAD" // a detached primary checkout; the merge refuses it
 	}
-	counts, err := gt.Run(ctx, primary, "rev-list", "--left-right", "--count", r.Base+"..."+r.Branch)
+	cmpRef := gt.baseOf(ctx, g, r)
+	counts, err := gt.Run(ctx, primary, "rev-list", "--left-right", "--count", cmpRef+"..."+r.Branch)
 	if err != nil {
 		return r, at, err
 	}
 	if f := strings.Fields(counts); len(f) == 2 {
 		r.Behind, r.Ahead = atoi(f[0]), atoi(f[1])
 	}
-	stat, err := gt.Run(ctx, primary, "diff", "--numstat", r.Base+"..."+r.Branch)
+	stat, err := gt.Run(ctx, primary, "diff", "--numstat", cmpRef+"..."+r.Branch)
 	if err != nil {
 		return r, at, err
 	}
@@ -222,7 +248,7 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 	r.Dirty = status != ""
 	r.Merge = wire.MergeFastForward
 	if r.Behind > 0 {
-		out, code, err := gt.Exit(ctx, primary, "merge-tree", "--write-tree", "--name-only", "--no-messages", r.Base, r.Branch)
+		out, code, err := gt.Exit(ctx, primary, "merge-tree", "--write-tree", "--name-only", "--no-messages", cmpRef, r.Branch)
 		switch {
 		case code == 1:
 			r.Merge = wire.MergeConflict
@@ -236,7 +262,7 @@ func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, 
 		}
 	}
 	if r.Ahead > 0 {
-		log, err := gt.Run(ctx, primary, "log", "-n", strconv.Itoa(MaxCommits), "--format=%h%x1f%cI%x1f%s%x1f%b%x1e", r.Base+".."+r.Branch)
+		log, err := gt.Run(ctx, primary, "log", "-n", strconv.Itoa(MaxCommits), "--format=%h%x1f%cI%x1f%s%x1f%b%x1e", cmpRef+".."+r.Branch)
 		if err != nil {
 			return r, at, err
 		}
@@ -277,7 +303,7 @@ func itemKeys(body string) []string {
 
 // mergeBase is the commit where branch left base.
 func (gt Git) mergeBase(ctx context.Context, g group, r wire.ReviewRepo) (string, error) {
-	return gt.Run(ctx, g.primary(r.Name), "merge-base", r.Base, r.Branch)
+	return gt.Run(ctx, g.primary(r.Name), "merge-base", gt.baseOf(ctx, g, r), r.Branch)
 }
 
 // files gives the changed files of the repo r: the diff from the merge base to the work tree of the worktree,

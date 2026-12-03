@@ -95,6 +95,7 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 		return wire.ReviewRound{}, noGroup(key)
 	}
 	var repos []wire.ReviewRepo
+	onto := map[string]string{}
 	for _, name := range e.d.Order.Sort(g.Repos) {
 		r, _, err := e.d.Git.repo(ctx, g, name)
 		if err != nil {
@@ -102,6 +103,9 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 		}
 		if r.Ahead > 0 || r.Dirty {
 			repos = append(repos, r)
+			if ref := e.d.Git.baseOf(ctx, g, r); ref != r.Base {
+				onto[r.Name] = ref
+			}
 		}
 	}
 	e.send.Lock()
@@ -110,7 +114,7 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 	r := e.rec(wire.ReviewCode, key)
 	n := len(r.Rounds) + 1
 	r.Rounds = append(r.Rounds, wire.ReviewRound{N: n, Verdict: wire.VerdictRequestChanges, Summary: "Fix the merge conflicts.", SubmittedAt: e.now()})
-	e.setPrompt(r, n, fixPrompt(key, g.Dir(), repos))
+	e.setPrompt(r, n, fixPrompt(key, g.Dir(), repos, onto))
 	e.changed(r, wire.EventReviewChanged)
 	e.mu.Unlock()
 	e.deliver(ctx, wire.ReviewCode, key, n, launch)

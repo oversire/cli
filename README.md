@@ -174,6 +174,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. |
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
 | `oversire verify cancel RUN` | Cancel a run. |
+| `oversire verify slots [N] [--take-remote on\|off]` | Show or set the slots of this machine, and if other machines can send heavy runs here. A run that goes to another machine prints `Verify: runs on <machine>.`. |
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |
@@ -581,6 +582,12 @@ Each request is a waiter. A waiter that leaves (the client gets SIGINT or SIGTER
 
 **Ledger.** `<data>/verify.db` (SQLite, WAL) keeps one row for each run, and the count of answers (`ran`, `shared`, `cached`). A run keeps the failed test names (at most 200) for `go`, `swift`, `xcodebuild`, `cargo` and `pytest`. Other tools give none. The log of a run is `<data>/verify/logs/<run>.log` (mode 0600, at most 20 MB, the end of the output is cut). The daemon deletes runs and logs after `verify.keepDays` (default 35). A run that the last daemon left open ends as `error` at the next start.
 
+**Home ledger (OVERSIRE-635).** The home daemon of the group keeps the ledger of the group in `<data>/verify.db`. A member asks home before it runs a key: `POST /v1/verify/ledger/claim` gives `cached` (a pass is in the ledger), `running` (a live run has the key; the member waits for it) or `claimed` (home made a queued run for the member). A run that is not over has a heartbeat each 30 s. Home sets a run with no heartbeat for 2 min to `error` with `No answer from <machine>.`, and the next claim of the key starts a new run. Home never lets a record go back: the later state wins, and a run that is over does not change. When home does not answer, the member uses its own ledger and marks the record as not synced. The outbox (`outbox.go`) sends such records when home is back: 50 at a time, a wait of 2 s that doubles up to 5 min after a failure, and a try each 30 s when all is well. A move of home copies the ledger of the old home (`TakeHome`). A build command and a command with no key stay in the local ledger.
+
+**Placement.** A run is heavy when the request has `--full`, or when the median of the last 10 passes of the same repo and tool is 60 s or more. The requester asks `GET /v1/verify/load` of each member seen in the last 5 min, in parallel, with a limit of 1 s for each. A member can take the run when `takeRemote` is on, it has a free slot and it has the toolchains of the key. The order is: a machine with a slot folder of the repo, then the most free slots, then the name. A run with linked repos stays here, because the links are paths of this machine. When no member fits, the run stays here.
+
+**Transfer.** The requester pushes the commit with `git push --no-verify --force <member>/v1/verify/git/<owner>/<name>.git <head>:refs/oversire/verify/<key>`. The token goes in the env of git (`http.extraHeader`), never in argv. The target serves git with `git http-backend`. It makes the bare repo at the first push, with an `update` hook that refuses each ref outside `refs/oversire/verify/`. Then the requester sends `POST /v1/verify/remote` and, when the working tree is not clean, a tar of the changed and new files with the list of deleted paths. The target checks each path, and it does not follow a link in a folder path. The run goes in a slot folder `<data>/verify/target/slots/<owner>/<name>/<n>`: `git checkout --detach --force <head>`, `git clean -fd` (ignored folders such as `.build` stay, so a build stays warm), then the tar. The requester follows the run on the target and copies the result and the log. When the target says 409, does not answer for 90 s, or loses the run, the run goes on here once, with `Ran here. <why>` in `reason`. A cancel on the requester sends `POST /v1/verify/remote/{id}/cancel`. The target deletes hidden refs older than 24 h, runs `git gc --auto`, and deletes the slot folders of a repo that did not run for 14 days (each hour).
+
 **Config.** The keys are in `config.json`:
 
 | Key | Default | Meaning |
@@ -590,9 +597,10 @@ Each request is a waiter. A waiter that leaves (the client gets SIGINT or SIGTER
 | `verify.background` | true | Run with a low priority. |
 | `verify.env` | none | Names of the env vars that the key covers. |
 | `verify.keepDays` | 35 | Days that the ledger and the logs keep a run. |
+| `verify.takeRemote` | false | Other machines can send heavy runs here. |
 | `hooks.verifyRedirect` | true | The hook refuses test and build commands. |
 
-The daemon reads `verify.*` at its start.
+The daemon reads `verify.env`, `verify.timeoutMin`, `verify.background` and `verify.keepDays` at its start. `verify.slots` and `verify.takeRemote` change at once with `PUT /v1/verify/machine`.
 
 **Routes.** `GET` and `POST` use the access shown.
 
@@ -601,16 +609,26 @@ The daemon reads `verify.*` at its start.
 | `POST /v1/verify/runs` | loopback | Body `VerifyRequest` `{argv, dir, env?, full?, fresh?, session?}`. Answers `{answer, run, waiter}`. The env is for the run only. It is never stored or logged. |
 | `GET /v1/verify/runs` | member | List runs: `repo`, `state`, `after`, `limit` (at most 200). |
 | `GET /v1/verify/runs/{id}` | member | One run. `wait=<duration>` (at most 60 s) blocks until the run ends. |
-| `GET /v1/verify/runs/{id}/log` | member (not a daemon) | The log from the byte `after`. `wait` (at most 30 s) blocks for new bytes. The answer is `{data, next, done}`. |
+| `GET /v1/verify/runs/{id}/log` | member | The log from the byte `after`. `wait` (at most 30 s) blocks for new bytes. The answer is `{data, next, done}`. |
 | `DELETE /v1/verify/runs/{id}/waiters/{waiter}` | loopback | A waiter leaves. |
 | `POST /v1/verify/runs/{id}/cancel` | loopback | Stop the run and wait up to 12 s for its end. |
-| `GET /v1/verify/load` | member | `{machine, slots, running, queued}`. |
+| `GET /v1/verify/load` | member | `{machine, slots, running, queued, takeRemote, toolchains?, warm?}`. `toolchains` is set only when `takeRemote` is on. `warm` lists the repos that have a slot folder. |
+| `GET /v1/verify/machine` | app or loopback | `{slots, takeRemote}` of this machine. |
+| `PUT /v1/verify/machine` | app or loopback (a daemon gets 403) | Body `{slots, takeRemote}`. Slots go from 1 to 32. It writes `config.json` and applies at once. |
+| `POST /v1/verify/ledger/claim` | member | Home only. Body `VerifyClaim`. Answers `{state, run}`: `cached`, `running` or `claimed`. |
+| `PUT /v1/verify/ledger/runs/{id}` | daemon or loopback | Home only. The machine of the run, or the machine that claimed it, writes the record. 403 for other machines. |
+| `GET /v1/verify/ledger/runs/{id}` | member | Home only. One run. `wait` (at most 60 s) blocks until the run ends. |
+| `GET /v1/verify/ledger/runs` | member | Home only. The same query as `GET /v1/verify/runs`, plus `tree` and `key`. |
+| `GET\|POST /v1/verify/git/{owner}/{name}.git/...` | daemon | Target. Git smart HTTP (`git http-backend`) for the mirror checkout. It takes only `refs/oversire/verify/*`. |
+| `POST /v1/verify/remote` | daemon | Target. Body `VerifyRemote`. 202 takes the run. 409: `No free slot.`, `The toolchain differs.`, `The env differs.` or `The commit is not on this machine.`. |
+| `PUT /v1/verify/remote/{id}/files` | daemon | Target. A tar (`application/x-tar`, at most 200 MB) of the changed and new files, and the list `.oversire-deleted`. 400 for a path that is absolute, has `..` or is in `.git`. |
+| `POST /v1/verify/remote/{id}/cancel` | daemon | Target. Stops a placed run. |
 
 The bodies are in `contract/schema/verify-run.json`. A change of a run goes out on `GET /v1/connect` as `{"type":"verify","run":...}`.
 
-**Events.** An ended run writes one `verify.run.ended` row, with the id `verify:<run>:ended`. The actor is the agent of the working session in the repo, else a human. The row has the tool, the state, the exit code, the time and the machine. It does not have the command line, the output or the env. The key is cut to 12 characters. A cancelled run gives no row.
+**Events.** An ended run writes one `verify.run.ended` row, with the id `verify:<run>:ended`. The actor is the agent of the working session in the repo, else a human. The row has the tool, the state, the exit code, the time and the machine. It does not have the command line, the output or the env. The key is cut to 12 characters. A cancelled run gives no row. The machine that ran the test writes the row, and the row has `machine` and `requester`. The requester of a placed run writes no row.
 
-**Privacy.** The command line and the log leave the machine for no member that is not loopback: a member gets the run with no `command`. The log route refuses a daemon credential. The key holds hashes of env values, not values. The log can hold what the command prints, so it stays in the data folder with mode 0600.
+**Privacy.** The command line leaves the machine for no member that is not loopback: a member gets the run with no `command`, except the machine of the run itself. The log leaves the machine only to a daemon of the group that placed the run there, and to an app of the group. The hub and the cloud get no command and no log. The key holds hashes of env values, not values. The log can hold what the command prints, so it stays in the data folder with mode 0600.
 
 ### Verify findings
 
@@ -742,7 +760,7 @@ The agent commands call the loopback API:
 A project has the review mode `local` or `pr` (OVERSIRE-615). In PR mode the team reviews the work on GitHub. The app tells the mode with the action `project.review`. The daemon stores the mode and the pull requests in the review record (`mode`, `prs` on `ReviewReady` and `ReviewSummary`).
 
 - `oversire review ready` asks the app for the mode of the folder. In PR mode, for each repo in the group, it runs `git push -u origin <branch>`, then calls `review.openPR`. The title is the title of the item, or `--title`. The body is the note, the commit subjects and the line `Item: <KEY>`, or the file of `--body-file`. It prints `PR #N is open: <url>`. When the mode is unknown (no app answers), it prints a note on stderr and runs the local flow.
-- `oversire review merge` uses the mode of the stored record, else the mode of the app. In PR mode it checks that each key has a pull request, sorts the pull requests with `review.order`, and waits for the CI of all of them. Then it calls `review.mergePR` for each one. `--ci-only` stops after the CI and merges nothing. `--timeout` is the total CI wait (default 30 m). With `--remove-group` it then sends `PUT /v1/reviews/{key}/prs` with `cleanup`. Exit 0: merged. 1: no pull request, a closed pull request, an untracked repo or a failed call. 2: bad usage. 3: no daemon, or no app answers. 4: GitHub refused the merge. 5: the CI failed or was cancelled. 6: the CI is pending at the timeout.
+- `oversire review merge` uses the mode of the stored record, else the mode of the app. In PR mode it checks that each key has a pull request, sorts the pull requests with `review.order`, and waits for the CI of all of them. Then it calls `review.mergePR` for each one. `--ci-only` stops after the CI and merges nothing. `--timeout` is the total CI wait (default 30 m). If the daemon has no pull request yet ("OverSire has no PR #N"), the wait uses the head commit of the pull request. With `--remove-group` it then sends `PUT /v1/reviews/{key}/prs` with `cleanup`. When all pull requests are merged, it fetches each base and fast-forwards the local base: with `git fetch origin <base>:<base>` when no worktree has the base, else with `git merge --ff-only` in that worktree. It never stashes, resets, rebases or pulls. It prints one line for each base, and a skip does not change the exit code. `--json` has the result in `bases`. Exit 0: merged. 1: no pull request, a closed pull request, an untracked repo or a failed call. 2: bad usage. 3: no daemon, or no app answers. 4: GitHub refused the merge. 5: the CI failed or was cancelled. 6: the CI is pending at the timeout.
 - `POST /v1/reviews/{key}/merge` refuses a review with the mode `pr`: the merge is on GitHub.
 - A local merge is the same as before.
 
@@ -896,6 +914,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 - **Orca calls.** At most 4 Orca CLI processes run at the same time (`terminal wait` does not count). A call waits for a free slot, and it stops when its request stops. Reads of the screen of one terminal within 1 s share one call.
 - **Secrets on stdin.** The token goes to `security` and `secret-tool` on stdin, never in argv.
 - **Agent secrets.** Only home keeps the secret env of the agents. Only a daemon of the group gets a value, for its own machine, at a launch. It keeps the value in memory. See "Agent env and secrets".
+- **Verify transfers.** A daemon of the group can push to the hidden refs `refs/oversire/verify/*` of the mirror checkouts of a target, and can send a tar of files. Both need the group credential of a daemon, and the target must have `verify.takeRemote` on (the default is off). The push token is in the env of git, never in argv. The `update` hook refuses other refs. The tar paths are checked: no absolute path, no `..`, no `.git`, no link in a folder path. A daemon cannot change `verify.slots` or `verify.takeRemote`; only an app or loopback can.
 - **Signed updates.** `daemon run` checks the latest GitHub release one minute after the start, then each 6 hours, on `POST /v1/update` and when the hub tells it about a new version. It reads the release tag from the redirect of `github.com/oversire/cli/releases/latest`, so the limit of the GitHub API does not apply. It verifies the sha256 checksum. On macOS it also verifies the code signature and the Team ID `Q56WK6TB88`. A `dev` build never updates.
 
 ## Development

@@ -128,3 +128,15 @@ func TestVerifyDefaults(t *testing.T) {
 		t.Fatal("set values")
 	}
 }
+
+func TestVerifyTakeRemoteDefaultsToOff(t *testing.T) {
+	var c Config
+	if c.VerifyTakeRemote() {
+		t.Fatal("the default is off")
+	}
+	on := true
+	c.Verify = &VerifyConfig{TakeRemote: &on}
+	if !c.VerifyTakeRemote() {
+		t.Fatal("on")
+	}
+}

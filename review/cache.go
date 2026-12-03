@@ -1,8 +1,10 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -123,7 +125,8 @@ func (c *Cache) Groups(ctx context.Context, gs []group) map[string]groupState {
 	for _, g := range gs {
 		keep[g.Dir()] = true
 		s := c.groups[g.Dir()]
-		if s == nil || !slices.Equal(s.g.Repos, g.Repos) || s.observe(c.clock(), s.paths()) {
+		if s == nil || !slices.Equal(s.g.Repos, g.Repos) ||
+			s.g.pr != g.pr || !maps.Equal(s.g.prBase, g.prBase) || s.observe(c.clock(), s.paths()) {
 			todo = append(todo, g)
 		}
 	}
@@ -343,7 +346,7 @@ func (m *mark) done(at time.Time, paths []string) {
 }
 
 // paths are the git files of the repos of the group: the HEAD, index and log of each worktree, and the HEAD,
-// log, packed refs and the refs of the branch and the base of each primary checkout.
+// log, packed refs and the refs of the branch and the base of each primary checkout. A PR-mode group adds origin/<base>.
 func (s *groupSlot) paths() []string {
 	var out []string
 	for _, name := range s.g.Repos {
@@ -355,6 +358,9 @@ func (s *groupSlot) paths() []string {
 		for _, r := range s.state.Repos {
 			if r.Name == name {
 				out = append(out, filepath.Join(common, "refs", "heads", r.Branch), filepath.Join(common, "refs", "heads", r.Base))
+				if s.g.pr {
+					out = append(out, filepath.Join(common, "refs", "remotes", "origin", cmp.Or(s.g.prBase[name], r.Base)))
+				}
 			}
 		}
 	}

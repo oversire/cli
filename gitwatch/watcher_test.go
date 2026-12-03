@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -237,5 +238,69 @@ func TestWatcherWorktrees(t *testing.T) {
 	got := w.Worktrees()
 	if len(got) != 1 || got[0] != (Worktree{Path: filepath.Join(root, "quick"), Branch: "quick", Repo: filepath.Join(root, "app"), Base: "main"}) {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestFetchFastForwardIsAMerge(t *testing.T) {
+	t.Parallel()
+	root, out, mk := setup(t, nil)
+	ctx := context.Background()
+	app := filepath.Join(root, "app")
+	clone := filepath.Join(t.TempDir(), "clone") // outside the root: the watcher does not scan it
+	git(t, app, "clone", "-q", "-b", "main", filepath.Join(root, "remote.git"), clone)
+	git(t, clone, "commit", "--allow-empty", "-qm", "Other item", "-m", "Item: APP-9")
+	git(t, clone, "push", "-q", "origin", "main")
+	git(t, app, "checkout", "-q", "-b", "dev")
+	w := mk()
+	w.Scan(ctx)
+	out.take()
+
+	// A plain fetch moves origin/main only: no row.
+	git(t, app, "fetch", "-q", "origin")
+	w.Scan(ctx)
+	if got := out.take(); len(got) != 0 {
+		t.Fatalf("a plain fetch gave %+v", got)
+	}
+
+	// The command of the base sync of review merge. Git writes it into the reflog of main.
+	git(t, clone, "commit", "--allow-empty", "-qm", "Next")
+	git(t, clone, "push", "-q", "origin", "main")
+	git(t, app, "fetch", "--quiet", "origin", "main:main")
+	log, err := os.ReadFile(filepath.Join(app, ".git", "logs", "refs", "heads", "main"))
+	if err != nil || !strings.Contains(string(log), "\tfetch --quiet origin main:main: fast-forward\n") {
+		t.Fatalf("%v: the reflog of main is\n%s", err, log)
+	}
+	w.Scan(ctx)
+	got := out.take()
+	if len(got) != 1 || got[0].Kind != wire.KindGitMerge {
+		t.Fatalf("%+v", got)
+	}
+	var p map[string]any
+	json.Unmarshal(got[0].Payload, &p)
+	if got[0].Summary != "Merged origin/main into main" || p["mode"] != "fastForward" || p["branch"] != "origin/main" || p["ref"] != "refs/heads/main" || p["commits"] != 2.0 {
+		t.Fatalf("%+v %s", got[0], got[0].Payload)
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := cat.Problems(got[0]); len(probs) > 0 {
+		t.Fatal(probs)
+	}
+}
+
+func TestFetchFF(t *testing.T) {
+	for msg, want := range map[string]string{
+		"fetch --quiet origin main:main: fast-forward":                        "origin/main",
+		"fetch origin main:main: fast-forward":                                "origin/main",
+		"fetch -q --no-tags up +refs/heads/dev:refs/heads/main: fast-forward": "up/dev",
+		"fetch origin main:other: fast-forward":                               "",
+		"fetch origin main: fast-forward":                                     "",
+		"fetch origin main:main: forced-update":                               "",
+		"merge origin/main: Fast-forward":                                     "",
+	} {
+		if got := fetchFF(msg, "main"); got != want {
+			t.Errorf("%q: got %q, want %q", msg, got, want)
+		}
 	}
 }

@@ -19,15 +19,16 @@ import (
 
 // fakeVerifyDaemon answers the Verify routes with fixed values.
 type fakeVerifyDaemon struct {
-	mu     sync.Mutex
-	answer wire.VerifyRunAnswer
-	logs   []wire.VerifyLog
-	final  wire.VerifyRun
-	load   wire.VerifyLoad
-	left   chan string
-	hold   chan struct{} // set: a log call waits for the request end
-	asked  chan struct{} // gets a value at each held log call
-	posted wire.VerifyRequest
+	mu      sync.Mutex
+	answer  wire.VerifyRunAnswer
+	logs    []wire.VerifyLog
+	final   wire.VerifyRun
+	load    wire.VerifyLoad
+	machine wire.VerifyMachineSettings
+	left    chan string
+	hold    chan struct{} // set: a log call waits for the request end
+	asked   chan struct{} // gets a value at each held log call
+	posted  wire.VerifyRequest
 }
 
 func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
@@ -39,6 +40,17 @@ func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
 		defer f.mu.Unlock()
 		_ = json.NewDecoder(r.Body).Decode(&f.posted)
 		_ = json.NewEncoder(w).Encode(f.answer)
+	})
+	mux.HandleFunc("GET /v1/verify/machine", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(f.machine)
+	})
+	mux.HandleFunc("PUT /v1/verify/machine", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewDecoder(r.Body).Decode(&f.machine)
+		_ = json.NewEncoder(w).Encode(f.machine)
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.load) })
 	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.final) })
@@ -275,5 +287,43 @@ func TestVerifyLsShowCancel(t *testing.T) {
 	out.Reset()
 	if err := c.verify(ctx, []string{"cancel", "vr_5"}); err != nil || out.String() != "run vr_5: cancelled\n" {
 		t.Fatalf("cancel %v %q", err, out)
+	}
+}
+
+func TestVerifyPrintsTheMachineOfAPlacedRun(t *testing.T) {
+	c, _, errOut := verifyCLI(t)
+	exit := 0
+	f := &fakeVerifyDaemon{
+		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_3", State: wire.VerifyQueued, Machine: "mba", Requester: "mbp"}},
+		logs:   []wire.VerifyLog{{Data: "ok\n", Next: 3, Done: true}},
+		final:  wire.VerifyRun{ID: "vr_3", State: wire.VerifyPassed, Exit: &exit},
+	}
+	f.serve(t, c)
+	if err := c.verify(context.Background(), []string{"--", "go", "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "Verify: runs on mba.") {
+		t.Fatalf("err %q", errOut)
+	}
+}
+
+func TestVerifySlots(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{machine: wire.VerifyMachineSettings{Slots: 2}}
+	f.serve(t, c)
+	if err := c.verify(context.Background(), []string{"slots"}); err != nil || out.String() != "Verify: 2 slots. Take runs from other machines: off.\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	out.Reset()
+	if err := c.verify(context.Background(), []string{"slots", "4", "--take-remote", "on"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.machine.Slots != 4 || !f.machine.TakeRemote || out.String() != "Verify: 4 slots. Take runs from other machines: on.\n" {
+		t.Fatalf("%+v %q", f.machine, out)
+	}
+	for _, bad := range [][]string{{"slots", "0"}, {"slots", "x"}, {"slots", "--take-remote", "maybe"}, {"slots", "1", "2"}} {
+		if err := c.verify(context.Background(), bad); err == nil {
+			t.Fatalf("%v", bad)
+		}
 	}
 }
