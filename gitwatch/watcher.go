@@ -282,7 +282,7 @@ func (w *Watcher) readLog(ctx context.Context, r repo, ref, file string, known b
 	return rows, true
 }
 
-// row maps one reflog line to a row. Lines of other kinds (branch, fetch, checkout) give none.
+// row maps one reflog line to a row. Lines of other kinds (branch, checkout, other fetches) give none.
 func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 	var branch, remote string
 	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
@@ -327,6 +327,11 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		} else if strings.Contains(msg, "rebase") {
 			p["mode"] = "rebase"
 		}
+		summary = fmt.Sprintf("Merged %s into %s", from, branch)
+	case fetchFF(msg, branch) != "":
+		from := fetchFF(msg, branch)
+		kind = wire.KindGitMerge
+		p["branch"], p["mode"] = from, "fastForward"
 		summary = fmt.Sprintf("Merged %s into %s", from, branch)
 	case strings.HasPrefix(msg, "reset: moving to "):
 		to := strings.TrimPrefix(msg, "reset: moving to ")
@@ -375,6 +380,35 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 	}
 	w.out.Add(sess.ID, d)
 	return true
+}
+
+// fetchFF reads the reflog message of a fast-forward by git fetch <remote> <src>:<branch>. It gives <remote>/<src>,
+// or "" for any other message. Git writes the whole command line, so options such as --quiet come first.
+func fetchFF(msg, branch string) string {
+	rest, ok := strings.CutPrefix(msg, "fetch ")
+	if !ok {
+		return ""
+	}
+	rest, ok = strings.CutSuffix(rest, ": fast-forward")
+	if !ok {
+		return ""
+	}
+	var words []string
+	for _, w := range strings.Fields(rest) {
+		if !strings.HasPrefix(w, "-") {
+			words = append(words, w)
+		}
+	}
+	if len(words) < 2 {
+		return ""
+	}
+	for _, spec := range words[1:] {
+		src, dst, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+		if ok && src != "" && strings.TrimPrefix(dst, "refs/heads/") == branch {
+			return words[0] + "/" + strings.TrimPrefix(src, "refs/heads/")
+		}
+	}
+	return ""
 }
 
 // numstat adds files, add and del: the change from old to new, or of the commit alone for a new ref.

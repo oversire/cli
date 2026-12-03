@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,7 @@ type prDaemon struct {
 	details map[string]wire.ReviewDetail
 	folded  map[string]wire.ReviewDetail // the answer with fold=1
 	ci      func(repo, ref string) wire.CIRollup
+	noPR    map[string]bool                  // refs that the CI wait answers with "OverSire has no PR"
 	readyAt func(w http.ResponseWriter) bool // answers the ready route itself; true is done
 	calls   []wire.AppCall
 	events  []string
@@ -108,8 +110,12 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		q := r.URL.Query()
 		d.mu.Lock()
 		d.events = append(d.events, "ci "+q.Get("repo")+" "+q.Get("ref"))
-		f := d.ci
+		f, unknown := d.ci, d.noPR[q.Get("ref")]
 		d.mu.Unlock()
+		if unknown {
+			fail(w, http.StatusNotFound, "OverSire has no PR "+q.Get("ref")+" in "+q.Get("repo")+".")
+			return
+		}
 		if f == nil {
 			fail(w, http.StatusNotFound, "OverSire does not track "+q.Get("repo")+". Add the repo in Settings › Code hosts.")
 			return
@@ -554,5 +560,295 @@ func TestMergeLocalWhenAppSaysLocal(t *testing.T) {
 	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
 	if codeOf(err) != 1 || !strings.Contains(err.Error(), "Run oversire review ready") || d.merges != 1 {
 		t.Fatal(err)
+	}
+}
+
+// pushOrigin adds a commit to main of the bare origin through a second clone. It does not fetch in the primary.
+func pushOrigin(t *testing.T, origin, file string) {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitOut(t, origin, "clone", "-q", "-b", "main", origin, clone)
+	if err := os.WriteFile(filepath.Join(clone, file), []byte("from origin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, clone, "add", "-A")
+	gitOut(t, clone, "commit", "-q", "-m", "Other item")
+	gitOut(t, clone, "push", "-q", "origin", "HEAD:main")
+}
+
+func TestReadyPRFetchesBase(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	d := newPRDaemon(t, c)
+	d.app = modeAnswer("pr")
+	root, wt, origin := prSetup(t)
+	c.wd = wt
+	pushOrigin(t, origin, "other.txt")
+	app := filepath.Join(root, "app")
+	if gitOut(t, app, "rev-parse", "origin/main") == gitOut(t, origin, "rev-parse", "main") {
+		t.Fatal("the setup has no new commit")
+	}
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := gitOut(t, app, "rev-parse", "refs/remotes/origin/main"), gitOut(t, origin, "rev-parse", "main"); got != want {
+		t.Fatalf("origin/main is %s, want %s", got, want)
+	}
+
+	// A failed fetch does not stop the hand-off.
+	c2, out, _ := testCLI(t, "")
+	d2 := newPRDaemon(t, c2)
+	d2.app = modeAnswer("pr")
+	errOut := &bytes.Buffer{}
+	c2.errOut = errOut
+	c2.wd = wt
+	c2.git = func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "fetch" {
+			return "", errors.New("the network is down")
+		}
+		return runGit(ctx, dir, args...)
+	}
+	if err := c2.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "Cannot fetch origin/main of app: the network is down.") || !strings.Contains(out.String(), "PR #7 is open") || len(d2.ready) != 1 {
+		t.Fatalf("%s | %s", errOut, out)
+	}
+}
+
+func TestCheckedOutAt(t *testing.T) {
+	sample := "worktree /r/app\nHEAD aaa\nbranch refs/heads/dev\n\n" +
+		"worktree /r/.wt/x/app\nHEAD bbb\nbranch refs/heads/main\n\n" +
+		"worktree /r/.wt/y/app\nHEAD ccc\ndetached\n\n" +
+		"worktree /r/bare.git\nbare\n"
+	for base, want := range map[string]string{"main": "/r/.wt/x/app", "dev": "/r/app", "other": ""} {
+		if got := checkedOutAt(sample, base); got != want {
+			t.Errorf("%s: got %q, want %q", base, got, want)
+		}
+	}
+	if got := checkedOutAt("worktree /r/app\nHEAD aaa\ndetached\n", "main"); got != "" {
+		t.Errorf("detached: %q", got)
+	}
+}
+
+func TestSyncBase(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  func(t *testing.T, root, origin string) // after the first push, before the new origin commit
+		push   bool                                    // a new commit on origin main
+		result string
+		reason string
+		check  func(t *testing.T, root, origin string)
+	}{
+		{name: "checked out with local edits", push: true, result: "updated",
+			setup: func(t *testing.T, root, origin string) {
+				app := filepath.Join(root, "app")
+				os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("edited\n"), 0o644)
+				os.WriteFile(filepath.Join(app, "untracked.txt"), []byte("mine\n"), 0o644)
+			},
+			check: func(t *testing.T, root, origin string) {
+				app := filepath.Join(root, "app")
+				for f, want := range map[string]string{"tracked.txt": "edited\n", "untracked.txt": "mine\n", "other.txt": "from origin\n"} {
+					if b, _ := os.ReadFile(filepath.Join(app, f)); string(b) != want {
+						t.Errorf("%s is %q", f, b)
+					}
+				}
+			}},
+		{name: "not checked out", push: true, result: "updated",
+			setup: func(t *testing.T, root, origin string) {
+				gitOut(t, filepath.Join(root, "app"), "checkout", "-q", "-b", "dev")
+			}},
+		{name: "checked out in a linked worktree", push: true, result: "updated",
+			setup: func(t *testing.T, root, origin string) {
+				app := filepath.Join(root, "app")
+				gitOut(t, app, "checkout", "-q", "-b", "dev")
+				gitOut(t, app, "worktree", "add", "-q", filepath.Join(root, "mainwt"), "main")
+			},
+			check: func(t *testing.T, root, origin string) {
+				if _, err := os.Stat(filepath.Join(root, "mainwt", "other.txt")); err != nil {
+					t.Error("the fast-forward did not run in the linked worktree")
+				}
+			}},
+		{name: "diverged", push: true, result: "skipped", reason: "it has commits that origin/main does not have",
+			setup: func(t *testing.T, root, origin string) {
+				gitOut(t, filepath.Join(root, "app"), "commit", "-q", "--allow-empty", "-m", "Local only")
+			}},
+		{name: "ahead only", result: "skipped", reason: "it has commits that origin/main does not have",
+			setup: func(t *testing.T, root, origin string) {
+				gitOut(t, filepath.Join(root, "app"), "commit", "-q", "--allow-empty", "-m", "Local only")
+			}},
+		{name: "an untracked file in the way", push: true, result: "skipped", reason: "git stopped the fast-forward",
+			setup: func(t *testing.T, root, origin string) {
+				os.WriteFile(filepath.Join(root, "app", "other.txt"), []byte("mine\n"), 0o644)
+			},
+			check: func(t *testing.T, root, origin string) {
+				if b, _ := os.ReadFile(filepath.Join(root, "app", "other.txt")); string(b) != "mine\n" {
+					t.Errorf("the file is %q", b)
+				}
+			}},
+		{name: "already equal", result: "current"},
+		{name: "origin unreachable", result: "skipped", reason: "the fetch failed",
+			setup: func(t *testing.T, root, origin string) {
+				gitOut(t, filepath.Join(root, "app"), "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
+			}},
+		{name: "no local base", result: "skipped", reason: "there is no local main",
+			setup: func(t *testing.T, root, origin string) {
+				app := filepath.Join(root, "app")
+				gitOut(t, app, "checkout", "-q", "-b", "dev")
+				gitOut(t, app, "branch", "-D", "main")
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testCLI(t, "")
+			root, _, origin := prSetup(t)
+			app := filepath.Join(root, "app")
+			os.WriteFile(filepath.Join(app, "tracked.txt"), []byte("tracked\n"), 0o644)
+			gitOut(t, app, "add", "-A")
+			gitOut(t, app, "commit", "-q", "-m", "Track a file")
+			gitOut(t, app, "push", "-q", "origin", "main")
+			if tc.push {
+				pushOrigin(t, origin, "other.txt")
+			}
+			if tc.setup != nil {
+				tc.setup(t, root, origin)
+			}
+			before, hasMain := "", false
+			if out, err := runGit(context.Background(), app, "rev-parse", "--verify", "--quiet", "refs/heads/main"); err == nil {
+				before, hasMain = out, true
+			}
+			res := c.syncBase(context.Background(), "app", app, "main")
+			if res.Result != tc.result || !strings.Contains(res.Reason, tc.reason) || res.Repo != "app" || res.Base != "main" {
+				t.Fatalf("%+v", res)
+			}
+			switch tc.result {
+			case "updated":
+				if got, want := gitOut(t, app, "rev-parse", "main"), gitOut(t, origin, "rev-parse", "main"); got != want || !strings.HasPrefix(got, res.Head) || res.Head == "" {
+					t.Fatalf("main is %s, origin %s, head %q", got, want, res.Head)
+				}
+			case "skipped":
+				if hasMain && gitOut(t, app, "rev-parse", "main") != before {
+					t.Fatal("a skip moved main")
+				}
+			}
+			if tc.check != nil {
+				tc.check(t, root, origin)
+			}
+		})
+	}
+}
+
+func TestMergePRUpdatesLocalBase(t *testing.T) {
+	c, out, d := mergeClient(t)
+	d.app = mergeApp("")
+	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	root, _, origin := prSetup(t)
+	app := filepath.Join(root, "app")
+	detail := prDetail("APP-1", wire.PROpen, pr("o/app", 1))
+	detail.Summary.Root = root
+	d.details["APP-1"] = detail
+	pushOrigin(t, origin, "other.txt")
+	old := gitOut(t, app, "rev-parse", "main")
+
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var res prMergeResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res.Bases) != 1 || res.Bases[0].Result != "updated" || res.Bases[0].Repo != "app" {
+		t.Fatalf("%v %s", err, out)
+	}
+	if gitOut(t, app, "rev-parse", "main") != gitOut(t, origin, "rev-parse", "main") {
+		t.Fatal("main did not move")
+	}
+
+	// A second merge finds main up to date. The text output has one line.
+	detail.Summary.PRs[0].State = wire.PROpen
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Local main of app is up to date.") {
+		t.Fatal(out)
+	}
+
+	// A text answer for an updated base.
+	gitOut(t, app, "reset", "-q", "--hard", old)
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Local main of app is now at ") || !strings.Contains(out.String(), "(fast-forward).") {
+		t.Fatal(out)
+	}
+
+	// A failed merge fetches nothing.
+	pushOrigin(t, origin, "third.txt")
+	remote := gitOut(t, app, "rev-parse", "refs/remotes/origin/main")
+	d.app = mergeApp("The PR head moved.")
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1", "--json"}); err == nil {
+		t.Fatal("the merge must fail")
+	}
+	var failed prMergeResult
+	if err := json.Unmarshal(out.Bytes(), &failed); err != nil || len(failed.Bases) != 0 || gitOut(t, app, "rev-parse", "refs/remotes/origin/main") != remote {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestMergePRWaitsOnHeadSHAWhenThePRIsUnknown(t *testing.T) {
+	c, out, d := mergeClient(t)
+	d.app = mergeApp("")
+	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 1))
+	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	d.noPR = map[string]bool{"#1": true}
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var cis []string
+	for _, e := range d.events {
+		if strings.HasPrefix(e, "ci ") {
+			cis = append(cis, e)
+		}
+	}
+	if strings.Join(cis, "|") != "ci o/app #1|ci o/app abcapp" || len(d.callsOf("review.mergePR")) != 1 {
+		t.Fatalf("%v", cis)
+	}
+	if !strings.Contains(out.String(), "OverSire has no PR #1 of o/app yet. Wait for CI of its head commit abcapp.") {
+		t.Fatal(out)
+	}
+
+	// The fallback maps a failed CI as before.
+	d.mu.Lock()
+	d.calls, d.events = nil, nil
+	d.mu.Unlock()
+	d.ci = func(repo, ref string) wire.CIRollup {
+		if ref == "abcapp" {
+			return failedRollup()
+		}
+		return rollup(repo, wire.CISuccess, true)
+	}
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if codeOf(err) != 5 || len(d.callsOf("review.mergePR")) != 0 {
+		t.Fatal(err)
+	}
+
+	// Another 404 text does not fall back.
+	d.mu.Lock()
+	d.events = nil
+	d.noPR = nil
+	d.ci = nil
+	d.mu.Unlock()
+	err = c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if err == nil || strings.Contains(strings.Join(d.events, "|"), "abcapp") {
+		t.Fatalf("%v %v", err, d.events)
+	}
+}
+
+func TestNoPR(t *testing.T) {
+	for msg, want := range map[string]bool{"OverSire has no PR #4 in o/app.": true, "OverSire does not track o/app.": false, "No review.": false} {
+		if got := noPR(&daemonError{Status: http.StatusNotFound, Msg: msg}); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+	if noPR(&daemonError{Status: http.StatusBadGateway, Msg: "OverSire has no PR #4"}) || noPR(fmt.Errorf("x")) || noPR(nil) {
+		t.Error("only a 404 daemon error counts")
 	}
 }
