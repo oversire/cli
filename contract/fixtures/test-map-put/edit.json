@@ -1,0 +1,19 @@
+{
+  "base": 2,
+  "state": "active",
+  "suites": [
+    {
+      "id": "go:.",
+      "kind": "go",
+      "root": ".",
+      "rules": [
+        {
+          "glob": "scripts/**",
+          "target": "none",
+          "source": "user"
+        }
+      ]
+    }
+  ],
+  "project": "OVERSIRE"
+}

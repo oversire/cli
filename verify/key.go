@@ -55,6 +55,13 @@ func (i Input) Key() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Globals is the key of the inputs that are the same for each test unit: all but the tree and the command.
+// The test map selection puts it in each unit key.
+func (i Input) Globals() string {
+	i.Tree, i.Argv, i.Full = "", nil, false
+	return i.Key()
+}
+
 var lockFiles = []string{"go.sum", "Package.resolved", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
 	"Cargo.lock", "poetry.lock", "uv.lock", "Gemfile.lock", "Podfile.lock"}
 

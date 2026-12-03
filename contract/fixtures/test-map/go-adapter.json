@@ -1,0 +1,29 @@
+{
+  "repo": "oversire/cli",
+  "revision": 3,
+  "state": "active",
+  "suites": [
+    {
+      "id": "go:.",
+      "kind": "go",
+      "root": ".",
+      "rules": [
+        {
+          "glob": "**/*.md",
+          "target": "none",
+          "source": "default"
+        },
+        {
+          "glob": "contract/**",
+          "target": "units",
+          "units": [
+            "wire"
+          ],
+          "source": "user"
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-03T09:30:00Z",
+  "updatedBy": "daemon@mbp"
+}

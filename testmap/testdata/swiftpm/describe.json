@@ -1,0 +1,370 @@
+{
+  "name": "OverSire",
+  "tools_version": "6.0",
+  "targets": [
+    {
+      "c99name": "TrackerTemplate",
+      "module_type": "SwiftTarget",
+      "name": "TrackerTemplate",
+      "path": "Sources/Providers/TrackerTemplate",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "TrackerPlaneTests",
+      "module_type": "SwiftTarget",
+      "name": "TrackerPlaneTests",
+      "path": "Tests/TrackerPlaneTests",
+      "target_dependencies": [
+        "TrackerPlane",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "TrackerPlane",
+      "module_type": "SwiftTarget",
+      "name": "TrackerPlane",
+      "path": "Sources/Providers/TrackerPlane",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "TrackerBigTimerTests",
+      "module_type": "SwiftTarget",
+      "name": "TrackerBigTimerTests",
+      "path": "Tests/TrackerBigTimerTests",
+      "target_dependencies": [
+        "TrackerBigTimer",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "TrackerBigTimer",
+      "module_type": "SwiftTarget",
+      "name": "TrackerBigTimer",
+      "path": "Sources/Providers/TrackerBigTimer",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "TemplateTests",
+      "module_type": "SwiftTarget",
+      "name": "TemplateTests",
+      "path": "Tests/TemplateTests",
+      "target_dependencies": [
+        "TrackerTemplate",
+        "CodeHostTemplate",
+        "CITemplate",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "RuntimeDaemonTests",
+      "module_type": "SwiftTarget",
+      "name": "RuntimeDaemonTests",
+      "path": "Tests/RuntimeDaemonTests",
+      "target_dependencies": [
+        "RuntimeDaemon",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "RuntimeDaemon",
+      "module_type": "SwiftTarget",
+      "name": "RuntimeDaemon",
+      "path": "Sources/Providers/RuntimeDaemon",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "OverSireTestKitTests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireTestKitTests",
+      "path": "Tests/OverSireTestKitTests",
+      "target_dependencies": [
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireTestKit",
+      "module_type": "SwiftTarget",
+      "name": "OverSireTestKit",
+      "path": "Sources/OverSireTestKit",
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireSync",
+        "OverSireAI",
+        "OverSireAssistant"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "OverSireSyncTests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireSyncTests",
+      "path": "Tests/OverSireSyncTests",
+      "target_dependencies": [
+        "OverSireSync",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireSync",
+      "module_type": "SwiftTarget",
+      "name": "OverSireSync",
+      "path": "Sources/OverSireSync",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "OverSireCoreTests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireCoreTests",
+      "path": "Tests/OverSireCoreTests",
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireCore",
+      "module_type": "SwiftTarget",
+      "name": "OverSireCore",
+      "path": "Sources/OverSireCore",
+      "type": "library"
+    },
+    {
+      "c99name": "OverSireAssistantTests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireAssistantTests",
+      "path": "Tests/OverSireAssistantTests",
+      "target_dependencies": [
+        "OverSireAssistant",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireAssistant",
+      "module_type": "SwiftTarget",
+      "name": "OverSireAssistant",
+      "path": "Sources/OverSireAssistant",
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireAI"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "OverSireAppTests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireAppTests",
+      "path": "Tests/OverSireAppTests",
+      "target_dependencies": [
+        "OverSireApp",
+        "OverSireSync",
+        "OverSireTestKit",
+        "RuntimeDaemon",
+        "TrackerBigTimer"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireApp",
+      "module_type": "SwiftTarget",
+      "name": "OverSireApp",
+      "path": "Sources/OverSireApp",
+      "product_dependencies": [
+        "AgentBinder",
+        "SwiftTerm"
+      ],
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireSync",
+        "OverSireAI",
+        "OverSireAssistant",
+        "AIEngineAgentBinder",
+        "GitHubKit",
+        "TrackerPlane",
+        "TrackerBigTimer",
+        "CodeHostGitHub",
+        "CIGitHubActions",
+        "RuntimeDaemon"
+      ],
+      "type": "executable"
+    },
+    {
+      "c99name": "OverSireAITests",
+      "module_type": "SwiftTarget",
+      "name": "OverSireAITests",
+      "path": "Tests/OverSireAITests",
+      "target_dependencies": [
+        "OverSireAI",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "OverSireAI",
+      "module_type": "SwiftTarget",
+      "name": "OverSireAI",
+      "path": "Sources/OverSireAI",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "LiveTests",
+      "module_type": "SwiftTarget",
+      "name": "LiveTests",
+      "path": "Tests/LiveTests",
+      "product_dependencies": [
+        "AgentBinder"
+      ],
+      "target_dependencies": [
+        "OverSireAI",
+        "OverSireAssistant",
+        "AIEngineAgentBinder",
+        "TrackerPlane",
+        "CodeHostGitHub",
+        "CIGitHubActions",
+        "RuntimeDaemon",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "GitHubKit",
+      "module_type": "SwiftTarget",
+      "name": "GitHubKit",
+      "path": "Sources/GitHubKit",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "ContractTests",
+      "module_type": "SwiftTarget",
+      "name": "ContractTests",
+      "path": "Tests/ContractTests",
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireAI",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "CodeHostTemplate",
+      "module_type": "SwiftTarget",
+      "name": "CodeHostTemplate",
+      "path": "Sources/Providers/CodeHostTemplate",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "CodeHostGitHubTests",
+      "module_type": "SwiftTarget",
+      "name": "CodeHostGitHubTests",
+      "path": "Tests/CodeHostGitHubTests",
+      "target_dependencies": [
+        "CodeHostGitHub",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "CodeHostGitHub",
+      "module_type": "SwiftTarget",
+      "name": "CodeHostGitHub",
+      "path": "Sources/Providers/CodeHostGitHub",
+      "target_dependencies": [
+        "OverSireCore",
+        "GitHubKit"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "CITemplate",
+      "module_type": "SwiftTarget",
+      "name": "CITemplate",
+      "path": "Sources/Providers/CITemplate",
+      "target_dependencies": [
+        "OverSireCore"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "CIGitHubActionsTests",
+      "module_type": "SwiftTarget",
+      "name": "CIGitHubActionsTests",
+      "path": "Tests/CIGitHubActionsTests",
+      "target_dependencies": [
+        "CIGitHubActions",
+        "RuntimeDaemon",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "CIGitHubActions",
+      "module_type": "SwiftTarget",
+      "name": "CIGitHubActions",
+      "path": "Sources/Providers/CIGitHubActions",
+      "target_dependencies": [
+        "OverSireCore",
+        "GitHubKit"
+      ],
+      "type": "library"
+    },
+    {
+      "c99name": "AIEngineAgentBinderTests",
+      "module_type": "SwiftTarget",
+      "name": "AIEngineAgentBinderTests",
+      "path": "Tests/AIEngineAgentBinderTests",
+      "product_dependencies": [
+        "AgentBinder"
+      ],
+      "target_dependencies": [
+        "AIEngineAgentBinder",
+        "OverSireTestKit"
+      ],
+      "type": "test"
+    },
+    {
+      "c99name": "AIEngineAgentBinder",
+      "module_type": "SwiftTarget",
+      "name": "AIEngineAgentBinder",
+      "path": "Sources/AIEngineAgentBinder",
+      "product_dependencies": [
+        "AgentBinder"
+      ],
+      "target_dependencies": [
+        "OverSireCore",
+        "OverSireAI"
+      ],
+      "type": "library"
+    }
+  ]
+}

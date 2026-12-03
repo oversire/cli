@@ -1,0 +1,35 @@
+{
+  "repo": "oversire/oversire",
+  "suite": "swiftpm:.",
+  "kind": "swiftpm",
+  "version": 1,
+  "base": "4f1c2d9a8b7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+  "branch": "main",
+  "manifest": "9b2f6a0c1d3e5f7a9b2f6a0c1d3e5f7a9b2f6a0c1d3e5f7a9b2f6a0c1d3e5f7a",
+  "units": [
+    {
+      "name": "ContractTests",
+      "reads": [
+        {
+          "path": "Tests/ContractTests",
+          "deep": true
+        },
+        {
+          "path": "Sources/OverSireCore",
+          "deep": true
+        },
+        {
+          "path": "Package.swift"
+        },
+        {
+          "path": "Package.resolved"
+        }
+      ],
+      "deps": [
+        "OverSireCore"
+      ]
+    }
+  ],
+  "builtAt": "2026-12-03T09:30:00Z",
+  "machine": "mbp"
+}

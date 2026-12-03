@@ -1,0 +1,47 @@
+{
+  "maps": [
+    {
+      "repo": "oversire/cli",
+      "revision": 1,
+      "state": "active",
+      "suites": [
+        {
+          "id": "go:.",
+          "kind": "go",
+          "root": "."
+        }
+      ],
+      "updatedAt": "2026-12-03T09:30:00Z"
+    }
+  ],
+  "revisions": [
+    {
+      "repo": "oversire/cli",
+      "revision": 1,
+      "at": "2026-12-03T09:30:00Z",
+      "actorType": "system",
+      "actor": "daemon",
+      "action": "created",
+      "map": {
+        "repo": "oversire/cli",
+        "revision": 1,
+        "state": "active",
+        "suites": [
+          {
+            "id": "go:.",
+            "kind": "go",
+            "root": "."
+          }
+        ],
+        "updatedAt": "2026-12-03T09:30:00Z"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "repo": "oversire/cli",
+      "pushCheck": "warn",
+      "jobs": []
+    }
+  ]
+}

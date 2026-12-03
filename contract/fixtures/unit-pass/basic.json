@@ -1,0 +1,9 @@
+{
+  "key": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+  "repo": "oversire/cli",
+  "suite": "go:.",
+  "unit": "wire",
+  "run": "vr_0123456789abcdef",
+  "machine": "mini",
+  "at": "2026-12-03T09:40:00Z"
+}

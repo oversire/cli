@@ -1,0 +1,23 @@
+{
+  "approve": true,
+  "base": 1,
+  "suites": [
+    {
+      "id": "ai:.",
+      "kind": "ai",
+      "root": ".",
+      "command": [
+        "make",
+        "test"
+      ],
+      "units": [
+        {
+          "name": "api",
+          "globs": [
+            "api/**"
+          ]
+        }
+      ]
+    }
+  ]
+}

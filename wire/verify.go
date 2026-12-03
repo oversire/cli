@@ -66,6 +66,7 @@ type VerifyRun struct {
 	Answers     *VerifyAnswers    `json:"answers,omitempty"`
 	Toolchains  []VerifyToolchain `json:"toolchains,omitempty"`
 	Reason      string            `json:"reason,omitempty"`
+	Selection   *VerifySelection  `json:"selection,omitempty"`
 }
 
 // Summary gives a copy with no Command, for answers to other members.
@@ -206,4 +207,42 @@ type VerifyStatusesPage struct {
 type VerifyFrame struct {
 	Type string    `json:"type"`
 	Run  VerifyRun `json:"run"`
+}
+
+// The modes of a selection.
+const (
+	SelectOff    = "off"    // no selection: the whole tree is the key
+	SelectCached = "cached" // all units passed before
+	SelectSome   = "some"   // only some units run
+	SelectAll    = "all"    // all units run
+	SelectFull   = "full"   // --full or --fresh
+)
+
+// The states of a unit in a selection.
+const (
+	UnitRun     = "run"
+	UnitCached  = "cached"
+	UnitPassed  = "passed"
+	UnitFailed  = "failed"
+	UnitSuspect = "suspect"
+)
+
+// VerifySelection is the tests that a test map selected for a request.
+type VerifySelection struct {
+	Mode     string      `json:"mode"`
+	Reason   string      `json:"reason,omitempty"`
+	Suite    string      `json:"suite,omitempty"`
+	Revision int         `json:"revision,omitempty"`
+	Argv     []string    `json:"argv,omitempty"`
+	RunKey   string      `json:"runKey,omitempty"`
+	Units    []UnitState `json:"units,omitempty"`
+	Unmapped int         `json:"unmapped,omitempty"`
+}
+
+type UnitState struct {
+	Name        string     `json:"name"`
+	Key         string     `json:"key"`
+	State       string     `json:"state"`
+	PassAt      *time.Time `json:"passAt,omitempty"`
+	PassMachine string     `json:"passMachine,omitempty"`
 }

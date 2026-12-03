@@ -1,0 +1,41 @@
+{
+  "repo": "oversire/cli",
+  "suite": "go:.",
+  "kind": "go",
+  "version": 1,
+  "base": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+  "manifest": "0c1d3e5f7a9b2f6a0c1d3e5f7a9b2f6a0c1d3e5f7a9b2f6a0c1d3e5f7a9b2f6a",
+  "units": [
+    {
+      "name": "wire",
+      "label": "github.com/oversire/cli/wire",
+      "reads": [
+        {
+          "path": "wire"
+        },
+        {
+          "path": "wire/testdata",
+          "deep": true
+        },
+        {
+          "path": "go.mod"
+        },
+        {
+          "path": "go.sum"
+        }
+      ],
+      "args": [
+        "./wire"
+      ]
+    }
+  ],
+  "imports": {
+    "verify": [
+      "wire",
+      "ci"
+    ],
+    "wire": []
+  },
+  "builtAt": "2026-12-03T09:31:00Z",
+  "machine": "mini"
+}

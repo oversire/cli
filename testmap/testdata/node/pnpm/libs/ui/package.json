@@ -1,0 +1,1 @@
+{"name":"@m/ui","scripts":{"test":"vitest run"},"devDependencies":{"@m/core":"workspace:^"}}

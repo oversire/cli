@@ -1,0 +1,27 @@
+{
+  "mode": "some",
+  "reason": "1 of 2 units passed before.",
+  "suite": "go:.",
+  "revision": 3,
+  "argv": [
+    "go",
+    "test",
+    "./verify"
+  ],
+  "runKey": "c3499c2729730a7f807efb8676a92dcb6f8a3f8f5d41402abc4b2a76b9719d91",
+  "units": [
+    {
+      "name": "verify",
+      "key": "7d793037a0760186574b0282f2f435e77d793037a0760186574b0282f2f435e7",
+      "state": "run"
+    },
+    {
+      "name": "wire",
+      "key": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+      "state": "cached",
+      "passAt": "2026-12-03T09:40:00Z",
+      "passMachine": "mini"
+    }
+  ],
+  "unmapped": 4
+}

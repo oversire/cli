@@ -1,0 +1,40 @@
+package testmap
+
+import (
+	"context"
+	"strings"
+
+	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/wire"
+)
+
+// Checkouts finds the checkout of a repo on this machine.
+type Checkouts interface {
+	Find(ctx context.Context, repo string) (dir string, ok bool)
+}
+
+type registryCheckouts struct {
+	repos func(ctx context.Context) wire.DaemonReposPage
+	git   Git
+}
+
+// NewCheckouts finds a checkout among the repos of the runtimes (runtime.Registry.Repos) by its origin.
+func NewCheckouts(repos func(ctx context.Context) wire.DaemonReposPage, git Git) Checkouts {
+	return registryCheckouts{repos: repos, git: git}
+}
+
+func (c registryCheckouts) Find(ctx context.Context, repo string) (string, bool) {
+	for _, r := range c.repos(ctx).Repos {
+		if r.Folder || r.Path == "" {
+			continue
+		}
+		out, err := c.git.Run(ctx, r.Path, "remote", "get-url", "origin")
+		if err != nil {
+			continue
+		}
+		if got, ok := gitrepo.ParseRemote(out); ok && strings.EqualFold(got, repo) {
+			return r.Path, true
+		}
+	}
+	return "", false
+}

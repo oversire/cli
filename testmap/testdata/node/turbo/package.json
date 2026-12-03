@@ -1,0 +1,1 @@
+{"name":"t","private":true,"workspaces":{"packages":["apps/*","packages/*"]},"scripts":{"test":"turbo run test"}}

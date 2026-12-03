@@ -42,6 +42,7 @@ import (
 	"github.com/oversire/cli/sessions"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
+	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
@@ -196,7 +197,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureTestMaps}
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
@@ -308,6 +309,23 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	srv.Handle(verifyMachine.Routes()...)
 	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
 	syncer.WithHomeTaker(vledger)
+	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
+	syncer.WithHomeTaker(testMaps)
+	mapGit := review.NewGit(c.cmds)
+	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, &http.Client{})
+	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
+		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
+	selector.Log = c.log
+	broker.Selector = selector
+	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
+		func(m any) { srv.Notify(false, m) }, store.Self, time.Now)
+	mapRoutes.Explain = broker.Explain
+	srv.Handle(mapRoutes.Routes()...)
+	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
