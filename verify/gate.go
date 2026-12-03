@@ -59,6 +59,22 @@ func reason(replacement string) string {
 		"To run the command directly, put " + Escape + " in front."
 }
 
+// Describe gives the tool name of a command, for example "go test", and tells if it builds.
+// A command that the Gate does not know gets its program name.
+func Describe(argv []string) (tool string, build bool) {
+	if len(argv) == 0 {
+		return "", false
+	}
+	prog := path.Base(argv[0])
+	if action, ok := classify(prog, argv[1:]); ok {
+		if action == "" {
+			return prog, false
+		}
+		return prog + " " + action, action == "build" || action == "build-for-testing"
+	}
+	return prog, false
+}
+
 // heavy tells if the program with these arguments is a test or build command.
 func heavy(prog string, args []string) bool {
 	for _, a := range args {
@@ -66,6 +82,13 @@ func heavy(prog string, args []string) bool {
 			return false
 		}
 	}
+	_, ok := classify(prog, args)
+	return ok
+}
+
+// classify gives the action of a test or build command ("test", "build", "vet", ...). ok is false for any other command.
+// The vitest, jest and pytest programs have an empty action.
+func classify(prog string, args []string) (action string, ok bool) {
 	positional := func() []string {
 		var out []string
 		for _, a := range args {
@@ -75,58 +98,78 @@ func heavy(prog string, args []string) bool {
 		}
 		return out
 	}
+	in := func(a string, set ...string) (string, bool) { return a, slices.Contains(set, a) }
 	switch prog {
 	case "go":
-		return len(args) > 0 && slices.Contains([]string{"test", "build", "vet"}, args[0])
+		if len(args) > 0 {
+			return in(args[0], "test", "build", "vet")
+		}
 	case "swift":
-		return len(args) > 0 && slices.Contains([]string{"test", "build"}, args[0])
+		if len(args) > 0 {
+			return in(args[0], "test", "build")
+		}
 	case "xcodebuild":
-		return slices.ContainsFunc(args, func(a string) bool {
-			return slices.Contains([]string{"test", "build", "build-for-testing", "test-without-building"}, a)
-		})
+		for _, a := range args {
+			if _, ok := in(a, "test", "build", "build-for-testing", "test-without-building"); ok {
+				return a, true
+			}
+		}
 	case "cargo":
 		p := positional()
-		return len(p) > 0 && (p[0] == "test" || p[0] == "build" || p[0] == "nextest" && len(p) > 1 && p[1] == "run")
+		if len(p) > 0 && (p[0] == "test" || p[0] == "build") {
+			return p[0], true
+		}
+		if len(p) > 1 && p[0] == "nextest" && p[1] == "run" {
+			return "nextest", true
+		}
 	case "npm", "pnpm", "yarn", "bun":
-		return scriptHeavy(positional())
+		return scriptAction(positional())
 	case "npx":
-		return runnerHeavy(positional())
+		return runnerAction(positional())
 	case "vitest", "jest", "pytest":
-		return true
+		return "", true
 	case "make":
-		return slices.ContainsFunc(positional(), func(a string) bool { return a == "test" || a == "check" || a == "build" })
+		for _, a := range positional() {
+			if _, ok := in(a, "test", "check", "build"); ok {
+				return a, true
+			}
+		}
 	}
-	return false
+	return "", false
 }
 
-// scriptHeavy reads the words of npm, pnpm, yarn or bun after the flags.
-func scriptHeavy(p []string) bool {
+// scriptAction reads the words of npm, pnpm, yarn or bun after the flags.
+func scriptAction(p []string) (string, bool) {
 	if len(p) == 0 {
-		return false
+		return "", false
 	}
 	switch p[0] {
 	case "test":
-		return true
+		return "test", true
 	case "run":
-		return len(p) > 1 && (p[1] == "test" || p[1] == "build" || strings.HasPrefix(p[1], "test:"))
+		if len(p) > 1 && (p[1] == "test" || p[1] == "build" || strings.HasPrefix(p[1], "test:")) {
+			return p[1], true
+		}
 	case "exec":
-		return runnerHeavy(p[1:])
+		return runnerAction(p[1:])
 	}
-	return false
+	return "", false
 }
 
-// runnerHeavy reads the words of npx or `pnpm exec`: vitest, jest or `playwright test`.
-func runnerHeavy(p []string) bool {
+// runnerAction reads the words of npx or `pnpm exec`: vitest, jest or `playwright test`.
+func runnerAction(p []string) (string, bool) {
 	if len(p) == 0 {
-		return false
+		return "", false
 	}
 	switch p[0] {
 	case "vitest", "jest":
-		return true
+		return "test", true
 	case "playwright":
-		return len(p) > 1 && p[1] == "test"
+		if len(p) > 1 && p[1] == "test" {
+			return "test", true
+		}
 	}
-	return false
+	return "", false
 }
 
 // Gate refuses the shell calls that run tests or builds. It implements hooks.Gate.

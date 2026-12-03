@@ -76,3 +76,25 @@ func TestGateRefuse(t *testing.T) {
 		t.Error("refused with OVERSIRE_VERIFY=off")
 	}
 }
+
+func TestDescribe(t *testing.T) {
+	for _, c := range []struct {
+		argv  []string
+		tool  string
+		build bool
+	}{
+		{[]string{"go", "test", "./..."}, "go test", false},
+		{[]string{"/usr/local/go/bin/go", "build", "."}, "go build", true},
+		{[]string{"xcodebuild", "-scheme", "A", "build-for-testing"}, "xcodebuild build-for-testing", true},
+		{[]string{"npm", "run", "test:unit"}, "npm test:unit", false},
+		{[]string{"cargo", "nextest", "run"}, "cargo nextest", false},
+		{[]string{"vitest", "run"}, "vitest", false},
+		{[]string{"./scripts/run-tests.sh"}, "run-tests.sh", false},
+		{[]string{"make", "build"}, "make build", true},
+		{nil, "", false},
+	} {
+		if tool, build := Describe(c.argv); tool != c.tool || build != c.build {
+			t.Errorf("%v: got %q %v, want %q %v", c.argv, tool, build, c.tool, c.build)
+		}
+	}
+}
