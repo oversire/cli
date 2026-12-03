@@ -252,19 +252,26 @@ func TestCacheReadWaitIsBounded(t *testing.T) {
 	if len(s) != 1 || s[0].Repos[0].Ahead != 1 {
 		t.Fatalf("the first read must give the kept state and skip the new group: %+v", s)
 	}
+	// Each group refreshes on its own, so the new group can show before APP-1 has its new state.
+	fresh := func() bool {
+		if len(s) != 2 {
+			return false
+		}
+		for _, row := range s {
+			if row.Key == "APP-1" && row.Repos[0].Ahead != 2 {
+				return false
+			}
+		}
+		return true
+	}
 	for range 300 {
-		if s = list(t, r); len(s) == 2 {
+		if s = list(t, r); fresh() {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if len(s) != 2 {
-		t.Fatalf("the new group never shows: %+v", s)
-	}
-	for _, row := range s {
-		if row.Key == "APP-1" && row.Repos[0].Ahead != 2 {
-			t.Fatalf("a later read must give the new state: %+v", row.Repos[0])
-		}
+	if !fresh() {
+		t.Fatalf("a later read must give the new group and the new state of APP-1: %+v", s)
 	}
 }
 
