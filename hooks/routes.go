@@ -51,7 +51,8 @@ func (i *Installer) Routes(s *Settings) []server.Route {
 		}},
 		{Pattern: "PUT /v1/hooks/settings", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
-				CIRedirect *bool `json:"ciRedirect"`
+				CIRedirect     *bool `json:"ciRedirect"`
+				VerifyRedirect *bool `json:"verifyRedirect"`
 			}
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 			dec.DisallowUnknownFields()
@@ -63,7 +64,7 @@ func (i *Installer) Routes(s *Settings) []server.Route {
 				reply(w, nil, errors.New("ciRedirect is missing"))
 				return
 			}
-			v, err := s.Set(wire.HookSettings{CIRedirect: *in.CIRedirect})
+			v, err := s.Set(wire.HookSettings{CIRedirect: *in.CIRedirect, VerifyRedirect: in.VerifyRedirect})
 			reply(w, v, err)
 		}},
 		{Pattern: "DELETE /v1/hooks/install", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {

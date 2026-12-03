@@ -42,10 +42,10 @@ type sessionTrack struct {
 }
 
 type turnTrack struct {
-	n, tools, toolErrors, testsRun, testsFailed, ciRedirects int
-	id                                                       string
-	at                                                       time.Time
-	files                                                    map[string]bool
+	n, tools, toolErrors, testsRun, testsFailed, ciRedirects, verifyRedirects int
+	id                                                                        string
+	at                                                                        time.Time
+	files                                                                     map[string]bool
 }
 
 type waitTrack struct {
@@ -127,7 +127,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 			return
 		}
 		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
-		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects} {
+		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects} {
 			if v > 0 {
 				pl[k] = v
 			}
@@ -153,11 +153,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		s.turn = nil
 	}
 	// A refused call gets no PostToolUse, so its PreToolUse counts it.
-	refused := ev.Redirected && name == "PreToolUse"
+	redirect := ""
+	if name == "PreToolUse" {
+		redirect = ev.Redirect
+	}
 	// A subagent call only counts its tools.
 	if p.AgentID != "" && name != "SubagentStop" {
-		if (name == "PostToolUse" || refused) && s.turn != nil {
-			s.turn.count(p, refused)
+		if (name == "PostToolUse" || redirect != "") && s.turn != nil {
+			s.turn.count(p, redirect)
 		}
 		return nil
 	}
@@ -200,8 +203,8 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		prompt.Private, prompt.Corr = true, start.ID
 		out = append(out, prompt, start)
 	case "PreToolUse":
-		if refused && s.turn != nil {
-			s.turn.count(p, true)
+		if redirect != "" && s.turn != nil {
+			s.turn.count(p, redirect)
 		}
 		switch {
 		case reason == wire.ReasonQuestion:
@@ -214,7 +217,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	case "PostToolUse":
 		endWait(wire.ActorHuman)
 		if s.turn != nil {
-			s.turn.count(p, false)
+			s.turn.count(p, "")
 		}
 	case "PermissionRequest":
 		why := "permission"
@@ -267,10 +270,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	return out
 }
 
-// count adds one tool call to the turn. redirected is true for a call that the hook refused.
-func (t *turnTrack) count(p payload, redirected bool) {
+// count adds one tool call to the turn. redirect names the gate that refused the call, or "".
+func (t *turnTrack) count(p payload, redirect string) {
 	t.tools++
-	if redirected {
+	switch redirect {
+	case "":
+	case "verify":
+		t.verifyRedirects++
+	default:
 		t.ciRedirects++
 	}
 	var resp map[string]any

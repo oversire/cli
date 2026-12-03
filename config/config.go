@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Roles of a daemon.
@@ -124,17 +125,66 @@ type Config struct {
 	Log     *LogConfig    `json:"log,omitempty"`
 	Review  *ReviewConfig `json:"review,omitempty"`
 	Hooks   *HooksConfig  `json:"hooks,omitempty"`
+	Verify  *VerifyConfig `json:"verify,omitempty"`
 }
 
 // HooksConfig sets the agent hooks of this machine.
 type HooksConfig struct {
 	// CIRedirect turns the refusal of CI polls on or off. nil is on.
 	CIRedirect *bool `json:"ciRedirect,omitempty"`
+	// VerifyRedirect turns the refusal of test and build commands on or off. nil is on.
+	VerifyRedirect *bool `json:"verifyRedirect,omitempty"`
 }
 
 // CIRedirect tells if the hooks refuse gh and glab CI polls. The default is on.
 func (c Config) CIRedirect() bool {
 	return c.Hooks == nil || c.Hooks.CIRedirect == nil || *c.Hooks.CIRedirect
+}
+
+// VerifyRedirect tells if the hooks refuse test and build commands. The default is on.
+func (c Config) VerifyRedirect() bool {
+	return c.Hooks == nil || c.Hooks.VerifyRedirect == nil || *c.Hooks.VerifyRedirect
+}
+
+// VerifyConfig sets the Verify broker of this machine.
+type VerifyConfig struct {
+	Slots      int      `json:"slots,omitempty"`      // heavy slots; 0 is DefaultVerifySlots
+	TimeoutMin int      `json:"timeoutMin,omitempty"` // 0 is 60
+	Background *bool    `json:"background,omitempty"` // nil is true
+	Env        []string `json:"env,omitempty"`        // env var names in each key
+	KeepDays   int      `json:"keepDays,omitempty"`   // 0 is 35
+}
+
+// Defaults of the Verify broker.
+const (
+	DefaultVerifySlots    = 2
+	DefaultVerifyTimeout  = 60 * time.Minute
+	DefaultVerifyKeepDays = 35
+)
+
+func (c Config) VerifySlots() int {
+	if c.Verify == nil || c.Verify.Slots <= 0 {
+		return DefaultVerifySlots
+	}
+	return c.Verify.Slots
+}
+
+func (c Config) VerifyTimeout() time.Duration {
+	if c.Verify == nil || c.Verify.TimeoutMin <= 0 {
+		return DefaultVerifyTimeout
+	}
+	return time.Duration(c.Verify.TimeoutMin) * time.Minute
+}
+
+func (c Config) VerifyBackground() bool {
+	return c.Verify == nil || c.Verify.Background == nil || *c.Verify.Background
+}
+
+func (c Config) VerifyKeep() time.Duration {
+	if c.Verify == nil || c.Verify.KeepDays <= 0 {
+		return DefaultVerifyKeepDays * 24 * time.Hour
+	}
+	return time.Duration(c.Verify.KeepDays) * 24 * time.Hour
 }
 
 // ReviewConfig sets the review gate.

@@ -19,6 +19,8 @@ type Event struct {
 	Session string // the session book id that Map gave
 	// Redirected is true when the hook refused this PreToolUse call.
 	Redirected bool
+	// Redirect names the gate that refused. "ci" when only Redirected is set.
+	Redirect string
 }
 
 // QuestionSink gets each hook event after the book applied it (questions.Channel).

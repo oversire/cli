@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestDefaults(t *testing.T) {
@@ -112,5 +113,18 @@ func TestCIRedirectDefault(t *testing.T) {
 	c = Config{}
 	if err := json.Unmarshal([]byte(`{"hooks":{"ciRedirect":false}}`), &c); err != nil || c.CIRedirect() {
 		t.Fatalf("off: %v", err)
+	}
+}
+
+func TestVerifyDefaults(t *testing.T) {
+	var c Config
+	if c.VerifySlots() != 2 || c.VerifyTimeout() != time.Hour || !c.VerifyBackground() || !c.VerifyRedirect() {
+		t.Fatalf("defaults %d %v %v %v", c.VerifySlots(), c.VerifyTimeout(), c.VerifyBackground(), c.VerifyRedirect())
+	}
+	off := false
+	c.Verify = &VerifyConfig{Slots: 4, TimeoutMin: 5, Background: &off}
+	c.Hooks = &HooksConfig{VerifyRedirect: &off}
+	if c.VerifySlots() != 4 || c.VerifyTimeout() != 5*time.Minute || c.VerifyBackground() || c.VerifyRedirect() {
+		t.Fatal("set values")
 	}
 }

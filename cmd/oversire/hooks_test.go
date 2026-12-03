@@ -83,13 +83,43 @@ func TestHooksCIRedirectCommand(t *testing.T) {
 		t.Fatalf("default %q", got)
 	}
 	run("ci-redirect", "off")
-	if got := run("status"); !strings.HasSuffix(got, "CI redirect: off\n") {
+	if got := run("status"); !strings.Contains(got, "CI redirect: off\n") {
 		t.Fatalf("status %q", got)
 	}
 	if got := run("ci-redirect", "on"); got != "CI redirect: on\n" {
 		t.Fatalf("on %q", got)
 	}
 	if err := c.hooks(context.Background(), []string{"ci-redirect", "maybe"}); err == nil {
+		t.Fatal("a bad value must fail")
+	}
+}
+
+func TestHooksVerifyRedirectCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if err := c.hooks(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := run("verify-redirect"); got != "Verify redirect: on\n" {
+		t.Fatalf("default %q", got)
+	}
+	run("ci-redirect", "off")
+	if got := run("verify-redirect", "off"); got != "Verify redirect: off\n" {
+		t.Fatalf("off %q", got)
+	}
+	if got := run("status"); !strings.Contains(got, "CI redirect: off\n") || !strings.Contains(got, "Verify redirect: off\n") {
+		t.Fatalf("status %q", got)
+	}
+	run("ci-redirect", "on")
+	if got := run("verify-redirect"); got != "Verify redirect: off\n" {
+		t.Fatalf("ci-redirect changed the verify switch: %q", got)
+	}
+	if err := c.hooks(context.Background(), []string{"verify-redirect", "maybe"}); err == nil {
 		t.Fatal("a bad value must fail")
 	}
 }

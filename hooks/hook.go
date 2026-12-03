@@ -35,9 +35,15 @@ type Replying interface{ Reply() []byte }
 
 func (Claude) Reply() []byte { return []byte("{}\n") }
 
-// Gate decides if a tool call is refused. ciredirect.Gate implements it.
+// Gate decides if a tool call is refused. ciredirect.Gate and verify.Gate implement it.
 type Gate interface {
 	Refuse(tool string, input json.RawMessage) (reason string, refused bool)
+}
+
+// NamedGate is a Gate with the name that the refusal carries ("ci" or "verify").
+type NamedGate struct {
+	Name string
+	Gate Gate
 }
 
 // Denying is a harness that can refuse a PreToolUse call.
@@ -69,8 +75,8 @@ type Hook struct {
 	Clock  func() time.Time
 	// Visor gets all calls of a visor session and of an Orca pane. nil else.
 	Visor Forwarder
-	// Gate refuses tool calls. nil: no refusal.
-	Gate Gate
+	// Gates refuse tool calls, in order. The first refusal wins. Empty: no refusal.
+	Gates []NamedGate
 }
 
 // NewHook uses the env of this process and the timeouts of the hook.
@@ -94,7 +100,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
 	valid := len(data) <= MaxPayload && json.Valid(data)
-	reply, redirected := h.reply(harness, data, valid)
+	reply, redirect := h.reply(harness, data, valid)
 	_, _ = out.Write(reply)
 	if !valid {
 		return
@@ -111,7 +117,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	if env.OversireSession != "" {
 		return
 	}
-	call := server.HookCall{Env: env, Payload: data, Redirected: redirected}
+	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect}
 	if h.post(ctx, harness, call) {
 		return
 	}
@@ -119,24 +125,26 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 }
 
 // reply gives the stdout of the hook: a deny for a refused PreToolUse call, else the normal reply of the harness.
-func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirected bool) {
+// redirect is the name of the gate that refused, or "".
+func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirect string) {
 	for _, hs := range Harnesses() {
 		if hs.Name() != harness {
 			continue
 		}
-		if valid && h.Gate != nil {
-			if d, ok := hs.(Denying); ok {
-				p := readPayload(data)
-				if reason, refused := h.Gate.Refuse(p.ToolName, p.ToolInput); refused && p.HookEventName == "PreToolUse" {
-					return d.Deny(reason), true
+		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
+			if p := readPayload(data); p.HookEventName == "PreToolUse" {
+				for _, g := range h.Gates {
+					if reason, refused := g.Gate.Refuse(p.ToolName, p.ToolInput); refused {
+						return d.Deny(reason), g.Name
+					}
 				}
 			}
 		}
 		if r, ok := hs.(Replying); ok {
-			return r.Reply(), false
+			return r.Reply(), ""
 		}
 	}
-	return nil, false
+	return nil, ""
 }
 
 func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) bool {

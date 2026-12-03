@@ -95,7 +95,11 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 		return errors.New("the hook payload is not JSON")
 	}
 	p := readPayload(payload)
-	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected}
+	redirect := call.Redirect
+	if redirect == "" && call.Redirected {
+		redirect = "ci" // a spool line from before the gate names
+	}
+	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect}
 	patch, ok := h.Map(ev)
 	if !ok {
 		// PreCompact, SubagentStop and the tools of a subagent change no session, but they make rows.
