@@ -21,9 +21,11 @@ const findingsUsage = `usage:
   oversire verify findings [--state S]... [--repo R]... [--org O]... [--limit N] [--json]
   oversire verify findings show ID [--json]
   oversire verify findings ignore ID --reason TEXT [--days N | --always] [--json]
-  oversire verify findings state ID new|open|inProgress [--item KEY] [--json]
+  oversire verify findings state ID new|open|inProgress [--item KEY] [--session ID] [--json]
   oversire verify findings run [--json]
 A finding is a pattern of CI waste that the home daemon found in 30 days of history. The daemon runs the detectors each hour.
+show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix.
+The state inProgress needs --item or --session, or a link that the finding has.
 --by agent marks a change as one of an agent. The default is agent when CLAUDE_CODE_SESSION_ID is set, else human.`
 
 func findingsUsageErr() error { return &exitError{2, errors.New(findingsUsage)} }
@@ -153,8 +155,36 @@ func (c *cli) printFinding(f wire.VerifyFinding) {
 	if f.Until != nil {
 		fmt.Fprintf(c.out, "Ignored until: %s\n", f.Until.Format(time.RFC3339))
 	}
-	if f.Item != "" {
-		fmt.Fprintf(c.out, "Item: %s\n", f.Item)
+	if f.AIAt != nil {
+		fmt.Fprintf(c.out, "AI: rank %d, %s", f.Rank, f.AIAt.Format(time.RFC3339))
+		if f.AIModel != "" {
+			fmt.Fprintf(c.out, ", %s", f.AIModel)
+		}
+		fmt.Fprintln(c.out)
+		if f.Why != "" {
+			fmt.Fprintf(c.out, "Why: %s\n", f.Why)
+		}
+		if f.Fix != "" {
+			fmt.Fprintf(c.out, "Fix: %s", f.Fix)
+			if f.FixShape != "" {
+				fmt.Fprintf(c.out, " (%s)", f.FixShape)
+			}
+			fmt.Fprintln(c.out)
+		}
+		for i, st := range f.Steps {
+			fmt.Fprintf(c.out, "  %d. %s\n", i+1, st)
+		}
+		if f.Diff != "" {
+			fmt.Fprintf(c.out, "Proposed change (proposed, not checked):\n%s", f.Diff)
+			if !strings.HasSuffix(f.Diff, "\n") {
+				fmt.Fprintln(c.out)
+			}
+		}
+	}
+	for _, l := range [][2]string{{"Item", f.Item}, {"Run", f.Run}, {"Session", f.Session}, {"PR", f.PR}} {
+		if l[1] != "" {
+			fmt.Fprintf(c.out, "%s: %s\n", l[0], l[1])
+		}
 	}
 }
 
@@ -198,12 +228,16 @@ func (c *cli) findingIgnore(ctx context.Context, args []string) error {
 }
 
 func (c *cli) findingState(ctx context.Context, args []string) error {
-	var item *string
-	_, asJSON, by, pos, err := c.findingFlags("state", args, func(fs *flag.FlagSet) { item = fs.String("item", "", "the tracker item that fixes the finding") })
+	var item, session *string
+	_, asJSON, by, pos, err := c.findingFlags("state", args, func(fs *flag.FlagSet) {
+		item = fs.String("item", "", "the tracker item that fixes the finding")
+		session = fs.String("session", "", "the agent session that fixes the finding")
+	})
 	if err != nil || len(pos) != 2 {
 		return findingsUsageErr()
 	}
-	return c.setFindingState(ctx, pos[0], *by, wire.VerifyFindingPatch{State: wire.VerifyFindingState(pos[1]), Item: *item}, *asJSON)
+	patch := wire.VerifyFindingPatch{State: wire.VerifyFindingState(pos[1]), Item: *item, Session: *session}
+	return c.setFindingState(ctx, pos[0], *by, patch, *asJSON)
 }
 
 func (c *cli) findingRun(ctx context.Context, args []string) error {

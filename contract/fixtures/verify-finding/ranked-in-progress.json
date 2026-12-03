@@ -1,0 +1,40 @@
+{
+  "id": "vf_5e1a7c9b2d4f6081",
+  "repo": "trebi-ai/trebi-ui",
+  "detector": "noTimeout",
+  "severity": "high",
+  "state": "inProgress",
+  "title": "Release workflow has no timeout",
+  "evidence": {
+    "runs": [
+      {
+        "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263764",
+        "minutes": 1284,
+        "at": "2026-11-20T08:00:00Z",
+        "number": 118
+      }
+    ],
+    "minutes": 1284,
+    "count": 1
+  },
+  "minutes30d": 1284,
+  "fix": "workOrder",
+  "item": "TREBI-412",
+  "run": "rr_7f3a",
+  "openedAt": "2026-12-03T08:00:00Z",
+  "changedAt": "2026-12-07T10:00:00Z",
+  "subject": ".github/workflows/release.yml",
+  "changedBy": "human",
+  "session": "s_91c2",
+  "pr": "https://github.com/trebi-ai/trebi-ui/pull/88",
+  "rank": 1,
+  "why": "The release job has no timeout-minutes, so GitHub stops it only after 6 hours of each job. The two runs waited on the notarization step until a person cancelled them.",
+  "fixShape": "timeout",
+  "diff": "--- a/.github/workflows/release.yml\n+++ b/.github/workflows/release.yml\n@@ -3,4 +3,5 @@ jobs:\n   release:\n     runs-on: macos-15\n+    timeout-minutes: 30\n     steps:\n",
+  "steps": [
+    "Add timeout-minutes: 30 to the release job.",
+    "Run Verify."
+  ],
+  "aiAt": "2026-12-07T09:05:00Z",
+  "aiModel": "claude-opus-5-5"
+}

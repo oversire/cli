@@ -84,6 +84,16 @@
         "mapChange"
       ]
     },
+    "VerifyFixShape": {
+      "description": "The shape of a one-click work order fix.",
+      "enum": [
+        "timeout",
+        "concurrency",
+        "cache",
+        "guard",
+        "other"
+      ]
+    },
     "VerifyFinding": {
       "description": "One finding of a detector.",
       "type": "object",
@@ -163,6 +173,46 @@
           "enum": [
             "verify"
           ]
+        },
+        "session": {
+          "description": "The id of the agent session of the fix.",
+          "type": "string"
+        },
+        "pr": {
+          "description": "The URL of the pull request of the fix.",
+          "type": "string"
+        },
+        "rank": {
+          "description": "The rank of the weekly AI job. 1 is first.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "why": {
+          "description": "The reason of the waste in two sentences, from the AI.",
+          "type": "string"
+        },
+        "fixShape": {
+          "description": "Only with the fix workOrder.",
+          "$ref": "#/$defs/VerifyFixShape"
+        },
+        "diff": {
+          "description": "A proposed change as unified diff text. Nothing checked it.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "The fix steps, from the AI.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "aiAt": {
+          "description": "The time of the AI write.",
+          "$ref": "#/$defs/Date"
+        },
+        "aiModel": {
+          "description": "The model of the AI write.",
+          "type": "string"
         }
       },
       "required": [
@@ -178,7 +228,7 @@
       "additionalProperties": false
     },
     "VerifyFindingPatch": {
-      "description": "The body of POST /v1/verify/findings/{id}/state.",
+      "description": "The body of POST /v1/verify/findings/{id}/state. The state inProgress needs item or session.",
       "type": "object",
       "properties": {
         "state": {
@@ -194,6 +244,14 @@
           "type": "string"
         },
         "run": {
+          "type": "string"
+        },
+        "session": {
+          "description": "The id of the agent session of the fix.",
+          "type": "string"
+        },
+        "pr": {
+          "description": "The URL of the pull request of the fix.",
           "type": "string"
         }
       },

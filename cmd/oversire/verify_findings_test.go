@@ -32,6 +32,12 @@ func (d *findingDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/verify/findings/run":
 		writeJSON(w, finding.Report{Detectors: 12, Candidates: 3, Opened: 2})
+	case r.URL.Path == "/v1/verify/findings/vf_ai":
+		at := time.Date(2026, 12, 7, 9, 5, 0, 0, time.UTC)
+		f.ID, f.State, f.Item, f.Run, f.Session, f.PR = "vf_ai", wire.FindingInProgress, "TREBI-412", "rb_7f3a", "s_91c2", "https://x/pull/88"
+		f.Rank, f.Why, f.Fix, f.FixShape, f.Diff, f.Steps, f.AIAt, f.AIModel = 1, "No timeout.", wire.FixWorkOrder, wire.FixShapeTimeout,
+			"+    timeout-minutes: 30\n", []string{"Add the timeout."}, &at, "m1"
+		writeJSON(w, f)
 	case strings.HasSuffix(r.URL.Path, "/state"):
 		f.State = wire.FindingIgnored
 		writeJSON(w, f)
@@ -70,6 +76,16 @@ func TestVerifyFindingsCommandText(t *testing.T) {
 		t.Fatalf("%v %q", err, out.String())
 	}
 	out.Reset()
+	if err := c.verify(ctx, []string{"findings", "show", "vf_ai"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"AI: rank 1, 2026-12-07T09:05:00Z, m1", "Why: No timeout.", "Fix: workOrder (timeout)", "1. Add the timeout.",
+		"proposed, not checked", "timeout-minutes: 30", "Item: TREBI-412", "Run: rb_7f3a", "Session: s_91c2", "PR: https://x/pull/88"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out.String())
+		}
+	}
+	out.Reset()
 	if err := c.verify(ctx, []string{"findings", "run"}); err != nil || !strings.Contains(out.String(), "2 opened") {
 		t.Fatalf("%v %q", err, out.String())
 	}
@@ -105,6 +121,14 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 	patch = wire.VerifyFindingPatch{}
 	json.Unmarshal([]byte(d.body[2]), &patch)
 	if patch.State != wire.FindingInProgress || patch.Item != "OVERSIRE-7" {
+		t.Fatalf("patch %+v", patch)
+	}
+	if err := c.verify(ctx, []string{"findings", "state", "vf_1", "inProgress", "--session", "s_1"}); err != nil {
+		t.Fatal(err)
+	}
+	patch = wire.VerifyFindingPatch{}
+	json.Unmarshal([]byte(d.body[3]), &patch)
+	if patch.Session != "s_1" || patch.Item != "" {
 		t.Fatalf("patch %+v", patch)
 	}
 }
