@@ -4,6 +4,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -108,6 +110,53 @@ func (m *Manager) Install(ctx context.Context) error {
 	return fmt.Errorf("service: %s is not supported", m.goos)
 }
 
+// ReloadLabel is the label of the one-shot job that Reload runs.
+const ReloadLabel = "com.oversire.daemon-reload"
+
+// ReloadPath is the plist of the one-shot job of Reload.
+func (m *Manager) ReloadPath() string {
+	return filepath.Join(m.home, "Library", "Caches", ReloadLabel+".plist")
+}
+
+// Template is the plist that Install writes now.
+func (m *Manager) Template() string {
+	return LaunchdPlist(m.names.Label, m.exe, m.LogPath())
+}
+
+// TemplateHash identifies Template.
+func (m *Manager) TemplateHash() string {
+	sum := sha256.Sum256([]byte(m.Template()))
+	return hex.EncodeToString(sum[:])
+}
+
+// Outdated tells if the installed plist is for this exe and differs from the current template.
+func (m *Manager) Outdated() bool {
+	if m.goos != "darwin" {
+		return false
+	}
+	b, err := os.ReadFile(m.PlistPath())
+	if err != nil {
+		return false
+	}
+	cur := string(b)
+	return strings.Contains(cur, "<string>"+xmlEscape(m.exe)+"</string>") && cur != m.Template()
+}
+
+// Reload starts a one-shot job that runs `daemon reload-service`. A job cannot boot itself out and in again.
+func (m *Manager) Reload(ctx context.Context) error {
+	if m.goos != "darwin" {
+		return fmt.Errorf("service: reload needs macOS")
+	}
+	if err := writeFile(m.ReloadPath(), ReloadPlist(m.exe)); err != nil {
+		return err
+	}
+	_, _, _ = m.run.Run(ctx, "launchctl", []string{"bootout", m.domain() + "/" + ReloadLabel}, nil)
+	return m.do(ctx, "launchctl", "bootstrap", m.domain(), m.ReloadPath())
+}
+
+// RemoveReload deletes the plist of the one-shot job.
+func (m *Manager) RemoveReload() error { return removeFile(m.ReloadPath()) }
+
 func (m *Manager) Uninstall(ctx context.Context) error {
 	switch m.goos {
 	case "darwin":
@@ -172,7 +221,7 @@ func (m *Manager) do(ctx context.Context, exe string, args ...string) error {
 }
 
 // LaunchdPlist restarts the daemon after a failed exit, at most each 30 s.
-// The process type is Standard: macOS throttles a Background job and its children, and the Orca CLI then times out.
+// The process type is Interactive: it gets the scheduling of an app. Standard got priority 20 under load.
 func LaunchdPlist(label, exe, logPath string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -193,11 +242,32 @@ func LaunchdPlist(label, exe, logPath string) string {
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
 	<key>ProcessType</key>
-	<string>Standard</string>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>` + xmlEscape(logPath) + `</string>
 	<key>StandardErrorPath</key>
 	<string>` + xmlEscape(logPath) + `</string>
+</dict>
+</plist>
+`
+}
+
+// ReloadPlist runs `daemon reload-service` once, at load.
+func ReloadPlist(exe string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + ReloadLabel + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + xmlEscape(exe) + `</string>
+		<string>daemon</string>
+		<string>reload-service</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
 </dict>
 </plist>
 `

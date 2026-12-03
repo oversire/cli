@@ -143,7 +143,10 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 		states := e.cache.Groups(ctx, gs)
 		var rows []wire.ReviewSummary
 		for _, g := range gs {
-			st := states[g.Dir()]
+			st, ok := states[g.Dir()]
+			if !ok {
+				continue // computing; the next read has it
+			}
 			if st.Err != nil {
 				e.Log.Debug("review group", "group", g.Dir(), "err", st.Err)
 				continue

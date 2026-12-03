@@ -209,3 +209,69 @@ func TestCommandTree(t *testing.T) {
 		t.Fatal("unknown command passed")
 	}
 }
+
+func TestReloadOnce(t *testing.T) {
+	c, _, run := testCLI(t, "")
+	dir := t.TempDir()
+	c.service = service.NewManager("darwin", dir, 501, "/bin/oversire", run)
+	c.getenv = func(k string) string {
+		if k == "XPC_SERVICE_NAME" {
+			return service.Current.Label
+		}
+		return ""
+	}
+	old := strings.Replace(c.service.Template(), "Interactive", "Standard", 1)
+	if err := os.MkdirAll(filepath.Dir(c.service.PlistPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.service.PlistPath(), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	count := func() (n int) {
+		for _, call := range run.calls {
+			if call[0] == "launchctl" && call[1] == "bootstrap" {
+				n++
+			}
+		}
+		return n
+	}
+	c.reloadServiceIfOld(context.Background(), data)
+	if count() != 1 {
+		t.Fatalf("calls %q", run.calls)
+	}
+	c.reloadServiceIfOld(context.Background(), data)
+	if count() != 1 {
+		t.Fatalf("second call ran: %q", run.calls)
+	}
+	// A child process of another job does not reload.
+	os.Remove(filepath.Join(data, "service-reload"))
+	c.getenv = func(string) string { return "" }
+	c.reloadServiceIfOld(context.Background(), data)
+	if count() != 1 {
+		t.Fatalf("not the daemon: %q", run.calls)
+	}
+}
+
+func TestReloadServiceKeepsConfig(t *testing.T) {
+	c, _, run := testCLI(t, "")
+	c.service = service.NewManager("darwin", t.TempDir(), 501, "/bin/oversire", run)
+	if err := c.paths.SaveConfig(config.Config{KeepAwake: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.service.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reloadService(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, _ := c.paths.LoadConfig(); !cfg.KeepAwake {
+		t.Fatal("keep-awake cleared")
+	}
+	if _, err := os.Stat(c.service.ReloadPath()); err == nil {
+		t.Fatal("one-shot plist remains")
+	}
+	if _, err := os.Stat(c.service.PlistPath()); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -27,22 +27,28 @@ type Git interface {
 // Sessions gives the live sessions. *sessions.Book is the real one.
 type Sessions interface{ All() []wire.DaemonSession }
 
-const scanTTL = 30 * time.Second
+const (
+	scanTTL      = 30 * time.Second
+	scanParallel = 8
+	gitLimit     = 10 * time.Second
+	refreshLimit = 60 * time.Second
+)
 
 var (
 	textKey = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*-\d+\b`)
 	nameKey = regexp.MustCompile(`(?i)\b[a-z][a-z0-9_]*-\d+\b`)
 )
 
-// Scanner reads the state of each linked worktree for GET /v1/worktrees. It keeps the last read for 30 s.
+// Scanner reads the state of each linked worktree for GET /v1/worktrees. It serves the last read, and reads again in the background after 30 s.
 type Scanner struct {
 	list     Lister
 	git      Git
 	sessions Sessions
 	clock    func() time.Time
 
-	mu   sync.Mutex
-	page wire.WorktreesPage
+	mu         sync.Mutex
+	page       wire.WorktreesPage
+	refreshing chan struct{} // closed when the running refresh is done; nil when none runs
 }
 
 func NewScanner(list Lister, git Git, sessions Sessions, clock func() time.Time) *Scanner {
@@ -66,30 +72,93 @@ func (s *Scanner) Worktrees(ctx context.Context, changed bool, dir string) wire.
 	return out
 }
 
+// read gives the last page at once, old or not. An old page starts one refresh in the background.
+// Only the first read, with no page, waits for the refresh.
 func (s *Scanner) read(ctx context.Context) wire.WorktreesPage {
 	s.mu.Lock()
+	page := s.page
+	have := !page.At.IsZero()
+	if have && s.clock().Sub(page.At) < scanTTL {
+		s.mu.Unlock()
+		return page
+	}
+	done := s.refreshing
+	if done == nil {
+		done = make(chan struct{})
+		s.refreshing = done
+		go s.refresh(done)
+	}
+	s.mu.Unlock()
+	if have {
+		return page
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.clock()
-	if !s.page.At.IsZero() && now.Sub(s.page.At) < scanTTL {
-		return s.page
-	}
-	live := s.sessions.All()
-	page := wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{}, At: now}
-	for _, wt := range s.list.Worktrees() {
-		info, err := s.info(ctx, wt)
-		if err != nil {
-			continue
-		}
-		info.Session, info.Guess = guess(wt, live)
-		page.Worktrees = append(page.Worktrees, info)
-	}
-	s.page = page
-	return page
+	return s.page
 }
 
+// refresh reads each worktree and keeps the page. A worktree that fails keeps its last info.
+func (s *Scanner) refresh(done chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), refreshLimit)
+	defer cancel()
+	start := s.clock()
+	s.mu.Lock()
+	prev := map[string]wire.WorktreeInfo{}
+	for _, w := range s.page.Worktrees {
+		prev[w.Path] = w
+	}
+	s.mu.Unlock()
+
+	live := s.sessions.All()
+	wts := s.list.Worktrees()
+	infos := make([]*wire.WorktreeInfo, len(wts))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, scanParallel)
+	for i, wt := range wts {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			info, err := s.info(ctx, wt)
+			if err != nil {
+				old, ok := prev[wt.Path]
+				if !ok {
+					return
+				}
+				info = old
+			}
+			info.Session, info.Guess = guess(wt, live)
+			infos[i] = &info
+		}()
+	}
+	wg.Wait()
+
+	page := wire.WorktreesPage{Worktrees: []wire.WorktreeInfo{}, At: start}
+	for _, info := range infos {
+		if info != nil {
+			page.Worktrees = append(page.Worktrees, *info)
+		}
+	}
+	s.mu.Lock()
+	s.page = page
+	s.refreshing = nil
+	s.mu.Unlock()
+	close(done)
+}
+
+// info runs git for one worktree. --no-optional-locks keeps the scan from writing the index of an agent.
 func (s *Scanner) info(ctx context.Context, wt gitwatch.Worktree) (wire.WorktreeInfo, error) {
 	info := wire.WorktreeInfo{Path: wt.Path, Repo: wt.Repo, Branch: wt.Branch, Base: wt.Base}
-	status, err := s.git.Run(ctx, wt.Path, "status", "--porcelain")
+	git := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, gitLimit)
+		defer cancel()
+		return s.git.Run(ctx, wt.Path, args...)
+	}
+	status, err := git("--no-optional-locks", "status", "--porcelain")
 	if err != nil {
 		return info, err
 	}
@@ -97,7 +166,7 @@ func (s *Scanner) info(ctx context.Context, wt gitwatch.Worktree) (wire.Worktree
 		info.Uncommitted = strings.Count(status, "\n") + 1
 	}
 	if wt.Base != "" {
-		n, err := s.git.Run(ctx, wt.Path, "rev-list", "--count", wt.Base+"..HEAD")
+		n, err := git("rev-list", "--count", wt.Base+"..HEAD")
 		if err != nil {
 			return info, err
 		}

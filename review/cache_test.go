@@ -226,3 +226,76 @@ func TestCacheNotPushed(t *testing.T) {
 		t.Fatalf("pushed: %+v", np)
 	}
 }
+
+func TestCacheReadWaitIsBounded(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	g := w.group("app-1", "app")
+	wt := filepath.Join(g, "app")
+	w.commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.root)
+	if s := list(t, r); len(s) != 1 || s[0].Repos[0].Ahead != 1 {
+		t.Fatalf("%+v", s)
+	}
+	w.commit(wt, "More", map[string]string{"more.go": "package lib\n"})
+	g2 := w.group("app-2", "app")
+	w.commit(filepath.Join(g2, "app"), "Work", map[string]string{"two.go": "package lib\n"})
+	run.delay = 200 * time.Millisecond
+	r.cache.readWait = 20 * time.Millisecond
+
+	start := time.Now()
+	s := list(t, r)
+	if d := time.Since(start); d > 150*time.Millisecond {
+		t.Fatalf("the read took %s", d)
+	}
+	if len(s) != 1 || s[0].Repos[0].Ahead != 1 {
+		t.Fatalf("the first read must give the kept state and skip the new group: %+v", s)
+	}
+	for range 300 {
+		if s = list(t, r); len(s) == 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(s) != 2 {
+		t.Fatalf("the new group never shows: %+v", s)
+	}
+	for _, row := range s {
+		if row.Key == "APP-1" && row.Repos[0].Ahead != 2 {
+			t.Fatalf("a later read must give the new state: %+v", row.Repos[0])
+		}
+	}
+}
+
+func TestCacheOneComputePerGroup(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	g := w.group("app-1", "app")
+	wt := filepath.Join(g, "app")
+	w.commit(wt, "Work", map[string]string{"new.go": "package lib\n"})
+	r, run := countRig(t, w.root)
+	list(t, r)
+	run.delay = 20 * time.Millisecond
+
+	w.commit(wt, "One", map[string]string{"one.go": "package lib\n"})
+	n := run.calls.Load()
+	list(t, r)
+	one := run.calls.Load() - n
+
+	w.commit(wt, "Two", map[string]string{"two.go": "package lib\n"})
+	n = run.calls.Load()
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list(t, r)
+		}()
+	}
+	wg.Wait()
+	if got := run.calls.Load() - n; got != one {
+		t.Fatalf("%d git calls for two reads, %d for one", got, one)
+	}
+}

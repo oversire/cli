@@ -68,6 +68,18 @@ func clockRegistry(rts ...Runtime) (*Registry, *testClock) {
 	return r, clk
 }
 
+// waitCount waits until n reaches want.
+func waitCount(t *testing.T, n *atomic.Int64, want int64) {
+	t.Helper()
+	for range 500 {
+		if n.Load() >= want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("count %d, want %d", n.Load(), want)
+}
+
 func TestCatalogParallelCallsMakeOneFetch(t *testing.T) {
 	c := &slowCat{gate: make(chan struct{})}
 	r, _ := clockRegistry(c)
@@ -97,11 +109,13 @@ func TestCatalogTTL(t *testing.T) {
 	clk.add(workspacesTTL)
 	r.Repos(ctx)
 	r.Workspaces(ctx)
+	waitCount(t, &c.lists, 2)
 	if c.repos.Load() != 1 || c.lists.Load() != 2 {
 		t.Fatalf("repos %d, workspaces %d", c.repos.Load(), c.lists.Load())
 	}
 	clk.add(reposTTL)
 	r.Repos(ctx)
+	waitCount(t, &c.repos, 2)
 	if c.repos.Load() != 2 {
 		t.Fatalf("repos %d", c.repos.Load())
 	}
@@ -133,13 +147,15 @@ func TestCatalogLastGoodOnError(t *testing.T) {
 	}
 	c.fail.Store(true)
 	clk.add(workspacesTTL)
-	if page := r.Workspaces(ctx); len(page.Workspaces) != 1 || page.Errors != nil || c.lists.Load() != 2 {
+	if page := r.Workspaces(ctx); len(page.Workspaces) != 1 || page.Errors != nil {
 		t.Fatalf("%+v", page)
 	}
+	waitCount(t, &c.lists, 2)
 	clk.add(reposTTL)
-	if len(r.Repos(ctx).Repos) != 1 || c.repos.Load() != 2 {
+	if len(r.Repos(ctx).Repos) != 1 {
 		t.Fatal("the last good repos")
 	}
+	waitCount(t, &c.repos, 2)
 	// A runtime with no good list gives the error, and keeps it only errKeep.
 	r2, clk2 := clockRegistry(c)
 	if page := r2.Workspaces(ctx); page.Errors["slow"] == "" {
@@ -172,5 +188,63 @@ func TestCatalogLaunchAndRemoveClearWorkspaces(t *testing.T) {
 	r.Repos(ctx)
 	if c.lists.Load() != 3 || c.repos.Load() != 1 {
 		t.Fatalf("workspaces %d, repos %d", c.lists.Load(), c.repos.Load())
+	}
+}
+
+func TestSharedServesStale(t *testing.T) {
+	clk := &testClock{at: time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)}
+	s := NewShared[int](time.Second, time.Minute, true, clk.now).ServeStale(time.Minute)
+	var n atomic.Int64
+	gate := make(chan struct{})
+	get := func(ctx context.Context) (int, error) {
+		v := n.Add(1)
+		if v > 1 {
+			<-gate
+		}
+		return int(v), nil
+	}
+	ctx := context.Background()
+	if v, _ := s.Get(ctx, "k", get); v != 1 {
+		t.Fatal(v)
+	}
+	// Old, but young enough: the call gives the old value at once, and one fetch runs.
+	clk.add(5 * time.Second)
+	for range 3 {
+		if v, err := s.Get(ctx, "k", get); v != 1 || err != nil {
+			t.Fatal(v, err)
+		}
+	}
+	waitCount(t, &n, 2)
+	if n.Load() != 2 {
+		t.Fatalf("%d fetches", n.Load())
+	}
+	close(gate)
+	for range 500 {
+		if v, _ := s.Get(ctx, "k", get); v == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v, _ := s.Get(ctx, "k", get); v != 2 {
+		t.Fatal(v)
+	}
+	// Older than the stale limit: the call waits for a fresh value.
+	clk.add(2 * time.Minute)
+	if v, _ := s.Get(ctx, "k", get); v != 3 {
+		t.Fatal(v)
+	}
+}
+
+func TestSharedClearWaits(t *testing.T) {
+	clk := &testClock{at: time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)}
+	s := NewShared[int](time.Second, time.Minute, true, clk.now).ServeStale(time.Minute)
+	var n atomic.Int64
+	get := func(context.Context) (int, error) { return int(n.Add(1)), nil }
+	ctx := context.Background()
+	s.Get(ctx, "k", get)
+	clk.add(5 * time.Second)
+	s.Clear("k")
+	if v, _ := s.Get(ctx, "k", get); v != 2 {
+		t.Fatalf("a read after Clear gave %d, not fresh data", v)
 	}
 }
