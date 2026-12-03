@@ -42,7 +42,7 @@ func TestLaunchdPlist(t *testing.T) {
 		"<key>RunAtLoad</key>\n\t<true/>",
 		"<key>KeepAlive</key>\n\t<true/>",
 		"<key>ThrottleInterval</key>\n\t<integer>30</integer>",
-		"<key>ProcessType</key>\n\t<string>Standard</string>",
+		"<key>ProcessType</key>\n\t<string>Interactive</string>",
 		"<string>/Users/ada/Library/Logs/oversire-daemon.log</string>",
 	} {
 		if !strings.Contains(p, want) {
@@ -147,5 +147,74 @@ func TestDarwinBootstrapAgain(t *testing.T) {
 	r.bootFails = 99
 	if err := m.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "Input/output error") {
 		t.Fatal(err)
+	}
+}
+
+func TestDarwinOutdated(t *testing.T) {
+	home := t.TempDir()
+	m := NewManager("darwin", home, 501, "/usr/local/bin/oversire", &record{})
+	ctx := context.Background()
+	if m.Outdated() {
+		t.Fatal("outdated without a plist")
+	}
+	old := strings.Replace(m.Template(), "Interactive", "Standard", 1)
+	if err := writeFile(m.PlistPath(), old); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Outdated() {
+		t.Fatal("a Standard plist is not outdated")
+	}
+	if err := m.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if m.Outdated() {
+		t.Fatal("outdated after Install")
+	}
+	other := NewManager("darwin", home, 501, "/opt/other/oversire", &record{})
+	if err := writeFile(other.PlistPath(), strings.Replace(m.Template(), "Interactive", "Standard", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if other.Outdated() {
+		t.Fatal("a plist of another exe is outdated")
+	}
+	lin := NewManager("linux", home, 1000, "/usr/local/bin/oversire", &record{})
+	if lin.Outdated() {
+		t.Fatal("linux is outdated")
+	}
+}
+
+func TestDarwinReload(t *testing.T) {
+	home := t.TempDir()
+	r := &record{}
+	m := NewManager("darwin", home, 501, "/usr/local/bin/oversire", r)
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(m.ReloadPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<string>com.oversire.daemon-reload</string>", "<string>/usr/local/bin/oversire</string>",
+		"<string>daemon</string>\n\t\t<string>reload-service</string>", "<key>RunAtLoad</key>\n\t<true/>",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("plist has no %q", want)
+		}
+	}
+	if strings.Contains(string(b), "KeepAlive") {
+		t.Error("one-shot plist has KeepAlive")
+	}
+	if !r.has("launchctl", "bootstrap", "gui/501", m.ReloadPath()) || !r.has("launchctl", "bootout", "gui/501/com.oversire.daemon-reload") {
+		t.Fatalf("calls %q", r.calls)
+	}
+	if r.has("launchctl", "bootout", "gui/501/com.oversire.daemon") {
+		t.Fatal("Reload booted out the daemon")
+	}
+	if err := m.RemoveReload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.ReloadPath()); err == nil {
+		t.Fatal("one-shot plist remains")
 	}
 }

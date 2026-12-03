@@ -20,6 +20,7 @@ const (
 	settleMax  = 3 * time.Minute // the longest wait after the first change
 	sweepEvery = 10 * time.Minute
 	liveLimit  = time.Minute
+	readWait   = 3 * time.Second // the longest wait of a read for a live compute
 	workers    = 8
 )
 
@@ -28,14 +29,18 @@ const (
 // A read computes an entry live when its print changed, else it gives the kept state.
 // Run computes a changed entry again after the settle time, and each entry after sweepEvery.
 // The sweep finds edits of the work tree, which change no git file.
+// A read waits for a live compute at most readWait. The compute goes on in the background, and a slow
+// read gives the kept state. Each entry has one compute at a time.
 type Cache struct {
-	git   Git
-	order Order
-	clock func() time.Time
+	git      Git
+	order    Order
+	clock    func() time.Time
+	readWait time.Duration
 
-	mu     sync.Mutex
-	groups map[string]*groupSlot // by group folder
-	bases  map[string]*baseSlot  // by primary checkout folder
+	mu      sync.Mutex
+	groups  map[string]*groupSlot    // by group folder
+	bases   map[string]*baseSlot     // by primary checkout folder
+	running map[string]chan struct{} // closed when the compute of the key is done
 }
 
 // groupState is the git part of a code review summary.
@@ -73,10 +78,44 @@ type baseSlot struct {
 }
 
 func NewCache(git Git, order Order, clock func() time.Time) *Cache {
-	return &Cache{git: git, order: order, clock: clock, groups: map[string]*groupSlot{}, bases: map[string]*baseSlot{}}
+	return &Cache{git: git, order: order, clock: clock, readWait: readWait,
+		groups: map[string]*groupSlot{}, bases: map[string]*baseSlot{}, running: map[string]chan struct{}{}}
+}
+
+// claim gives release when the caller computes the key now. Else it gives the channel of the compute that runs.
+func (c *Cache) claim(key string) (release func(), running <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ch, ok := c.running[key]; ok {
+		return nil, ch
+	}
+	ch := make(chan struct{})
+	c.running[key] = ch
+	return func() {
+		c.mu.Lock()
+		delete(c.running, key)
+		c.mu.Unlock()
+		close(ch)
+	}, nil
+}
+
+// bounded runs f and waits for it at most readWait. A client that stops does not stop f.
+func (c *Cache) bounded(f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	t := time.NewTimer(c.readWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 }
 
 // Groups gives the state of each group. It computes the new and the changed groups live and forgets the gone groups.
+// A group with no state after readWait is not in the answer.
 func (c *Cache) Groups(ctx context.Context, gs []group) map[string]groupState {
 	c.mu.Lock()
 	keep := map[string]bool{}
@@ -94,7 +133,9 @@ func (c *Cache) Groups(ctx context.Context, gs []group) map[string]groupState {
 		}
 	}
 	c.mu.Unlock()
-	c.computeGroups(ctx, todo)
+	if len(todo) > 0 {
+		c.bounded(func() { c.computeGroups(ctx, todo) })
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := map[string]groupState{}
@@ -147,7 +188,9 @@ func (c *Cache) NotPushed(ctx context.Context, roots []string) []wire.NotPushed 
 		}
 	}
 	c.mu.Unlock()
-	c.computeBases(ctx, todo)
+	if len(todo) > 0 {
+		c.bounded(func() { c.computeBases(ctx, todo) })
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := []wire.NotPushed{}
@@ -223,11 +266,18 @@ func (c *Cache) due() ([]group, []*baseSlot) {
 }
 
 // computeGroups computes the groups at the same time. A client that stops does not stop the compute.
+// A group that has a compute already is not computed again: the call waits for that compute.
 func (c *Cache) computeGroups(ctx context.Context, gs []group) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), liveLimit)
 	defer cancel()
 	parallel(len(gs), func(i int) {
 		g := gs[i]
+		release, running := c.claim("group:" + g.Dir())
+		if release == nil {
+			<-running
+			return
+		}
+		defer release()
 		at := c.clock()
 		st := c.git.groupState(ctx, g, c.order)
 		s := &groupSlot{g: g, state: st}
@@ -245,6 +295,12 @@ func (c *Cache) computeBases(ctx context.Context, bs []*baseSlot) {
 	defer cancel()
 	parallel(len(bs), func(i int) {
 		old := bs[i]
+		release, running := c.claim("base:" + filepath.Join(old.root, old.name))
+		if release == nil {
+			<-running
+			return
+		}
+		defer release()
 		at := c.clock()
 		s := &baseSlot{root: old.root, name: old.name, state: c.git.baseState(ctx, old.root, old.name)}
 		s.done(at, s.paths())

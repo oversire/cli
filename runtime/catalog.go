@@ -286,13 +286,16 @@ func (r *Registry) each(ids []string, f func(i int, rt Runtime)) {
 
 // The times of CatalogCache. Repos change seldom. Workspaces carry the live terminals.
 const (
-	reposTTL      = 30 * time.Second
-	workspacesTTL = 2 * time.Second
-	catalogLimit  = time.Minute // of one fetch: Orca workspaces take two CLI calls of up to 20 s
+	reposTTL        = 30 * time.Second
+	workspacesTTL   = 2 * time.Second
+	catalogLimit    = time.Minute      // of one fetch: Orca workspaces take two CLI calls of up to 20 s
+	reposStale      = 10 * time.Minute // a call after the TTL gives a list up to this old, and fetches in the background
+	workspacesStale = 30 * time.Second
 )
 
 // CatalogCache keeps the repos and workspaces of each runtime for a short time (OVERSIRE-427).
-// Many parallel calls make one fetch. A failed fetch gives the last good list.
+// Many parallel calls make one fetch. A failed fetch gives the last good list. A call after the TTL gives an
+// old list at once when it is young enough, and a fetch runs in the background.
 type CatalogCache struct {
 	repos      *Shared[[]wire.DaemonRepo]
 	workspaces *Shared[[]wire.DaemonWorkspace]
@@ -300,8 +303,8 @@ type CatalogCache struct {
 
 func NewCatalogCache(now func() time.Time) *CatalogCache {
 	return &CatalogCache{
-		repos:      NewShared[[]wire.DaemonRepo](reposTTL, catalogLimit, true, now),
-		workspaces: NewShared[[]wire.DaemonWorkspace](workspacesTTL, catalogLimit, true, now),
+		repos:      NewShared[[]wire.DaemonRepo](reposTTL, catalogLimit, true, now).ServeStale(reposStale),
+		workspaces: NewShared[[]wire.DaemonWorkspace](workspacesTTL, catalogLimit, true, now).ServeStale(workspacesStale),
 	}
 }
 

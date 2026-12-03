@@ -262,6 +262,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) error {
 	switch {
 	case cmd == "daemon" && sub == "run":
 		return c.run(ctx)
+	case cmd == "daemon" && sub == "reload-service":
+		return c.reloadService(ctx)
 	case cmd == "daemon" && sub == "install":
 		return c.install(ctx, rest[1:])
 	case cmd == "daemon" && sub == "uninstall":

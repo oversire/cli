@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,24 +22,56 @@ type fakeList []gitwatch.Worktree
 func (f fakeList) Worktrees() []gitwatch.Worktree { return f }
 
 // fakeGit answers status with status[dir] and rev-list with ahead[dir]. A dir in fail gives an error.
+// A block channel holds each call until it is closed.
 type fakeGit struct {
 	status, ahead map[string]string
 	fail          string
-	calls         int
+	block         chan struct{}
+
+	mu    sync.Mutex
+	calls int
+	args  [][]string
+}
+
+func (g *fakeGit) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls
 }
 
 func (g *fakeGit) Run(_ context.Context, dir string, args ...string) (string, error) {
+	g.mu.Lock()
 	g.calls++
+	g.args = append(g.args, args)
+	g.mu.Unlock()
+	if g.block != nil {
+		<-g.block
+	}
 	if dir == g.fail {
 		return "", errors.New("not a git repository")
 	}
-	if args[0] == "status" {
+	if slices.Contains(args, "status") {
 		return g.status[dir], nil
 	}
 	if a, ok := g.ahead[dir]; ok {
 		return a, nil
 	}
 	return "0", nil
+}
+
+// idle waits until no refresh runs.
+func (s *Scanner) idle(t *testing.T) {
+	t.Helper()
+	for range 500 {
+		s.mu.Lock()
+		running := s.refreshing != nil
+		s.mu.Unlock()
+		if !running {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("refresh does not end")
 }
 
 type fakeSessions []wire.DaemonSession
@@ -69,16 +103,76 @@ func TestScannerAheadAndCache(t *testing.T) {
 	if got := s.Worktrees(context.Background(), true, ""); len(got.Worktrees) != 1 || got.Worktrees[0].Ahead != 2 {
 		t.Fatalf("%+v", got)
 	}
-	calls := g.calls
+	calls := g.count()
 	now = now.Add(10 * time.Second)
 	s.Worktrees(context.Background(), false, "")
-	if g.calls != calls {
+	s.idle(t)
+	if g.count() != calls {
 		t.Fatal("a read inside 30 s must use the cache")
 	}
 	now = now.Add(30 * time.Second)
 	s.Worktrees(context.Background(), false, "")
-	if g.calls == calls {
+	s.idle(t)
+	if g.count() == calls {
 		t.Fatal("a read after 30 s must read again")
+	}
+}
+
+func TestScannerServesOldPageWhileRefresh(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := &fakeGit{status: map[string]string{"/w/a": " M a.go"}}
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, fakeSessions{}, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+	first := g.count()
+
+	g.mu.Lock()
+	g.block = make(chan struct{})
+	g.mu.Unlock()
+	now = now.Add(31 * time.Second)
+	got := make(chan wire.WorktreesPage)
+	go func() {
+		s.Worktrees(context.Background(), false, "")
+		got <- s.Worktrees(context.Background(), false, "")
+	}()
+	select {
+	case p := <-got:
+		if len(p.Worktrees) != 1 || p.Worktrees[0].Uncommitted != 1 {
+			t.Fatalf("%+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an old page must not wait for git")
+	}
+	// A refresh runs, and the second read does not start another one.
+	for range 200 {
+		if g.count() > first {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := g.count() - first; n != 1 {
+		t.Fatalf("%d git calls, want 1 (the status of one refresh)", n)
+	}
+	close(g.block)
+	s.idle(t)
+	if g.args[first][0] != "--no-optional-locks" {
+		t.Fatalf("args %q", g.args[first])
+	}
+}
+
+func TestScannerFailedWorktreeKeepsInfo(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := &fakeGit{status: map[string]string{"/w/a": " M a.go"}}
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, fakeSessions{}, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+	g.mu.Lock()
+	g.fail = "/w/a"
+	g.mu.Unlock()
+	now = now.Add(31 * time.Second)
+	s.Worktrees(context.Background(), false, "")
+	s.idle(t)
+	if p := s.Worktrees(context.Background(), false, ""); len(p.Worktrees) != 1 || p.Worktrees[0].Uncommitted != 1 {
+		t.Fatalf("%+v", p)
 	}
 }
 
