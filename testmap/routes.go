@@ -37,6 +37,8 @@ type Routes struct {
 	clock  func() time.Time
 	// Explain gives the selection of a command with no run (verify.Broker.Explain). nil answers 501.
 	Explain func(ctx context.Context, dir string, argv []string) (wire.VerifySelection, error)
+	// SettingsSet runs after each PUT of the Verify settings through this daemon, also when home writes them (verify.HookInstaller.Poke).
+	SettingsSet func()
 }
 
 // NewRoutes makes the routes. events and notify can be nil.
@@ -65,7 +67,7 @@ func (rt *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/test-maps/outline", Access: server.Member, Handle: rt.outline},
 		{Pattern: "POST /v1/test-maps/explain", Access: server.Member, Handle: rt.explain},
 		{Pattern: "GET /v1/verify/settings", Access: server.Member, Handle: home(rt.settings)},
-		{Pattern: "PUT /v1/verify/settings", Access: server.Member, Handle: home(rt.putSettings)},
+		{Pattern: "PUT /v1/verify/settings", Access: server.Member, Handle: rt.afterSettings(home(rt.putSettings))},
 	}
 }
 
@@ -498,6 +500,15 @@ func (rt *Routes) explain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, sel)
+}
+
+func (rt *Routes) afterSettings(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r)
+		if rt.SettingsSet != nil {
+			rt.SettingsSet()
+		}
+	}
 }
 
 func (rt *Routes) settings(w http.ResponseWriter, r *http.Request) {

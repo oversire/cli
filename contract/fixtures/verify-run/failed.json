@@ -29,7 +29,8 @@
       "version": "go1.25.1 darwin/arm64"
     }
   ],
-  "dir": "wire",
+  "dir": "/Users/dev/cli/wire",
+  "path": "wire",
   "failedTests": [
     "TestMergePartialFail",
     "TestQueueHold"

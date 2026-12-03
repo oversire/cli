@@ -44,7 +44,8 @@ type VerifyRun struct {
 	ID          string            `json:"id"`
 	Key         string            `json:"key"`
 	Repo        string            `json:"repo"`
-	Dir         string            `json:"dir,omitempty"`
+	Dir         string            `json:"dir,omitempty"`  // the folder on the machine that runs it
+	Path        string            `json:"path,omitempty"` // the folder from the repo root; "" for the root
 	Command     string            `json:"command,omitempty"`
 	Tool        string            `json:"tool"`
 	Tree        string            `json:"tree,omitempty"`
@@ -161,11 +162,20 @@ const (
 	PushCheckOff   VerifyPushCheck = "off"
 )
 
-// VerifyJobCover is a CI job that the local commands cover.
+// VerifyJobCover is a CI job that the local commands cover. Each command is [<path>:]<command line>.
+// No command: one full pass of the repo on the tree covers the job. The job * with a workflow is all jobs of the workflow.
 type VerifyJobCover struct {
 	Workflow string   `json:"workflow,omitempty"`
 	Job      string   `json:"job"`
 	Commands []string `json:"commands"`
+}
+
+// Name is <job> in the commit status oversire/verify/<job>: the job, or the workflow for the job *.
+func (j VerifyJobCover) Name() string {
+	if j.Job == "*" {
+		return j.Workflow
+	}
+	return j.Job
 }
 
 // VerifyRepoSettings is the Verify setting of one repo. A repo with no record has PushCheckWarn.

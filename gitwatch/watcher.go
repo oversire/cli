@@ -72,10 +72,31 @@ type Watcher struct {
 	clock    func() time.Time
 	notify   notifier
 
+	onPush []func(ctx context.Context, p Push)
+
 	mu    sync.Mutex
 	state state
 	paths []string // the checkouts of the last read of the roots
 	last  []string // the common git folders of the last scan
+}
+
+// Push is a push that a reflog line shows. Dir is the worktree of the branch, else the common git folder.
+type Push struct {
+	Dir, Remote, Branch, Ref, SHA, Old, Worktree, Email string
+	At                                                  time.Time
+	Agent                                               bool // an agent session pushed
+}
+
+// OnPush adds a listener for each push. Call it before Run. A listener runs in the scan, so it must not wait.
+func (w *Watcher) OnPush(f func(ctx context.Context, p Push)) {
+	w.onPush = append(w.onPush, f)
+}
+
+// GitDirs gives the common git folders of the last scan.
+func (w *Watcher) GitDirs() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.last)
 }
 
 // Worktree is one linked worktree of a repository. Repo is the main checkout and Base its branch.
@@ -379,6 +400,12 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		d.Item = w.items.Item(h)
 	}
 	w.out.Add(sess.ID, d)
+	if kind == wire.KindGitPush {
+		p := Push{Dir: dir, Remote: remote, Branch: branch, Ref: ref, SHA: e.new, Old: e.old, Worktree: wt, Email: e.email, At: d.At, Agent: sess.ID != ""}
+		for _, f := range w.onPush {
+			f(ctx, p)
+		}
+	}
 	return true
 }
 

@@ -304,3 +304,70 @@ func TestFetchFF(t *testing.T) {
 		}
 	}
 }
+
+func pushes(w *Watcher) func() []Push {
+	var mu sync.Mutex
+	var got []Push
+	w.OnPush(func(_ context.Context, p Push) {
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+	})
+	return func() []Push {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+func TestOnPushCallsListeners(t *testing.T) {
+	t.Parallel()
+	root, out, mk := setup(t, nil)
+	ctx := context.Background()
+	app := filepath.Join(root, "app")
+	w := mk()
+	got := pushes(w)
+	w.Scan(ctx)
+	git(t, app, "commit", "--allow-empty", "-qm", "Next")
+	git(t, app, "push", "-q", "origin", "main")
+	w.Scan(ctx)
+	sha := strings.TrimSpace(gitOut(t, app, "rev-parse", "HEAD"))
+	p := got()
+	if len(p) != 1 || p[0].SHA != sha || p[0].Remote != "origin" || p[0].Branch != "main" || p[0].Ref != "refs/remotes/origin/main" ||
+		p[0].Dir != app || p[0].Email != "dev@example.com" || p[0].Agent {
+		t.Fatalf("%+v", p)
+	}
+	k := byKind(out.take())
+	if len(k["git.push"]) != 1 || k["git.push"][0].ID != "git:"+sha+":refs/remotes/origin/main" {
+		t.Fatalf("%+v", k["git.push"])
+	}
+	if dirs := w.GitDirs(); len(dirs) != 1 || dirs[0] != filepath.Join(app, ".git") {
+		t.Fatalf("git dirs %v", dirs)
+	}
+}
+
+func TestOnPushNotForCommit(t *testing.T) {
+	t.Parallel()
+	root, out, mk := setup(t, nil)
+	ctx := context.Background()
+	w := mk()
+	got := pushes(w)
+	w.Scan(ctx)
+	git(t, filepath.Join(root, "app"), "commit", "--allow-empty", "-qm", "Next")
+	w.Scan(ctx)
+	if p := got(); len(p) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	if k := byKind(out.take()); len(k["git.commit"]) != 1 {
+		t.Fatalf("%+v", k)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	b, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

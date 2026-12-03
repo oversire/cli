@@ -1,0 +1,143 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/oversire/cli/wire"
+)
+
+const pushURL = "git@github.com:o/r.git"
+
+// pushCLI gives a cli whose git knows the tree of each sha, and a daemon that answers covered with a.
+func pushCLI(t *testing.T, stdin string, a wire.VerifyPushCheckAnswer) (*cli, *strings.Builder, *atomic.Int32) {
+	t.Helper()
+	c, _, _ := testCLI(t, stdin)
+	errOut := &strings.Builder{}
+	c.errOut, c.wd = errOut, t.TempDir()
+	c.git = func(_ context.Context, _ string, args ...string) (string, error) {
+		return "tree-" + strings.TrimSuffix(args[len(args)-1], "^{tree}"), nil
+	}
+	calls := &atomic.Int32{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/covered", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Query().Get("repo") != "o/r" || !strings.HasPrefix(r.URL.Query().Get("tree"), "tree-") {
+			http.Error(w, "bad query", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(a)
+	})
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyRepoSettings{Repo: "o/r", PushCheck: a.Mode, Jobs: []wire.VerifyJobCover{{Job: "lint", Commands: []string{"cli:make lint"}}}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	return c, errOut, calls
+}
+
+const pushLine = "refs/heads/main 1111111111111111111111111111111111111111 refs/heads/main 2222222222222222222222222222222222222222\n"
+
+func TestPushCheckCovered(t *testing.T) {
+	c, errOut, calls := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock, Covered: true})
+	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil || errOut.Len() != 0 || calls.Load() != 1 {
+		t.Fatalf("%v %q %d", err, errOut, calls.Load())
+	}
+}
+
+func TestPushCheckWarn(t *testing.T) {
+	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckWarn, Missing: []string{"lint"}})
+	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil {
+		t.Fatal(err)
+	}
+	want := "OverSire Verify: no full pass for 1111111 (main) on this tree. Jobs with no pass: lint. Run: oversire verify --full -- make lint (in cli).\n"
+	if errOut.String() != want {
+		t.Fatalf("%q", errOut)
+	}
+}
+
+func TestPushCheckBlock(t *testing.T) {
+	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	err := c.verify(context.Background(), []string{"push-check", "origin", pushURL})
+	if vExit(t, err) != 1 || !strings.Contains(errOut.String(), "To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.") {
+		t.Fatalf("%v %q", err, errOut)
+	}
+	if !strings.Contains(errOut.String(), "Run: oversire verify --full -- <command>.") {
+		t.Fatalf("%q", errOut)
+	}
+}
+
+func TestPushCheckNoDaemon(t *testing.T) {
+	c, errOut, _ := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{})
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	setDaemonPort(t, c, port)
+	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(errOut.String(), "\n") != 1 || !strings.Contains(errOut.String(), "does not answer") {
+		t.Fatalf("%q", errOut)
+	}
+}
+
+func TestPushCheckEscape(t *testing.T) {
+	c, errOut, calls := pushCLI(t, pushLine, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	c.getenv = func(k string) string {
+		if k == "OVERSIRE_VERIFY" {
+			return "off"
+		}
+		return ""
+	}
+	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil || calls.Load() != 0 || errOut.Len() != 0 {
+		t.Fatalf("%v %d %q", err, calls.Load(), errOut)
+	}
+}
+
+func TestPushCheckDeleteRef(t *testing.T) {
+	del := "(delete) 0000000000000000000000000000000000000000 refs/heads/old 2222222222222222222222222222222222222222\n"
+	c, errOut, calls := pushCLI(t, del, wire.VerifyPushCheckAnswer{Mode: wire.PushCheckBlock})
+	if err := c.verify(context.Background(), []string{"push-check", "origin", pushURL}); err != nil || calls.Load() != 0 || errOut.Len() != 0 {
+		t.Fatalf("%v %d %q", err, calls.Load(), errOut)
+	}
+}
+
+func TestVerifyRepoCoverFlags(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var put wire.VerifyRepoSettings
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyRepoSettings{Repo: r.URL.Query().Get("repo"), PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{{Job: "old", Commands: []string{"make"}}}})
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&put)
+		_ = json.NewEncoder(w).Encode(put)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	args := []string{"repo", "--repo", "o/r", "--cover", "test=go test ./...", "--cover", "lint=cli:make lint", "--uncover", "old", "--push-check", "block"}
+	if err := c.verify(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	if put.Repo != "o/r" || put.PushCheck != wire.PushCheckBlock || len(put.Jobs) != 2 ||
+		put.Jobs[0].Job != "test" || put.Jobs[0].Commands[0] != "go test ./..." || put.Jobs[1].Commands[0] != "cli:make lint" {
+		t.Fatalf("%+v", put)
+	}
+	if !strings.Contains(out.String(), "cover lint: cli:make lint") {
+		t.Fatal(out.String())
+	}
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--cover", "nocommand"}); vExit(t, err) != exitVerifyUsage {
+		t.Fatal(err)
+	}
+}

@@ -68,3 +68,23 @@ func TestVerifyRowsAgentActor(t *testing.T) {
 		t.Fatalf("row %+v", e)
 	}
 }
+
+func TestVerifyRowsStatus(t *testing.T) {
+	st, w := open(t)
+	s := wire.VerifyStatus{Repo: "oversire/cli", SHA: "7c3d55b1e2f4a6081c9d3e5f7a0b2c4d6e8f1a3b", Tree: "9c1d", Job: "test", State: "success",
+		Run: "vr_1", Machine: "mbp", At: time.Now().UTC()}
+	NewVerifyRows(w).OnStatus(s)
+	w.Flush(context.Background())
+	p, err := st.Tail(context.Background(), 0, 10)
+	if err != nil || len(p.Events) != 1 {
+		t.Fatalf("rows %+v %v", p.Events, err)
+	}
+	e := p.Events[0]
+	if e.ID != "verify:"+s.SHA+":test:status" || e.Summary != "Posted oversire/verify/test on 7c3d55b" || e.ActorType != wire.ActorSystem {
+		t.Fatalf("row %+v", e)
+	}
+	cat, _ := wire.LoadEventCatalog()
+	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
+		t.Fatalf("problems %v", pr)
+	}
+}
