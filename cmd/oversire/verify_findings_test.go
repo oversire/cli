@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/verify/finding"
+	"github.com/oversire/cli/wire"
+)
+
+type findingDaemon struct {
+	mu   sync.Mutex
+	reqs []string
+	body []string
+}
+
+func (d *findingDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	d.mu.Lock()
+	d.reqs = append(d.reqs, r.Method+" "+r.URL.RequestURI())
+	d.body = append(d.body, string(b))
+	d.mu.Unlock()
+	f := wire.VerifyFinding{ID: "vf_1", Repo: "o/r", Title: "CI has no timeout", Severity: wire.SeverityHigh, State: wire.FindingNew, Minutes30d: 120,
+		Detector: "noTimeout", Rule: "A rule.", Evidence: wire.VerifyEvidence{Count: 2, Minutes: 120, Runs: []wire.VerifyEvidenceRun{{URL: "https://x/1", Minutes: 100}}}}
+	switch {
+	case r.URL.Path == "/v1/verify/findings/run":
+		writeJSON(w, finding.Report{Detectors: 12, Candidates: 3, Opened: 2})
+	case strings.HasSuffix(r.URL.Path, "/state"):
+		f.State = wire.FindingIgnored
+		writeJSON(w, f)
+	case r.URL.Path == "/v1/verify/findings":
+		writeJSON(w, wire.VerifyFindingsPage{Findings: []wire.VerifyFinding{f}, Counts: map[wire.VerifyFindingState]int{wire.FindingNew: 1}})
+	default:
+		writeJSON(w, f)
+	}
+}
+
+func TestVerifyFindingsCommandJSON(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &findingDaemon{}
+	fakeDaemon(t, c, d)
+	if err := c.verify(context.Background(), []string{"findings", "--state", "new", "--state", "open", "--repo", "o/r", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var page wire.VerifyFindingsPage
+	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Findings) != 1 || page.Findings[0].ID != "vf_1" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	if got := d.reqs[0]; got != "GET /v1/verify/findings?repo=o%2Fr&state=new&state=open" {
+		t.Fatalf("request %q", got)
+	}
+}
+
+func TestVerifyFindingsCommandText(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	fakeDaemon(t, c, &findingDaemon{})
+	ctx := context.Background()
+	if err := c.verify(ctx, []string{"findings"}); err != nil || !strings.Contains(out.String(), "vf_1") || !strings.Contains(out.String(), "CI has no timeout") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"findings", "show", "vf_1"}); err != nil || !strings.Contains(out.String(), "Rule: A rule.") || !strings.Contains(out.String(), "https://x/1") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"findings", "run"}); err != nil || !strings.Contains(out.String(), "2 opened") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+}
+
+func TestVerifyFindingsIgnoreAndState(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &findingDaemon{}
+	fakeDaemon(t, c, d)
+	ctx := context.Background()
+	if err := c.verify(ctx, []string{"findings", "ignore", "vf_1", "--reason", "known", "--days", "7", "--by", "human"}); err != nil || !strings.Contains(out.String(), "ignored") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	if d.reqs[0] != "POST /v1/verify/findings/vf_1/state?by=human" {
+		t.Fatalf("request %q", d.reqs[0])
+	}
+	var patch wire.VerifyFindingPatch
+	json.Unmarshal([]byte(d.body[0]), &patch)
+	if patch.State != wire.FindingIgnored || patch.Reason != "known" || patch.Until == nil || time.Until(*patch.Until) < 6*24*time.Hour {
+		t.Fatalf("patch %+v", patch)
+	}
+	if err := c.verify(ctx, []string{"findings", "ignore", "vf_1", "--always", "--reason", "x", "--by", "agent"}); err != nil {
+		t.Fatal(err)
+	}
+	patch = wire.VerifyFindingPatch{}
+	json.Unmarshal([]byte(d.body[1]), &patch)
+	if d.reqs[1] != "POST /v1/verify/findings/vf_1/state?by=agent" || patch.Until != nil {
+		t.Fatalf("%q %+v", d.reqs[1], patch)
+	}
+	if err := c.verify(ctx, []string{"findings", "state", "vf_1", "inProgress", "--item", "OVERSIRE-7", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	patch = wire.VerifyFindingPatch{}
+	json.Unmarshal([]byte(d.body[2]), &patch)
+	if patch.State != wire.FindingInProgress || patch.Item != "OVERSIRE-7" {
+		t.Fatalf("patch %+v", patch)
+	}
+}
+
+func TestVerifyFindingsUsageErrors(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	fakeDaemon(t, c, &findingDaemon{})
+	ctx := context.Background()
+	for _, args := range [][]string{{}, {"other"}, {"findings", "show"}, {"findings", "ignore", "vf_1"}, {"findings", "ignore", "vf_1", "--reason", "x"},
+		{"findings", "ignore", "vf_1", "--reason", "x", "--days", "3", "--always"}, {"findings", "state", "vf_1"}, {"findings", "extra"}} {
+		var ee *exitError
+		err := c.verify(ctx, args)
+		if err == nil || !errors.As(err, &ee) || ee.code != 2 {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}

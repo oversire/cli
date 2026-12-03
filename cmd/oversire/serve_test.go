@@ -66,7 +66,7 @@ func TestServeFeatures(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}

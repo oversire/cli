@@ -466,7 +466,7 @@ The routes need member access. A member that is not home answers 409 `{"error":"
 
 The home member keeps the mirror feed in `<data>/mirror.db`, also when the group has a cloud. The feed carries the provider data (projects, items, CI runs, pull requests, activity, shared settings and the catalog) for the apps in Client mode. The app that holds the lease `automations` (the source) writes it. Each other app reads it with a cursor. The daemon reads the bodies of the kinds `runs`, `prs` and the CI kinds (see CI below). It does not read the others. The store does not hold this data: a record of the store has a limit of 32 KB, and each app syncs the store. The bodies are in `contract/schema/mirror.json`. The feature is `mirror` in `GET /v1/whoami`. The feature `mirror-ci` means that the daemon accepts the CI kinds.
 
-The CI kinds are `ciJobs` (id `<owner>/<repo>/<run>/<attempt>`), `ciChecks` (id `<owner>/<repo>/<sha>`) and `ciState` (id `home`). `GET /v1/mirror/docs` and `GET /v1/mirror/index` show them only with `?with=ci`, so an older app does not read them.
+The CI kinds are `ciJobs` (id `<owner>/<repo>/<run>/<attempt>`), `ciChecks` (id `<owner>/<repo>/<sha>`), `ciHistory` (id `<owner>/<repo>/<day>`, see Verify findings) and `ciState` (id `home`). `GET /v1/mirror/docs` and `GET /v1/mirror/index` show them only with `?with=ci`, so an older app does not read them.
 
 | Route | What it does |
 | --- | --- |
@@ -629,6 +629,23 @@ The bodies are in `contract/schema/verify-run.json`. A change of a run goes out 
 **Events.** An ended run writes one `verify.run.ended` row, with the id `verify:<run>:ended`. The actor is the agent of the working session in the repo, else a human. The row has the tool, the state, the exit code, the time and the machine. It does not have the command line, the output or the env. The key is cut to 12 characters. A cancelled run gives no row. The machine that ran the test writes the row, and the row has `machine` and `requester`. The requester of a placed run writes no row.
 
 **Privacy.** The command line leaves the machine for no member that is not loopback: a member gets the run with no `command`, except the machine of the run itself. The log leaves the machine only to a daemon of the group that placed the run there, and to an app of the group. The hub and the cloud get no command and no log. The key holds hashes of env values, not values. The log can hold what the command prints, so it stays in the data folder with mode 0600.
+
+### Verify findings
+
+The home daemon keeps 35 days of CI history in `<data>/ci.db` (runs and jobs). The source app writes it with the mirror kind `ciHistory` (one doc for each repo and UTC day, id `<owner>/<repo>/<yyyy-mm-dd>`; the features are `ci-history` and `verify-findings`). Each hour (the first run is 2 min after the start) the home daemon runs 12 detectors over the last 30 days and keeps the findings in `<data>/findings.db`. A member daemon does not run them: its routes forward to home.
+
+The detectors are `passedInputs`, `doubleTrigger`, `staleRuns`, `noTimeout`, `coldBuild`, `releaseTestsAgain`, `fanOut`, `flaky`, `reruns`, `pushBeforePass`, `machineSetup` and `mapError`. A repo with less than 7 days of history gets only `noTimeout`, `doubleTrigger`, `machineSetup` and `mapError`. `pushBeforePass` and `passedInputs` use the Verify ledger when the daemon has one, else they use the CI history alone. The finding id is `vf_` and 16 hex characters of the hash of `detector|repo|subject`. The states are `new`, `open`, `inProgress`, `fixed` and `ignored`. Only the detector sets `fixed`: a rate detector waits 3 days with runs and no evidence. A `fixed` finding opens again when the waste returns. An `ignored` finding opens again at its `until` time.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/verify/findings?state=&repo=&org=&limit=&after=` | A `VerifyFindingsPage` `{findings, counts, next?, lastRun?}`. `state` takes a comma list. `counts` ignores the `state` filter. |
+| `GET /v1/verify/findings/{id}` | One finding. 404 for an unknown id. |
+| `POST /v1/verify/findings/{id}/state?by=human\|agent` | Body `VerifyFindingPatch` `{state, reason?, until?, item?, run?}`. `ignored` needs a `reason`. A user cannot set `fixed` (400). |
+| `POST /v1/verify/findings/run` | Run the detectors now. Answers the `Report`. |
+
+A new finding writes the event `verify.finding.opened`. A change of state writes `verify.finding.changed`. Both send the frame `{"type":"verifyFinding","finding":{...}}` on `GET /v1/connect`.
+
+`oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY]` and `findings run` do the rest.
 
 ### Direct orders
 

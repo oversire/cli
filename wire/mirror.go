@@ -20,6 +20,8 @@ const (
 	MirrorCIJobs   MirrorKind = "ciJobs"
 	MirrorCIChecks MirrorKind = "ciChecks"
 	MirrorCIState  MirrorKind = "ciState"
+	// MirrorCIHistory is the runs of one day with the jobs. The feature is ci-history.
+	MirrorCIHistory MirrorKind = "ciHistory"
 )
 
 // Valid tells if k is a kind of the contract.
@@ -34,7 +36,7 @@ func (k MirrorKind) Valid() bool {
 // IsCI tells if k is one of the CI kinds. A reader asks for them with the query with=ci.
 func (k MirrorKind) IsCI() bool {
 	switch k {
-	case MirrorCIJobs, MirrorCIChecks, MirrorCIState:
+	case MirrorCIJobs, MirrorCIChecks, MirrorCIState, MirrorCIHistory:
 		return true
 	}
 	return false

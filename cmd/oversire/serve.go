@@ -44,6 +44,7 @@ import (
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/verify"
+	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -195,7 +196,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings}
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
@@ -319,14 +320,30 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	srv.Handle(review.NewRoutes(reviews).Routes()...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
 	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
-	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, func(ctx context.Context) []string {
+	roots := func(ctx context.Context) []string {
 		roots, _ := reviewStore.Roots()
 		for _, r := range reg.Repos(ctx).Repos {
 			roots = append(roots, r.Path)
 		}
 		return roots
-	}, filepath.Join(data, "gitwatch.json"), c.log)
+	}
+	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
 	srv.Handle(binding.NewScanner(gitRows, review.NewGit(c.cmds), book, time.Now).Routes()...)
+
+	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
+	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	findingNotify := func(f wire.VerifyFinding) {
+		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
+	}
+	findingRunner := finding.NewRunner(findings, finding.Detectors(), finding.BookInput{Book: ciBook,
+		Workflows: finding.NewGitWorkflows(review.NewGit(c.cmds), roots),
+		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: c.cmds}.Facts}, capt, findingNotify, time.Now)
+	findingRunner.Home = func() bool { _, _, self := store.MirrorHome(); return self }
+	findingRunner.Log = c.log
+	srv.Handle(finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify).Routes()...)
 
 	drain := func(ctx context.Context) error {
 		t := time.NewTicker(spoolInterval)
@@ -345,7 +362,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 			}
 		}
 	}
-	return []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook), runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run,
+	return []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run,
 		outbox.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}, nil
 }
 
@@ -395,14 +412,17 @@ func (c *cli) pruneMirror(s *mirror.Store) func(context.Context) error {
 	}
 }
 
-// pruneCI drops old CI runs and logs at the start and then each hour.
-func (c *cli) pruneCI(b *ci.Book) func(context.Context) error {
+// pruneCI drops old CI runs, logs and fixed findings at the start and then each hour.
+func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context) error {
 	return func(ctx context.Context) error {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
 		for {
 			if err := b.Prune(time.Now()); err != nil {
 				c.log.Warn("ci prune", "err", err)
+			}
+			if err := findings.Prune(time.Now()); err != nil {
+				c.log.Warn("findings prune", "err", err)
 			}
 			select {
 			case <-ctx.Done():

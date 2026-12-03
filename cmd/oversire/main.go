@@ -169,6 +169,8 @@ Usage:
                                                        list the runs of the ledger
   oversire verify show RUN [--log] [--json]            show a run or its log
   oversire verify cancel RUN                           cancel a run
+  oversire verify findings [--state S]... [--repo R]... [--json]  list the CI waste that the daemon found
+  oversire verify findings show ID | ignore ID --reason R [--days N|--always] | state ID STATE | run
   oversire update                                      install the latest release now
   oversire version                                     show the version
 `

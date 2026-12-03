@@ -63,6 +63,10 @@ type CIRun struct {
 	WorkflowName string `json:"workflowName,omitempty"`
 	ActorLogin   string `json:"actorLogin,omitempty"`
 	Attempt      int    `json:"attempt,omitempty"`
+	// HeadTreeID is the git tree of the head commit. Two runs on one tree run the same files.
+	HeadTreeID   string `json:"headTreeId,omitempty"`
+	WorkflowPath string `json:"workflowPath,omitempty"`
+	WorkflowID   string `json:"workflowId,omitempty"`
 }
 
 type CIRunsDoc struct {
@@ -99,6 +103,10 @@ type CIJob struct {
 	CompletedAt string   `json:"completedAt,omitempty"`
 	RunnerName  string   `json:"runnerName,omitempty"`
 	Steps       []CIStep `json:"steps,omitempty"`
+	// Attempt is the attempt of the run that the job belongs to.
+	Attempt   int      `json:"attempt,omitempty"`
+	CreatedAt string   `json:"createdAt,omitempty"`
+	Labels    []string `json:"labels,omitempty"`
 }
 
 // CIFailureView tells why a job failed.
@@ -127,6 +135,21 @@ type CIJobsDoc struct {
 	Failures   []CIFailureView `json:"failures"`
 	Final      bool            `json:"final"`
 	FetchedAt  time.Time       `json:"fetchedAt"`
+}
+
+// CIHistoryEntry is one run of a CIHistoryDoc and its jobs of all attempts.
+type CIHistoryEntry struct {
+	Run  CIRun   `json:"run"`
+	Jobs []CIJob `json:"jobs"`
+}
+
+// CIHistoryDoc is the body of a `ciHistory` doc: the runs that were created on one UTC day.
+// The id is <owner>/<repo>/<yyyy-mm-dd>, or <owner>/<repo>/<yyyy-mm-dd>/<n> for a part of a large day.
+type CIHistoryDoc struct {
+	Repo  string           `json:"repo"`
+	Day   string           `json:"day"`
+	Final bool             `json:"final"`
+	Runs  []CIHistoryEntry `json:"runs"`
 }
 
 // CICheck is a check that is not Actions.

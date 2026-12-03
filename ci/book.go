@@ -17,13 +17,16 @@ import (
 )
 
 const (
-	runsKeep      = 7 * 24 * time.Hour
+	// runsKeep is the age of the oldest run and job in the Book. The 35 days are for the Verify detectors.
+	runsKeep = 35 * 24 * time.Hour
+	// runsRecent is the age that Runs reads: the rollups and the ETA need the last week only.
+	runsRecent    = 7 * 24 * time.Hour
 	logsKeep      = 7 * 24 * time.Hour
 	logOpenKeep   = 2 * time.Minute
 	workflowsKeep = 24 * time.Hour
 )
 
-// Book keeps what the mirror does not keep: the runs history, the logs and the workflows (<data>/ci.db).
+// Book keeps what the mirror does not keep: the runs history with the jobs, the logs and the workflows (<data>/ci.db).
 // The mirror holds only the last runs of each repo.
 type Book struct {
 	db  *sql.DB
@@ -63,6 +66,12 @@ func Open(path string, now func() time.Time) (*Book, error) {
 		CREATE TABLE IF NOT EXISTS runs (repo TEXT NOT NULL, id TEXT NOT NULL, attempt INTEGER NOT NULL, body TEXT NOT NULL,
 			updated INTEGER NOT NULL, PRIMARY KEY (repo, id));
 		CREATE INDEX IF NOT EXISTS runs_updated ON runs(repo, updated);
+		CREATE TABLE IF NOT EXISTS jobs (repo TEXT NOT NULL, id TEXT NOT NULL, run TEXT NOT NULL, attempt INTEGER NOT NULL,
+			name TEXT NOT NULL, status TEXT NOT NULL, conclusion TEXT NOT NULL, created INTEGER NOT NULL, started INTEGER NOT NULL,
+			completed INTEGER NOT NULL, runner TEXT NOT NULL, labels TEXT NOT NULL, steps_json TEXT NOT NULL, seen INTEGER NOT NULL,
+			PRIMARY KEY (repo, id));
+		CREATE INDEX IF NOT EXISTS jobs_run ON jobs(repo, run, attempt);
+		CREATE TABLE IF NOT EXISTS history_days (repo TEXT NOT NULL, day TEXT NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (repo, day));
 		CREATE TABLE IF NOT EXISTS logs (repo TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, lines TEXT NOT NULL,
 			complete INTEGER NOT NULL, fetched INTEGER NOT NULL, PRIMARY KEY (repo, job));
 		CREATE TABLE IF NOT EXISTS workflows (repo TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);`)
@@ -70,7 +79,52 @@ func Open(path string, now func() time.Time) (*Book, error) {
 		db.Close()
 		return nil, fmt.Errorf("ci: open %s: %w", path, err)
 	}
+	if err := migrateRuns(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ci: migrate %s: %w", path, err)
+	}
 	return &Book{db: db, now: now}, nil
+}
+
+// runColumns are the columns that the history reads without the body. A Book of an older daemon lacks them.
+var runColumns = []struct{ name, ddl string }{
+	{"created", "INTEGER NOT NULL DEFAULT 0"},
+	{"started", "INTEGER NOT NULL DEFAULT 0"},
+	{"tree", "TEXT NOT NULL DEFAULT ''"},
+	{"workflow", "TEXT NOT NULL DEFAULT ''"},
+	{"workflow_path", "TEXT NOT NULL DEFAULT ''"},
+	{"workflow_id", "TEXT NOT NULL DEFAULT ''"},
+	{"event", "TEXT NOT NULL DEFAULT ''"},
+}
+
+// migrateRuns adds the missing columns of `runs`. The old rows keep empty values.
+func migrateRuns(db *sql.DB) error {
+	rows, err := db.Query("SELECT name FROM pragma_table_info('runs')")
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, c := range runColumns {
+		if have[c.name] {
+			continue
+		}
+		if _, err := db.Exec("ALTER TABLE runs ADD COLUMN " + c.name + " " + c.ddl); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec("CREATE INDEX IF NOT EXISTS runs_created ON runs(repo, created)")
+	return err
 }
 
 func (b *Book) Close() error { return b.db.Close() }
@@ -91,13 +145,25 @@ func (b *Book) PutRuns(repo string, runs []wire.CIRun) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO runs (repo, id, attempt, body, updated) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(repo, id) DO UPDATE SET attempt = excluded.attempt, body = excluded.body, updated = excluded.updated
-			WHERE excluded.attempt >= runs.attempt`, repo, r.ID, max(r.Attempt, 1), string(body), updated.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO runs (repo, id, attempt, body, updated, created, started, tree, workflow, workflow_path, workflow_id, event)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(repo, id) DO UPDATE SET attempt = excluded.attempt, body = excluded.body, updated = excluded.updated,
+				created = excluded.created, started = excluded.started, tree = excluded.tree, workflow = excluded.workflow,
+				workflow_path = excluded.workflow_path, workflow_id = excluded.workflow_id, event = excluded.event
+			WHERE excluded.attempt >= runs.attempt`, repo, r.ID, max(r.Attempt, 1), string(body), updated.UnixMilli(),
+			millis(parseTime(r.CreatedAt)), millis(parseTime(r.StartedAt)), r.HeadTreeID, workflowOf(r), r.WorkflowPath, r.WorkflowID, r.Event); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// millis is the Unix time in ms, or 0 for a zero time.
+func millis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }
 
 func scanRuns(rows *sql.Rows) ([]wire.CIRun, error) {
@@ -117,9 +183,10 @@ func scanRuns(rows *sql.Rows) ([]wire.CIRun, error) {
 	return out, rows.Err()
 }
 
-// Runs gives the runs that match q, newest first by updatedAt.
+// Runs gives the runs of the last 7 days that match q, newest first by updatedAt.
 func (b *Book) Runs(q RunQuery) ([]wire.CIRun, error) {
-	rows, err := b.db.Query("SELECT body FROM runs WHERE repo = ? ORDER BY updated DESC, id DESC", q.Repo)
+	rows, err := b.db.Query("SELECT body FROM runs WHERE repo = ? AND updated >= ? ORDER BY updated DESC, id DESC", q.Repo,
+		b.now().Add(-runsRecent).UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -224,14 +291,16 @@ func (b *Book) PutWorkflows(w wire.CIWorkflows) error {
 	return err
 }
 
-// Prune drops the runs and the complete logs that are older than 7 days, the logs that are not complete after 2 min,
-// and the workflows that are older than 1 day.
+// Prune drops the runs, the jobs of these runs and the history days that are older than 35 days, the complete logs that are
+// older than 7 days, the logs that are not complete after 2 min, and the workflows that are older than 1 day.
 func (b *Book) Prune(now time.Time) error {
 	for _, q := range []struct {
 		sql string
 		age time.Duration
 	}{
+		{"DELETE FROM jobs WHERE EXISTS (SELECT 1 FROM runs WHERE runs.repo = jobs.repo AND runs.id = jobs.run AND runs.updated < ?1)", runsKeep},
 		{"DELETE FROM runs WHERE updated < ?", runsKeep},
+		{"DELETE FROM jobs WHERE seen < ?1 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.repo = jobs.repo AND runs.id = jobs.run)", runsKeep},
 		{"DELETE FROM logs WHERE complete = 1 AND fetched < ?", logsKeep},
 		{"DELETE FROM logs WHERE complete = 0 AND fetched < ?", logOpenKeep},
 		{"DELETE FROM workflows WHERE fetched < ?", workflowsKeep},
@@ -240,5 +309,6 @@ func (b *Book) Prune(now time.Time) error {
 			return err
 		}
 	}
-	return nil
+	_, err := b.db.Exec("DELETE FROM history_days WHERE day < ?", now.Add(-runsKeep).UTC().Format(dayLayout))
+	return err
 }

@@ -26,6 +26,7 @@ func TestVerifyFixtures(t *testing.T) {
 	roundTrip[VerifyFinding](t, "verify-finding")
 	roundTrip[VerifyFindingPatch](t, "verify-finding-patch")
 	roundTrip[VerifyFindingsPage](t, "verify-findings-page")
+	roundTrip[VerifyFindingFrame](t, "verify-finding-frame")
 }
 
 func TestVerifyRunStateDone(t *testing.T) {

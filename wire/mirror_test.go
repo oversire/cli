@@ -22,7 +22,7 @@ func TestMirrorKindCI(t *testing.T) {
 		k           MirrorKind
 		valid, isCI bool
 	}{
-		{MirrorCIJobs, true, true}, {MirrorCIChecks, true, true}, {MirrorCIState, true, true},
+		{MirrorCIJobs, true, true}, {MirrorCIChecks, true, true}, {MirrorCIState, true, true}, {MirrorCIHistory, true, true},
 		{MirrorRuns, true, false}, {"made", false, false},
 	} {
 		if c.k.Valid() != c.valid || c.k.IsCI() != c.isCI {

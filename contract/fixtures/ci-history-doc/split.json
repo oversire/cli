@@ -1,0 +1,88 @@
+{
+  "repo": "oversire/cli",
+  "day": "2026-11-21",
+  "final": true,
+  "runs": [
+    {
+      "run": {
+        "id": "46010",
+        "name": "CI",
+        "displayTitle": "Change the runner",
+        "status": "completed",
+        "conclusion": "failure",
+        "headBranch": "main",
+        "headSha": "8e2f6a1b9c4d7e0f3a5b8c1d4e7f0a3b6c9d2e5f",
+        "event": "push",
+        "url": "https://github.com/oversire/cli/actions/runs/46010",
+        "updatedAt": "2026-11-21T10:08:00Z",
+        "createdAt": "2026-11-21T10:00:00Z",
+        "startedAt": "2026-11-21T10:00:02Z",
+        "number": 320,
+        "workflowName": "CI",
+        "actorLogin": "flarco",
+        "attempt": 1,
+        "headTreeId": "5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+        "workflowPath": ".github/workflows/ci.yml",
+        "workflowId": "1204"
+      },
+      "jobs": [
+        {
+          "id": "97010",
+          "name": "test",
+          "status": "completed",
+          "conclusion": "failure",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97010",
+          "startedAt": "2026-11-21T10:00:07Z",
+          "completedAt": "2026-11-21T10:07:55Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 1,
+          "createdAt": "2026-11-21T10:00:01Z",
+          "labels": [
+            "macos-14"
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": "46011",
+        "name": "Release",
+        "displayTitle": "Change the runner",
+        "status": "completed",
+        "conclusion": "success",
+        "headBranch": "main",
+        "headSha": "8e2f6a1b9c4d7e0f3a5b8c1d4e7f0a3b6c9d2e5f",
+        "event": "push",
+        "url": "https://github.com/oversire/cli/actions/runs/46011",
+        "updatedAt": "2026-11-21T10:25:30Z",
+        "createdAt": "2026-11-21T10:20:00Z",
+        "startedAt": "2026-11-21T10:20:02Z",
+        "number": 321,
+        "workflowName": "Release",
+        "actorLogin": "flarco",
+        "attempt": 1,
+        "headTreeId": "5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+        "workflowPath": ".github/workflows/release.yml",
+        "workflowId": "1310"
+      },
+      "jobs": [
+        {
+          "id": "97011",
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97011",
+          "startedAt": "2026-11-21T10:20:06Z",
+          "completedAt": "2026-11-21T10:25:25Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 1,
+          "createdAt": "2026-11-21T10:20:01Z",
+          "labels": [
+            "macos-14",
+            "arm64"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -43,6 +43,16 @@
               },
               "at": {
                 "$ref": "#/$defs/Date"
+              },
+              "id": {
+                "description": "The run id.",
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "attempt": {
+                "type": "integer"
               }
             },
             "required": [
@@ -124,6 +134,35 @@
         },
         "changedAt": {
           "$ref": "#/$defs/Date"
+        },
+        "subject": {
+          "description": "What the finding is about, for example a workflow file. The key of a finding is detector, repo and subject.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "The one-line rule of the detector.",
+          "type": "string"
+        },
+        "workflow": {
+          "description": "The workflow name or path, when the finding is about one workflow.",
+          "type": "string"
+        },
+        "lastSeen": {
+          "$ref": "#/$defs/Date"
+        },
+        "changedBy": {
+          "description": "Who made the last change of the state.",
+          "enum": [
+            "detector",
+            "human",
+            "agent"
+          ]
+        },
+        "waitsFor": {
+          "description": "Set on an inProgress finding that waits for a Verify run.",
+          "enum": [
+            "verify"
+          ]
         }
       },
       "required": [
@@ -139,7 +178,7 @@
       "additionalProperties": false
     },
     "VerifyFindingPatch": {
-      "description": "The body of PATCH /v1/verify/findings/{id}.",
+      "description": "The body of POST /v1/verify/findings/{id}/state.",
       "type": "object",
       "properties": {
         "state": {
@@ -175,10 +214,38 @@
         },
         "next": {
           "type": "string"
+        },
+        "counts": {
+          "description": "The number of findings for each state, over all findings that match the filter and not only this page.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "lastRun": {
+          "$ref": "#/$defs/Date"
         }
       },
       "required": [
         "findings"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFindingFrame": {
+      "description": "A frame of GET /v1/connect: a finding that changed. The daemon sends it to the apps. Daemon feature: verify-findings.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "verifyFinding"
+        },
+        "finding": {
+          "$ref": "#/$defs/VerifyFinding"
+        }
+      },
+      "required": [
+        "type",
+        "finding"
       ],
       "additionalProperties": false
     }
