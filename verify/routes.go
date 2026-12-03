@@ -25,6 +25,7 @@ func (b *Broker) Routes() []server.Route {
 		{Pattern: "GET /v1/verify/runs/{id}/log", Access: server.Member, Handle: b.readLog},
 		{Pattern: "DELETE /v1/verify/runs/{id}/waiters/{waiter}", Access: server.LoopbackOnly, Handle: b.leave},
 		{Pattern: "POST /v1/verify/runs/{id}/cancel", Access: server.LoopbackOnly, Handle: b.cancel},
+		{Pattern: "GET /v1/verify/stats", Access: server.Member, Handle: b.stats},
 		{Pattern: "GET /v1/verify/load", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			l := b.Load()
 			if l.TakeRemote {

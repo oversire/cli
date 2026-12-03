@@ -1,0 +1,48 @@
+{
+  "days": 7,
+  "since": "2026-11-27T00:00:00Z",
+  "until": "2026-12-04T00:00:00Z",
+  "previousDays": 7,
+  "current": {"runs": 323, "minutes": 4699, "passRate": 0.92, "medianMinutes": 5.1, "p90Minutes": 15.5, "reruns": 34, "hung": 2, "hungMinutes": 2552, "failedRate": 0.08},
+  "previous": {"runs": 376, "minutes": 2091, "passRate": 0.89, "medianMinutes": 3.4, "p90Minutes": 12.1, "reruns": 17, "hung": 0, "failedRate": 0.11},
+  "daily": [
+    {"day": "2026-11-27", "minutes": 210, "previousMinutes": 290},
+    {"day": "2026-11-28", "minutes": 180, "previousMinutes": 330},
+    {"day": "2026-11-29", "minutes": 95, "previousMinutes": 120},
+    {"day": "2026-11-30", "minutes": 140, "previousMinutes": 260},
+    {"day": "2026-12-01", "minutes": 402, "previousMinutes": 410},
+    {"day": "2026-12-02", "minutes": 3332, "previousMinutes": 381},
+    {"day": "2026-12-03", "minutes": 340, "previousMinutes": 300}
+  ],
+  "byTrigger": [
+    {"event": "push", "minutes": 2960, "runs": 240},
+    {"event": "workflow_dispatch", "minutes": 1320, "runs": 9},
+    {"event": "pull_request", "minutes": 310, "runs": 52},
+    {"event": "repository_dispatch", "minutes": 109, "runs": 22}
+  ],
+  "weekly": [
+    {"weekStart": "2026-11-06", "runs": 148, "minutes": 1610},
+    {"weekStart": "2026-11-13", "runs": 159, "minutes": 1830},
+    {"weekStart": "2026-11-20", "runs": 376, "minutes": 2091},
+    {"weekStart": "2026-11-27", "runs": 323, "minutes": 4699}
+  ],
+  "repos": [
+    {"repo": "trebi-ai/trebi-ui", "org": "trebi-ai", "runs": 14, "minutes": 2622, "previousMinutes": 56, "passRate": 0.75, "medianMinutes": 7, "p90Minutes": 8.5, "findings": 1},
+    {"repo": "Big-Time-Data/big-timer", "org": "Big-Time-Data", "runs": 60, "minutes": 863, "previousMinutes": 455, "passRate": 0.92, "medianMinutes": 12.8, "p90Minutes": 26.4, "findings": 1},
+    {"repo": "oversire/cli", "org": "oversire", "runs": 12, "minutes": 59, "previousMinutes": 117, "passRate": 0.67, "medianMinutes": 4.2, "p90Minutes": 5, "findings": 1}
+  ],
+  "workflows": [
+    {"repo": "trebi-ai/trebi-ui", "workflow": "release", "path": ".github/workflows/release.yml", "trigger": "push, workflow_dispatch", "runs": 14, "minutes": 2622, "avgMinutes": 187.3, "failed": 2},
+    {"repo": "Big-Time-Data/big-timer", "workflow": "Big-Timer CI", "trigger": "push, pull_request", "runs": 48, "minutes": 501, "avgMinutes": 10.4, "failed": 3}
+  ],
+  "longest": [
+    {"repo": "trebi-ai/trebi-ui", "workflow": "release", "run": "46930263764", "number": 1184, "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263764", "minutes": 1284, "conclusion": "cancelled", "event": "push", "at": "2026-12-02T08:00:00Z"},
+    {"repo": "oversire/oversire", "workflow": "Release", "run": "46930263900", "number": 52, "url": "https://github.com/oversire/oversire/actions/runs/46930263900", "minutes": 47, "conclusion": "success"}
+  ],
+  "failThenPass": [
+    {"repo": "towertail/towertail", "workflow": "CLA", "event": "pull_request_target", "sha": "9d1e07a2c4b85f10e3a6d7b9c1f2e4a8b0d3c5e7", "failedRun": "46930264001", "passedRun": "46930264050", "minutes": 1.2}
+  ],
+  "runnerWait": {"medianSeconds": 66, "p90Seconds": 240, "topRepo": "trebi-ai/trebi", "topRepoSeconds": 306},
+  "rerunTop": {"repo": "trebi-ai/trebi", "reruns": 13},
+  "releaseShare": 0.74
+}

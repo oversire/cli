@@ -197,7 +197,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureTestMaps, wire.FeatureVerifyAttest}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats}
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
@@ -239,7 +239,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := ci.NewForward(store, ciClient)
-	srv.Handle(ci.NewRoutes(ciIndex, ci.NewLogs(ciBook, ciIndex, members, ciLimit, store.Self), members, ciLimit, ciFwd, store.Self).Routes()...)
+	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	srv.Handle(ci.NewRoutes(ciIndex, ci.NewLogs(ciBook, ciIndex, members, ciLimit, store.Self), members, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	srv.Handle(ci.NewExplainer(ciIndex, oplog, members, ci.NewLimiter(10*time.Minute, time.Now), store.Self).Routes(ciFwd)...)
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
@@ -362,10 +366,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	srv.Handle(hookInstaller.Routes()...)
 
 	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
-	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
-	if err != nil {
-		return nil, err
-	}
 	findingNotify := func(f wire.VerifyFinding) {
 		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
 	}
