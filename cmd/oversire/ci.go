@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -246,7 +247,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 // Repo gives owner/name from the origin remote.
 func (g gitDir) Repo(ctx context.Context) (string, error) {
 	out, err := g.run(ctx, g.dir, "remote", "get-url", "origin")
-	if repo, ok := parseRemote(out); err == nil && ok {
+	if repo, ok := gitrepo.ParseRemote(out); err == nil && ok {
 		return repo, nil
 	}
 	return "", errors.New("Cannot read the repo from the origin remote. Give it with --repo owner/name.")
@@ -259,36 +260,6 @@ func (g gitDir) Head(ctx context.Context) (string, error) {
 		return "", errors.New("Cannot read HEAD. Give the ref.")
 	}
 	return out, nil
-}
-
-var scpRemote = regexp.MustCompile(`^(?:[^@/\s]+@)?[^/:\s]+:(.+)$`)
-
-// parseRemote gives owner/name from a git remote URL. A GitLab subgroup path stays whole.
-func parseRemote(remote string) (string, bool) {
-	remote = strings.TrimSpace(remote)
-	var path string
-	if strings.Contains(remote, "://") {
-		u, err := url.Parse(remote)
-		if err != nil || u.Host == "" || u.Scheme == "file" {
-			return "", false
-		}
-		path = u.Path
-	} else if m := scpRemote.FindStringSubmatch(remote); m != nil {
-		path = m[1]
-	} else {
-		return "", false
-	}
-	path = strings.Trim(strings.TrimSuffix(strings.Trim(path, "/"), ".git"), "/")
-	parts := strings.Split(path, "/")
-	if len(parts) < 2 {
-		return "", false
-	}
-	for _, p := range parts {
-		if p == "" {
-			return "", false
-		}
-	}
-	return path, true
 }
 
 func (c *cli) ciFlags(name string, args []string, setup func(fs *flag.FlagSet)) (*flag.FlagSet, *string, *bool, []string, error) {

@@ -1,14 +1,15 @@
-package ciredirect
+// Package shellcmd reads shell command lines for the PreToolUse Gates.
+package shellcmd
 
 import (
 	"regexp"
 	"strings"
 )
 
-// word is one shell word with its quotes removed.
-type word struct {
-	text   string
-	quoted bool
+// Word is one shell word with its quotes removed.
+type Word struct {
+	Text   string
+	Quoted bool
 }
 
 var (
@@ -17,11 +18,11 @@ var (
 	keywords   = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "do": true, "while": true, "until": true, "!": true, "{": true}
 )
 
-// split cuts a command line into simple commands. It reads quotes, comments and heredocs.
+// Split cuts a command line into simple commands. It reads quotes, comments and heredocs.
 // ok is false when the line does not parse, for example with an open quote.
-func split(s string) (cmds [][]word, ok bool) {
+func Split(s string) (cmds [][]Word, ok bool) {
 	r := []rune(s)
-	var cur []word
+	var cur []Word
 	var buf strings.Builder
 	var has, quoted, wantDelim bool
 	var pending []string
@@ -40,7 +41,7 @@ func split(s string) (cmds [][]word, ok bool) {
 				wantDelim = true
 			}
 		}
-		cur = append(cur, word{t, quoted})
+		cur = append(cur, Word{t, quoted})
 		buf.Reset()
 		has, quoted = false, false
 	}
@@ -135,12 +136,12 @@ func skipHeredocs(r []rune, from int, delims []string) int {
 	return i
 }
 
-// withoutRedirects drops the redirections and their targets.
-func withoutRedirects(w []word) []word {
-	var out []word
+// WithoutRedirects drops the redirections and their targets.
+func WithoutRedirects(w []Word) []Word {
+	var out []Word
 	for i := 0; i < len(w); i++ {
-		if m := redirectOp.FindString(w[i].text); !w[i].quoted && m != "" {
-			if m == w[i].text {
+		if m := redirectOp.FindString(w[i].Text); !w[i].Quoted && m != "" {
+			if m == w[i].Text {
 				i++
 			}
 			continue
@@ -148,4 +149,38 @@ func withoutRedirects(w []word) []word {
 		out = append(out, w[i])
 	}
 	return out
+}
+
+var wrappers = map[string]bool{"env": true, "command": true, "exec": true, "time": true, "nohup": true}
+
+// Program skips assignments, keywords and wrappers (with their flags) at the start of a simple command.
+// prog starts at the program word. escaped is true when a word equals escape.
+func Program(w []Word, escape string) (prog []Word, escaped bool) {
+	for len(w) > 0 {
+		t := w[0].Text
+		switch {
+		case t == escape:
+			return nil, true
+		case assignment.MatchString(t) || keywords[t]:
+			w = w[1:]
+		case wrappers[t] && !w[0].Quoted:
+			w = w[1:]
+			for len(w) > 0 && strings.HasPrefix(w[0].Text, "-") {
+				w = w[1:]
+			}
+		default:
+			return w, false
+		}
+	}
+	return nil, false
+}
+
+var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// Quote quotes a word for a shell when it needs it.
+func Quote(s string) string {
+	if safeWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

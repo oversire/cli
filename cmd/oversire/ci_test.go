@@ -81,28 +81,6 @@ func failedRollup() wire.CIRollup {
 
 func writeJSON(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 
-func TestParseRemote(t *testing.T) {
-	for _, tc := range []struct {
-		in, want string
-		ok       bool
-	}{
-		{"git@github.com:o/r.git", "o/r", true},
-		{"https://github.com/o/r", "o/r", true},
-		{"https://github.com/o/r.git\n", "o/r", true},
-		{"ssh://git@github.com/o/r.git", "o/r", true},
-		{"git@gitlab.com:g/sub/r.git", "g/sub/r", true},
-		{"https://github.com/o", "", false},
-		{"/srv/git/r.git", "", false},
-		{"file:///srv/git/r.git", "", false},
-		{"", "", false},
-	} {
-		got, ok := parseRemote(tc.in)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("%q: got %q %v", tc.in, got, ok)
-		}
-	}
-}
-
 func TestCIStatusDefaultsToHead(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.git = gitFake("git@github.com:o/r.git", "abc")
