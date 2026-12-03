@@ -1,0 +1,33 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		A0000000000000000000000A /* main group */ = {isa = PBXGroup; children = (A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, ); sourceTree = "<group>"; };
+		A0000000000000000000000B /* App */ = {isa = PBXGroup; children = (A0000000000000000000001A, A0000000000000000000002A, ); path = App; sourceTree = "<group>"; };
+		A0000000000000000000001A /* AppMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMain.swift; sourceTree = "<group>"; };
+		A0000000000000000000002A /* Views */ = {isa = PBXGroup; children = (A0000000000000000000003A, ); path = Views; sourceTree = "<group>"; };
+		A0000000000000000000003A /* Home.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
+		A0000000000000000000000C /* Core */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = "<group>"; };
+		A0000000000000000000000D /* AppTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = AppTests; sourceTree = "<group>"; };
+		A0000000000000000000000E /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
+		B0000000000000000000001A /* AppMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001A; };
+		B0000000000000000000003A /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000003A; };
+		C0000000000000000000000A /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B0000000000000000000001A, B0000000000000000000003A, ); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000B /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000C /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000D /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
+		D0000000000000000000000A /* App */ = {isa = PBXNativeTarget; buildPhases = (C0000000000000000000000A, ); dependencies = (E0000000000000000000000A, ); name = App; packageProductDependencies = (F0000000000000000000000B, ); productName = App; productType = "com.apple.product-type.application"; };
+		D0000000000000000000000B /* Core */ = {isa = PBXNativeTarget; buildPhases = (C0000000000000000000000B, ); dependencies = ( ); fileSystemSynchronizedGroups = (A0000000000000000000000C, ); name = Core; productName = Core; productType = "com.apple.product-type.framework"; };
+		D0000000000000000000000C /* AppTests */ = {isa = PBXNativeTarget; buildPhases = (C0000000000000000000000C, ); dependencies = (E0000000000000000000000B, ); fileSystemSynchronizedGroups = (A0000000000000000000000D, ); name = AppTests; productName = AppTests; productType = "com.apple.product-type.bundle.unit-test"; };
+		D0000000000000000000000D /* UITests */ = {isa = PBXNativeTarget; buildPhases = (C0000000000000000000000D, ); dependencies = (E0000000000000000000000B, ); fileSystemSynchronizedGroups = (A0000000000000000000000E, ); name = UITests; productName = UITests; productType = "com.apple.product-type.bundle.ui-testing"; };
+		E0000000000000000000000A /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = D0000000000000000000000B; };
+		E0000000000000000000000B /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = D0000000000000000000000A; };
+		F0000000000000000000000A /* XCLocalSwiftPackageReference "Packages/Kit" */ = {isa = XCLocalSwiftPackageReference; relativePath = Packages/Kit; };
+		F0000000000000000000000B /* Kit */ = {isa = XCSwiftPackageProductDependency; productName = Kit; };
+		F0000000000000000000000C /* Project object */ = {isa = PBXProject; mainGroup = A0000000000000000000000A; packageReferences = (F0000000000000000000000A, ); projectDirPath = ""; projectRoot = ""; targets = (D0000000000000000000000A, D0000000000000000000000B, D0000000000000000000000C, D0000000000000000000000D, ); };
+	};
+	rootObject = F0000000000000000000000C /* Project object */;
+}

@@ -1,0 +1,6 @@
+# The packages of the repo.
+packages:
+  - 'apps/*'
+  - "libs/**"
+onlyBuiltDependencies:
+  - esbuild

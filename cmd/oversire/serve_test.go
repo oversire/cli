@@ -66,7 +66,7 @@ func TestServeFeatures(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureTestMaps} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
@@ -96,6 +96,24 @@ func TestServeFeatures(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || page.Bindings == nil {
 		t.Fatalf("worktree bindings gave %d %+v", resp.StatusCode, page)
+	}
+	resp, err = http.Get(base + "/v1/test-maps?repo=o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var maps wire.TestMapsPage
+	json.NewDecoder(resp.Body).Decode(&maps)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || maps.Maps == nil {
+		t.Fatalf("test maps gave %d %+v", resp.StatusCode, maps)
+	}
+	resp, err = http.Get(base + "/v1/verify/settings?repo=o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("verify settings gave %d", resp.StatusCode)
 	}
 	resp, err = http.Get(base + "/v1/worktrees?changed=1")
 	if err != nil {

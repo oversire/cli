@@ -62,7 +62,10 @@ func OpenLedger(path string, clock func() time.Time) (*Ledger, error) {
 		CREATE INDEX IF NOT EXISTS runs_key ON runs(key, state, ended);
 		CREATE INDEX IF NOT EXISTS runs_queued ON runs(queued);
 		CREATE TABLE IF NOT EXISTS answers (run TEXT NOT NULL, answer TEXT NOT NULL, at INTEGER NOT NULL, machine TEXT NOT NULL);
-		CREATE INDEX IF NOT EXISTS answers_run ON answers(run);`)
+		CREATE INDEX IF NOT EXISTS answers_run ON answers(run);
+		CREATE TABLE IF NOT EXISTS unit_passes (key TEXT PRIMARY KEY, repo TEXT NOT NULL, suite TEXT NOT NULL, unit TEXT NOT NULL,
+			run TEXT NOT NULL, machine TEXT NOT NULL, at INTEGER NOT NULL);
+		CREATE INDEX IF NOT EXISTS unit_passes_at ON unit_passes(at);`)
 	if err == nil {
 		err = addColumns(db)
 	}

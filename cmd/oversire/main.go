@@ -171,6 +171,9 @@ Usage:
   oversire verify cancel RUN                           cancel a run
   oversire verify findings [--state S]... [--repo R]... [--json]  list the CI waste that the daemon found
   oversire verify findings show ID | ignore ID --reason R [--days N|--always] | state ID STATE | run
+  oversire testmap show [--repo OWNER/NAME] [--json]   show the test map of a repo
+  oversire testmap explain [--json] -- CMD             show the tests that the map selects for a command
+  oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
   oversire update                                      install the latest release now
   oversire version                                     show the version
 `
@@ -317,6 +320,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) error {
 		return c.ci(ctx, rest)
 	case cmd == "verify":
 		return c.verify(ctx, rest)
+	case cmd == "testmap":
+		return c.testmap(ctx, rest)
 	case cmd == "update":
 		return c.update(ctx)
 	case cmd == "version" || cmd == "--version" || cmd == "-v":

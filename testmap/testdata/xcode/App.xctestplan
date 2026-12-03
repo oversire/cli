@@ -1,0 +1,9 @@
+{
+  "configurations" : [ { "id" : "1", "name" : "Default", "options" : { } } ],
+  "defaultOptions" : { },
+  "testTargets" : [
+    { "target" : { "containerPath" : "container:App.xcodeproj", "identifier" : "D0000000000000000000000C", "name" : "AppTests" } },
+    { "target" : { "containerPath" : "container:App.xcodeproj", "identifier" : "D0000000000000000000000D", "name" : "UITests" } }
+  ],
+  "version" : 1
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/shellcmd"
+	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/wire"
 )
 
@@ -42,6 +43,12 @@ type RunRows interface {
 	OnEnd(r wire.VerifyRun, s wire.DaemonSession)
 }
 
+// Selector is the test selection of the test maps (testmap.Selector).
+type Selector interface {
+	Select(ctx context.Context, req testmap.Request) (wire.VerifySelection, error)
+	Done(ctx context.Context, sel wire.VerifySelection, out testmap.Outcome) (wire.VerifySelection, error)
+}
+
 // Sessions gives the sessions of the book (sessions.Book).
 type Sessions interface{ All() []wire.DaemonSession }
 
@@ -58,6 +65,8 @@ const (
 type Broker struct {
 	// OnPrune runs each hour with the prune of the ledger.
 	OnPrune func(ctx context.Context, now time.Time)
+	// Selector picks the test units of a request with the test map. nil: each command runs as it is.
+	Selector Selector
 
 	o        Options
 	keyer    *Keyer
@@ -172,6 +181,26 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		}
 		run.Repo = filepath.Base(dir)
 	}
+	argv := req.Argv
+	if haveInput && !build && b.Selector != nil {
+		sel, err := b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,
+			Argv: req.Argv, Inputs: in.Globals(), Full: req.Full || req.Fresh})
+		switch {
+		case err != nil:
+			if ctx.Err() != nil {
+				return wire.VerifyRunAnswer{}, ctx.Err()
+			}
+			b.log.Warn("verify: the test map cannot select; the command runs as it is", "dir", dir, "err", err)
+		case sel.Mode == wire.SelectCached:
+			return b.cachedUnits(ctx, run, sel)
+		case sel.Mode == wire.SelectSome || sel.Mode == wire.SelectAll:
+			argv = sel.Argv
+			run.Key, run.Command, run.Full, run.Selection = sel.RunKey, joinArgv(argv), sel.Mode == wire.SelectAll, &sel
+			in.Argv = argv
+		default:
+			run.Selection = &sel
+		}
+	}
 	flight := ""
 	if run.Key != "" {
 		flight = run.Key
@@ -248,7 +277,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		return wire.VerifyRunAnswer{}, err
 	}
 	rctx, cancel := context.WithCancel(b.base)
-	l := &liveRun{run: run, flight: flight, argv: req.Argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
+	l := &liveRun{run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	if machine != "" {
 		l.in, l.remoteEnv = in, b.remoteEnv(req.Env)
@@ -270,6 +299,61 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		}
 	}
 	return wire.VerifyRunAnswer{Run: run, Answer: wire.VerifyRan, Waiter: waiter}, nil
+}
+
+// cachedUnits answers a request whose units all passed before. The answer is a new passed record with the time
+// and the machine of the newest unit pass. The same request again gets that record.
+func (b *Broker) cachedUnits(ctx context.Context, run wire.VerifyRun, sel wire.VerifySelection) (wire.VerifyRunAnswer, error) {
+	run.Key, run.Selection = sel.RunKey, &sel
+	if pass, ok, err := b.ledger.Pass(ctx, run.Key); err != nil {
+		return wire.VerifyRunAnswer{}, err
+	} else if ok {
+		if err := b.ledger.Answer(ctx, pass.ID, wire.VerifyCached, b.o.Machine); err != nil {
+			return wire.VerifyRunAnswer{}, err
+		}
+		pass, _ = b.ledger.Get(ctx, pass.ID)
+		return wire.VerifyRunAnswer{Run: pass, Answer: wire.VerifyCached}, nil
+	}
+	at, machine := testmap.NewestPass(sel)
+	exit := 0
+	run.State, run.Exit, run.Full, run.Reason = wire.VerifyPassed, &exit, false, sel.Reason
+	run.StartedAt, run.EndedAt, run.Machine = &at, &at, cmp.Or(machine, run.Machine)
+	if w, err := b.logs.Create(run.ID); err == nil {
+		fmt.Fprintf(w, "%s\n", sel.Reason)
+		for _, u := range sel.Units {
+			fmt.Fprintf(w, "  %s: passed on %s at %s\n", u.Name, u.PassMachine, u.PassAt.Format(time.RFC3339))
+		}
+		_ = w.Close()
+	}
+	if err := b.ledger.Add(ctx, run); err != nil {
+		return wire.VerifyRunAnswer{}, err
+	}
+	if err := b.ledger.Answer(ctx, run.ID, wire.VerifyCached, b.o.Machine); err != nil {
+		return wire.VerifyRunAnswer{}, err
+	}
+	b.publish(ctx, run)
+	got, err := b.ledger.Get(ctx, run.ID)
+	if err != nil {
+		got = run
+	}
+	return wire.VerifyRunAnswer{Run: got, Answer: wire.VerifyCached}, nil
+}
+
+// Explain gives the selection of a command with no run.
+func (b *Broker) Explain(ctx context.Context, dir string, argv []string) (wire.VerifySelection, error) {
+	if b.Selector == nil {
+		return wire.VerifySelection{Mode: wire.SelectOff, Reason: "This daemon has no test maps."}, nil
+	}
+	in, err := b.keyer.Input(ctx, wire.VerifyRequest{Argv: argv, Dir: dir}, b.envNames())
+	if err != nil {
+		var nr *NotRepoError
+		if errors.As(err, &nr) {
+			return wire.VerifySelection{Mode: wire.SelectOff, Reason: nr.Error()}, nil
+		}
+		return wire.VerifySelection{}, err
+	}
+	return b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,
+		Argv: argv, Inputs: in.Globals()})
 }
 
 // claim asks the home ledger for a key. On home it asks the ledger of this machine.
@@ -520,6 +604,23 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 
 // finish writes the record of a run that is over, then the row, then the frame.
 func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
+	if sel := run.Selection; sel != nil && sel.Mode != wire.SelectOff && b.Selector != nil &&
+		(run.State == wire.VerifyPassed || run.State == wire.VerifyFailed) {
+		var out []byte
+		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
+			out = []byte(lg.Data)
+		}
+		at := b.clock()
+		if run.EndedAt != nil {
+			at = *run.EndedAt
+		}
+		done, err := b.Selector.Done(ctx, *sel, testmap.Outcome{Repo: run.Repo, Passed: run.State == wire.VerifyPassed, Output: out,
+			Run: run.ID, Machine: run.Machine, At: at})
+		if err != nil {
+			b.log.Warn("verify: cannot write the unit passes", "run", run.ID, "err", err)
+		}
+		run.Selection = &done
+	}
 	if err := b.ledger.Update(ctx, run); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
 	}
@@ -820,4 +921,7 @@ func (b *Broker) prune(ctx context.Context, now time.Time) {
 		b.log.Info("verify: pruned old runs", "runs", n)
 	}
 	b.logs.Prune(before)
+	if _, err := b.ledger.PruneUnitPasses(ctx, before); err != nil {
+		b.log.Warn("verify: cannot prune the unit passes", "err", err)
+	}
 }

@@ -175,6 +175,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
 | `oversire verify cancel RUN` | Cancel a run. |
 | `oversire verify slots [N] [--take-remote on\|off]` | Show or set the slots of this machine, and if other machines can send heavy runs here. A run that goes to another machine prints `Verify: runs on <machine>.`. |
+| `oversire testmap show [--repo R] [--json]` | Show the test map of a repo: the suites, the rules, the unit counts, the unmapped files and the map errors. The default repo is the origin of the git folder. |
+| `oversire testmap explain [--json] -- CMD` | Show the units that the map selects for a test command in this folder, with the pass of each unit. It runs nothing. |
+| `oversire testmap refresh [--repo R]` | Read the build graphs of the checkout of R on this machine again and send them to home. |
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |
@@ -646,6 +649,59 @@ The detectors are `passedInputs`, `doubleTrigger`, `staleRuns`, `noTimeout`, `co
 A new finding writes the event `verify.finding.opened`. A change of state writes `verify.finding.changed`. Both send the frame `{"type":"verifyFinding","finding":{...}}` on `GET /v1/connect`.
 
 `oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY]` and `findings run` do the rest.
+
+### Test maps
+
+A test map tells Verify which tests a change needs (OVERSIRE-636). It lives in `testmap/`. One map belongs to one repo (`owner/name` of origin). The bodies are in `contract/schema/test-map.json`.
+
+**Map.** A map has suites. A suite has an ID (`<kind>:<root>`), a kind (`swiftpm`, `go`, `xcode`, `node`, `cargo` or `ai`), a root folder and rules. A rule is a glob from the repo root and a target: `none` (the change needs no test), `all` (each unit of the suite runs) or `units` (the named units run). The first Verify run of a known test command in a checkout makes the map, with the default rules (Markdown, `docs/**`, `LICENSE*`, `.github/**` and `.gitignore` give `none`). The state of a map is `active` or `off`. A map that is off selects nothing.
+
+**Graphs.** An adapter reads the build graph of a suite: the units and the files that each unit reads. SwiftPM uses `swift package describe`, Go uses `go list -deps -test -json`, Xcode reads the shared schemes and test plans, Node reads the workspace `package.json` files, and Cargo uses `cargo metadata`. An `ai` suite has no graph: its units come from the map. A daemon keeps the last graphs in `<data>/testmaps/graphs/` (10 at most). It reads a graph again when a manifest changes, or when the adapter finds a new import in the changed files. A graph of the default branch, or from `refresh`, goes to home.
+
+**Selection.** The broker asks the selector before it runs a command. The key of a unit is the sha256 of the global inputs of the Verify key (toolchains, locks, links, env), the suite, the unit, its args, the flags of the command, the hash of the files that the unit reads, and one hash of the files of the `all` rules plus the unmapped files. An unmapped file is a file under the suite root that no unit reads and no rule covers. The mode of a selection is:
+
+| Mode | When | Run |
+|---|---|---|
+| `off` | No map, the map is off, or the command has no known form | The command as it is, with the Verify key. |
+| `cached` | Each unit has a pass for its key | No run. The answer is `cached`. |
+| `some` | Some units have a pass | The command for the other units only. |
+| `all` | No unit has a pass | The command as it is, with a run key from the unit keys. |
+| `full` | `--full` or `--fresh` | The command as it is, with the Verify key. |
+
+A run that passes writes a unit pass for each unit. A run that fails writes a pass for each unit that the output shows as passed. A unit that fails in a `full` run while the ledger has a pass for its key is a suspect: the map has an error. Home keeps the suspects for 35 days.
+
+**Unit passes.** Home keeps the unit passes of the group in the table `unit_passes` of `<data>/verify.db`. A member asks home. When home does not answer, it uses its own ledger. The passes go with the runs after `verify.keepDays`.
+
+**Book.** Home keeps the maps in `<data>/testmaps.db`: the maps, the last 100 revisions of each map, the newest graph of each suite, the unmapped files of the newest checkout, the suspects, and the Verify settings of each repo. A write gives the base revision. A base that is not the current revision gets 409. A member keeps the maps that it read in `<data>/testmaps-cache.json`, and it selects from that cache when home does not answer. A move of home copies the book of the old home (`TakeHome`), or seeds the maps from the cache when the old home is offline.
+
+**AI drafts.** An AI job can propose a map (`POST /v1/test-maps/proposal`). The proposal waits. It changes nothing until a human approves it. With no map, the proposal makes revision 1 in the state `off`.
+
+**Verify settings.** The Verify settings of a repo (`VerifyRepoSettings`: the push check `warn`, `block` or `off`, and the CI jobs that Verify covers) are in the book, beside the map. `GET|PUT /v1/verify/settings?repo=` reads and writes them. A repo with no record gives the push check `warn` and no jobs.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/test-maps` | member | Home. `repo=` gives one map, `prefix=` the maps of an owner, none gives all. Each map has its graphs, unmapped files and suspects. |
+| `PUT /v1/test-maps?repo=` | member | Home. Body `TestMapPut` `{base, state, suites, project?}`. 409 for a stale base, 400 for a map that is not valid. `actor=system` is for a daemon or loopback only. |
+| `GET /v1/test-maps/history?repo=&limit=` | member | Home. The revisions, newest first. |
+| `GET /v1/test-maps/revision?repo=&rev=` | member | Home. One revision. |
+| `POST /v1/test-maps/restore?repo=` | member | Home. Body `{revision, base}`. Writes the old map as a new revision. |
+| `POST /v1/test-maps/proposal?repo=` | member | Home. Body `TestMapProposal`, mode `draft` or `check`. |
+| `POST /v1/test-maps/decide?repo=` | member | Home. Body `{base, approve, suites?}`. 409 when there is no proposal. |
+| `PUT /v1/test-maps/graph?repo=` | member | Home. Body `TestGraph`. The newer graph wins. |
+| `PUT /v1/test-maps/unmapped?repo=` | member | Home. Body `TestUnmapped`. |
+| `POST /v1/test-maps/suspects?repo=` | member | Home. Body `TestSuspect`. |
+| `GET /v1/test-maps/export` | daemon or loopback | Home. All maps, revisions and settings, for `TakeHome`. |
+| `POST /v1/test-maps/refresh?repo=` | member | The machine with the checkout. Reads all graphs again. 404 with no checkout. |
+| `GET /v1/test-maps/outline?repo=` | member | The machine with the checkout. The paths (at most 400), the folder counts, the manifests and the test lines of the CI workflows, for an AI draft. |
+| `POST /v1/test-maps/explain` | loopback | Body `{dir, argv}`. The selection, with no run. |
+| `GET /v1/verify/settings?repo=` | member | Home. The Verify settings of a repo. |
+| `PUT /v1/verify/settings?repo=&project=` | member | Home. Body `VerifyRepoSettings`. |
+| `POST /v1/verify/unit-passes/query` | member | Home. Body `{keys}` (at most 2000). Answers `{passes}`. |
+| `POST /v1/verify/unit-passes` | daemon or loopback | Home. Body `{passes}`. The newer pass of a key wins. |
+
+A member forwards each home route to home. A change of a map goes out on `GET /v1/connect` as `{"type":"testMap","repo":...,"revision":...}`.
+
+**Events.** A change of a map writes one `verify.map.changed` row. The id is `testmap:<repo>:<rev>` for a new revision, else `testmap:<repo>:<action>:<ms>`. The actor is the human of the app, the system (a new map or a new graph) or the AI engine (a proposal). A PUT of the settings with `project=` writes a `project.settings_changed` row with the fields that changed. The feature `test-maps` in `GET /v1/whoami` tells that the routes exist.
 
 ### Direct orders
 

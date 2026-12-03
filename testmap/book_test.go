@@ -1,0 +1,160 @@
+package testmap
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+func openBook(t *testing.T) *Book {
+	t.Helper()
+	b, err := Open(filepath.Join(t.TempDir(), "testmaps.db"), func() time.Time { return t0 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+func goSuite(rules ...wire.TestMapRule) []wire.TestMapSuite {
+	return []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: ".", Rules: append(DefaultRules(), rules...)}}
+}
+
+var human = Actor{Type: wire.ActorHuman, Via: "app@mbp"}
+
+func TestBookPutRevisions(t *testing.T) {
+	b := openBook(t)
+	m, err := b.Put("o/m", 0, wire.TestMap{State: wire.TestMapActive, Suites: goSuite()}, system, wire.MapCreated)
+	if err != nil || m.Revision != 1 {
+		t.Fatalf("%v %+v", err, m)
+	}
+	m, err = b.Put("o/m", 1, wire.TestMap{State: wire.TestMapActive, Suites: goSuite(wire.TestMapRule{Glob: "Contract/**", Target: wire.TargetAll})}, human, wire.MapEdited)
+	if err != nil || m.Revision != 2 {
+		t.Fatalf("%v %+v", err, m)
+	}
+	h, err := b.History("o/m", 0)
+	if err != nil || len(h) != 2 || h[0].Revision != 2 || h[0].Via != "app@mbp" || h[1].Action != wire.MapCreated || len(h[0].Map.Suites) != 1 {
+		t.Fatalf("%v %+v", err, h)
+	}
+	if _, err := b.Put("o/m", 0, wire.TestMap{State: wire.TestMapActive, Suites: goSuite(wire.TestMapRule{Glob: "../x", Target: wire.TargetAll})}, human, wire.MapEdited); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale base: %v", err)
+	}
+	if _, err := b.Put("o/m", 2, wire.TestMap{State: wire.TestMapActive, Suites: goSuite(wire.TestMapRule{Glob: "../x", Target: wire.TargetAll})}, human, wire.MapEdited); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad glob: %v", err)
+	}
+}
+
+func TestBookRestore(t *testing.T) {
+	b := openBook(t)
+	_, _ = b.Put("o/m", 0, wire.TestMap{State: wire.TestMapActive, Suites: goSuite()}, system, wire.MapCreated)
+	_, _ = b.Put("o/m", 1, wire.TestMap{State: wire.TestMapOff, Suites: goSuite()}, human, wire.MapEdited)
+	m, err := b.Restore("o/m", 1, 2, human)
+	if err != nil || m.Revision != 3 || m.State != wire.TestMapActive {
+		t.Fatalf("%v %+v", err, m)
+	}
+	if _, err := b.Restore("o/m", 1, 2, human); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale restore: %v", err)
+	}
+}
+
+func TestBookKeeps100(t *testing.T) {
+	b := openBook(t)
+	state := []wire.TestMapState{wire.TestMapActive, wire.TestMapOff}
+	for i := 0; i < 105; i++ {
+		if _, err := b.Put("o/m", i, wire.TestMap{State: state[i%2], Suites: goSuite()}, human, wire.MapEdited); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, _ := b.History("o/m", 0)
+	if len(h) != 100 || h[0].Revision != 105 || h[99].Revision != 6 {
+		t.Fatalf("kept %d, newest %d, oldest %d", len(h), h[0].Revision, h[len(h)-1].Revision)
+	}
+}
+
+func TestBookProposeDecide(t *testing.T) {
+	b := openBook(t)
+	ai := Actor{Type: wire.ActorAgent, Name: "ai:claude", Via: "daemon"}
+	m, err := b.Propose("o/m", wire.TestMapProposal{Mode: "draft", Suites: goSuite()}, ai)
+	if err != nil || m.Revision != 1 || m.State != wire.TestMapOff || m.Pending == nil {
+		t.Fatalf("%v %+v", err, m)
+	}
+	m, err = b.Decide("o/m", 1, false, nil, human)
+	if err != nil || m.Pending != nil || m.Revision != 1 {
+		t.Fatalf("reject %v %+v", err, m)
+	}
+	if _, err := b.Decide("o/m", 1, true, nil, human); !errors.Is(err, ErrNoProposal) {
+		t.Fatalf("no proposal: %v", err)
+	}
+	_, _ = b.Propose("o/m", wire.TestMapProposal{Mode: "draft", Suites: goSuite()}, ai)
+	m, err = b.Decide("o/m", 1, true, nil, human)
+	if err != nil || m.Revision != 2 || m.State != wire.TestMapActive || m.Pending != nil {
+		t.Fatalf("approve %v %+v", err, m)
+	}
+	if h, _ := b.History("o/m", 1); h[0].Action != wire.MapApproved {
+		t.Fatalf("history %+v", h)
+	}
+}
+
+func TestBookSettings(t *testing.T) {
+	b := openBook(t)
+	s, err := b.Settings("o/m")
+	if err != nil || s.Repo != "o/m" || s.PushCheck != wire.PushCheckWarn {
+		t.Fatalf("defaults %v %+v", err, s)
+	}
+	s.PushCheck = wire.PushCheckBlock
+	if s, err = b.PutSettings(s, human); err != nil || s.UpdatedAt.IsZero() {
+		t.Fatalf("%v %+v", err, s)
+	}
+	if got, _ := b.Settings("o/m"); got.PushCheck != wire.PushCheckBlock {
+		t.Fatalf("got %+v", got)
+	}
+	if _, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "bad"}, human); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad repo: %v", err)
+	}
+}
+
+func TestBookTakeHome(t *testing.T) {
+	old := openBook(t)
+	_, _ = old.Put("o/m", 0, wire.TestMap{State: wire.TestMapActive, Suites: goSuite()}, system, wire.MapCreated)
+	_, _ = old.Put("o/m", 1, wire.TestMap{State: wire.TestMapOff, Suites: goSuite()}, human, wire.MapEdited)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		e, _ := old.Export()
+		_ = json.NewEncoder(w).Encode(e)
+	}))
+	defer srv.Close()
+	b := openBook(t)
+	n, offline, err := b.TakeHome(context.Background(), srv.URL, "tok")
+	if err != nil || offline || n == 0 {
+		t.Fatalf("%d %v %v", n, offline, err)
+	}
+	if h, _ := b.History("o/m", 0); len(h) != 2 {
+		t.Fatalf("history %+v", h)
+	}
+	// The old home is offline: the cache seeds the maps.
+	cache := filepath.Join(t.TempDir(), "cache.json")
+	data, _ := json.Marshal(cacheFile{Maps: map[string]wire.TestMap{"o/c": {Repo: "o/c", Revision: 4, State: wire.TestMapActive, Suites: goSuite()}}})
+	if err := os.WriteFile(cache, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seeded := openBook(t)
+	seeded.CachePath = cache
+	n, offline, err = seeded.TakeHome(context.Background(), "http://127.0.0.1:1", "tok")
+	if err != nil || !offline || n != 1 {
+		t.Fatalf("%d %v %v", n, offline, err)
+	}
+	if m, ok, _ := seeded.Map("o/c"); !ok || m.Revision != 4 {
+		t.Fatalf("seeded %+v", m)
+	}
+}
