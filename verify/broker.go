@@ -491,13 +491,7 @@ func (b *Broker) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			b.baseCancel()
-			stopped := make(chan struct{})
-			go func() { b.wg.Wait(); close(stopped) }()
-			select {
-			case <-stopped:
-			case <-time.After(3 * time.Second):
-			}
+			b.Close()
 			return nil
 		case <-tick.C:
 			b.sweep()
@@ -506,6 +500,17 @@ func (b *Broker) Run(ctx context.Context) error {
 				b.prune(ctx, now)
 			}
 		}
+	}
+}
+
+// Close stops the runs and waits for their goroutines, for at most 3 s.
+func (b *Broker) Close() {
+	b.baseCancel()
+	stopped := make(chan struct{})
+	go func() { b.wg.Wait(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
 	}
 }
 

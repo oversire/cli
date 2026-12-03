@@ -87,7 +87,7 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	if err != nil {
 		return Input{}, &NotRepoError{Dir: req.Dir}
 	}
-	in := Input{Root: root, Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
+	in := Input{Root: filepath.Clean(filepath.FromSlash(root)), Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
 	in.Repo = k.repoName(ctx, root)
 	var headTree string
 	if out, err := k.git.Run(ctx, root, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
@@ -152,6 +152,10 @@ func (k *Keyer) treeID(ctx context.Context, root string) (string, error) {
 			return "", err
 		}
 		os.Remove(tmp)
+	} else if st, err := os.Stat(idx); err == nil {
+		// Git finds a racy file (edited in the second of the index write) from the mtime of the index.
+		// The copy keeps the mtime, or an edit with the same size could look unchanged.
+		_ = os.Chtimes(tmp, st.ModTime(), st.ModTime())
 	}
 	env := []string{"GIT_INDEX_FILE=" + tmp}
 	if _, err := k.git.Run(ctx, root, env, "add", "-A"); err != nil {

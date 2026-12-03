@@ -64,7 +64,7 @@ func TestKeySameForSameInput(t *testing.T) {
 	if a.Key() != b.Key() || a.Key() == "" {
 		t.Fatalf("%s %s", a.Key(), b.Key())
 	}
-	if !a.Clean || a.Head == "" || a.Root != dir || a.Dir != "." || a.Repo != filepath.Base(dir) || !a.Full {
+	if !a.Clean || a.Head == "" || !samePath(a.Root, dir) || a.Dir != "." || a.Repo != filepath.Base(dir) || !a.Full {
 		t.Fatalf("input %+v", a)
 	}
 }
@@ -202,4 +202,11 @@ func errorsAs(err error, target **NotRepoError) bool {
 		*target = e
 	}
 	return ok
+}
+
+// samePath compares two paths by the files they name. Git gives forward slashes on Windows.
+func samePath(a, b string) bool {
+	x, err1 := os.Stat(a)
+	y, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }

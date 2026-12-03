@@ -139,6 +139,8 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 	k := NewKeyer(r.git, nil, t.TempDir())
 	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
 		func(m any) { r.mu.Lock(); r.frames = append(r.frames, m); r.mu.Unlock() }, r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Registered last, so it runs first: no run writes a file after the folders go.
+	t.Cleanup(r.b.Close)
 	return r
 }
 
