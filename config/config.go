@@ -180,6 +180,14 @@ func (c Config) VerifyBackground() bool {
 	return c.Verify == nil || c.Verify.Background == nil || *c.Verify.Background
 }
 
+// VerifyEnv gives the env var names that each key covers.
+func (c Config) VerifyEnv() []string {
+	if c.Verify == nil {
+		return nil
+	}
+	return c.Verify.Env
+}
+
 func (c Config) VerifyKeep() time.Duration {
 	if c.Verify == nil || c.Verify.KeepDays <= 0 {
 		return DefaultVerifyKeepDays * 24 * time.Hour

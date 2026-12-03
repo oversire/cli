@@ -1,0 +1,399 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+)
+
+const verifyUsage = `Usage:
+  oversire verify [--full] [--fresh] [--json] -- <command>   run a test command through the Verify broker
+  oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
+  oversire verify show RUN [--log] [--json]
+  oversire verify cancel RUN
+  The exit code is the exit code of the command. A timeout gives 124. A cancel gives 130.`
+
+const (
+	exitVerifyUsage     = 2
+	exitVerifyTimedOut  = 124
+	exitVerifyInterrupt = 130
+	verifyLogWait       = 30 * time.Second
+	verifyRunWait       = 30 * time.Second
+	verifyCallSlack     = 10 * time.Second
+	verifyIdle          = 100 * time.Millisecond
+)
+
+func verifyUsageErr() error { return &exitError{exitVerifyUsage, errors.New(verifyUsage)} }
+
+// verifyClient calls the Verify routes. A call has no total timeout: each long poll gets its wait plus a margin.
+type verifyClient struct{ d daemonClient }
+
+func (c *cli) verifyClient() (verifyClient, error) {
+	d, err := c.daemonClient()
+	if err != nil {
+		return verifyClient{}, err
+	}
+	d.http = &http.Client{}
+	d.maxBody = 4 << 20
+	return verifyClient{d}, nil
+}
+
+func (cl verifyClient) call(ctx context.Context, method, path string, wait time.Duration, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, wait+verifyCallSlack)
+	defer cancel()
+	return cl.d.call(ctx, method, path, body, out)
+}
+
+func (cl verifyClient) post(ctx context.Context, req wire.VerifyRequest) (a wire.VerifyRunAnswer, err error) {
+	err = cl.call(ctx, http.MethodPost, "/v1/verify/runs", 0, req, &a)
+	return a, err
+}
+
+func (cl verifyClient) run(ctx context.Context, id string, wait time.Duration) (r wire.VerifyRun, err error) {
+	path := "/v1/verify/runs/" + url.PathEscape(id)
+	if wait > 0 {
+		path += "?wait=" + wait.String()
+	}
+	err = cl.call(ctx, http.MethodGet, path, wait, nil, &r)
+	return r, err
+}
+
+func (cl verifyClient) log(ctx context.Context, id string, after int64, wait time.Duration) (l wire.VerifyLog, err error) {
+	path := fmt.Sprintf("/v1/verify/runs/%s/log?after=%d&wait=%s", url.PathEscape(id), after, wait)
+	err = cl.call(ctx, http.MethodGet, path, wait, nil, &l)
+	return l, err
+}
+
+func (cl verifyClient) load(ctx context.Context) (l wire.VerifyLoad, err error) {
+	err = cl.call(ctx, http.MethodGet, "/v1/verify/load", 0, nil, &l)
+	return l, err
+}
+
+func (cl verifyClient) leave(id, waiter string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = cl.d.call(ctx, http.MethodDelete, "/v1/verify/runs/"+url.PathEscape(id)+"/waiters/"+url.PathEscape(waiter), nil, nil)
+}
+
+func (c *cli) verify(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "ls":
+			return c.verifyLs(ctx, args[1:])
+		case "show":
+			return c.verifyShow(ctx, args[1:])
+		case "cancel":
+			return c.verifyCancel(ctx, args[1:])
+		}
+	}
+	return c.verifyRun(ctx, args)
+}
+
+func (c *cli) verifyRun(ctx context.Context, args []string) error {
+	flags, argv := args, []string(nil)
+	for i, a := range args {
+		if a == "--" {
+			flags, argv = args[:i], args[i+1:]
+			break
+		}
+	}
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	full, fresh, asJSON := fs.Bool("full", false, ""), fs.Bool("fresh", false, ""), fs.Bool("json", false, "")
+	if err := fs.Parse(flags); err != nil || fs.NArg() > 0 || len(argv) == 0 {
+		return verifyUsageErr()
+	}
+	if c.env("OVERSIRE_VERIFY") == "off" {
+		return c.verifyDirect(ctx, argv)
+	}
+	dir := c.wd
+	if dir == "" {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			return err
+		}
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	a, err := cl.post(ctx, wire.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION")})
+	if err != nil && ctx.Err() != nil {
+		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
+	}
+	if errors.Is(err, ticket.ErrNoDaemon) {
+		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly.")
+		return c.verifyDirect(ctx, argv)
+	}
+	if err != nil {
+		return err
+	}
+	if a.Answer == wire.VerifyCached {
+		return c.verifyCached(a, *asJSON)
+	}
+	return c.verifyFollow(ctx, cl, a, !*asJSON)
+}
+
+func envMap(env []string) map[string]string {
+	m := make(map[string]string, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+func (c *cli) verifyCached(a wire.VerifyRunAnswer, asJSON bool) error {
+	if asJSON {
+		return c.ciJSON(a)
+	}
+	r := a.Run
+	at := ""
+	if r.EndedAt != nil {
+		at = " at " + r.EndedAt.Local().Format("15:04")
+	}
+	fmt.Fprintf(c.stderr(), "Verify: passed on %s%s (%s), same input. Use --fresh to run again.\n", r.Machine, at, verifyDuration(r.DurationMs))
+	return nil
+}
+
+// verifyFollow waits for the run. With stream, it prints the log while the run goes on.
+func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRunAnswer, stream bool) error {
+	id := a.Run.ID
+	interrupted := func() error {
+		cl.leave(id, a.Waiter)
+		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped. The run stays for other requests.")}
+	}
+	if stream && a.Run.State == wire.VerifyQueued {
+		if l, err := cl.load(ctx); err == nil {
+			fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", max(l.Running+l.Queued-1, 0))
+		}
+	}
+	var after int64
+	for {
+		var done bool
+		if stream {
+			l, err := cl.log(ctx, id, after, verifyLogWait)
+			if err != nil {
+				if ctx.Err() != nil {
+					return interrupted()
+				}
+				return err
+			}
+			io.WriteString(c.out, l.Data)
+			after, done = l.Next, l.Done
+			if !done && l.Data == "" {
+				select {
+				case <-ctx.Done():
+					return interrupted()
+				case <-time.After(verifyIdle):
+				}
+			}
+		} else {
+			r, err := cl.run(ctx, id, verifyRunWait)
+			if err != nil {
+				if ctx.Err() != nil {
+					return interrupted()
+				}
+				return err
+			}
+			done = r.State.Done()
+		}
+		if done {
+			break
+		}
+	}
+	r, err := cl.run(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+	if !stream {
+		if err := c.ciJSON(wire.VerifyRunAnswer{Run: r, Answer: a.Answer, Waiter: a.Waiter}); err != nil {
+			return err
+		}
+		if r.State == wire.VerifyPassed {
+			return nil
+		}
+		return &exitError{verifyExit(r), errSilent}
+	}
+	return c.verifyResult(r)
+}
+
+func verifyExit(r wire.VerifyRun) int {
+	switch {
+	case r.State == wire.VerifyPassed:
+		return 0
+	case r.State == wire.VerifyTimedOut:
+		return exitVerifyTimedOut
+	case r.State == wire.VerifyFailed && r.Exit != nil && *r.Exit > 0:
+		return *r.Exit
+	}
+	return 1
+}
+
+func (c *cli) verifyResult(r wire.VerifyRun) error {
+	switch r.State {
+	case wire.VerifyPassed:
+		return nil
+	case wire.VerifyFailed:
+		return &exitError{verifyExit(r), errSilent}
+	}
+	msg := "Verify: the run " + string(r.State) + "."
+	if r.Reason != "" {
+		msg = "Verify: " + r.Reason
+	}
+	return &exitError{verifyExit(r), errors.New(msg)}
+}
+
+// verifyDirect runs the command with the stdio of this process, with no broker.
+func (c *cli) verifyDirect(ctx context.Context, argv []string) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.stderr()
+	if c.wd != "" {
+		cmd.Dir = c.wd
+	}
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &ee):
+		return &exitError{max(ee.ExitCode(), 1), errSilent}
+	}
+	return &exitError{127, err}
+}
+
+func verifyDuration(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	if d < time.Second {
+		return "under 1s"
+	}
+	return d.Round(time.Second).String()
+}
+
+func (c *cli) verifyLs(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("verify ls", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	repo, state := fs.String("repo", "", ""), fs.String("state", "", "")
+	limit, asJSON := fs.Int("limit", 20, ""), fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *limit < 0 {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	q := url.Values{"limit": {strconv.Itoa(*limit)}}
+	if *repo != "" {
+		q.Set("repo", *repo)
+	}
+	if *state != "" {
+		q.Set("state", *state)
+	}
+	var page wire.VerifyRunsPage
+	if err := cl.call(ctx, http.MethodGet, "/v1/verify/runs?"+q.Encode(), 0, nil, &page); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(page)
+	}
+	if len(page.Runs) == 0 {
+		fmt.Fprintln(c.out, "No runs.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	for _, r := range page.Runs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.State, r.Repo, r.Tool, verifyDuration(r.DurationMs), r.QueuedAt.Local().Format("Jan 2 15:04"))
+	}
+	return tw.Flush()
+}
+
+func (c *cli) verifyShow(ctx context.Context, args []string) error {
+	var asLog, asJSON bool
+	var pos []string
+	for _, a := range args {
+		switch a {
+		case "--log":
+			asLog = true
+		case "--json":
+			asJSON = true
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) != 1 || strings.HasPrefix(pos[0], "-") {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	if asLog {
+		var after int64
+		for {
+			l, err := cl.log(ctx, pos[0], after, 0)
+			if err != nil {
+				return err
+			}
+			io.WriteString(c.out, l.Data)
+			after = l.Next
+			if l.Done || l.Data == "" {
+				return nil
+			}
+		}
+	}
+	r, err := cl.run(ctx, pos[0], 0)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return c.ciJSON(r)
+	}
+	fmt.Fprintf(c.out, "run %s  %s  %s\n", r.ID, r.State, r.Repo)
+	fmt.Fprintf(c.out, "tool %s  machine %s  duration %s\n", r.Tool, r.Machine, verifyDuration(r.DurationMs))
+	if r.Command != "" {
+		fmt.Fprintf(c.out, "command %s\n", r.Command)
+	}
+	if r.Key != "" {
+		fmt.Fprintf(c.out, "key %s\n", r.Key[:min(len(r.Key), 12)])
+	}
+	if a := r.Answers; a != nil {
+		fmt.Fprintf(c.out, "answers ran %d, shared %d, cached %d\n", a.Ran, a.Shared, a.Cached)
+	}
+	if r.Reason != "" {
+		fmt.Fprintf(c.out, "reason %s\n", r.Reason)
+	}
+	for _, t := range r.FailedTests {
+		fmt.Fprintf(c.out, "failed %s\n", t)
+	}
+	return nil
+}
+
+func (c *cli) verifyCancel(ctx context.Context, args []string) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	var r wire.VerifyRun
+	if err := cl.call(ctx, http.MethodPost, "/v1/verify/runs/"+url.PathEscape(args[0])+"/cancel", 15*time.Second, struct{}{}, &r); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "run %s: %s\n", r.ID, r.State)
+	return nil
+}

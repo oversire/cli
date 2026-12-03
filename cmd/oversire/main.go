@@ -164,6 +164,11 @@ Usage:
                                                        start a workflow on a ref (default: the branch with an upstream)
   oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
                   all ci commands take --repo owner/name; the default is the origin of the git folder
+  oversire verify [--full] [--fresh] [--json] -- CMD   run a test command through the Verify broker (queue, one run for each key, cached pass)
+  oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
+                                                       list the runs of the ledger
+  oversire verify show RUN [--log] [--json]            show a run or its log
+  oversire verify cancel RUN                           cancel a run
   oversire update                                      install the latest release now
   oversire version                                     show the version
 `
@@ -308,6 +313,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) error {
 		return c.worker(ctx, rest)
 	case cmd == "ci":
 		return c.ci(ctx, rest)
+	case cmd == "verify":
+		return c.verify(ctx, rest)
 	case cmd == "update":
 		return c.update(ctx)
 	case cmd == "version" || cmd == "--version" || cmd == "-v":
