@@ -1,0 +1,69 @@
+package capture
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+// VerifyRows writes the verify.run.ended row when a run ends (verify.Broker).
+type VerifyRows struct{ w *Writer }
+
+func NewVerifyRows(w *Writer) *VerifyRows { return &VerifyRows{w: w} }
+
+// OnEnd writes one row for an ended run. A cancelled run gives no row.
+// The row has the tool, never the command line or the output.
+func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
+	if run.State == wire.VerifyCancelled {
+		return
+	}
+	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": run.Tool, "state": string(run.State),
+		"machine": run.Machine, "durationMs": max(run.DurationMs, 0), "full": run.Full, "clean": run.Clean}
+	if k := run.Key; k != "" {
+		pl["key"] = k[:min(len(k), 12)]
+	}
+	if run.Exit != nil {
+		pl["exit"] = *run.Exit
+	}
+	if run.Requester != "" {
+		pl["requester"] = run.Requester
+	}
+	if n := len(run.FailedTests); n > 0 {
+		pl["failed"] = n
+	}
+	if a := run.Answers; a != nil {
+		pl["shared"], pl["cached"] = a.Shared, a.Cached
+	}
+	d := wire.EventDraft{
+		ID: ID("verify", run.ID, "ended"), Kind: wire.KindVerifyRunEnded, Via: "verify",
+		Item: run.Item, Repo: run.Repo, Machine: run.Machine, ActorType: wire.ActorHuman,
+		Summary: fmt.Sprintf("Verify %s: %s in %s on %s", verb(run.State), run.Tool, duration(run.DurationMs), run.Machine),
+		Payload: payload(pl),
+	}
+	if run.EndedAt != nil {
+		d.At = *run.EndedAt
+	}
+	if s.ID != "" {
+		d.ActorType = wire.ActorAgent
+	}
+	r.w.AddFor(s, d)
+}
+
+func verb(s wire.VerifyRunState) string {
+	if s == wire.VerifyTimedOut {
+		return "timed out"
+	}
+	return string(s)
+}
+
+func duration(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	switch {
+	case d < time.Second:
+		return "under 1s"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+}
