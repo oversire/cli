@@ -1,0 +1,26 @@
+{
+  "seq": 513,
+  "id": "gha:46930263764:1:stuck",
+  "at": "2026-12-03T00:30:00Z",
+  "seenAt": "2026-12-03T00:30:01Z",
+  "kind": "ci.stuck",
+  "project": "trebi",
+  "repo": "trebi-ai/trebi-ui",
+  "machine": "mbp",
+  "provider": "github",
+  "actorType": "system",
+  "actor": "stuck-runs",
+  "via": "poll",
+  "summary": "trebi-ui release #134 is stuck: a newer run finished",
+  "payload": {
+    "workflow": "release",
+    "run": 134,
+    "attempt": 1,
+    "branch": "main",
+    "headSha": "4be1d07a2c19",
+    "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263764",
+    "reason": "superseded",
+    "queuedSec": 55920,
+    "newerRun": 136
+  }
+}
