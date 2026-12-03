@@ -1609,6 +1609,60 @@
       }
     },
     {
+      "kind": "ci.stuck",
+      "domain": "ci",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "workflow, run and why it is stuck",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "workflow": {
+            "type": "string"
+          },
+          "run": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "branch": {
+            "type": "string"
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "queued-too-long",
+              "superseded"
+            ]
+          },
+          "queuedSec": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "newerRun": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workflow",
+          "run",
+          "reason"
+        ]
+      }
+    },
+    {
       "kind": "pr.opened",
       "domain": "codehost",
       "actorTypes": [
