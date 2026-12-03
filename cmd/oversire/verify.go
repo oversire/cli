@@ -179,7 +179,9 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 	}
 	if stream && a.Run.State == wire.VerifyQueued {
 		if l, err := cl.load(ctx); err == nil {
-			fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", max(l.Running+l.Queued-1, 0))
+			if n := l.Running + l.Queued - 1; n > 0 {
+				fmt.Fprintf(c.stderr(), "Verify: queued (%d ahead)\n", n)
+			}
 		}
 	}
 	var after int64
