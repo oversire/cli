@@ -231,6 +231,7 @@ const (
 	FeatureCIActions      = "ci-actions"      // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
 	FeatureLinks          = "links"           // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 	FeatureTestMaps       = "test-maps"       // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
+	FeatureVerifyAttest   = "verify-attest"   // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 )
 
 // UpdateStatus is the last self-update check of a daemon.

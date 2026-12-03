@@ -64,7 +64,11 @@
           "type": "string"
         },
         "dir": {
-          "description": "The path from the repo root. Absent for the root.",
+          "description": "The folder of the command on the machine that runs it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder of the command from the repo root, with / between the parts. Absent for the root. CI attestation matches it with the folder of a job command.",
           "type": "string"
         },
         "command": {
@@ -456,7 +460,7 @@
       ]
     },
     "VerifyJobCover": {
-      "description": "A CI job that the local commands cover.",
+      "description": "A CI job that the local commands cover. The daemon posts the commit status oversire/verify/<job>. The job * with a workflow is all jobs of the workflow, and the status is oversire/verify/<workflow>.",
       "type": "object",
       "properties": {
         "workflow": {
@@ -466,11 +470,11 @@
           "type": "string"
         },
         "commands": {
+          "description": "Each entry is [<path>:]<command line>, with path from the repo root. Each entry needs a passed full run on the tree. An empty list: one passed full run of the repo on the tree covers the job.",
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "minItems": 1
+          }
         }
       },
       "required": [

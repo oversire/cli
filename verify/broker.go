@@ -67,6 +67,8 @@ type Broker struct {
 	OnPrune func(ctx context.Context, now time.Time)
 	// Selector picks the test units of a request with the test map. nil: each command runs as it is.
 	Selector Selector
+	// OnRunEnd gets each run of this broker after its end record (verify.Attestor.OnRunEnd).
+	OnRunEnd func(ctx context.Context, r wire.VerifyRun)
 
 	o        Options
 	keyer    *Keyer
@@ -172,6 +174,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	case err == nil:
 		run.Key, run.Repo, run.Tree, run.Head, run.Clean = in.Key(), in.Repo, in.Tree, in.Head, in.Clean
 		run.Toolchains, root = in.Toolchains, in.Root
+		if in.Dir != "." {
+			run.Path = in.Dir
+		}
 	case ctx.Err() != nil:
 		return wire.VerifyRunAnswer{}, ctx.Err()
 	default:
@@ -637,6 +642,9 @@ func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 	}
 	if b.rows != nil && run.Machine == b.o.Machine {
 		b.rows.OnEnd(run, b.session(l))
+	}
+	if b.OnRunEnd != nil {
+		b.OnRunEnd(ctx, run)
 	}
 	if b.notify != nil {
 		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})

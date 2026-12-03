@@ -164,3 +164,27 @@ func TestRoutesRefreshNoCheckout(t *testing.T) {
 		t.Fatalf("explain %d", code)
 	}
 }
+
+func TestPutRepoSettingsBadJobs(t *testing.T) {
+	r := newRoutesRig(t)
+	many := make([]wire.VerifyJobCover, 51)
+	for i := range many {
+		many[i] = wire.VerifyJobCover{Job: "j", Commands: []string{"go test ./..."}}
+	}
+	for name, jobs := range map[string][]wire.VerifyJobCover{
+		"no name":       {{Commands: []string{"go test ./..."}}},
+		"empty command": {{Job: "test", Commands: []string{" "}}},
+		"star alone":    {{Job: "*"}},
+		"51 jobs":       many,
+	} {
+		s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Jobs: jobs}
+		if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m", s, nil); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	// The app writes a workflow with no command.
+	s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{{Workflow: "CI", Job: "*", Commands: []string{}}}}
+	if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m", s, nil); code != http.StatusOK {
+		t.Fatalf("workflow %d", code)
+	}
+}

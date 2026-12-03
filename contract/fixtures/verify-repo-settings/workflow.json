@@ -1,0 +1,17 @@
+{
+  "repo": "oversire/oversire",
+  "pushCheck": "warn",
+  "jobs": [
+    {
+      "workflow": "Release",
+      "job": "*",
+      "commands": []
+    },
+    {
+      "job": "lint",
+      "commands": [
+        "cli:make lint"
+      ]
+    }
+  ]
+}

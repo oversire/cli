@@ -1,0 +1,45 @@
+name: OverSire verify guard
+description: Skip the test steps when a local OverSire Verify pass or an earlier CI pass covers this tree.
+inputs:
+  job:
+    description: "The job name in oversire/verify/<job>."
+    required: true
+  logins:
+    description: "Comma-separated GitHub logins whose statuses count."
+    required: false
+    default: ""
+  timeout:
+    description: "Seconds to wait for the status."
+    required: false
+    default: "60"
+  sha:
+    description: "The commit. Default: the PR head, else github.sha."
+    required: false
+    default: ""
+  token:
+    description: "A token that can read statuses, actions and checks. Default: github.token."
+    required: false
+    default: ""
+outputs:
+  covered:
+    description: "true when the test steps can skip."
+    value: ${{ steps.guard.outputs.covered }}
+  reason:
+    description: "Why."
+    value: ${{ steps.guard.outputs.reason }}
+runs:
+  using: composite
+  steps:
+    - id: guard
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token || github.token }}
+        INPUT_JOB: ${{ inputs.job }}
+        INPUT_LOGINS: ${{ inputs.logins }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_SHA: ${{ inputs.sha }}
+        GUARD_EVENT: ${{ github.event_name }}
+        GUARD_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        GUARD_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        GUARD_WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: '"$GITHUB_ACTION_PATH/guard.sh"'

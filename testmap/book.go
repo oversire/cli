@@ -24,6 +24,7 @@ var (
 )
 
 const (
+	maxJobs       = 50
 	keepRevisions = 100
 	keepSuspects  = 35 * 24 * time.Hour
 )
@@ -473,9 +474,17 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 	default:
 		return s, fmt.Errorf("%w The push check %q is not known.", ErrInvalid, s.PushCheck)
 	}
+	if len(s.Jobs) > maxJobs {
+		return s, fmt.Errorf("%w Give at most %d CI jobs.", ErrInvalid, maxJobs)
+	}
 	for _, j := range s.Jobs {
-		if j.Job == "" {
-			return s, fmt.Errorf("%w Each CI job needs a name.", ErrInvalid)
+		if j.Job == "" || j.Job == "*" && j.Workflow == "" {
+			return s, fmt.Errorf("%w Each CI job needs a name. The job * needs a workflow.", ErrInvalid)
+		}
+		for _, c := range j.Commands {
+			if strings.TrimSpace(c) == "" {
+				return s, fmt.Errorf("%w The CI job %s has an empty command.", ErrInvalid, j.Name())
+			}
 		}
 	}
 	if s.Jobs == nil {

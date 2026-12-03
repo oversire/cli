@@ -175,6 +175,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
 | `oversire verify cancel RUN` | Cancel a run. |
 | `oversire verify slots [N] [--take-remote on\|off]` | Show or set the slots of this machine, and if other machines can send heavy runs here. A run that goes to another machine prints `Verify: runs on <machine>.`. |
+| `oversire verify repo [--repo R] [--push-check warn\|block\|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]` | Show the Verify settings of a repo, or change them. The default repo is the origin of the folder. `--cover` adds a command to a CI job, `--uncover` removes the job. `--env` and `--link` replace their lists. |
+| `oversire verify statuses [REF] [--repo R] [--json]` | List the commit statuses `oversire/verify/<job>` that the daemons posted for a commit (default HEAD). |
+| `oversire verify push-check <remote> <url>` | The pre-push hook runs it. It reads the refs on stdin and checks for a full pass of each pushed tree. See "CI attestation". |
+| `oversire verify push-check status [--json]` | Show the pre-push hook of each repo: `installed`, `removed`, `foreign` (with the line to add) or `none`. |
 | `oversire testmap show [--repo R] [--json]` | Show the test map of a repo: the suites, the rules, the unit counts, the unmapped files and the map errors. The default repo is the origin of the git folder. |
 | `oversire testmap explain [--json] -- CMD` | Show the units that the map selects for a test command in this folder, with the pass of each unit. It runs nothing. |
 | `oversire testmap refresh [--repo R]` | Read the build graphs of the checkout of R on this machine again and send them to home. |
@@ -539,7 +543,7 @@ A member daemon sends each `/v1/ci` request to home with the group token and the
 
 #### CI writes
 
-The feature is `ci-actions` in `GET /v1/whoami`. The daemon makes no call to the CI provider. Home sends each write as a member call to the source app, with `cli.agent` from the body. The app checks the agent rights, skips a repeat (`noop`), calls the provider and writes the event row. The daemon writes no row. The body is a `CIActionRequest` (`repo`, `run`, `job`, `failedOnly`, `workflow`, `ref`, `inputs`, `environments`, `comment`, `agent`). The `{id}` of the path wins over `run` or `job` in the body. The answer is the `CIActionResult` `{ok, noop, summary, run?, url?}`.
+The feature is `ci-actions` in `GET /v1/whoami`. The daemon makes no call to the CI provider, except one: Verify posts the commit status `oversire/verify/<job>` through `gh` (see "CI attestation"). Home sends each write as a member call to the source app, with `cli.agent` from the body. The app checks the agent rights, skips a repeat (`noop`), calls the provider and writes the event row. The daemon writes no row. The body is a `CIActionRequest` (`repo`, `run`, `job`, `failedOnly`, `workflow`, `ref`, `inputs`, `environments`, `comment`, `agent`). The `{id}` of the path wins over `run` or `job` in the body. The answer is the `CIActionResult` `{ok, noop, summary, run?, url?}`.
 
 | Route | App action | Body |
 | --- | --- | --- |
@@ -632,6 +636,31 @@ The bodies are in `contract/schema/verify-run.json`. A change of a run goes out 
 **Events.** An ended run writes one `verify.run.ended` row, with the id `verify:<run>:ended`. The actor is the agent of the working session in the repo, else a human. The row has the tool, the state, the exit code, the time and the machine. It does not have the command line, the output or the env. The key is cut to 12 characters. A cancelled run gives no row. The machine that ran the test writes the row, and the row has `machine` and `requester`. The requester of a placed run writes no row.
 
 **Privacy.** The command line leaves the machine for no member that is not loopback: a member gets the run with no `command`, except the machine of the run itself. The log leaves the machine only to a daemon of the group that placed the run there, and to an app of the group. The hub and the cloud get no command and no log. The key holds hashes of env values, not values. The log can hold what the command prints, so it stays in the data folder with mode 0600.
+
+**CI attestation (OVERSIRE-637).** A full local pass can stand in for the test steps of a CI job. The feature is `verify-attest` in `GET /v1/whoami`. The Verify settings of a repo (`oversire verify repo`, or the Tests page of the app) list the CI jobs that Verify covers. Each job has a list of commands `[<path>:]<command line>`: the path is the folder from the repo root. A job is covered when each of its commands has a passed full run on the tree. A job with no commands needs one full pass of any command on the tree. A job `*` with a workflow covers all the jobs of the workflow; its status name is the workflow name.
+
+When git pushes to a GitHub remote, the git watcher of the machine that pushed sees it in the reflog. The daemon gets the tree of the commit and asks home which jobs a full pass covers (`GET /v1/verify/covered`). For each covered job that has no record yet, it runs `gh api --method POST repos/<owner>/<name>/statuses/<sha> --input -` with the body on stdin. The status is `success`, the context is `oversire/verify/<job>`, and the text is `Local pass on <machine>, <time>, <end time UTC>`. The text has no command, no output and no URL. Then home keeps a record (`POST /v1/verify/statuses`), and the daemon writes one `verify.status.posted` row with the id `verify:<sha>:<job>:status`. A record stops a second post of the same job on the same commit. A `gh` error writes a warn line one time for each repo and error text, and no record, so a later push or pass tries again. When the pass ends after the push, the end of the run posts the status, for the pushes of the last hour.
+
+**The guard.** The composite action `oversire/cli/actions/verify-guard` is the first step of a CI job. It accepts the status only from the logins in its `logins` input, and waits for it up to `timeout` seconds. An earlier successful run of the same workflow on the same tree also covers the job, when the guard did not skip that job. The guard never fails the job. Signing, notarization and deploy steps always run. See `actions/verify-guard/README.md`.
+
+**Push check.** The daemon writes a pre-push hook into each repo that the git watcher knows, each 10 min and after a change of the settings. It writes `<git dir>/hooks/pre-push` only when the file does not exist and `core.hooksPath` is not set. The hook has the line `# oversire verify push-check v1`. The daemon changes or removes only a hook with that line. With the push check `off`, it removes its hook. For a repo with husky, lefthook or another hook, `oversire verify push-check status` gives the line to add: `oversire verify push-check "$@" || exit $?`. The hook runs `oversire verify push-check`, and exits 0 when `oversire` is not on the PATH. For each pushed ref, the check asks the local daemon (limit 3 s) if a full pass covers the tree.
+
+| Mode | No full pass |
+|---|---|
+| `warn` (default) | A line on stderr with the jobs that have no pass and a command to run. The push goes on. |
+| `block` | The same line, and `To push anyway: OVERSIRE_VERIFY=off git push, or git push --no-verify.` Exit 1. |
+| `off` | No check. |
+
+A deleted ref is not checked. With `OVERSIRE_VERIFY=off`, with no daemon, or with an offline home, the push goes on. Only `block` with no pass stops a push.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/verify/covered?repo=&tree=` | member | Home. `VerifyPushCheckAnswer` `{mode, covered, missing?, runs?}`. |
+| `GET /v1/verify/statuses?repo=&sha=` | member | Home. The status records of a commit. |
+| `POST /v1/verify/statuses` | daemon or loopback | Home. Body `VerifyStatus`. 201, or 409 when a daemon posted the status before. |
+| `GET /v1/verify/push-check` | loopback | The pre-push hook of each repo, from the last check. |
+
+The settings take at most 50 jobs. A job needs a name, a `*` job needs a workflow, and a command cannot be empty. Else `PUT /v1/verify/settings` gives 400. Home deletes the status records with the runs, after `verify.keepDays`.
 
 ### Verify findings
 
@@ -971,6 +1000,8 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 - **Secrets on stdin.** The token goes to `security` and `secret-tool` on stdin, never in argv.
 - **Agent secrets.** Only home keeps the secret env of the agents. Only a daemon of the group gets a value, for its own machine, at a launch. It keeps the value in memory. See "Agent env and secrets".
 - **Verify transfers.** A daemon of the group can push to the hidden refs `refs/oversire/verify/*` of the mirror checkouts of a target, and can send a tar of files. Both need the group credential of a daemon, and the target must have `verify.takeRemote` on (the default is off). The push token is in the env of git, never in argv. The `update` hook refuses other refs. The tar paths are checked: no absolute path, no `..`, no `.git`, no link in a folder path. A daemon cannot change `verify.slots` or `verify.takeRemote`; only an app or loopback can.
+- **Commit statuses.** The daemon holds no GitHub token. It posts the status `oversire/verify/<job>` through the `gh` login of the user, with the body on stdin. The status text has no command, no output and no URL. Only the daemon of the machine that pushed posts. The guard counts a status only from the logins that the workflow allows.
+- **Pre-push hook.** The daemon writes a hook only where the hook slot is free, and it changes or removes only its own hook.
 - **Signed updates.** `daemon run` checks the latest GitHub release one minute after the start, then each 6 hours, on `POST /v1/update` and when the hub tells it about a new version. It reads the release tag from the redirect of `github.com/oversire/cli/releases/latest`, so the limit of the GitHub API does not apply. It verifies the sha256 checksum. On macOS it also verifies the code signature and the Team ID `Q56WK6TB88`. A `dev` build never updates.
 
 ## Development

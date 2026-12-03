@@ -67,3 +67,23 @@ func duration(ms int64) string {
 	}
 	return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
 }
+
+// OnStatus writes the verify.status.posted row (verify.Attestor). The row has no command line.
+func (r *VerifyRows) OnStatus(s wire.VerifyStatus) {
+	pl := map[string]any{"repo": s.Repo, "sha": s.SHA, "job": s.Job, "run": s.Run}
+	if s.Tree != "" {
+		pl["tree"] = s.Tree
+	}
+	if s.Machine != "" {
+		pl["machine"] = s.Machine
+	}
+	if s.State != "" {
+		pl["state"] = s.State
+	}
+	r.w.Add("", wire.EventDraft{
+		ID: ID("verify", s.SHA, s.Job, "status"), At: s.At, Kind: wire.KindVerifyStatusPosted, Via: "verify",
+		Repo: s.Repo, Machine: s.Machine, ActorType: wire.ActorSystem,
+		Summary: fmt.Sprintf("Posted oversire/verify/%s on %s", s.Job, s.SHA[:min(len(s.SHA), 7)]),
+		Payload: payload(pl),
+	})
+}
