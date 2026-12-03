@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,9 @@ const (
 
 // prSettle is how long review merge waits for the first CI run of a PR.
 var prSettle = time.Minute
+
+// prFetchLimit is the longest time of one git fetch of a PR hand-off or of a base sync.
+const prFetchLimit = 30 * time.Second
 
 // reviewMode asks the app for the review mode of the folder wd. Any failure gives effective unknown.
 func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) wire.ProjectReview {
@@ -141,7 +145,23 @@ func (h prHandoff) one(ctx context.Context, folder, title string) (wire.ReviewPR
 	if pr.Folder == "" {
 		pr.Folder = name
 	}
+	if err := h.fetchBase(ctx, folder, pr.Base); err != nil {
+		fmt.Fprintf(h.c.stderr(), "Cannot fetch origin/%s of %s: %s. The review can count old commits.\n", pr.Base, name, err)
+	}
 	return pr, nil
+}
+
+// fetchBase updates origin/<base> of the repo in folder, so that the review compares with the remote base.
+func (h prHandoff) fetchBase(ctx context.Context, folder, base string) error {
+	if base == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, prFetchLimit)
+	defer cancel()
+	if _, err := h.c.gitRun()(ctx, folder, "fetch", "--quiet", "origin", base); err != nil {
+		return errors.New(strings.Join(strings.Fields(gitFailure(err)), " "))
+	}
+	return nil
 }
 
 // base gives the base branch of the setting for the repo folder. Empty: the app uses the GitHub default.
@@ -233,8 +253,17 @@ func recordMode(ctx context.Context, d daemonClient, key string) wire.ReviewMode
 }
 
 type prJob struct {
-	key string
-	pr  wire.ReviewPR
+	key, root string
+	pr        wire.ReviewPR
+}
+
+// baseSync is the result of the fast-forward of one local base after a merge. Result is updated, current or skipped.
+type baseSync struct {
+	Repo   string `json:"repo"`
+	Base   string `json:"base"`
+	Result string `json:"result"`
+	Head   string `json:"head,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // prMergeResult is the --json answer of the merge of a PR mode review.
@@ -244,6 +273,7 @@ type prMergeResult struct {
 	PRs     []prMergeLine `json:"prs"`
 	Removed bool          `json:"removed,omitempty"`
 	Kept    string        `json:"kept,omitempty"`
+	Bases   []baseSync    `json:"bases,omitempty"`
 	Error   string        `json:"error,omitempty"`
 }
 
@@ -301,6 +331,7 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 	}
 	res.Merged = true
 	c.finishPRs(ctx, d, jobs, o, &res)
+	res.Bases = c.syncBases(ctx, jobs)
 	c.printMergePR(res, o.json)
 	return nil
 }
@@ -324,7 +355,7 @@ func (c *cli) openPRsOf(ctx context.Context, d daemonClient, keys []string) ([]p
 				return nil, &exitError{1, fmt.Errorf("PR #%d of %s is closed. Run oversire review ready --key %s again.", p.Number, p.Repo, k)}
 			case wire.PRMerged:
 			default:
-				jobs = append(jobs, prJob{k, p})
+				jobs = append(jobs, prJob{key: k, root: det.Summary.Root, pr: p})
 			}
 		}
 	}
@@ -358,6 +389,7 @@ func (c *cli) sortPRs(prs []wire.ReviewPR) {
 }
 
 // prCI waits until CI of the PR passes. No CI run after the settle time counts as a pass.
+// When the daemon does not know the PR yet, it waits on the head commit of the PR.
 // With --json, the CI text goes to stderr, so that stdout holds the JSON only.
 func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, deadline time.Time) error {
 	if o.json {
@@ -365,11 +397,21 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 		quiet.out = c.stderr()
 		c = &quiet
 	}
-	ref := "#" + strconv.Itoa(j.pr.Number)
-	w := ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
-		settle: prSettle, logLines: defaultCILogs, pr: c.ciPrinter()}
+	waiter := func(ref string) *ciWaiter {
+		return &ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
+			settle: prSettle, logLines: defaultCILogs, pr: c.ciPrinter()}
+	}
+	what := fmt.Sprintf("PR #%d", j.pr.Number)
+	w := waiter("#" + strconv.Itoa(j.pr.Number))
 	fmt.Fprintf(c.out, "Wait for CI of PR #%d of %s.\n", j.pr.Number, j.pr.Repo)
 	err := w.run(ctx)
+	if noPR(err) {
+		ref := cmp.Or(j.pr.HeadSHA, j.pr.Branch)
+		what = "commit " + ref[:min(len(ref), 7)]
+		fmt.Fprintf(c.out, "OverSire has no PR #%d of %s yet. Wait for CI of its head commit %s.\n", j.pr.Number, j.pr.Repo, ref[:min(len(ref), 7)])
+		w = waiter(ref)
+		err = w.run(ctx)
+	}
 	if err == nil {
 		return nil
 	}
@@ -382,7 +424,7 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 	}
 	switch {
 	case e.code == exitCINoRuns:
-		fmt.Fprintf(c.out, "No CI run for PR #%d. It counts as passed.\n", j.pr.Number)
+		fmt.Fprintf(c.out, "No CI run for %s. It counts as passed.\n", what)
 		return nil
 	case e.code == exitCIFailed && errors.Is(err, errSilent):
 		fmt.Fprintf(c.out, "CI of PR #%d of %s failed. Nothing is merged.\n", j.pr.Number, j.pr.Repo)
@@ -399,6 +441,12 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 		return &exitError{exitMergeCIPending, fmt.Errorf("CI of PR #%d of %s is not done after %s. Nothing is merged.", j.pr.Number, j.pr.Repo, o.timeout)}
 	}
 	return err
+}
+
+// noPR tells if the daemon answered that it does not know the PR yet.
+func noPR(err error) bool {
+	de, ok := errors.AsType[*daemonError](err)
+	return ok && de.Status == http.StatusNotFound && strings.HasPrefix(de.Msg, "OverSire has no PR #")
 }
 
 // mergeOnePR asks the app to merge one PR. "Refused: " in the summary is a refusal of GitHub (exit 4).
@@ -452,6 +500,92 @@ func (c *cli) finishPRs(ctx context.Context, d daemonClient, jobs []prJob, o mer
 	}
 }
 
+// syncBases fast-forwards the local base of each repo of the merged PRs, one time for each repo and base.
+func (c *cli) syncBases(ctx context.Context, jobs []prJob) []baseSync {
+	var out []baseSync
+	seen := map[string]bool{}
+	for _, j := range jobs {
+		repo := j.pr.Folder
+		if j.root == "" || repo == "" {
+			out = append(out, baseSync{Repo: cmp.Or(repo, j.pr.Repo), Base: j.pr.Base, Result: "skipped", Reason: "the review has no root folder"})
+			continue
+		}
+		primary := filepath.Join(j.root, repo)
+		if k := primary + "\x00" + j.pr.Base; !seen[k] {
+			seen[k] = true
+			out = append(out, c.syncBase(ctx, repo, primary, j.pr.Base))
+		}
+	}
+	return out
+}
+
+// syncBase fetches the base and fast-forwards the local base of the primary checkout. It never stashes, resets,
+// rebases or pulls. A skip holds its reason.
+func (c *cli) syncBase(ctx context.Context, repo, primary, base string) baseSync {
+	ctx, cancel := context.WithTimeout(ctx, prFetchLimit)
+	defer cancel()
+	run := c.gitRun()
+	res := baseSync{Repo: repo, Base: base, Result: "skipped"}
+	skip := func(reason string) baseSync { res.Reason = reason; return res }
+	text := func(err error) string {
+		return strings.TrimRight(strings.Join(strings.Fields(gitFailure(err)), " "), ".")
+	}
+	remote := "origin/" + base
+	if _, err := run(ctx, primary, "fetch", "--quiet", "origin", base); err != nil {
+		return skip("the fetch failed: " + text(err))
+	}
+	local, err := run(ctx, primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+base)
+	if err != nil || local == "" {
+		return skip("there is no local " + base)
+	}
+	head, err := run(ctx, primary, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote)
+	if err != nil || head == "" {
+		return skip("there is no " + remote)
+	}
+	if local == head {
+		res.Result = "current"
+		return res
+	}
+	if _, err := run(ctx, primary, "merge-base", "--is-ancestor", "refs/heads/"+base, "refs/remotes/"+remote); err != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 1 {
+			return skip("it has commits that " + remote + " does not have")
+		}
+		return skip(text(err))
+	}
+	list, err := run(ctx, primary, "worktree", "list", "--porcelain")
+	if err != nil {
+		return skip(text(err))
+	}
+	if wt := checkedOutAt(list, base); wt == "" {
+		if _, err := run(ctx, primary, "fetch", "--quiet", "origin", base+":"+base); err != nil {
+			return skip(text(err))
+		}
+	} else if _, err := run(ctx, wt, "merge", "--ff-only", "--quiet", remote); err != nil {
+		return skip("git stopped the fast-forward in " + wt + ": " + text(err))
+	}
+	res.Result = "updated"
+	res.Head, _ = run(ctx, primary, "rev-parse", "--short", "refs/heads/"+base)
+	return res
+}
+
+// checkedOutAt gives the path of the worktree that has the branch base, from git worktree list --porcelain.
+// It gives "" when no worktree has it. A detached or bare worktree does not count.
+func checkedOutAt(porcelain, base string) string {
+	var path string
+	for _, l := range append(strings.Split(porcelain, "\n"), "") {
+		l = strings.TrimRight(l, "\r")
+		switch {
+		case l == "":
+			path = ""
+		case strings.HasPrefix(l, "worktree "):
+			path = strings.TrimPrefix(l, "worktree ")
+		case l == "branch refs/heads/"+base && path != "":
+			return path
+		}
+	}
+	return ""
+}
+
 func prList(jobs []prJob) string {
 	nums := make([]string, len(jobs))
 	for i, j := range jobs {
@@ -483,6 +617,16 @@ func (c *cli) printMergePR(res prMergeResult, asJSON bool) {
 		fmt.Fprintln(c.out, "The group is removed.")
 	case res.Kept != "":
 		fmt.Fprintln(c.out, "The group stays. "+res.Kept)
+	}
+	for _, b := range res.Bases {
+		switch b.Result {
+		case "updated":
+			fmt.Fprintf(c.out, "Local %s of %s is now at %s (fast-forward).\n", b.Base, b.Repo, b.Head)
+		case "current":
+			fmt.Fprintf(c.out, "Local %s of %s is up to date.\n", b.Base, b.Repo)
+		default:
+			fmt.Fprintf(c.out, "Local %s of %s did not change: %s.\n", b.Base, b.Repo, b.Reason)
+		}
 	}
 	if res.Merged {
 		fmt.Fprintf(c.out, "OverSire sets %s to Done.\n", res.Key)
