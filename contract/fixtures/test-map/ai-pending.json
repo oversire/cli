@@ -1,0 +1,61 @@
+{
+  "repo": "oversire/cli",
+  "revision": 1,
+  "state": "active",
+  "suites": [
+    {
+      "id": "go:.",
+      "kind": "go",
+      "root": ".",
+      "command": [
+        "go",
+        "test"
+      ],
+      "units": [
+        {
+          "name": "wire",
+          "globs": [
+            "wire/**"
+          ]
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-03T09:30:00Z",
+  "updatedBy": "fritz",
+  "pending": {
+    "mode": "draft",
+    "base": 1,
+    "suites": [
+      {
+        "id": "go:.",
+        "kind": "go",
+        "root": ".",
+        "command": [
+          "go",
+          "test"
+        ],
+        "units": [
+          {
+            "name": "wire",
+            "globs": [
+              "wire/**"
+            ]
+          }
+        ],
+        "rules": [
+          {
+            "glob": "scripts/**",
+            "target": "none",
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "notes": [
+      "Scripts have no Go test."
+    ],
+    "engine": "claude/sonnet",
+    "at": "2026-12-03T09:40:00Z"
+  }
+}

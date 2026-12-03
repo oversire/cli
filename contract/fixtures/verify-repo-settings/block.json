@@ -1,0 +1,13 @@
+{
+  "repo": "oversire/oversire",
+  "pushCheck": "block",
+  "jobs": [
+    {
+      "job": "test",
+      "commands": [
+        "swift test",
+        "swift build"
+      ]
+    }
+  ]
+}

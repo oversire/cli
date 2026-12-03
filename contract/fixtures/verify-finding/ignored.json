@@ -1,0 +1,18 @@
+{
+  "id": "vf_6f2b8d0c3e5a7192",
+  "repo": "big-time-data/big-timer",
+  "detector": "mainAfterMerge",
+  "severity": "medium",
+  "state": "ignored",
+  "title": "CI runs again on main after the merge",
+  "evidence": {
+    "minutes": 279,
+    "count": 32
+  },
+  "minutes30d": 279,
+  "fix": "item",
+  "openedAt": "2026-12-03T08:00:00Z",
+  "reason": "The release needs a run on main.",
+  "until": "2027-01-02T00:00:00Z",
+  "changedAt": "2026-12-03T09:10:00Z"
+}

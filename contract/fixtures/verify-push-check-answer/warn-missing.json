@@ -1,0 +1,8 @@
+{
+  "mode": "block",
+  "covered": false,
+  "missing": [
+    "ci/test",
+    "ci/lint"
+  ]
+}

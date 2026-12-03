@@ -1,0 +1,21 @@
+{
+  "seq": 516,
+  "id": "verify:vf_5e1a7c9b2d4f6081:opened",
+  "at": "2026-12-03T08:00:00Z",
+  "seenAt": "2026-12-03T08:00:01Z",
+  "kind": "verify.finding.opened",
+  "project": "trebi",
+  "repo": "trebi-ai/trebi-ui",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "detector",
+  "via": "verify",
+  "summary": "No timeout: Release workflow of trebi-ui",
+  "payload": {
+    "finding": "vf_5e1a7c9b2d4f6081",
+    "repo": "trebi-ai/trebi-ui",
+    "detector": "noTimeout",
+    "severity": "high",
+    "minutes30d": 2552
+  }
+}

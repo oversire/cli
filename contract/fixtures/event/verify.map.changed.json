@@ -1,0 +1,27 @@
+{
+  "seq": 518,
+  "id": "testmap:oversire/cli:7",
+  "at": "2026-12-03T09:30:00Z",
+  "seenAt": "2026-12-03T09:30:01Z",
+  "kind": "verify.map.changed",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "fritz",
+  "via": "verify",
+  "summary": "Test map of oversire/cli: 2 rules added (rev 7)",
+  "payload": {
+    "repo": "oversire/cli",
+    "revision": 7,
+    "action": "edited",
+    "source": "user",
+    "suites": 1,
+    "units": 3,
+    "added": [
+      "scripts/** -> none",
+      "wire/** -> wire"
+    ],
+    "removed": []
+  }
+}

@@ -1,0 +1,631 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/verify-run.json",
+  "title": "OverSire Verify runs",
+  "description": "The Verify broker and ledger (OVERSIRE-633). The daemon runs test commands through one queue with slots. The home daemon keeps one ledger of the results by key. A pass answers later requests from the cache. The types here are the answers of the /v1/verify routes, the machine-to-machine claim types and the settings. Times are ISO 8601 text. Command lines and test output stay on the home daemon.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "VerifyRunState": {
+      "description": "queued and running are open. The other states are final. Only passed can answer a later request from the cache.",
+      "enum": [
+        "queued",
+        "running",
+        "passed",
+        "failed",
+        "cancelled",
+        "timedOut",
+        "error"
+      ]
+    },
+    "VerifyAnswer": {
+      "description": "How one request got its result.",
+      "enum": [
+        "ran",
+        "shared",
+        "cached"
+      ]
+    },
+    "VerifyToolchain": {
+      "description": "A toolchain that is in the key.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRun": {
+      "description": "One run of a test command on a machine, a record of the ledger on the group home. command is on home and loopback answers only. An answer to another member drops it. The event rows carry no command line and no output.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^vr_[0-9a-f]{16}$"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 of the input."
+        },
+        "repo": {
+          "description": "owner/name, or the folder name when the repo has no remote.",
+          "type": "string"
+        },
+        "dir": {
+          "description": "The path from the repo root. Absent for the root.",
+          "type": "string"
+        },
+        "command": {
+          "description": "The command line. Home and loopback answers only.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The first words that name the tool, for example go test.",
+          "type": "string"
+        },
+        "tree": {
+          "description": "The tree ID of the input.",
+          "type": "string"
+        },
+        "head": {
+          "description": "The HEAD commit.",
+          "type": "string"
+        },
+        "clean": {
+          "description": "No uncommitted change.",
+          "type": "boolean"
+        },
+        "full": {
+          "description": "No test selection.",
+          "type": "boolean"
+        },
+        "machine": {
+          "description": "The machine that ran or runs it.",
+          "type": "string"
+        },
+        "requester": {
+          "description": "The machine that asked first.",
+          "type": "string"
+        },
+        "session": {
+          "description": "The OverSire session id.",
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/VerifyRunState"
+        },
+        "queuedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "endedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exit": {
+          "type": "integer"
+        },
+        "failedTests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200
+        },
+        "waiters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "answers": {
+          "description": "How many requests each answer type gave.",
+          "type": "object",
+          "properties": {
+            "ran": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cached": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ran",
+            "shared",
+            "cached"
+          ],
+          "additionalProperties": false
+        },
+        "toolchains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyToolchain"
+          }
+        },
+        "reason": {
+          "description": "The text for error and timedOut.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "repo",
+        "tool",
+        "state",
+        "machine",
+        "requester",
+        "queuedAt",
+        "full"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRequest": {
+      "description": "The body of POST /v1/verify, from the oversire verify command. env is for loopback only and is never stored.",
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dir": {
+          "description": "An absolute path on the machine of the CLI.",
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "fresh": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argv",
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRunAnswer": {
+      "description": "The answer to a request.",
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/VerifyRun"
+        },
+        "answer": {
+          "$ref": "#/$defs/VerifyAnswer"
+        },
+        "waiter": {
+          "description": "The id of this request in the waiter list.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "answer",
+        "waiter"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRunsPage": {
+      "description": "A page of runs, newest first.",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyRun"
+          }
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyLog": {
+      "description": "The log of a run from a byte offset.",
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "data": {
+          "description": "UTF-8 text of the log from the offset.",
+          "type": "string"
+        },
+        "next": {
+          "description": "The byte offset to ask for next.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "run",
+        "data",
+        "next",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyLoad": {
+      "description": "The load of one machine.",
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "running": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "takeRemote": {
+          "type": "boolean"
+        },
+        "toolchains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyToolchain"
+          }
+        },
+        "warm": {
+          "description": "owner/name of the repos that have a slot checkout.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "machine",
+        "slots",
+        "running",
+        "queued",
+        "takeRemote"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyMachineSettings": {
+      "description": "The Verify settings of one machine (Settings > Machines).",
+      "type": "object",
+      "properties": {
+        "slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "takeRemote": {
+          "description": "Take runs from other machines.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "slots",
+        "takeRemote"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyClaim": {
+      "description": "The request of a machine to the home ledger.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "tree": {
+          "type": "string"
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "fresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "repo",
+        "machine"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyClaimAnswer": {
+      "description": "The answer of the home ledger to a claim.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "cached",
+            "running",
+            "claimed"
+          ]
+        },
+        "run": {
+          "$ref": "#/$defs/VerifyRun"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRemote": {
+      "description": "A requester sends it to the machine that runs the test.",
+      "type": "object",
+      "properties": {
+        "run": {
+          "description": "The claimed record.",
+          "$ref": "#/$defs/VerifyRun"
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "description": "Only the listed names.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "head": {
+          "description": "The commit on the hidden ref.",
+          "type": "string"
+        },
+        "files": {
+          "description": "An upload of uncommitted files follows.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "run",
+        "argv",
+        "head"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyPushCheck": {
+      "description": "What the pre-push hook does when the tree has no full pass. A repo with no record is warn.",
+      "enum": [
+        "warn",
+        "block",
+        "off"
+      ]
+    },
+    "VerifyJobCover": {
+      "description": "A CI job that the local commands cover.",
+      "type": "object",
+      "properties": {
+        "workflow": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "job",
+        "commands"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRepoSettings": {
+      "description": "The Verify settings of one repo (the settings card and the coverage).",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "pushCheck": {
+          "$ref": "#/$defs/VerifyPushCheck"
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyJobCover"
+          }
+        },
+        "env": {
+          "description": "The names of env vars in the key.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "links": {
+          "description": "owner/name of linked repos.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runOn": {
+          "description": "A machine.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "repo",
+        "pushCheck",
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyPushCheckAnswer": {
+      "description": "The answer to the pre-push hook.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/VerifyPushCheck"
+        },
+        "covered": {
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The jobs with no pass.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runs": {
+          "description": "The passes that cover.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "mode",
+        "covered"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyStatus": {
+      "description": "A record of a posted commit status.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "tree": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "success"
+          ]
+        },
+        "run": {
+          "description": "The VerifyRun id.",
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "repo",
+        "sha",
+        "job",
+        "state",
+        "run",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyStatusesPage": {
+      "description": "The posted statuses.",
+      "type": "object",
+      "properties": {
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyStatus"
+          }
+        }
+      },
+      "required": [
+        "statuses"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyFrame": {
+      "description": "A frame of GET /v1/connect: a run that changed.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "verify"
+        },
+        "run": {
+          "$ref": "#/$defs/VerifyRun"
+        }
+      },
+      "required": [
+        "type",
+        "run"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

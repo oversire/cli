@@ -183,6 +183,8 @@ const (
 // HookSettings is the body of GET and PUT /v1/hooks/settings. Loopback only.
 type HookSettings struct {
 	CIRedirect bool `json:"ciRedirect"`
+	// VerifyRedirect is the switch for the refusal of test commands. Nil means not known.
+	VerifyRedirect *bool `json:"verifyRedirect,omitempty"`
 }
 
 type HarnessHooks struct {
@@ -223,6 +225,7 @@ const (
 	FeatureMirrorCI     = "mirror-ci"     // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
 	FeatureCI           = "ci"            // the /v1/ci routes: CI reads and wait
 	FeatureCIRedirect   = "ci-redirect"   // the /v1/hooks/settings routes: the switch for the CI poll refusal
+	FeatureVerify       = "verify"        // the /v1/verify routes and HookSettings.VerifyRedirect
 	FeatureCIActions    = "ci-actions"    // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
 	FeatureLinks        = "links"         // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 )

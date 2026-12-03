@@ -1,0 +1,28 @@
+{
+  "id": "vf_5e1a7c9b2d4f6081",
+  "repo": "trebi-ai/trebi-ui",
+  "detector": "noTimeout",
+  "severity": "high",
+  "state": "new",
+  "title": "Release workflow has no timeout",
+  "evidence": {
+    "runs": [
+      {
+        "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263764",
+        "minutes": 1284,
+        "at": "2026-11-20T08:00:00Z"
+      },
+      {
+        "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263800",
+        "minutes": 1268,
+        "at": "2026-11-22T08:00:00Z"
+      }
+    ],
+    "minutes": 2552,
+    "count": 2,
+    "note": "Two runs ran for more than 20 hours."
+  },
+  "minutes30d": 2552,
+  "fix": "workOrder",
+  "openedAt": "2026-12-03T08:00:00Z"
+}
