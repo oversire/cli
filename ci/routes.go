@@ -102,12 +102,14 @@ type Routes struct {
 	logs *Logs
 	lim  *Limiter
 	fwd  *Forward
+	// findings gives the open findings of a repo. Nil gives 0.
+	findings func(repo string) int
 
 	freshWait time.Duration
 }
 
-func NewRoutes(x *Index, logs *Logs, calls Caller, lim *Limiter, fwd *Forward, self func() wire.GroupMember) *Routes {
-	return &Routes{app: app{calls: calls, self: self}, x: x, logs: logs, lim: lim, fwd: fwd, freshWait: freshWait}
+func NewRoutes(x *Index, logs *Logs, calls Caller, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
+	return &Routes{app: app{calls: calls, self: self}, x: x, logs: logs, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
 }
 
 // Routes gives the routes. A member daemon sends each request to home.
@@ -120,6 +122,7 @@ func (r *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/ci/runs/{id}/failures", Access: server.Member, Handle: r.failures},
 		{Pattern: "GET /v1/ci/jobs/{id}/log", Access: server.Member, Handle: r.log},
 		{Pattern: "GET /v1/ci/workflows", Access: server.Member, Handle: r.workflows},
+		{Pattern: "GET /v1/ci/stats", Access: server.Member, Handle: r.stats},
 	}
 	routes = append(routes, r.writes()...)
 	for i := range routes {
@@ -538,4 +541,24 @@ func (r *Routes) log(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, view)
+}
+
+// stats serves GET /v1/ci/stats?days=7|30&org=.
+func (r *Routes) stats(w http.ResponseWriter, req *http.Request) {
+	q := query{req.URL.Query()}
+	days := 7
+	if v := q.Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n != 7 && n != 30 {
+			r.fail(w, invalid("Give days as 7 or 30."))
+			return
+		}
+		days = n
+	}
+	s, err := r.x.book.Stats(StatsQuery{Days: days, Org: strings.TrimSpace(q.Get("org")), Now: r.x.now(), Findings: r.findings})
+	if err != nil {
+		r.fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, s)
 }

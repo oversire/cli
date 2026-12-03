@@ -1,0 +1,18 @@
+{
+  "days": 30,
+  "org": "oversire",
+  "since": "2026-11-04T00:00:00Z",
+  "until": "2026-12-04T00:00:00Z",
+  "previousDays": 5,
+  "current": {"runs": 0, "minutes": 0, "passRate": 0, "medianMinutes": 0, "p90Minutes": 0, "reruns": 0, "hung": 0, "failedRate": 0},
+  "previous": {"runs": 0, "minutes": 0, "passRate": 0, "medianMinutes": 0, "p90Minutes": 0, "reruns": 0, "hung": 0, "failedRate": 0},
+  "daily": [],
+  "byTrigger": [],
+  "weekly": [],
+  "repos": [],
+  "workflows": [],
+  "longest": [],
+  "failThenPass": [],
+  "runnerWait": {"medianSeconds": 0, "p90Seconds": 0},
+  "releaseShare": 0
+}

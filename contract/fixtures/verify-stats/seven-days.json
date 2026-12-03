@@ -1,0 +1,22 @@
+{
+  "days": 7,
+  "since": "2026-11-27T00:00:00Z",
+  "until": "2026-12-04T00:00:00Z",
+  "requests": 412,
+  "ran": 171,
+  "cached": 168,
+  "shared": 41,
+  "ciJobsCovered": 32,
+  "savedSeconds": 68400,
+  "previous": {"requests": 380, "ran": 190, "cached": 140, "shared": 30, "savedSeconds": 51000},
+  "slots": [
+    {"machine": "mbp", "used": 1.3, "total": 2},
+    {"machine": "mini", "used": 2, "total": 4}
+  ],
+  "byHour": [0, 0, 0, 0, 0, 0, 1, 4, 12, 30, 41, 38, 22, 35, 44, 40, 37, 29, 21, 18, 16, 12, 8, 4],
+  "waits": {"medianSeconds": 18, "p90Seconds": 160, "over5min": 6, "peakQueue": 9, "peakAt": "2026-12-01T14:10:00Z", "memoryPressure": "normal"},
+  "repos": [
+    {"repo": "oversire/oversire", "requests": 131, "cachedRate": 0.48, "medianSeconds": 52, "selected": 3, "targets": 11, "mapKind": "swiftpm", "mapState": "active"},
+    {"repo": "trebi-ai/trebi-ui", "requests": 49, "cachedRate": 0.31, "medianSeconds": 108}
+  ]
+}

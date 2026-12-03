@@ -178,6 +178,13 @@ func (s *Store) Active(detector, repo string) ([]wire.VerifyFinding, error) {
 	return s.read("SELECT body FROM findings WHERE detector = ? AND repo = ? AND state IN ('new', 'open', 'inProgress') ORDER BY id", detector, repo)
 }
 
+// ActiveCount gives the number of new, open and in-progress findings of the repo. An error gives 0.
+func (s *Store) ActiveCount(repo string) int {
+	var n int
+	s.db.QueryRow("SELECT COUNT(*) FROM findings WHERE repo = ? COLLATE NOCASE AND state IN ('new', 'open', 'inProgress')", repo).Scan(&n)
+	return n
+}
+
 // ActiveRepos gives the repos that have an active finding of the detector.
 func (s *Store) ActiveRepos(detector string) ([]string, error) {
 	rows, err := s.db.Query("SELECT DISTINCT repo FROM findings WHERE detector = ? AND state IN ('new', 'open', 'inProgress') ORDER BY repo", detector)

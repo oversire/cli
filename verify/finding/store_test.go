@@ -67,6 +67,9 @@ func TestStoreResolveMarksFixed(t *testing.T) {
 	if repos, _ := st.ActiveRepos("noTimeout"); len(repos) != 1 || repos[0] != "acme/app" {
 		t.Fatalf("repos %v", repos)
 	}
+	if n := st.ActiveCount("Acme/App"); n != 1 {
+		t.Fatalf("active count %d", n)
+	}
 }
 
 func TestStoreReopensFixedWhenWasteReturns(t *testing.T) {

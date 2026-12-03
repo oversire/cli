@@ -162,15 +162,16 @@ type api struct {
 	routes *Routes
 	logs   *Logs
 	srv    *httptest.Server
+	open   map[string]int // open findings by repo
 }
 
 func newAPI(t *testing.T) *api {
 	t.Helper()
-	a := &api{env: newEnv(t), calls: &fakeCaller{}}
+	a := &api{env: newEnv(t), calls: &fakeCaller{}, open: map[string]int{}}
 	self := func() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
 	lim := NewLimiter(20*time.Second, a.clk.now)
 	a.logs = NewLogs(a.book, a.x, a.calls, lim, self)
-	a.routes = NewRoutes(a.x, a.logs, a.calls, lim, NewForward(homeIs{machine: "mbp", home: "mbp"}, http.DefaultClient), self)
+	a.routes = NewRoutes(a.x, a.logs, a.calls, lim, NewForward(homeIs{machine: "mbp", home: "mbp"}, http.DefaultClient), self, func(repo string) int { return a.open[repo] })
 	a.routes.freshWait = 20 * time.Millisecond
 	a.srv = httptest.NewServer(a.mux())
 	t.Cleanup(a.srv.Close)
