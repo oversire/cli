@@ -54,6 +54,8 @@ type HookCall struct {
 	Payload json.RawMessage `json:"payload"`
 	// Redirected is true when the hook refused the tool call of this PreToolUse payload.
 	Redirected bool `json:"redirected,omitempty"`
+	// Redirect names the gate that refused ("ci" or "verify"). A line with only Redirected is a CI refusal.
+	Redirect string `json:"redirect,omitempty"`
 }
 
 type addrSource interface {

@@ -1,0 +1,264 @@
+package verify
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/wire"
+)
+
+// NotRepoError means that the folder of a request is not in a git repository.
+type NotRepoError struct{ Dir string }
+
+func (e *NotRepoError) Error() string { return e.Dir + " is not in a git repository." }
+
+// Input is all that a key covers. It holds no env value, only hashes.
+type Input struct {
+	Root, Dir  string // the repo root, and Dir relative to it
+	Argv       []string
+	Repo       string // owner/name from origin, else the base name of Root
+	Head, Tree string // HEAD commit, tree ID of the working tree
+	Clean      bool
+	Toolchains []wire.VerifyToolchain
+	Locks      map[string]string // path -> blob ID
+	Links      map[string]string // owner/name or path -> tree ID of that repo
+	Env        map[string]string // name -> sha256 of the value; "" when not set
+	Full       bool              // true for each run in T2: no test selection yet
+}
+
+// Key is the sha256 of the fields that make a result the same. Root, Head and Clean stay out:
+// the key must not change with the folder, or after a commit of the same tree.
+func (i Input) Key() string {
+	b, _ := json.Marshal(struct {
+		V          int                    `json:"v"`
+		Dir        string                 `json:"dir"`
+		Argv       []string               `json:"argv"`
+		Repo       string                 `json:"repo"`
+		Tree       string                 `json:"tree"`
+		Toolchains []wire.VerifyToolchain `json:"toolchains"`
+		Locks      map[string]string      `json:"locks"`
+		Links      map[string]string      `json:"links"`
+		Env        map[string]string      `json:"env"`
+		Full       bool                   `json:"full"`
+	}{1, i.Dir, i.Argv, i.Repo, i.Tree, i.Toolchains, i.Locks, i.Links, i.Env, i.Full})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+var lockFiles = []string{"go.sum", "Package.resolved", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+	"Cargo.lock", "poetry.lock", "uv.lock", "Gemfile.lock", "Podfile.lock"}
+
+// Keyer makes the Input of a request.
+type Keyer struct {
+	git   Git
+	tools *Toolchains
+	tmp   string
+}
+
+// NewKeyer makes a keyer. tmp holds the temp index files. tools can be nil.
+func NewKeyer(git Git, tools *Toolchains, tmp string) *Keyer {
+	return &Keyer{git: git, tools: tools, tmp: tmp}
+}
+
+// Input reads the repo state of req.Dir. envNames are the env vars that the key covers.
+func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []string) (Input, error) {
+	dir, err := filepath.Abs(req.Dir)
+	if err != nil {
+		return Input{}, err
+	}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	root, err := k.git.Run(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	if err != nil || root == "" {
+		return Input{}, &NotRepoError{Dir: req.Dir}
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return Input{}, &NotRepoError{Dir: req.Dir}
+	}
+	in := Input{Root: filepath.Clean(filepath.FromSlash(root)), Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
+	in.Repo = k.repoName(ctx, root)
+	var headTree string
+	if out, err := k.git.Run(ctx, root, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
+		in.Head, headTree, _ = strings.Cut(out, "\n")
+	}
+	if in.Tree, err = k.treeID(ctx, root); err != nil {
+		return Input{}, err
+	}
+	in.Clean = headTree != "" && in.Tree == headTree
+	if k.tools != nil {
+		in.Toolchains = k.tools.For(ctx, root, dir)
+	}
+	in.Locks = k.locks(ctx, root, dir)
+	if in.Links, err = k.links(ctx, root, dir); err != nil {
+		return Input{}, err
+	}
+	in.Env = map[string]string{}
+	for _, n := range envNames {
+		v, ok := req.Env[n]
+		if !ok {
+			in.Env[n] = ""
+			continue
+		}
+		sum := sha256.Sum256([]byte(v))
+		in.Env[n] = hex.EncodeToString(sum[:])
+	}
+	return in, nil
+}
+
+func (k *Keyer) repoName(ctx context.Context, root string) string {
+	if out, err := k.git.Run(ctx, root, nil, "remote", "get-url", "origin"); err == nil {
+		if repo, ok := gitrepo.ParseRemote(out); ok {
+			return repo
+		}
+	}
+	return filepath.Base(root)
+}
+
+// treeID gives the tree ID of the working tree of root. It adds all files to a copy of the index, so the real index stays as it is.
+// A file that .gitignore names is not in the tree.
+func (k *Keyer) treeID(ctx context.Context, root string) (string, error) {
+	if err := os.MkdirAll(k.tmp, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(k.tmp, "index-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	f.Close()
+	defer os.Remove(tmp)
+	idx, err := k.git.Run(ctx, root, nil, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(idx) {
+		idx = filepath.Join(root, idx)
+	}
+	if err := copyFile(idx, tmp); err != nil {
+		// No index yet: git makes a new one in the temp file.
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		os.Remove(tmp)
+	} else if st, err := os.Stat(idx); err == nil {
+		// Git finds a racy file (edited in the second of the index write) from the mtime of the index.
+		// The copy keeps the mtime, or an edit with the same size could look unchanged.
+		_ = os.Chtimes(tmp, st.ModTime(), st.ModTime())
+	}
+	env := []string{"GIT_INDEX_FILE=" + tmp}
+	if _, err := k.git.Run(ctx, root, env, "add", "-A"); err != nil {
+		return "", fmt.Errorf("Cannot read the working tree: %w", err)
+	}
+	return k.git.Run(ctx, root, env, "write-tree")
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// locks gives the blob ID of each lock file in root and dir.
+func (k *Keyer) locks(ctx context.Context, root, dir string) map[string]string {
+	var paths []string
+	for _, d := range uniq(dir, root) {
+		for _, n := range lockFiles {
+			if st, err := os.Stat(filepath.Join(d, n)); err == nil && st.Mode().IsRegular() {
+				r, _ := filepath.Rel(root, filepath.Join(d, n))
+				paths = append(paths, filepath.ToSlash(r))
+			}
+		}
+	}
+	out := map[string]string{}
+	if len(paths) == 0 {
+		return out
+	}
+	res, err := k.git.Run(ctx, root, nil, append([]string{"hash-object", "--"}, paths...)...)
+	if ids := strings.Split(res, "\n"); err == nil && len(ids) == len(paths) {
+		for i, p := range paths {
+			out[p] = ids[i]
+		}
+	}
+	return out
+}
+
+// links gives the tree ID of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.
+func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string, error) {
+	out := map[string]string{}
+	var paths []string
+	for _, d := range uniq(dir, root) {
+		l, err := Links(d)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, l...)
+	}
+	for _, p := range paths {
+		if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
+			continue // inside the repo: the tree covers it
+		}
+		if _, err := os.Stat(p); err != nil {
+			out[p] = "missing"
+			continue
+		}
+		top, err := k.git.Run(ctx, p, nil, "rev-parse", "--show-toplevel")
+		if err != nil || top == "" {
+			out[p] = fileListHash(p)
+			continue
+		}
+		id, err := k.treeID(ctx, top)
+		if err != nil {
+			return nil, err
+		}
+		out[k.repoName(ctx, top)] = id
+	}
+	return out, nil
+}
+
+// fileListHash hashes the paths, sizes and mtimes of the files under dir. It skips .git and gives up after 50000 files.
+func fileListHash(dir string) string {
+	h := sha256.New()
+	n := 0
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if d.Type().IsRegular() {
+			if n++; n > 50000 {
+				return filepath.SkipAll
+			}
+			if info, err := d.Info(); err == nil {
+				r, _ := filepath.Rel(dir, p)
+				fmt.Fprintf(h, "%s\x00%d\x00%d\n", r, info.Size(), info.ModTime().UnixNano())
+			}
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
+}

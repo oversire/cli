@@ -1,0 +1,553 @@
+package verify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+// fakeGit answers the git calls of a Keyer. The folder of a call is its own root.
+type fakeGit struct {
+	mu       sync.Mutex
+	tree     string
+	notRepo  bool
+	treeRuns int
+}
+
+func (g *fakeGit) Run(_ context.Context, dir string, _ []string, args ...string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case g.notRepo:
+		return "", errors.New("fatal: not a git repository")
+	case args[0] == "rev-parse" && args[1] == "--show-toplevel":
+		return dir, nil
+	case args[0] == "rev-parse" && args[1] == "HEAD":
+		return "head1\nheadtree", nil
+	case args[0] == "rev-parse":
+		return "no-index", nil
+	case args[0] == "write-tree":
+		g.treeRuns++
+		return g.tree, nil
+	case args[0] == "add":
+		return "", nil
+	}
+	return "", errors.New("no remote")
+}
+
+func (g *fakeGit) setTree(t string) { g.mu.Lock(); g.tree = t; g.mu.Unlock() }
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// fakeRunner runs no process. A run waits for release when block is set.
+type fakeRunner struct {
+	mu      sync.Mutex
+	specs   []Spec
+	result  Result
+	output  string
+	block   chan struct{}
+	started chan struct{}
+}
+
+func newFakeRunner() *fakeRunner { return &fakeRunner{started: make(chan struct{}, 16)} }
+
+func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
+	f.mu.Lock()
+	f.specs = append(f.specs, s)
+	res, out, block := f.result, f.output, f.block
+	f.mu.Unlock()
+	f.started <- struct{}{}
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return Result{Exit: 143, Cancelled: true}
+		}
+	}
+	_, _ = io.WriteString(s.Out, out)
+	return res
+}
+
+func (f *fakeRunner) calls() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.specs) }
+
+type endRows struct {
+	mu   sync.Mutex
+	runs []wire.VerifyRun
+	sess []wire.DaemonSession
+}
+
+func (e *endRows) OnEnd(r wire.VerifyRun, s wire.DaemonSession) {
+	e.mu.Lock()
+	e.runs, e.sess = append(e.runs, r), append(e.sess, s)
+	e.mu.Unlock()
+}
+
+type fakeSessions []wire.DaemonSession
+
+func (f fakeSessions) All() []wire.DaemonSession { return f }
+
+type rig struct {
+	b      *Broker
+	git    *fakeGit
+	runner *fakeRunner
+	clock  *clock
+	ledger *Ledger
+	logs   *Logs
+	rows   *endRows
+	frames []any
+	mu     sync.Mutex
+	dir    string
+}
+
+func newRig(t *testing.T, mod func(*Options)) *rig {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{git: &fakeGit{tree: "tree1"}, runner: newFakeRunner(), clock: &clock{t: t0}, rows: &endRows{}, dir: dir}
+	r.ledger, err = OpenLedger(filepath.Join(dir, "verify.db"), r.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.ledger.Close() })
+	r.logs = NewLogs(filepath.Join(t.TempDir(), "logs"), MaxLog)
+	o := Options{Machine: "mbp", Slots: 2, Background: true, Timeout: time.Hour, EnvNames: func() []string { return []string{"MODE"} }}
+	if mod != nil {
+		mod(&o)
+	}
+	k := NewKeyer(r.git, nil, t.TempDir())
+	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
+		func(m any) { r.mu.Lock(); r.frames = append(r.frames, m); r.mu.Unlock() }, r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Registered last, so it runs first: no run writes a file after the folders go.
+	t.Cleanup(r.b.Close)
+	return r
+}
+
+func (r *rig) req(argv ...string) wire.VerifyRequest {
+	return wire.VerifyRequest{Argv: argv, Dir: r.dir, Env: map[string]string{"PATH": "/usr/bin"}}
+}
+
+func (r *rig) request(t *testing.T, req wire.VerifyRequest) wire.VerifyRunAnswer {
+	t.Helper()
+	a, err := r.b.Request(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// finish waits for the end of a run.
+func (r *rig) finish(t *testing.T, id string) wire.VerifyRun {
+	t.Helper()
+	run, err := r.b.Wait(context.Background(), id, time.Minute)
+	if err != nil || !run.State.Done() {
+		t.Fatalf("run %+v %v", run, err)
+	}
+	return run
+}
+
+func TestCachedPass(t *testing.T) {
+	r := newRig(t, nil)
+	a := r.request(t, r.req("go", "test", "./..."))
+	if a.Answer != wire.VerifyRan || a.Waiter == "" || a.Run.Tool != "go test" || !a.Run.Full || a.Run.Machine != "mbp" {
+		t.Fatalf("first %+v", a)
+	}
+	done := r.finish(t, a.Run.ID)
+	if done.State != wire.VerifyPassed || done.Exit == nil || *done.Exit != 0 || done.EndedAt == nil || done.Command != "go test ./..." {
+		t.Fatalf("done %+v", done)
+	}
+	b := r.request(t, r.req("go", "test", "./..."))
+	if b.Answer != wire.VerifyCached || b.Run.ID != a.Run.ID || b.Waiter != "" || b.Run.Answers == nil || b.Run.Answers.Cached != 1 {
+		t.Fatalf("second %+v", b)
+	}
+	if r.runner.calls() != 1 {
+		t.Fatalf("runner calls %d", r.runner.calls())
+	}
+	// An edit changes the key: a new run.
+	r.git.setTree("tree2")
+	if c := r.request(t, r.req("go", "test", "./...")); c.Answer != wire.VerifyRan {
+		t.Fatalf("after an edit %+v", c)
+	}
+}
+
+func TestSharedRun(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	b := r.request(t, r.req("go", "test"))
+	if b.Answer != wire.VerifyShared || b.Run.ID != a.Run.ID || b.Waiter == a.Waiter || b.Waiter == "" || b.Run.Waiters != 2 {
+		t.Fatalf("shared %+v", b)
+	}
+	close(r.runner.block)
+	run := r.finish(t, a.Run.ID)
+	if r.runner.calls() != 1 || run.State != wire.VerifyPassed || run.Answers == nil || run.Answers.Ran != 1 || run.Answers.Shared != 1 {
+		t.Fatalf("calls %d run %+v", r.runner.calls(), run)
+	}
+}
+
+func TestFreshRunsAgain(t *testing.T) {
+	r := newRig(t, nil)
+	r.finish(t, r.request(t, r.req("go", "test")).Run.ID)
+	req := r.req("go", "test")
+	req.Fresh = true
+	a := r.request(t, req)
+	if a.Answer != wire.VerifyRan {
+		t.Fatalf("fresh %+v", a)
+	}
+	r.finish(t, a.Run.ID)
+	if r.runner.calls() != 2 {
+		t.Fatalf("calls %d", r.runner.calls())
+	}
+}
+
+func TestFailedIsNotCached(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.result = Result{Exit: 1}
+	r.runner.output = "--- FAIL: TestA (0.00s)\nFAIL\n"
+	a := r.request(t, r.req("go", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyFailed || run.Exit == nil || *run.Exit != 1 || len(run.FailedTests) != 1 || run.FailedTests[0] != "TestA" {
+		t.Fatalf("run %+v", run)
+	}
+	b := r.request(t, r.req("go", "test"))
+	if b.Answer != wire.VerifyRan || b.Run.ID == a.Run.ID {
+		t.Fatalf("second %+v", b)
+	}
+	r.finish(t, b.Run.ID)
+	// The failed record stays in the ledger.
+	if got, err := r.ledger.Get(context.Background(), a.Run.ID); err != nil || len(got.FailedTests) != 1 {
+		t.Fatalf("ledger %+v %v", got, err)
+	}
+}
+
+func TestBuildCachedOnlyInTheSameFolder(t *testing.T) {
+	r := newRig(t, nil)
+	a := r.request(t, r.req("go", "build", "./..."))
+	r.finish(t, a.Run.ID)
+	if b := r.request(t, r.req("go", "build", "./...")); b.Answer != wire.VerifyCached {
+		t.Fatalf("same folder %+v", b)
+	}
+	other := r.req("go", "build", "./...")
+	other.Dir = filepath.Join(r.dir, "other")
+	if err := os.Mkdir(other.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := r.request(t, other)
+	if c.Answer != wire.VerifyRan || c.Run.ID == a.Run.ID {
+		t.Fatalf("other folder %+v", c)
+	}
+}
+
+func TestNotARepoRunsWithNoCache(t *testing.T) {
+	r := newRig(t, nil)
+	r.git.notRepo = true
+	a := r.request(t, r.req("make", "test"))
+	if a.Answer != wire.VerifyRan || a.Run.Key != "" || a.Run.Repo != filepath.Base(r.dir) {
+		t.Fatalf("first %+v", a)
+	}
+	r.finish(t, a.Run.ID)
+	if b := r.request(t, r.req("make", "test")); b.Answer != wire.VerifyRan || b.Run.ID == a.Run.ID {
+		t.Fatalf("second %+v", b)
+	}
+}
+
+func TestRequestErrors(t *testing.T) {
+	r := newRig(t, nil)
+	if _, err := r.b.Request(context.Background(), wire.VerifyRequest{Dir: r.dir}); err == nil || err.Error() != "Give the test command after --." {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := r.b.Request(context.Background(), wire.VerifyRequest{Argv: []string{"x"}, Dir: filepath.Join(r.dir, "none")}); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("err %v", err)
+	}
+	if r.runner.calls() != 0 {
+		t.Fatal("the runner ran")
+	}
+}
+
+func TestLastWaiterLeavesThenGrace(t *testing.T) {
+	r := newRig(t, func(o *Options) { o.Grace = 5 * time.Minute })
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	r.b.Leave(a.Run.ID, a.Waiter)
+	r.clock.Advance(time.Minute)
+	r.b.sweep()
+	r.b.mu.Lock()
+	cancelled := r.b.live[a.Run.ID].reason != ""
+	r.b.mu.Unlock()
+	if cancelled {
+		t.Fatal("the run stopped inside the grace time")
+	}
+	// A request in the grace time joins the run.
+	b := r.request(t, r.req("go", "test"))
+	if b.Answer != wire.VerifyShared || b.Run.ID != a.Run.ID {
+		t.Fatalf("join %+v", b)
+	}
+	r.clock.Advance(10 * time.Minute)
+	r.b.sweep()
+	r.b.mu.Lock()
+	cancelled = r.b.live[a.Run.ID].reason != ""
+	r.b.mu.Unlock()
+	if cancelled {
+		t.Fatal("the run stopped with a waiter")
+	}
+	// No waiter, and the grace time is over.
+	r.b.Leave(a.Run.ID, b.Waiter)
+	r.clock.Advance(6 * time.Minute)
+	r.b.sweep()
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyCancelled || run.Reason == "" {
+		t.Fatalf("run %+v", run)
+	}
+	if c := r.request(t, r.req("go", "test")); c.Answer != wire.VerifyRan {
+		t.Fatalf("a cancelled run must not answer: %+v", c)
+	}
+}
+
+func TestCancel(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	if err := r.b.Cancel(a.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.finish(t, a.Run.ID); run.State != wire.VerifyCancelled || run.Reason != "A user cancelled the run." {
+		t.Fatalf("run %+v", run)
+	}
+	if err := r.b.Cancel(a.Run.ID); err != nil {
+		t.Fatalf("a run that is over: %v", err)
+	}
+	if err := r.b.Cancel("none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestQueuedRunWaitsForASlot(t *testing.T) {
+	r := newRig(t, func(o *Options) { o.Slots = 1 })
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	r.git.setTree("tree2")
+	b := r.request(t, r.req("go", "test"))
+	if b.Answer != wire.VerifyRan || b.Run.State != wire.VerifyQueued {
+		t.Fatalf("second %+v", b)
+	}
+	if l := r.b.Load(); l.Slots != 1 || l.Running != 1 || l.Machine != "mbp" {
+		t.Fatalf("load %+v", l)
+	}
+	waitFor(t, func() bool { return r.b.Load().Queued == 1 })
+	close(r.runner.block)
+	r.finish(t, a.Run.ID)
+	r.finish(t, b.Run.ID)
+	if r.runner.calls() != 2 {
+		t.Fatalf("calls %d", r.runner.calls())
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 100000; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	t.Fatal("the condition did not come true")
+}
+
+func TestTimeout(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.result = Result{Exit: 143, TimedOut: true}
+	run := r.finish(t, r.request(t, r.req("go", "test")).Run.ID)
+	if run.State != wire.VerifyTimedOut || !strings.Contains(run.Reason, "60 min") {
+		t.Fatalf("run %+v", run)
+	}
+	if b := r.request(t, r.req("go", "test")); b.Answer != wire.VerifyRan {
+		t.Fatalf("a timeout must not answer: %+v", b)
+	}
+}
+
+func TestStartErrorIsAnError(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.result = Result{Exit: 127, Err: errors.New("not found")}
+	run := r.finish(t, r.request(t, r.req("nope")).Run.ID)
+	if run.State != wire.VerifyError || run.Exit != nil || !strings.Contains(run.Reason, "not found") {
+		t.Fatalf("run %+v", run)
+	}
+}
+
+func TestRestartMarksError(t *testing.T) {
+	r := newRig(t, nil)
+	old := wire.VerifyRun{ID: "vr_old", Key: "k", Repo: "o/r", State: wire.VerifyRunning, QueuedAt: t0.Add(-time.Hour)}
+	if err := r.ledger.Add(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.b.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.ledger.Get(context.Background(), "vr_old")
+	if err != nil || got.State != wire.VerifyError || got.Reason != "The daemon stopped." {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestRunStopsLiveRuns(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = r.b.Run(ctx); close(done) }()
+	cancel()
+	<-done
+	got, _ := r.ledger.Get(context.Background(), a.Run.ID)
+	if got.State != wire.VerifyCancelled || got.Reason != "The daemon stopped." {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestEndWritesTheRow(t *testing.T) {
+	r := newRig(t, nil)
+	req := r.req("go", "test")
+	req.Session = "other"
+	a := r.request(t, req)
+	r.finish(t, a.Run.ID)
+	waitFor(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return len(r.frames) == 1 })
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.runs) != 1 || r.rows.runs[0].ID != a.Run.ID || r.rows.runs[0].Command == "" {
+		t.Fatalf("rows %+v", r.rows.runs)
+	}
+	f, ok := r.frames[0].(wire.VerifyFrame)
+	if !ok || f.Type != "verify" || f.Run.ID != a.Run.ID || f.Run.Command != "" || f.Run.State != wire.VerifyPassed {
+		t.Fatalf("frame %+v", r.frames[0])
+	}
+	// The working session of the repo folder wins over the named one.
+	if r.rows.sess[0].ID != "s1" {
+		t.Fatalf("session %+v", r.rows.sess[0])
+	}
+}
+
+func TestEndFindsTheSession(t *testing.T) {
+	r := newRig(t, nil)
+	req := r.req("go", "test")
+	req.Dir = filepath.Join(r.dir, "sub")
+	if err := os.Mkdir(req.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git.tree = "tree-s"
+	r.finish(t, r.request(t, req).Run.ID)
+	// The fake git gives each folder as its own root, so the session cwd is the root itself.
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.sess) != 1 || r.rows.sess[0].ID != "s1" {
+		t.Fatalf("session %+v", r.rows.sess)
+	}
+	// A named session is the fallback.
+	r2 := newRig(t, nil)
+	req2 := r2.req("go", "test")
+	req2.Session = "work:X-1"
+	r2.finish(t, r2.request(t, req2).Run.ID)
+	if s := r2.rows.sess[0]; s.ID != "s1" {
+		t.Fatalf("named session %+v", s)
+	}
+}
+
+func TestEnvNotStored(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.output = "no secret here\n"
+	req := r.req("go", "test")
+	req.Env = map[string]string{"PATH": "/usr/bin", "MODE": "s3cr3t-mode", "TOKEN": "s3cr3t-token"}
+	a := r.request(t, req)
+	r.finish(t, a.Run.ID)
+	spec := r.runner.specs[0]
+	got := strings.Join(spec.Env, "\n")
+	if !strings.Contains(got, "TOKEN=s3cr3t-token") || !strings.Contains(got, "OVERSIRE_VERIFY_RUN="+a.Run.ID) {
+		t.Fatalf("the command env %v", spec.Env)
+	}
+	if !spec.Background || spec.Timeout != time.Hour || spec.Dir != r.dir {
+		t.Fatalf("spec %+v", spec)
+	}
+	rows, err := r.ledger.db.Query(`SELECT body FROM runs UNION ALL SELECT answer FROM answers`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var body string
+		_ = rows.Scan(&body)
+		if strings.Contains(body, "s3cr3t") {
+			t.Fatalf("env value in the ledger: %s", body)
+		}
+	}
+	lg, _ := r.logs.Read(a.Run.ID, 0, 1000)
+	if strings.Contains(lg.Data, "s3cr3t") {
+		t.Fatalf("env value in the log: %q", lg.Data)
+	}
+	b, _ := json.Marshal(a)
+	if strings.Contains(string(b), "s3cr3t") {
+		t.Fatal("env value in the answer")
+	}
+	// A listed var changes the key; an unlisted one does not.
+	req.Env["MODE"] = "other"
+	if c := r.request(t, req); c.Answer != wire.VerifyRan {
+		t.Fatalf("a new MODE value must run again: %+v", c)
+	}
+}
+
+func TestReadLogFollowsTheRun(t *testing.T) {
+	r := newRig(t, nil)
+	r.runner.output = "line one\n"
+	r.runner.block = make(chan struct{})
+	a := r.request(t, r.req("go", "test"))
+	<-r.runner.started
+	// Nothing yet, no wait.
+	lg, err := r.b.ReadLog(context.Background(), a.Run.ID, 0, 0)
+	if err != nil || lg.Data != "" || lg.Done {
+		t.Fatalf("log %+v %v", lg, err)
+	}
+	got := make(chan wire.VerifyLog, 1)
+	go func() {
+		l, _ := r.b.ReadLog(context.Background(), a.Run.ID, 0, time.Minute)
+		got <- l
+	}()
+	close(r.runner.block)
+	l := <-got
+	if l.Data != "line one\n" || l.Done {
+		t.Fatalf("log %+v", l)
+	}
+	r.finish(t, a.Run.ID)
+	end, err := r.b.ReadLog(context.Background(), a.Run.ID, l.Next, time.Minute)
+	if err != nil || end.Data != "" || !end.Done {
+		t.Fatalf("end %+v %v", end, err)
+	}
+	if _, err := r.b.ReadLog(context.Background(), "none", 0, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err %v", err)
+	}
+}

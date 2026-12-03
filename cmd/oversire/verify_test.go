@@ -1,0 +1,279 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/wire"
+)
+
+// fakeVerifyDaemon answers the Verify routes with fixed values.
+type fakeVerifyDaemon struct {
+	mu     sync.Mutex
+	answer wire.VerifyRunAnswer
+	logs   []wire.VerifyLog
+	final  wire.VerifyRun
+	load   wire.VerifyLoad
+	left   chan string
+	hold   chan struct{} // set: a log call waits for the request end
+	asked  chan struct{} // gets a value at each held log call
+	posted wire.VerifyRequest
+}
+
+func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
+	t.Helper()
+	f.left = make(chan string, 4)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewDecoder(r.Body).Decode(&f.posted)
+		_ = json.NewEncoder(w).Encode(f.answer)
+	})
+	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.load) })
+	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.final) })
+	mux.HandleFunc("GET /v1/verify/runs/{id}/log", func(w http.ResponseWriter, r *http.Request) {
+		if f.hold != nil {
+			f.asked <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		f.mu.Lock()
+		l := f.logs[0]
+		if len(f.logs) > 1 {
+			f.logs = f.logs[1:]
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(l)
+	})
+	mux.HandleFunc("DELETE /v1/verify/runs/{id}/waiters/{waiter}", func(w http.ResponseWriter, r *http.Request) {
+		f.left <- r.PathValue("id") + "/" + r.PathValue("waiter")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+}
+
+func setDaemonPort(t *testing.T, c *cli, port int) {
+	t.Helper()
+	if err := c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: port}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func verifyCLI(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer) {
+	c, out, _ := testCLI(t, "")
+	errOut := &bytes.Buffer{}
+	c.errOut = errOut
+	c.wd = t.TempDir()
+	return c, out, errOut
+}
+
+func vExit(t *testing.T, err error) int {
+	t.Helper()
+	var e *exitError
+	if !errors.As(err, &e) {
+		t.Fatalf("not an exit error: %v", err)
+	}
+	return e.code
+}
+
+func TestVerifyCachedPrintsTheMachine(t *testing.T) {
+	c, out, errOut := verifyCLI(t)
+	end := time.Now()
+	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: wire.VerifyRun{ID: "vr_1", Machine: "mbp", State: wire.VerifyPassed, DurationMs: 130000, EndedAt: &end}}}
+	f.serve(t, c)
+	c.getenv = func(k string) string {
+		if k == "OVERSIRE_SESSION" {
+			return "work:X-1"
+		}
+		return ""
+	}
+	if err := c.verify(context.Background(), []string{"--", "go", "test", "./..."}); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 || !strings.Contains(errOut.String(), "Verify: passed on mbp at "+end.Local().Format("15:04")+" (2m10s), same input. Use --fresh to run again.") {
+		t.Fatalf("out %q err %q", out, errOut)
+	}
+	if strings.Join(f.posted.Argv, " ") != "go test ./..." || f.posted.Dir != c.wd || f.posted.Session != "work:X-1" || f.posted.Env["PATH"] == "" {
+		t.Fatalf("request %v %q %q %q", f.posted.Argv, f.posted.Dir, f.posted.Session, f.posted.Env["PATH"])
+	}
+}
+
+func TestVerifyStreamsTheLogAndExits(t *testing.T) {
+	c, out, errOut := verifyCLI(t)
+	exit := 3
+	f := &fakeVerifyDaemon{
+		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_2", State: wire.VerifyQueued}},
+		load:   wire.VerifyLoad{Slots: 1, Running: 1, Queued: 2},
+		logs:   []wire.VerifyLog{{Data: "hello\n", Next: 6}, {Data: "", Next: 6}, {Data: "bye\n", Next: 10, Done: true}},
+		final:  wire.VerifyRun{ID: "vr_2", State: wire.VerifyFailed, Exit: &exit},
+	}
+	f.serve(t, c)
+	err := c.verify(context.Background(), []string{"--fresh", "--", "go", "test"})
+	if vExit(t, err) != 3 || !errors.Is(err, errSilent) {
+		t.Fatalf("err %v", err)
+	}
+	if out.String() != "hello\nbye\n" || !strings.Contains(errOut.String(), "Verify: queued (2 ahead)") || !f.posted.Fresh {
+		t.Fatalf("out %q err %q", out, errOut)
+	}
+}
+
+func TestVerifyExitCodes(t *testing.T) {
+	one := 1
+	for _, tc := range []struct {
+		run  wire.VerifyRun
+		code int
+	}{
+		{wire.VerifyRun{State: wire.VerifyTimedOut, Reason: "The run took more than 60 min."}, 124},
+		{wire.VerifyRun{State: wire.VerifyError, Reason: "The daemon stopped."}, 1},
+		{wire.VerifyRun{State: wire.VerifyCancelled}, 1},
+		{wire.VerifyRun{State: wire.VerifyFailed, Exit: &one}, 1},
+	} {
+		c, _, errOut := verifyCLI(t)
+		f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},
+			logs: []wire.VerifyLog{{Done: true}}, final: tc.run}
+		f.serve(t, c)
+		err := c.verify(context.Background(), []string{"--", "x"})
+		if vExit(t, err) != tc.code {
+			t.Fatalf("%s: err %v", tc.run.State, err)
+		}
+		if tc.run.Reason != "" && !strings.Contains(err.Error(), tc.run.Reason) {
+			t.Fatalf("%s: message %v", tc.run.State, err)
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("%s: stderr %q", tc.run.State, errOut)
+		}
+	}
+}
+
+func TestVerifyJSONPrintsTheFinalAnswer(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w", Run: wire.VerifyRun{ID: "vr_3", State: wire.VerifyRunning}},
+		final: wire.VerifyRun{ID: "vr_3", State: wire.VerifyPassed}}
+	f.serve(t, c)
+	if err := c.verify(context.Background(), []string{"--json", "--", "x"}); err != nil {
+		t.Fatal(err)
+	}
+	var a wire.VerifyRunAnswer
+	if err := json.Unmarshal(out.Bytes(), &a); err != nil || a.Run.State != wire.VerifyPassed || a.Answer != wire.VerifyRan {
+		t.Fatalf("out %s %v", out, err)
+	}
+}
+
+func TestVerifyNoDaemonRunsDirectly(t *testing.T) {
+	c, out, errOut := verifyCLI(t)
+	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	setDaemonPort(t, c, port)
+	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "echo hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "hi\n" || !strings.Contains(errOut.String(), "Verify: no daemon; the command runs directly.") {
+		t.Fatalf("out %q err %q", out, errOut)
+	}
+	err := c.verify(context.Background(), []string{"--", "sh", "-c", "exit 7"})
+	if vExit(t, err) != 7 {
+		t.Fatalf("err %v", err)
+	}
+	// The escape runs the command with no note and no call.
+	out.Reset()
+	errOut.Reset()
+	c.getenv = func(k string) string {
+		if k == "OVERSIRE_VERIFY" {
+			return "off"
+		}
+		return ""
+	}
+	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "echo hi"}); err != nil || out.String() != "hi\n" || errOut.Len() != 0 {
+		t.Fatalf("err %v out %q err %q", err, out, errOut)
+	}
+}
+
+func TestVerifyUsage(t *testing.T) {
+	c, _, _ := verifyCLI(t)
+	for _, args := range [][]string{nil, {"--full"}, {"go", "test"}, {"--"}, {"--bogus", "--", "x"}, {"show"}, {"cancel"}, {"ls", "x"}} {
+		if err := c.verify(context.Background(), args); vExit(t, err) != 2 {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestVerifyInterruptLeaves(t *testing.T) {
+	c, _, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w9", Run: wire.VerifyRun{ID: "vr_9", State: wire.VerifyRunning}},
+		hold: make(chan struct{}), asked: make(chan struct{}, 4)}
+	f.serve(t, c)
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan error, 1)
+	go func() { res <- c.verify(ctx, []string{"--", "x"}) }()
+	// The first log call is waiting on the daemon; the interrupt ends it.
+	<-f.asked
+	cancel()
+	err := <-res
+	if vExit(t, err) != 130 {
+		t.Fatalf("err %v", err)
+	}
+	select {
+	case got := <-f.left:
+		if got != "vr_9/w9" {
+			t.Fatalf("left %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter did not leave")
+	}
+}
+
+func TestVerifyLsShowCancel(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	mux := http.NewServeMux()
+	run := wire.VerifyRun{ID: "vr_5", Repo: "o/r", Tool: "go test", Machine: "mbp", State: wire.VerifyPassed, DurationMs: 5000, Command: "go test ./...",
+		Key: "0123456789abcdef", FailedTests: []string{"TestA"}, QueuedAt: time.Now()}
+	mux.HandleFunc("GET /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("repo") != "o/r" || r.URL.Query().Get("limit") != "5" {
+			http.Error(w, `{"error":"bad query"}`, 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run}})
+	})
+	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(run) })
+	mux.HandleFunc("GET /v1/verify/runs/{id}/log", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyLog{Data: "log text\n", Next: 9, Done: true})
+	})
+	mux.HandleFunc("POST /v1/verify/runs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		c := run
+		c.State = wire.VerifyCancelled
+		_ = json.NewEncoder(w).Encode(c)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	ctx := context.Background()
+	if err := c.verify(ctx, []string{"ls", "--repo", "o/r", "--limit", "5"}); err != nil || !strings.Contains(out.String(), "vr_5") || !strings.Contains(out.String(), "go test") {
+		t.Fatalf("ls %v %q", err, out)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"show", "vr_5"}); err != nil || !strings.Contains(out.String(), "key 0123456789ab\n") || !strings.Contains(out.String(), "failed TestA") {
+		t.Fatalf("show %v %q", err, out)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"show", "vr_5", "--log"}); err != nil || out.String() != "log text\n" {
+		t.Fatalf("log %v %q", err, out)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"cancel", "vr_5"}); err != nil || out.String() != "run vr_5: cancelled\n" {
+		t.Fatalf("cancel %v %q", err, out)
+	}
+}

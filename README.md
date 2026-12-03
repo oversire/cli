@@ -155,6 +155,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire hooks remove [--harness claude,codex]` | Remove only the OverSire agent hooks. |
 | `oversire hooks status [--json]` | Show the hook state of each harness. |
 | `oversire hooks ci-redirect [on\|off]` | Show or set the refusal of `gh` and `glab` CI polls in the hooks. |
+| `oversire hooks verify-redirect [on\|off]` | Show or set the refusal of test and build commands in the hooks. |
 | `oversire ci status [REF] [--repo R] [--fresh] [--json]` | Show the CI state of a commit, a branch, a PR or a run. The default REF is `HEAD`. The default repo is the origin of the git folder. |
 | `oversire ci ls [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]` | List the CI runs of the repo. |
 | `oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]` | Show a run, with its jobs and failures. |
@@ -169,6 +170,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci cancel RUN [--json]` | Cancel a CI run. |
 | `oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]` | Start a workflow on a ref. WORKFLOW is its id, name or file name. The default ref is the branch of the git folder when it has an upstream, else the default branch. The output shows the ref. |
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
+| `oversire verify [--full] [--fresh] [--json] -- CMD` | Run a test or build command through the Verify broker of this machine. The output and the exit code are those of the command. 124: timeout. 130: stopped. A cached pass prints one line and exits 0. `--fresh` runs again. `--json` prints the final answer only. With no daemon, or with `OVERSIRE_VERIFY=off`, the command runs directly. |
+| `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. |
+| `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
+| `oversire verify cancel RUN` | Cancel a run. |
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |
@@ -314,6 +319,8 @@ The hooks also refuse CI polls (OVERSIRE-555). The hook table has a `PreToolUse`
 | `glab ci status`, `glab ci view` | `oversire ci status [BRANCH]`. With `--live`: `oversire ci wait [BRANCH]`. |
 
 The hook refuses every poll, also for a repo that OverSire does not track. A command with the env prefix `OVERSIRE_CI_REDIRECT=0` passes. The deny text names this prefix. A command that does not parse (an open quote) passes. The switch is `hooks.ciRedirect` in `config.json` (absent means on). Set it with `oversire hooks ci-redirect on|off`, or with `GET` and `PUT /v1/hooks/settings`, body `{"ciRedirect":true}` (loopback only). `oversire hooks status` shows it. A refused call counts in `ciRedirects` of the `turn.ended` row. The feature `ci-redirect` in `GET /v1/whoami` tells that the routes exist.
+
+The hooks also refuse test and build commands (OVERSIRE-634). The hook has two gates in a fixed order: CI, then Verify. The first refusal wins. The Verify gate refuses `go test|build|vet`, `swift test|build`, `xcodebuild test|build|build-for-testing|test-without-building`, `cargo test|build|nextest run`, `npm|pnpm|yarn|bun test` and the scripts `test`, `build` and `check`, `npx vitest|jest|playwright test`, `vitest`, `jest`, `pytest`, and `make test|check|build`. A command with a watch flag, `--help` or `-h` passes. A command with the env prefix `OVERSIRE_VERIFY=off` passes. A line that does not parse passes. The deny text gives the replacement `oversire verify -- <command>`, and the rest of the line (`cd`, pipes) stays. The switch is `hooks.verifyRedirect` in `config.json` (absent means on). Set it with `oversire hooks verify-redirect on|off`, or with `PUT /v1/hooks/settings`, body `{"verifyRedirect":true}` (loopback only; a missing field keeps the stored value). A refused call counts in `verifyRedirects` of the `turn.ended` row. The feature `verify` in `GET /v1/whoami` tells that the routes exist.
 
 The daemon finds the open questions of the agent sessions: forms and permission prompts on the Orca screen, and a turn that ends with a question. `GET /v1/questions` lists them. `POST /v1/questions/{id}/answer` types the answer into the terminal. `GET /v1/questions/{id}/given` tells the answer that the user gave in the terminal.
 
@@ -553,6 +560,57 @@ The agent rights are in the app, in Settings › Agents › CI. By default an ag
 | 2 | usage |
 | 3 | no daemon; 503 (no app, or home offline); a 404 with no JSON error (an old daemon: "Update it: oversire update") |
 | 4, 5 | only with `--wait`: timeout, or no run started |
+
+### Verify
+
+The Verify broker runs the test and build commands of all agents on this machine through one queue (OVERSIRE-634). It lives in `verify/`. `oversire verify -- CMD` is the client. The PreToolUse hook sends the agents there (see "Hooks and questions").
+
+**Queue.** A FIFO queue with `verify.slots` slots (default 2). Each run takes one slot, also a build. A run in the queue shows `queued` and its place in the load (`GET /v1/verify/load`). A run uses a low priority: `taskpolicy -b` on macOS, `nice -n 10` on Linux, and none on Windows. A run has its own process group. A stop sends SIGTERM, then SIGKILL after 10 s. The limit of a run is `verify.timeoutMin` (default 60). Its state is then `timedOut`.
+
+**Key.** The key is the sha256 of these fields: the command, the folder inside the repo, the repo (`owner/name` of origin), the working tree ID, the versions of the toolchains (`go`, `swift`, `xcodebuild`, `node` and its package manager, `rustc`, found from the marker files of the folder, and the OS and architecture of the daemon), the blob IDs of the lock files, the tree IDs of linked repos (`replace` and `use` in Go, `file:` in `package.json`, `.package(path:)` in Swift), the hashes of the env vars in `verify.env`, and `full`. The working tree ID is the git tree of the working tree, from a copy of the index in a temp file (`git add -A` and `git write-tree`). The real index stays as it is. An ignored file is not in the key. The tree ID equals the tree of HEAD when the tree is clean, so a commit of the same tree keeps the key. The folder of the checkout is not in the key. An env value is never stored, only its hash. A folder that is not in a git repo gets no key: the run is not shared and not cached.
+
+**Answers.** A request gets one of three answers.
+
+| Answer | When |
+|---|---|
+| `ran` | No run has the key. The broker queues a new run. `--fresh` always gives this. |
+| `shared` | A run with the key is in the queue or runs now. The request waits for it. No second run starts. |
+| `cached` | The last run with the key passed. The request gets it at once, with no run. A failed, cancelled, timed out or errored run is never cached. A build is cached only when the earlier run used the same folder, as a build leaves files in the folder. |
+
+Each request is a waiter. A waiter that leaves (the client gets SIGINT or SIGTERM) calls `DELETE /v1/verify/runs/{id}/waiters/{waiter}`. A run with no waiter goes on for 5 min, then it stops with the reason in the run. A new request in this time joins the run.
+
+**Ledger.** `<data>/verify.db` (SQLite, WAL) keeps one row for each run, and the count of answers (`ran`, `shared`, `cached`). A run keeps the failed test names (at most 200) for `go`, `swift`, `xcodebuild`, `cargo` and `pytest`. Other tools give none. The log of a run is `<data>/verify/logs/<run>.log` (mode 0600, at most 20 MB, the end of the output is cut). The daemon deletes runs and logs after `verify.keepDays` (default 35). A run that the last daemon left open ends as `error` at the next start.
+
+**Config.** The keys are in `config.json`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `verify.slots` | 2 | Runs at the same time. |
+| `verify.timeoutMin` | 60 | Limit of one run, in minutes. |
+| `verify.background` | true | Run with a low priority. |
+| `verify.env` | none | Names of the env vars that the key covers. |
+| `verify.keepDays` | 35 | Days that the ledger and the logs keep a run. |
+| `hooks.verifyRedirect` | true | The hook refuses test and build commands. |
+
+The daemon reads `verify.*` at its start.
+
+**Routes.** `GET` and `POST` use the access shown.
+
+| Route | Access | What it does |
+|---|---|---|
+| `POST /v1/verify/runs` | loopback | Body `VerifyRequest` `{argv, dir, env?, full?, fresh?, session?}`. Answers `{answer, run, waiter}`. The env is for the run only. It is never stored or logged. |
+| `GET /v1/verify/runs` | member | List runs: `repo`, `state`, `after`, `limit` (at most 200). |
+| `GET /v1/verify/runs/{id}` | member | One run. `wait=<duration>` (at most 60 s) blocks until the run ends. |
+| `GET /v1/verify/runs/{id}/log` | member (not a daemon) | The log from the byte `after`. `wait` (at most 30 s) blocks for new bytes. The answer is `{data, next, done}`. |
+| `DELETE /v1/verify/runs/{id}/waiters/{waiter}` | loopback | A waiter leaves. |
+| `POST /v1/verify/runs/{id}/cancel` | loopback | Stop the run and wait up to 12 s for its end. |
+| `GET /v1/verify/load` | member | `{machine, slots, running, queued}`. |
+
+The bodies are in `contract/schema/verify-run.json`. A change of a run goes out on `GET /v1/connect` as `{"type":"verify","run":...}`.
+
+**Events.** An ended run writes one `verify.run.ended` row, with the id `verify:<run>:ended`. The actor is the agent of the working session in the repo, else a human. The row has the tool, the state, the exit code, the time and the machine. It does not have the command line, the output or the env. The key is cut to 12 characters. A cancelled run gives no row.
+
+**Privacy.** The command line and the log leave the machine for no member that is not loopback: a member gets the run with no `command`. The log route refuses a daemon credential. The key holds hashes of env values, not values. The log can hold what the command prints, so it stays in the data folder with mode 0600.
 
 ### Direct orders
 

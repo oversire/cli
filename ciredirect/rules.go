@@ -7,6 +7,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/oversire/cli/shellcmd"
 )
 
 // Escape is the env prefix that lets a command pass.
@@ -22,23 +24,20 @@ type Redirect struct {
 // Rules is the rule set. It has no state.
 type Rules struct{}
 
-var wrappers = map[string]bool{"env": true, "command": true, "exec": true, "time": true, "nohup": true}
-
 var (
 	pullURL    = regexp.MustCompile(`/pull/([0-9]+)`)
-	safeWord   = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 	digitsOnly = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // Match finds the CI polls in a command line. It names the first one. A line that does not parse never matches.
 func (Rules) Match(command string) (Redirect, bool) {
-	cmds, ok := split(command)
+	cmds, ok := shellcmd.Split(command)
 	if !ok {
 		return Redirect{}, false
 	}
 	var found []Redirect
 	for _, c := range cmds {
-		if r, ok := matchSimple(withoutRedirects(c)); ok {
+		if r, ok := matchSimple(shellcmd.WithoutRedirects(c)); ok {
 			found = append(found, r)
 		}
 	}
@@ -61,33 +60,21 @@ func reason(replacement string, more int) string {
 	return b.String()
 }
 
-func matchSimple(w []word) (Redirect, bool) {
-	for len(w) > 0 {
-		t := w[0].text
-		switch {
-		case t == Escape:
-			return Redirect{}, false
-		case assignment.MatchString(t) || keywords[t]:
-			w = w[1:]
-		case wrappers[t] && !w[0].quoted:
-			w = w[1:]
-			for len(w) > 0 && strings.HasPrefix(w[0].text, "-") {
-				w = w[1:]
-			}
-		default:
-			return matchProgram(w)
-		}
+func matchSimple(w []shellcmd.Word) (Redirect, bool) {
+	prog, escaped := shellcmd.Program(w, Escape)
+	if escaped || len(prog) == 0 {
+		return Redirect{}, false
 	}
-	return Redirect{}, false
+	return matchProgram(prog)
 }
 
-func matchProgram(w []word) (Redirect, bool) {
+func matchProgram(w []shellcmd.Word) (Redirect, bool) {
 	args := make([]string, len(w)-1)
 	for i, a := range w[1:] {
-		args[i] = a.text
+		args[i] = a.Text
 	}
 	var out []string
-	switch path.Base(w[0].text) {
+	switch path.Base(w[0].Text) {
 	case "gh":
 		out = ghRule(args)
 	case "glab":
@@ -98,18 +85,10 @@ func matchProgram(w []word) (Redirect, bool) {
 	}
 	cmd := make([]string, len(w))
 	for i, x := range w {
-		cmd[i] = quote(x.text)
+		cmd[i] = shellcmd.Quote(x.Text)
 	}
-	cmd[0] = path.Base(w[0].text)
+	cmd[0] = path.Base(w[0].Text)
 	return Redirect{Command: strings.Join(cmd, " "), Replacement: "oversire ci " + strings.Join(out, " ")}, true
-}
-
-// quote quotes a word for a shell when it needs it.
-func quote(s string) string {
-	if safeWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // flagDef names a flag of gh or glab. key is the name that the rule reads. value is true when the flag takes a value.
@@ -258,10 +237,10 @@ func ghRule(args []string) []string {
 func withRepo(p parsed, verb string, ref string) []string {
 	out := []string{verb}
 	if ref != "" {
-		out = append(out, quote(ref))
+		out = append(out, shellcmd.Quote(ref))
 	}
 	if v, ok := p.get("repo"); ok {
-		out = append(out, "--repo", quote(v))
+		out = append(out, "--repo", shellcmd.Quote(v))
 	}
 	return out
 }
@@ -301,7 +280,7 @@ func ghRunList(p parsed) []string {
 	for _, o := range p.opts {
 		switch o.key {
 		case "branch", "workflow", "sha", "repo":
-			out = append(out, "--"+o.key, quote(o.value))
+			out = append(out, "--"+o.key, shellcmd.Quote(o.value))
 		case "limit":
 			if digitsOnly.MatchString(o.value) {
 				out = append(out, "--limit", o.value)

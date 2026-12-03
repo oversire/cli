@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,11 +23,12 @@ const hooksUsage = `Usage:
   oversire hooks remove [--harness claude,codex]    remove only the OverSire hooks
   oversire hooks status [--json]                    show the hook state of each harness
   oversire hooks ci-redirect [on|off]               show or set the refusal of gh and glab CI polls
+  oversire hooks verify-redirect [on|off]           show or set the refusal of test and build commands
 `
 
 func (c *cli) installer() *hooks.Installer { return hooks.NewInstaller(c.home, c.exe) }
 
-// hooks runs `oversire hooks <install|remove|status|ci-redirect>`.
+// hooks runs `oversire hooks <install|remove|status|ci-redirect|verify-redirect>`.
 func (c *cli) hooks(_ context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, fmt.Errorf("a hooks command is missing\n\n%s", hooksUsage)}
@@ -62,6 +64,8 @@ func (c *cli) hooks(_ context.Context, args []string) error {
 		return c.printHooks(i.Status(), c.hookSettings(), *asJSON)
 	case "ci-redirect":
 		return c.ciRedirect(fs.Args())
+	case "verify-redirect":
+		return c.verifyRedirect(fs.Args())
 	}
 	return &exitError{2, fmt.Errorf("unknown hooks command %q\n\n%s", sub, hooksUsage)}
 }
@@ -70,7 +74,8 @@ func (c *cli) hooks(_ context.Context, args []string) error {
 func (c *cli) hookSettings() wire.HookSettings {
 	v, err := hooks.NewSettings(c.paths).Get()
 	if err != nil {
-		return wire.HookSettings{CIRedirect: true}
+		on := true
+		return wire.HookSettings{CIRedirect: true, VerifyRedirect: &on}
 	}
 	return v
 }
@@ -100,6 +105,34 @@ func (c *cli) ciRedirect(args []string) error {
 	return &exitError{2, fmt.Errorf("use on or off\n\n%s", hooksUsage)}
 }
 
+// verifyRedirect shows or sets the refusal of test and build commands.
+func (c *cli) verifyRedirect(args []string) error {
+	s := hooks.NewSettings(c.paths)
+	switch {
+	case len(args) == 0:
+		fmt.Fprintf(c.out, "Verify redirect: %s\n", onOff(c.verifySetting()))
+		return nil
+	case len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+		cur, err := s.Get()
+		if err != nil {
+			return err
+		}
+		on := args[0] == "on"
+		v, err := s.Set(wire.HookSettings{CIRedirect: cur.CIRedirect, VerifyRedirect: &on})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "Verify redirect: %s\n", onOff(v.VerifyRedirect != nil && *v.VerifyRedirect))
+		return nil
+	}
+	return &exitError{2, fmt.Errorf("use on or off\n\n%s", hooksUsage)}
+}
+
+func (c *cli) verifySetting() bool {
+	v := c.hookSettings().VerifyRedirect
+	return v == nil || *v
+}
+
 func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON bool) error {
 	if asJSON {
 		b, _ := json.MarshalIndent(st, "", "  ")
@@ -116,6 +149,7 @@ func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON b
 		}
 	}
 	fmt.Fprintf(c.out, "CI redirect: %s\n", onOff(set.CIRedirect))
+	fmt.Fprintf(c.out, "Verify redirect: %s\n", onOff(set.VerifyRedirect == nil || *set.VerifyRedirect))
 	return nil
 }
 
@@ -135,12 +169,12 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 		return nil
 	}
 	port, spool, home := config.DefaultPort, "", ""
-	redirect := true
+	ciOn, verifyOn := true, true
 	if c.paths.Dir != "" {
 		cfg, _, err := c.paths.LoadConfig()
 		if err == nil {
 			port = cfg.ServeOrDefault().ListenPort()
-			redirect = cfg.CIRedirect()
+			ciOn, verifyOn = cfg.CIRedirect(), cfg.VerifyRedirect()
 		}
 		if data, err := cfg.Data(); err == nil {
 			spool, home = hooks.SpoolPath(data), filepath.Join(data, "visor")
@@ -148,8 +182,11 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 	}
 	h := hooks.NewHook("http://127.0.0.1:"+strconv.Itoa(port), spool)
 	h.Visor = visorHook(os.Getenv, home)
-	if redirect {
-		h.Gate = ciredirect.NewGate()
+	if ciOn {
+		h.Gates = append(h.Gates, hooks.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
+	}
+	if verifyOn {
+		h.Gates = append(h.Gates, hooks.NamedGate{Name: "verify", Gate: verify.NewGate(os.Getenv)})
 	}
 	h.Run(ctx, args[0], c.in, c.out)
 	return nil
