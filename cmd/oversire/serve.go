@@ -283,11 +283,30 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		return nil, err
 	}
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verify.NewToolchains(verify.ExecRun), filepath.Join(data, "verify", "tmp"))
+	// Runs and files go between machines without an overall timeout. Each call sets its own.
+	verifyClient := &http.Client{}
+	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyClient)
+	verifyQueue := verify.NewQueue(cfg.VerifySlots())
+	verifyMachine := verify.NewMachineSettings(c.paths, verifyQueue)
+	verifyPlacer := verify.NewPlacer(store, vledger, verifyClient, time.Now)
+	verifyOutbox := verify.NewOutbox(vledger, verifyHome, c.log)
+	var verifyTarget *verify.Target
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),
-		EnvNames: func() []string { return cfg.VerifyEnv() }, KeepFor: cfg.VerifyKeep()},
-		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verify.NewQueue(cfg.VerifySlots()), verify.Exec{},
-		capture.NewVerifyRows(capt), book, func(m any) { srv.Notify(false, m) }, time.Now, c.log)
+		EnvNames: func() []string { return cfg.VerifyEnv() }, KeepFor: cfg.VerifyKeep(), TakeRemote: verifyMachine.TakeRemote,
+		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
+		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
+		capture.NewVerifyRows(capt), book, func(m any) { srv.Notify(false, m) }, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
+	broker.OnPrune = func(ctx context.Context, now time.Time) {
+		if err := verifyTarget.Prune(ctx, now); err != nil {
+			c.log.Warn("verify: cannot prune the target", "err", err)
+		}
+	}
 	srv.Handle(broker.Routes()...)
+	srv.Handle(verifyTarget.Routes()...)
+	srv.Handle(verifyMachine.Routes()...)
+	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
+	syncer.WithHomeTaker(vledger)
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
@@ -326,7 +345,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 			}
 		}
 	}
-	return []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook), runbooks.Run, reviews.Run, workers.Run, broker.Run,
+	return []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook), runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run,
 		outbox.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}, nil
 }
 

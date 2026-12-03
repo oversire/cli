@@ -256,6 +256,34 @@ func (s *Store) MirrorHome() (base, token string, self bool) {
 	return "", "", true
 }
 
+// MemberEndpoint gives the base URL of another member and the token to call it, by the rule of MirrorHome.
+// ok is false for this machine, an unknown machine, or when this machine has no token.
+func (s *Store) MemberEndpoint(machine string) (base, token string, ok bool) {
+	g, found := s.Snapshot()
+	if !found || machine == "" || machine == s.Self().Machine {
+		return "", "", false
+	}
+	t := s.Tokens()
+	if len(t) == 0 {
+		return "", "", false
+	}
+	for _, m := range g.Members {
+		if m.Machine == machine {
+			return memberURL(m.Addrs, m.Host, m.Port), t[0], true
+		}
+	}
+	return "", "", false
+}
+
+// Members gives the members of the group, or nil before the group exists.
+func (s *Store) Members() []wire.GroupMember {
+	g, ok := s.Snapshot()
+	if !ok {
+		return nil
+	}
+	return g.Members
+}
+
 // Alone tells if this machine has no group, or a group of one.
 func (s *Store) Alone() bool {
 	s.mu.Lock()

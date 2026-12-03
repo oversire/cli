@@ -2,6 +2,9 @@ package verify
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -167,5 +170,165 @@ func TestFailOpen(t *testing.T) {
 	}
 	if later, _ := l.Get(ctx, "later"); later.State != wire.VerifyRunning {
 		t.Fatalf("a new run changed: %+v", later)
+	}
+}
+
+func claim(key, machine string) wire.VerifyClaim {
+	return wire.VerifyClaim{Key: key, Repo: "o/r", Machine: machine}
+}
+
+func TestClaimCached(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	if err := l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := l.Claim(ctx, claim("k", "mba"), *now)
+	if err != nil || a.State != wire.VerifyClaimCached || a.Run == nil || a.Run.ID != "a" || a.Run.Machine != "mbp" {
+		t.Fatalf("%v %+v", err, a)
+	}
+	if a.Run.Answers == nil || a.Run.Answers.Cached != 1 {
+		t.Fatalf("%+v", a.Run.Answers)
+	}
+}
+
+func TestClaimRunning(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	first, err := l.Claim(ctx, claim("k", "mba"), *now)
+	if err != nil || first.State != wire.VerifyClaimClaimed {
+		t.Fatalf("%v %+v", err, first)
+	}
+	second, err := l.Claim(ctx, claim("k", "mbp"), *now)
+	if err != nil || second.State != wire.VerifyClaimRunning || second.Run.ID != first.Run.ID {
+		t.Fatalf("%v %+v", err, second)
+	}
+	if second.Run.Answers == nil || second.Run.Answers.Shared != 1 {
+		t.Fatalf("%+v", second.Run.Answers)
+	}
+}
+
+func TestClaimFreshSkipsTheCache(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0))
+	c := claim("k", "mba")
+	c.Fresh = true
+	a, err := l.Claim(ctx, c, *now)
+	if err != nil || a.State != wire.VerifyClaimClaimed || a.Run.ID == "a" {
+		t.Fatalf("%v %+v", err, a)
+	}
+}
+
+func TestClaimAfterExpiry(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	first, _ := l.Claim(ctx, claim("k", "mba"), *now)
+	*now = now.Add(beatTimeout + time.Second)
+	n, err := l.Expire(ctx, *now)
+	if err != nil || n != 1 {
+		t.Fatalf("%v %d", err, n)
+	}
+	got, _ := l.Get(ctx, first.Run.ID)
+	if got.State != wire.VerifyError || got.Reason != "No answer from mba." {
+		t.Fatalf("%+v", got)
+	}
+	a, err := l.Claim(ctx, claim("k", "mbp"), *now)
+	if err != nil || a.State != wire.VerifyClaimClaimed || a.Run.ID == first.Run.ID {
+		t.Fatalf("%v %+v", err, a)
+	}
+}
+
+func TestBeatKeepsARunAlive(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	first, _ := l.Claim(ctx, claim("k", "mba"), *now)
+	*now = now.Add(time.Minute)
+	l.Beat(ctx, first.Run.ID)
+	*now = now.Add(time.Minute + 30*time.Second)
+	if n, _ := l.Expire(ctx, *now); n != 0 {
+		t.Fatalf("%d expired", n)
+	}
+}
+
+func TestMergeNeverGoesBack(t *testing.T) {
+	ctx := context.Background()
+	l, _ := testLedger(t)
+	l.Merge(ctx, run("a", "k", wire.VerifyPassed, t0))
+	l.Merge(ctx, run("a", "k", wire.VerifyRunning, t0))
+	got, _ := l.Get(ctx, "a")
+	if got.State != wire.VerifyPassed {
+		t.Fatalf("%s", got.State)
+	}
+	l.Merge(ctx, run("b", "k2", wire.VerifyRunning, t0))
+	l.Merge(ctx, run("b", "k2", wire.VerifyQueued, t0))
+	if got, _ := l.Get(ctx, "b"); got.State != wire.VerifyRunning {
+		t.Fatalf("%s", got.State)
+	}
+}
+
+func TestPendingAndMarkSynced(t *testing.T) {
+	ctx := context.Background()
+	l, _ := testLedger(t)
+	r := run("a", "k", wire.VerifyRunning, t0)
+	l.Add(ctx, r)
+	p, _ := l.Pending(ctx, 10)
+	if len(p) != 1 {
+		t.Fatalf("%d", len(p))
+	}
+	// A newer state is not marked by the old record.
+	r.State = wire.VerifyPassed
+	l.Update(ctx, r)
+	l.MarkSynced(ctx, p[0])
+	if p, _ = l.Pending(ctx, 10); len(p) != 1 {
+		t.Fatalf("%d pending", len(p))
+	}
+	l.MarkSynced(ctx, r)
+	if p, _ = l.Pending(ctx, 10); len(p) != 0 {
+		t.Fatalf("%d pending", len(p))
+	}
+}
+
+func TestPassDurationsAndMedian(t *testing.T) {
+	ctx := context.Background()
+	l, _ := testLedger(t)
+	for i, d := range []int64{10000, 70000, 90000} {
+		r := run(string(rune('a'+i)), string(rune('k'+i)), wire.VerifyPassed, t0.Add(time.Duration(i)*time.Hour))
+		r.DurationMs = d
+		l.Merge(ctx, r)
+	}
+	got, err := l.PassDurations(ctx, "o/r", "go test", 10)
+	if err != nil || len(got) != 3 || median(got) != 70000 {
+		t.Fatalf("%v %v", err, got)
+	}
+}
+
+func TestTakeHome(t *testing.T) {
+	ctx := context.Background()
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Query().Get("after") == "" {
+			json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run("a", "k1", wire.VerifyPassed, t0)}, Next: "p2"})
+			return
+		}
+		json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{run("b", "k2", wire.VerifyFailed, t0)}})
+	}))
+	l, _ := testLedger(t)
+	n, offline, err := l.TakeHome(ctx, old.URL, "tok")
+	if err != nil || offline || n != 2 {
+		t.Fatalf("%d %v %v", n, offline, err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := l.Get(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	n, offline, err = l.TakeHome(ctx, old.URL, "tok")
+	if err != nil || !offline || n != 0 {
+		t.Fatalf("%d %v %v", n, offline, err)
 	}
 }

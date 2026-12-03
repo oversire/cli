@@ -1,0 +1,690 @@
+package verify
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cgi"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+const (
+	refKeep     = 24 * time.Hour
+	slotKeep    = 14 * 24 * time.Hour
+	filesWait   = 2 * time.Minute // how long a run waits for its files
+	maxGitBody  = 4 << 30
+	maxRemoteIn = 1 << 20
+)
+
+var (
+	segmentRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	hexRe     = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+	idRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+// updateHook refuses each ref outside the hidden namespace.
+const updateHook = `#!/bin/sh
+case "$1" in
+refs/oversire/verify/*) exit 0 ;;
+esac
+echo "Only refs/oversire/verify/* is allowed here." >&2
+exit 1
+`
+
+// Target is the machine side of a placed run. It has the git route, the route that takes a run and the route that takes the files.
+// <dir>/repos/<owner>/<name>.git are the mirror checkouts (bare). <dir>/slots/<owner>/<name>/<n> are the folders of the runs.
+type Target struct {
+	dir   string
+	b     *Broker
+	git   Git
+	log   *slog.Logger
+	clock func() time.Time
+	// FilesWait is how long a run waits for its files. 0 is two minutes.
+	FilesWait time.Duration
+
+	mu      sync.Mutex
+	inUse   map[string]bool
+	uploads map[string]*upload
+}
+
+// upload is the tar of the files of one run.
+type upload struct {
+	requester string
+	path      string
+	ready     chan struct{}
+	err       error
+}
+
+func NewTarget(dir string, b *Broker, git Git, log *slog.Logger) *Target {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Target{dir: dir, b: b, git: git, log: log, clock: b.clock, inUse: map[string]bool{}, uploads: map[string]*upload{}}
+}
+
+func (t *Target) repoDir(owner, name string) string {
+	return filepath.Join(t.dir, "repos", owner, name+".git")
+}
+
+func (t *Target) takes() bool { return t.b.o.TakeRemote != nil && t.b.o.TakeRemote() }
+
+func (t *Target) Routes() []server.Route {
+	daemon := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if c := callerOf(r); !c.IsDaemon() {
+				server.WriteError(w, http.StatusForbidden, "Only a daemon of the group can call this route.")
+				return
+			}
+			next(w, r)
+		}
+	}
+	return []server.Route{
+		{Pattern: "GET /v1/verify/git/{path...}", Access: server.Member, Handle: daemon(t.gitHTTP)},
+		{Pattern: "POST /v1/verify/git/{path...}", Access: server.Member, Handle: daemon(t.gitHTTP)},
+		{Pattern: "POST /v1/verify/remote", Access: server.Member, Handle: daemon(t.remote)},
+		{Pattern: "PUT /v1/verify/remote/{id}/files", Access: server.Member, Handle: daemon(t.putFiles)},
+		{Pattern: "POST /v1/verify/remote/{id}/cancel", Access: server.Member, Handle: daemon(t.cancel)},
+	}
+}
+
+// gitHTTP serves git smart HTTP for the mirror checkouts. It makes the bare repo at the first call.
+func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
+	if !t.takes() {
+		server.WriteError(w, http.StatusForbidden, "This machine does not take runs from other machines.")
+		return
+	}
+	parts := strings.SplitN(r.PathValue("path"), "/", 3)
+	if len(parts) < 3 || !segmentRe.MatchString(parts[0]) || !strings.HasSuffix(parts[1], ".git") || !segmentRe.MatchString(strings.TrimSuffix(parts[1], ".git")) {
+		server.WriteError(w, http.StatusBadRequest, "The repo path is not valid.")
+		return
+	}
+	bin, err := exec.LookPath("git")
+	if err != nil {
+		server.WriteError(w, http.StatusServiceUnavailable, "git is not installed.")
+		return
+	}
+	if err := t.ensureRepo(r.Context(), parts[0], strings.TrimSuffix(parts[1], ".git")); err != nil {
+		server.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxGitBody)
+	h := &cgi.Handler{
+		Path: bin, Args: []string{"http-backend"}, Root: "/v1/verify/git",
+		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Join(t.dir, "repos"), "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+			"HOME=" + t.dir, "REMOTE_USER=" + callerOf(r).Machine},
+		Logger: slog.NewLogLogger(t.log.Handler(), slog.LevelDebug),
+	}
+	h.ServeHTTP(w, r)
+}
+
+// ensureRepo makes the bare repo, with the receive switch and the update hook.
+func (t *Target) ensureRepo(ctx context.Context, owner, name string) error {
+	repo := t.repoDir(owner, name)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(repo, "HEAD")); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		return err
+	}
+	if _, err := t.git.Run(ctx, repo, nil, "init", "--bare", "--quiet", "."); err != nil {
+		return err
+	}
+	if _, err := t.git.Run(ctx, repo, nil, "config", "http.receivepack", "true"); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "hooks"), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(repo, "hooks", "update"), []byte(updateHook), 0o700)
+}
+
+// remote takes a run that another machine placed here.
+func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
+	var rem wire.VerifyRemote
+	if !server.Decode(w, r, maxRemoteIn, "", &rem) {
+		return
+	}
+	caller, run := callerOf(r), rem.Run
+	owner, name := repoPath(run.Repo)
+	if !hexRe.MatchString(rem.Head) || !hexRe.MatchString(run.Key) || !idRe.MatchString(run.ID) || len(rem.Argv) == 0 || rem.Argv[0] == "" || run.Repo == "" {
+		server.WriteError(w, http.StatusBadRequest, "The run is not valid.")
+		return
+	}
+	if !t.takes() {
+		server.WriteError(w, http.StatusConflict, "No free slot.")
+		return
+	}
+	if !hasToolchains(t.b.Toolchains(r.Context()), run.Toolchains) {
+		server.WriteError(w, http.StatusConflict, "The toolchain differs.")
+		return
+	}
+	names := t.b.envNames()
+	env := os.Environ()
+	for _, k := range slices.Sorted(mapKeys(rem.Env)) {
+		if !slices.Contains(names, k) {
+			server.WriteError(w, http.StatusConflict, "The env differs.")
+			return
+		}
+		env = append(env, k+"="+rem.Env[k])
+	}
+	repo := t.repoDir(owner, name)
+	if id, err := t.git.Run(r.Context(), repo, nil, "rev-parse", "--verify", "--quiet", hiddenPrefix+run.Key+"^{commit}"); err != nil || id != rem.Head {
+		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")
+		return
+	}
+	release, ok := t.b.queue.TryAcquire()
+	if !ok {
+		server.WriteError(w, http.StatusConflict, "No free slot.")
+		return
+	}
+	var up *upload
+	if rem.Files {
+		up = &upload{requester: caller.Machine, ready: make(chan struct{})}
+		t.mu.Lock()
+		t.uploads[run.ID] = up
+		t.mu.Unlock()
+	}
+	run.Requester = caller.Machine
+	rel := path.Clean(filepath.ToSlash(run.Dir))
+	if rel == "." || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+		rel = ""
+	}
+	t.touchRef(owner+"/"+name, hiddenPrefix+run.Key)
+	prep := t.prepare(owner, name, rem.Head, run.ID, up)
+	if err := t.b.Accept(r.Context(), run, rem.Argv, env, rel, release, prep); err != nil {
+		release()
+		server.Fail(w, err)
+		return
+	}
+	got, _ := t.b.Get(r.Context(), run.ID)
+	server.WriteJSON(w, http.StatusAccepted, got.Summary())
+}
+
+func mapKeys[V any](m map[string]V) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+func (t *Target) cancel(w http.ResponseWriter, r *http.Request) {
+	if err := t.b.Cancel(r.PathValue("id")); err != nil {
+		server.Fail(w, notFound(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// putFiles takes the tar of the files that are not in the commit.
+func (t *Target) putFiles(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	t.mu.Lock()
+	up := t.uploads[id]
+	t.mu.Unlock()
+	if up == nil || up.path != "" || up.requester != callerOf(r).Machine {
+		server.WriteError(w, http.StatusNotFound, "The run does not wait for files.")
+		return
+	}
+	fail := func(code int, err error) {
+		up.err = err
+		close(up.ready)
+		server.WriteError(w, code, err.Error())
+	}
+	if err := os.MkdirAll(filepath.Join(t.dir, "uploads"), 0o700); err != nil {
+		fail(http.StatusInternalServerError, err)
+		return
+	}
+	f, err := os.CreateTemp(filepath.Join(t.dir, "uploads"), "files-*.tar")
+	if err != nil {
+		fail(http.StatusInternalServerError, err)
+		return
+	}
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, maxFilesTar))
+	_ = n
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err == nil {
+		err = checkTar(f)
+	}
+	f.Close()
+	if err != nil {
+		os.Remove(f.Name())
+		fail(http.StatusBadRequest, err)
+		return
+	}
+	up.path = f.Name()
+	close(up.ready)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// tarPath checks a name of the tar: relative, inside the folder, not in .git.
+func tarPath(name string) error {
+	clean := path.Clean(name)
+	if name == "" || path.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsRune(name, 0) {
+		return fmt.Errorf("The path %q is not allowed.", name)
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return fmt.Errorf("The path %q is not allowed.", name)
+		}
+	}
+	return nil
+}
+
+// checkTar reads all headers of a tar and refuses a bad path, a bad link or a type that is not a file, a folder or a link.
+func checkTar(r io.Reader) error {
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("The tar is not valid: %v", err)
+		}
+		if h.Name == deletedList {
+			list, err := io.ReadAll(io.LimitReader(tr, 64<<20))
+			if err != nil {
+				return err
+			}
+			for _, p := range strings.Split(string(list), "\n") {
+				if p != "" {
+					if err := tarPath(p); err != nil {
+						return err
+					}
+				}
+			}
+			continue
+		}
+		if err := tarPath(h.Name); err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeDir:
+		case tar.TypeSymlink:
+			if path.IsAbs(h.Linkname) || strings.HasPrefix(path.Join(path.Dir(h.Name), h.Linkname), "..") {
+				return fmt.Errorf("The link %q is not allowed.", h.Name)
+			}
+		default:
+			return fmt.Errorf("The entry %q has a type that is not allowed.", h.Name)
+		}
+	}
+}
+
+// prepare gives the setup of the folder of a run: a slot, the commit, then the files.
+func (t *Target) prepare(owner, name, head, id string, up *upload) func(context.Context) (string, func(), error) {
+	return func(ctx context.Context) (string, func(), error) {
+		repo := t.repoDir(owner, name)
+		slot, free := t.takeSlot(owner, name)
+		cleanup := func() {
+			free()
+			if up != nil {
+				t.mu.Lock()
+				delete(t.uploads, id)
+				t.mu.Unlock()
+				if up.path != "" {
+					os.Remove(up.path)
+				}
+			}
+		}
+		fail := func(err error) (string, func(), error) {
+			cleanup()
+			return "", nil, err
+		}
+		if err := t.checkout(ctx, repo, slot, head); err != nil {
+			return fail(fmt.Errorf("Cannot set up the folder: %v", err))
+		}
+		if up != nil {
+			select {
+			case <-up.ready:
+			case <-t.b.after(cmpDuration(t.FilesWait, filesWait)):
+				return fail(errors.New("The files did not arrive."))
+			case <-ctx.Done():
+				return fail(ctx.Err())
+			}
+			if up.err != nil {
+				return fail(up.err)
+			}
+			if err := applyTar(up.path, slot); err != nil {
+				return fail(fmt.Errorf("Cannot write the files: %v", err))
+			}
+		}
+		t.markRun(owner + "/" + name)
+		return slot, cleanup, nil
+	}
+}
+
+// takeSlot gives the first free slot folder of a repo.
+func (t *Target) takeSlot(owner, name string) (dir string, free func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for n := 1; ; n++ {
+		dir = filepath.Join(t.dir, "slots", owner, name, strconv.Itoa(n))
+		if !t.inUse[dir] {
+			t.inUse[dir] = true
+			return dir, func() { t.mu.Lock(); delete(t.inUse, dir); t.mu.Unlock() }
+		}
+	}
+}
+
+// checkout puts the commit into the slot. Ignored files stay, so build folders stay warm. Other untracked files go.
+func (t *Target) checkout(ctx context.Context, repo, slot, head string) error {
+	if _, err := os.Stat(filepath.Join(slot, ".git")); err != nil {
+		_ = os.RemoveAll(slot)
+		if err := os.MkdirAll(filepath.Dir(slot), 0o700); err != nil {
+			return err
+		}
+		_, _ = t.git.Run(ctx, repo, nil, "worktree", "prune")
+		_, err := t.git.Run(ctx, repo, nil, "worktree", "add", "--detach", "--force", slot, head)
+		return err
+	}
+	if _, err := t.git.Run(ctx, slot, nil, "checkout", "--detach", "--force", "--quiet", head); err != nil {
+		return err
+	}
+	_, err := t.git.Run(ctx, slot, nil, "clean", "-fd", "--quiet")
+	return err
+}
+
+// applyTar writes the files of the tar into root and removes the deleted paths. It does not follow a link in a folder path.
+func applyTar(tarFile, root string) error {
+	f, err := os.Open(tarFile)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	var deleted []string
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if h.Name == deletedList {
+			list, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			deleted = strings.Split(string(list), "\n")
+			continue
+		}
+		dst, err := safeJoin(root, h.Name)
+		if err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			err = os.MkdirAll(dst, 0o755)
+		case tar.TypeSymlink:
+			_ = os.Remove(dst)
+			err = os.Symlink(h.Linkname, dst)
+		case tar.TypeReg:
+			_ = os.Remove(dst)
+			var out *os.File
+			if out, err = os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode&0o777)|0o600); err == nil {
+				_, err = io.Copy(out, tr)
+				if cerr := out.Close(); err == nil {
+					err = cerr
+				}
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, p := range deleted {
+		if p == "" {
+			continue
+		}
+		dst, err := safeJoin(root, p)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// safeJoin gives root/name. It makes the folders on the way and refuses a path that goes through a link.
+func safeJoin(root, name string) (string, error) {
+	if err := tarPath(name); err != nil {
+		return "", err
+	}
+	segs := strings.Split(path.Clean(name), "/")
+	cur := root
+	for _, s := range segs[:len(segs)-1] {
+		cur = filepath.Join(cur, s)
+		info, err := os.Lstat(cur)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			if err := os.Mkdir(cur, 0o755); err != nil {
+				return "", err
+			}
+		case err != nil:
+			return "", err
+		case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+			return "", fmt.Errorf("The path %q goes through a link or a file.", name)
+		}
+	}
+	return filepath.Join(cur, segs[len(segs)-1]), nil
+}
+
+// Warm gives the repos that have a slot folder here, as owner/name.
+func (t *Target) Warm() []string {
+	var out []string
+	owners, _ := os.ReadDir(filepath.Join(t.dir, "slots"))
+	for _, o := range owners {
+		names, _ := os.ReadDir(filepath.Join(t.dir, "slots", o.Name()))
+		for _, n := range names {
+			if o.Name() == "_" {
+				out = append(out, n.Name())
+			} else {
+				out = append(out, o.Name()+"/"+n.Name())
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// targetState is what Prune needs: when a hidden ref was last used, and when a repo last ran.
+type targetState struct {
+	Refs    map[string]map[string]int64 `json:"refs"`    // repo -> ref -> unix seconds
+	LastRun map[string]int64            `json:"lastRun"` // repo -> unix seconds
+}
+
+func (t *Target) statePath() string { return filepath.Join(t.dir, "state.json") }
+
+// update reads the state, changes it and writes it back. The caller does not hold t.mu.
+func (t *Target) update(f func(*targetState)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := targetState{Refs: map[string]map[string]int64{}, LastRun: map[string]int64{}}
+	if b, err := os.ReadFile(t.statePath()); err == nil {
+		_ = json.Unmarshal(b, &st)
+	}
+	if st.Refs == nil {
+		st.Refs = map[string]map[string]int64{}
+	}
+	if st.LastRun == nil {
+		st.LastRun = map[string]int64{}
+	}
+	f(&st)
+	b, err := json.Marshal(st)
+	if err == nil {
+		err = os.MkdirAll(t.dir, 0o700)
+	}
+	if err == nil {
+		tmp := t.statePath() + ".tmp"
+		if err = os.WriteFile(tmp, b, 0o600); err == nil {
+			err = os.Rename(tmp, t.statePath())
+		}
+	}
+	if err != nil {
+		t.log.Warn("verify: cannot write the target state", "err", err)
+	}
+}
+
+func (t *Target) touchRef(repo, ref string) {
+	now := t.clock().Unix()
+	t.update(func(s *targetState) {
+		if s.Refs[repo] == nil {
+			s.Refs[repo] = map[string]int64{}
+		}
+		s.Refs[repo][ref] = now
+	})
+}
+
+func (t *Target) markRun(repo string) {
+	now := t.clock().Unix()
+	t.update(func(s *targetState) { s.LastRun[repo] = now })
+}
+
+// Prune deletes the hidden refs that are older than 24 h and runs git gc. It removes the slot folders of a repo that has not run for 14 days.
+func (t *Target) Prune(ctx context.Context, now time.Time) error {
+	var firstErr error
+	note := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	owners, _ := os.ReadDir(filepath.Join(t.dir, "repos"))
+	for _, o := range owners {
+		repos, _ := os.ReadDir(filepath.Join(t.dir, "repos", o.Name()))
+		for _, rp := range repos {
+			name := strings.TrimSuffix(rp.Name(), ".git")
+			repo, key := t.repoDir(o.Name(), name), o.Name()+"/"+name
+			if o.Name() == "_" {
+				key = name
+			}
+			note(t.pruneRefs(ctx, repo, key, now))
+			_, err := t.git.Run(ctx, repo, nil, "gc", "--auto", "--quiet")
+			note(err)
+		}
+	}
+	note(t.pruneSlots(ctx, now))
+	return firstErr
+}
+
+func (t *Target) pruneRefs(ctx context.Context, repo, key string, now time.Time) error {
+	out, err := t.git.Run(ctx, repo, nil, "for-each-ref", "--format=%(refname)", hiddenPrefix)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	live := map[string]int64{}
+	t.update(func(s *targetState) {
+		seen := s.Refs[key]
+		for _, ref := range strings.Fields(out) {
+			at, ok := seen[ref]
+			if !ok {
+				at = now.Unix() // first seen now: it lives 24 h from here
+			}
+			if now.Sub(time.Unix(at, 0)) > refKeep {
+				stale = append(stale, ref)
+				continue
+			}
+			live[ref] = at
+		}
+		if len(live) == 0 {
+			delete(s.Refs, key)
+		} else {
+			s.Refs[key] = live
+		}
+	})
+	for _, ref := range stale {
+		if _, err := t.git.Run(ctx, repo, nil, "update-ref", "-d", ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Target) pruneSlots(ctx context.Context, now time.Time) error {
+	var old []string // owner/name
+	t.update(func(s *targetState) {
+		for _, w := range t.Warm() {
+			at, ok := s.LastRun[w]
+			if !ok {
+				s.LastRun[w] = now.Unix()
+				continue
+			}
+			if now.Sub(time.Unix(at, 0)) > slotKeep {
+				old = append(old, w)
+				delete(s.LastRun, w)
+			}
+		}
+	})
+	var firstErr error
+	for _, w := range old {
+		owner, name := repoPath(w)
+		slots := filepath.Join(t.dir, "slots", owner, name)
+		entries, _ := os.ReadDir(slots)
+		t.mu.Lock()
+		busy := false
+		for _, e := range entries {
+			busy = busy || t.inUse[filepath.Join(slots, e.Name())]
+		}
+		t.mu.Unlock()
+		if busy {
+			continue
+		}
+		if err := os.RemoveAll(slots); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		_, _ = t.git.Run(ctx, t.repoDir(owner, name), nil, "worktree", "prune")
+	}
+	return firstErr
+}
+
+// Accept starts a run that another machine placed here. The caller holds the slot already (Queue.TryAcquire).
+// prepare sets up the folder of the run when the run starts; relDir is the folder of the command inside it.
+func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir string, slot func(), prepare func(context.Context) (string, func(), error)) error {
+	run.Machine, run.State, run.QueuedAt = b.o.Machine, wire.VerifyQueued, b.clock()
+	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir = nil, nil, nil, nil, 0, 0, ""
+	env = append(slices.Clone(env), "OVERSIRE_VERIFY_RUN="+run.ID)
+	if err := b.ledger.Merge(ctx, run); err != nil {
+		return err
+	}
+	rctx, cancel := context.WithCancel(b.base)
+	// The run has no waiter of this machine. The requester follows it, and Cancel stops it.
+	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, slot: slot, prepare: prepare,
+		waiters: map[string]bool{"remote": true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	b.mu.Lock()
+	b.live[run.ID] = l
+	b.wg.Add(1)
+	b.mu.Unlock()
+	go b.execute(rctx, l)
+	if b.home != nil {
+		b.wg.Add(1)
+		go b.heartbeat(rctx, l)
+	}
+	return nil
+}
