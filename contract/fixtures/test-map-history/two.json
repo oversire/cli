@@ -1,0 +1,59 @@
+{
+  "revisions": [
+    {
+      "repo": "oversire/cli",
+      "revision": 2,
+      "at": "2026-12-03T10:00:00Z",
+      "actorType": "human",
+      "actor": "fritz",
+      "via": "app@mbp",
+      "action": "edited",
+      "summary": "Test map of oversire/cli: 1 rule added (rev 2)",
+      "map": {
+        "repo": "oversire/cli",
+        "revision": 2,
+        "state": "active",
+        "suites": [
+          {
+            "id": "go:.",
+            "kind": "go",
+            "root": ".",
+            "rules": [
+              {
+                "glob": "scripts/**",
+                "target": "none",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "updatedAt": "2026-12-03T10:00:00Z",
+        "updatedBy": "fritz"
+      }
+    },
+    {
+      "repo": "oversire/cli",
+      "revision": 1,
+      "at": "2026-12-03T09:30:00Z",
+      "actorType": "system",
+      "actor": "daemon",
+      "via": "daemon@mbp",
+      "action": "created",
+      "summary": "Test map of oversire/cli: made from go (rev 1)",
+      "map": {
+        "repo": "oversire/cli",
+        "revision": 1,
+        "state": "active",
+        "suites": [
+          {
+            "id": "go:.",
+            "kind": "go",
+            "root": "."
+          }
+        ],
+        "updatedAt": "2026-12-03T09:30:00Z",
+        "updatedBy": "daemon"
+      }
+    }
+  ]
+}

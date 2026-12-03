@@ -1,0 +1,31 @@
+{
+  "repo": "fritz/site",
+  "head": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+  "paths": [
+    "Makefile",
+    "api/main.py",
+    "api/test_main.py",
+    "web/index.ts"
+  ],
+  "dirs": [
+    {
+      "dir": ".",
+      "files": 1
+    },
+    {
+      "dir": "api",
+      "files": 2
+    },
+    {
+      "dir": "web",
+      "files": 1
+    }
+  ],
+  "manifests": [
+    "Makefile"
+  ],
+  "ciCommands": [
+    "make test"
+  ],
+  "truncated": true
+}

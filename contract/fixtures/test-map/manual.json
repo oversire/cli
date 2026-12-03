@@ -1,0 +1,46 @@
+{
+  "repo": "fritz/site",
+  "revision": 2,
+  "state": "active",
+  "suites": [
+    {
+      "id": "manual:.",
+      "kind": "manual",
+      "root": ".",
+      "command": [
+        "make",
+        "test"
+      ],
+      "units": [
+        {
+          "name": "api",
+          "globs": [
+            "api/**"
+          ],
+          "args": [
+            "TEST=api"
+          ]
+        },
+        {
+          "name": "web",
+          "globs": [
+            "web/**",
+            "shared/**"
+          ],
+          "args": [
+            "TEST=web"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "glob": "Makefile",
+          "target": "all",
+          "source": "user"
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-03T10:00:00Z",
+  "updatedBy": "fritz"
+}

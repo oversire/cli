@@ -169,6 +169,9 @@
         "reason": {
           "description": "The text for error and timedOut.",
           "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/VerifySelection"
         }
       },
       "required": [
@@ -624,6 +627,94 @@
       "required": [
         "type",
         "run"
+      ],
+      "additionalProperties": false
+    },
+    "UnitState": {
+      "description": "One test unit of a selection.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "state": {
+          "description": "run: in the command. cached: a pass of the same key. passed, failed: after the run. suspect: failed with an earlier pass of its key.",
+          "enum": [
+            "run",
+            "cached",
+            "passed",
+            "failed",
+            "suspect"
+          ]
+        },
+        "passAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "passMachine": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "VerifySelection": {
+      "description": "The tests that a test map selected for a request.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "off: no selection, the whole tree is the key. cached: all units passed before. some: only some units run. all: all units run. full: --full or --fresh.",
+          "enum": [
+            "off",
+            "cached",
+            "some",
+            "all",
+            "full"
+          ]
+        },
+        "reason": {
+          "description": "Why the mode is off, or what the selection did.",
+          "type": "string"
+        },
+        "suite": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "argv": {
+          "description": "The command after the selection.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runKey": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnitState"
+          }
+        },
+        "unmapped": {
+          "description": "The number of unmapped files.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "mode"
       ],
       "additionalProperties": false
     }

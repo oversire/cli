@@ -230,6 +230,7 @@ const (
 	FeatureVerify         = "verify"          // the /v1/verify routes and HookSettings.VerifyRedirect
 	FeatureCIActions      = "ci-actions"      // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
 	FeatureLinks          = "links"           // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
+	FeatureTestMaps       = "test-maps"       // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
 )
 
 // UpdateStatus is the last self-update check of a daemon.
