@@ -328,7 +328,7 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	if kind == wire.ReviewPlan {
 		return e.planSummary(key), nil
 	}
-	s, _, err := e.codeSummary(ctx, g)
+	s, _, err := e.codeSummary(ctx, e.withMode(key, g))
 	return s, err
 }
 

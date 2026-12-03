@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -86,14 +87,18 @@ func anchorText(c wire.ReviewComment) string {
 	return s
 }
 
-// fixPrompt asks the agent to rebase the group on its bases and fix the conflicts.
-func fixPrompt(key, dir string, repos []wire.ReviewRepo) string {
+// fixPrompt asks the agent to rebase the group on its bases and fix the conflicts. onto gives the ref of a repo
+// when it is not the base branch, as in PR mode.
+func fixPrompt(key, dir string, repos []wire.ReviewRepo, onto map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The merge of %s stops on a conflict.\n\n", key)
 	fmt.Fprintf(&b, "Work in the group folder %s. Do not merge.\n", dir)
+	if len(onto) > 0 {
+		b.WriteString("Run git fetch origin in each repo.\n")
+	}
 	b.WriteString("Rebase the branch of each repo on its base, fix the conflicts, and run the tests:\n")
 	for _, r := range repos {
-		line := fmt.Sprintf("  %s: rebase %s on %s", r.Name, r.Branch, r.Base)
+		line := fmt.Sprintf("  %s: rebase %s on %s", r.Name, r.Branch, cmp.Or(onto[r.Name], r.Base))
 		if len(r.ConflictFiles) > 0 {
 			line += " (conflicts: " + strings.Join(r.ConflictFiles, ", ") + ")"
 		}

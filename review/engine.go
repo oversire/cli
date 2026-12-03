@@ -549,6 +549,7 @@ func (e *Engine) bound(key string) (wire.WorktreeBinding, bool) {
 // groupOf gives the group of key: the bound folder first, then <root>/.wt/<key>. A key in parent mode gives the
 // group of its parent, with the key of the parent.
 func (e *Engine) groupOf(ctx context.Context, key string) (group, bool) {
+	orig := strings.ToUpper(key)
 	seen := map[string]bool{}
 	for {
 		key = strings.ToUpper(key)
@@ -560,11 +561,40 @@ func (e *Engine) groupOf(ctx context.Context, key string) (group, bool) {
 		}
 		if ok {
 			if g, ok := readBound(b, key); ok {
-				return g, true
+				return e.withMode(orig, g), true
 			}
 		}
-		return findGroup(e.allRoots(ctx), key)
+		g, ok := findGroup(e.allRoots(ctx), key)
+		if !ok {
+			return g, false
+		}
+		return e.withMode(orig, g), true
 	}
+}
+
+// withMode sets the PR mode and the PR bases of g from the code review record of key. A record with no mode gives
+// way to the record of the group key: a sub-item in parent mode has the group of its parent. Do not call it with e.mu held.
+func (e *Engine) withMode(key string, g group) group {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := e.recs[id(wire.ReviewCode, key)]
+	if r == nil || r.Mode == "" {
+		if p := e.recs[id(wire.ReviewCode, g.Key())]; p != nil {
+			r = p
+		}
+	}
+	g.pr, g.prBase = false, nil
+	if r == nil || r.Mode != wire.ReviewModePR {
+		return g
+	}
+	g.pr = true
+	g.prBase = map[string]string{}
+	for _, p := range r.PRs {
+		if p.Folder != "" && p.Base != "" {
+			g.prBase[p.Folder] = p.Base
+		}
+	}
+	return g
 }
 
 // groups gives the own-mode bound folders of this machine and the .wt groups of the roots. A folder shows once.
@@ -578,14 +608,14 @@ func (e *Engine) groups(roots []string) []group {
 			}
 			if g, ok := readBound(b, b.Key); ok && !seen[g.Dir()] {
 				seen[g.Dir()] = true
-				out = append(out, g)
+				out = append(out, e.withMode(g.Key(), g))
 			}
 		}
 	}
 	for _, g := range scanGroups(roots) {
 		if !seen[g.Dir()] {
 			seen[g.Dir()] = true
-			out = append(out, g)
+			out = append(out, e.withMode(g.Key(), g))
 		}
 	}
 	return out

@@ -299,3 +299,54 @@ func TestCacheOneComputePerGroup(t *testing.T) {
 		t.Fatalf("%d git calls for two reads, %d for one", got, one)
 	}
 }
+
+func TestCacheRecomputesAfterFetch(t *testing.T) {
+	t.Parallel()
+	w, _, wt, bare := staleRig(t)
+	r, _ := countRig(t, w.root)
+	pr := prOf("app", "app-1", w.git(wt, "rev-parse", "HEAD"), 7, wire.PROpen)
+	if _, err := r.Ready(context.Background(), "APP-1", wire.ReviewReady{Mode: wire.ReviewModePR, PRs: []wire.ReviewPR{pr}}); err != nil {
+		t.Fatal(err)
+	}
+	if s := list(t, r)[0]; s.Repos[0].Behind != 0 {
+		t.Fatalf("%+v", s.Repos[0])
+	}
+	w.originCommit(bare, "Third", map[string]string{"third.go": "package lib\n"})
+	w.git(filepath.Join(w.root, "app"), "fetch", "-q", "origin")
+	if s := list(t, r)[0]; s.Repos[0].Behind != 1 {
+		t.Fatalf("a fetch must make the entry stale: %+v", s.Repos[0])
+	}
+}
+
+func TestCacheRecomputesOnModeChange(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	g := w.group("app-1", "app")
+	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"new.go": "package lib\n"})
+	_, run := countRig(t, w.root)
+	c := NewCache(NewGit(run), nil, time.Now)
+	ctx := context.Background()
+	gr, _ := readGroup(w.root, "app-1")
+	c.Groups(ctx, []group{gr})
+	n := run.calls.Load()
+	c.Groups(ctx, []group{gr})
+	if run.calls.Load() != n {
+		t.Fatal("no change must make no git call")
+	}
+	gr.pr = true
+	c.Groups(ctx, []group{gr})
+	if run.calls.Load() == n {
+		t.Fatal("a new mode must compute again")
+	}
+	n = run.calls.Load()
+	c.Groups(ctx, []group{gr})
+	if run.calls.Load() != n {
+		t.Fatal("the same mode must make no git call")
+	}
+	gr.prBase = map[string]string{"app": "dev"}
+	c.Groups(ctx, []group{gr})
+	if run.calls.Load() == n {
+		t.Fatal("a new base must compute again")
+	}
+}

@@ -66,6 +66,26 @@ func (w *ws) repo(name string) string {
 	return dir
 }
 
+// origin makes a bare origin of the primary checkout repo, pushes main and sets the upstream. It gives the bare folder.
+func (w *ws) origin(repo string) string {
+	w.t.Helper()
+	bare := filepath.Join(w.t.TempDir(), repo+".git")
+	w.git(w.root, "init", "-q", "--bare", "-b", "main", bare)
+	dir := filepath.Join(w.root, repo)
+	w.git(dir, "remote", "add", "origin", bare)
+	w.git(dir, "push", "-q", "-u", "origin", "main")
+	return bare
+}
+
+// originCommit adds a commit to main of the bare origin through a second clone. It does not fetch in the primary.
+func (w *ws) originCommit(bare, msg string, files map[string]string) {
+	w.t.Helper()
+	clone := filepath.Join(w.t.TempDir(), "clone")
+	w.git(w.root, "clone", "-q", bare, clone)
+	w.commit(clone, msg, files)
+	w.git(clone, "push", "-q", "origin", "main")
+}
+
 // group makes .wt/<name> with a worktree on the branch name for each repo.
 func (w *ws) group(name string, repos ...string) string {
 	w.t.Helper()
