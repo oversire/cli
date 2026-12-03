@@ -34,7 +34,7 @@ const (
 )
 
 var (
-	segmentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	segmentRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	hexRe     = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 	idRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )

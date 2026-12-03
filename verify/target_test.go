@@ -167,6 +167,18 @@ func TestPushToHiddenRef(t *testing.T) {
 	}
 }
 
+func TestPushOfARepoWithNoOrigin(t *testing.T) {
+	r := newTargetRig(t)
+	rs := newLateServer(t)
+	rn := newNode(t, "mba", rs, &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), &recGit{}, nil)
+	if err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "r", Head: r.head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, filepath.Join(r.n.dir, "target", "repos", "_", "r.git"), "rev-parse", hiddenPrefix+testKey); got != r.head {
+		t.Fatalf("%s != %s", got, r.head)
+	}
+}
+
 func TestUpdateHookRefusesOtherRefs(t *testing.T) {
 	r := newTargetRig(t)
 	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":refs/heads/main"); err == nil {
