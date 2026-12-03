@@ -93,7 +93,8 @@ this_job_name() {
 
 # ci_pass sets covered when an earlier successful run of this workflow, on the same tree, ran this job (not as a skip of the guard).
 ci_pass() {
-	file="${GUARD_WORKFLOW_REF%%@*}"
+	file="${GUARD_WORKFLOW_REF:-}"
+	file="${file%%@*}"
 	file="${file##*/}"
 	[ -n "$file" ] || return 0
 	api "repos/$repo/commits/$sha" || apierr
@@ -123,7 +124,8 @@ case "$timeout" in '' | *[!0-9]*) timeout=60 ;; esac
 poll="${GUARD_POLL:-5}"
 local_status
 ci_pass
-end=$((SECONDS + timeout))
+# SECONDS counts whole seconds: add 1 so the wait is never shorter than the timeout.
+end=$((SECONDS + timeout + 1))
 while [ "$SECONDS" -lt "$end" ]; do
 	sleep "$poll"
 	local_status
