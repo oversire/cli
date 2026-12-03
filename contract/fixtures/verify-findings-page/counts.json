@@ -1,0 +1,55 @@
+{
+  "findings": [
+    {
+      "id": "vf_5e1a7c9b2d4f6081",
+      "repo": "trebi-ai/trebi-ui",
+      "detector": "noTimeout",
+      "severity": "high",
+      "state": "new",
+      "title": "Release workflow has no timeout",
+      "evidence": {
+        "runs": [
+          {
+            "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263764",
+            "minutes": 1284,
+            "at": "2026-11-20T08:00:00Z"
+          },
+          {
+            "url": "https://github.com/trebi-ai/trebi-ui/actions/runs/46930263800",
+            "minutes": 1268,
+            "at": "2026-11-22T08:00:00Z"
+          }
+        ],
+        "minutes": 2552,
+        "count": 2,
+        "note": "Two runs ran for more than 20 hours."
+      },
+      "minutes30d": 2552,
+      "fix": "workOrder",
+      "openedAt": "2026-12-03T08:00:00Z"
+    },
+    {
+      "id": "vf_6f2b8d0c3e5a7192",
+      "repo": "big-time-data/big-timer",
+      "detector": "mainAfterMerge",
+      "severity": "medium",
+      "state": "ignored",
+      "title": "CI runs again on main after the merge",
+      "evidence": {
+        "minutes": 279,
+        "count": 32
+      },
+      "minutes30d": 279,
+      "fix": "item",
+      "openedAt": "2026-12-03T08:00:00Z",
+      "reason": "The release needs a run on main.",
+      "until": "2027-01-02T00:00:00Z",
+      "changedAt": "2026-12-03T09:10:00Z"
+    }
+  ],
+  "counts": {
+    "new": 1,
+    "ignored": 1
+  },
+  "lastRun": "2026-12-03T08:00:00Z"
+}

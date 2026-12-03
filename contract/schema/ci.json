@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/ci.json",
   "title": "OverSire CI ops",
-  "description": "The CI data for the agents (OVERSIRE-542). The app writes the `ciJobs`, `ciChecks` and `ciState` docs and the `runs` doc into the mirror feed (mirror.json). The home daemon reads these bodies and answers GET /v1/ci with the answer types below. The daemon makes no vendor call. The app serves the app-call actions ci.* (app-call.json). The daemon advertises the features mirror-ci and ci in DaemonInfo.features. Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.",
+  "description": "The CI data for the agents (OVERSIRE-542). The app writes the `ciJobs`, `ciChecks`, `ciState` and `ciHistory` docs and the `runs` doc into the mirror feed (mirror.json). The home daemon reads these bodies and answers GET /v1/ci with the answer types below. The daemon makes no vendor call. The app serves the app-call actions ci.* (app-call.json). The daemon advertises the features mirror-ci and ci in DaemonInfo.features. Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.",
   "x-oversire-schema": 1,
   "$defs": {
     "Date": {
@@ -60,6 +60,17 @@
         },
         "attempt": {
           "type": "integer"
+        },
+        "headTreeId": {
+          "description": "The id of the git tree of the head commit. Two runs on one tree id run the same files.",
+          "type": "string"
+        },
+        "workflowPath": {
+          "description": "The workflow file, for example .github/workflows/release.yml.",
+          "type": "string"
+        },
+        "workflowId": {
+          "type": "string"
         }
       },
       "required": [
@@ -195,6 +206,21 @@
           "items": {
             "$ref": "#/$defs/CIStep"
           }
+        },
+        "attempt": {
+          "description": "The attempt of the run that this job belongs to.",
+          "type": "integer"
+        },
+        "createdAt": {
+          "description": "When the job entered the queue.",
+          "type": "string"
+        },
+        "labels": {
+          "description": "The runner labels that the job asked for.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -310,6 +336,56 @@
         "failures",
         "final",
         "fetchedAt"
+      ],
+      "additionalProperties": false
+    },
+    "CIHistoryEntry": {
+      "description": "One run of a CIHistoryDoc and its jobs. The jobs of all attempts, each with `attempt`. An open run has the jobs that exist now.",
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/CIRun"
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CIJob"
+          }
+        }
+      },
+      "required": [
+        "run",
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "CIHistoryDoc": {
+      "description": "The body of a `ciHistory` mirror doc: the runs of one repo that were created on one UTC day. The id is <owner>/<repo>/<yyyy-mm-dd>. A day that is too large for one doc drops the steps of the passed jobs, then splits into the ids <owner>/<repo>/<yyyy-mm-dd>/<n> (n from 1). The daemon keeps 35 days.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "final": {
+          "description": "True when no run of the day is open and the day is older than 1 day.",
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CIHistoryEntry"
+          }
+        }
+      },
+      "required": [
+        "repo",
+        "day",
+        "final",
+        "runs"
       ],
       "additionalProperties": false
     },

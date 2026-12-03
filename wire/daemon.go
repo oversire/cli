@@ -217,17 +217,19 @@ type DaemonInfo struct {
 
 // Values of DaemonInfo.Features. Open set.
 const (
-	FeatureLaunchEnv    = "launch-env"    // LaunchRequest.Env reaches the agent process
-	FeatureAgentSecrets = "agent-secrets" // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
-	FeatureAppCalls     = "app-calls"     // the /v1/app-calls routes: the oversire commands that the app runs
-	FeatureMirror       = "mirror"        // the /v1/mirror routes: the mirror feed for the client apps
-	FeatureMemberCalls  = "member-calls"  // the /v1/member-calls routes: the clicks of a client app
-	FeatureMirrorCI     = "mirror-ci"     // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
-	FeatureCI           = "ci"            // the /v1/ci routes: CI reads and wait
-	FeatureCIRedirect   = "ci-redirect"   // the /v1/hooks/settings routes: the switch for the CI poll refusal
-	FeatureVerify       = "verify"        // the /v1/verify routes and HookSettings.VerifyRedirect
-	FeatureCIActions    = "ci-actions"    // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
-	FeatureLinks        = "links"         // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
+	FeatureLaunchEnv      = "launch-env"      // LaunchRequest.Env reaches the agent process
+	FeatureAgentSecrets   = "agent-secrets"   // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
+	FeatureAppCalls       = "app-calls"       // the /v1/app-calls routes: the oversire commands that the app runs
+	FeatureMirror         = "mirror"          // the /v1/mirror routes: the mirror feed for the client apps
+	FeatureMemberCalls    = "member-calls"    // the /v1/member-calls routes: the clicks of a client app
+	FeatureMirrorCI       = "mirror-ci"       // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
+	FeatureCIHistory      = "ci-history"      // the mirror kind ciHistory: 35 days of runs with jobs
+	FeatureVerifyFindings = "verify-findings" // the /v1/verify/findings routes and the frame verifyFinding
+	FeatureCI             = "ci"              // the /v1/ci routes: CI reads and wait
+	FeatureCIRedirect     = "ci-redirect"     // the /v1/hooks/settings routes: the switch for the CI poll refusal
+	FeatureVerify         = "verify"          // the /v1/verify routes and HookSettings.VerifyRedirect
+	FeatureCIActions      = "ci-actions"      // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
+	FeatureLinks          = "links"           // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 )
 
 // UpdateStatus is the last self-update check of a daemon.

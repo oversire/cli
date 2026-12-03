@@ -1,0 +1,165 @@
+{
+  "repo": "oversire/cli",
+  "day": "2026-11-20",
+  "final": true,
+  "runs": [
+    {
+      "run": {
+        "id": "46001",
+        "name": "CI",
+        "displayTitle": "Add the CI history",
+        "status": "completed",
+        "conclusion": "success",
+        "headBranch": "main",
+        "headSha": "3a963d879b800c1d4e1079ac3a3d611e25fd6f44",
+        "event": "push",
+        "url": "https://github.com/oversire/cli/actions/runs/46001",
+        "updatedAt": "2026-11-20T09:06:10Z",
+        "createdAt": "2026-11-20T09:00:00Z",
+        "startedAt": "2026-11-20T09:00:04Z",
+        "number": 310,
+        "workflowName": "CI",
+        "actorLogin": "flarco",
+        "attempt": 1,
+        "headTreeId": "d1e9cc984cbe7ed18a026945c128a4b4d3ae107b",
+        "workflowPath": ".github/workflows/ci.yml",
+        "workflowId": "1204"
+      },
+      "jobs": [
+        {
+          "id": "97001",
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97001",
+          "startedAt": "2026-11-20T09:00:09Z",
+          "completedAt": "2026-11-20T09:06:05Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 1,
+          "createdAt": "2026-11-20T09:00:02Z",
+          "labels": [
+            "macos-14"
+          ],
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "startedAt": "2026-11-20T09:00:09Z",
+              "completedAt": "2026-11-20T09:00:11Z"
+            },
+            {
+              "name": "Cache Go modules",
+              "status": "completed",
+              "conclusion": "success",
+              "startedAt": "2026-11-20T09:00:11Z",
+              "completedAt": "2026-11-20T09:00:20Z"
+            },
+            {
+              "name": "go test ./...",
+              "status": "completed",
+              "conclusion": "success",
+              "startedAt": "2026-11-20T09:00:20Z",
+              "completedAt": "2026-11-20T09:06:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": "46002",
+        "name": "CI",
+        "displayTitle": "Add the CI history",
+        "status": "completed",
+        "conclusion": "success",
+        "headBranch": "flarco/ci-history",
+        "headSha": "3a963d879b800c1d4e1079ac3a3d611e25fd6f44",
+        "event": "pull_request",
+        "url": "https://github.com/oversire/cli/actions/runs/46002",
+        "updatedAt": "2026-11-20T09:06:40Z",
+        "createdAt": "2026-11-20T09:00:01Z",
+        "startedAt": "2026-11-20T09:00:05Z",
+        "number": 311,
+        "workflowName": "CI",
+        "actorLogin": "flarco",
+        "attempt": 1,
+        "headTreeId": "d1e9cc984cbe7ed18a026945c128a4b4d3ae107b",
+        "workflowPath": ".github/workflows/ci.yml",
+        "workflowId": "1204"
+      },
+      "jobs": [
+        {
+          "id": "97002",
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97002",
+          "startedAt": "2026-11-20T09:00:10Z",
+          "completedAt": "2026-11-20T09:06:30Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 1,
+          "createdAt": "2026-11-20T09:00:03Z",
+          "labels": [
+            "macos-14"
+          ]
+        }
+      ]
+    },
+    {
+      "run": {
+        "id": "46003",
+        "name": "CI",
+        "displayTitle": "Fix the flaky test",
+        "status": "completed",
+        "conclusion": "success",
+        "headBranch": "main",
+        "headSha": "8e2f6a1b9c4d7e0f3a5b8c1d4e7f0a3b6c9d2e5f",
+        "event": "push",
+        "url": "https://github.com/oversire/cli/actions/runs/46003",
+        "updatedAt": "2026-11-20T14:41:00Z",
+        "createdAt": "2026-11-20T14:30:00Z",
+        "startedAt": "2026-11-20T14:30:03Z",
+        "number": 312,
+        "workflowName": "CI",
+        "actorLogin": "flarco",
+        "attempt": 2,
+        "headTreeId": "5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c",
+        "workflowPath": ".github/workflows/ci.yml",
+        "workflowId": "1204"
+      },
+      "jobs": [
+        {
+          "id": "97003",
+          "name": "test",
+          "status": "completed",
+          "conclusion": "failure",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97003",
+          "startedAt": "2026-11-20T14:30:08Z",
+          "completedAt": "2026-11-20T14:36:00Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 1,
+          "createdAt": "2026-11-20T14:30:01Z",
+          "labels": [
+            "macos-14"
+          ]
+        },
+        {
+          "id": "97004",
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/oversire/cli/actions/runs/0/job/97004",
+          "startedAt": "2026-11-20T14:38:05Z",
+          "completedAt": "2026-11-20T14:40:50Z",
+          "runnerName": "GitHub Actions 1",
+          "attempt": 2,
+          "createdAt": "2026-11-20T14:38:00Z",
+          "labels": [
+            "macos-14"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,231 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/oversire/cli/verify/finding"
+	"github.com/oversire/cli/wire"
+)
+
+const findingsUsage = `usage:
+  oversire verify findings [--state S]... [--repo R]... [--org O]... [--limit N] [--json]
+  oversire verify findings show ID [--json]
+  oversire verify findings ignore ID --reason TEXT [--days N | --always] [--json]
+  oversire verify findings state ID new|open|inProgress [--item KEY] [--json]
+  oversire verify findings run [--json]
+A finding is a pattern of CI waste that the home daemon found in 30 days of history. The daemon runs the detectors each hour.
+--by agent marks a change as one of an agent. The default is agent when CLAUDE_CODE_SESSION_ID is set, else human.`
+
+func findingsUsageErr() error { return &exitError{2, errors.New(findingsUsage)} }
+
+// verifyFindings holds the commands of `oversire verify findings`.
+func (c *cli) verifyFindings(ctx context.Context, rest []string) error {
+	if len(rest) > 0 {
+		switch rest[0] {
+		case "show":
+			return c.findingShow(ctx, rest[1:])
+		case "ignore":
+			return c.findingIgnore(ctx, rest[1:])
+		case "state":
+			return c.findingState(ctx, rest[1:])
+		case "run":
+			return c.findingRun(ctx, rest[1:])
+		}
+	}
+	return c.findingList(ctx, rest)
+}
+
+func (c *cli) findingFlags(name string, args []string, setup func(fs *flag.FlagSet)) (*flag.FlagSet, *bool, *string, []string, error) {
+	fs := flag.NewFlagSet("verify findings "+name, flag.ContinueOnError)
+	fs.SetOutput(new(strings.Builder))
+	asJSON := fs.Bool("json", false, "print JSON")
+	by := fs.String("by", defaultBy(), "human or agent")
+	if setup != nil {
+		setup(fs)
+	}
+	pos, err := workerParse(fs, args)
+	return fs, asJSON, by, pos, err
+}
+
+func defaultBy() string {
+	if os.Getenv("CLAUDE_CODE_SESSION_ID") != "" {
+		return string(wire.ByAgent)
+	}
+	return string(wire.ByHuman)
+}
+
+func (c *cli) findingList(ctx context.Context, args []string) error {
+	var states, repos, orgs stringList
+	var limit *int
+	_, asJSON, _, pos, err := c.findingFlags("", args, func(fs *flag.FlagSet) {
+		fs.Var(&states, "state", "new, open, inProgress, fixed or ignored")
+		fs.Var(&repos, "repo", "owner/name")
+		fs.Var(&orgs, "org", "owner")
+		limit = fs.Int("limit", 0, "the most findings")
+	})
+	if err != nil || len(pos) > 0 {
+		return findingsUsageErr()
+	}
+	q := url.Values{"state": states, "repo": repos, "org": orgs}
+	if *limit > 0 {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var page wire.VerifyFindingsPage
+	if err := d.call(ctx, http.MethodGet, "/v1/verify/findings?"+q.Encode(), nil, &page); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(page)
+	}
+	if len(page.Findings) == 0 {
+		fmt.Fprintln(c.out, "No findings.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSEVERITY\tSTATE\tMIN/30D\tREPO\tTITLE")
+	for _, f := range page.Findings {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%.0f\t%s\t%s\n", f.ID, f.Severity, f.State, f.Minutes30d, f.Repo, f.Title)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if page.Next != "" {
+		fmt.Fprintf(c.out, "More findings follow. Use --limit.\n")
+	}
+	return nil
+}
+
+func (c *cli) findingID(args []string, setup func(fs *flag.FlagSet)) (id string, asJSON *bool, by *string, err error) {
+	_, asJSON, by, pos, err := c.findingFlags("id", args, setup)
+	if err != nil || len(pos) != 1 {
+		return "", nil, nil, findingsUsageErr()
+	}
+	return pos[0], asJSON, by, nil
+}
+
+func (c *cli) findingShow(ctx context.Context, args []string) error {
+	id, asJSON, _, err := c.findingID(args, nil)
+	if err != nil {
+		return err
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var f wire.VerifyFinding
+	if err := d.call(ctx, http.MethodGet, "/v1/verify/findings/"+url.PathEscape(id), nil, &f); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(f)
+	}
+	c.printFinding(f)
+	return nil
+}
+
+func (c *cli) printFinding(f wire.VerifyFinding) {
+	fmt.Fprintf(c.out, "%s  %s  %s\n%s\n", f.ID, f.Severity, f.State, f.Title)
+	fmt.Fprintf(c.out, "Repo: %s\nDetector: %s\nRule: %s\n", f.Repo, f.Detector, f.Rule)
+	fmt.Fprintf(c.out, "Waste: %.0f min in 30 days (%d runs)\n", f.Minutes30d, f.Evidence.Count)
+	if f.Evidence.Note != "" {
+		fmt.Fprintln(c.out, f.Evidence.Note)
+	}
+	for _, r := range f.Evidence.Runs {
+		fmt.Fprintf(c.out, "  %.1f min  %s\n", r.Minutes, r.URL)
+	}
+	if f.Reason != "" {
+		fmt.Fprintf(c.out, "Reason: %s\n", f.Reason)
+	}
+	if f.Until != nil {
+		fmt.Fprintf(c.out, "Ignored until: %s\n", f.Until.Format(time.RFC3339))
+	}
+	if f.Item != "" {
+		fmt.Fprintf(c.out, "Item: %s\n", f.Item)
+	}
+}
+
+func (c *cli) setFindingState(ctx context.Context, id, by string, patch wire.VerifyFindingPatch, asJSON bool) error {
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var f wire.VerifyFinding
+	if err := d.call(ctx, http.MethodPost, "/v1/verify/findings/"+url.PathEscape(id)+"/state?by="+url.QueryEscape(by), patch, &f); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.ciJSON(f)
+	}
+	fmt.Fprintf(c.out, "%s is now %s.\n", f.ID, f.State)
+	return nil
+}
+
+func (c *cli) findingIgnore(ctx context.Context, args []string) error {
+	var reason *string
+	var days *int
+	var always *bool
+	id, asJSON, by, err := c.findingID(args, func(fs *flag.FlagSet) {
+		reason = fs.String("reason", "", "why the finding stays")
+		days = fs.Int("days", 0, "ignore for this number of days")
+		always = fs.Bool("always", false, "ignore with no end")
+	})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*reason) == "" || *always == (*days > 0) {
+		return &exitError{2, errors.New("Give --reason and one of --days N or --always.")}
+	}
+	patch := wire.VerifyFindingPatch{State: wire.FindingIgnored, Reason: *reason}
+	if !*always {
+		until := time.Now().Add(time.Duration(*days) * 24 * time.Hour).UTC()
+		patch.Until = &until
+	}
+	return c.setFindingState(ctx, id, *by, patch, *asJSON)
+}
+
+func (c *cli) findingState(ctx context.Context, args []string) error {
+	var item *string
+	_, asJSON, by, pos, err := c.findingFlags("state", args, func(fs *flag.FlagSet) { item = fs.String("item", "", "the tracker item that fixes the finding") })
+	if err != nil || len(pos) != 2 {
+		return findingsUsageErr()
+	}
+	return c.setFindingState(ctx, pos[0], *by, wire.VerifyFindingPatch{State: wire.VerifyFindingState(pos[1]), Item: *item}, *asJSON)
+}
+
+func (c *cli) findingRun(ctx context.Context, args []string) error {
+	_, asJSON, _, pos, err := c.findingFlags("run", args, nil)
+	if err != nil || len(pos) > 0 {
+		return findingsUsageErr()
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var rep finding.Report
+	if err := d.call(ctx, http.MethodPost, "/v1/verify/findings/run", struct{}{}, &rep); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(rep)
+	}
+	if rep.Skipped != "" {
+		fmt.Fprintln(c.out, rep.Skipped)
+		return nil
+	}
+	fmt.Fprintf(c.out, "%d detectors found %d candidates: %d opened, %d opened again, %d fixed.\n", rep.Detectors, rep.Candidates, rep.Opened, rep.Changed, rep.Fixed)
+	return nil
+}

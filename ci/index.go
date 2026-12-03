@@ -136,7 +136,7 @@ func (x *Index) Run(ctx context.Context) error {
 	}
 }
 
-var feedKinds = []wire.MirrorKind{wire.MirrorRuns, wire.MirrorPRs, wire.MirrorCIJobs, wire.MirrorCIChecks, wire.MirrorCIState}
+var feedKinds = []wire.MirrorKind{wire.MirrorRuns, wire.MirrorPRs, wire.MirrorCIJobs, wire.MirrorCIChecks, wire.MirrorCIState, wire.MirrorCIHistory}
 
 // sync reads all pages after the last cursor.
 func (x *Index) sync() {
@@ -223,6 +223,16 @@ func (x *Index) applyDoc(d wire.MirrorDoc) error {
 			return err
 		}
 		x.jobs[d.ID] = b
+		return x.book.PutJobs(b.Repo, b.Run, b.Attempt, b.Jobs)
+	case wire.MirrorCIHistory:
+		if d.Deleted {
+			return nil
+		}
+		var b wire.CIHistoryDoc
+		if err := json.Unmarshal(d.Body, &b); err != nil {
+			return err
+		}
+		return x.putHistory(b, d.ID)
 	case wire.MirrorCIChecks:
 		if d.Deleted {
 			delete(x.checks, d.ID)
@@ -612,4 +622,34 @@ func (x *Index) Failures(repo, id string, att int) (wire.CIFailuresAnswer, error
 		f = []wire.CIFailureView{}
 	}
 	return wire.CIFailuresAnswer{Repo: repo, Run: id, Attempt: att, Failures: f, CIFreshness: x.Freshness(repo)}, nil
+}
+
+// putHistory writes the runs and the jobs of a `ciHistory` doc to the Book. The doc id tells the part of a large day.
+func (x *Index) putHistory(d wire.CIHistoryDoc, id string) error {
+	runs := make([]wire.CIRun, len(d.Runs))
+	for i, e := range d.Runs {
+		runs[i] = e.Run
+	}
+	if err := x.book.PutRuns(d.Repo, runs); err != nil {
+		return err
+	}
+	for _, e := range d.Runs {
+		byAttempt := map[int][]wire.CIJob{}
+		for _, j := range e.Jobs {
+			if j.Attempt == 0 {
+				j.Attempt = max(e.Run.Attempt, 1)
+			}
+			byAttempt[j.Attempt] = append(byAttempt[j.Attempt], j)
+		}
+		for a, jobs := range byAttempt {
+			if err := x.book.PutJobs(d.Repo, e.Run.ID, a, jobs); err != nil {
+				return err
+			}
+		}
+	}
+	part := 0
+	if strings.Count(strings.TrimPrefix(id, d.Repo+"/"), "/") > 0 {
+		part = 1
+	}
+	return x.book.PutHistoryDay(d.Repo, d.Day, d.Final, part)
 }

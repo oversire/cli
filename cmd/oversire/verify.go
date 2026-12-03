@@ -24,6 +24,7 @@ const verifyUsage = `Usage:
   oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
   oversire verify show RUN [--log] [--json]
   oversire verify cancel RUN
+  oversire verify findings [--state S]... [--repo R]... [--json]   list the CI waste that the daemon found
   The exit code is the exit code of the command. A timeout gives 124. A cancel gives 130.`
 
 const (
@@ -97,6 +98,8 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 			return c.verifyShow(ctx, args[1:])
 		case "cancel":
 			return c.verifyCancel(ctx, args[1:])
+		case "findings":
+			return c.verifyFindings(ctx, args[1:])
 		}
 	}
 	return c.verifyRun(ctx, args)
