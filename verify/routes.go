@@ -22,21 +22,22 @@ func (b *Broker) Routes() []server.Route {
 		{Pattern: "POST /v1/verify/runs", Access: server.LoopbackOnly, Handle: b.post},
 		{Pattern: "GET /v1/verify/runs", Access: server.Member, Handle: b.list},
 		{Pattern: "GET /v1/verify/runs/{id}", Access: server.Member, Handle: b.get},
-		{Pattern: "GET /v1/verify/runs/{id}/log", Access: server.Member, Handle: server.RefuseDaemon("A daemon cannot read the log of a run.", b.readLog)},
+		{Pattern: "GET /v1/verify/runs/{id}/log", Access: server.Member, Handle: b.readLog},
 		{Pattern: "DELETE /v1/verify/runs/{id}/waiters/{waiter}", Access: server.LoopbackOnly, Handle: b.leave},
 		{Pattern: "POST /v1/verify/runs/{id}/cancel", Access: server.LoopbackOnly, Handle: b.cancel},
 		{Pattern: "GET /v1/verify/load", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			server.WriteJSON(w, http.StatusOK, b.Load())
+			l := b.Load()
+			if l.TakeRemote {
+				l.Toolchains = b.Toolchains(r.Context())
+			}
+			server.WriteJSON(w, http.StatusOK, l)
 		}},
 	}
 }
 
-// view hides the command line from a caller that is not on loopback.
+// view hides the command line from a caller that is not trusted and does not run the command.
 func view(r *http.Request, run wire.VerifyRun) wire.VerifyRun {
-	if c, _ := server.CallerFrom(r.Context()); c.Loopback {
-		return run
-	}
-	return run.Summary()
+	return visible(callerOf(r), run)
 }
 
 func (b *Broker) post(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +64,7 @@ func (b *Broker) list(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, maxLimit)
 	}
-	page, err := b.ledger.List(r.Context(), ListQuery{Repo: q.Get("repo"), State: q.Get("state"), After: q.Get("after"), Limit: limit})
+	page, err := b.List(r.Context(), ListQuery{Repo: q.Get("repo"), State: q.Get("state"), After: q.Get("after"), Limit: limit})
 	if err != nil {
 		server.Fail(w, notFound(err))
 		return

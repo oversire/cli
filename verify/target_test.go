@@ -1,0 +1,347 @@
+//go:build !windows
+
+package verify
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+const testKey = "abababababababababababababababababababababababababababababababab"
+
+// recGit records the calls of a requester and runs real git.
+type recGit struct {
+	mu    sync.Mutex
+	calls [][]string
+	envs  [][]string
+}
+
+func (g *recGit) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	g.mu.Lock()
+	g.calls, g.envs = append(g.calls, args), append(g.envs, env)
+	g.mu.Unlock()
+	return NewGit().Run(ctx, dir, env, args...)
+}
+
+// targetRig is a target daemon that takes runs, and a source repo.
+type targetRig struct {
+	n    *node
+	src  string
+	head string
+}
+
+func newTargetRig(t *testing.T) *targetRig {
+	t.Helper()
+	srv := newLateServer(t)
+	n := newNode(t, "mbt", srv, &fakeGroup{self: "mbt", home: "mbt"}, Exec{}, NewGit(), nil)
+	n.take.Store(true)
+	src := repo(t)
+	write(t, src, "b.txt", "bee\n")
+	write(t, src, ".gitignore", "out/\n.build/\n")
+	git(t, src, "add", "-A")
+	git(t, src, "commit", "-q", "-m", "second")
+	return &targetRig{n: n, src: src, head: git(t, src, "rev-parse", "HEAD")}
+}
+
+func (r *targetRig) url() string { return r.n.srv.URL + "/v1/verify/git/o/r.git" }
+
+// rawPush runs git push as a requester does: the token is in the env.
+func rawPush(t *testing.T, src, url, token, refspec string) error {
+	t.Helper()
+	cmd := exec.Command("git", "-C", src, "push", "--no-verify", "--force", url, refspec)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer "+token)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return &pushError{err, string(out)}
+	}
+	return nil
+}
+
+type pushError struct {
+	err error
+	out string
+}
+
+func (e *pushError) Error() string { return e.err.Error() + ": " + e.out }
+
+func (r *targetRig) bare() string { return filepath.Join(r.n.dir, "target", "repos", "o", "r.git") }
+
+func mkTar(t *testing.T, files map[string]string, deleted ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	add := func(name, body string) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write([]byte(body))
+	}
+	for n, b := range files {
+		add(n, b)
+	}
+	add(deletedList, strings.Join(deleted, "\n"))
+	tw.Close()
+	return buf.Bytes()
+}
+
+// send pushes the commit and asks the target for a run. It gives the status of the run request.
+func (r *targetRig) send(t *testing.T, id string, files bool, argv ...string) int {
+	t.Helper()
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) == 0 {
+		argv = []string{"sh", "-c", "true"}
+	}
+	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Files: files}
+	return call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil)
+}
+
+func (r *targetRig) sendFiles(t *testing.T, id string, body []byte) int {
+	t.Helper()
+	req, _ := http.NewRequest("PUT", r.n.srv.URL+"/v1/verify/remote/"+id+"/files", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// finish waits for the run and for its slot.
+func (r *targetRig) finish(t *testing.T, id string) wire.VerifyRun {
+	t.Helper()
+	run, err := r.n.b.Wait(context.Background(), id, 30*time.Second)
+	if err != nil || !run.State.Done() {
+		t.Fatalf("%v %+v", err, run)
+	}
+	for range 2000 {
+		r.n.target.mu.Lock()
+		busy := len(r.n.target.inUse)
+		r.n.target.mu.Unlock()
+		if busy == 0 {
+			return run
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the slot stayed in use")
+	return run
+}
+
+func TestPushToHiddenRef(t *testing.T) {
+	r := newTargetRig(t)
+	rec := &recGit{}
+	rs := newLateServer(t)
+	rn := newNode(t, "mba", rs, &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), rec, nil)
+	in := Input{Root: r.src, Repo: "o/r", Head: r.head}
+	if err := rn.b.push(context.Background(), in, r.n.srv.URL, "tok-mba", testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != r.head {
+		t.Fatalf("%s != %s", got, r.head)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.calls) != 1 || rec.calls[0][0] != "push" {
+		t.Fatalf("%v", rec.calls)
+	}
+	for _, a := range rec.calls[0] {
+		if strings.Contains(a, "tok-mba") || strings.Contains(a, "Bearer") {
+			t.Fatalf("the token is in argv: %v", rec.calls[0])
+		}
+	}
+	if !strings.Contains(strings.Join(rec.envs[0], "\n"), "GIT_CONFIG_VALUE_0=Authorization: Bearer tok-mba") {
+		t.Fatalf("%v", rec.envs[0])
+	}
+}
+
+func TestUpdateHookRefusesOtherRefs(t *testing.T) {
+	r := newTargetRig(t)
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":refs/heads/main"); err == nil {
+		t.Fatal("the push to refs/heads/main worked")
+	}
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitRouteIsForDaemonsWhenTakeRemoteIsOn(t *testing.T) {
+	r := newTargetRig(t)
+	if code := call(t, "GET", r.url()+"/info/refs?service=git-receive-pack", "app", nil, nil); code != 403 {
+		t.Fatalf("app: %d", code)
+	}
+	r.n.take.Store(false)
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err == nil {
+		t.Fatal("the push worked with take remote off")
+	}
+	if code := call(t, "GET", r.n.srv.URL+"/v1/verify/git/o/..%2fx.git/info/refs", "tok-mba", nil, nil); code != 400 && code != 404 && code != 403 {
+		t.Fatalf("path: %d", code)
+	}
+}
+
+func TestFilesTarAppliesChangesAndDeletes(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_files", true); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	body := mkTar(t, map[string]string{"a.txt": "edited\n", "c.txt": "new\n"}, "b.txt")
+	if code := r.sendFiles(t, "vr_files", body); code != http.StatusNoContent {
+		t.Fatalf("%d", code)
+	}
+	run := r.finish(t, "vr_files")
+	if run.State != wire.VerifyPassed || run.Machine != "mbt" || run.Requester != "mba" || run.Dir == "" {
+		t.Fatalf("%+v", run)
+	}
+	for name, want := range map[string]string{"a.txt": "edited\n", "c.txt": "new\n"} {
+		if b, err := os.ReadFile(filepath.Join(run.Dir, name)); err != nil || string(b) != want {
+			t.Fatalf("%s: %q %v", name, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(run.Dir, "b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("b.txt stayed: %v", err)
+	}
+}
+
+func TestFilesTarRefusesBadPaths(t *testing.T) {
+	r := newTargetRig(t)
+	for i, name := range []string{"../x", "/etc/x", "sub/../../x", ".git/hooks/pre-commit"} {
+		id := "vr_bad" + string(rune('a'+i))
+		if code := r.send(t, id, true); code != http.StatusAccepted {
+			t.Fatalf("%s: %d", name, code)
+		}
+		if code := r.sendFiles(t, id, mkTar(t, map[string]string{name: "x"})); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", name, code)
+		}
+		if run := r.finish(t, id); run.State != wire.VerifyError {
+			t.Fatalf("%s: %s", name, run.State)
+		}
+	}
+	if err := applyTarBytes(t, map[string]string{"link/x": "x"}); err == nil {
+		t.Fatal("a file went through a link")
+	}
+}
+
+// applyTarBytes applies a tar to a folder with a link that points outside.
+func applyTarBytes(t *testing.T, files map[string]string) error {
+	t.Helper()
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "f.tar")
+	os.WriteFile(f, mkTar(t, files), 0o600)
+	err := applyTar(f, root)
+	if _, serr := os.Stat(filepath.Join(outside, "x")); serr == nil {
+		t.Fatal("the file went outside")
+	}
+	return err
+}
+
+func TestSlotKeepsIgnoredFolders(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_s1", false); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	first := r.finish(t, "vr_s1")
+	write(t, first.Dir, ".build/cache", "warm")
+	write(t, first.Dir, "junk.txt", "junk")
+	if code := r.send(t, "vr_s2", false); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	second := r.finish(t, "vr_s2")
+	if second.Dir != first.Dir {
+		t.Fatalf("%s != %s", second.Dir, first.Dir)
+	}
+	if _, err := os.Stat(filepath.Join(second.Dir, ".build", "cache")); err != nil {
+		t.Fatalf("the ignored folder went: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(second.Dir, "junk.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the untracked file stayed: %v", err)
+	}
+	if w := r.n.target.Warm(); len(w) != 1 || w[0] != "o/r" {
+		t.Fatalf("%v", w)
+	}
+}
+
+func TestRemoteRefusesWhenTakeRemoteOff(t *testing.T) {
+	r := newTargetRig(t)
+	r.n.take.Store(false)
+	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_off", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
+	var e struct{ Error string }
+	_ = e
+	if code := call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil); code != http.StatusConflict {
+		t.Fatalf("%d", code)
+	}
+	if code := call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "app", rem, nil); code != http.StatusForbidden {
+		t.Fatalf("app: %d", code)
+	}
+}
+
+func TestRemoteRefusals(t *testing.T) {
+	r := newTargetRig(t)
+	post := func(rem wire.VerifyRemote) int {
+		return call(t, "POST", r.n.srv.URL+"/v1/verify/remote", "tok-mba", rem, nil)
+	}
+	base := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_x", Key: testKey, Repo: "o/r"}, Argv: []string{"true"}, Head: r.head}
+	if code := post(base); code != http.StatusConflict {
+		t.Fatalf("no ref: %d", code)
+	}
+	bad := base
+	bad.Run.ID = "../x"
+	if code := post(bad); code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", code)
+	}
+	tc := base
+	tc.Run.Toolchains = []wire.VerifyToolchain{{Name: "go", Version: "9.9"}}
+	if code := post(tc); code != http.StatusConflict {
+		t.Fatalf("toolchain: %d", code)
+	}
+	env := base
+	env.Env = map[string]string{"SECRET": "x"}
+	if code := post(env); code != http.StatusConflict {
+		t.Fatalf("env: %d", code)
+	}
+}
+
+func TestTargetPruneDropsOldRefs(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_p1", false); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	r.finish(t, "vr_p1")
+	ref := hiddenPrefix + testKey
+	has := func() bool {
+		return exec.Command("git", "-C", r.bare(), "rev-parse", "--verify", "-q", ref).Run() == nil
+	}
+	now := time.Now()
+	if err := r.n.target.Prune(context.Background(), now.Add(refKeep-time.Hour)); err != nil || !has() {
+		t.Fatalf("%v %v", err, has())
+	}
+	if err := r.n.target.Prune(context.Background(), now.Add(refKeep+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if has() {
+		t.Fatal("the old ref stayed")
+	}
+	if len(r.n.target.Warm()) != 1 {
+		t.Fatal("the slot went too early")
+	}
+	if err := r.n.target.Prune(context.Background(), now.Add(slotKeep+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if w := r.n.target.Warm(); len(w) != 0 {
+		t.Fatalf("%v", w)
+	}
+}

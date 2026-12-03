@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/shellcmd"
 	"github.com/oversire/cli/wire"
@@ -30,6 +32,9 @@ type Options struct {
 	EnvNames   func() []string // the env vars that each key covers
 	Grace      time.Duration   // 5 min: how long a run goes on with no waiter
 	KeepFor    time.Duration   // 35 days
+	TakeRemote func() bool     // true when other machines can send heavy runs here
+	Warm       func() []string // owner/name of the repos with a slot checkout here
+	TmpDir     string          // for the files that go to another machine; empty is the system temp folder
 }
 
 // RunRows writes the event row of a run that ended (capture.VerifyRows).
@@ -45,10 +50,15 @@ const (
 	defaultKeep   = 35 * 24 * time.Hour
 	logChunk      = 256 << 10
 	sweepInterval = time.Second
+	expireEvery   = 30 * time.Second
+	beatEvery     = 30 * time.Second
 )
 
 // Broker runs the test commands of all agents on this machine. It has one queue, one run for each key and a ledger.
 type Broker struct {
+	// OnPrune runs each hour with the prune of the ledger.
+	OnPrune func(ctx context.Context, now time.Time)
+
 	o        Options
 	keyer    *Keyer
 	ledger   *Ledger
@@ -60,6 +70,10 @@ type Broker struct {
 	notify   func(any)
 	clock    func() time.Time
 	log      *slog.Logger
+	home     *HomeClient // nil: no group ledger
+	place    *Placer     // nil: no remote runs
+	outbox   *Outbox
+	after    func(time.Duration) <-chan time.Time // time.After; a test swaps it
 
 	started    time.Time
 	base       context.Context
@@ -82,13 +96,20 @@ type liveRun struct {
 	waiters    map[string]bool
 	graceUntil time.Time
 	reason     string // why the broker stops the run
+	remote     string // the machine that runs it; "" is this machine
+	in         Input  // for a run that goes to another machine
+	remoteEnv  map[string]string
+	relDir     string                                                            // the sub folder of the command in the repo; for a run that another machine placed here
+	slot       func()                                                            // a slot that the target took already
+	prepare    func(ctx context.Context) (dir string, cleanup func(), err error) // sets up the folder of a run that another machine placed here
 	cancel     context.CancelFunc
 	done       chan struct{} // closed when the run has ended
 	changed    chan struct{} // closed and replaced at each log write
 }
 
-// NewBroker makes a broker. rows, sessions and notify can be nil.
-func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, rows RunRows, sessions Sessions, notify func(any), clock func() time.Time, log *slog.Logger) *Broker {
+// NewBroker makes a broker. rows, sessions, notify, home, place and outbox can be nil. With no home, the ledger is local only.
+func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, rows RunRows, sessions Sessions, notify func(any), clock func() time.Time, log *slog.Logger,
+	home *HomeClient, place *Placer, outbox *Outbox) *Broker {
 	if clock == nil {
 		clock = time.Now
 	}
@@ -97,6 +118,7 @@ func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, r
 	}
 	o.Grace, o.KeepFor = cmp.Or(o.Grace, defaultGrace), cmp.Or(o.KeepFor, defaultKeep)
 	b := &Broker{o: o, keyer: k, ledger: l, logs: logs, queue: q, runner: r, rows: rows, sessions: sessions, notify: notify, clock: clock, log: log,
+		home: home, place: place, outbox: outbox, after: time.After,
 		live: map[string]*liveRun{}, flights: map[string]*liveRun{}}
 	b.started = clock()
 	b.base, b.baseCancel = context.WithCancel(context.Background())
@@ -136,6 +158,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	}
 	root := dir
 	in, err := b.keyer.Input(ctx, req, b.envNames())
+	haveInput := err == nil
 	switch {
 	case err == nil:
 		run.Key, run.Repo, run.Tree, run.Head, run.Clean = in.Key(), in.Repo, in.Tree, in.Head, in.Clean
@@ -157,8 +180,34 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		}
 	}
 
+	// The home ledger answers for a key. A build command stays with the local ledger: its product is in one folder.
+	viaHome := b.home != nil && run.Key != "" && !build
+	if viaHome {
+		ans, err := b.claim(ctx, wire.VerifyClaim{Key: run.Key, Repo: run.Repo, Machine: b.o.Machine, Tree: run.Tree, Full: req.Full, Fresh: req.Fresh})
+		switch {
+		case err == nil:
+			if a, done := b.answerClaim(ans); done {
+				return a, nil
+			}
+			run.ID = ans.Run.ID
+		case homeGone(err):
+			b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
+			viaHome = false
+		default:
+			return wire.VerifyRunAnswer{}, err
+		}
+	}
+
+	machine := ""
+	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.Heavy(ctx, in, req.Full) {
+		machine, _ = b.place.Pick(ctx, in)
+		if machine != "" {
+			run.Machine = machine
+		}
+	}
+
 	b.mu.Lock()
-	if flight != "" {
+	if flight != "" && !viaHome {
 		if !req.Fresh {
 			pass, ok, err := b.ledger.Pass(ctx, run.Key)
 			if err != nil {
@@ -189,13 +238,21 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	}
 	waiter := newID("w_")
 	run.Waiters = 1
-	if err := b.ledger.Add(ctx, run); err != nil {
+	if viaHome {
+		err = b.ledger.Merge(ctx, run) // home made the row at the claim
+	} else {
+		err = b.ledger.Add(ctx, run)
+	}
+	if err != nil {
 		b.mu.Unlock()
 		return wire.VerifyRunAnswer{}, err
 	}
 	rctx, cancel := context.WithCancel(b.base)
-	l := &liveRun{run: run, flight: flight, argv: req.Argv, env: envList(req.Env, run.ID), root: root, build: build,
+	l := &liveRun{run: run, flight: flight, argv: req.Argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	if machine != "" {
+		l.in, l.remoteEnv = in, b.remoteEnv(req.Env)
+	}
 	b.live[run.ID] = l
 	if flight != "" {
 		b.flights[flight] = l
@@ -203,10 +260,108 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	b.wg.Add(1)
 	b.mu.Unlock()
 	go b.execute(rctx, l)
-	if err := b.ledger.Answer(ctx, run.ID, wire.VerifyRan, b.o.Machine); err != nil {
-		b.log.Warn("verify: cannot record the answer", "err", err)
+	if b.home != nil {
+		b.wg.Add(1)
+		go b.heartbeat(rctx, l)
+	}
+	if !viaHome {
+		if err := b.ledger.Answer(ctx, run.ID, wire.VerifyRan, b.o.Machine); err != nil {
+			b.log.Warn("verify: cannot record the answer", "err", err)
+		}
 	}
 	return wire.VerifyRunAnswer{Run: run, Answer: wire.VerifyRan, Waiter: waiter}, nil
+}
+
+// claim asks the home ledger for a key. On home it asks the ledger of this machine.
+func (b *Broker) claim(ctx context.Context, c wire.VerifyClaim) (wire.VerifyClaimAnswer, error) {
+	if b.home.IsHome() {
+		return b.ledger.Claim(ctx, c, b.clock())
+	}
+	return b.home.Claim(ctx, c)
+}
+
+// answerClaim makes the answer of a claim that no run of this machine needs: a pass, or a run that is on its way.
+// done is false for a claim that gives this machine the run.
+func (b *Broker) answerClaim(ans wire.VerifyClaimAnswer) (a wire.VerifyRunAnswer, done bool) {
+	if ans.Run == nil {
+		return a, false
+	}
+	switch ans.State {
+	case wire.VerifyClaimCached:
+		return wire.VerifyRunAnswer{Run: *ans.Run, Answer: wire.VerifyCached}, true
+	case wire.VerifyClaimRunning:
+		w := newID("w_")
+		b.mu.Lock()
+		if l := b.live[ans.Run.ID]; l != nil {
+			l.waiters[w] = true
+			l.graceUntil = time.Time{}
+			ans.Run.Waiters = len(l.waiters)
+		}
+		b.mu.Unlock()
+		return wire.VerifyRunAnswer{Run: *ans.Run, Answer: wire.VerifyShared, Waiter: w}, true
+	}
+	return a, false
+}
+
+// remoteEnv keeps the env vars that the key covers. Other vars stay on this machine.
+func (b *Broker) remoteEnv(env map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, n := range b.envNames() {
+		if v, ok := env[n]; ok {
+			out[n] = v
+		}
+	}
+	return out
+}
+
+// heartbeat puts the run to home each 30 s while it is not over.
+func (b *Broker) heartbeat(ctx context.Context, l *liveRun) {
+	defer b.wg.Done()
+	b.mu.Lock()
+	first := l.run
+	b.mu.Unlock()
+	b.publish(ctx, first) // home gets the command line and the tool at once
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-ctx.Done():
+			return
+		case <-b.after(beatEvery):
+		}
+		b.mu.Lock()
+		run := l.run
+		b.mu.Unlock()
+		b.publish(ctx, run)
+	}
+}
+
+// publish sends the record of a run to home. On home it refreshes the heartbeat of the row.
+// A record that cannot go stays in the local ledger, and the outbox sends it later.
+func (b *Broker) publish(ctx context.Context, run wire.VerifyRun) {
+	if b.home == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if b.home.IsHome() {
+		if run.State.Done() {
+			_ = b.ledger.MarkSynced(ctx, run)
+		} else {
+			_ = b.ledger.Beat(ctx, run.ID)
+		}
+		return
+	}
+	err := b.home.Put(ctx, run)
+	switch {
+	case err == nil:
+		_ = b.ledger.MarkSynced(ctx, run)
+	case homeGone(err):
+		if b.outbox != nil {
+			b.outbox.Poke()
+		}
+	default:
+		b.log.Warn("verify: home refused a run", "run", run.ID, "err", err)
+	}
 }
 
 func joinArgv(argv []string) string {
@@ -232,14 +387,49 @@ func envList(env map[string]string, run string) []string {
 }
 
 // execute waits for a slot, runs the command and writes the end of the run.
+// A run for another machine goes there first. When that fails, it runs here.
 func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	defer b.wg.Done()
-	release, err := b.queue.Acquire(ctx)
-	if err != nil {
-		b.end(l, wire.VerifyCancelled, nil, "")
-		return
+	if l.remote != "" {
+		err := b.runRemote(ctx, l)
+		if err == nil {
+			return
+		}
+		if ctx.Err() != nil {
+			b.end(l, wire.VerifyCancelled, nil, "")
+			return
+		}
+		b.log.Info("verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
+		b.mu.Lock()
+		l.remote, l.run.Machine, l.run.Reason = "", b.o.Machine, err.Error()
+		b.mu.Unlock()
+	}
+	release := l.slot
+	if release == nil {
+		var err error
+		if release, err = b.queue.Acquire(ctx); err != nil {
+			b.end(l, wire.VerifyCancelled, nil, "")
+			return
+		}
 	}
 	defer release()
+	var cleanup func()
+	if l.prepare != nil {
+		dir, c, err := l.prepare(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				b.end(l, wire.VerifyCancelled, nil, "")
+			} else {
+				b.end(l, wire.VerifyError, nil, err.Error())
+			}
+			return
+		}
+		cleanup = c
+		defer cleanup()
+		b.mu.Lock()
+		l.run.Dir = dir
+		b.mu.Unlock()
+	}
 	now := b.clock()
 	b.mu.Lock()
 	l.run.State, l.run.StartedAt = wire.VerifyRunning, &now
@@ -249,13 +439,14 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if err := b.ledger.Update(context.WithoutCancel(ctx), running); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", running.ID, "err", err)
 	}
+	b.publish(ctx, running)
 	b.poke(l)
 	w, err := b.logs.Create(running.ID)
 	if err != nil {
 		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
 		return
 	}
-	res := b.runner.Run(ctx, Spec{Dir: running.Dir, Argv: l.argv, Env: env, Out: &pokeWriter{w: w, b: b, l: l}, Timeout: b.o.Timeout, Background: b.o.Background})
+	res := b.runner.Run(ctx, Spec{Dir: runDir(running.Dir, l.relDir), Argv: l.argv, Env: env, Out: &pokeWriter{w: w, b: b, l: l}, Timeout: b.o.Timeout, Background: b.o.Background})
 	_ = w.Close()
 	release()
 	exit := res.Exit
@@ -271,6 +462,14 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	default:
 		b.end(l, wire.VerifyFailed, &exit, "")
 	}
+}
+
+// runDir is the folder of the command: the checkout, plus the sub folder of the request.
+func runDir(dir, rel string) string {
+	if rel == "" || rel == "." {
+		return dir
+	}
+	return filepath.Join(dir, filepath.FromSlash(rel))
 }
 
 // pokeWriter wakes the readers of the log after each write.
@@ -300,7 +499,7 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 	b.mu.Lock()
 	run := l.run
 	run.State, run.EndedAt, run.Exit, run.Waiters = state, &now, exit, 0
-	run.Reason = cmp.Or(reason, l.reason)
+	run.Reason = cmp.Or(reason, l.reason, run.Reason)
 	if run.Reason == "" && state == wire.VerifyCancelled {
 		run.Reason = "The run was cancelled."
 		if b.base.Err() != nil {
@@ -316,9 +515,15 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 			run.FailedTests = FailedTests(run.Tool, []byte(lg.Data))
 		}
 	}
+	b.finish(ctx, l, run)
+}
+
+// finish writes the record of a run that is over, then the row, then the frame.
+func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
 	if err := b.ledger.Update(ctx, run); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
 	}
+	b.publish(ctx, run)
 	b.mu.Lock()
 	delete(b.live, run.ID)
 	if b.flights[l.flight] == l {
@@ -329,7 +534,7 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 	if final, err := b.ledger.Get(ctx, run.ID); err == nil {
 		run = final
 	}
-	if b.rows != nil {
+	if b.rows != nil && run.Machine == b.o.Machine {
 		b.rows.OnEnd(run, b.session(l))
 	}
 	if b.notify != nil {
@@ -341,7 +546,7 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 
 // session gives the session of the book that asked: the one that works in the same repo, else the one that the request names.
 func (b *Broker) session(l *liveRun) wire.DaemonSession {
-	if b.sessions == nil {
+	if b.sessions == nil || l.root == "" {
 		return wire.DaemonSession{}
 	}
 	all := b.sessions.All()
@@ -361,8 +566,20 @@ func (b *Broker) session(l *liveRun) wire.DaemonSession {
 }
 
 // Get gives a run of the ledger. For a run that is not over, it adds the number of waiters.
+// A run that this machine does not know comes from home.
 func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 	r, err := b.ledger.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) && b.home != nil && !b.home.IsHome() {
+		var he *ci.HomeError
+		hr, herr := b.home.Get(ctx, id, 0)
+		switch {
+		case herr == nil:
+			return hr, nil
+		case errors.As(herr, &he) && he.Status == http.StatusNotFound:
+		default:
+			return r, herr
+		}
+	}
 	if err != nil {
 		return r, err
 	}
@@ -375,6 +592,7 @@ func (b *Broker) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 }
 
 // Wait gives the run when it ends, or after max. A run that is over comes at once.
+// For a run on another machine, home holds the call.
 func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.VerifyRun, error) {
 	b.mu.Lock()
 	l := b.live[id]
@@ -387,12 +605,53 @@ func (b *Broker) Wait(ctx context.Context, id string, max time.Duration) (wire.V
 		case <-ctx.Done():
 		}
 		t.Stop()
+		return b.Get(ctx, id)
 	}
-	return b.Get(ctx, id)
+	r, err := b.Get(ctx, id)
+	if err != nil || l != nil || max <= 0 || r.State.Done() || r.Machine == b.o.Machine || b.home == nil {
+		return r, err
+	}
+	if !b.home.IsHome() {
+		if hr, herr := b.home.Get(ctx, id, max); herr == nil {
+			return hr, nil
+		}
+		return r, nil
+	}
+	t := time.NewTimer(max)
+	defer t.Stop()
+	for !r.State.Done() {
+		changed := b.ledger.Changes()
+		if r, err = b.ledger.Get(ctx, id); err != nil || r.State.Done() {
+			break
+		}
+		select {
+		case <-changed:
+		case <-t.C:
+			return r, nil
+		case <-ctx.Done():
+			return r, nil
+		}
+	}
+	return r, err
+}
+
+// List gives runs, newest first. A member asks home, so that it sees the runs of all machines.
+func (b *Broker) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, error) {
+	if b.home != nil && !b.home.IsHome() {
+		p, err := b.home.List(ctx, q)
+		if err == nil || !homeGone(err) {
+			return p, err
+		}
+	}
+	return b.ledger.List(ctx, q)
 }
 
 // ReadLog gives the log of a run from a byte offset. With no new data, it waits up to wait for more, or for the end of the run.
+// For a run on another machine, it reads the log from that machine.
 func (b *Broker) ReadLog(ctx context.Context, id string, after int64, wait time.Duration) (wire.VerifyLog, error) {
+	if run, err := b.Get(ctx, id); err == nil && run.Machine != b.o.Machine && b.place != nil {
+		return b.remoteLog(ctx, run, after, wait)
+	}
 	for {
 		b.mu.Lock()
 		var changed chan struct{}
@@ -471,10 +730,25 @@ func (b *Broker) sweep() {
 	}
 }
 
-// Load gives the slots and the queue of this machine.
+// Load gives the slots and the queue of this machine, and what a peer needs to place a run here.
 func (b *Broker) Load() wire.VerifyLoad {
 	slots, running, queued := b.queue.Load()
-	return wire.VerifyLoad{Machine: b.o.Machine, Slots: slots, Running: running, Queued: queued}
+	l := wire.VerifyLoad{Machine: b.o.Machine, Slots: slots, Running: running, Queued: queued}
+	if b.o.TakeRemote != nil {
+		l.TakeRemote = b.o.TakeRemote()
+	}
+	if b.o.Warm != nil {
+		l.Warm = b.o.Warm()
+	}
+	return l
+}
+
+// Toolchains gives the tool versions of this machine. A target compares them with the toolchains of a key.
+func (b *Broker) Toolchains(ctx context.Context) []wire.VerifyToolchain {
+	if b.keyer.tools == nil {
+		return nil
+	}
+	return b.keyer.tools.All(ctx)
 }
 
 // Run keeps the broker: it sets the runs of an earlier daemon to error, then it cancels the runs with no waiter and prunes the ledger.
@@ -487,7 +761,7 @@ func (b *Broker) Run(ctx context.Context) error {
 	}
 	tick := time.NewTicker(sweepInterval)
 	defer tick.Stop()
-	var pruned time.Time
+	var pruned, expired time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -495,9 +769,17 @@ func (b *Broker) Run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 			b.sweep()
-			if now := b.clock(); now.Sub(pruned) >= time.Hour {
+			now := b.clock()
+			if now.Sub(expired) >= expireEvery {
+				expired = now
+				b.expire(ctx, now)
+			}
+			if now.Sub(pruned) >= time.Hour {
 				pruned = now
 				b.prune(ctx, now)
+				if b.OnPrune != nil {
+					b.OnPrune(ctx, now)
+				}
 			}
 		}
 	}
@@ -511,6 +793,20 @@ func (b *Broker) Close() {
 	select {
 	case <-stopped:
 	case <-time.After(3 * time.Second):
+	}
+}
+
+// expire closes the runs of a machine that does not answer. Only home does it.
+func (b *Broker) expire(ctx context.Context, now time.Time) {
+	if b.home == nil || !b.home.IsHome() {
+		return
+	}
+	n, err := b.ledger.Expire(ctx, now)
+	if err != nil {
+		b.log.Warn("verify: cannot expire runs", "err", err)
+	}
+	if n > 0 {
+		b.log.Info("verify: closed runs without a heartbeat", "runs", n)
 	}
 }
 

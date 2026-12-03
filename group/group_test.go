@@ -340,3 +340,22 @@ func TestMirrorHomeWithCloud(t *testing.T) {
 		t.Fatalf("MirrorHome with a cloud: %q %v", b, self)
 	}
 }
+
+func TestMemberEndpoint(t *testing.T) {
+	s, _ := newTestStore(t, newClock(), "mbp")
+	if _, err := s.Admit(wire.JoinRequest{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.5"}, Port: 7691, Kind: wire.DeviceDaemon, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	base, token, ok := s.MemberEndpoint("mini")
+	if !ok || base != "http://100.64.0.5:7691" || token == "" || token != s.Tokens()[0] {
+		t.Fatalf("%q %q %v", base, token, ok)
+	}
+	for _, m := range []string{"mbp", "nope", ""} {
+		if _, _, ok := s.MemberEndpoint(m); ok {
+			t.Fatalf("%q gave an endpoint", m)
+		}
+	}
+	if got := s.Members(); len(got) != 2 {
+		t.Fatalf("members %+v", got)
+	}
+}

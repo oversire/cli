@@ -50,6 +50,17 @@ func (q *Queue) Acquire(ctx context.Context) (release func(), err error) {
 	}
 }
 
+// TryAcquire takes a slot at once, or gives ok false when no slot is free or someone waits.
+func (q *Queue) TryAcquire() (release func(), ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running >= q.slots || q.waiting.Len() > 0 {
+		return nil, false
+	}
+	q.running++
+	return q.releaser(), true
+}
+
 func (q *Queue) releaser() func() {
 	var once sync.Once
 	return func() {

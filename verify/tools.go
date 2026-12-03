@@ -58,6 +58,27 @@ type tool struct {
 	args      []string
 }
 
+var (
+	toolSwift      = tool{"swift", "swift", []string{"--version"}}
+	toolXcodebuild = tool{"xcodebuild", "xcodebuild", []string{"-version"}}
+	toolGo         = tool{"go", "go", []string{"env", "GOVERSION", "GOOS", "GOARCH"}}
+	toolNode       = tool{"node", "node", []string{"--version"}}
+	toolRust       = tool{"rust", "rustc", []string{"-vV"}}
+)
+
+// All gives the versions of each tool that a key can cover, on this machine, sorted. A machine with no marker folder gives the same list as For,
+// so a peer can tell if it has the toolchains of a key.
+func (t *Toolchains) All(ctx context.Context) []wire.VerifyToolchain {
+	out := []wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}
+	for _, a := range []tool{toolSwift, toolXcodebuild, toolGo, toolNode, toolRust} {
+		out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
+	}
+	slices.SortFunc(out, func(a, b wire.VerifyToolchain) int {
+		return strings.Compare(a.Name+"\x00"+a.Version, b.Name+"\x00"+b.Version)
+	})
+	return out
+}
+
 // For gives the toolchains of the markers in dir and root, sorted by name.
 // The daemon GOOS and GOARCH are always in the list.
 func (t *Toolchains) For(ctx context.Context, root, dir string) []wire.VerifyToolchain {
@@ -75,20 +96,20 @@ func (t *Toolchains) For(ctx context.Context, root, dir string) []wire.VerifyToo
 			return slices.ContainsFunc(names, func(n string) bool { _, err := os.Stat(filepath.Join(d, n)); return err == nil })
 		}
 		if exists("Package.swift") || globAny(d, "*.xcodeproj", "*.xcworkspace") {
-			want(tool{"swift", "swift", []string{"--version"}})
-			want(tool{"xcodebuild", "xcodebuild", []string{"-version"}})
+			want(toolSwift)
+			want(toolXcodebuild)
 		}
 		if exists("go.mod", "go.work") {
-			want(tool{"go", "go", []string{"env", "GOVERSION", "GOOS", "GOARCH"}})
+			want(toolGo)
 		}
 		if exists("package.json") {
-			want(tool{"node", "node", []string{"--version"}})
+			want(toolNode)
 			if pm := packageManager(filepath.Join(d, "package.json")); pm != "" {
 				extra = append(extra, wire.VerifyToolchain{Name: "packageManager", Version: pm})
 			}
 		}
 		if exists("Cargo.toml") {
-			want(tool{"rust", "rustc", []string{"-vV"}})
+			want(toolRust)
 		}
 	}
 	out := append([]wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)

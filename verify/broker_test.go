@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,7 +140,7 @@ func newRig(t *testing.T, mod func(*Options)) *rig {
 	}
 	k := NewKeyer(r.git, nil, t.TempDir())
 	r.b = NewBroker(o, k, r.ledger, r.logs, NewQueue(o.Slots), r.runner, r.rows, fakeSessions{{ID: "s1", Key: "work:X-1", State: wire.PhaseWorking, Cwd: filepath.Join(dir, "sub")}},
-		func(m any) { r.mu.Lock(); r.frames = append(r.frames, m); r.mu.Unlock() }, r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		func(m any) { r.mu.Lock(); r.frames = append(r.frames, m); r.mu.Unlock() }, r.clock.Now, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
 	// Registered last, so it runs first: no run writes a file after the folders go.
 	t.Cleanup(r.b.Close)
 	return r
@@ -549,5 +551,150 @@ func TestReadLogFollowsTheRun(t *testing.T) {
 	}
 	if _, err := r.b.ReadLog(context.Background(), "none", 0, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// homeStub is a home that counts the writes of a member. It claims each key.
+type homeStub struct {
+	*httptest.Server
+	mu   sync.Mutex
+	puts []wire.VerifyRun
+	post int
+}
+
+func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
+	t.Helper()
+	h := &homeStub{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/verify/ledger/claim", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: "vr_stub"}})
+	})
+	mux.HandleFunc("PUT /v1/verify/ledger/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var run wire.VerifyRun
+		json.NewDecoder(r.Body).Decode(&run)
+		h.mu.Lock()
+		h.puts = append(h.puts, run)
+		h.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(wire.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true})
+	})
+	if remote != nil {
+		mux.HandleFunc("POST /v1/verify/remote", func(w http.ResponseWriter, r *http.Request) {
+			h.mu.Lock()
+			h.post++
+			h.mu.Unlock()
+			remote(w, r)
+		})
+	}
+	h.Server = httptest.NewServer(mux)
+	t.Cleanup(h.Close)
+	return h
+}
+
+func (h *homeStub) putCount() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.puts) }
+
+// gitOK passes a fake git, and says yes to the commands of a push and of the file list.
+type gitOK struct{ *fakeGit }
+
+func (g gitOK) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	switch args[0] {
+	case "push", "diff", "ls-files":
+		return "", nil
+	}
+	return g.fakeGit.Run(ctx, dir, env, args...)
+}
+
+func TestHomeCachedAnswersOnAMember(t *testing.T) {
+	hs, ms := newLateServer(t), newLateServer(t)
+	hg := &fakeGroup{self: "A", home: "A"}
+	mg := &fakeGroup{self: "B", home: "A", homeBase: hs.URL, homeToken: "tok-B"}
+	runner := newFakeRunner()
+	gf := &fakeGit{tree: "tree1"}
+	home := newNode(t, "A", hs, hg, runner, gf, nil)
+	member := newNode(t, "B", ms, mg, runner, gf, nil)
+	dir := t.TempDir()
+	a := home.request(t, dir, false, "go", "test", "./...")
+	if _, err := home.b.Wait(context.Background(), a.Run.ID, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b := member.request(t, dir, false, "go", "test", "./...")
+	if b.Answer != wire.VerifyCached || b.Run.ID != a.Run.ID || b.Run.Machine != "A" || runner.calls() != 1 {
+		t.Fatalf("%+v calls=%d", b, runner.calls())
+	}
+	// The member has no copy of the run: it reads it from home.
+	if got, err := member.b.Get(context.Background(), a.Run.ID); err != nil || got.State != wire.VerifyPassed {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+func TestHomeOfflineRunsLocally(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	base := dead.URL
+	dead.Close()
+	ms := newLateServer(t)
+	g := &fakeGroup{self: "B", home: "A", homeBase: base, homeToken: "tok-B"}
+	runner := newFakeRunner()
+	n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
+	a := n.request(t, t.TempDir(), false, "go", "test", "./...")
+	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	pending, _ := n.ledger.Pending(context.Background(), 10)
+	if len(pending) != 1 || pending[0].ID != a.Run.ID {
+		t.Fatalf("%+v", pending)
+	}
+}
+
+func TestHeartbeatEach30s(t *testing.T) {
+	stub := newHomeStub(t, nil)
+	ms := newLateServer(t)
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	runner := newFakeRunner()
+	runner.block = make(chan struct{})
+	n := newNode(t, "B", ms, g, runner, &fakeGit{tree: "tree1"}, nil)
+	waits, ticks := make(chan time.Duration), make(chan time.Time)
+	n.b.after = func(d time.Duration) <-chan time.Time { waits <- d; return ticks }
+	a := n.request(t, t.TempDir(), false, "go", "test", "./...")
+	<-runner.started
+	if d := <-waits; d != beatEvery {
+		t.Fatalf("%v", d)
+	}
+	n0 := stub.putCount()
+	for i := 1; i <= 2; i++ {
+		ticks <- time.Time{}
+		<-waits
+		if got := stub.putCount(); got != n0+i {
+			t.Fatalf("after %d s: %d writes, want %d", 30*i, got, n0+i)
+		}
+	}
+	close(runner.block)
+	if _, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteFallsBackOnce(t *testing.T) {
+	stub := newHomeStub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"error":"The toolchain differs."}`))
+	})
+	ms := newLateServer(t)
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	g.addMember("mbt", stub.URL)
+	runner := newFakeRunner()
+	fixed, _ := fixedClock(t0)
+	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
+	a := n.request(t, t.TempDir(), true, "go", "test", "./...")
+	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" || !strings.Contains(r.Reason, "The toolchain differs.") {
+		t.Fatalf("%v %+v", err, r)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.post != 1 || runner.calls() != 1 {
+		t.Fatalf("%d remote posts, %d local runs", stub.post, runner.calls())
 	}
 }

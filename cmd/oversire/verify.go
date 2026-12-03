@@ -24,6 +24,7 @@ const verifyUsage = `Usage:
   oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
   oversire verify show RUN [--log] [--json]
   oversire verify cancel RUN
+  oversire verify slots [N] [--take-remote on|off]   show or set the slots of this machine
   The exit code is the exit code of the command. A timeout gives 124. A cancel gives 130.`
 
 const (
@@ -97,6 +98,8 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 			return c.verifyShow(ctx, args[1:])
 		case "cancel":
 			return c.verifyCancel(ctx, args[1:])
+		case "slots":
+			return c.verifySlots(ctx, args[1:])
 		}
 	}
 	return c.verifyRun(ctx, args)
@@ -173,6 +176,9 @@ func (c *cli) verifyCached(a wire.VerifyRunAnswer, asJSON bool) error {
 // verifyFollow waits for the run. With stream, it prints the log while the run goes on.
 func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRunAnswer, stream bool) error {
 	id := a.Run.ID
+	if stream && a.Run.Machine != "" && a.Run.Requester != "" && a.Run.Machine != a.Run.Requester {
+		fmt.Fprintf(c.stderr(), "Verify: runs on %s.\n", a.Run.Machine)
+	}
 	interrupted := func() error {
 		cl.leave(id, a.Waiter)
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped. The run stays for other requests.")}
@@ -321,6 +327,57 @@ func (c *cli) verifyLs(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.State, r.Repo, r.Tool, verifyDuration(r.DurationMs), r.QueuedAt.Local().Format("Jan 2 15:04"))
 	}
 	return tw.Flush()
+}
+
+// verifySlots shows or sets the slots and the take-remote switch of this machine.
+func (c *cli) verifySlots(ctx context.Context, args []string) error {
+	var slots int
+	var take string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--take-remote" && i+1 < len(args):
+			i++
+			take = args[i]
+		case strings.HasPrefix(a, "--take-remote="):
+			take = strings.TrimPrefix(a, "--take-remote=")
+		case slots == 0:
+			n, err := strconv.Atoi(a)
+			if err != nil || n < 1 {
+				return verifyUsageErr()
+			}
+			slots = n
+		default:
+			return verifyUsageErr()
+		}
+	}
+	if take != "" && take != "on" && take != "off" {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	var cur wire.VerifyMachineSettings
+	if err := cl.call(ctx, http.MethodGet, "/v1/verify/machine", 0, nil, &cur); err != nil {
+		return err
+	}
+	if slots > 0 || take != "" {
+		if slots > 0 {
+			cur.Slots = slots
+		}
+		if take != "" {
+			cur.TakeRemote = take == "on"
+		}
+		if err := cl.call(ctx, http.MethodPut, "/v1/verify/machine", 0, cur, &cur); err != nil {
+			return err
+		}
+	}
+	state := "off"
+	if cur.TakeRemote {
+		state = "on"
+	}
+	fmt.Fprintf(c.out, "Verify: %d slots. Take runs from other machines: %s.\n", cur.Slots, state)
+	return nil
 }
 
 func (c *cli) verifyShow(ctx context.Context, args []string) error {

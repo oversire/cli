@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -21,11 +23,17 @@ var ErrNotFound = errors.New("The run is not in the ledger.")
 type Ledger struct {
 	db  *sql.DB
 	now func() time.Time
+
+	mu      sync.Mutex
+	changed chan struct{} // closed and replaced at each write
+	// Client reads the old home in TakeHome. nil is a client with a time limit.
+	Client *http.Client
 }
 
 // ListQuery picks runs. Empty fields match all. After is the id of the last run of the page before.
 type ListQuery struct {
 	Repo, State, After string
+	Key, Tree          string
 	Limit              int
 }
 
@@ -49,19 +57,70 @@ func OpenLedger(path string, clock func() time.Time) (*Ledger, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, key TEXT NOT NULL, repo TEXT NOT NULL, state TEXT NOT NULL,
-			queued INTEGER NOT NULL, ended INTEGER, body TEXT NOT NULL);
+			queued INTEGER NOT NULL, ended INTEGER, body TEXT NOT NULL,
+			synced INTEGER NOT NULL DEFAULT 1, heartbeat INTEGER NOT NULL DEFAULT 0, claimed TEXT NOT NULL DEFAULT '');
 		CREATE INDEX IF NOT EXISTS runs_key ON runs(key, state, ended);
 		CREATE INDEX IF NOT EXISTS runs_queued ON runs(queued);
 		CREATE TABLE IF NOT EXISTS answers (run TEXT NOT NULL, answer TEXT NOT NULL, at INTEGER NOT NULL, machine TEXT NOT NULL);
 		CREATE INDEX IF NOT EXISTS answers_run ON answers(run);`)
+	if err == nil {
+		err = addColumns(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("verify: open %s: %w", path, err)
 	}
-	return &Ledger{db: db, now: clock}, nil
+	return &Ledger{db: db, now: clock, changed: make(chan struct{})}, nil
+}
+
+// addColumns adds the columns of the home ledger to a table that the first version made.
+func addColumns(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('runs')`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	rows.Close()
+	for _, c := range [][2]string{{"synced", "INTEGER NOT NULL DEFAULT 1"}, {"heartbeat", "INTEGER NOT NULL DEFAULT 0"}, {"claimed", "TEXT NOT NULL DEFAULT ''"}} {
+		if !have[c[0]] {
+			if _, err := db.Exec(`ALTER TABLE runs ADD COLUMN ` + c[0] + ` ` + c[1]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// querier is a *sql.DB or a *sql.Tx.
+type querier interface {
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 }
 
 func (l *Ledger) Close() error { return l.db.Close() }
+
+// Changes gives a channel that closes at the next write.
+func (l *Ledger) Changes() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.changed
+}
+
+func (l *Ledger) poke() {
+	l.mu.Lock()
+	close(l.changed)
+	l.changed = make(chan struct{})
+	l.mu.Unlock()
+}
 
 func ms(t *time.Time) any {
 	if t == nil {
@@ -70,31 +129,43 @@ func ms(t *time.Time) any {
 	return t.UnixMilli()
 }
 
-// Add stores a new run.
+// beat is the heartbeat column of a run: the time of the last sign of life, 0 for a run that is over.
+func (l *Ledger) beat(r wire.VerifyRun) int64 {
+	if r.State.Done() {
+		return 0
+	}
+	return l.now().UnixMilli()
+}
+
+// Add stores a new run of this machine. It waits to go to the home (see Pending).
 func (l *Ledger) Add(ctx context.Context, r wire.VerifyRun) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	_, err = l.db.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body))
+	_, err = l.db.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body), l.beat(r), r.Requester)
+	if err == nil {
+		l.poke()
+	}
 	return err
 }
 
-// Update stores the new state of a run.
+// Update stores the new state of a run of this machine. It waits to go to the home.
 func (l *Ledger) Update(ctx context.Context, r wire.VerifyRun) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	res, err := l.db.ExecContext(ctx, `UPDATE runs SET state = ?, ended = ?, body = ? WHERE id = ?`,
-		string(r.State), ms(r.EndedAt), string(body), r.ID)
+	res, err := l.db.ExecContext(ctx, `UPDATE runs SET state = ?, ended = ?, body = ?, synced = 0, heartbeat = ? WHERE id = ?`,
+		string(r.State), ms(r.EndedAt), string(body), l.beat(r), r.ID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
+	l.poke()
 	return nil
 }
 
@@ -112,7 +183,7 @@ func (l *Ledger) Pass(ctx context.Context, key string) (wire.VerifyRun, bool, er
 	if err != nil {
 		return wire.VerifyRun{}, false, err
 	}
-	r, err := l.decode(ctx, body)
+	r, err := l.decode(ctx, l.db, body)
 	return r, err == nil, err
 }
 
@@ -126,16 +197,16 @@ func (l *Ledger) Get(ctx context.Context, id string) (wire.VerifyRun, error) {
 	if err != nil {
 		return wire.VerifyRun{}, err
 	}
-	return l.decode(ctx, body)
+	return l.decode(ctx, l.db, body)
 }
 
 // decode reads a stored run and adds its answer counts.
-func (l *Ledger) decode(ctx context.Context, body string) (wire.VerifyRun, error) {
+func (l *Ledger) decode(ctx context.Context, q querier, body string) (wire.VerifyRun, error) {
 	var r wire.VerifyRun
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
 		return r, err
 	}
-	rows, err := l.db.QueryContext(ctx, `SELECT answer, COUNT(*) FROM answers WHERE run = ? GROUP BY answer`, r.ID)
+	rows, err := q.QueryContext(ctx, `SELECT answer, COUNT(*) FROM answers WHERE run = ? GROUP BY answer`, r.ID)
 	if err != nil {
 		return r, err
 	}
@@ -178,6 +249,14 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 		where += " AND state = ?"
 		args = append(args, q.State)
 	}
+	if q.Key != "" {
+		where += " AND key = ?"
+		args = append(args, q.Key)
+	}
+	if q.Tree != "" {
+		where += " AND json_extract(body, '$.tree') = ?"
+		args = append(args, q.Tree)
+	}
 	if q.After != "" {
 		var queued int64
 		if err := l.db.QueryRowContext(ctx, `SELECT queued FROM runs WHERE id = ?`, q.After).Scan(&queued); err != nil {
@@ -212,7 +291,7 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) (wire.VerifyRunsPage, er
 			page.Next = page.Runs[limit-1].ID
 			break
 		}
-		r, err := l.decode(ctx, b)
+		r, err := l.decode(ctx, l.db, b)
 		if err != nil {
 			return wire.VerifyRunsPage{}, err
 		}
