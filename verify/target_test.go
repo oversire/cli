@@ -6,6 +6,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	crand "crypto/rand"
+	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -59,7 +62,7 @@ func (r *targetRig) url() string { return r.n.srv.URL + "/v1/verify/git/o/r.git"
 // rawPush runs git push as a requester does: the token is in the env.
 func rawPush(t *testing.T, src, url, token, refspec string) error {
 	t.Helper()
-	cmd := exec.Command("git", "-C", src, "push", "--no-verify", "--force", url, refspec)
+	cmd := exec.Command(pushGit, "-C", src, "push", "--no-verify", "--force", url, refspec)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer "+token)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return &pushError{err, string(out)}
@@ -320,6 +323,18 @@ func TestRemoteRefusals(t *testing.T) {
 	if code := post(tc); code != http.StatusConflict {
 		t.Fatalf("toolchain: %d", code)
 	}
+	body, _ := json.Marshal(tc)
+	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(text), "The toolchain differs: go 9.9.") {
+		t.Fatalf("toolchain text: %s", text)
+	}
 	env := base
 	env.Env = map[string]string{"SECRET": "x"}
 	if code := post(env); code != http.StatusConflict {
@@ -355,5 +370,68 @@ func TestTargetPruneDropsOldRefs(t *testing.T) {
 	}
 	if w := r.n.target.Warm(); len(w) != 0 {
 		t.Fatalf("%v", w)
+	}
+}
+
+// pushGit is the git that rawPush runs.
+var pushGit = "git"
+
+// useChunkingGit swaps git 2.44.0, which sends an empty chunked body for a large push, for the system git.
+func useChunkingGit(t *testing.T) {
+	t.Helper()
+	if out, _ := exec.Command("git", "--version").Output(); !strings.Contains(string(out), "2.44.0") {
+		return
+	}
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("this git version cannot push a chunked body")
+	}
+	pushGit = "/usr/bin/git"
+	t.Cleanup(func() { pushGit = "git" })
+}
+
+func TestGitRouteTakesAChunkedPush(t *testing.T) {
+	useChunkingGit(t)
+	r := newTargetRig(t)
+	data := make([]byte, 3<<20)
+	if _, err := crand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.src, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, r.src, "add", "-A")
+	git(t, r.src, "commit", "-q", "-m", "big")
+	head := git(t, r.src, "rev-parse", "HEAD")
+	if err := rawPush(t, r.src, r.url(), "tok-mba", head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != head {
+		t.Fatalf("%s != %s", got, head)
+	}
+	left, _ := os.ReadDir(filepath.Join(r.n.dir, "target", "uploads"))
+	if len(left) != 0 {
+		t.Fatalf("temp files stay: %v", left)
+	}
+}
+
+func TestGitRouteRefusesAChunkedBodyOverTheLimit(t *testing.T) {
+	r := newTargetRig(t)
+	r.n.target.maxGitBody = 1 << 10
+	req, _ := http.NewRequest("POST", r.url()+"/git-receive-pack", io.MultiReader(bytes.NewReader(make([]byte, 2<<10))))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+	req.ContentLength = -1
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(text), "The push is over 1024 bytes.") {
+		t.Fatalf("%d %s", resp.StatusCode, text)
+	}
+	left, _ := os.ReadDir(filepath.Join(r.n.dir, "target", "uploads"))
+	if len(left) != 0 {
+		t.Fatalf("temp files stay: %v", left)
 	}
 }

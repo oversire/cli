@@ -698,3 +698,24 @@ func TestRemoteFallsBackOnce(t *testing.T) {
 		t.Fatalf("%d remote posts, %d local runs", stub.post, runner.calls())
 	}
 }
+
+func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
+	stub := newHomeStub(t, nil)
+	ms := newLateServer(t)
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	g.addMember("mbt", stub.URL)
+	runner := newFakeRunner()
+	fixed, _ := fixedClock(t0)
+	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
+	n.b.keyer.tools = (&fakeTools{}).toolchains()
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module x\n")
+	a := n.request(t, dir, true, "go", "test", "./...")
+	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
+		t.Fatalf("reason: %q", r.Reason)
+	}
+}

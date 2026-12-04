@@ -234,9 +234,12 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 
 	machine := ""
 	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.Heavy(ctx, in, req.Full) {
-		machine, _ = b.place.Pick(ctx, in)
+		c := b.place.Pick(ctx, in)
+		machine = c.Machine
 		if machine != "" {
 			run.Machine = machine
+		} else if c.Why != "" {
+			run.Reason = "Ran here. No machine can take it. " + c.Why
 		}
 	}
 

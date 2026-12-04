@@ -56,6 +56,12 @@ func loadServer(t *testing.T, l *wire.VerifyLoad, delay time.Duration) *httptest
 
 func pick(t *testing.T, in Input, members map[string]*httptest.Server) (string, bool) {
 	t.Helper()
+	c := pickChoice(t, in, members)
+	return c.Machine, c.Machine != ""
+}
+
+func pickChoice(t *testing.T, in Input, members map[string]*httptest.Server) Choice {
+	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
 	for _, n := range []string{"mba", "mbc", "mbd"} {
@@ -137,7 +143,48 @@ func TestPickSkipsLinksAndStaleMembers(t *testing.T) {
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if _, ok := p.Pick(context.Background(), Input{Repo: "o/r"}); ok {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
+	}
+}
+
+func TestPickWhyNoMachine(t *testing.T) {
+	node22 := []wire.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}
+	node25 := []wire.VerifyToolchain{{Name: "node", Version: "v25.4.0"}}
+	in := Input{Repo: "o/r", Toolchains: node22}
+	ok := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: node22}
+	cases := []struct {
+		name    string
+		in      Input
+		members map[string]*wire.VerifyLoad
+		want    string
+	}{
+		{"no other member", in, nil, ""},
+		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs"},
+		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot"},
+		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0"},
+		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call"},
+		{"linked repos", Input{Repo: "o/r", Links: map[string]string{"o/x": "t"}}, map[string]*wire.VerifyLoad{"mba": ok}, "The run has linked repos."},
+		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0"},
+		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			servers := map[string]*httptest.Server{}
+			for n, l := range c.members {
+				servers[n] = loadServer(t, l, 0)
+			}
+			got := pickChoice(t, c.in, servers)
+			if got.Why != c.want || (c.name == "a member fits") != (got.Machine == "mba") {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+
+	l, _ := testLedger(t)
+	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba"}, {Machine: "mbc", LastSeen: &t0}}}
+	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	if got := p.Pick(context.Background(), in); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+		t.Fatalf("%+v", got)
 	}
 }

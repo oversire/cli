@@ -57,7 +57,8 @@ type Target struct {
 	log   *slog.Logger
 	clock func() time.Time
 	// FilesWait is how long a run waits for its files. 0 is two minutes.
-	FilesWait time.Duration
+	FilesWait  time.Duration
+	maxGitBody int64
 
 	mu      sync.Mutex
 	inUse   map[string]bool
@@ -76,7 +77,7 @@ func NewTarget(dir string, b *Broker, git Git, log *slog.Logger) *Target {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Target{dir: dir, b: b, git: git, log: log, clock: b.clock, inUse: map[string]bool{}, uploads: map[string]*upload{}}
+	return &Target{dir: dir, b: b, git: git, log: log, clock: b.clock, maxGitBody: maxGitBody, inUse: map[string]bool{}, uploads: map[string]*upload{}}
 }
 
 func (t *Target) repoDir(owner, name string) string {
@@ -124,7 +125,24 @@ func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxGitBody)
+	r.Body = http.MaxBytesReader(w, r.Body, t.maxGitBody)
+	if r.ContentLength < 0 || slices.Contains(r.TransferEncoding, "chunked") {
+		cleanup, err := t.spoolBody(r)
+		var tooBig *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooBig):
+			limit := fmt.Sprintf("%d bytes", t.maxGitBody)
+			if t.maxGitBody%(1<<30) == 0 {
+				limit = fmt.Sprintf("%d GB", t.maxGitBody>>30)
+			}
+			server.WriteError(w, http.StatusRequestEntityTooLarge, "The push is over "+limit+".")
+			return
+		case err != nil:
+			server.WriteError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer cleanup()
+	}
 	h := &cgi.Handler{
 		Path: bin, Args: []string{"http-backend"}, Root: "/v1/verify/git",
 		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Join(t.dir, "repos"), "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
@@ -132,6 +150,32 @@ func (t *Target) gitHTTP(w http.ResponseWriter, r *http.Request) {
 		Logger: slog.NewLogLogger(t.log.Handler(), slog.LevelDebug),
 	}
 	h.ServeHTTP(w, r)
+}
+
+// spoolBody copies a chunked body to a temp file, because CGI needs a Content-Length. cleanup deletes the file.
+func (t *Target) spoolBody(r *http.Request) (cleanup func(), err error) {
+	dir := filepath.Join(t.dir, "uploads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(dir, "push-*.pack")
+	if err != nil {
+		return nil, err
+	}
+	cleanup = func() {
+		f.Close()
+		os.Remove(f.Name())
+	}
+	n, err := io.Copy(f, r.Body)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	r.Body, r.ContentLength, r.TransferEncoding = f, n, nil
+	return cleanup, nil
 }
 
 // ensureRepo makes the bare repo, with the receive switch and the update hook.
@@ -173,8 +217,8 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "No free slot.")
 		return
 	}
-	if !hasToolchains(t.b.Toolchains(r.Context()), run.Toolchains) {
-		server.WriteError(w, http.StatusConflict, "The toolchain differs.")
+	if missing := missingToolchains(t.b.Toolchains(r.Context()), run.Toolchains); len(missing) > 0 {
+		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+toolchainList(missing)+".")
 		return
 	}
 	names := t.b.envNames()
