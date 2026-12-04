@@ -215,6 +215,33 @@ func TestReadyLocalUnchanged(t *testing.T) {
 	}
 }
 
+// OVERSIRE-644: after a merge that stopped part way, the app gives the merged PR of a repo.
+func TestReadyPRSaysMergedAlready(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := newPRDaemon(t, c)
+	base := modeAnswer("pr")
+	d.app = func(call wire.AppCall) wire.AppCallResult {
+		if call.Action != "review.openPR" {
+			return base(call)
+		}
+		var a map[string]any
+		json.Unmarshal(call.Args, &a)
+		return appOK("PR #7 of o/app is merged already.", wire.ReviewPR{Repo: "o/app", Folder: "app", Number: 7, URL: "https://github.com/o/app/pull/7",
+			Branch: a["branch"].(string), Base: "main", HeadSHA: a["headSha"].(string), State: wire.PRMerged})
+	}
+	_, wt, _ := prSetup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready", "--note", "Adds N."}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "PR #7 of o/app is merged already.\n") || strings.Contains(out.String(), "is open") {
+		t.Fatal(out)
+	}
+	if len(d.ready) != 1 || d.ready[0].PRs[0].State != wire.PRMerged {
+		t.Fatalf("%+v", d.ready)
+	}
+}
+
 func TestReadyPRPushesAndOpens(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := newPRDaemon(t, c)
