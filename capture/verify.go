@@ -35,6 +35,12 @@ func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
 	if a := run.Answers; a != nil {
 		pl["shared"], pl["cached"] = a.Shared, a.Cached
 	}
+	if st := run.StartedAt; st != nil && !run.QueuedAt.IsZero() && !st.Before(run.QueuedAt) {
+		pl["waitMs"] = st.Sub(run.QueuedAt).Milliseconds()
+	}
+	if run.Path != "" {
+		pl["path"] = run.Path
+	}
 	d := wire.EventDraft{
 		ID: ID("verify", run.ID, "ended"), Kind: wire.KindVerifyRunEnded, Via: "verify",
 		Item: run.Item, Repo: run.Repo, Machine: run.Machine, ActorType: wire.ActorHuman,

@@ -28,6 +28,8 @@
     "clean": true,
     "failed": 0,
     "shared": 1,
-    "cached": 3
+    "cached": 3,
+    "waitMs": 4200,
+    "path": "capture"
   }
 }
