@@ -186,6 +186,15 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |
+| `oversire runtime ls [--json]` | List the agent runtimes of this machine: installed, reachable, version and the state of the live view. |
+| `oversire runtime repos [--json]` | List the repos that the runtimes know. |
+| `oversire runtime retry <id>` | Connect the live view of a runtime again and show its new state. |
+| `oversire runtime models <agent> [--json]` | List the models of an agent CLI. An empty list shows its reason. |
+| `oversire workspace ls [--json]` | List the workspaces of the runtimes. A runtime that fails shows as an error line. |
+| `oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]` | Remove a worktree workspace. This deletes its worktree folder from the disk and closes its terminals and sessions. A folder workspace closes, and its folder stays. The main checkout stays. A worktree with changes stays, unless `--force` deletes the changes. |
+| `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
+| `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
+| `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item. The app runs it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
 | `oversire group show [--json]` | Show the machines and the apps of the group. |
 | `oversire group invite` | Make an invite code for a new machine. |
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |

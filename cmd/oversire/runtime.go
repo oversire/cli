@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+const runtimeUsage = `usage:
+  oversire runtime ls [--json]
+  oversire runtime repos [--json]
+  oversire runtime retry <id>
+  oversire runtime models <agent> [--json]
+The daemon of this machine answers. A runtime is an agent runtime on this machine, for example orca or oversire.
+retry connects the live view of the runtime again, and shows its new state.
+models lists the models that the agent CLI gives (for example claude or codex). An empty list has a reason.`
+
+const workspaceUsage = `usage:
+  oversire workspace ls [--json]
+  oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]
+ls shows the workspaces of all runtimes on this machine. A runtime that fails shows as an error line.
+rm deletes the worktree folder of the workspace from the disk. It also closes the terminals and the sessions of the workspace.
+  Orca: runs "orca worktree rm". A folder workspace closes, and its folder stays. The main checkout of a repo stays.
+  oversire runtime: stops the sessions, then removes the git worktree. It removes only a worktree.
+A worktree with changes is not removed. --force removes it and deletes the changes. --run-hooks runs the hooks of the runtime (Orca).
+rm takes the runtime from the workspace list. Give --runtime R when two runtimes have the same id.
+Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon.`
+
+// runtimeFlags parses the flags and the positional arguments of one runtime command.
+func (c *cli) runtimeFlags(name, usage string, args []string, setup func(*flag.FlagSet)) (pos []string, asJSON bool, err error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&asJSON, "json", false, "print the answer as JSON")
+	if setup != nil {
+		setup(fs)
+	}
+	if pos, err = workerParse(fs, args); err != nil {
+		return nil, false, &exitError{2, fmt.Errorf("%w\n%s", err, usage)}
+	}
+	return pos, asJSON, nil
+}
+
+// encodeIndent writes v as indented JSON.
+func encodeIndent(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// runtime runs `oversire runtime <ls|repos|retry|models>`.
+func (c *cli) runtime(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(runtimeUsage)}
+	}
+	sub := args[0]
+	pos, asJSON, err := c.runtimeFlags("runtime "+sub, runtimeUsage, args[1:], nil)
+	if err != nil {
+		return err
+	}
+	wantArgs := map[string]int{"ls": 0, "repos": 0, "retry": 1, "models": 1}
+	if n, ok := wantArgs[sub]; !ok || len(pos) != n {
+		return &exitError{2, errors.New(runtimeUsage)}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "ls":
+		var page wire.DaemonRuntimesPage
+		if err := d.call(ctx, "GET", "/v1/runtimes", nil, &page); err != nil {
+			return err
+		}
+		return c.printRuntimes(page, asJSON)
+	case "retry":
+		var rt wire.DaemonRuntime
+		if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(pos[0])+"/retry", nil, &rt); err != nil {
+			return err
+		}
+		if asJSON {
+			return encodeIndent(c.out, rt)
+		}
+		fmt.Fprintf(c.out, "Connected %s again.\n", rt.ID)
+		return c.printRuntimes(wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{rt}}, false)
+	case "repos":
+		var page wire.DaemonReposPage
+		if err := d.call(ctx, "GET", "/v1/repos", nil, &page); err != nil {
+			return err
+		}
+		return c.printRepos(page, asJSON)
+	default:
+		var m wire.AgentModels
+		if err := d.call(ctx, "GET", "/v1/agents/"+url.PathEscape(pos[0])+"/models", nil, &m); err != nil {
+			return err
+		}
+		return c.printModels(m, asJSON)
+	}
+}
+
+func (c *cli) printRuntimes(page wire.DaemonRuntimesPage, asJSON bool) error {
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Runtimes) == 0 {
+		fmt.Fprintln(c.out, "No runtimes.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tINSTALLED\tREACHABLE\tVERSION\tLIVE VIEW\tNOTE")
+	for _, r := range page.Runtimes {
+		view, note := "-", r.Error
+		if r.Stream != nil {
+			view = string(r.Stream.State)
+			if note == "" {
+				note = r.Stream.Reason
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Name, yesNo(r.Installed), yesNo(r.Reachable), dash(r.Version), view, note)
+	}
+	return tw.Flush()
+}
+
+func (c *cli) printRepos(page wire.DaemonReposPage, asJSON bool) error {
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Repos) == 0 {
+		fmt.Fprintln(c.out, "No repos.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tRUNTIME\tNAME\tFOLDER\tPATH")
+	for _, r := range page.Repos {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.ID, r.Runtime, r.Name, yesNo(r.Folder), r.Path)
+	}
+	return tw.Flush()
+}
+
+func (c *cli) printModels(m wire.AgentModels, asJSON bool) error {
+	if asJSON {
+		return encodeIndent(c.out, m)
+	}
+	if len(m.Models) == 0 {
+		fmt.Fprintf(c.out, "No models for %s. %s\n", m.Agent, m.Reason)
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tDEFAULT\tDESCRIPTION")
+	for _, x := range m.Models {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", x.ID, x.Name, yesNo(x.IsDefault), x.Description)
+	}
+	return tw.Flush()
+}
+
+// workspace runs `oversire workspace <ls|rm>`.
+func (c *cli) workspace(ctx context.Context, args []string) error {
+	if len(args) == 0 || (args[0] != "ls" && args[0] != "rm") {
+		return &exitError{2, errors.New(workspaceUsage)}
+	}
+	var rt string
+	var force, hooks bool
+	pos, asJSON, err := c.runtimeFlags("workspace "+args[0], workspaceUsage, args[1:], func(fs *flag.FlagSet) {
+		if args[0] == "rm" {
+			fs.StringVar(&rt, "runtime", "", "the runtime of the workspace")
+			fs.BoolVar(&force, "force", false, "remove a worktree that has changes")
+			fs.BoolVar(&hooks, "run-hooks", false, "run the hooks of the runtime")
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(pos) != map[string]int{"ls": 0, "rm": 1}[args[0]] {
+		return &exitError{2, errors.New(workspaceUsage)}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var page wire.DaemonWorkspacesPage
+	if args[0] == "rm" && rt != "" {
+		return c.workspaceRemove(ctx, d, pos[0], wire.WorkspaceRemove{Runtime: rt, Force: force, RunHooks: hooks}, asJSON)
+	}
+	if err := d.call(ctx, "GET", "/v1/workspaces", nil, &page); err != nil {
+		return err
+	}
+	if args[0] == "ls" {
+		return c.printWorkspaces(page, asJSON)
+	}
+	var runtimes []string
+	for _, w := range page.Workspaces {
+		if w.ID == pos[0] && !slices.Contains(runtimes, w.Runtime) {
+			runtimes = append(runtimes, w.Runtime)
+		}
+	}
+	switch len(runtimes) {
+	case 0:
+		return fmt.Errorf("No workspace %s. List them with: oversire workspace ls", pos[0])
+	case 1:
+		return c.workspaceRemove(ctx, d, pos[0], wire.WorkspaceRemove{Runtime: runtimes[0], Force: force, RunHooks: hooks}, asJSON)
+	}
+	return &exitError{2, fmt.Errorf("More than one runtime (%s) has the workspace %s. Give --runtime R.", strings.Join(runtimes, ", "), pos[0])}
+}
+
+func (c *cli) workspaceRemove(ctx context.Context, d daemonClient, id string, rm wire.WorkspaceRemove, asJSON bool) error {
+	var res wire.WorkspaceRemoval
+	if err := d.call(ctx, "DELETE", "/v1/workspaces/"+url.PathEscape(id), rm, &res); err != nil {
+		return err
+	}
+	if asJSON {
+		return encodeIndent(c.out, res)
+	}
+	fmt.Fprintf(c.out, "Removed the workspace %s of %s.\n", id, rm.Runtime)
+	if res.Warning != "" {
+		fmt.Fprintln(c.out, "Warning:", res.Warning)
+	}
+	return nil
+}
+
+func (c *cli) printWorkspaces(page wire.DaemonWorkspacesPage, asJSON bool) error {
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Workspaces) == 0 {
+		fmt.Fprintln(c.out, "No workspaces.")
+	} else {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tRUNTIME\tKIND\tBRANCH\tLIVE\tACTIVE\tPATH")
+		for _, w := range page.Workspaces {
+			active := "-"
+			if !w.LastActivity.IsZero() {
+				active = w.LastActivity.Local().Format(time.DateTime)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", w.ID, w.Runtime, w.Kind, dash(w.Branch), w.LiveTerminals, active, w.Path)
+		}
+		tw.Flush()
+	}
+	ids := make([]string, 0, len(page.Errors))
+	for id := range page.Errors {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		fmt.Fprintf(c.out, "Error from %s: %s\n", id, page.Errors[id])
+	}
+	return nil
+}
+
+// runtimeHelp is the part of the main usage text for runtime and workspace.
+const runtimeHelp = `  oversire runtime ls | repos [--json]                 list the agent runtimes or the repos of this machine
+  oversire runtime retry <id>                          connect the live view of a runtime again
+  oversire runtime models <agent> [--json]             list the models of an agent CLI
+`
+
+const workspaceHelp = `  oversire workspace ls [--json]                       list the workspaces of the runtimes
+  oversire workspace rm <id> [--runtime R] [--force] [--run-hooks]
+                                                       remove a worktree workspace and its folder on the disk
+`
+
+func init() {
+	addFamily(family{name: "runtime", order: 320, usage: runtimeHelp, run: (*cli).runtime})
+	addFamily(family{name: "workspace", order: 325, usage: workspaceHelp, run: (*cli).workspace})
+}
