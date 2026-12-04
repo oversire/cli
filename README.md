@@ -1019,6 +1019,9 @@ OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVE
 scripts/contract-check.sh   # compare contract/ with ../oversire/Contract (OVERSIRE_APP overrides)
 ```
 
+`go.mod` has `toolchain go1.26.5`. Go 1.21 or later downloads this toolchain by itself.
+`mise.toml` sets `GOTOOLCHAIN=go1.26.5` for shells that use mise.
+
 Set `OVERSIRE_DAEMON_HOME` to use another config folder, for example for a test run.
 
 `contract/` is a copy of `Contract/` from [oversire/oversire](https://github.com/oversire/oversire): `schema/`, `fixtures/` and `prompts/`.
