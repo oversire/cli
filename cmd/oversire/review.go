@@ -36,7 +36,7 @@ const exitMergeStopped = 4
 // review is the hand-off of an agent to the review gate of the daemon, through the loopback API.
 func (c *cli) review(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return &exitError{2, errors.New(reviewUsage)}
+		return &exitError{2, errors.New(reviewUsage + "\n" + reviewHumanUsage)}
 	}
 	switch args[0] {
 	case "ready":
@@ -47,8 +47,18 @@ func (c *cli) review(ctx context.Context, args []string) error {
 		return c.reviewList(ctx, args[1:])
 	case "merge":
 		return c.reviewMerge(ctx, args[1:])
+	case "show":
+		return c.reviewShow(ctx, args[1:])
+	case "diff":
+		return c.reviewDiff(ctx, args[1:])
+	case "comment":
+		return c.reviewComment(ctx, args[1:])
+	case "submit":
+		return c.reviewSubmit(ctx, args[1:])
+	case "fix":
+		return c.reviewFix(ctx, args[1:])
 	}
-	return &exitError{2, errors.New(reviewUsage)}
+	return &exitError{2, errors.New(reviewUsage + "\n" + reviewHumanUsage)}
 }
 
 func (c *cli) reviewReady(ctx context.Context, args []string) error {
@@ -526,5 +536,5 @@ const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note
 `
 
 func init() {
-	addFamily(family{name: "review", order: 170, usage: reviewHelp, run: (*cli).review})
+	addFamily(family{name: "review", order: 170, usage: reviewHelp + reviewHumanHelp, run: (*cli).review})
 }
