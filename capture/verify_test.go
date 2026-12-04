@@ -133,3 +133,32 @@ func TestVerifyRowsStatus(t *testing.T) {
 		t.Fatalf("problems %v", pr)
 	}
 }
+
+func TestVerifyToolInstalledRow(t *testing.T) {
+	st, w := open(t)
+	NewVerifyRows(w).OnToolInstalled(verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, 34*time.Second)
+	w.Flush(context.Background())
+	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	if err != nil || len(p.Events) != 1 {
+		t.Fatalf("rows %+v %v", p.Events, err)
+	}
+	e := p.Events[0]
+	if e.ID != "verify:vr_1:node:installed" || e.Kind != wire.KindVerifyToolchainInstalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" || e.Machine != "mini" {
+		t.Fatalf("row %+v", e)
+	}
+	if e.Summary != "Installed node 22.19.0 (mise) on mini in 34s" {
+		t.Fatalf("summary %q", e.Summary)
+	}
+	cat, _ := wire.LoadEventCatalog()
+	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
+		t.Fatalf("problems %v", pr)
+	}
+	var pl map[string]any
+	_ = json.Unmarshal(e.Payload, &pl)
+	if pl["durationMs"] != float64(34000) || pl["requester"] != "me" || pl["version"] != "22.19.0" || pl["source"] != "mise" {
+		t.Fatalf("payload %v", pl)
+	}
+	if _, ok := pl["command"]; ok || strings.Contains(string(e.Payload), "Secret") {
+		t.Fatalf("the payload has the command: %s", e.Payload)
+	}
+}

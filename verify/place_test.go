@@ -56,6 +56,12 @@ func loadServer(t *testing.T, l *wire.VerifyLoad, delay time.Duration) *httptest
 
 func pick(t *testing.T, in Input, members map[string]*httptest.Server) (string, bool) {
 	t.Helper()
+	c := pickChoice(t, in, members)
+	return c.Machine, c.Machine != ""
+}
+
+func pickChoice(t *testing.T, in Input, members map[string]*httptest.Server) Choice {
+	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
 	for _, n := range []string{"mba", "mbc", "mbd"} {
@@ -137,7 +143,117 @@ func TestPickSkipsLinksAndStaleMembers(t *testing.T) {
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if _, ok := p.Pick(context.Background(), Input{Repo: "o/r"}); ok {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
+	}
+}
+
+func TestPickWhyNoMachine(t *testing.T) {
+	node22 := []wire.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}
+	node25 := []wire.VerifyToolchain{{Name: "node", Version: "v25.4.0"}}
+	in := Input{Repo: "o/r", Toolchains: node22}
+	ok := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: node22}
+	cases := []struct {
+		name    string
+		in      Input
+		members map[string]*wire.VerifyLoad
+		want    string
+	}{
+		{"no other member", in, nil, ""},
+		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs"},
+		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot"},
+		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0"},
+		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call"},
+		{"linked repos", Input{Repo: "o/r", Links: map[string]string{"o/x": "t"}}, map[string]*wire.VerifyLoad{"mba": ok}, "The run has linked repos."},
+		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0"},
+		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			servers := map[string]*httptest.Server{}
+			for n, l := range c.members {
+				servers[n] = loadServer(t, l, 0)
+			}
+			got := pickChoice(t, c.in, servers)
+			if got.Why != c.want || (c.name == "a member fits") != (got.Machine == "mba") {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+
+	l, _ := testLedger(t)
+	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba"}, {Machine: "mbc", LastSeen: &t0}}}
+	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	if got := p.Pick(context.Background(), in); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestPickPinnedToolchains(t *testing.T) {
+	pin := []wire.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
+	in := Input{Repo: "o/r", Toolchains: pin}
+	srv := func(tc ...wire.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc}, 0)
+	}
+	has := srv(wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, wire.VerifyToolchain{Name: "node", Version: "v25.4.0"})
+	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": has}); !ok || m != "mba" {
+		t.Fatalf("installed pin: %q %v", m, ok)
+	}
+	pathOnly := srv(wire.VerifyToolchain{Name: "node", Version: "v22.19.0"})
+	c := pickChoice(t, in, map[string]*httptest.Server{"mba": pathOnly})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: node 22.19.0 (mise)" {
+		t.Fatalf("PATH node: %+v", c)
+	}
+	goPin := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}}}
+	if m, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "go1.26.0 darwin arm64"})}); !ok || m != "mba" {
+		t.Fatalf("any go covers a Go pin: %q %v", m, ok)
+	}
+	if _, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "missing"})}); ok {
+		t.Fatal("a missing go does not cover a Go pin")
+	}
+	xcode := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}}}
+	if m, ok := pick(t, xcode, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400"})}); !ok || m != "mba" {
+		t.Fatalf("Xcode: %q %v", m, ok)
+	}
+}
+
+func TestPickInstallablePin(t *testing.T) {
+	node := wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	goPin := wire.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
+	srv := func(installs []string, tc ...wire.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc, Installs: installs}, 0)
+	}
+	pathNode := wire.VerifyToolchain{Name: "node", Version: "v25.4.0"}
+	in := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{node}}
+	c := pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"mise"}, pathNode)})
+	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != node {
+		t.Fatalf("a mise machine installs the pin: %+v", c)
+	}
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv(nil, pathNode)})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: node 22.19.0 (mise)" {
+		t.Fatalf("no installs: %+v", c)
+	}
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"go"}, pathNode)})
+	if c.Machine != "" {
+		t.Fatalf("go does not install a mise pin: %+v", c)
+	}
+	c = pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{goPin}}, map[string]*httptest.Server{"mba": srv([]string{"go"}, wire.VerifyToolchain{Name: "go", Version: "missing"})})
+	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != goPin {
+		t.Fatalf("a Go pin is installable: %+v", c)
+	}
+	// A machine that has the pin installs nothing.
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"mise"}, node)})
+	if c.Machine != "mba" || len(c.Install) != 0 {
+		t.Fatalf("installed pin: %+v", c)
+	}
+}
+
+func TestPickXcodePinIsNotInstallable(t *testing.T) {
+	xcode := wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}
+	srv := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Installs: []string{"mise", "go"},
+		Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 25.4 Build version 16E1"}}}, 0)
+	c := pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{xcode}}, map[string]*httptest.Server{"mba": srv})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: xcodebuild Xcode 26.0.1 Build version 17A400 (.xcode-version)" {
+		t.Fatalf("%+v", c)
 	}
 }

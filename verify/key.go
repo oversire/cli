@@ -105,7 +105,7 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	}
 	in.Clean = headTree != "" && in.Tree == headTree
 	if k.tools != nil {
-		in.Toolchains = k.tools.For(ctx, root, dir)
+		in.Toolchains = k.tools.For(ctx, root, dir, req.Env)
 	}
 	in.Locks = k.locks(ctx, root, dir)
 	if in.Links, err = k.links(ctx, root, dir); err != nil {

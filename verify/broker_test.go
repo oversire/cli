@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,10 +93,24 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 
 func (f *fakeRunner) calls() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.specs) }
 
+type toolRow struct {
+	run     wire.VerifyRun
+	machine string
+	tool    wire.VerifyToolchain
+}
+
+// endRows also has OnToolInstalled: the broker finds it with a type check (ToolRows).
 type endRows struct {
-	mu   sync.Mutex
-	runs []wire.VerifyRun
-	sess []wire.DaemonSession
+	mu    sync.Mutex
+	runs  []wire.VerifyRun
+	sess  []wire.DaemonSession
+	tools []toolRow
+}
+
+func (e *endRows) OnToolInstalled(r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {
+	e.mu.Lock()
+	e.tools = append(e.tools, toolRow{r, machine, tool})
+	e.mu.Unlock()
 }
 
 func (e *endRows) OnEnd(r wire.VerifyRun, s wire.DaemonSession) {
@@ -696,5 +711,98 @@ func TestRemoteFallsBackOnce(t *testing.T) {
 	defer stub.mu.Unlock()
 	if stub.post != 1 || runner.calls() != 1 {
 		t.Fatalf("%d remote posts, %d local runs", stub.post, runner.calls())
+	}
+}
+
+func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
+	stub := newHomeStub(t, nil)
+	ms := newLateServer(t)
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	g.addMember("mbt", stub.URL)
+	runner := newFakeRunner()
+	fixed, _ := fixedClock(t0)
+	n := newNode(t, "B", ms, g, runner, gitOK{&fakeGit{tree: "tree1"}}, fixed)
+	n.b.keyer.tools = (&fakeTools{}).toolchains()
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module x\n")
+	a := n.request(t, dir, true, "go", "test", "./...")
+	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
+		t.Fatalf("reason: %q", r.Reason)
+	}
+}
+
+func pinnedRig(t *testing.T, bins map[string][]string) *rig {
+	t.Helper()
+	r := newRig(t, nil)
+	write(t, r.dir, "mise.toml", "[tools]\nnode = \"22.19.0\"\n")
+	write(t, r.dir, "go.mod", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.5\n")
+	f := &fakeTools{mise: &fakeMise{current: []MiseTool{nodeTool(r.dir)}, bins: bins}}
+	r.b.keyer.tools = f.toolchains()
+	return r
+}
+
+func TestLocalRunUsesPinnedEnv(t *testing.T) {
+	r := pinnedRig(t, map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}})
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyPassed {
+		t.Fatalf("%+v", run)
+	}
+	if !slices.Contains(run.Toolchains, wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+		t.Fatalf("toolchains %+v", run.Toolchains)
+	}
+	r.runner.mu.Lock()
+	defer r.runner.mu.Unlock()
+	env := r.runner.specs[0].Env
+	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+		t.Fatalf("PATH %q", p)
+	}
+	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	}
+}
+
+func TestLocalRunInstallsPin(t *testing.T) {
+	r := pinnedRig(t, nil)
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyPassed {
+		t.Fatalf("%+v", run)
+	}
+	mise := r.b.keyer.tools.mise
+	m, _ := mise()
+	if fm := m.(*fakeMise); fm.count("install node@22.19.0") != 1 {
+		t.Fatalf("calls %v", fm.calls)
+	}
+	r.runner.mu.Lock()
+	env := r.runner.specs[0].Env
+	r.runner.mu.Unlock()
+	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+		t.Fatalf("PATH %q", p)
+	}
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.tools) != 1 || r.rows.tools[0].machine != "mbp" || r.rows.tools[0].tool.Name != "node" || r.rows.tools[0].run.ID != run.ID {
+		t.Fatalf("rows %+v", r.rows.tools)
+	}
+}
+
+func TestLocalRunEndsWhenTheInstallFails(t *testing.T) {
+	r := pinnedRig(t, nil)
+	m, _ := r.b.keyer.tools.mise()
+	m.(*fakeMise).installErr = errors.New("exit status 1: mise install node\nmise ERROR no network")
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyError || run.Reason != "Cannot install node 22.19.0 with mise: mise ERROR no network" || r.runner.calls() != 0 {
+		t.Fatalf("%+v", run)
+	}
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.tools) != 0 {
+		t.Fatalf("rows %+v", r.rows.tools)
 	}
 }

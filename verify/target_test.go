@@ -6,6 +6,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	crand "crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -41,10 +45,13 @@ type targetRig struct {
 	head string
 }
 
-func newTargetRig(t *testing.T) *targetRig {
+func newTargetRig(t *testing.T) *targetRig { return newTargetRigWith(t, Exec{}) }
+
+// newTargetRigWith is newTargetRig with another runner. The toolchains of the target are nil: set n.b.keyer.tools to read pins.
+func newTargetRigWith(t *testing.T, runner Runner) *targetRig {
 	t.Helper()
 	srv := newLateServer(t)
-	n := newNode(t, "mbt", srv, &fakeGroup{self: "mbt", home: "mbt"}, Exec{}, NewGit(), nil)
+	n := newNode(t, "mbt", srv, &fakeGroup{self: "mbt", home: "mbt"}, runner, NewGit(), nil)
 	n.take.Store(true)
 	src := repo(t)
 	write(t, src, "b.txt", "bee\n")
@@ -59,7 +66,7 @@ func (r *targetRig) url() string { return r.n.srv.URL + "/v1/verify/git/o/r.git"
 // rawPush runs git push as a requester does: the token is in the env.
 func rawPush(t *testing.T, src, url, token, refspec string) error {
 	t.Helper()
-	cmd := exec.Command("git", "-C", src, "push", "--no-verify", "--force", url, refspec)
+	cmd := exec.Command(pushGit, "-C", src, "push", "--no-verify", "--force", url, refspec)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer "+token)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return &pushError{err, string(out)}
@@ -320,6 +327,18 @@ func TestRemoteRefusals(t *testing.T) {
 	if code := post(tc); code != http.StatusConflict {
 		t.Fatalf("toolchain: %d", code)
 	}
+	body, _ := json.Marshal(tc)
+	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(text), "The toolchain differs: go 9.9.") {
+		t.Fatalf("toolchain text: %s", text)
+	}
 	env := base
 	env.Env = map[string]string{"SECRET": "x"}
 	if code := post(env); code != http.StatusConflict {
@@ -355,5 +374,286 @@ func TestTargetPruneDropsOldRefs(t *testing.T) {
 	}
 	if w := r.n.target.Warm(); len(w) != 0 {
 		t.Fatalf("%v", w)
+	}
+}
+
+// pushGit is the git that rawPush runs.
+var pushGit = "git"
+
+// useChunkingGit swaps git 2.44.0, which sends an empty chunked body for a large push, for the system git.
+func useChunkingGit(t *testing.T) {
+	t.Helper()
+	if out, _ := exec.Command("git", "--version").Output(); !strings.Contains(string(out), "2.44.0") {
+		return
+	}
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("this git version cannot push a chunked body")
+	}
+	pushGit = "/usr/bin/git"
+	t.Cleanup(func() { pushGit = "git" })
+}
+
+func TestGitRouteTakesAChunkedPush(t *testing.T) {
+	useChunkingGit(t)
+	r := newTargetRig(t)
+	data := make([]byte, 3<<20)
+	if _, err := crand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.src, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, r.src, "add", "-A")
+	git(t, r.src, "commit", "-q", "-m", "big")
+	head := git(t, r.src, "rev-parse", "HEAD")
+	if err := rawPush(t, r.src, r.url(), "tok-mba", head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != head {
+		t.Fatalf("%s != %s", got, head)
+	}
+	left, _ := os.ReadDir(filepath.Join(r.n.dir, "target", "uploads"))
+	if len(left) != 0 {
+		t.Fatalf("temp files stay: %v", left)
+	}
+}
+
+// The push of the broker sends a large pack with a Content-Length, with any git on the PATH.
+func TestPushSendsALargePack(t *testing.T) {
+	r := newTargetRig(t)
+	data := make([]byte, 3<<20)
+	if _, err := crand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.src, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, r.src, "add", "-A")
+	git(t, r.src, "commit", "-q", "-m", "big")
+	head := git(t, r.src, "rev-parse", "HEAD")
+	rn := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), &recGit{}, nil)
+	if err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "o/r", Head: head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != head {
+		t.Fatalf("%s != %s", got, head)
+	}
+}
+
+func TestGitRouteRefusesAChunkedBodyOverTheLimit(t *testing.T) {
+	r := newTargetRig(t)
+	r.n.target.maxGitBody = 1 << 10
+	req, _ := http.NewRequest("POST", r.url()+"/git-receive-pack", io.MultiReader(bytes.NewReader(make([]byte, 2<<10))))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+	req.ContentLength = -1
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(text), "The push is over 1024 bytes.") {
+		t.Fatalf("%d %s", resp.StatusCode, text)
+	}
+	left, _ := os.ReadDir(filepath.Join(r.n.dir, "target", "uploads"))
+	if len(left) != 0 {
+		t.Fatalf("temp files stay: %v", left)
+	}
+}
+
+func TestRemoteSetsPinnedEnv(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	f := &fakeTools{mise: &fakeMise{
+		installed: []MiseTool{{Name: "node", Version: "22.19.0"}},
+		bins:      map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}},
+	}}
+	r.n.b.keyer.tools = f.toolchains()
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+	pins := []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}, {Name: "node", Version: "22.19.0", Source: "mise"}}
+	post := func(id string, pins []wire.VerifyToolchain) (int, string) {
+		rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+			Argv: []string{"sh", "-c", "true"}, Head: r.head}
+		body, _ := json.Marshal(rem)
+		req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-mba")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(text)
+	}
+	if code, text := post("vr_pinned", pins); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_pinned")
+	runner.mu.Lock()
+	env := runner.specs[0].Env
+	runner.mu.Unlock()
+	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+		t.Fatalf("PATH %q", p)
+	}
+	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	}
+	// The version is listed as installed, but its bin folder is gone and the install fails: the requester runs the command itself.
+	f.mise.mu.Lock()
+	f.mise.bins, f.mise.installErr = nil, errors.New("exit status 1: mise install node\nmise ERROR no network")
+	f.mise.mu.Unlock()
+	if code, text := post("vr_gone", pins[1:]); code != http.StatusConflict || !strings.Contains(text, "Cannot install node 22.19.0 with mise: mise ERROR no network") {
+		t.Fatalf("%d %s", code, text)
+	}
+}
+
+var nodePin = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+
+// postPins pushes the commit and asks the target for a run with the pins. It gives the status and the body.
+func (r *targetRig) postPins(t *testing.T, id string, pins ...wire.VerifyToolchain) (int, string) {
+	t.Helper()
+	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+		Argv: []string{"sh", "-c", "true"}, Head: r.head}
+	body, _ := json.Marshal(rem)
+	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	text, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(text)
+}
+
+func (r *targetRig) pushHead(t *testing.T) {
+	t.Helper()
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteInstallsMissingPin(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	f := &fakeTools{mise: &fakeMise{}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	if code, text := r.postPins(t, "vr_inst", nodePin); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_inst")
+	if n := f.mise.count("install node@22.19.0"); n != 1 {
+		t.Fatalf("installs %d: %v", n, f.mise.calls)
+	}
+	runner.mu.Lock()
+	env := runner.specs[0].Env
+	runner.mu.Unlock()
+	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+		t.Fatalf("PATH %q", p)
+	}
+	r.n.rows.mu.Lock()
+	defer r.n.rows.mu.Unlock()
+	if len(r.n.rows.tools) != 1 || r.n.rows.tools[0].machine != "mbt" || r.n.rows.tools[0].tool != nodePin || r.n.rows.tools[0].run.ID != "vr_inst" || r.n.rows.tools[0].run.Requester != "mba" {
+		t.Fatalf("rows %+v", r.n.rows.tools)
+	}
+}
+
+func TestRemoteInstallRefusalsLeaveNoRecord(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	f := &fakeTools{mise: &fakeMise{installErr: errors.New("exit status 1: mise install node\nmise ERROR no network")}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	code, text := r.postPins(t, "vr_bad", nodePin)
+	if code != http.StatusConflict || !strings.Contains(text, "Cannot install node 22.19.0 with mise: mise ERROR no network") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if _, err := r.n.ledger.Get(context.Background(), "vr_bad"); err == nil {
+		t.Fatal("the target wrote a record")
+	}
+	r.n.rows.mu.Lock()
+	defer r.n.rows.mu.Unlock()
+	if len(r.n.rows.runs) != 0 || len(r.n.rows.tools) != 0 {
+		t.Fatalf("rows %+v %+v", r.n.rows.runs, r.n.rows.tools)
+	}
+}
+
+func TestRemoteInstallTimeout(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	f := &fakeTools{mise: &fakeMise{waitCtx: true}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.n.target.InstallTimeout = 50 * time.Millisecond
+	r.pushHead(t)
+	code, text := r.postPins(t, "vr_slow", nodePin)
+	if code != http.StatusConflict || !strings.Contains(text, "The install of node 22.19.0 passed the limit of 50ms.") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if _, err := r.n.ledger.Get(context.Background(), "vr_slow"); err == nil {
+		t.Fatal("the target wrote a record")
+	}
+}
+
+func TestInstallRunsOnceForTwoRuns(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	gate, installing := make(chan struct{}), make(chan struct{}, 4)
+	f := &fakeTools{mise: &fakeMise{gate: gate, installing: installing}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	codes := make(chan int, 2)
+	post := func(id string) {
+		code, _ := r.postPins(t, id, nodePin)
+		codes <- code
+	}
+	go post("vr_one")
+	<-installing
+	go post("vr_two")
+	time.Sleep(20 * time.Millisecond) // lets the second call reach the lock; the check holds with no pause too
+	close(gate)
+	for range 2 {
+		if code := <-codes; code != http.StatusAccepted {
+			t.Fatalf("code %d", code)
+		}
+	}
+	r.finish(t, "vr_one")
+	r.finish(t, "vr_two")
+	f.mise.mu.Lock()
+	defer f.mise.mu.Unlock()
+	if n := strings.Count(strings.Join(f.mise.calls, "\n"), "install node@22.19.0"); n != 1 || f.mise.maxFlight != 1 {
+		t.Fatalf("%d installs, %d at the same time: %v", n, f.mise.maxFlight, f.mise.calls)
+	}
+}
+
+func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	src := repo(t)
+	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
+	write(t, src, "mise.toml", "[tools]\nnode = \"22.19.0\"\n")
+	hf := &fakeTools{mise: &fakeMise{installErr: errors.New("exit status 1: mise install node\nmise ERROR no network")}}
+	home.b.keyer.tools = hf.toolchains()
+	mf := &fakeTools{mise: &fakeMise{current: []MiseTool{nodeTool(src)}, bins: map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}}}}
+	member.b.keyer.tools = mf.toolchains()
+
+	a := member.request(t, src, true, "sh", "-c", "true")
+	if a.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+	}
+	run, err := member.b.Wait(context.Background(), a.Run.ID, 30*time.Second)
+	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
+		t.Fatalf("%v %+v", err, run)
+	}
+	if n := hf.mise.count("install node@22.19.0"); n != 1 {
+		t.Fatalf("installs on the target: %d", n)
+	}
+	home.b.mu.Lock()
+	live := len(home.b.live)
+	home.b.mu.Unlock()
+	home.rows.mu.Lock()
+	defer home.rows.mu.Unlock()
+	if live != 0 || len(home.rows.runs) != 0 || len(home.rows.tools) != 0 {
+		t.Fatalf("the target kept a run: live %d, rows %+v %+v", live, home.rows.runs, home.rows.tools)
 	}
 }

@@ -1,0 +1,29 @@
+{
+  "machine": "mini",
+  "slots": 4,
+  "running": 0,
+  "queued": 0,
+  "takeRemote": true,
+  "toolchains": [
+    {
+      "name": "go",
+      "version": "go1.26.5 darwin arm64"
+    },
+    {
+      "name": "node",
+      "version": "22.19.0",
+      "source": "mise"
+    },
+    {
+      "name": "node",
+      "version": "v25.4.0"
+    }
+  ],
+  "warm": [
+    "oversire/cloud"
+  ],
+  "installs": [
+    "mise",
+    "go"
+  ]
+}

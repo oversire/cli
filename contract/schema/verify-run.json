@@ -38,6 +38,10 @@
         },
         "version": {
           "type": "string"
+        },
+        "source": {
+          "description": "mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.",
+          "type": "string"
         }
       },
       "required": [
@@ -329,6 +333,13 @@
         },
         "warm": {
           "description": "owner/name of the repos that have a slot checkout.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "installs": {
+          "description": "The managers that can install a pinned toolchain here: mise, go.",
           "type": "array",
           "items": {
             "type": "string"

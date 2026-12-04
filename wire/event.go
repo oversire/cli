@@ -175,9 +175,10 @@ const (
 
 // The Verify kinds. Contract: verify-run.json.
 const (
-	KindVerifyRunEnded       = "verify.run.ended"
-	KindVerifyStatusPosted   = "verify.status.posted"
-	KindVerifyFindingOpened  = "verify.finding.opened"
-	KindVerifyFindingChanged = "verify.finding.changed"
-	KindVerifyMapChanged     = "verify.map.changed"
+	KindVerifyRunEnded           = "verify.run.ended"
+	KindVerifyStatusPosted       = "verify.status.posted"
+	KindVerifyToolchainInstalled = "verify.toolchain.installed"
+	KindVerifyFindingOpened      = "verify.finding.opened"
+	KindVerifyFindingChanged     = "verify.finding.changed"
+	KindVerifyMapChanged         = "verify.map.changed"
 )

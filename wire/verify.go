@@ -31,6 +31,8 @@ const (
 type VerifyToolchain struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Source is mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.
+	Source string `json:"source,omitempty"`
 }
 
 type VerifyAnswers struct {
@@ -113,7 +115,8 @@ type VerifyLoad struct {
 	Queued     int               `json:"queued"`
 	TakeRemote bool              `json:"takeRemote"`
 	Toolchains []VerifyToolchain `json:"toolchains,omitempty"`
-	Warm       []string          `json:"warm,omitempty"` // owner/name of the repos with a slot checkout
+	Warm       []string          `json:"warm,omitempty"`     // owner/name of the repos with a slot checkout
+	Installs   []string          `json:"installs,omitempty"` // the managers that can install a pinned toolchain here: mise, go
 }
 
 // VerifyMachineSettings is the Verify setting of one machine.

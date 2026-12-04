@@ -3058,6 +3058,54 @@
       }
     },
     {
+      "kind": "verify.toolchain.installed",
+      "domain": "ci",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the tool, version, source, machine and time, never the command line",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "requester": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "repo",
+          "tool",
+          "version",
+          "source",
+          "machine"
+        ]
+      }
+    },
+    {
       "kind": "verify.finding.opened",
       "domain": "system",
       "actorTypes": [
