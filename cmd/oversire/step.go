@@ -61,3 +61,12 @@ func (c *cli) step(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "Step %d of %d %s: %s. Next: %s.\n", r.Runbook.Index(*step)+1, len(r.Runbook.Steps), name, *verdict, next)
 	return nil
 }
+
+// stepHelp is the part of the main usage text for step.
+const stepHelp = `  oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]
+                                                       end a runbook step (the agent of the step runs it)
+`
+
+func init() {
+	addFamily(family{name: "step", order: 80, usage: stepHelp, run: (*cli).step})
+}

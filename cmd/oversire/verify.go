@@ -485,3 +485,23 @@ func (c *cli) verifyCancel(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "run %s: %s\n", r.ID, r.State)
 	return nil
 }
+
+// verifyHelp is the part of the main usage text for verify.
+const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a test command through the Verify broker (queue, one run for each key, cached pass)
+  oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
+                                                       list the runs of the ledger
+  oversire verify show RUN [--log] [--json]            show a run or its log
+  oversire verify cancel RUN                           cancel a run
+  oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]
+                                                       show or change the settings of a repo
+  oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
+  oversire verify push-check <remote> <url> | status [--json]
+                                                       the pre-push hook: check each pushed tree for a full pass, or show the hook of each repo
+  oversire verify findings [--state S]... [--repo R]... [--json]  list the CI waste that the daemon found
+  oversire verify findings show ID | ignore ID --reason R [--days N|--always] | state ID STATE | run
+`
+
+func init() {
+	addFamily(family{name: "verify", order: 230, usage: verifyHelp, run: (*cli).verify})
+}

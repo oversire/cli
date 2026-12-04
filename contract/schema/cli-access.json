@@ -1,0 +1,930 @@
+{
+  "$defs": {
+    "Access": {
+      "additionalProperties": false,
+      "properties": {
+        "cli": {
+          "enum": [
+            "allowed",
+            "humanOnly",
+            "excluded"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "read",
+            "change",
+            "outward",
+            "settings"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "cli"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://oversire.dev/contract/cli-access.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "actions": [
+    {
+      "cli": "allowed",
+      "id": "activity.list",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "app.refresh",
+      "kind": "change",
+      "reason": "member only: a client app asks the home app for a mirror"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.approve",
+      "kind": "outward"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.cancel",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.dispatch",
+      "kind": "outward"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.explain",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.jobs",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.log",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.refresh",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.rerun",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.rerunJob",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "ci.workflows",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "cloud.status",
+      "kind": "read",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.addItems",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.close",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.create",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.list",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.plan",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.removeItems",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.show",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "epic.update",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "finding.fix",
+      "kind": "outward",
+      "reason": "gap: F-CI"
+    },
+    {
+      "cli": "excluded",
+      "id": "finding.get",
+      "kind": "read",
+      "reason": "copy of `verify findings show`"
+    },
+    {
+      "cli": "excluded",
+      "id": "finding.ignore",
+      "kind": "change",
+      "reason": "copy of `verify findings ignore`"
+    },
+    {
+      "cli": "excluded",
+      "id": "finding.list",
+      "kind": "read",
+      "reason": "copy of `verify findings`"
+    },
+    {
+      "cli": "excluded",
+      "id": "groom.apply",
+      "kind": "change",
+      "reason": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`"
+    },
+    {
+      "cli": "excluded",
+      "id": "groom.undo",
+      "kind": "change",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "excluded",
+      "id": "insights.summary",
+      "kind": "read",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.accept",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.create",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.decline",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "intake.delete",
+      "kind": "outward",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.edit",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.list",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.merge",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "intake.snooze",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "intake.triageAll",
+      "kind": "change",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.assign",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.assignMe",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.attach",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.bindWorktree",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "item.closeSubItems",
+      "kind": "outward",
+      "reason": "copy of `item done KEY --sub-items`"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.comment",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.create",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.edit",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "item.favorite",
+      "kind": "change",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.get",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.history",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.link",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.list",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "item.markRead",
+      "kind": "change",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.markdown",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.relate",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.reopen",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.setAreas",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.setEpic",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.setLabels",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.setPriority",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.setStatus",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.start",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "item.update",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.installHooks",
+      "kind": "settings",
+      "reason": "copy of `hooks install`"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.list",
+      "kind": "read",
+      "reason": "copy of `group show`"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.mode",
+      "kind": "settings",
+      "reason": "UI only: it restarts the app and refuses all callers but the user"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.remove",
+      "kind": "settings",
+      "reason": "copy of `group remove`"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.sessions",
+      "kind": "read",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "machine.setHome",
+      "kind": "settings",
+      "reason": "copy of `group home`"
+    },
+    {
+      "cli": "excluded",
+      "id": "mirror.read",
+      "kind": "read",
+      "reason": "member only: a client app reads the mirror of the home app"
+    },
+    {
+      "cli": "excluded",
+      "id": "order.get",
+      "kind": "read",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "order.start",
+      "kind": "outward",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "page.current",
+      "kind": "read",
+      "reason": "UI only: it reads the page of the window (`oversire open` opens a page)"
+    },
+    {
+      "cli": "excluded",
+      "id": "page.navigate",
+      "kind": "read",
+      "reason": "UI only: it moves the page of the window (`oversire open` opens a page)"
+    },
+    {
+      "cli": "excluded",
+      "id": "people.get",
+      "kind": "read",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "allowed",
+      "id": "people.list",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "plan.accept",
+      "kind": "change",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "plan.dismiss",
+      "kind": "change",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.approve",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.close",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.comment",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.deleteBranch",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.get",
+      "kind": "read",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.list",
+      "kind": "read",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.merge",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "excluded",
+      "id": "pr.requestChanges",
+      "kind": "outward",
+      "reason": "gap: F-PR"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.addLabel",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "project.catalogRefresh",
+      "kind": "change",
+      "reason": "UI only: it fills the project pickers of a client"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.labels",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.links",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.northStar",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.people",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.refresh",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.review",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setLinks",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setNorthStar",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setReview",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.statuses",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "project.updateSettings",
+      "kind": "change",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "excluded",
+      "id": "question.answer",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "question.answerRemote",
+      "kind": "change",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "question.dismiss",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "question.list",
+      "kind": "read",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.add",
+      "kind": "change",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.list",
+      "kind": "read",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.move",
+      "kind": "change",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.remove",
+      "kind": "change",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.setSlots",
+      "kind": "settings",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "queue.start",
+      "kind": "outward",
+      "reason": "gap: F-Q"
+    },
+    {
+      "cli": "excluded",
+      "id": "repo.catalogRefresh",
+      "kind": "change",
+      "reason": "UI only: it fills the repo pickers of a client"
+    },
+    {
+      "cli": "allowed",
+      "id": "review.mergePR",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "review.openPR",
+      "kind": "change"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.cancel",
+      "kind": "change",
+      "reason": "copy of `ci cancel`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.explain",
+      "kind": "read",
+      "reason": "copy of `ci explain`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.get",
+      "kind": "read",
+      "reason": "copy of `ci show`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.ignore",
+      "kind": "change",
+      "reason": "gap: F-CI"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.list",
+      "kind": "read",
+      "reason": "copy of `ci ls`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.log",
+      "kind": "read",
+      "reason": "copy of `ci logs`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.rerun",
+      "kind": "change",
+      "reason": "copy of `ci rerun`"
+    },
+    {
+      "cli": "excluded",
+      "id": "run.rerunJob",
+      "kind": "change",
+      "reason": "copy of `ci rerun --job`"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.approve",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.create",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.delete",
+      "kind": "outward",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.get",
+      "kind": "read",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.list",
+      "kind": "read",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.markDone",
+      "kind": "change",
+      "reason": "copy of `step done`"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.pause",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.resume",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.retry",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.setDefault",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.skip",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.start",
+      "kind": "outward",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.status",
+      "kind": "read",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.stop",
+      "kind": "outward",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.undo",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.update",
+      "kind": "change",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "excluded",
+      "id": "runbook.validate",
+      "kind": "read",
+      "reason": "gap: F-RB"
+    },
+    {
+      "cli": "allowed",
+      "id": "search.all",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.ask",
+      "kind": "outward",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.history",
+      "kind": "read",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.list",
+      "kind": "read",
+      "reason": "copy of `session ls`"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.read",
+      "kind": "read",
+      "reason": "gap: F-MAC"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.reveal",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.send",
+      "kind": "outward",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.start",
+      "kind": "outward",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "session.tail",
+      "kind": "read",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "settings.patch",
+      "kind": "settings",
+      "reason": "member only: a client app sends its settings to the home app"
+    },
+    {
+      "cli": "excluded",
+      "id": "status.approve",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "status.ask",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "status.hold",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "status.markBlocked",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "excluded",
+      "id": "status.snooze",
+      "kind": "change",
+      "reason": "gap: F-SES"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendor.install",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendor.list",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendor.remove",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendor.run",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendor.skill",
+      "kind": "read"
+    },
+    {
+      "cli": "excluded",
+      "id": "work.context",
+      "kind": "read",
+      "reason": "gap: F-MISC"
+    },
+    {
+      "cli": "excluded",
+      "id": "worktree.remove",
+      "kind": "outward",
+      "reason": "gap: F-RT"
+    }
+  ],
+  "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1.",
+  "properties": {
+    "actions": {
+      "items": {
+        "$ref": "#/$defs/Access"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "actions"
+  ],
+  "title": "OverSire CLI access",
+  "type": "object",
+  "x-oversire-schema": 1
+}

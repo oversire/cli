@@ -194,3 +194,13 @@ func (c *cli) testmapRefresh(ctx context.Context, args []string) error {
 	fmt.Fprintln(c.out, ".")
 	return nil
 }
+
+// testmapHelp is the part of the main usage text for testmap.
+const testmapHelp = `  oversire testmap show [--repo OWNER/NAME] [--json]   show the test map of a repo
+  oversire testmap explain [--json] -- CMD             show the tests that the map selects for a command
+  oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
+`
+
+func init() {
+	addFamily(family{name: "testmap", order: 240, usage: testmapHelp, run: (*cli).testmap})
+}

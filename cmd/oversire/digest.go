@@ -81,3 +81,13 @@ func (c *cli) readDigest(harness, session string, b wire.HistoryBudget, source s
 	}
 	return bytes.TrimRight(out.Bytes(), "\n"), nil
 }
+
+// digestHelp is the part of the main usage text for digest.
+const digestHelp = `  oversire digest --harness claude --session <id or file> [--markers]
+                  [--source S] [--earlier N] [--full N] [--max-chars N]
+                                                       print the history digest of a session
+`
+
+func init() {
+	addFamily(family{name: "digest", order: 70, usage: digestHelp, run: nil})
+}

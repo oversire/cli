@@ -1216,3 +1216,28 @@ func (p ciPrinter) Workflows(w wire.CIWorkflows) error {
 	}
 	return nil
 }
+
+// ciHelp is the part of the main usage text for ci.
+const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
+                                                       show the CI state of a commit, branch or PR (default: HEAD)
+  oversire ci ls [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]
+                                                       list the CI runs of the repo
+  oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]  show a run, with its jobs and failures
+  oversire ci why RUN [--json]                         show why a run failed: job, step, messages and log tail
+  oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the app)
+  oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
+  oversire ci workflows [--fresh] [--json]             list the workflows of the repo
+  oversire ci wait [REF] [--timeout 30m] [--fail-fast] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
+                                                       block until the CI ends (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
+  oversire ci watches [--json]                         list the CI watches of the group and the notify jobs of this machine
+  oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again (the app does it)
+  oversire ci cancel RUN                               cancel a CI run (the app does it)
+  oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait]
+                                                       start a workflow on a ref (default: the branch with an upstream)
+  oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
+                  all ci commands take --repo owner/name; the default is the origin of the git folder
+`
+
+func init() {
+	addFamily(family{name: "ci", order: 220, usage: ciHelp, run: (*cli).ci})
+}

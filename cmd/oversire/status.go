@@ -153,3 +153,36 @@ func (c *cli) uninstall(ctx context.Context) error {
 	fmt.Fprintln(c.out, "The service is removed.")
 	return nil
 }
+
+// daemonHelp is the part of the main usage text for daemon.
+const daemonHelp = `  oversire daemon run                                  run the daemon (the service runs this)
+  oversire daemon install [--keep-awake]               start the daemon as a service at login
+  oversire daemon uninstall                            remove the service
+  oversire daemon status [--json]                      show the state (short form: oversire status)
+`
+
+func init() {
+	addFamily(family{name: "daemon", order: 10, usage: daemonHelp, run: (*cli).daemon})
+	addFamily(family{name: "status", order: 15, run: (*cli).status})
+}
+
+// daemon runs the daemon commands.
+func (c *cli) daemon(ctx context.Context, args []string) error {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "run":
+		return c.run(ctx)
+	case "reload-service":
+		return c.reloadService(ctx)
+	case "install":
+		return c.install(ctx, args[1:])
+	case "uninstall":
+		return c.uninstall(ctx)
+	case "status":
+		return c.status(ctx, args[1:])
+	}
+	return unknownCommand("daemon")
+}

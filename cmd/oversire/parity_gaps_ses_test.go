@@ -1,0 +1,30 @@
+package main
+
+// Gaps of F-SES (OVERSIRE-652). The family sub-item deletes this file and adds its commands to session_test.go.
+func init() {
+	gap("F-SES", "GET /v1/sessions", "session ls [--machine M] [--json]")
+	gap("F-SES", "GET /v1/sessions/{id}", "session show <id|KEY>")
+	gap("F-SES", "POST /v1/sessions/{id}/ask", "session ask <id> \"<text>\" [--timeout 3m] [--write]")
+	gap("F-SES", "POST /v1/sessions/{id}/handover", "session handover <id> --view chat|terminal")
+	gap("F-SES", "POST /v1/reveal", "session reveal KEY")
+	gap("F-SES", "GET /v1/sessions/{id}/stream", "session watch <id>")
+	gap("F-SES", "GET /v1/sessions/{id}/turns", "session turns <id> [--after N] [--limit N]")
+	gap("F-SES", "POST /v1/runner-sessions/{id}/permission", "session answer <id> --permission P --allow|--deny")
+	gap("F-SES", "POST /v1/runner-sessions/{id}/answer", "session answer <id> --question Q \"<text>\"")
+	gap("F-SES", "GET /v1/questions", "question ls")
+	gap("F-SES", "POST /v1/questions/{id}/answer", "question answer ID")
+	gap("F-SES", "GET /v1/questions/{id}/given", "question show ID")
+	gap("F-SES", "question.list", "question ls")
+	gap("F-SES", "question.answer", "question answer ID")
+	gap("F-SES", "question.dismiss", "question dismiss ID")
+	gap("F-SES", "session.start", "session start KEY [--root DIR] [--agent A] (humanOnly)")
+	gap("F-SES", "session.send", "session send KEY \"<text>\" (humanOnly)")
+	gap("F-SES", "session.reveal", "session reveal KEY")
+	gap("F-SES", "session.history", "session history KEY")
+	gap("F-SES", "session.tail", "session tail KEY [--lines N]")
+	gap("F-SES", "status.approve", "session result approve KEY")
+	gap("F-SES", "status.ask", "session result ask KEY")
+	gap("F-SES", "status.hold", "session result hold KEY")
+	gap("F-SES", "status.markBlocked", "session result blocked KEY")
+	gap("F-SES", "status.snooze", "session result snooze KEY")
+}

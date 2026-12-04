@@ -836,3 +836,39 @@ func (c *cli) printProjectReview(data json.RawMessage) error {
 	}
 	return nil
 }
+
+// epicHelp is the part of the main usage text for epic.
+const epicHelp = `  oversire epic list [--project P]                     list the epics (the app on this Mac runs each epic command)
+  oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
+  oversire epic plan --project P                       show the plan of the open epics
+  oversire epic plan <epic> [--project P]              show the plan of one epic
+  oversire epic create --project P --title T [--goal G] [--start D] [--target D] [--lead ID]
+  oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
+                         [--health on_track|at_risk|off_track [--note-file F]]
+  oversire epic close <epic> [--project P]             set an epic to done
+  oversire epic add <epic> KEY... [--project P]        put items in an epic
+  oversire epic remove KEY... [--project P]            take items out of their epic
+`
+
+// projectHelp is the part of the main usage text for project.
+const projectHelp = `  oversire project north-star --project P [--set TEXT] show or set the north star of a project
+  oversire project statuses|labels|people [P] [--project P]
+                                                       list the statuses, labels or tracker members of a project
+  oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
+  oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
+                                                       show or set how a project reviews code
+  oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
+                                                       show or set the GitHub links, workspace folder and branch template
+`
+
+// appHelp is the part of the main usage text for app.
+const appHelp = `  oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
+                                                       epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
+`
+
+func init() {
+	addFamily(family{name: "epic", order: 90, usage: epicHelp, run: (*cli).epic})
+	addFamily(family{name: "project", order: 100, usage: projectHelp, run: (*cli).project})
+	addFamily(family{name: "app", order: 150, usage: appHelp, run: (*cli).app})
+}

@@ -57,7 +57,7 @@ func TestSkillCommandsExist(t *testing.T) {
 }
 
 func usageHas(cmd, sub string) bool {
-	for _, line := range strings.Split(usage, "\n") {
+	for _, line := range strings.Split(usageText(), "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "oversire "+cmd+" ")
 		if !ok {
 			continue

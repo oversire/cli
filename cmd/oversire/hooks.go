@@ -191,3 +191,15 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 	h.Run(ctx, args[0], c.in, c.out)
 	return nil
 }
+
+// hooksHelp is the part of the main usage text for hooks.
+const hooksHelp = `  oversire hooks install [--harness claude,codex]      add or update the OverSire agent hooks
+  oversire hooks remove [--harness claude,codex]       remove only the OverSire agent hooks
+  oversire hooks status [--json]                       show the hook state of each harness
+  oversire hooks ci-redirect [on|off]                  show or set the refusal of gh and glab CI polls
+  oversire hooks verify-redirect [on|off]              show or set the refusal of test and build commands
+`
+
+func init() {
+	addFamily(family{name: "hooks", order: 30, usage: hooksHelp, run: (*cli).hooks})
+}

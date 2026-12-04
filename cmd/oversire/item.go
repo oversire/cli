@@ -851,3 +851,34 @@ func (c *cli) printSearch(data json.RawMessage) error {
 	}
 	return tw.Flush()
 }
+
+// itemHelp is the part of the main usage text for item.
+const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
+                                                       list the loaded items (the app on this Mac runs each item command)
+  oversire item search <text> [--project P] [--limit N]  search the items of the trackers
+  oversire item show <KEY> [--project P]               print an item and its comments as Markdown
+  oversire item history <KEY> [--limit N]              show the history of an item
+  oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
+                                                       make an item and print its key
+  oversire item bind <KEY> [--worktree DIR|here] [--share-parent-group]
+                                                       bind the item to a worktree group
+  oversire item edit <KEY> [--title T] [--body-file F|-]  change the title or the description
+  oversire item status <KEY> <status> [--force] [--sub-items]  set the status: id, name, todo, progress, review, blocked or done
+  oversire item start <KEY>                            set the item in progress and assign it to you
+  oversire item done <KEY> [--force] [--sub-items]     set the item to done
+  oversire item reopen <KEY>                           move a done item back to in progress
+  oversire item assign <KEY> --me | PERSON... | --none  add you, set the assignees, or remove all
+  oversire item priority <KEY> <name>                  set the priority
+  oversire item label <KEY> --add|--remove|--set NAME... | --none  add, remove or set the labels, by name
+  oversire item areas <KEY> AREA... | --none           set the code areas (at most 6)
+  oversire item comment <KEY> --body-file F|-          add a Markdown comment
+  oversire item relate <KEY> --blocks|--blocked-by|--relates-to|--duplicate-of OTHER [--remove]
+                                                       add or remove a relation
+  oversire item parent <KEY> <PARENT|none>             set or remove the parent
+  oversire item link <KEY> <URL> [--title T]           add a web link
+  oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
+`
+
+func init() {
+	addFamily(family{name: "item", order: 110, usage: itemHelp, run: (*cli).item})
+}

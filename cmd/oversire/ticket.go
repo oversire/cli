@@ -705,3 +705,21 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string) error {
 	fmt.Fprintf(c.out, "%s: stopped\n", s.ID)
 	return nil
 }
+
+// ticketHelp is the part of the main usage text for ticket.
+const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|land|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
+                                                       print the body of the oversire agent skill, or install it
+  oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
+  oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)
+  oversire ticket groom <PROJECT> [--session ID]       check the Groom key of the project and list the busy items
+  oversire ticket applied groom|sweep --file F [--project P]
+                                                       write the event rows of the applied changes (the agent runs it)
+  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json]
+                                                       the facts of the started tickets: sessions, review, worktree group, base commits
+  oversire ticket stop <SESSION> [--session ID]        end a daemon session of a finished ticket
+  oversire ticket done [KEY] [--session ID] [--out DIR]  pack the session transcript for the ticket
+`
+
+func init() {
+	addFamily(family{name: "ticket", order: 210, usage: ticketHelp, run: nil})
+}

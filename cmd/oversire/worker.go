@@ -446,3 +446,25 @@ func (c *cli) workerAction(ctx context.Context, verb string, args []string, done
 	fmt.Fprintln(c.out, done)
 	return nil
 }
+
+// workerHelp is the part of the main usage text for worker.
+const workerHelp = `  oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
+                                                       start the worker session of an item and oversee it (the overseer runs it)
+  oversire worker send <id|KEY> "<text>"              give a text to the worker
+  oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"
+                                                       answer the open permission or question of the worker
+  oversire worker interrupt <id|KEY>                  stop the current turn of the worker
+  oversire worker escalate <id|KEY> ["<question>"]    ask the user; with no question, show the open ask of the worker
+  oversire worker stop <id|KEY>                       end the worker session
+  oversire worker done --verdict done|blocked [--note <text>]
+                                                       report the end of the work (the worker runs it, in its group)
+  oversire worker read <id|KEY> [--reader NAME] [--limit N] [--json]
+                                                       show the new turns of a worker session since the last read
+  oversire worker wait <id|KEY> [--reader NAME] [--timeout 8m]
+                                                       block until the worker needs an action, then show the new turns (exit 3: timeout)
+  oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
+`
+
+func init() {
+	addFamily(family{name: "worker", order: 190, usage: workerHelp, run: (*cli).worker})
+}

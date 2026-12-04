@@ -81,3 +81,11 @@ func askUpdate(ctx context.Context, cfg config.Config) (wire.UpdateStatus, error
 	s.Error = fmt.Sprintf("the daemon refused the update (%d %s)", resp.StatusCode, cmp.Or(e.Error, http.StatusText(resp.StatusCode)))
 	return s, nil
 }
+
+// updateHelp is the part of the main usage text for update.
+const updateHelp = `  oversire update                                      install the latest release now
+`
+
+func init() {
+	addFamily(family{name: "update", order: 900, usage: updateHelp, run: func(c *cli, ctx context.Context, _ []string) error { return c.update(ctx) }})
+}

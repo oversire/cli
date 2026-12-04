@@ -146,3 +146,17 @@ func (c *cli) printActivity(data json.RawMessage) error {
 	}
 	return tw.Flush()
 }
+
+// peopleHelp is the part of the main usage text for people.
+const peopleHelp = `  oversire people list [--project P] [--json]          list the people of the trackers, code hosts and machines
+`
+
+// activityHelp is the part of the main usage text for activity.
+const activityHelp = `  oversire activity list [--project P] [--unread] [--limit N] [--json]
+                                                       list the tracker activity, newest first
+`
+
+func init() {
+	addFamily(family{name: "people", order: 130, usage: peopleHelp, run: (*cli).people})
+	addFamily(family{name: "activity", order: 140, usage: activityHelp, run: (*cli).activity})
+}

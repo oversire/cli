@@ -224,3 +224,19 @@ func (c *cli) join(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "Joined %s (group %s) through %s. Machines: %d.\n", g.Name, g.ID, host, len(g.Members))
 	return nil
 }
+
+// groupHelp is the part of the main usage text for group.
+const groupHelp = `  oversire group show [--json]                         show the machines and apps of the group
+  oversire group invite | requests | approve <id> | deny <id>
+  oversire group request-code | admit <machine> <code>
+  oversire group remove <machine|deviceId> | home <machine> | rotate
+`
+
+// joinHelp is the part of the main usage text for join.
+const joinHelp = `  oversire join <host> <code>|-                        join the group of the member at host
+`
+
+func init() {
+	addFamily(family{name: "group", order: 40, usage: groupHelp, run: (*cli).group})
+	addFamily(family{name: "join", order: 50, usage: joinHelp, run: (*cli).join})
+}

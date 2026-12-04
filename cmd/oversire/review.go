@@ -515,3 +515,16 @@ func parsePlan(key, root, text string) wire.PlanDoc {
 	flush()
 	return p
 }
+
+// reviewHelp is the part of the main usage text for review.
+const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
+                                                       hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
+  oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
+  oversire review ls [--kind code|plan] [--json]       show the reviews of this machine
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+                                                       merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
+`
+
+func init() {
+	addFamily(family{name: "review", order: 170, usage: reviewHelp, run: (*cli).review})
+}
