@@ -173,6 +173,12 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
 | `oversire ci ignore RUN [--repo R] [--off] [--json]` | Hide a failed or stuck run from the status light. `--off` shows it again. The app does it (`run.ignore`). RUN is an id or a run URL. |
 | `oversire ci stats [--repo R] [--days 7\|30] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. |
+| `oversire pr ls [--repo R] [--state S] [--mine] [--limit N] [--json]` | List the pull requests that OverSire loaded, with the item key of each. Without `--repo` it uses the origin of the git folder, or all repos. The app does it (`pr.list`). |
+| `oversire pr show N [--repo R] [--json]` | Show a pull request: branches, review, size, labels, latest runs and body (`pr.get`). |
+| `oversire pr approve\|request-changes\|comment N [--repo R] [--body-file F\|-]` | Approve, ask for changes or comment. `request-changes` and `comment` need `--body-file`. `-` reads stdin. |
+| `oversire pr merge N [--repo R] [--method squash\|merge\|rebase]` | Merge a pull request. The default method is squash. |
+| `oversire pr close N [--repo R]`, `oversire pr delete-branch N [--repo R]` | Close a pull request. Delete the head branch of a merged or closed pull request. |
+| (note on `pr`) | An agent needs a right in Settings › Agents › Pull requests for each write: comment (on), review (off), merge (off), close (off), delete branch (on). An agent merge also needs Land merges in the project. A person has no limit. |
 | `oversire verify [--full] [--fresh] [--json] -- CMD` | Run a test or build command through the Verify broker of this machine. The output and the exit code are those of the command. 124: timeout. 130: stopped. A cached pass prints one line and exits 0. `--fresh` runs again. `--json` prints the final answer only. With no daemon, or with `OVERSIRE_VERIFY=off`, the command runs directly. |
 | `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. |
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
