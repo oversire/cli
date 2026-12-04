@@ -200,8 +200,24 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
 | `oversire group request-code`, `admit <machine> <code>` | Join the other way: the new machine shows a code, and a member admits it. |
 | `oversire group remove <machine or device>`, `home <machine>`, `rotate` | Remove a member or an app, move home, or make a new group secret. |
+| `oversire secrets ls [--agent A] [--json]` | List the agent secrets on the home daemon: agent, scope, key and set time. It never shows a value. |
+| `oversire secrets set KEY --agent A [--scope S]` | Set a secret. The value comes on stdin, never in an argument. A terminal gets one line with no echo. The scope is `shared` (default) or the scope of one machine. The agent `*` is the env of all agents. |
+| `oversire secrets rm KEY --agent A [--scope S]` | Remove a secret. |
 | `oversire join <host> <code>` | Join the group of the member at host. `-` reads the code from stdin. |
 | `oversire step done --run <id> --step <step> --verdict pass\|gaps\|done\|skipped\|blocked [--note <text>]` | End a runbook step. The agent of the step runs it. See "Runbooks". |
+| `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems. The app runs these. `check` exits with 1 when it finds problems. |
+| `oversire runbook create --file F\|-` | Make a runbook from a JSON file. |
+| `oversire runbook update ID (--file F\|- \| --patch-file F\|-)` | Change a runbook: give the full runbook, or a JSON array of ops (`add`, `remove`, `move`, `set`, `rename`). |
+| `oversire runbook default PROJECT ID` | Set the runbook that a start in the project uses. |
+| `oversire runbook undo` | Undo the last runbook change. |
+| `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
+| `oversire runbook start KEY [--runbook ID] [--at STEP]` | Start a run on an item. Only a human can run it. |
+| `oversire runbook status KEY` | Show the last run of an item: its state and each step. |
+| `oversire runbook approve\|pause\|resume KEY` | Open the gate of a run, pause it, or let it go on. |
+| `oversire runbook stop KEY` | End a run for good. Only a human can run it. |
+| `oversire runbook retry\|skip KEY [--step STEP]` | Run a step again, or skip it. The default is the current step. |
+| `oversire runbook runs [RUN] [--item KEY] [--open] [--json]` | List the runs of the daemon, or show one run (`GET /v1/runbook-runs`). |
+| `oversire runbook step RUN STEP [--agent A] [--prompt-file F\|-] [--launch-file F\|-]` | Change a step that did not start (`PATCH /v1/runbook-runs/{id}/steps/{step}`). |
 | `oversire epic list [--project P]` | List the epics of a project, or of all projects, with the short ID, the progress, the late days and the next items. The app on this Mac runs each `epic` command. See "App calls". |
 | `oversire epic show <epic> [--project P]` | Show an epic: the short ID, the state, the progress, the dates, the forecast, the goal, the URL and the numbered steps. `<epic>` is the short ID, the id, the key or the title. Without `--project`, the search covers all projects. |
 | `oversire epic plan --project P`, `oversire epic plan <epic> [--project P]` | Show the plan of all open epics of a project, or of one epic: the ordered steps with the dates and the slack, and the critical path (`*`). |
@@ -827,6 +843,8 @@ How a run goes:
 - The step follows its session: a question or a permission is `asks`. A session that ends with no verdict, or a launch that fails, pauses the run.
 - The daemon stops an `oversire` step session 10 s after the verdict, because it holds a session slot. An Orca terminal stays open.
 - After a restart, a step that is still `starting` with no session after 2 min pauses the run. A step whose session the book does not know 60 s after the start pauses the run. A step on the `oversire` runtime does not wait: the runtime reports its sessions before the runbooks start.
+
+The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY and go through the app, which writes the events. The daemon routes by run id do the same work. Only `runbook runs` and `runbook step` call the daemon.
 
 `oversire step done` calls the loopback API. It prints `Step <n> of <m> <Step name>: <verdict>. Next: <next step, or done, or the run state>.` The note is cut to 300 characters. On a refusal it writes the error of the daemon to stderr and exits with 1.
 
