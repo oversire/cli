@@ -77,7 +77,7 @@ func TestProjectLinksAddRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	json.Unmarshal(app.last(t).Args, &got)
-	if r, _ := got["root"].(string); !strings.HasPrefix(r, "/") || !strings.HasSuffix(r, "/rel/dir") {
+	if r, _ := got["root"].(string); !filepath.IsAbs(r) || !strings.HasSuffix(r, filepath.FromSlash("/rel/dir")) {
 		t.Fatal(got)
 	}
 }
