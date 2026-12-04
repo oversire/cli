@@ -203,6 +203,14 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire secrets ls [--agent A] [--json]` | List the agent secrets on the home daemon: agent, scope, key and set time. It never shows a value. |
 | `oversire secrets set KEY --agent A [--scope S]` | Set a secret. The value comes on stdin, never in an argument. A terminal gets one line with no echo. The scope is `shared` (default) or the scope of one machine. The agent `*` is the env of all agents. |
 | `oversire secrets rm KEY --agent A [--scope S]` | Remove a secret. |
+| `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
+| `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
+| `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
+| `oversire machine read M SESSION [--lines N] [--json]` | Show the state of a session on M and its last screen lines (1 to 200, default 40). |
+| `oversire machine order M ID [--json]` | Show the state and the result of a work order on M. |
+| `oversire machine ask M SESSION "<text>" [--timeout SEC] [--write] [--json]` | Type the text into a session on M and print the reply. Read-only unless `--write`. The timeout is 10 to 55 s (default 50). A human only: an agent gets a refusal. |
+| `oversire machine start M KEY --repo PATH [--agent A] [--json]` | Start an agent for the item KEY on M. PATH is the repo path on M. A human only. |
+| `oversire machine answer M QUESTION ("<text>" \| --choice LABEL...) --item I [--note N]` | Answer an agent question on M. Same as `question answer --machine M`. |
 | `oversire join <host> <code>` | Join the group of the member at host. `-` reads the code from stdin. |
 | `oversire step done --run <id> --step <step> --verdict pass\|gaps\|done\|skipped\|blocked [--note <text>]` | End a runbook step. The agent of the step runs it. See "Runbooks". |
 | `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems. The app runs these. `check` exits with 1 when it finds problems. |

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/oversire/cli/group"
@@ -29,6 +30,8 @@ const groupUsage = `Usage:
   oversire group remove <machine|deviceId>   remove a machine or an app
   oversire group home <machine>              move home to a member
   oversire group rotate                      make a new group secret
+  oversire group peers [--json]              list the daemons that answer on the tailnet
+  oversire group ask <host>                  ask the member at host to add this machine
 `
 
 func (c *cli) group(ctx context.Context, args []string) error {
@@ -120,6 +123,19 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(c.out, "Home is now %s.\n", rest[0])
 		return nil
+	case "peers":
+		return c.groupPeers(ctx, d, rest)
+	case "ask":
+		if err := need(1, "ask <host>"); err != nil {
+			return err
+		}
+		var p wire.JoinPending
+		if err := d.call(ctx, http.MethodPost, "/v1/group/ask", map[string]string{"host": rest[0]}, &p); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s. The request is open until %s.\nA member runs: oversire group approve %s\nThis machine joins the group at the approval. Run oversire group show to see it.\n",
+			p.Request, rest[0], p.Confirm, p.ExpiresAt.Local().Format(time.TimeOnly), p.Request)
+		return nil
 	case "rotate":
 		if err := need(0, "rotate"); err != nil {
 			return err
@@ -131,6 +147,32 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// groupPeers lists the daemons of the tailnet. The address is the host for `group ask` and `join`.
+func (c *cli) groupPeers(ctx context.Context, d daemonClient, args []string) error {
+	fs := flag.NewFlagSet("group peers", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New("usage: oversire group peers [--json]")}
+	}
+	var peers []wire.DaemonInfo
+	if err := d.call(ctx, http.MethodGet, "/v1/group/peers", nil, &peers); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(peers)
+	}
+	if len(peers) == 0 {
+		fmt.Fprintln(c.out, "No other daemon answers on the tailnet.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "MACHINE\tVERSION\tGROUP\tADDRESS")
+	for _, p := range peers {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Machine, p.Version, dash(p.Group), dash(p.Listen.Tailscale))
+	}
+	return tw.Flush()
 }
 
 func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) error {
@@ -230,6 +272,7 @@ const groupHelp = `  oversire group show [--json]                         show t
   oversire group invite | requests | approve <id> | deny <id>
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
+  oversire group peers [--json] | ask <host>           list the daemons of the tailnet, or ask a member to add this machine
 `
 
 // joinHelp is the part of the main usage text for join.
