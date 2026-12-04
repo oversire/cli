@@ -49,6 +49,14 @@ func (f Fold) Write(w io.Writer, r Read) error {
 	return err
 }
 
+// WriteTurns writes the turns with no header.
+func (f Fold) WriteTurns(w io.Writer, turns []wire.SessionTurn) error {
+	var b strings.Builder
+	f.turns(&b, turns)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 // WriteBrief writes the status line and the sections of a brief. Each section is there, also when empty.
 func (f Fold) WriteBrief(w io.Writer, br Brief) error {
 	maxText, tail := f.limits()

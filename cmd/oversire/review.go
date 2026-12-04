@@ -36,7 +36,7 @@ const exitMergeStopped = 4
 // review is the hand-off of an agent to the review gate of the daemon, through the loopback API.
 func (c *cli) review(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return &exitError{2, errors.New(reviewUsage)}
+		return &exitError{2, errors.New(reviewUsage + "\n" + reviewHumanUsage)}
 	}
 	switch args[0] {
 	case "ready":
@@ -47,8 +47,18 @@ func (c *cli) review(ctx context.Context, args []string) error {
 		return c.reviewList(ctx, args[1:])
 	case "merge":
 		return c.reviewMerge(ctx, args[1:])
+	case "show":
+		return c.reviewShow(ctx, args[1:])
+	case "diff":
+		return c.reviewDiff(ctx, args[1:])
+	case "comment":
+		return c.reviewComment(ctx, args[1:])
+	case "submit":
+		return c.reviewSubmit(ctx, args[1:])
+	case "fix":
+		return c.reviewFix(ctx, args[1:])
 	}
-	return &exitError{2, errors.New(reviewUsage)}
+	return &exitError{2, errors.New(reviewUsage + "\n" + reviewHumanUsage)}
 }
 
 func (c *cli) reviewReady(ctx context.Context, args []string) error {
@@ -514,4 +524,17 @@ func parsePlan(key, root, text string) wire.PlanDoc {
 	}
 	flush()
 	return p
+}
+
+// reviewHelp is the part of the main usage text for review.
+const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
+                                                       hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
+  oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
+  oversire review ls [--kind code|plan] [--json]       show the reviews of this machine
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+                                                       merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
+`
+
+func init() {
+	addFamily(family{name: "review", order: 170, usage: reviewHelp + reviewHumanHelp, run: (*cli).review})
 }

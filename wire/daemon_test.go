@@ -68,6 +68,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[VendorActionArgs](t, "vendor-action-args")
 	roundTrip[VendorChange](t, "vendor-change")
 	roundTrip[ProjectReview](t, "project-review")
+	roundTrip[ProjectLinks](t, "project-links")
 }
 
 func TestSessionSubject(t *testing.T) {

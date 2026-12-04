@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+)
+
+const worktreeUsage = `usage:
+  oversire worktree ls [--json]
+  oversire worktree bindings [--key KEY | --dir DIR] [--json]
+  oversire worktree rm KEY [--force] [--line ID]... [--harness H] [--session ID] [--json]
+ls shows the git worktrees on this machine. bindings shows the worktree group of each item, or of one KEY or one DIR.
+rm removes the finished worktrees of the item (and the merged branches). The app on this Mac runs it.
+With no --force, rm removes only the lines that are safe. --force also removes a worktree with changes that are not in the base branch.
+--line ID limits the cleanup to that line of the cleanup list of the item. Repeat it for more lines.
+An agent cannot run rm. Ask the user to run it.
+Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or no app.`
+
+// worktree runs `oversire worktree <ls|bindings|rm>`.
+func (c *cli) worktree(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(worktreeUsage)}
+	}
+	if args[0] == "rm" {
+		return c.worktreeRemove(ctx, args[1:])
+	}
+	var key, dir string
+	pos, asJSON, err := c.runtimeFlags("worktree "+args[0], worktreeUsage, args[1:], func(fs *flag.FlagSet) {
+		if args[0] == "bindings" {
+			fs.StringVar(&key, "key", "", "the item key")
+			fs.StringVar(&dir, "dir", "", "a folder inside a worktree group")
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 || key != "" && dir != "" {
+		return &exitError{2, errors.New(worktreeUsage)}
+	}
+	switch args[0] {
+	case "ls":
+		return c.worktreeList(ctx, asJSON)
+	case "bindings":
+		return c.worktreeBindings(ctx, key, dir, asJSON)
+	}
+	return &exitError{2, errors.New(worktreeUsage)}
+}
+
+func (c *cli) worktreeList(ctx context.Context, asJSON bool) error {
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var page wire.WorktreesPage
+	if err := d.call(ctx, "GET", "/v1/worktrees", nil, &page); err != nil {
+		return err
+	}
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Worktrees) == 0 {
+		fmt.Fprintln(c.out, "No worktrees.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "REPO\tBRANCH\tBASE\tCHANGES\tAHEAD\tSESSION\tITEM\tPATH")
+	for _, w := range page.Worktrees {
+		item := "-"
+		if w.Guess != nil {
+			item = w.Guess.Key + " (" + w.Guess.From + ")"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", w.Repo, w.Branch, dash(w.Base), w.Uncommitted, w.Ahead, dash(w.Session), item, w.Path)
+	}
+	return tw.Flush()
+}
+
+func (c *cli) worktreeBindings(ctx context.Context, key, dir string, asJSON bool) error {
+	q := url.Values{}
+	if key != "" {
+		k, err := ticket.NormalKey(key)
+		if err != nil {
+			return &exitError{2, err}
+		}
+		q.Set("key", k)
+	}
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return &exitError{2, err}
+		}
+		q.Set("dir", abs)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	path := "/v1/worktree-bindings"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var page wire.WorktreeBindingsPage
+	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
+		return err
+	}
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Bindings) == 0 {
+		fmt.Fprintln(c.out, "No bindings.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "KEY\tMODE\tMACHINE\tBRANCH\tPARENT\tSOURCE\tDIR")
+	for _, b := range page.Bindings {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", b.Key, b.Mode, b.Machine, b.Branch, dash(b.Parent), b.Source, b.Dir())
+	}
+	return tw.Flush()
+}
+
+// worktreeRemove runs the app action worktree.remove. It is humanOnly: the app refuses an agent.
+func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
+	f := newAppFlags("worktree rm")
+	force := f.fs.Bool("force", false, "remove also the lines that are not safe")
+	var lines []string
+	f.fs.Func("line", "a cleanup line id; repeat for more", func(s string) error {
+		if strings.TrimSpace(s) == "" {
+			return errors.New("the line id is empty")
+		}
+		lines = append(lines, s)
+		return nil
+	})
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(worktreeUsage, err)
+	}
+	if len(pos) != 1 {
+		return f.usage(worktreeUsage, nil)
+	}
+	key, err := ticket.NormalKey(pos[0])
+	if err != nil {
+		return f.usage(worktreeUsage, err)
+	}
+	a := map[string]any{"key": key}
+	if *force {
+		a["force"] = true
+	}
+	if len(lines) > 0 {
+		a["lines"] = lines
+	}
+	return c.runApp(ctx, f, "worktree.remove", a, nil)
+}
+
+// worktreeHelp is the part of the main usage text for worktree.
+const worktreeHelp = `  oversire worktree ls [--json]                        list the git worktrees on this machine
+  oversire worktree bindings [--key K | --dir D] [--json]
+                                                       show the worktree group of each item
+  oversire worktree rm KEY [--force] [--line ID]...    remove the finished worktrees of an item (a human runs it)
+`
+
+func init() {
+	addFamily(family{name: "worktree", order: 330, usage: worktreeHelp, run: (*cli).worktree})
+}

@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+)
+
+const eventsUsage = `usage:
+  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]
+The list has the rows of the events table, oldest first. Without --item it has the rows of all items.
+--tree adds the rows of the sub-items of KEY. --kinds is a comma list; git.* takes a domain.
+N of --limit is 1 to 1000. The default is 500. When more rows exist, the output tells the --after value for the next page.
+Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
+`
+
+func init() {
+	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]
+                                                       list the rows of the events table
+`})
+}
+
+func eventsUsageErr(err error) error {
+	if err != nil {
+		return &exitError{2, fmt.Errorf("%w\n%s", err, eventsUsage)}
+	}
+	return &exitError{2, errors.New(eventsUsage)}
+}
+
+// events runs `oversire events ls`.
+func (c *cli) events(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return eventsUsageErr(nil)
+	}
+	if args[0] != "ls" {
+		return eventsUsageErr(fmt.Errorf("unknown events command %q", args[0]))
+	}
+	fs := flag.NewFlagSet("events ls", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	item := fs.String("item", "", "item key")
+	tree := fs.Bool("tree", false, "add the sub-items")
+	kinds := fs.String("kinds", "", "comma list of kinds")
+	after := fs.Int64("after", 0, "seq of the last row that you have")
+	limit := fs.Int("limit", 0, "most rows")
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := workerParse(fs, args[1:])
+	if err != nil {
+		return eventsUsageErr(err)
+	}
+	switch {
+	case len(pos) > 0:
+		return eventsUsageErr(nil)
+	case *tree && *item == "":
+		return eventsUsageErr(errors.New("--tree needs --item"))
+	case *after < 0:
+		return eventsUsageErr(errors.New("--after must be 0 or more"))
+	case *limit < 0 || *limit > 1000:
+		return eventsUsageErr(errors.New("--limit must be 1 to 1000"))
+	}
+	q := url.Values{}
+	path := "/v1/events/rows"
+	if *item != "" {
+		path = "/v1/items/" + url.PathEscape(*item) + "/events"
+		if *tree {
+			q.Set("tree", "1")
+		}
+	}
+	if *kinds != "" {
+		q.Set("kinds", *kinds)
+	}
+	if *after > 0 {
+		q.Set("after", strconv.FormatInt(*after, 10))
+	}
+	if *limit > 0 {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var page wire.EventPage
+	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
+		if errors.Is(err, ticket.ErrNoDaemon) {
+			return &exitError{3, err}
+		}
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(page)
+	}
+	c.printEvents(page)
+	return nil
+}
+
+func (c *cli) printEvents(p wire.EventPage) {
+	fmt.Fprintf(c.out, "%d rows, head %d\n", len(p.Events), p.Head)
+	if len(p.Events) > 0 {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		for _, e := range p.Events {
+			item := e.Item
+			if item == "" {
+				item = "-"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.At.Local().Format("2006-01-02 15:04:05"), e.Kind, item, e.Actor,
+				strings.ReplaceAll(e.Summary, "\n", " "))
+		}
+		tw.Flush()
+	}
+	if p.More {
+		fmt.Fprintf(c.out, "More rows exist. Use --after %d.\n", p.Next)
+	}
+}

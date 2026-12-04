@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/oversire/cli/wire"
+)
+
+func init() {
+	coverAction("queue.list", "queue ls")
+	coverAction("queue.add", "queue add")
+	coverAction("queue.remove", "queue rm")
+	coverAction("queue.move", "queue move")
+	coverAction("queue.start", "queue start")
+	coverAction("queue.setSlots", "queue slots")
+	coverAction("plan.list", "plan ls")
+	coverAction("plan.accept", "plan accept")
+	coverAction("plan.dismiss", "plan dismiss")
+}
+
+func TestQueueAddMove(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-3 is in the queue of SLING.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-3", "--runbook", "ship"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.add" || app.args(t)["key"] != "SLING-3" || app.args(t)["runbook"] != "ship" || !strings.Contains(out.String(), "is in the queue") {
+		t.Fatal(app.last(t), out)
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "move", "SLING-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.move" || app.args(t)["by"] != float64(-1) {
+		t.Fatal(app.last(t), app.args(t))
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "move", "SLING-3", "--by", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.args(t)["by"] != float64(2) {
+		t.Fatal(app.args(t))
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "rm", "SLING-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.remove" || app.args(t)["key"] != "SLING-3" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "add"}, {"queue", "add", "nokey"}, {"queue", "move", "SLING-3", "--by", "0"}, {"queue", "rm", "A-1", "A-2"}, {"queue", "nope"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
+func TestQueueLs(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "2 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":["SLING-1"],"entries":[
+		{"key":"SLING-2","title":"Fix sync","condition":"ready","source":"user","position":1},
+		{"key":"SLING-3","title":"Docs","condition":"waits","source":"user","waits":"Waits for SLING-1"}]}],"plans":[{"id":"s1","lane":"p1"}]}`)
+	if err := c.dispatch(context.Background(), []string{"queue", "ls", "--project", "sling"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.list" || app.args(t)["project"] != "SLING" {
+		t.Fatal(app.last(t))
+	}
+	for _, want := range []string{"SLING: 3 slots, running: SLING-1", "SLING-3", "Waits for SLING-1", "Open plan changes: s1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+}
+
+func TestQueueSlotsHumanOnly(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING runs 2 sessions at a time.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "slots", "sling", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.setSlots" || app.args(t)["project"] != "SLING" || app.args(t)["slots"] != float64(2) {
+		t.Fatal(app.last(t), app.args(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "slots", "SLING"}, {"queue", "slots", "SLING", "5"}, {"queue", "slots", "SLING", "x"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	// The app refuses an agent call.
+	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.setSlots. Ask the user to run it.", "")
+	err := c.dispatch(context.Background(), []string{"queue", "slots", "SLING", "2", "--harness", "claude", "--session", "s1"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run") || app.last(t).Agent != "claude s1" {
+		t.Fatal(err, app.last(t))
+	}
+	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.start. Ask the user to run it.", "")
+	err = c.dispatch(context.Background(), []string{"queue", "start", "SLING-2", "--root", "/work/sling"})
+	if exitCode(err) != 1 || app.last(t).Action != "queue.start" || app.args(t)["root"] != "/work/sling" {
+		t.Fatal(err, app.last(t))
+	}
+	_ = out
+}
+
+func TestPlanAcceptDrop(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "The plan change is applied.", "")
+	if err := c.dispatch(context.Background(), []string{"plan", "accept", "s1", "--drop", "1, 3"}); err != nil {
+		t.Fatal(err)
+	}
+	drop, _ := app.args(t)["drop"].([]any)
+	if app.last(t).Action != "plan.accept" || app.args(t)["id"] != "s1" || len(drop) != 2 || drop[0] != float64(1) || drop[1] != float64(3) {
+		t.Fatal(app.last(t), app.args(t))
+	}
+	if err := c.dispatch(context.Background(), []string{"plan", "accept", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := app.args(t)["drop"]; ok {
+		t.Fatal(app.args(t))
+	}
+	if err := c.dispatch(context.Background(), []string{"plan", "dismiss", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "plan.dismiss" || app.args(t)["id"] != "s1" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"plan", "accept"}, {"plan", "accept", "s1", "--drop", "a"}, {"plan", "accept", "s1", "--drop", "-1"}, {"plan", "dismiss"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
+func TestPlanLs(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "1 open plan change.", `{"plans":[{"id":"s1","project":"SLING","title":"Plan change for SLING","overlaps":"lower the overlaps from 3 to 0",
+		"lines":[{"index":0,"kind":"order","key":"SLING-3","text":"Move SLING-3 to the start.","reason":"Same area as SLING-1."},
+		{"index":1,"kind":"area","key":"SLING-2","text":"Add area api on SLING-2.","reason":"Touches api."}]}]}`)
+	if err := c.dispatch(context.Background(), []string{"plan", "ls"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "plan.list" {
+		t.Fatal(app.last(t))
+	}
+	for _, want := range []string{"s1  SLING  Plan change for SLING (lower the overlaps from 3 to 0)", "  0  Move SLING-3 to the start.", "  1  Add area api"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+	// --json prints the raw result.
+	c2, out2, _ := testCLI(t, "")
+	app2 := appDaemon(t, c2)
+	answerWith(app2, wire.AppCallOK, "0 open plan changes.", `{"plans":[]}`)
+	if err := c2.dispatch(context.Background(), []string{"plan", "ls", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out2.String(), `"plans"`) {
+		t.Fatal(out2)
+	}
+}

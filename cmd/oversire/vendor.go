@@ -210,3 +210,16 @@ func (c *cli) printVendors(data json.RawMessage) error {
 	}
 	return nil
 }
+
+// vendorHelp is the part of the main usage text for vendor.
+const vendorHelp = `  oversire vendor ls [--json]                          list the vendor CLIs that the app can run, with the version and the state
+  oversire vendor run [--project P | --account A] -- <command> [flags]
+                                                       run the vendor CLI of the account with the token of the app
+  oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
+  oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
+  oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI
+`
+
+func init() {
+	addFamily(family{name: "vendor", order: 160, usage: vendorHelp, run: (*cli).vendor})
+}

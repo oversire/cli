@@ -138,3 +138,20 @@ func postPair(ctx context.Context, hub, code, name string) (pairResult, error) {
 	}
 	return res, nil
 }
+
+// hubHelp is the part of the main usage text for hub.
+const hubHelp = `  oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub as a runner
+  oversire hub pair - [--hub URL] [--name NAME]        read the code from stdin
+`
+
+func init() {
+	addFamily(family{name: "hub", order: 20, usage: hubHelp, run: (*cli).hub})
+}
+
+// hub runs the hub commands.
+func (c *cli) hub(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "pair" {
+		return c.pair(ctx, args[1:])
+	}
+	return unknownCommand("hub")
+}

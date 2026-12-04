@@ -1,0 +1,7 @@
+{
+  "project": "TREBI",
+  "github": ["trebi-ai", "oversire/cli"],
+  "root": "/Users/fritz/Projects/trebi-workspace",
+  "branchTemplate": "{key}/{slug}",
+  "missing": ["other-org/agent-wire"]
+}

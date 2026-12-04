@@ -351,3 +351,46 @@ func TestVerifySlots(t *testing.T) {
 		}
 	}
 }
+
+func init() {
+	coverRoute("GET /v1/verify/stats", "verify stats")
+}
+
+func TestVerifyStats(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var query string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/verify/stats" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		json.NewEncoder(w).Encode(wire.VerifyStats{Days: 30, VerifyCounts: wire.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
+			Waits: wire.VerifyWaits{MedianSeconds: 2, P90Seconds: 30, PeakQueue: 4},
+			Slots: []wire.VerifySlots{{Machine: "mbp", Used: 1.5, Total: 4}},
+			Repos: []wire.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}})
+	}))
+	if err := c.verify(context.Background(), []string{"stats", "--days", "30", "--org", "o"}); err != nil {
+		t.Fatal(err)
+	}
+	if query != "days=30&org=o" {
+		t.Errorf("query %q", query)
+	}
+	s := out.String()
+	for _, want := range []string{"last 30 days: 50 requests, 20 ran, 25 cached, 5 shared, 10 min saved", "peak queue 4", "mbp", "1.5 of 4", "o/r"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %q", want, s)
+		}
+	}
+	out.Reset()
+	if err := c.verify(context.Background(), []string{"stats", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var got wire.VerifyStats
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Requests != 50 || query != "days=7" {
+		t.Errorf("%v %+v %q", err, got, query)
+	}
+	if err := c.verify(context.Background(), []string{"stats", "--days", "3"}); exitCode(err) != 2 {
+		t.Errorf("days 3: %v", err)
+	}
+}

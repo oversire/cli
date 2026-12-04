@@ -189,6 +189,19 @@
       "required": ["vendor", "binary", "action"],
       "additionalProperties": false
     },
+    "ProjectLinks": {
+      "description": "The data of the app calls project.links and project.setLinks: the Links card of a project. github lists the links, each an org or owner/repo. root is the workspace folder. missing lists the owner/name repos of the workspace folder that no link covers.",
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "minLength": 1 },
+        "github": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "root": { "type": "string", "minLength": 1 },
+        "branchTemplate": { "type": "string", "minLength": 1 },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "required": ["project", "github", "missing"],
+      "additionalProperties": false
+    },
     "ProjectReview": {
       "description": "The data of the app call project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
       "type": "object",

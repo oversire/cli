@@ -83,3 +83,11 @@ func (c *cli) isTTY() bool {
 	f, ok := c.out.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
+
+// openHelp is the part of the main usage text for open.
+const openHelp = `  oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
+`
+
+func init() {
+	addFamily(family{name: "open", order: 180, usage: openHelp, run: (*cli).open})
+}

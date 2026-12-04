@@ -26,6 +26,8 @@ const verifyUsage = `Usage:
   oversire verify cancel RUN
   oversire verify slots [N] [--take-remote on|off]   show or set the slots of this machine
   oversire verify findings [--state S]... [--repo R]... [--json]   list the CI waste that the daemon found
+  oversire verify findings fix ID [--mode item|session] [--project P]   make an item for a finding (not for agents)
+  oversire verify stats [--days 7|30] [--org O] [--json]   show the use of Verify
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB]
                        [--env NAME]... [--link OWNER/NAME]... [--json]   show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
@@ -125,6 +127,8 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 			return c.verifyStatuses(ctx, args[1:])
 		case "findings":
 			return c.verifyFindings(ctx, args[1:])
+		case "stats":
+			return c.verifyStats(ctx, args[1:])
 		}
 	}
 	return c.verifyRun(ctx, args)
@@ -484,4 +488,70 @@ func (c *cli) verifyCancel(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "run %s: %s\n", r.ID, r.State)
 	return nil
+}
+
+// verifyStats prints the use of Verify on the home daemon.
+func (c *cli) verifyStats(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("verify stats", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	days, org, asJSON := fs.Int("days", 7, ""), fs.String("org", "", ""), fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return verifyUsageErr()
+	}
+	n, err := statsDays(*days)
+	if err != nil {
+		return err
+	}
+	q := url.Values{"days": {n}}
+	if *org != "" {
+		q.Set("org", *org)
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	var s wire.VerifyStats
+	if err := cl.call(ctx, http.MethodGet, "/v1/verify/stats?"+q.Encode(), 0, nil, &s); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(s)
+	}
+	fmt.Fprintf(c.out, "Verify in the last %d days: %d requests, %d ran, %d cached, %d shared, %.0f min saved.\n",
+		s.Days, s.Requests, s.Ran, s.Cached, s.Shared, s.SavedSeconds/60)
+	fmt.Fprintf(c.out, "Before that: %d requests, %d ran, %d cached, %d shared.\n", s.Previous.Requests, s.Previous.Ran, s.Previous.Cached, s.Previous.Shared)
+	w := s.Waits
+	fmt.Fprintf(c.out, "Waits: median %.0f s, p90 %.0f s, %d over 5 min, peak queue %d.\n", w.MedianSeconds, w.P90Seconds, w.Over5Min, w.PeakQueue)
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "\nMACHINE\tSLOTS USED")
+	for _, sl := range s.Slots {
+		fmt.Fprintf(tw, "%s\t%.1f of %d\n", sl.Machine, sl.Used, sl.Total)
+	}
+	fmt.Fprintln(tw, "\nREPO\tREQUESTS\tCACHED\tMEDIAN S\tMAP")
+	for _, r := range s.Repos {
+		fmt.Fprintf(tw, "%s\t%d\t%.0f%%\t%.0f\t%s\n", r.Repo, r.Requests, r.CachedRate*100, r.MedianSeconds, r.MapKind)
+	}
+	return tw.Flush()
+}
+
+// verifyHelp is the part of the main usage text for verify.
+const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a test command through the Verify broker (queue, one run for each key, cached pass)
+  oversire verify ls [--repo OWNER/NAME] [--state STATE] [--limit N] [--json]
+                                                       list the runs of the ledger
+  oversire verify show RUN [--log] [--json]            show a run or its log
+  oversire verify cancel RUN                           cancel a run
+  oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]
+                                                       show or change the settings of a repo
+  oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
+  oversire verify push-check <remote> <url> | status [--json]
+                                                       the pre-push hook: check each pushed tree for a full pass, or show the hook of each repo
+  oversire verify findings [--state S]... [--repo R]... [--json]  list the CI waste that the daemon found
+  oversire verify findings show ID | ignore ID --reason R [--days N|--always] | state ID STATE | run
+  oversire verify findings fix ID [--mode item|session] [--project P]  make an item for a finding, and start the Fix runbook (not for agents)
+  oversire verify stats [--days 7|30] [--json]         show the use of Verify: requests, cache hits, saved time, waits
+`
+
+func init() {
+	addFamily(family{name: "verify", order: 230, usage: verifyHelp, run: (*cli).verify})
 }

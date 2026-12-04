@@ -2861,6 +2861,42 @@
       }
     },
     {
+      "kind": "settings.reloaded",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the parts of config.json that another process changed",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "restart": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "parts"
+        ]
+      }
+    },
+    {
       "kind": "secret.set",
       "domain": "human",
       "actorTypes": [

@@ -146,3 +146,42 @@ func TestVerifyFindingsUsageErrors(t *testing.T) {
 		}
 	}
 }
+
+func init() {
+	coverAction("finding.fix", "verify findings fix")
+}
+
+func TestFindingFix(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "TREBI-412 · Fix runbook started", "")
+	if err := c.verify(context.Background(), []string{"findings", "fix", "vf_1", "--project", "TREBI"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "finding.fix" {
+		t.Fatalf("call %+v", call)
+	}
+	a := app.args(t)
+	if a["id"] != "vf_1" || a["mode"] != "session" || a["project"] != "TREBI" {
+		t.Errorf("args %v", a)
+	}
+	if !strings.Contains(out.String(), "Fix runbook started") {
+		t.Errorf("out %q", out.String())
+	}
+	if err := c.verify(context.Background(), []string{"findings", "fix", "--mode", "item", "vf_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); a["mode"] != "item" || a["project"] != nil {
+		t.Errorf("args %v", a)
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"findings", "fix"}, {"findings", "fix", "vf_1", "--mode", "x"}} {
+		if err := c.verify(context.Background(), bad); exitCode(err) != 2 || app.count() != n {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run this action.", "")
+	if err := c.verify(context.Background(), []string{"findings", "fix", "vf_1"}); exitCode(err) != 1 {
+		t.Errorf("refusal: %v", err)
+	}
+}

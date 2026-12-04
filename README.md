@@ -147,7 +147,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire daemon run` | Run the daemon. The service runs this. |
 | `oversire daemon install [--keep-awake]` | Install and start the service. |
 | `oversire daemon uninstall` | Stop and remove the service. |
-| `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service and the runtimes. `oversire status` is the short form. |
+| `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service, the runtimes and the health of each source. `oversire status` is the short form. |
 | `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
 | `oversire digest --harness claude --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |
@@ -163,6 +163,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]` | Explain a failed run: cause, fix and confidence. It reads the saved explanation first. Else the app runs an AI task with the engine of the user (Settings › AI). `--force` asks the engine again, once in 10 min for each run attempt. Exit 4: the AI did not answer in 60 s; ask again later. Free with your own AI engine. |
 | `oversire ci logs RUN\|JOB [--failed] [--lines N] [--fresh] [--json]` | Print the end of a job log. With `--failed`, the argument is a run. |
 | `oversire ci workflows [--fresh] [--json]` | List the workflows of the repo. |
+| `oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]` | List the rows of the events table: time, kind, item, actor and summary. `--item` shows one item, `--tree` adds its sub-items. Without `--item` the list has all rows. When more rows exist, the output gives the `--after` value for the next page. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon. |
 | `oversire ci wait [REF] [--timeout 30m] [--fail-fast] [--settle 60s] [--workflow W]... [--log-lines 40] [--json\|--events]` | Block until the CI ends. Exit 0: success. 1: failed or cancelled. 2: usage. 3: no daemon, or no app answers. 4: timeout. 5: no run started. |
 | `oversire ci wait [REF] --notify [--timeout 30m] [--harness H] [--session S] [--json]` | End at once. OverSire types the result into this agent session when the runs end. Needs `OVERSIRE_SESSION` or `ORCA_PANE_KEY`. Exit 0: queued. If the runs have ended already, it works as `wait` (exit 0, 1 or 5). 2: usage, or the session cannot take text (a `cli` session). 3: no daemon, or no app answers. `--timeout` is the time to live of the job (1 m to 2 h). |
 | `oversire ci watches [--json]` | List the watches of the group and the notify jobs of this machine. |
@@ -170,6 +171,14 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci cancel RUN [--json]` | Cancel a CI run. |
 | `oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]` | Start a workflow on a ref. WORKFLOW is its id, name or file name. The default ref is the branch of the git folder when it has an upstream, else the default branch. The output shows the ref. |
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
+| `oversire ci ignore RUN [--repo R] [--off] [--json]` | Hide a failed or stuck run from the status light. `--off` shows it again. The app does it (`run.ignore`). RUN is an id or a run URL. |
+| `oversire ci stats [--repo R] [--days 7\|30] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. |
+| `oversire pr ls [--repo R] [--state S] [--mine] [--limit N] [--json]` | List the pull requests that OverSire loaded, with the item key of each. Without `--repo` it uses the origin of the git folder, or all repos. The app does it (`pr.list`). |
+| `oversire pr show N [--repo R] [--json]` | Show a pull request: branches, review, size, labels, latest runs and body (`pr.get`). |
+| `oversire pr approve\|request-changes\|comment N [--repo R] [--body-file F\|-]` | Approve, ask for changes or comment. `request-changes` and `comment` need `--body-file`. `-` reads stdin. |
+| `oversire pr merge N [--repo R] [--method squash\|merge\|rebase]` | Merge a pull request. The default method is squash. |
+| `oversire pr close N [--repo R]`, `oversire pr delete-branch N [--repo R]` | Close a pull request. Delete the head branch of a merged or closed pull request. |
+| (note on `pr`) | An agent needs a right in Settings › Agents › Pull requests for each write: comment (on), review (off), merge (off), close (off), delete branch (on). An agent merge also needs Land merges in the project. A person has no limit. |
 | `oversire verify [--full] [--fresh] [--json] -- CMD` | Run a test or build command through the Verify broker of this machine. The output and the exit code are those of the command. 124: timeout. 130: stopped. A cached pass prints one line and exits 0. `--fresh` runs again. `--json` prints the final answer only. With no daemon, or with `OVERSIRE_VERIFY=off`, the command runs directly. |
 | `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. |
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
@@ -179,19 +188,61 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify statuses [REF] [--repo R] [--json]` | List the commit statuses `oversire/verify/<job>` that the daemons posted for a commit (default HEAD). |
 | `oversire verify push-check <remote> <url>` | The pre-push hook runs it. It reads the refs on stdin and checks for a full pass of each pushed tree. See "CI attestation". |
 | `oversire verify push-check status [--json]` | Show the pre-push hook of each repo: `installed`, `removed`, `foreign` (with the line to add) or `none`. |
+| `oversire verify stats [--days 7\|30] [--org O] [--json]` | Show the use of Verify on home: requests, runs, cache hits, shared runs, time saved, waits, slots of each machine and a table of repos. `GET /v1/verify/stats`. |
+| `oversire verify findings fix ID [--mode item\|session] [--project P] [--json]` | Make a tracker item for a finding. The mode `session` (default) also starts the Fix runbook. The app does it (`finding.fix`). An agent cannot run it: the app refuses it. |
 | `oversire testmap show [--repo R] [--json]` | Show the test map of a repo: the suites, the rules, the unit counts, the unmapped files and the map errors. The default repo is the origin of the git folder. |
 | `oversire testmap explain [--json] -- CMD` | Show the units that the map selects for a test command in this folder, with the pass of each unit. It runs nothing. |
 | `oversire testmap refresh [--repo R]` | Read the build graphs of the checkout of R on this machine again and send them to home. |
+| `oversire testmap history [--repo R] [--limit N] [--json]` | List the revisions of the map, the newest first: revision, time, action, actor and summary. |
+| `oversire testmap show --revision N [--repo R] [--json]` | Show one old revision: its action, its actor and its suites. |
+| `oversire testmap outline [--repo R] [--json]` | List the paths of the checkout of R on this machine (no file text). Use it to write a draft. |
+| `oversire testmap set --file F [--repo R] [--base N] [--project P] [--json]` | Write the map from a JSON file `{"state","suites"}` as a new revision. `-` reads stdin. `--base` is the revision that you edit; the default is the revision now. A newer revision gives a conflict (exit 1). |
+| `oversire testmap restore N [--repo R] [--base N] [--project P] [--json]` | Write the map of revision N as a new revision. |
+| `oversire testmap propose --file F --mode draft\|check [--repo R] [--base N] [--engine E] [--project P] [--json]` | Put a change up for approval. The file holds `suites` and optional `notes`. The map does not change until a decision. |
+| `oversire testmap decide accept\|reject [--file F] [--repo R] [--base N] [--project P] [--json]` | Accept or reject the proposal. `--file` gives the edited `suites` for accept. |
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |
+| `oversire runtime ls [--json]` | List the agent runtimes of this machine: installed, reachable, version and the state of the live view. |
+| `oversire runtime repos [--json]` | List the repos that the runtimes know. |
+| `oversire runtime retry <id>` | Connect the live view of a runtime again and show its new state. |
+| `oversire runtime models <agent> [--json]` | List the models of an agent CLI. An empty list shows its reason. |
+| `oversire workspace ls [--json]` | List the workspaces of the runtimes. A runtime that fails shows as an error line. |
+| `oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]` | Remove a worktree workspace. This deletes its worktree folder from the disk and closes its terminals and sessions. A folder workspace closes, and its folder stays. The main checkout stays. A worktree with changes stays, unless `--force` deletes the changes. |
+| `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
+| `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
+| `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item. The app runs it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
 | `oversire group show [--json]` | Show the machines and the apps of the group. |
 | `oversire group invite` | Make an invite code for a new machine. |
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
 | `oversire group request-code`, `admit <machine> <code>` | Join the other way: the new machine shows a code, and a member admits it. |
 | `oversire group remove <machine or device>`, `home <machine>`, `rotate` | Remove a member or an app, move home, or make a new group secret. |
+| `oversire secrets ls [--agent A] [--json]` | List the agent secrets on the home daemon: agent, scope, key and set time. It never shows a value. |
+| `oversire secrets set KEY --agent A [--scope S]` | Set a secret. The value comes on stdin, never in an argument. A terminal gets one line with no echo. The scope is `shared` (default) or the scope of one machine. The agent `*` is the env of all agents. |
+| `oversire secrets rm KEY --agent A [--scope S]` | Remove a secret. |
+| `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
+| `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
+| `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
+| `oversire machine read M SESSION [--lines N] [--json]` | Show the state of a session on M and its last screen lines (1 to 200, default 40). |
+| `oversire machine order M ID [--json]` | Show the state and the result of a work order on M. |
+| `oversire machine ask M SESSION "<text>" [--timeout SEC] [--write] [--json]` | Type the text into a session on M and print the reply. Read-only unless `--write`. The timeout is 10 to 55 s (default 50). A human only: an agent gets a refusal. |
+| `oversire machine start M KEY --repo PATH [--agent A] [--json]` | Start an agent for the item KEY on M. PATH is the repo path on M. A human only. |
+| `oversire machine answer M QUESTION ("<text>" \| --choice LABEL...) --item I [--note N]` | Answer an agent question on M. Same as `question answer --machine M`. |
 | `oversire join <host> <code>` | Join the group of the member at host. `-` reads the code from stdin. |
 | `oversire step done --run <id> --step <step> --verdict pass\|gaps\|done\|skipped\|blocked [--note <text>]` | End a runbook step. The agent of the step runs it. See "Runbooks". |
+| `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems. The app runs these. `check` exits with 1 when it finds problems. |
+| `oversire runbook create --file F\|-` | Make a runbook from a JSON file. |
+| `oversire runbook update ID (--file F\|- \| --patch-file F\|-)` | Change a runbook: give the full runbook, or a JSON array of ops (`add`, `remove`, `move`, `set`, `rename`). |
+| `oversire runbook default PROJECT ID` | Set the runbook that a start in the project uses. |
+| `oversire runbook undo` | Undo the last runbook change. |
+| `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
+| `oversire runbook start KEY [--runbook ID] [--at STEP]` | Start a run on an item. Only a human can run it. |
+| `oversire runbook status KEY` | Show the last run of an item: its state and each step. |
+| `oversire runbook approve\|pause\|resume KEY` | Open the gate of a run, pause it, or let it go on. |
+| `oversire runbook stop KEY` | End a run for good. Only a human can run it. |
+| `oversire runbook retry\|skip KEY [--step STEP]` | Run a step again, or skip it. The default is the current step. |
+| `oversire runbook runs [RUN] [--item KEY] [--open] [--json]` | List the runs of the daemon, or show one run (`GET /v1/runbook-runs`). |
+| `oversire runbook step RUN STEP [--agent A] [--prompt-file F\|-] [--launch-file F\|-]` | Change a step that did not start (`PATCH /v1/runbook-runs/{id}/steps/{step}`). |
 | `oversire epic list [--project P]` | List the epics of a project, or of all projects, with the short ID, the progress, the late days and the next items. The app on this Mac runs each `epic` command. See "App calls". |
 | `oversire epic show <epic> [--project P]` | Show an epic: the short ID, the state, the progress, the dates, the forecast, the goal, the URL and the numbered steps. `<epic>` is the short ID, the id, the key or the title. Without `--project`, the search covers all projects. |
 | `oversire epic plan --project P`, `oversire epic plan <epic> [--project P]` | Show the plan of all open epics of a project, or of one epic: the ordered steps with the dates and the slack, and the critical path (`*`). |
@@ -200,11 +251,22 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic close <epic> [--project P]` | Set the epic to done. An epic with open items does not close. |
 | `oversire epic add <epic> KEY... [--project P]` | Put items in the epic. An item in another epic moves. Without `--project`, the project of the keys is used. |
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
+| `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items and the entries with their start condition. The app on this Mac runs it. |
+| `oversire queue add KEY [--runbook ID]` | Put an item in the queue lane of its project. |
+| `oversire queue rm KEY` | Take an item out of the queue. |
+| `oversire queue move KEY [--by N]` | Move an entry in its lane: -1 (the default) is one up, 1 is one down. |
+| `oversire queue start KEY [--root DIR]` | Start an entry now, also when no slot is free. A human only: an agent gets a refusal. |
+| `oversire queue slots P N` | Set how many sessions of project P run at a time (1 to 4). A human only. |
+| `oversire plan ls [--json]` | List the open Planner changes: the ID and the numbered lines of each. |
+| `oversire plan accept ID [--drop N,...]` | Apply a Planner change. `--drop` gives the numbers of the lines to leave out. |
+| `oversire plan dismiss ID` | Dismiss a Planner change. |
 | `oversire project north-star --project P [--set TEXT]` | Show the north star of a project, or set it. |
 | `oversire project statuses\|labels\|people [P] [--project P]` | List the statuses (name, group, category, id), the labels or the tracker members of a project. `people` marks you with `(you)`. A tracker without labels answers "<Tracker> has no labels." |
 | `oversire project labels [P] --add NAME [--color #RRGGBB]` | Make a label in the tracker project. It prints the id. The default color is `#3B82F6`. `--color` needs `--add`. |
 | `oversire project refresh [P] [--project P]` | Load the project from the tracker again. |
 | `oversire project review [P] [--project P] [--mode auto\|local\|pr] [--base REPO=BRANCH]... [--merge squash\|merge\|rebase] [--land-merge on\|off] [--cleanup on\|off]` | Show or set the review mode of a project. With no flag it prints the setting, the mode in use, the mode that the app detects, the merge method, the land and cleanup switches and the base of each repo. A flag sets the value. `--base REPO=` clears the base of a repo. The app on this Mac runs it. See "Pull request mode". |
+| `oversire project links [P] [--project P] [--add X]... [--remove X]... [--set X,Y\|--none] [--root DIR\|none] [--branch T\|none]` | Show or set the Links card of a project: the GitHub links (an org or `owner/repo`), the workspace folder and the branch name template. With no flag it prints the card and the repos of the workspace folder that no link covers. `--set` replaces all links, `--none` removes all. The value `none` clears `--root` and `--branch`. A bad link is a usage error. The app on this Mac runs it and saves the change at once. |
+| `oversire project settings [P] [--name N] [--description-file F\|-] [--lead ID\|none] [--default-assignee ID\|none] [--patch-file F\|-]` | Change the settings of a project in its tracker. A missing flag keeps the value. `none` clears the lead or the default assignee. `--patch-file` takes a JSON object with the keys of `ProjectSettingsPatch` (also `logo`, `visibility`, `features` and `newLabels`). A flag wins over the file. The tracker must allow the change. |
 | `oversire intake create --project P --title T [--body-file F\|-] [--priority X]` | Make an intake item. It prints the key. A tracker without intake answers "<Tracker> has no intake." The poll row `intake.created` names the agent. |
 | `oversire intake list [--project P] [--status pending\|snoozed\|all] [--detail] [--limit N]` | List the intake items with their keys. `--status all` means pending and snoozed. `--detail` adds the body and the labels to the JSON. |
 | `oversire intake show <KEY> [--project P]` | Show one intake item with its body. `<KEY>` is the key of the work item, a number with `--project`, or an intake id with `--project`. |
@@ -212,7 +274,13 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire intake snooze <KEY> --until YYYY-MM-DD \| --days N [--comment-file F\|-]` | Snooze the item. `--until` means 09:00 local time on that day. A past or bad date is a usage error. |
 | `oversire intake duplicate <KEY> --of KEEP [--comment-file F\|-]` | Close the item as a duplicate of `KEEP`. |
 | `oversire intake edit <KEY> [--title T] [--body-file F\|-] [--priority X] [--parent KEY\|none] [--blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER] [--comment-file F\|-]` | Change the item and keep it in the intake. |
+| `oversire intake triage-all <PROJECT>` | Start an Enhance session for each pending intake item of the project. |
+| `oversire intake delete <KEY>` | Delete the intake item and its work item. A human runs it. The app refuses it when an agent calls. |
 | `oversire people list [--project P] [--json]` | List the people: NAME, LOGIN, SOURCES, MACHINES and ID. Without `--project` the list has all projects, the code host collaborators and the owners of the machines. The email is only in `--json`. |
+| `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
+| `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
+| `oversire cloud status [--json]` | Show the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, credits, runners and work orders. It does not call the cloud. |
+| `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
 | `oversire item search <text> [--project P] [--limit N]` | Search the items of the trackers. It also finds items that the app has not loaded. It prints KEY, STATUS and TITLE. |
@@ -232,6 +300,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item parent <KEY> <PARENT\|none>` | Set the parent, or remove it with `none`. |
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
+| `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
+| `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
+| `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
+| `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
+| `oversire item close-sub-items <KEY> [--only KEY]...` | Set the open sub-items to done, each with a comment. The parent stays open. `item done --sub-items` also closes the parent. A human runs it. |
 | `oversire app run <action> ['<json args>']` | Run one action of the allowed list of the app, with its args as a JSON object. |
 | `oversire vendor ls [--json]` | List the vendor CLIs that the app can run (`plane-cli`, `big-timer-cli`, `gh`), with the columns `PROVIDER`, `BINARY`, `VERSION`, `SOURCE` (`oversire` or `path`), `STATE` (`ok`, `old` or `missing`), `PATH`, `ACCOUNTS` and `PROJECTS`. A line after the table tells how to fix each `old` or `missing` row. `STATE` shows a running job, for example `missing (installing)`. `SOURCE` `path (oversire 0.2.1 old)` tells that the PATH copy wins over an old OverSire copy. See "App calls". |
 | `oversire vendor run [--project P \| --account A] [--json] -- <command> [flags]` | Run the vendor CLI of an account with the token of the Keychain of the app. `--project` picks the tracker account of the project. `--account` is `<provider>:<id>` or `<id>`. Give exactly one. The command and its flags follow `--`. Help (`help`, `--help` or `-h`) can come first. On Plane the app refuses `-w` and `--workspace`, and with `--project` also `-p` and `--project`. Exit code 1 also covers a vendor exit that is not 0. |
@@ -242,6 +315,13 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire review reply [--key K] <comment id> "<text>"` | Answer a review comment. The agent runs it. |
 | `oversire review ls [--kind code\|plan] [--json]` | Show the reviews of this machine. |
 | `oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]` | Local mode: merge the group locally through the daemon, as the app does. PR mode: wait for the CI, then ask the app to merge each pull request. The `land` agent runs it. Exit 4: conflict, or a refusal. 5: the CI failed. 6: the CI is pending at the timeout. See "Reviews". |
+| `oversire review show <KEY> [--kind code\|plan] [--json]` | Show the summary, the repos, the files, the comments and the rounds of a review. |
+| `oversire review diff <KEY> [--repo R] [--path P] [--full] [--json]` | Show the diff of the changed files of a code review. `--full` shows the whole file. |
+| `oversire review comment <KEY> --file F --line N --body-file F\|- [--repo R] [--from N] [--side old\|new]` | Add a pending comment to a code review. With one repo in the review, `--repo` is optional. For a plan, use `--kind plan --block B` in place of `--file` and `--line`. |
+| `oversire review comment edit <KEY> <comment id> --body-file F\|-` | Change the text of a comment. |
+| `oversire review comment rm <KEY> <comment id> [--kind code\|plan]` | Delete a comment. |
+| `oversire review submit <KEY> --verdict approve\|changes [--kind code\|plan] [--body-file F\|-] [--post-to-tracker]` | Send the pending comments as one round (`changes`), or approve. `--body-file` is the summary of the round. A daemon of the group refuses it: only an app changes a review. |
+| `oversire review fix <KEY>` | Send the merge conflicts of a code review to its session, as the Fix button does. |
 | `oversire open <KEY\|route> [--on <machine>] [--json] [--harness H --session ID]` | Open a page in the OverSire app where the user is: the Mac with the latest input, or the app of `--on`. The argument is a key, a route (`item/KEY/changes#SUB-KEY`), an `oversire://` link or a `/go/` link. See "Links". |
 | `oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]` | Start the worker session of an item on the `oversire` runtime, in place in the folder `--dir` (default `<workspace root>/.wt/<key>`), with the start key `work:<KEY>`. The prompt is the plan file and the worker contract. `--session` is the session id of the overseer (default `$CLAUDE_CODE_SESSION_ID`). A second start for a live worker only sets the new overseer. See "Workers". |
 | `oversire worker send <id or KEY> "<text>"` | Give a text to the worker. The turn has the origin `overseer`. |
@@ -253,6 +333,20 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire worker read <id or KEY> [--reader NAME] [--limit N] [--json]` | Show the turns of a worker session since the last read of the reader, as a short fold. `--json` prints the raw turns. See "Workers". |
 | `oversire worker wait <id or KEY> [--reader NAME] [--timeout 8m]` | Block until the worker needs an action, then print the new turns as `worker read` does and move the cursor. The timeout is at most 9m. Exit code 0 is a wake, 3 is the end of the timeout (it prints only the header), 2 is bad usage. After a stall wake, the output starts with a `Stalled:` line. |
 | `oversire worker brief <id or KEY>` | Print the summary of a run for a new overseer: the plan, the decisions, the last report, the failed tools, the open request and the diff. It moves no cursor. |
+| `oversire session ls [--machine M] [--json]` | List the sessions of the daemon (`GET /v1/sessions`). With `--machine` for another machine, the app on this Mac gives the group sessions. |
+| `oversire session show <id\|KEY> [--json]` | Show one session (`GET /v1/sessions/{id}`). A KEY finds the live session of that item, else the newest one. |
+| `oversire session ask <id\|KEY> "<text>" [--timeout 3m] [--write] [--json]` | Send a text and print the reply of the turn (`POST /v1/sessions/{id}/ask`). The agent answers read-only unless `--write`. The timeout is 10 min at most. |
+| `oversire session turns <id\|KEY> [--after N] [--limit N] [--json]` | Show one page of the turns of a chat session (`GET /v1/sessions/{id}/turns`). |
+| `oversire session watch <id\|KEY> [--view chat\|terminal] [--after N]` | Print the live stream of a session (`GET /v1/sessions/{id}/stream`, WebSocket) until Ctrl-C or the end of the session. |
+| `oversire session handover <id\|KEY> --view chat\|terminal` | Move a session to the chat or the terminal view (`POST /v1/sessions/{id}/handover`). |
+| `oversire session answer <id> --permission P --allow\|--deny` or `--question Q --item I ("<text>" \| --choice LABEL...) [--note N]` | Answer the open permission or question of a session of a direct order (`POST /v1/runner-sessions/{id}/permission` and `/answer`). |
+| `oversire session start KEY [--root DIR] [--agent A]`, `session send KEY "<text>"` | App actions `session.start` and `session.send`. They run only when a human runs the command. |
+| `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | App actions `session.reveal`, `session.history` and `session.tail`. The app calls `POST /v1/reveal` for `reveal`. |
+| `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
+| `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks the app (`question.list`): all machines, also the answered ones. |
+| `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
+| `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
+| `oversire question dismiss <id>` | Hide an open question in OverSire (`question.dismiss`). The agent still waits. |
 | `oversire visor ls\|session\|workdir\|project\|harness\|status` | Show and control the agent sessions of the `oversire` runtime. See "runtime:oversire". |
 | `oversire ticket skill [new\|epic\|plan\|work\|delegate\|land\|done\|groom\|sweep\|spec]` | Print the body of the `oversire` agent skill. See "Ticket skill". |
 | `oversire ticket skill --install\|--refresh [--harness claude,codex]` | Install the skill file, or update the installed files. |
@@ -292,11 +386,13 @@ oversire digest --session ~/.claude/projects/-Users-ada-app/5b6e0f3a-1c2d-4e5f-8
   "lastError": "",
   "service": { "installed": true, "running": true },
   "runtimes": ["orca", "oversire"],
-  "serve": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.23:7690", "group": "3f9c0a1b2c3d4e5f", "home": "mbp" }
+  "serve": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.23:7690", "group": "3f9c0a1b2c3d4e5f", "home": "mbp" },
+  "health": { "uptime": 3700, "sources": { "hooks": "live", "orca": "off", "hub": "live" } }
 }
 ```
 
 `serve` comes from `GET /v1/whoami` of the running daemon. Its fields are empty when the daemon does not answer.
+`health` comes from `GET /v1/health`. It has the state of each source (`live`, `off` or `failed: <reason>`) and the uptime in seconds. The key is missing when the daemon does not answer. The text output has the line `health:`.
 
 ## Local API
 
@@ -435,7 +531,7 @@ The daemon keeps the events table in `<data>/events.db` (SQLite, OVERSIRE-377). 
 | `POST /v1/events` | member | Body `EventAppend` (at most 500 drafts). The answer is `{accepted, head}`. A repeat `id` is a no-op. A bad draft gets 400 and no row is written. |
 | `POST /v1/events/links` | member | Body `ItemLinks` (at most 2000). Sets the parent of each item and changes `parentItem` on the old rows. |
 | `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` | member | The rows of an item in seq order. `tree=1` adds the rows of its sub-items. `kinds` is a comma list, and `git.*` takes a domain. `limit` is 1 to 1000, default 500. |
-| `GET /v1/events/rows?after=&limit=` | member | All rows in seq order, for a home move. |
+| `GET /v1/events/rows?after=&kinds=&limit=` | member | All rows in seq order, for a home move and `oversire events ls`. `kinds` is as for the item route. |
 
 The daemon keeps the row and its summary. After 90 days it clears the payload and the text of a private row (`prompt.submitted`). When the daemon does not answer, `oversire ticket applied` puts the drafts in `<data>/events.spool` (JSONL). The daemon reads the spool at the start and each 10 s. `POST /v1/group/home` also copies the rows of the old home.
 
@@ -809,6 +905,8 @@ How a run goes:
 - The step follows its session: a question or a permission is `asks`. A session that ends with no verdict, or a launch that fails, pauses the run.
 - The daemon stops an `oversire` step session 10 s after the verdict, because it holds a session slot. An Orca terminal stays open.
 - After a restart, a step that is still `starting` with no session after 2 min pauses the run. A step whose session the book does not know 60 s after the start pauses the run. A step on the `oversire` runtime does not wait: the runtime reports its sessions before the runbooks start.
+
+The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY and go through the app, which writes the events. The daemon routes by run id do the same work. Only `runbook runs` and `runbook step` call the daemon.
 
 `oversire step done` calls the loopback API. It prints `Step <n> of <m> <Step name>: <verdict>. Next: <next step, or done, or the run state>.` The note is cut to 300 characters. On a refusal it writes the error of the daemon to stderr and exits with 1.
 

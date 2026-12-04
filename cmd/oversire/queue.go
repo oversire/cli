@@ -1,0 +1,266 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/oversire/cli/ticket"
+)
+
+const queueUsage = `usage:
+  oversire queue ls [--project P] [--json]
+  oversire queue add KEY [--runbook ID]
+  oversire queue rm KEY
+  oversire queue move KEY [--by N]
+  oversire queue start KEY [--root DIR]
+  oversire queue slots P N
+Each command takes --json, --harness H and --session ID.
+move gives the steps: -1 (the default) is one up, 1 is one down.
+start runs the entry now, also when no slot is free. --root sets the Orca workspace of a project that has none.
+slots sets how many sessions of project P run at a time (1 to 4).
+A human runs start and slots. An agent gets a refusal.
+The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+
+const planUsage = `usage:
+  oversire plan ls [--json]
+  oversire plan accept ID [--drop N,...]
+  oversire plan dismiss ID
+Each command takes --json, --harness H and --session ID.
+ls shows each open Planner change with its ID and its numbered lines.
+--drop gives the numbers of the lines to leave out. The Planner applies the other lines.
+The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+
+// queueHelp is the part of the main usage text for queue and plan.
+const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots and entries
+  oversire queue add KEY [--runbook ID]                put an item in the queue
+  oversire queue rm KEY                                take an item out of the queue
+  oversire queue move KEY [--by N]                     move an entry up (-1) or down (1) in its lane
+  oversire queue start KEY [--root DIR]                start an entry now (a human only)
+  oversire queue slots P N                             set the sessions of a project that run at a time (a human only)
+`
+
+const planHelp = `  oversire plan ls [--json]                            list the open Planner changes with their line numbers
+  oversire plan accept ID [--drop N,...]               apply a Planner change, without the lines in --drop
+  oversire plan dismiss ID                             dismiss a Planner change
+`
+
+func init() {
+	addFamily(family{name: "queue", order: 340, usage: queueHelp, run: (*cli).queue})
+	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
+}
+
+// queue runs `oversire queue <ls|add|rm|move|start|slots>`.
+func (c *cli) queue(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(queueUsage)}
+	}
+	sub := args[0]
+	f := newAppFlags("queue " + sub)
+	var runbook, root string
+	by := -1
+	switch sub {
+	case "add":
+		f.fs.StringVar(&runbook, "runbook", "", "the runbook id that runs in place of one session")
+	case "move":
+		f.fs.IntVar(&by, "by", -1, "the steps: -1 is one up, 1 is one down")
+	case "start":
+		f.fs.StringVar(&root, "root", "", "the Orca workspace path of a project that has none")
+	case "ls", "rm", "slots":
+	default:
+		return f.usage(queueUsage, fmt.Errorf("unknown queue command %q", sub))
+	}
+	pos, err := f.parse(args[1:])
+	if err != nil {
+		return f.usage(queueUsage, err)
+	}
+	a := map[string]any{}
+	var action string
+	var show func(json.RawMessage) error
+	switch sub {
+	case "ls":
+		if len(pos) > 0 {
+			return f.usage(queueUsage, nil)
+		}
+		if *f.project != "" {
+			p, err := f.projectArg()
+			if err != nil {
+				return f.usage(queueUsage, err)
+			}
+			a["project"] = p
+		}
+		action, show = "queue.list", c.printQueue
+	case "slots":
+		if len(pos) != 2 {
+			return f.usage(queueUsage, nil)
+		}
+		p, err := ticket.NormalProject(pos[0])
+		if err != nil {
+			return f.usage(queueUsage, err)
+		}
+		n, err := strconv.Atoi(pos[1])
+		if err != nil || n < 1 || n > 4 {
+			return f.usage(queueUsage, errors.New("N is a number from 1 to 4"))
+		}
+		action, a["project"], a["slots"] = "queue.setSlots", p, n
+	default:
+		if len(pos) != 1 {
+			return f.usage(queueUsage, nil)
+		}
+		key, err := ticket.NormalKey(pos[0])
+		if err != nil {
+			return f.usage(queueUsage, err)
+		}
+		a["key"] = key
+		switch sub {
+		case "add":
+			action = "queue.add"
+			if runbook != "" {
+				a["runbook"] = runbook
+			}
+		case "rm":
+			action = "queue.remove"
+		case "move":
+			if by == 0 {
+				return f.usage(queueUsage, errors.New("--by is not 0"))
+			}
+			action, a["by"] = "queue.move", by
+		case "start":
+			action = "queue.start"
+			if root != "" {
+				a["root"] = root
+			}
+		}
+	}
+	return c.runApp(ctx, f, action, a, show)
+}
+
+// printQueue shows each lane: its slots, the running items and a table of the entries.
+func (c *cli) printQueue(data json.RawMessage) error {
+	var q struct {
+		Lanes []struct {
+			Project string
+			Slots   int
+			Running []string
+			Error   string
+			Entries []struct {
+				Key, Title, Condition, Source, Waits string
+				Position                             int
+			}
+		}
+		Plans []struct{ ID string }
+	}
+	if err := json.Unmarshal(data, &q); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	for _, l := range q.Lanes {
+		fmt.Fprintf(c.out, "\n%s: %d slot%s, running: %s\n", l.Project, l.Slots, plural(l.Slots), dash(strings.Join(l.Running, " ")))
+		if l.Error != "" {
+			fmt.Fprintf(c.out, "Error: %s\n", l.Error)
+		}
+		if len(l.Entries) == 0 {
+			continue
+		}
+		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "KEY\tCONDITION\tWAITS\tTITLE")
+		for _, e := range l.Entries {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Key, e.Condition, dash(e.Waits), e.Title)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(q.Plans) > 0 {
+		ids := make([]string, len(q.Plans))
+		for i, p := range q.Plans {
+			ids[i] = p.ID
+		}
+		fmt.Fprintf(c.out, "\nOpen plan changes: %s (see: oversire plan ls)\n", strings.Join(ids, " "))
+	}
+	return nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// plan runs `oversire plan <ls|accept|dismiss>`.
+func (c *cli) plan(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(planUsage)}
+	}
+	sub := args[0]
+	f := newAppFlags("plan " + sub)
+	var drop string
+	switch sub {
+	case "accept":
+		f.fs.StringVar(&drop, "drop", "", "the numbers of the lines to leave out, for example 1,3")
+	case "ls", "dismiss":
+	default:
+		return f.usage(planUsage, fmt.Errorf("unknown plan command %q", sub))
+	}
+	pos, err := f.parse(args[1:])
+	if err != nil {
+		return f.usage(planUsage, err)
+	}
+	a := map[string]any{}
+	if sub == "ls" {
+		if len(pos) > 0 {
+			return f.usage(planUsage, nil)
+		}
+		return c.runApp(ctx, f, "plan.list", a, c.printPlans)
+	}
+	if len(pos) != 1 {
+		return f.usage(planUsage, nil)
+	}
+	a["id"] = pos[0]
+	if sub == "dismiss" {
+		return c.runApp(ctx, f, "plan.dismiss", a, nil)
+	}
+	if drop != "" {
+		lines := []int{}
+		for _, s := range strings.Split(drop, ",") {
+			n, err := strconv.Atoi(strings.TrimSpace(s))
+			if err != nil || n < 0 {
+				return f.usage(planUsage, fmt.Errorf("%q is not a line number", s))
+			}
+			lines = append(lines, n)
+		}
+		a["drop"] = lines
+	}
+	return c.runApp(ctx, f, "plan.accept", a, nil)
+}
+
+// printPlans shows each open plan change and its numbered lines.
+func (c *cli) printPlans(data json.RawMessage) error {
+	var p struct {
+		Plans []struct {
+			ID, Project, Title, Overlaps string
+			Lines                        []struct {
+				Index              int
+				Kind, Text, Reason string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	for _, pl := range p.Plans {
+		fmt.Fprintf(c.out, "\n%s  %s  %s", pl.ID, dash(pl.Project), pl.Title)
+		if pl.Overlaps != "" {
+			fmt.Fprintf(c.out, " (%s)", pl.Overlaps)
+		}
+		fmt.Fprintln(c.out)
+		for _, l := range pl.Lines {
+			fmt.Fprintf(c.out, "  %d  %s  %s\n", l.Index, l.Text, l.Reason)
+		}
+	}
+	return nil
+}

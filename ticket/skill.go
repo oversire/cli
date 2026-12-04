@@ -24,7 +24,7 @@ type Context struct {
 }
 
 // UnknownReviewLine is the review line when the app does not tell how the project reviews code.
-const UnknownReviewLine = "- Review: unknown. Set the workspace folder in Project settings › Links."
+const UnknownReviewLine = "- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
 
 // SkillReview is how the project of the session reviews code (OVERSIRE-615). The app writes the line.
 // Mode is "pr", "local" or "unknown". An empty Mode is the local text with no line.

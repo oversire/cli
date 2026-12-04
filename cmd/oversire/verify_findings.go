@@ -23,7 +23,9 @@ const findingsUsage = `usage:
   oversire verify findings ignore ID --reason TEXT [--days N | --always] [--json]
   oversire verify findings state ID new|open|inProgress [--item KEY] [--session ID] [--json]
   oversire verify findings run [--json]
+  oversire verify findings fix ID [--mode item|session] [--project P] [--json]
 A finding is a pattern of CI waste that the home daemon found in 30 days of history. The daemon runs the detectors each hour.
+fix makes a tracker item for the finding. The mode session (default) also starts the Fix runbook. A human runs it, not an agent.
 show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix.
 The state inProgress needs --item or --session, or a link that the finding has.
 --by agent marks a change as one of an agent. The default is agent when CLAUDE_CODE_SESSION_ID is set, else human.`
@@ -42,6 +44,8 @@ func (c *cli) verifyFindings(ctx context.Context, rest []string) error {
 			return c.findingState(ctx, rest[1:])
 		case "run":
 			return c.findingRun(ctx, rest[1:])
+		case "fix":
+			return c.findingFix(ctx, rest[1:])
 		}
 	}
 	return c.findingList(ctx, rest)
@@ -262,4 +266,19 @@ func (c *cli) findingRun(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "%d detectors found %d candidates: %d opened, %d opened again, %d fixed.\n", rep.Detectors, rep.Candidates, rep.Opened, rep.Changed, rep.Fixed)
 	return nil
+}
+
+// findingFix makes an item for a finding, and with --mode session starts the Fix runbook. The app refuses an agent.
+func (c *cli) findingFix(ctx context.Context, args []string) error {
+	f := newAppFlags("verify findings fix")
+	mode := f.fs.String("mode", "session", "item or session")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || *mode != "item" && *mode != "session" {
+		return findingsUsageErr()
+	}
+	in := map[string]any{"id": pos[0], "mode": *mode}
+	if *f.project != "" {
+		in["project"] = *f.project
+	}
+	return c.runApp(ctx, f, "finding.fix", in, nil)
 }

@@ -283,3 +283,22 @@ func (g gitDir) DefaultBranch(ctx context.Context) (string, error) {
 	}
 	return b, nil
 }
+
+// ciIgnore hides a failed or stuck run from the status light, or shows it again.
+func (c *cli) ciIgnore(ctx context.Context, args []string) error {
+	var off *bool
+	f, a, err := c.ciRunWrite("ignore", false, args, func(f ciWriteFlags) {
+		off = f.fs.Bool("off", false, "show the run again")
+	})
+	if err != nil {
+		return err
+	}
+	repo := *f.repo
+	if a.Repo != "" {
+		repo = a.Repo
+	}
+	if repo, err = c.ciRepo(ctx, repo); err != nil {
+		return err
+	}
+	return c.runApp(ctx, f.appFlags, "run.ignore", map[string]any{"repo": repo, "runId": a.Run, "on": !*off}, nil)
+}

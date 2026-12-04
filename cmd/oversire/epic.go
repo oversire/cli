@@ -43,8 +43,14 @@ const projectUsage = `usage:
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off] [--json]
+  oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
+  oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
 review with no change flag shows how this project reviews code. With no project, it takes the project of the working folder. --base REPO= clears a base.
+links with no change flag shows the Links card: the GitHub links (an org or owner/repo), the workspace folder and the branch name template.
+--set replaces all links. --none removes all links. The value none clears --root and --branch.
+settings changes the project in its tracker. A missing flag keeps the value. The value none clears --lead and --default-assignee.
+--patch-file takes a JSON object with the keys of ProjectSettingsPatch: name, description, logo, lead, defaultAssignee, visibility, features and newLabels. A flag wins over the file.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 const appUsage = "usage: oversire app run <action> ['<args as a JSON object>'] [--json]"
@@ -277,7 +283,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 // labelColor is a hex color of a new label.
 var labelColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// project runs `oversire project <north-star|statuses|labels|people|refresh>`.
+// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings>`.
 func (c *cli) project(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(projectUsage)}
@@ -285,6 +291,12 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	sub := args[0]
 	if sub == "review" {
 		return c.projectReview(ctx, args[1:])
+	}
+	if sub == "links" {
+		return c.projectLinks(ctx, args[1:])
+	}
+	if sub == "settings" {
+		return c.projectSettings(ctx, args[1:])
 	}
 	reads := map[string]struct {
 		action string
@@ -829,4 +841,42 @@ func (c *cli) printProjectReview(data json.RawMessage) error {
 		fmt.Fprintf(c.out, "Base of %s: %s\n", repo.Folder, base)
 	}
 	return nil
+}
+
+// epicHelp is the part of the main usage text for epic.
+const epicHelp = `  oversire epic list [--project P]                     list the epics (the app on this Mac runs each epic command)
+  oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
+  oversire epic plan --project P                       show the plan of the open epics
+  oversire epic plan <epic> [--project P]              show the plan of one epic
+  oversire epic create --project P --title T [--goal G] [--start D] [--target D] [--lead ID]
+  oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
+                         [--health on_track|at_risk|off_track [--note-file F]]
+  oversire epic close <epic> [--project P]             set an epic to done
+  oversire epic add <epic> KEY... [--project P]        put items in an epic
+  oversire epic remove KEY... [--project P]            take items out of their epic
+`
+
+// projectHelp is the part of the main usage text for project.
+const projectHelp = `  oversire project north-star --project P [--set TEXT] show or set the north star of a project
+  oversire project statuses|labels|people [P] [--project P]
+                                                       list the statuses, labels or tracker members of a project
+  oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
+  oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
+                                                       show or set how a project reviews code
+  oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
+                                                       show or set the GitHub links, workspace folder and branch template
+  oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-]
+                                                       change the name, description, lead or default assignee of the project
+`
+
+// appHelp is the part of the main usage text for app.
+const appHelp = `  oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
+                                                       epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
+`
+
+func init() {
+	addFamily(family{name: "epic", order: 90, usage: epicHelp, run: (*cli).epic})
+	addFamily(family{name: "project", order: 100, usage: projectHelp, run: (*cli).project})
+	addFamily(family{name: "app", order: 150, usage: appHelp, run: (*cli).app})
 }

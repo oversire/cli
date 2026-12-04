@@ -1,0 +1,478 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/oversire/cli/wire"
+)
+
+func init() {
+	coverRoute("GET /v1/sessions", "session ls")
+	coverRoute("GET /v1/sessions/{id}", "session show")
+	coverRoute("POST /v1/sessions/{id}/ask", "session ask")
+	coverRoute("POST /v1/sessions/{id}/handover", "session handover")
+	// The command runs the app action session.reveal. The app calls this route.
+	coverRoute("POST /v1/reveal", "session reveal")
+	coverRoute("GET /v1/sessions/{id}/stream", "session watch")
+	coverRoute("GET /v1/sessions/{id}/turns", "session turns")
+	coverRoutes("session answer", "POST /v1/runner-sessions/{id}/permission", "POST /v1/runner-sessions/{id}/answer")
+	coverRoute("GET /v1/questions", "question ls")
+	coverRoute("POST /v1/questions/{id}/answer", "question answer")
+	coverRoute("GET /v1/questions/{id}/given", "question show")
+
+	coverAction("question.list", "question ls")
+	coverAction("question.answer", "question answer")
+	coverAction("question.dismiss", "question dismiss")
+	coverAction("session.start", "session start")
+	coverAction("session.send", "session send")
+	coverAction("session.reveal", "session reveal")
+	coverAction("session.history", "session history")
+	coverAction("session.tail", "session tail")
+	coverAction("status.approve", "session result approve")
+	coverAction("status.ask", "session result ask")
+	coverAction("status.hold", "session result hold")
+	coverAction("status.markBlocked", "session result blocked")
+	coverAction("status.snooze", "session result snooze")
+}
+
+// sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
+type sesDaemon struct {
+	mu        sync.Mutex
+	sessions  []wire.DaemonSession
+	questions []wire.DaemonQuestion
+	askCode   int
+	askReply  wire.SessionAskReply
+	log       []string
+	routes    map[string]func(w http.ResponseWriter, r *http.Request)
+}
+
+func (d *sesDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	buf := new(strings.Builder)
+	if r.Body != nil {
+		var raw json.RawMessage
+		if json.NewDecoder(r.Body).Decode(&raw) == nil {
+			buf.Write(raw)
+		}
+	}
+	d.mu.Lock()
+	d.log = append(d.log, r.Method+" "+r.URL.RequestURI()+" "+buf.String())
+	d.mu.Unlock()
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
+		json.NewEncoder(w).Encode(wire.DaemonSessionsPage{Sessions: d.sessions})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sessions/") && strings.Count(r.URL.Path, "/") == 3:
+		for _, s := range d.sessions {
+			if s.ID == strings.TrimPrefix(r.URL.Path, "/v1/sessions/") {
+				json.NewEncoder(w).Encode(s)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "no session"})
+	case strings.HasSuffix(r.URL.Path, "/ask"):
+		w.WriteHeader(d.askCode)
+		json.NewEncoder(w).Encode(d.askReply)
+	case r.URL.Path == "/v1/questions":
+		json.NewEncoder(w).Encode(wire.DaemonQuestionsPage{Questions: d.questions})
+	case strings.HasSuffix(r.URL.Path, "/answer") && strings.HasPrefix(r.URL.Path, "/v1/questions/"):
+		json.NewEncoder(w).Encode(wire.DaemonAnswerResult{Result: wire.AnswerSent})
+	default:
+		if h := d.routes[r.Method+" "+r.URL.Path]; h != nil {
+			h(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func (d *sesDaemon) last() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.log) == 0 {
+		return ""
+	}
+	return d.log[len(d.log)-1]
+}
+
+func sampleSessions() []wire.DaemonSession {
+	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	return []wire.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeOversire, Harness: "codex", Key: "work:OVERSIRE-12", State: wire.PhaseDone, UpdatedAt: at, StateSince: at, Repo: "oversire", Branch: "main"},
+		{ID: "s2", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "work:OVERSIRE-12", State: wire.PhaseWaiting, Reason: wire.ReasonQuestion, UpdatedAt: at.Add(-time.Hour), StateSince: at, Terminal: "t1"},
+		{ID: "s3", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", State: wire.PhaseWorking, UpdatedAt: at.Add(-2 * time.Hour), StateSince: at},
+	}
+}
+
+func TestSessionLs(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{sessions: sampleSessions()}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "ls"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `ID  ITEM         HARNESS  RUNTIME   STATE               REPO      BRANCH
+s1  OVERSIRE-12  codex    oversire  done                oversire  main
+s2  OVERSIRE-12  claude   orca      waiting (question)  -         -
+s3  -            claude   orca      working             -         -
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", out, want)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "ls", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var page wire.DaemonSessionsPage
+	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Sessions) != 3 {
+		t.Fatal(err, out)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "ls", "extra"}); exitCode(err) != 2 {
+		t.Fatalf("exit %d", exitCode(err))
+	}
+}
+
+func TestSessionLsMachineAsksTheApp(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "2 sessions.", `{"sessions":[{"machine":"studio","key":"OVERSIRE-3","agent":"claude","state":"working","repo":"r"},{"machine":"mbp","key":"X-1","agent":"codex","state":"done"}]}`)
+	if err := c.dispatch(context.Background(), []string{"session", "ls", "--machine", "studio"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "studio   OVERSIRE-3") || strings.Contains(got, "X-1") {
+		t.Fatalf("got\n%s", got)
+	}
+	if app.last(t).Action != "session.list" {
+		t.Fatal(app.last(t))
+	}
+}
+
+func TestSessionShowByKey(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{sessions: sampleSessions()}
+	fakeDaemon(t, c, d)
+	// s1 is done. s2 is live, so the key finds s2.
+	if err := c.dispatch(context.Background(), []string{"session", "show", "oversire-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Id:") || !strings.Contains(got, "s2") || !strings.Contains(got, "waiting (question)") || !strings.Contains(got, "OVERSIRE-12") {
+		t.Fatalf("got\n%s", got)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "show", "s1", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var s wire.DaemonSession
+	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.ID != "s1" {
+		t.Fatal(err, out)
+	}
+	err := c.dispatch(context.Background(), []string{"session", "show", "OVERSIRE-99"})
+	if err == nil || !strings.Contains(err.Error(), "no session for OVERSIRE-99") {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionNoDaemonExitsThree(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	closedPort(t, c)
+	for _, args := range [][]string{{"session", "ls"}, {"session", "ask", "s1", "hi"}, {"question", "ls"}, {"session", "watch", "s1"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 3 {
+			t.Errorf("%v: exit %d, %v", args, exitCode(err), err)
+		}
+	}
+}
+
+func TestSessionAskSendsText(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	at := time.Now()
+	d := &sesDaemon{sessions: sampleSessions(), askCode: 200, askReply: wire.SessionAskReply{Reply: "It is fine.\n", TurnEndedAt: &at}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "ask", "s2", "How is it?", "--timeout", "30s"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "It is fine.\n" {
+		t.Fatalf("got %q", out)
+	}
+	if got := d.last(); got != `POST /v1/sessions/s2/ask {"text":"How is it?","timeoutSec":30}` {
+		t.Fatal(got)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "ask", "s2", "Fix it", "--write"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.last(); !strings.Contains(got, `"readOnly":false`) || !strings.Contains(got, `"timeoutSec":180`) {
+		t.Fatal(got)
+	}
+}
+
+func TestSessionAskBusyShowsMessageAndScreen(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	d := &sesDaemon{sessions: sampleSessions(), askCode: http.StatusConflict,
+		askReply: wire.SessionAskReply{Error: wire.AskBusy, Message: "The agent is in a turn.", ScreenTail: "building..."}}
+	fakeDaemon(t, c, d)
+	err := c.dispatch(context.Background(), []string{"session", "ask", "s2", "hi"})
+	if exitCode(err) == 2 || err == nil || !strings.Contains(err.Error(), "The agent is in a turn.") || !strings.Contains(err.Error(), "building...") {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"session", "ask", "s2"}, {"session", "ask", "s2", " "}, {"session", "ask", "s2", "x", "--timeout", "20m"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+}
+
+func TestSessionTurnsAndHandover(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
+		"GET /v1/sessions/s1/turns": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(wire.SessionTurnsPage{More: true, Turns: []wire.SessionTurn{
+				{Seq: 3, Role: wire.RoleUser, At: at, Text: "Go."}, {Seq: 4, Role: wire.RoleAssistant, At: at, Text: "Done."}}})
+		},
+		"POST /v1/sessions/s1/handover": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte("{}"))
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "turns", "s1", "--after", "2", "--limit", "5"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "turns 3-4") || !strings.Contains(got, "[you] Go.") || !strings.Contains(got, "--after 4") {
+		t.Fatalf("got\n%s", got)
+	}
+	if got := d.log[len(d.log)-1]; got != "GET /v1/sessions/s1/turns?after=2&limit=5 " {
+		t.Fatal(got)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "handover", "s1", "--view", "terminal"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.last() != `POST /v1/sessions/s1/handover {"view":"terminal"}` || !strings.Contains(out.String(), "terminal view") {
+		t.Fatal(d.last(), out)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "handover", "s1", "--view", "x"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionAnswerPermission(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
+		"POST /v1/runner-sessions/s9/permission": func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) },
+		"POST /v1/runner-sessions/s9/answer":     func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) },
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "answer", "s9", "--permission", "p1", "--deny"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.last(); got != `POST /v1/runner-sessions/s9/permission {"allow":false,"permission":"p1"}` {
+		t.Fatal(got)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "answer", "s9", "--question", "q1", "--item", "i1", "--choice", "Yes", "--choice", "No", "--note", "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.last(); got != `POST /v1/runner-sessions/s9/answer {"id":"q1","items":[{"id":"i1","choices":["Yes","No"]}],"note":"ok"}` {
+		t.Fatal(got)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "answer", "s9", "--question", "q1", "--item", "i1", "free text"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.last(); got != `POST /v1/runner-sessions/s9/answer {"id":"q1","items":[{"id":"i1","choices":[],"other":"free text"}]}` {
+		t.Fatal(got)
+	}
+	n := len(d.log)
+	for _, args := range [][]string{
+		{"session", "answer", "s9"},
+		{"session", "answer", "s9", "--permission", "p1"},
+		{"session", "answer", "s9", "--permission", "p1", "--allow", "--deny"},
+		{"session", "answer", "s9", "--permission", "p1", "--question", "q1", "--allow"},
+		{"session", "answer", "s9", "--question", "q1", "text"},
+		{"session", "answer", "s9", "--question", "q1", "--item", "i1"},
+		{"session", "answer", "s9", "--question", "q1", "--item", "i1", "--choice", "A", "text"},
+	} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if len(d.log) != n || !strings.Contains(out.String(), "Answered the session.") {
+		t.Fatal("a usage error called the daemon")
+	}
+}
+
+func TestSessionWatchPrintsTurns(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	var attach wire.StreamAttach
+	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
+		"GET /v1/sessions/s1/stream": func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			_, data, _ := conn.Read(r.Context())
+			m, _ := wire.DecodeClientFrame(data)
+			attach, _ = m.(wire.StreamAttach)
+			for _, f := range []wire.Message{
+				wire.StreamAttached{Source: wire.SourceWire},
+				wire.StreamTurns{From: 1, To: 1, Turns: []wire.SessionTurn{{Seq: 1, Role: wire.RoleAssistant, At: at, Text: "Working on it."}}},
+				wire.StreamEnded{Reason: "exited"},
+			} {
+				b, _ := wire.Encode(f)
+				conn.Write(r.Context(), websocket.MessageText, b)
+			}
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "watch", "s1", "--after", "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "Working on it.\n") || !strings.Contains(got, "The session ended: exited.") {
+		t.Fatalf("got %q", got)
+	}
+	if attach.View != wire.ViewChat {
+		t.Fatalf("view %q: an oversire session shows the chat", attach.View)
+	}
+}
+
+func TestSessionWatchTerminalAcks(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var acked uint64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
+		"GET /v1/sessions/s2/stream": func(w http.ResponseWriter, r *http.Request) {
+			defer wg.Done()
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			_, data, _ := conn.Read(r.Context())
+			m, _ := wire.DecodeClientFrame(data)
+			if at, _ := m.(wire.StreamAttach); at.View != wire.ViewTerminal {
+				t.Errorf("view %q", at.View)
+			}
+			conn.Write(r.Context(), websocket.MessageBinary, wire.EncodeBinary(wire.OpSnapshot, 5, []byte("hello")))
+			_, data, err = conn.Read(r.Context())
+			if err == nil {
+				if m, _ := wire.DecodeClientFrame(data); m != nil {
+					acked = m.(wire.StreamAck).Seq
+				}
+			}
+			b, _ := wire.Encode(wire.StreamEnded{Reason: "closed"})
+			conn.Write(r.Context(), websocket.MessageText, b)
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "watch", "s2"}); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if !strings.HasPrefix(out.String(), "hello") || acked != 5 {
+		t.Fatalf("out %q, acked %d", out, acked)
+	}
+}
+
+func TestSessionResultApprove(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Approve result: OVERSIRE-12.", `null`)
+	if err := c.dispatch(context.Background(), []string{"session", "result", "approve", "oversire-12", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "status.approve" || string(call.Args) != `{"key":"OVERSIRE-12"}` || call.Agent != "claude s1" {
+		t.Fatal(call)
+	}
+	if out.String() != "Approve result: OVERSIRE-12.\n" {
+		t.Fatalf("got %q", out)
+	}
+	for sub, action := range map[string]string{"ask": "status.ask", "hold": "status.hold", "blocked": "status.markBlocked", "snooze": "status.snooze"} {
+		if err := c.dispatch(context.Background(), []string{"session", "result", sub, "OVERSIRE-12"}); err != nil {
+			t.Fatal(sub, err)
+		}
+		if app.last(t).Action != action {
+			t.Fatal(sub, app.last(t))
+		}
+	}
+	n := app.count()
+	for _, args := range [][]string{{"session", "result"}, {"session", "result", "done", "OVERSIRE-12"}, {"session", "result", "hold"}, {"session", "result", "hold", "nokey"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
+func TestSessionStartAgentRefused(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		if call.Agent != "" {
+			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run " + call.Action + ". Ask the user to run it."}
+		}
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "start", "OVERSIRE-12", "--root", "/work/repo", "--agent", "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.start" || string(call.Args) != `{"agent":"codex","key":"OVERSIRE-12","root":"/work/repo"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	err := c.dispatch(context.Background(), []string{"session", "start", "OVERSIRE-12", "--harness", "claude", "--session", "s1"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run session.start") {
+		t.Fatal(err)
+	}
+	err = c.dispatch(context.Background(), []string{"session", "send", "OVERSIRE-12", "go on", "--session", "s1"})
+	if exitCode(err) != 1 || app.last(t).Action != "session.send" || string(app.last(t).Args) != `{"key":"OVERSIRE-12","text":"go on"}` {
+		t.Fatal(err, app.last(t))
+	}
+}
+
+func TestSessionAppReadsAndReveal(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Orca shows the terminal of OVERSIRE-12.", `null`)
+	if err := c.dispatch(context.Background(), []string{"session", "reveal", "oversire-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "session.reveal" || string(app.last(t).Args) != `{"key":"OVERSIRE-12"}` {
+		t.Fatal(app.last(t))
+	}
+	answerWith(app, wire.AppCallOK, "line 1\nline 2", `null`)
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "tail", "OVERSIRE-12", "--lines", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"key":"OVERSIRE-12","lines":2}` || out.String() != "line 1\nline 2\n" {
+		t.Fatal(string(app.last(t).Args), out)
+	}
+	answerWith(app, wire.AppCallOK, "3 turns.", `{"turns":3}`)
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "history", "OVERSIRE-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "session.history" || !strings.HasPrefix(out.String(), "3 turns.\n") || !strings.Contains(out.String(), `"turns": 3`) {
+		t.Fatal(app.last(t), out)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "tail", "OVERSIRE-12", "--lines", "500"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionUnknownAndHelp(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	for _, args := range [][]string{{"session"}, {"session", "nope"}, {"question"}, {"question", "nope"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+}
