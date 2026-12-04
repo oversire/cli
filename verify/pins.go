@@ -209,7 +209,7 @@ func envPairs(env map[string]string) []string {
 }
 
 // Env puts the pins of a key in env: the bin folders of the mise pins come first in PATH, a Go pin sets GOTOOLCHAIN
-// (an env that sets it keeps its value), and an Xcode pin sets DEVELOPER_DIR.
+// (an env that sets it to a value keeps that value), and an Xcode pin sets DEVELOPER_DIR.
 // It fails when a pinned version is not installed.
 func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env []string) ([]string, error) {
 	out := slices.Clone(env)
@@ -227,9 +227,12 @@ func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env [
 			}
 			bins = append(bins, paths...)
 		case p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work"):
-			if !slices.ContainsFunc(out, func(e string) bool { return strings.HasPrefix(e, "GOTOOLCHAIN=") }) {
-				v, _, _ := strings.Cut(p.Version, " ")
+			v, _, _ := strings.Cut(p.Version, " ")
+			switch i := slices.IndexFunc(out, func(e string) bool { return strings.HasPrefix(e, "GOTOOLCHAIN=") }); {
+			case i < 0:
 				out = append(out, "GOTOOLCHAIN="+v)
+			case out[i] == "GOTOOLCHAIN=":
+				out[i] = "GOTOOLCHAIN=" + v
 			}
 		case p.Name == "xcodebuild" && p.Source == xcodeSource:
 			apps := t.apps()

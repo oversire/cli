@@ -294,7 +294,8 @@ func TestToolchainsMiseMissingOrUntrusted(t *testing.T) {
 			if n := f.warnings(); n != 1 {
 				t.Fatalf("%d warnings: %s", n, f.logs.String())
 			}
-			if name == "untrusted" && !strings.Contains(f.logs.String(), "Run `mise trust` in "+root+", or add the folder to `trusted_config_paths`.") {
+			// The text handler quotes the message, so a path with a backslash shows only in the root attribute.
+			if l := f.logs.String(); name == "untrusted" && (!strings.Contains(l, "Run `mise trust` in ") || !strings.Contains(l, "root="+root)) {
 				t.Fatalf("log: %s", f.logs.String())
 			}
 		})
@@ -542,6 +543,9 @@ func TestToolchainsGoProbeRunsInTheFolder(t *testing.T) {
 }
 
 func TestToolchainsXcodeVersionFile(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Xcode is only on macOS.")
+	}
 	apps := []XcodeApp{{Path: "/Applications/Xcode.app", Version: "26.0.1", Build: "17A400"}, {Path: "/Applications/Xcode-26.2.app", Version: "26.2", Build: "17C52"}}
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{"Package.swift": "", ".xcode-version": "26.0.1\n"})
@@ -581,7 +585,7 @@ func TestToolchainsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"HOME=/h", "PATH=/mise/node/22.19.0/bin:/usr/bin:/bin", "GOTOOLCHAIN=go1.26.5", "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer"}
+	want := []string{"HOME=/h", "PATH=/mise/node/22.19.0/bin" + string(os.PathListSeparator) + "/usr/bin:/bin", "GOTOOLCHAIN=go1.26.5", "DEVELOPER_DIR=" + apps[0].DeveloperDir()}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
@@ -593,6 +597,10 @@ func TestToolchainsEnv(t *testing.T) {
 	got, _ = tc.Env(context.Background(), pins[1:2], []string{"GOTOOLCHAIN=local"})
 	if !slices.Equal(got, []string{"GOTOOLCHAIN=local"}) {
 		t.Fatalf("got %v", got)
+	}
+	got, _ = tc.Env(context.Background(), pins[1:2], []string{"GOTOOLCHAIN="})
+	if !slices.Equal(got, []string{"GOTOOLCHAIN=go1.26.5"}) {
+		t.Fatalf("an empty GOTOOLCHAIN: got %v", got)
 	}
 	// A pin that is not installed fails.
 	_, err = tc.Env(context.Background(), []wire.VerifyToolchain{{Name: "node", Version: "20.1.0", Source: "mise"}}, nil)
