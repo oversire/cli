@@ -287,6 +287,20 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire worker read <id or KEY> [--reader NAME] [--limit N] [--json]` | Show the turns of a worker session since the last read of the reader, as a short fold. `--json` prints the raw turns. See "Workers". |
 | `oversire worker wait <id or KEY> [--reader NAME] [--timeout 8m]` | Block until the worker needs an action, then print the new turns as `worker read` does and move the cursor. The timeout is at most 9m. Exit code 0 is a wake, 3 is the end of the timeout (it prints only the header), 2 is bad usage. After a stall wake, the output starts with a `Stalled:` line. |
 | `oversire worker brief <id or KEY>` | Print the summary of a run for a new overseer: the plan, the decisions, the last report, the failed tools, the open request and the diff. It moves no cursor. |
+| `oversire session ls [--machine M] [--json]` | List the sessions of the daemon (`GET /v1/sessions`). With `--machine` for another machine, the app on this Mac gives the group sessions. |
+| `oversire session show <id\|KEY> [--json]` | Show one session (`GET /v1/sessions/{id}`). A KEY finds the live session of that item, else the newest one. |
+| `oversire session ask <id\|KEY> "<text>" [--timeout 3m] [--write] [--json]` | Send a text and print the reply of the turn (`POST /v1/sessions/{id}/ask`). The agent answers read-only unless `--write`. The timeout is 10 min at most. |
+| `oversire session turns <id\|KEY> [--after N] [--limit N] [--json]` | Show one page of the turns of a chat session (`GET /v1/sessions/{id}/turns`). |
+| `oversire session watch <id\|KEY> [--view chat\|terminal] [--after N]` | Print the live stream of a session (`GET /v1/sessions/{id}/stream`, WebSocket) until Ctrl-C or the end of the session. |
+| `oversire session handover <id\|KEY> --view chat\|terminal` | Move a session to the chat or the terminal view (`POST /v1/sessions/{id}/handover`). |
+| `oversire session answer <id> --permission P --allow\|--deny` or `--question Q --item I ("<text>" \| --choice LABEL...) [--note N]` | Answer the open permission or question of a session of a direct order (`POST /v1/runner-sessions/{id}/permission` and `/answer`). |
+| `oversire session start KEY [--root DIR] [--agent A]`, `session send KEY "<text>"` | App actions `session.start` and `session.send`. They run only when a human runs the command. |
+| `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | App actions `session.reveal`, `session.history` and `session.tail`. The app calls `POST /v1/reveal` for `reveal`. |
+| `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
+| `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks the app (`question.list`): all machines, also the answered ones. |
+| `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
+| `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
+| `oversire question dismiss <id>` | Hide an open question in OverSire (`question.dismiss`). The agent still waits. |
 | `oversire visor ls\|session\|workdir\|project\|harness\|status` | Show and control the agent sessions of the `oversire` runtime. See "runtime:oversire". |
 | `oversire ticket skill [new\|epic\|plan\|work\|delegate\|land\|done\|groom\|sweep\|spec]` | Print the body of the `oversire` agent skill. See "Ticket skill". |
 | `oversire ticket skill --install\|--refresh [--harness claude,codex]` | Install the skill file, or update the installed files. |

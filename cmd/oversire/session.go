@@ -1,0 +1,656 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/worker"
+)
+
+const sessionUsage = `usage:
+  oversire session ls [--machine M] [--json]
+  oversire session show <id|KEY> [--json]
+  oversire session ask <id|KEY> "<text>" [--timeout 3m] [--write] [--json]
+  oversire session turns <id|KEY> [--after N] [--limit N] [--json]
+  oversire session watch <id|KEY> [--view chat|terminal] [--after N]
+  oversire session handover <id|KEY> --view chat|terminal
+  oversire session answer <id> --permission P --allow|--deny
+  oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
+  oversire session start KEY [--root DIR] [--agent A]
+  oversire session send KEY "<text>"
+  oversire session reveal KEY
+  oversire session history KEY [--json]
+  oversire session tail KEY [--lines N]
+  oversire session result approve|ask|hold|blocked|snooze KEY
+<id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
+ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
+watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
+ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
+start, send, reveal, history, tail and result are app actions: the app on this Mac runs them. start and send run
+only when a human runs the command.
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+
+// sessionClient calls the session routes of the local daemon. A missing daemon gives exit code 3.
+type sessionClient struct{ d daemonClient }
+
+func (s sessionClient) call(ctx context.Context, method, path string, body, out any) error {
+	err := s.d.call(ctx, method, path, body, out)
+	if errors.Is(err, ticket.ErrNoDaemon) {
+		return &exitError{3, err}
+	}
+	return err
+}
+
+// lookup finds a session by id. A 404 for an item key gives the live session of that item, else the newest one.
+func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSession, error) {
+	var ses wire.DaemonSession
+	err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(ref), nil, &ses)
+	if de, ok := errors.AsType[*daemonError](err); !ok || de.Status != http.StatusNotFound {
+		return ses, err
+	}
+	key, kerr := ticket.NormalKey(ref)
+	if kerr != nil {
+		return ses, err
+	}
+	var page wire.DaemonSessionsPage
+	if err := s.call(ctx, http.MethodGet, "/v1/sessions", nil, &page); err != nil {
+		return ses, err
+	}
+	found := false
+	for _, c := range page.Sessions {
+		if k, ok := ticket.ItemOf(c); !ok || k != key {
+			continue
+		}
+		live, was := c.State != wire.PhaseDone && c.State != wire.PhaseFailed, ses.State != wire.PhaseDone && ses.State != wire.PhaseFailed
+		if !found || (live && !was) || (live == was && c.UpdatedAt.After(ses.UpdatedAt)) {
+			ses, found = c, true
+		}
+	}
+	if !found {
+		return ses, fmt.Errorf("There is no session for %s.", key)
+	}
+	return ses, nil
+}
+
+// ask posts the ask and reads the reply for each status: an error status has a reply with a code and a message.
+func (s sessionClient) ask(ctx context.Context, id string, a wire.SessionAsk) (wire.SessionAskReply, error) {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return wire.SessionAskReply{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.d.base+"/v1/sessions/"+url.PathEscape(id)+"/ask", strings.NewReader(string(b)))
+	if err != nil {
+		return wire.SessionAskReply{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: a.Timeout() + 30*time.Second}).Do(req)
+	if err != nil {
+		return wire.SessionAskReply{}, &exitError{3, &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(s.d.base, "http://"))}}
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var r wire.SessionAskReply
+	if json.Unmarshal(data, &r) != nil || (resp.StatusCode/100 != 2 && r.Error == "") {
+		return r, &daemonError{Status: resp.StatusCode, Msg: fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), Plain: true}
+	}
+	if resp.StatusCode/100 != 2 {
+		msg := r.Message
+		if msg == "" {
+			msg = r.Error
+		}
+		if r.ScreenTail != "" {
+			msg += "\nThe screen of the session:\n" + r.ScreenTail
+		}
+		return r, errors.New(msg)
+	}
+	return r, nil
+}
+
+// session runs `oversire session <ls|show|ask|turns|watch|handover|answer|start|send|reveal|history|tail|result>`.
+func (c *cli) session(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(sessionUsage)}
+	}
+	switch args[0] {
+	case "ls":
+		return c.sessionLs(ctx, args[1:])
+	case "show":
+		return c.sessionShow(ctx, args[1:])
+	case "ask":
+		return c.sessionAsk(ctx, args[1:])
+	case "turns":
+		return c.sessionTurns(ctx, args[1:])
+	case "watch":
+		return c.sessionWatch(ctx, args[1:])
+	case "handover":
+		return c.sessionHandover(ctx, args[1:])
+	case "answer":
+		return c.sessionAnswer(ctx, args[1:])
+	case "start", "send", "reveal", "history", "tail":
+		return c.sessionApp(ctx, args[0], args[1:])
+	case "result":
+		return c.sessionResult(ctx, args[1:])
+	}
+	return &exitError{2, fmt.Errorf("unknown session command %q\n%s", args[0], sessionUsage)}
+}
+
+// sessionFlags makes a flag set that prints nothing; a parse error is a usage error.
+func sessionFlags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet("session "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+func sessionUsageErr(err error) error {
+	if err == nil {
+		return &exitError{2, errors.New(sessionUsage)}
+	}
+	return &exitError{2, fmt.Errorf("%w\n%s", err, sessionUsage)}
+}
+
+// sessionClient gives the client of the local daemon.
+func (c *cli) sessionClient() (sessionClient, error) {
+	d, err := c.daemonClient()
+	return sessionClient{d}, err
+}
+
+// sessionLs lists the sessions of the daemon. For another machine it asks the app, which holds the group sessions.
+func (c *cli) sessionLs(ctx context.Context, args []string) error {
+	fs := sessionFlags("ls")
+	machine := fs.String("machine", "", "the machine to list; the default is this machine")
+	asJSON := fs.Bool("json", false, "print the raw result as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) > 0 {
+		return sessionUsageErr(nil)
+	}
+	if *machine != "" && !strings.EqualFold(*machine, c.machine()) {
+		return c.sessionLsRemote(ctx, *machine, *asJSON)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	var page wire.DaemonSessionsPage
+	if err := s.call(ctx, http.MethodGet, "/v1/sessions", nil, &page); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(page)
+	}
+	if len(page.Sessions) == 0 {
+		fmt.Fprintln(c.out, "No sessions.")
+		return nil
+	}
+	sort.SliceStable(page.Sessions, func(i, j int) bool { return page.Sessions[i].UpdatedAt.After(page.Sessions[j].UpdatedAt) })
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tITEM\tHARNESS\tRUNTIME\tSTATE\tREPO\tBRANCH")
+	for _, x := range page.Sessions {
+		item, _ := ticket.ItemOf(x)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", x.ID, dash(item), x.Harness, x.Runtime, sessionState(x), dash(x.Repo), dash(x.Branch))
+	}
+	return tw.Flush()
+}
+
+func sessionState(s wire.DaemonSession) string {
+	if s.Reason != "" {
+		return string(s.State) + " (" + string(s.Reason) + ")"
+	}
+	return string(s.State)
+}
+
+// sessionLsRemote lists the sessions of another machine of the group from the app.
+func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) error {
+	f := newAppFlags("session ls")
+	*f.json = asJSON
+	res, err := c.callApp(ctx, f, "session.list", map[string]any{})
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Sessions []struct {
+			Machine, Key, Agent, State, Repo, Branch, Message string
+		}
+	}
+	if res.Status == wire.AppCallOK && !asJSON {
+		if err := json.Unmarshal(res.Data, &data); err != nil {
+			return fmt.Errorf("The app answer is not valid: %w", err)
+		}
+		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "MACHINE\tITEM\tAGENT\tSTATE\tREPO\tBRANCH")
+		n := 0
+		for _, x := range data.Sessions {
+			if strings.EqualFold(x.Machine, machine) {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", x.Machine, dash(x.Key), x.Agent, x.State, dash(x.Repo), dash(x.Branch))
+				n++
+			}
+		}
+		if n == 0 {
+			fmt.Fprintf(c.out, "No sessions on %s.\n", machine)
+			return nil
+		}
+		return tw.Flush()
+	}
+	return c.showApp(f, res, nil)
+}
+
+// sessionShow prints one session.
+func (c *cli) sessionShow(ctx context.Context, args []string) error {
+	fs := sessionFlags("show")
+	asJSON := fs.Bool("json", false, "print the raw session as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(x)
+	}
+	item, _ := ticket.ItemOf(x)
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	row := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(tw, "%s\t%s\n", k, v)
+		}
+	}
+	row("Id:", x.ID)
+	row("Item:", item)
+	row("Machine:", x.Machine)
+	row("Runtime:", x.Runtime)
+	row("Harness:", strings.TrimSpace(x.Harness+" "+x.Model))
+	row("State:", sessionState(x)+" since "+x.StateSince.Local().Format("2006-01-02 15:04"))
+	row("View:", string(x.View))
+	row("Folder:", x.Cwd)
+	row("Repo:", x.Repo)
+	row("Branch:", x.Branch)
+	row("Workspace:", x.Workspace)
+	row("Terminal:", x.Terminal)
+	row("Prompt:", oneLineText(x.Prompt))
+	row("Question:", oneLineText(x.Question))
+	row("Last message:", oneLineText(x.LastMessage))
+	return tw.Flush()
+}
+
+func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// sessionAsk sends a text to a session and prints the reply of its turn.
+func (c *cli) sessionAsk(ctx context.Context, args []string) error {
+	fs := sessionFlags("ask")
+	timeout := fs.Duration("timeout", wire.DefaultAskTimeout*time.Second, "the longest wait for the end of the turn, 10 min at most")
+	write := fs.Bool("write", false, "let the agent change files; the default is a read-only answer")
+	asJSON := fs.Bool("json", false, "print the raw reply as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 2 || strings.TrimSpace(pos[1]) == "" || *timeout < time.Second || *timeout > wire.MaxAskTimeout*time.Second {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	a := wire.SessionAsk{Text: pos[1], TimeoutSec: int(*timeout / time.Second)}
+	if *write {
+		ro := false
+		a.ReadOnly = &ro
+	}
+	r, err := s.ask(ctx, x.ID, a)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(r)
+	}
+	fmt.Fprintln(c.out, strings.TrimRight(r.Reply, "\n"))
+	return nil
+}
+
+// sessionTurns prints one page of the turns of a session.
+func (c *cli) sessionTurns(ctx context.Context, args []string) error {
+	fs := sessionFlags("turns")
+	after := fs.Int("after", 0, "show the turns after this seq")
+	limit := fs.Int("limit", 0, "the most turns to show; 0 is the daemon default")
+	asJSON := fs.Bool("json", false, "print the raw page as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 || *after < 0 || *limit < 0 {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	q := url.Values{"after": {strconv.Itoa(*after)}}
+	if *limit > 0 {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
+	var page wire.SessionTurnsPage
+	if err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(x.ID)+"/turns?"+q.Encode(), nil, &page); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(page)
+	}
+	if len(page.Turns) == 0 {
+		fmt.Fprintln(c.out, "No turns.")
+		return nil
+	}
+	h := worker.Header{Session: x.ID, Key: x.Key, Harness: x.Harness, State: x.State, First: page.Turns[0].Seq, Last: page.Turns[len(page.Turns)-1].Seq}
+	if err := (worker.Fold{}).Write(c.out, worker.Read{Header: h, Turns: page.Turns}); err != nil {
+		return err
+	}
+	if page.More {
+		fmt.Fprintf(c.out, "More turns follow. Run again with --after %d.\n", h.Last)
+	}
+	return nil
+}
+
+// sessionWatch prints the live stream of a session until Ctrl-C, or until the session ends.
+func (c *cli) sessionWatch(ctx context.Context, args []string) error {
+	fs := sessionFlags("watch")
+	view := fs.String("view", "", "chat or terminal; the default is the view of the session")
+	after := fs.Int("after", 0, "chat view: start after this seq")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 || *after < 0 || (*view != "" && *view != string(wire.ViewChat) && *view != string(wire.ViewTerminal)) {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	v := wire.StreamView(*view)
+	if v == "" {
+		v = wire.ViewTerminal
+		if x.View == wire.SessionViewChat || (x.View == "" && x.Runtime == wire.RuntimeOversire) {
+			v = wire.ViewChat
+		}
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+"/v1/sessions/"+url.PathEscape(x.ID)+"/stream", nil)
+	if err != nil {
+		return &exitError{3, &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(s.d.base, "http://"))}}
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(4 << 20)
+	at := wire.StreamAttach{View: v, Cols: 120, Rows: 40}
+	if v == wire.ViewChat {
+		at.After = after
+	}
+	frame, err := wire.Encode(at)
+	if err != nil {
+		return err
+	}
+	if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
+		return err
+	}
+	for {
+		typ, data, err := conn.Read(ctx)
+		if err != nil {
+			if ctx.Err() != nil || websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+				return nil
+			}
+			return err
+		}
+		if typ == websocket.MessageBinary {
+			_, seq, out, err := wire.DecodeBinary(data)
+			if err != nil {
+				return err
+			}
+			if _, err := c.out.Write(out); err != nil {
+				return err
+			}
+			if ack, err := wire.Encode(wire.StreamAck{Seq: seq}); err == nil {
+				_ = conn.Write(ctx, websocket.MessageText, ack)
+			}
+			continue
+		}
+		m, err := wire.DecodeDaemonFrame(data)
+		if err != nil {
+			return err
+		}
+		switch f := m.(type) {
+		case wire.StreamTurns:
+			if err := (worker.Fold{}).WriteTurns(c.out, f.Turns); err != nil {
+				return err
+			}
+		case wire.StreamEnded:
+			fmt.Fprintf(c.out, "\nThe session ended: %s.\n", f.Reason)
+			return nil
+		case wire.StreamError:
+			return &exitError{1, fmt.Errorf("%s: %s", f.Code, f.Message)}
+		}
+	}
+}
+
+// sessionHandover moves the view of a session to chat or terminal.
+func (c *cli) sessionHandover(ctx context.Context, args []string) error {
+	fs := sessionFlags("handover")
+	view := fs.String("view", "", "chat or terminal")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 || (*view != string(wire.SessionViewChat) && *view != string(wire.SessionViewTerminal)) {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	if err := s.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(x.ID)+"/handover", wire.SessionHandover{View: wire.SessionView(*view)}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Handed the session %s to the %s view.\n", x.ID, *view)
+	return nil
+}
+
+// sessionAnswer answers the open permission or question of a session of a direct order.
+func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
+	fs := sessionFlags("answer")
+	permission := fs.String("permission", "", "the id of the permission to answer")
+	allow := fs.Bool("allow", false, "allow the permission")
+	deny := fs.Bool("deny", false, "deny the permission")
+	question := fs.String("question", "", "the id of the question to answer")
+	item := fs.String("item", "", "the id of the question item to answer")
+	note := fs.String("note", "", "a note for the agent")
+	var choices stringList
+	fs.Var(&choices, "choice", "an option label of the item; repeat it for more")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) < 1 || (*permission == "") == (*question == "") {
+		return sessionUsageErr(nil)
+	}
+	path := "/v1/runner-sessions/" + url.PathEscape(pos[0])
+	var body any
+	switch {
+	case *permission != "":
+		if len(pos) != 1 || *allow == *deny || *item != "" || len(choices) > 0 || *note != "" {
+			return sessionUsageErr(nil)
+		}
+		body = map[string]any{"permission": *permission, "allow": *allow}
+		path += "/permission"
+	default:
+		text := ""
+		if len(pos) == 2 {
+			text = pos[1]
+		}
+		if len(pos) > 2 || *item == "" || *allow || *deny || (strings.TrimSpace(text) == "") == (len(choices) == 0) {
+			return sessionUsageErr(errors.New("give the item and an answer: a text or a --choice"))
+		}
+		it := wire.QuestionAnswerItem{ID: *item, Choices: []string(choices), Other: text}
+		if it.Choices == nil {
+			it.Choices = []string{}
+		}
+		body = wire.QuestionAnswer{ID: *question, Items: []wire.QuestionAnswerItem{it}, Note: *note}
+		path += "/answer"
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	if err := s.call(ctx, http.MethodPost, path, body, nil); err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, "Answered the session.")
+	return nil
+}
+
+// sessionApp runs the session actions of the app that take an item key: start, send, reveal, history and tail.
+func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
+	f := newAppFlags("session " + sub)
+	var root, agent string
+	var lines int
+	switch sub {
+	case "start":
+		f.fs.StringVar(&root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
+		f.fs.StringVar(&agent, "agent", "", "the agent CLI, for example claude; the default is the project default")
+	case "tail":
+		f.fs.IntVar(&lines, "lines", 0, "the number of lines, 200 at most")
+	}
+	pos, err := f.parse(args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	want := 1
+	if sub == "send" {
+		want = 2
+	}
+	if len(pos) != want || lines < 0 || lines > 200 {
+		return sessionUsageErr(nil)
+	}
+	key, err := ticket.NormalKey(pos[0])
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	a := map[string]any{"key": key}
+	var show func(json.RawMessage) error
+	var action string
+	switch sub {
+	case "start":
+		action = "session.start"
+		if root != "" {
+			a["root"] = root
+		}
+		if agent != "" {
+			a["agent"] = agent
+		}
+	case "send":
+		action = "session.send"
+		if strings.TrimSpace(pos[1]) == "" {
+			return sessionUsageErr(errors.New("the text is empty"))
+		}
+		a["text"] = pos[1]
+	case "reveal":
+		action = "session.reveal"
+	case "history":
+		action, show = "session.history", c.printData
+	case "tail":
+		action = "session.tail"
+		if lines > 0 {
+			a["lines"] = lines
+		}
+	}
+	return c.runApp(ctx, f, action, a, show)
+}
+
+// sessionResult acts on the end-of-turn result of the session of an item.
+func (c *cli) sessionResult(ctx context.Context, args []string) error {
+	actions := map[string]string{"approve": "status.approve", "ask": "status.ask", "hold": "status.hold",
+		"blocked": "status.markBlocked", "snooze": "status.snooze"}
+	if len(args) == 0 || actions[args[0]] == "" {
+		return sessionUsageErr(nil)
+	}
+	f := newAppFlags("session result " + args[0])
+	pos, err := f.parse(args[1:])
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 {
+		return sessionUsageErr(nil)
+	}
+	key, err := ticket.NormalKey(pos[0])
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	return c.runApp(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
+}
+
+func init() {
+	addFamily(family{name: "session", order: 300, usage: sessionHelp, run: (*cli).session})
+}
+
+// sessionHelp is the part of the main usage text for session.
+const sessionHelp = `  oversire session ls [--machine M] [--json]           list the agent sessions of this machine, or of another machine of the group
+  oversire session show <id|KEY> [--json]              show one session (a key finds the session of an item)
+  oversire session ask <id|KEY> "<text>" [--timeout 3m] [--write] [--json]
+                                                       send a text and print the reply of the turn (read-only unless --write)
+  oversire session turns <id|KEY> [--after N] [--limit N] [--json]
+                                                       show the turns of a chat session
+  oversire session watch <id|KEY> [--view chat|terminal] [--after N]
+                                                       print the live turns or screen until Ctrl-C
+  oversire session handover <id|KEY> --view chat|terminal
+                                                       move a session to the chat or the terminal view
+  oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
+                                                       answer the open permission or question of a session
+  oversire session start KEY [--root DIR] [--agent A]  start an agent session for an item (the app runs it; a human only)
+  oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
+  oversire session reveal KEY                          show the agent terminal of an item in Orca
+  oversire session history KEY [--json]                read the turns of the session of an item
+  oversire session tail KEY [--lines N]                read the last lines of the agent terminal of an item
+  oversire session result approve|ask|hold|blocked|snooze KEY
+                                                       act on the end-of-turn result of the session of an item
+`
