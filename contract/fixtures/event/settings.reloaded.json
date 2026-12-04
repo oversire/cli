@@ -1,0 +1,14 @@
+{
+  "seq": 213,
+  "id": "app:mbp:-:reload:1793650700000",
+  "at": "2026-11-02T18:31:40Z",
+  "seenAt": "2026-11-02T18:31:41Z",
+  "kind": "settings.reloaded",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "config-watch",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "config.json changed: projects (TREBI)",
+  "payload": { "parts": ["projects"], "projects": ["TREBI"] }
+}
