@@ -99,10 +99,15 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	return b.followRemote(ctx, l, base, token)
 }
 
+// pushBuffer is the http.postBuffer of a push. A pack up to this size goes with a Content-Length:
+// git 2.44.0 on the system libcurl of macOS sends an empty chunked body. The target spools a larger pack.
+const pushBuffer = "67108864"
+
 // push sends the commit to the hidden ref of the mirror checkout on the target. The token goes in the env, never in argv.
 func (b *Broker) push(ctx context.Context, in Input, base, token, key string) error {
 	owner, name := repoPath(in.Repo)
-	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + token}
+	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + token,
+		"GIT_CONFIG_KEY_1=http.postBuffer", "GIT_CONFIG_VALUE_1=" + pushBuffer}
 	_, err := b.keyer.git.Run(ctx, in.Root, env, "push", "--no-verify", "--force", base+"/v1/verify/git/"+owner+"/"+name+".git", in.Head+":"+hiddenPrefix+key)
 	return err
 }

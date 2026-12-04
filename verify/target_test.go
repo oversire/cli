@@ -414,6 +414,28 @@ func TestGitRouteTakesAChunkedPush(t *testing.T) {
 	}
 }
 
+// The push of the broker sends a large pack with a Content-Length, with any git on the PATH.
+func TestPushSendsALargePack(t *testing.T) {
+	r := newTargetRig(t)
+	data := make([]byte, 3<<20)
+	if _, err := crand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.src, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, r.src, "add", "-A")
+	git(t, r.src, "commit", "-q", "-m", "big")
+	head := git(t, r.src, "rev-parse", "HEAD")
+	rn := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), &recGit{}, nil)
+	if err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "o/r", Head: head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != head {
+		t.Fatalf("%s != %s", got, head)
+	}
+}
+
 func TestGitRouteRefusesAChunkedBodyOverTheLimit(t *testing.T) {
 	r := newTargetRig(t)
 	r.n.target.maxGitBody = 1 << 10
