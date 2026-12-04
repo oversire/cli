@@ -163,6 +163,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]` | Explain a failed run: cause, fix and confidence. It reads the saved explanation first. Else the app runs an AI task with the engine of the user (Settings › AI). `--force` asks the engine again, once in 10 min for each run attempt. Exit 4: the AI did not answer in 60 s; ask again later. Free with your own AI engine. |
 | `oversire ci logs RUN\|JOB [--failed] [--lines N] [--fresh] [--json]` | Print the end of a job log. With `--failed`, the argument is a run. |
 | `oversire ci workflows [--fresh] [--json]` | List the workflows of the repo. |
+| `oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]` | List the rows of the events table: time, kind, item, actor and summary. `--item` shows one item, `--tree` adds its sub-items. Without `--item` the list has all rows. When more rows exist, the output gives the `--after` value for the next page. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon. |
 | `oversire ci wait [REF] [--timeout 30m] [--fail-fast] [--settle 60s] [--workflow W]... [--log-lines 40] [--json\|--events]` | Block until the CI ends. Exit 0: success. 1: failed or cancelled. 2: usage. 3: no daemon, or no app answers. 4: timeout. 5: no run started. |
 | `oversire ci wait [REF] --notify [--timeout 30m] [--harness H] [--session S] [--json]` | End at once. OverSire types the result into this agent session when the runs end. Needs `OVERSIRE_SESSION` or `ORCA_PANE_KEY`. Exit 0: queued. If the runs have ended already, it works as `wait` (exit 0, 1 or 5). 2: usage, or the session cannot take text (a `cli` session). 3: no daemon, or no app answers. `--timeout` is the time to live of the job (1 m to 2 h). |
 | `oversire ci watches [--json]` | List the watches of the group and the notify jobs of this machine. |
@@ -436,7 +437,7 @@ The daemon keeps the events table in `<data>/events.db` (SQLite, OVERSIRE-377). 
 | `POST /v1/events` | member | Body `EventAppend` (at most 500 drafts). The answer is `{accepted, head}`. A repeat `id` is a no-op. A bad draft gets 400 and no row is written. |
 | `POST /v1/events/links` | member | Body `ItemLinks` (at most 2000). Sets the parent of each item and changes `parentItem` on the old rows. |
 | `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` | member | The rows of an item in seq order. `tree=1` adds the rows of its sub-items. `kinds` is a comma list, and `git.*` takes a domain. `limit` is 1 to 1000, default 500. |
-| `GET /v1/events/rows?after=&limit=` | member | All rows in seq order, for a home move. |
+| `GET /v1/events/rows?after=&kinds=&limit=` | member | All rows in seq order, for a home move and `oversire events ls`. `kinds` is as for the item route. |
 
 The daemon keeps the row and its summary. After 90 days it clears the payload and the text of a private row (`prompt.submitted`). When the daemon does not answer, `oversire ticket applied` puts the drafts in `<data>/events.spool` (JSONL). The daemon reads the spool at the start and each 10 s. `POST /v1/group/home` also copies the rows of the old home.
 

@@ -320,6 +320,13 @@ func TestRoutes(t *testing.T) {
 	if ids(page) != "app:1" || page.Events[0].ParentItem != "X-1" {
 		t.Fatalf("%+v", page)
 	}
+	resp, _ = http.Get(srv.URL + "/v1/events/rows?kinds=nothing.*")
+	page = wire.EventPage{}
+	json.NewDecoder(resp.Body).Decode(&page)
+	resp.Body.Close()
+	if len(page.Events) != 0 {
+		t.Fatalf("rows kinds %+v", page)
+	}
 	if resp, _ := http.Get(srv.URL + "/v1/events/rows?limit=5000"); resp.StatusCode != 400 {
 		t.Fatalf("limit %d", resp.StatusCode)
 	}

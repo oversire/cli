@@ -99,10 +99,7 @@ func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	var kinds []string
-	if k := q.Get("kinds"); k != "" {
-		kinds = strings.Split(k, ",")
-	}
+	kinds := kindList(q.Get("kinds"))
 	tree := q.Get("tree")
 	page, err := r.store.Query(req.Context(), wire.EventQuery{Item: req.PathValue("key"), Tree: tree == "1" || tree == "true",
 		After: after, Kinds: kinds, Limit: limit})
@@ -119,7 +116,7 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := r.store.Tail(req.Context(), after, limit)
+	page, err := r.store.page(req.Context(), "1 = 1", nil, kindList(q.Get("kinds")), after, limit)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -180,6 +177,13 @@ func (r *Routes) get(ctx context.Context, url, token string) (p wire.EventPage, 
 		return p, false, fmt.Errorf("events: the answer of the old home is not valid: %w", err)
 	}
 	return p, false, nil
+}
+
+func kindList(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }
 
 func cursor(w http.ResponseWriter, a, l string) (after int64, limit int, ok bool) {
