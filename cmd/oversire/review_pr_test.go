@@ -338,7 +338,7 @@ func TestReadyOpenFailsAndOldDaemon(t *testing.T) {
 	base := modeAnswer("pr")
 	d.app = func(call wire.AppCall) wire.AppCallResult {
 		if call.Action == "review.openPR" {
-			return wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Add o/app in Project settings › Links › GitHub."}
+			return wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Add o/app in Project settings › Links › GitHub, or run: oversire project links APP --add o/app"}
 		}
 		return base(call)
 	}

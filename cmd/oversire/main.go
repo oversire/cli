@@ -67,6 +67,8 @@ Usage:
   oversire project refresh [P] [--project P]           load the project from the tracker again
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code
+  oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
+                                                       show or set the GitHub links, workspace folder and branch template
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items (the app on this Mac runs each item command)
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers

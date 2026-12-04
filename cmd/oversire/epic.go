@@ -43,8 +43,11 @@ const projectUsage = `usage:
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off] [--json]
+  oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
 review with no change flag shows how this project reviews code. With no project, it takes the project of the working folder. --base REPO= clears a base.
+links with no change flag shows the Links card: the GitHub links (an org or owner/repo), the workspace folder and the branch name template.
+--set replaces all links. --none removes all links. The value none clears --root and --branch.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 const appUsage = "usage: oversire app run <action> ['<args as a JSON object>'] [--json]"
@@ -285,6 +288,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	sub := args[0]
 	if sub == "review" {
 		return c.projectReview(ctx, args[1:])
+	}
+	if sub == "links" {
+		return c.projectLinks(ctx, args[1:])
 	}
 	reads := map[string]struct {
 		action string
