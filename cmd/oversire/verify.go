@@ -43,6 +43,12 @@ const (
 	verifyIdle          = 100 * time.Millisecond
 )
 
+// verifySubmitWait is the wait for the POST of a run: the daemon makes the key and the test map before it answers.
+var verifySubmitWait = 2 * time.Minute
+
+// errVerifySlow: the daemon took the POST of a run but did not answer in verifySubmitWait.
+var errVerifySlow = errors.New("the daemon did not answer in time")
+
 func verifyUsageErr() error { return &exitError{exitVerifyUsage, errors.New(verifyUsage)} }
 
 // verifyClient calls the Verify routes. A call has no total timeout: each long poll gets its wait plus a margin.
@@ -65,7 +71,12 @@ func (cl verifyClient) call(ctx context.Context, method, path string, wait time.
 }
 
 func (cl verifyClient) post(ctx context.Context, req wire.VerifyRequest) (a wire.VerifyRunAnswer, err error) {
-	err = cl.call(ctx, http.MethodPost, "/v1/verify/runs", 0, req, &a)
+	pctx, cancel := context.WithTimeout(ctx, verifySubmitWait)
+	defer cancel()
+	err = cl.d.call(pctx, http.MethodPost, "/v1/verify/runs", req, &a)
+	if err != nil && ctx.Err() == nil && errors.Is(pctx.Err(), context.DeadlineExceeded) {
+		return a, errVerifySlow
+	}
 	return a, err
 }
 
@@ -150,6 +161,10 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	a, err := cl.post(ctx, wire.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION")})
 	if err != nil && ctx.Err() != nil {
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
+	}
+	if errors.Is(err, errVerifySlow) {
+		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly.\n", verifySubmitWait)
+		return c.verifyDirect(ctx, argv)
 	}
 	if errors.Is(err, ticket.ErrNoDaemon) {
 		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly.")
