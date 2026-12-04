@@ -156,6 +156,10 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	}
 	if rd.Mode == wire.ReviewModePR {
 		for _, p := range rd.PRs {
+			if p.State == wire.PRMerged {
+				fmt.Fprintf(c.out, "PR #%d of %s is merged already.\n", p.Number, p.Repo)
+				continue
+			}
 			fmt.Fprintf(c.out, "PR #%d is open: %s. Your team reviews it on GitHub.\n", p.Number, p.URL)
 		}
 	} else {
