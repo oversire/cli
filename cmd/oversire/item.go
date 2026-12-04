@@ -45,6 +45,11 @@ const itemUsage = `usage:
   oversire item parent <KEY> <PARENT|none>
   oversire item link <KEY> <URL> [--title T]
   oversire item attach <KEY> <FILE> [--name N]
+  oversire item context <KEY>
+  oversire item favorite <KEY> [--off]
+  oversire item read <KEY>
+  oversire item epic <KEY> <EPIC|none>
+  oversire item close-sub-items <KEY> [--only KEY]...
 Each command takes --json, --harness H and --session ID, and --project P for a bare item number.
 The status is an id, a name, or one of todo, progress, review, blocked, done. A group is one of the same words.
 --sub-items sets the open sub-items to the same status. --force closes a parent and keeps its sub-items open.
@@ -54,6 +59,9 @@ A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value.
 --worktree sets the fixed worktree folder of the item: a path, a template with {key} (default .wt/{key}), or here for the
 working folder. --share-parent-group puts a sub-item in the group of its parent. --make-group makes the folder on this Mac.
 --body-file - reads the text from stdin. The text has at most 1 MB. A file has at most 10 MB.
+context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
+epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
+close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const (
@@ -86,6 +94,8 @@ type itemFlags struct {
 	add, set, subItems                              bool
 	worktree                                        string
 	shareParentGroup, makeGroup                     bool
+	off                                             bool
+	only                                            stringsFlag
 	// The relate flags by relation kind.
 	relate map[string]*string
 }
@@ -145,6 +155,10 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.StringVar(&it.title, "title", "", "the link title")
 	case "attach":
 		fs.StringVar(&it.name, "name", "", "the file name in the tracker")
+	case "favorite":
+		fs.BoolVar(&it.off, "off", false, "remove the item from Favorites")
+	case "close-sub-items":
+		fs.Var(&it.only, "only", "close only this sub-item; repeat for more")
 	}
 }
 
@@ -217,7 +231,7 @@ func (c *cli) item(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "show":
 		return c.itemShow(ctx, args[1:])
-	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach":
+	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "context", "favorite", "read", "epic", "close-sub-items":
 		return c.itemSub(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown item command %q\n%s", args[0], itemUsage)}
@@ -622,6 +636,57 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			return &exitError{2, err}
 		}
 		action = "item.attach"
+	case "context":
+		if err := want(1, 1); err != nil {
+			return err
+		}
+		if err := first(); err != nil {
+			return bad(err)
+		}
+		action, show = "work.context", c.printData
+	case "favorite":
+		if err := want(1, 1); err != nil {
+			return err
+		}
+		if err := first(); err != nil {
+			return bad(err)
+		}
+		action = "item.favorite"
+		a["on"] = !it.off
+	case "read":
+		if err := want(1, 1); err != nil {
+			return err
+		}
+		if err := first(); err != nil {
+			return bad(err)
+		}
+		action = "item.markRead"
+	case "epic":
+		if err := want(2, 2); err != nil {
+			return err
+		}
+		if err := first(); err != nil {
+			return bad(err)
+		}
+		action = "item.setEpic"
+		a["epic"] = pos[1]
+	case "close-sub-items":
+		if err := want(1, 1); err != nil {
+			return err
+		}
+		if err := first(); err != nil {
+			return bad(err)
+		}
+		action = "item.closeSubItems"
+		if len(it.only) > 0 {
+			keys := make([]string, len(it.only))
+			for i, k := range it.only {
+				if keys[i], err = itemKey(k, project); err != nil {
+					return bad(err)
+				}
+			}
+			a["keys"] = keys
+		}
 	}
 	return c.runApp(ctx, f, action, a, show)
 }
@@ -877,6 +942,11 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item parent <KEY> <PARENT|none>             set or remove the parent
   oversire item link <KEY> <URL> [--title T]           add a web link
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
+  oversire item context <KEY>                          show all that OverSire knows about the item
+  oversire item favorite <KEY> [--off]                 add the item to Favorites, or remove it
+  oversire item read <KEY>                             clear the unread mark (a human only)
+  oversire item epic <KEY> <EPIC|none>                 put the item in an epic, or take it out
+  oversire item close-sub-items <KEY> [--only KEY]...  set the open sub-items to done (a human only)
 `
 
 func init() {

@@ -27,6 +27,7 @@ type statusReport struct {
 	Service   service.Status `json:"service"`
 	Runtimes  []string       `json:"runtimes"`
 	Serve     serveStatus    `json:"serve"`
+	Health    *healthStatus  `json:"health,omitempty"`
 }
 
 // serveStatus comes from GET /v1/whoami of the running daemon. It is empty when the daemon does not answer.
@@ -38,25 +39,45 @@ type serveStatus struct {
 	Update    *wire.UpdateStatus `json:"update,omitempty"`
 }
 
-func readServe(ctx context.Context, cfg config.Config) serveStatus {
-	if !cfg.Has(config.RoleServe) {
-		return serveStatus{}
-	}
-	url := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.ServeOrDefault().ListenPort())) + "/v1/whoami"
+// getLocal reads a GET route of the running daemon into out. It gives false when the daemon does not answer.
+func getLocal(ctx context.Context, cfg config.Config, path string, out any) bool {
+	url := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.ServeOrDefault().ListenPort())) + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return serveStatus{}
+		return false
 	}
 	resp, err := (&http.Client{Timeout: time.Second}).Do(req)
 	if err != nil {
-		return serveStatus{}
+		return false
 	}
 	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(out) == nil
+}
+
+func readServe(ctx context.Context, cfg config.Config) serveStatus {
 	var d wire.DaemonInfo
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&d) != nil {
+	if !cfg.Has(config.RoleServe) || !getLocal(ctx, cfg, "/v1/whoami", &d) {
 		return serveStatus{}
 	}
 	return serveStatus{Loopback: d.Listen.Loopback, Tailscale: d.Listen.Tailscale, Group: d.Group, Home: d.Home, Update: d.Update}
+}
+
+// healthStatus comes from GET /v1/health. It is nil when the daemon does not answer.
+type healthStatus struct {
+	Uptime  int64 `json:"uptime"`
+	Sources struct {
+		Hooks string `json:"hooks"`
+		Orca  string `json:"orca"`
+		Hub   string `json:"hub"`
+	} `json:"sources"`
+}
+
+func readHealth(ctx context.Context, cfg config.Config) *healthStatus {
+	var h healthStatus
+	if !cfg.Has(config.RoleServe) || !getLocal(ctx, cfg, "/v1/health", &h) {
+		return nil
+	}
+	return &h
 }
 
 func (c *cli) status(ctx context.Context, args []string) error {
@@ -76,7 +97,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	r := statusReport{
 		Version: version, Roles: cfg.Roles, Paired: cfg.Paired(), Device: cfg.Device, Hub: cfg.Hub,
 		Service: c.service.Status(ctx), Runtimes: c.registry(idleRuntime(), nil).IDs(), LastError: st.LastError,
-		Serve: readServe(ctx, cfg),
+		Serve: readServe(ctx, cfg), Health: readHealth(ctx, cfg),
 	}
 	// A state file of a stopped service is old.
 	if st.Connected && st.Device == cfg.Device && (r.Service.Running || !r.Service.Installed) {
@@ -111,6 +132,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 			fmt.Fprintf(c.out, ", %s", r.Serve.Tailscale)
 		}
 		fmt.Fprintln(c.out)
+	}
+	if h := r.Health; h != nil {
+		fmt.Fprintf(c.out, "health:    hooks %s, orca %s, hub %s (up %s)\n", h.Sources.Hooks, h.Sources.Orca, h.Sources.Hub, (time.Duration(h.Uptime) * time.Second).String())
 	}
 	if r.Serve.Group != "" {
 		fmt.Fprintf(c.out, "group:     %s (home %s)\n", r.Serve.Group, r.Serve.Home)

@@ -13,6 +13,8 @@ import (
 
 const peopleUsage = `usage:
   oversire people list [--project P] [--json]
+  oversire people show <ID> [--json]
+show gives one person from the id of people list: the name, login, email, sources and machines.
 Without --project the list has all projects, the code host collaborators and the owners of the machines.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
@@ -36,6 +38,9 @@ func (c *cli) people(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(peopleUsage)}
 	}
+	if args[0] == "show" {
+		return c.peopleShow(ctx, args[1:])
+	}
 	if args[0] != "list" {
 		return &exitError{2, fmt.Errorf("unknown people command %q\n%s", args[0], peopleUsage)}
 	}
@@ -56,6 +61,34 @@ func (c *cli) people(ctx context.Context, args []string) error {
 		a["project"] = p
 	}
 	return c.runApp(ctx, f, "people.list", a, c.printPersonDetails)
+}
+
+// peopleShow runs `oversire people show ID`.
+func (c *cli) peopleShow(ctx context.Context, args []string) error {
+	f := newAppFlags("people show")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(peopleUsage, err)
+	}
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return f.usage(peopleUsage, nil)
+	}
+	return c.runApp(ctx, f, "people.get", map[string]any{"id": pos[0]}, c.printPerson)
+}
+
+// printPerson prints one person. It has the email, which the list leaves out.
+func (c *cli) printPerson(data json.RawMessage) error {
+	var p struct {
+		ID, Name, Login, Email string
+		Sources, Machines      []string
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintf(tw, "ID\t%s\nLogin\t%s\nEmail\t%s\nSources\t%s\nMachines\t%s\n", p.ID, dash(p.Login), dash(p.Email),
+		dash(strings.Join(p.Sources, ",")), dash(strings.Join(p.Machines, ",")))
+	return tw.Flush()
 }
 
 // printPersonDetails prints the people without the email. --json has it.
@@ -149,6 +182,7 @@ func (c *cli) printActivity(data json.RawMessage) error {
 
 // peopleHelp is the part of the main usage text for people.
 const peopleHelp = `  oversire people list [--project P] [--json]          list the people of the trackers, code hosts and machines
+  oversire people show <ID> [--json]                   show one person, with the email
 `
 
 // activityHelp is the part of the main usage text for activity.

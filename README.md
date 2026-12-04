@@ -147,7 +147,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire daemon run` | Run the daemon. The service runs this. |
 | `oversire daemon install [--keep-awake]` | Install and start the service. |
 | `oversire daemon uninstall` | Stop and remove the service. |
-| `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service and the runtimes. `oversire status` is the short form. |
+| `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service, the runtimes and the health of each source. `oversire status` is the short form. |
 | `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
 | `oversire digest --harness claude --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |
@@ -234,12 +234,22 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic close <epic> [--project P]` | Set the epic to done. An epic with open items does not close. |
 | `oversire epic add <epic> KEY... [--project P]` | Put items in the epic. An item in another epic moves. Without `--project`, the project of the keys is used. |
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
+| `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items and the entries with their start condition. The app on this Mac runs it. |
+| `oversire queue add KEY [--runbook ID]` | Put an item in the queue lane of its project. |
+| `oversire queue rm KEY` | Take an item out of the queue. |
+| `oversire queue move KEY [--by N]` | Move an entry in its lane: -1 (the default) is one up, 1 is one down. |
+| `oversire queue start KEY [--root DIR]` | Start an entry now, also when no slot is free. A human only: an agent gets a refusal. |
+| `oversire queue slots P N` | Set how many sessions of project P run at a time (1 to 4). A human only. |
+| `oversire plan ls [--json]` | List the open Planner changes: the ID and the numbered lines of each. |
+| `oversire plan accept ID [--drop N,...]` | Apply a Planner change. `--drop` gives the numbers of the lines to leave out. |
+| `oversire plan dismiss ID` | Dismiss a Planner change. |
 | `oversire project north-star --project P [--set TEXT]` | Show the north star of a project, or set it. |
 | `oversire project statuses\|labels\|people [P] [--project P]` | List the statuses (name, group, category, id), the labels or the tracker members of a project. `people` marks you with `(you)`. A tracker without labels answers "<Tracker> has no labels." |
 | `oversire project labels [P] --add NAME [--color #RRGGBB]` | Make a label in the tracker project. It prints the id. The default color is `#3B82F6`. `--color` needs `--add`. |
 | `oversire project refresh [P] [--project P]` | Load the project from the tracker again. |
 | `oversire project review [P] [--project P] [--mode auto\|local\|pr] [--base REPO=BRANCH]... [--merge squash\|merge\|rebase] [--land-merge on\|off] [--cleanup on\|off]` | Show or set the review mode of a project. With no flag it prints the setting, the mode in use, the mode that the app detects, the merge method, the land and cleanup switches and the base of each repo. A flag sets the value. `--base REPO=` clears the base of a repo. The app on this Mac runs it. See "Pull request mode". |
 | `oversire project links [P] [--project P] [--add X]... [--remove X]... [--set X,Y\|--none] [--root DIR\|none] [--branch T\|none]` | Show or set the Links card of a project: the GitHub links (an org or `owner/repo`), the workspace folder and the branch name template. With no flag it prints the card and the repos of the workspace folder that no link covers. `--set` replaces all links, `--none` removes all. The value `none` clears `--root` and `--branch`. A bad link is a usage error. The app on this Mac runs it and saves the change at once. |
+| `oversire project settings [P] [--name N] [--description-file F\|-] [--lead ID\|none] [--default-assignee ID\|none] [--patch-file F\|-]` | Change the settings of a project in its tracker. A missing flag keeps the value. `none` clears the lead or the default assignee. `--patch-file` takes a JSON object with the keys of `ProjectSettingsPatch` (also `logo`, `visibility`, `features` and `newLabels`). A flag wins over the file. The tracker must allow the change. |
 | `oversire intake create --project P --title T [--body-file F\|-] [--priority X]` | Make an intake item. It prints the key. A tracker without intake answers "<Tracker> has no intake." The poll row `intake.created` names the agent. |
 | `oversire intake list [--project P] [--status pending\|snoozed\|all] [--detail] [--limit N]` | List the intake items with their keys. `--status all` means pending and snoozed. `--detail` adds the body and the labels to the JSON. |
 | `oversire intake show <KEY> [--project P]` | Show one intake item with its body. `<KEY>` is the key of the work item, a number with `--project`, or an intake id with `--project`. |
@@ -247,7 +257,13 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire intake snooze <KEY> --until YYYY-MM-DD \| --days N [--comment-file F\|-]` | Snooze the item. `--until` means 09:00 local time on that day. A past or bad date is a usage error. |
 | `oversire intake duplicate <KEY> --of KEEP [--comment-file F\|-]` | Close the item as a duplicate of `KEEP`. |
 | `oversire intake edit <KEY> [--title T] [--body-file F\|-] [--priority X] [--parent KEY\|none] [--blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER] [--comment-file F\|-]` | Change the item and keep it in the intake. |
+| `oversire intake triage-all <PROJECT>` | Start an Enhance session for each pending intake item of the project. |
+| `oversire intake delete <KEY>` | Delete the intake item and its work item. A human runs it. The app refuses it when an agent calls. |
 | `oversire people list [--project P] [--json]` | List the people: NAME, LOGIN, SOURCES, MACHINES and ID. Without `--project` the list has all projects, the code host collaborators and the owners of the machines. The email is only in `--json`. |
+| `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
+| `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
+| `oversire cloud status [--json]` | Show the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, credits, runners and work orders. It does not call the cloud. |
+| `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
 | `oversire item search <text> [--project P] [--limit N]` | Search the items of the trackers. It also finds items that the app has not loaded. It prints KEY, STATUS and TITLE. |
@@ -267,6 +283,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item parent <KEY> <PARENT\|none>` | Set the parent, or remove it with `none`. |
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
+| `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
+| `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
+| `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
+| `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
+| `oversire item close-sub-items <KEY> [--only KEY]...` | Set the open sub-items to done, each with a comment. The parent stays open. `item done --sub-items` also closes the parent. A human runs it. |
 | `oversire app run <action> ['<json args>']` | Run one action of the allowed list of the app, with its args as a JSON object. |
 | `oversire vendor ls [--json]` | List the vendor CLIs that the app can run (`plane-cli`, `big-timer-cli`, `gh`), with the columns `PROVIDER`, `BINARY`, `VERSION`, `SOURCE` (`oversire` or `path`), `STATE` (`ok`, `old` or `missing`), `PATH`, `ACCOUNTS` and `PROJECTS`. A line after the table tells how to fix each `old` or `missing` row. `STATE` shows a running job, for example `missing (installing)`. `SOURCE` `path (oversire 0.2.1 old)` tells that the PATH copy wins over an old OverSire copy. See "App calls". |
 | `oversire vendor run [--project P \| --account A] [--json] -- <command> [flags]` | Run the vendor CLI of an account with the token of the Keychain of the app. `--project` picks the tracker account of the project. `--account` is `<provider>:<id>` or `<id>`. Give exactly one. The command and its flags follow `--`. Help (`help`, `--help` or `-h`) can come first. On Plane the app refuses `-w` and `--workspace`, and with `--project` also `-p` and `--project`. Exit code 1 also covers a vendor exit that is not 0. |
@@ -348,11 +369,13 @@ oversire digest --session ~/.claude/projects/-Users-ada-app/5b6e0f3a-1c2d-4e5f-8
   "lastError": "",
   "service": { "installed": true, "running": true },
   "runtimes": ["orca", "oversire"],
-  "serve": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.23:7690", "group": "3f9c0a1b2c3d4e5f", "home": "mbp" }
+  "serve": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.23:7690", "group": "3f9c0a1b2c3d4e5f", "home": "mbp" },
+  "health": { "uptime": 3700, "sources": { "hooks": "live", "orca": "off", "hub": "live" } }
 }
 ```
 
 `serve` comes from `GET /v1/whoami` of the running daemon. Its fields are empty when the daemon does not answer.
+`health` comes from `GET /v1/health`. It has the state of each source (`live`, `off` or `failed: <reason>`) and the uptime in seconds. The key is missing when the daemon does not answer. The text output has the line `health:`.
 
 ## Local API
 
