@@ -31,6 +31,8 @@ const (
 type VerifyToolchain struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Source is mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.
+	Source string `json:"source,omitempty"`
 }
 
 type VerifyAnswers struct {

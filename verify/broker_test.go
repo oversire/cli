@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -717,5 +718,45 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
 		t.Fatalf("reason: %q", r.Reason)
+	}
+}
+
+func pinnedRig(t *testing.T, bins map[string][]string) *rig {
+	t.Helper()
+	r := newRig(t, nil)
+	write(t, r.dir, "mise.toml", "[tools]\nnode = \"22.19.0\"\n")
+	write(t, r.dir, "go.mod", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.5\n")
+	f := &fakeTools{mise: &fakeMise{current: []MiseTool{nodeTool(r.dir)}, bins: bins}}
+	r.b.keyer.tools = f.toolchains()
+	return r
+}
+
+func TestLocalRunUsesPinnedEnv(t *testing.T) {
+	r := pinnedRig(t, map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}})
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyPassed {
+		t.Fatalf("%+v", run)
+	}
+	if !slices.Contains(run.Toolchains, wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+		t.Fatalf("toolchains %+v", run.Toolchains)
+	}
+	r.runner.mu.Lock()
+	defer r.runner.mu.Unlock()
+	env := r.runner.specs[0].Env
+	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+		t.Fatalf("PATH %q", p)
+	}
+	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	}
+}
+
+func TestLocalRunEndsWhenAPinIsGone(t *testing.T) {
+	r := pinnedRig(t, nil)
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyError || run.Reason != "Cannot put the pinned tools on the PATH: node 22.19.0 (mise) is not installed." || r.runner.calls() != 0 {
+		t.Fatalf("%+v", run)
 	}
 }

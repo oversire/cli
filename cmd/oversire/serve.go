@@ -288,7 +288,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	if err != nil {
 		return nil, err
 	}
-	verifyKeys := verify.NewKeyer(verify.NewGit(), verify.NewToolchains(verify.ExecRun), filepath.Join(data, "verify", "tmp"))
+	verifyTools := verify.NewToolchains(verify.ExecRun)
+	verifyTools.Log = c.log
+	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
 	// Runs and files go between machines without an overall timeout. Each call sets its own.
 	verifyClient := &http.Client{}
 	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyClient)

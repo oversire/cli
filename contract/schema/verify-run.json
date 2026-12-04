@@ -38,6 +38,10 @@
         },
         "version": {
           "type": "string"
+        },
+        "source": {
+          "description": "mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.",
+          "type": "string"
         }
       },
       "required": [

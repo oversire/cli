@@ -230,6 +230,11 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		}
 		env = append(env, k+"="+rem.Env[k])
 	}
+	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
+	if _, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env); err != nil {
+		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+err.Error())
+		return
+	}
 	repo := t.repoDir(owner, name)
 	if id, err := t.git.Run(r.Context(), repo, nil, "rev-parse", "--verify", "--quiet", hiddenPrefix+run.Key+"^{commit}"); err != nil || id != rem.Head {
 		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")

@@ -188,3 +188,31 @@ func TestPickWhyNoMachine(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestPickPinnedToolchains(t *testing.T) {
+	pin := []wire.VerifyToolchain{{Name: "node", Version: "22.19.0", Source: "mise"}}
+	in := Input{Repo: "o/r", Toolchains: pin}
+	srv := func(tc ...wire.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc}, 0)
+	}
+	has := srv(wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}, wire.VerifyToolchain{Name: "node", Version: "v25.4.0"})
+	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": has}); !ok || m != "mba" {
+		t.Fatalf("installed pin: %q %v", m, ok)
+	}
+	pathOnly := srv(wire.VerifyToolchain{Name: "node", Version: "v22.19.0"})
+	c := pickChoice(t, in, map[string]*httptest.Server{"mba": pathOnly})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: node 22.19.0 (mise)" {
+		t.Fatalf("PATH node: %+v", c)
+	}
+	goPin := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}}}
+	if m, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "go1.26.0 darwin arm64"})}); !ok || m != "mba" {
+		t.Fatalf("any go covers a Go pin: %q %v", m, ok)
+	}
+	if _, ok := pick(t, goPin, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "go", Version: "missing"})}); ok {
+		t.Fatal("a missing go does not cover a Go pin")
+	}
+	xcode := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}}}
+	if m, ok := pick(t, xcode, map[string]*httptest.Server{"mba": srv(wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400"})}); !ok || m != "mba" {
+		t.Fatalf("Xcode: %q %v", m, ok)
+	}
+}

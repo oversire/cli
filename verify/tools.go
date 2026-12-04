@@ -3,6 +3,9 @@ package verify
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,25 +18,60 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Toolchains reads the tool versions that a folder needs. It keeps each answer by the binary path and its mtime.
-type Toolchains struct {
-	run  func(ctx context.Context, exe string, args ...string) (string, error)
-	stat func(exe string) (path string, mtime time.Time, ok bool)
+// RunIn starts a tool in a folder with an env and gives its stdout. A nil env is the env of the daemon.
+type RunIn func(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error)
 
-	mu    sync.Mutex
-	cache map[string]string
+// pinsTTL is how long the daemon keeps the answer of mise.
+const pinsTTL = 30 * time.Second
+
+// Toolchains reads the tool versions that a folder needs. It keeps each answer by the binary path and its mtime.
+// A file of the repo can pin a version: mise.toml or .tool-versions (mise), go.mod or go.work (the toolchain line) and .xcode-version.
+type Toolchains struct {
+	// Log gets one warning for each repo and cause of a pin that the daemon cannot use. nil is slog.Default.
+	Log *slog.Logger
+
+	run   func(ctx context.Context, exe string, args ...string) (string, error)
+	runIn RunIn
+	stat  func(exe string) (path string, mtime time.Time, ok bool)
+	mise  func() (Mise, bool)
+	apps  func() []XcodeApp
+	now   func() time.Time
+
+	mu     sync.Mutex
+	cache  map[string]string
+	pins   map[string]cachedTools
+	inst   cachedTools
+	warned map[string]bool
+}
+
+// cachedTools is the answer of mise, with the time that the daemon got it.
+type cachedTools struct {
+	at    time.Time
+	tools []wire.VerifyToolchain
 }
 
 // NewToolchains makes a reader. run starts a tool and gives its stdout.
 func NewToolchains(run func(ctx context.Context, exe string, args ...string) (string, error)) *Toolchains {
-	return &Toolchains{run: run, stat: statExe, cache: map[string]string{}}
+	return &Toolchains{run: run, runIn: ExecRunIn, stat: statExe, mise: FindMise, apps: FindXcodeApps, now: time.Now,
+		cache: map[string]string{}, pins: map[string]cachedTools{}, warned: map[string]bool{}}
 }
 
 // ExecRun is the run function for NewToolchains. A tool gets 10 s.
 func ExecRun(ctx context.Context, exe string, args ...string) (string, error) {
+	return ExecRunIn(ctx, "", nil, exe, args...)
+}
+
+// ExecRunIn is ExecRun with a folder and an env. A failed tool gives its stderr in the error.
+func ExecRunIn(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, args...).Output()
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -67,21 +105,26 @@ var (
 )
 
 // All gives the versions of each tool that a key can cover, on this machine, sorted. A machine with no marker folder gives the same list as For,
-// so a peer can tell if it has the toolchains of a key.
+// so a peer can tell if it has the toolchains of a key. It also lists each installed mise version, with the source "mise".
 func (t *Toolchains) All(ctx context.Context) []wire.VerifyToolchain {
 	out := []wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}
 	for _, a := range []tool{toolSwift, toolXcodebuild, toolGo, toolNode, toolRust} {
 		out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
 	}
-	slices.SortFunc(out, func(a, b wire.VerifyToolchain) int {
+	return sorted(append(out, t.miseInstalled(ctx)...))
+}
+
+func sorted(ts []wire.VerifyToolchain) []wire.VerifyToolchain {
+	slices.SortFunc(ts, func(a, b wire.VerifyToolchain) int {
 		return strings.Compare(a.Name+"\x00"+a.Version, b.Name+"\x00"+b.Version)
 	})
-	return out
+	return slices.Compact(ts)
 }
 
 // For gives the toolchains of the markers in dir and root, sorted by name.
-// The daemon GOOS and GOARCH are always in the list.
-func (t *Toolchains) For(ctx context.Context, root, dir string) []wire.VerifyToolchain {
+// The daemon GOOS and GOARCH are always in the list. env is the env of the request; nil is the env of the daemon.
+// A pinned version (see Toolchains) takes the place of the version that the PATH gives.
+func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string) []wire.VerifyToolchain {
 	var asks []tool
 	have := map[string]bool{}
 	want := func(x tool) {
@@ -113,13 +156,27 @@ func (t *Toolchains) For(ctx context.Context, root, dir string) []wire.VerifyToo
 		}
 	}
 	out := append([]wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)
-	for _, a := range asks {
-		out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
+	pinned := t.misePins(ctx, root, dir)
+	out = append(out, pinned...)
+	var xcode *XcodeApp
+	if have["swift"] || have["xcodebuild"] {
+		xcode = t.xcodePin(root)
 	}
-	slices.SortFunc(out, func(a, b wire.VerifyToolchain) int {
-		return strings.Compare(a.Name+"\x00"+a.Version, b.Name+"\x00"+b.Version)
-	})
-	return slices.Compact(out)
+	for _, a := range asks {
+		switch {
+		case slices.ContainsFunc(pinned, func(p wire.VerifyToolchain) bool { return p.Name == a.name }):
+		case a.name == "go":
+			out = append(out, t.goToolchain(ctx, root, dir, env))
+		case a.name == "xcodebuild" && xcode != nil:
+			out = append(out, wire.VerifyToolchain{Name: a.name, Version: xcode.Probe(), Source: xcodeSource})
+		case a.name == "swift" && xcode != nil:
+			dev := "DEVELOPER_DIR=" + xcode.DeveloperDir()
+			out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.probe(ctx, a, "", append(os.Environ(), dev), dev)})
+		default:
+			out = append(out, wire.VerifyToolchain{Name: a.name, Version: t.version(ctx, a)})
+		}
+	}
+	return sorted(out)
 }
 
 func uniq(a, b string) []string {
@@ -152,19 +209,28 @@ func packageManager(path string) string {
 
 // version asks the tool, or reads the answer that it kept for this binary and mtime.
 // A tool that is not on the PATH gives "missing", so that a new install changes the key.
-func (t *Toolchains) version(ctx context.Context, a tool) string {
+func (t *Toolchains) version(ctx context.Context, a tool) string { return t.probe(ctx, a, "", nil, "") }
+
+// probe is version in a folder, with an env. salt holds what else changes the answer, for the cache key.
+func (t *Toolchains) probe(ctx context.Context, a tool, dir string, env []string, salt string) string {
 	path, mtime, ok := t.stat(a.exe)
 	if !ok {
 		return "missing"
 	}
-	k := path + "\x00" + mtime.UTC().Format(time.RFC3339Nano) + "\x00" + strings.Join(a.args, " ")
+	k := path + "\x00" + mtime.UTC().Format(time.RFC3339Nano) + "\x00" + strings.Join(a.args, " ") + "\x00" + salt
 	t.mu.Lock()
 	v, hit := t.cache[k]
 	t.mu.Unlock()
 	if hit {
 		return v
 	}
-	out, err := t.run(ctx, a.exe, a.args...)
+	var out string
+	var err error
+	if dir == "" && env == nil {
+		out, err = t.run(ctx, a.exe, a.args...)
+	} else {
+		out, err = t.runIn(ctx, dir, env, a.exe, a.args...)
+	}
 	if err != nil {
 		return "unknown" // not kept: ask again next time
 	}

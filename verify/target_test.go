@@ -44,10 +44,13 @@ type targetRig struct {
 	head string
 }
 
-func newTargetRig(t *testing.T) *targetRig {
+func newTargetRig(t *testing.T) *targetRig { return newTargetRigWith(t, Exec{}) }
+
+// newTargetRigWith is newTargetRig with another runner. The toolchains of the target are nil: set n.b.keyer.tools to read pins.
+func newTargetRigWith(t *testing.T, runner Runner) *targetRig {
 	t.Helper()
 	srv := newLateServer(t)
-	n := newNode(t, "mbt", srv, &fakeGroup{self: "mbt", home: "mbt"}, Exec{}, NewGit(), nil)
+	n := newNode(t, "mbt", srv, &fakeGroup{self: "mbt", home: "mbt"}, runner, NewGit(), nil)
 	n.take.Store(true)
 	src := repo(t)
 	write(t, src, "b.txt", "bee\n")
@@ -455,5 +458,53 @@ func TestGitRouteRefusesAChunkedBodyOverTheLimit(t *testing.T) {
 	left, _ := os.ReadDir(filepath.Join(r.n.dir, "target", "uploads"))
 	if len(left) != 0 {
 		t.Fatalf("temp files stay: %v", left)
+	}
+}
+
+func TestRemoteSetsPinnedEnv(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	f := &fakeTools{mise: &fakeMise{
+		installed: []MiseTool{{Name: "node", Version: "22.19.0"}},
+		bins:      map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}},
+	}}
+	r.n.b.keyer.tools = f.toolchains()
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+	pins := []wire.VerifyToolchain{{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}, {Name: "node", Version: "22.19.0", Source: "mise"}}
+	post := func(id string, pins []wire.VerifyToolchain) (int, string) {
+		rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+			Argv: []string{"sh", "-c", "true"}, Head: r.head}
+		body, _ := json.Marshal(rem)
+		req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-mba")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(text)
+	}
+	if code, text := post("vr_pinned", pins); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_pinned")
+	runner.mu.Lock()
+	env := runner.specs[0].Env
+	runner.mu.Unlock()
+	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+		t.Fatalf("PATH %q", p)
+	}
+	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
+		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
+	}
+	// The version is listed as installed, but its bin folder is gone: the requester runs the command itself.
+	f.mise.mu.Lock()
+	f.mise.bins = nil
+	f.mise.mu.Unlock()
+	if code, text := post("vr_gone", pins[1:]); code != http.StatusConflict || !strings.Contains(text, "The toolchain differs: node 22.19.0 (mise) is not installed.") {
+		t.Fatalf("%d %s", code, text)
 	}
 }

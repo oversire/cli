@@ -522,10 +522,18 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		l.run.Dir = dir
 		b.mu.Unlock()
 	}
+	b.mu.Lock()
+	pins, env := l.run.Toolchains, l.env
+	b.mu.Unlock()
+	env, err := b.pinnedEnv(ctx, pins, env)
+	if err != nil {
+		b.end(l, wire.VerifyError, nil, "Cannot put the pinned tools on the PATH: "+err.Error())
+		return
+	}
 	now := b.clock()
 	b.mu.Lock()
 	l.run.State, l.run.StartedAt = wire.VerifyRunning, &now
-	running, env := l.run, l.env
+	running := l.run
 	l.env = nil
 	b.mu.Unlock()
 	if err := b.ledger.Update(context.WithoutCancel(ctx), running); err != nil {
@@ -554,6 +562,15 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	default:
 		b.end(l, wire.VerifyFailed, &exit, "")
 	}
+}
+
+// pinnedEnv puts the pinned tools of a key in the env of a run. A broker with no toolchain reader gives env as it is.
+// Call it with no lock held: it starts mise.
+func (b *Broker) pinnedEnv(ctx context.Context, pins []wire.VerifyToolchain, env []string) ([]string, error) {
+	if b.keyer.tools == nil {
+		return env, nil
+	}
+	return b.keyer.tools.Env(ctx, pins, env)
 }
 
 // runDir is the folder of the command: the checkout, plus the sub folder of the request.

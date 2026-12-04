@@ -155,20 +155,38 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 }
 
 // missingToolchains gives the toolchains of the key that the machine does not have. The package manager is not a machine toolchain.
+// A mise pin needs the same installed version. A Go pin needs a go: GOTOOLCHAIN makes the go command download the pin in the run.
+// Other toolchains need an equal name and version.
 func missingToolchains(have, want []wire.VerifyToolchain) []wire.VerifyToolchain {
 	var missing []wire.VerifyToolchain
 	for _, w := range want {
-		if w.Name != "packageManager" && !slices.Contains(have, w) {
+		if w.Name != "packageManager" && !covers(have, w) {
 			missing = append(missing, w)
 		}
 	}
 	return missing
 }
 
+func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {
+	return slices.ContainsFunc(have, func(h wire.VerifyToolchain) bool {
+		switch {
+		case w.Source == miseSource:
+			return h == w
+		case w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work"):
+			return h.Name == "go" && h.Version != "missing" && h.Version != "unknown"
+		}
+		return h.Name == w.Name && h.Version == w.Version
+	})
+}
+
+// toolchainList names each toolchain as "<name> <version> (<source>)". A toolchain with no source has no suffix.
 func toolchainList(ts []wire.VerifyToolchain) string {
 	parts := make([]string, len(ts))
 	for i, t := range ts {
 		parts[i] = t.Name + " " + t.Version
+		if t.Source != "" {
+			parts[i] += " (" + t.Source + ")"
+		}
 	}
 	return strings.Join(parts, ", ")
 }

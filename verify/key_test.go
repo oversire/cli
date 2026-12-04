@@ -210,3 +210,18 @@ func samePath(a, b string) bool {
 	y, err2 := os.Stat(b)
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
+
+func TestKeyUnchangedWithoutPins(t *testing.T) {
+	in := Input{Dir: "sub", Argv: []string{"npm", "test"}, Repo: "oversire/cloud", Tree: "abc123",
+		Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: "darwin/arm64"}, {Name: "node", Version: "v22.19.0"}},
+		Locks:      map[string]string{"package-lock.json": "b1"}, Env: map[string]string{"MODE": ""}, Full: true}
+	// The value comes from the code before the Source field.
+	const want = "8e48a5fe5ce17b07e72b52046e81149a99999a539a0d3a7a2e51e9cddbf06806"
+	if got := in.Key(); got != want {
+		t.Fatalf("key %s", got)
+	}
+	in.Toolchains[1] = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	if in.Key() == want {
+		t.Fatal("a pin does not change the key")
+	}
+}
