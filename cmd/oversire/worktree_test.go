@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,7 +45,7 @@ func TestWorktreeBindings(t *testing.T) {
 	if err := c.worktree(context.Background(), []string{"bindings"}); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := d.last(); r != "GET /v1/worktree-bindings" || !strings.Contains(out.String(), "/w/.wt/oversire-1") {
+	if r, _ := d.last(); r != "GET /v1/worktree-bindings" || !strings.Contains(out.String(), b.Dir()) {
 		t.Fatal(r, out)
 	}
 	if err := c.worktree(context.Background(), []string{"bindings", "--key", "oversire-1"}); err != nil {
@@ -55,7 +57,8 @@ func TestWorktreeBindings(t *testing.T) {
 	if err := c.worktree(context.Background(), []string{"bindings", "--dir", "/w/.wt/oversire-1/cli"}); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := d.last(); r != "GET /v1/worktree-bindings?dir=%2Fw%2F.wt%2Foversire-1%2Fcli" {
+	abs, _ := filepath.Abs("/w/.wt/oversire-1/cli")
+	if r, _ := d.last(); r != "GET /v1/worktree-bindings?dir="+url.QueryEscape(abs) {
 		t.Fatal(r)
 	}
 	n := len(d.reqs)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -60,8 +61,9 @@ func TestProjectLinksAddRemove(t *testing.T) {
 	}
 	var got map[string]any
 	json.Unmarshal(call.Args, &got)
+	absDir, _ := filepath.Abs("/abs/dir")
 	want := map[string]any{"project": "TREBI", "add": []any{"trebi-ai/agent-wire", "org"}, "remove": []any{"old/repo"},
-		"branchTemplate": "{KEY}-{slug}", "root": "/abs/dir"}
+		"branchTemplate": "{KEY}-{slug}", "root": absDir}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
