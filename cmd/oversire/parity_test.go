@@ -20,23 +20,19 @@ import (
 
 // The CLI parity rule (OVERSIRE-652, "CLI parity" in the root CLAUDE.md): each daemon route and each
 // app action has an `oversire` command, or a reason. The tables below hold the decisions.
-// A family file `<family>_test.go` fills the tables from init(), with the helpers. Delete the
-// gap entries of the family in `parity_gaps_<family>_test.go` in the same change.
-
-// gapEntry is a route or an action that has no command yet.
-type gapEntry struct{ family, proposed string }
+// A family file `<family>_test.go` fills the tables from init(), with the helpers.
 
 var (
-	routeCovers    = map[string]string{}   // "GET /v1/x" -> command
-	internalRoutes = map[string]string{}   // "GET /v1/x" -> reason
-	appCovers      = map[string]string{}   // action id -> command
-	knownGaps      = map[string]gapEntry{} // route or action id -> family and proposed command
+	routeCovers    = map[string]string{} // "GET /v1/x" -> command
+	internalRoutes = map[string]string{} // "GET /v1/x" -> reason
+	appCovers      = map[string]string{} // action id -> command
 )
 
 // builtIDs are the action ids that the CLI builds from parts, so no string literal holds them.
 var builtIDs = map[string]string{
 	"intake.accept":  `"intake." + sub`,
 	"intake.decline": `"intake." + sub`,
+	"intake.delete":  `"intake." + sub`,
 	"intake.snooze":  `"intake." + sub`,
 	"intake.edit":    `"intake." + sub`,
 	"item.start":     `"item." + sub`,
@@ -74,9 +70,6 @@ func internalRoutesFor(reason string, patterns ...string) {
 
 // coverAction says that the command runs the app action.
 func coverAction(id, cmd string) { put(appCovers, "appCovers", id, cmd) }
-
-// gap says that a family sub-item adds the proposed command for the route or the action.
-func gap(family, key, proposed string) { put(knownGaps, "knownGaps", key, gapEntry{family, proposed}) }
 
 var routeRE = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE) /v1/\S*$`)
 
@@ -170,20 +163,13 @@ func TestRouteParity(t *testing.T) {
 		t.Fatalf("only %d routes found. The collector is broken.", len(code))
 	}
 	for r := range code {
-		n := 0
 		_, a := routeCovers[r]
 		_, b := internalRoutes[r]
-		_, c := knownGaps[r]
-		for _, x := range []bool{a, b, c} {
-			if x {
-				n++
-			}
-		}
 		switch {
-		case n == 0:
-			t.Errorf("%s has no command and no reason. Add it to routeCovers, internalRoutes or (for a family sub-item) knownGaps.", r)
-		case n > 1:
-			t.Errorf("%s is in more than one table", r)
+		case !a && !b:
+			t.Errorf("%s has no command and no reason. Add a command and coverRoute, or internalRoute with a reason.", r)
+		case a && b:
+			t.Errorf("%s is in routeCovers and in internalRoutes", r)
 		}
 	}
 	for r, cmd := range routeCovers {
@@ -200,14 +186,6 @@ func TestRouteParity(t *testing.T) {
 		}
 		if strings.TrimSpace(why) == "" {
 			t.Errorf("internalRoutes: %s has no reason", r)
-		}
-	}
-	for k, g := range knownGaps {
-		if routeRE.MatchString(k) && !code[k] {
-			t.Errorf("knownGaps names %s, which the code does not have", k)
-		}
-		if g.family == "" || g.proposed == "" {
-			t.Errorf("knownGaps: %s needs a family and a proposed command", k)
 		}
 	}
 }
@@ -241,13 +219,10 @@ func TestAppActionParity(t *testing.T) {
 		switch a.CLI {
 		case "allowed", "humanOnly":
 			cmd, covered := appCovers[a.ID]
-			_, gapped := knownGaps[a.ID]
 			switch {
-			case covered && gapped:
-				t.Errorf("%s is in appCovers and in knownGaps", a.ID)
-			case !covered && !gapped:
-				t.Errorf("%s runs from the CLI, but has no command. Add it to appCovers (or knownGaps for a family sub-item).", a.ID)
-			case covered:
+			case !covered:
+				t.Errorf("%s runs from the CLI, but has no command. Add the command and coverAction.", a.ID)
+			default:
 				if !usageCovers(cmd) {
 					t.Errorf("appCovers: %s -> %q is not in the usage text", a.ID, cmd)
 				}
@@ -259,12 +234,8 @@ func TestAppActionParity(t *testing.T) {
 			if _, covered := appCovers[a.ID]; covered {
 				t.Errorf("%s is excluded, but it is in appCovers", a.ID)
 			}
-			if fam, ok := strings.CutPrefix(a.Reason, "gap: "); ok {
-				if g, ok := knownGaps[a.ID]; !ok || g.family != fam {
-					t.Errorf("%s has the reason %q, but knownGaps has no entry for %s", a.ID, a.Reason, fam)
-				}
-			} else if _, gapped := knownGaps[a.ID]; gapped {
-				t.Errorf("%s is excluded with a reason, but it is in knownGaps", a.ID)
+			if strings.HasPrefix(a.Reason, "gap:") || strings.TrimSpace(a.Reason) == "" {
+				t.Errorf("%s is excluded with the reason %q. Give it a command, or a real reason.", a.ID, a.Reason)
 			}
 		default:
 			t.Errorf("%s has the cli value %q", a.ID, a.CLI)
@@ -273,14 +244,6 @@ func TestAppActionParity(t *testing.T) {
 	for id := range appCovers {
 		if c := have[id]; c != "allowed" && c != "humanOnly" {
 			t.Errorf("appCovers names %s, which is not allowed or humanOnly in cli-access.json", id)
-		}
-	}
-	for k := range knownGaps {
-		if routeRE.MatchString(k) {
-			continue
-		}
-		if _, ok := have[k]; !ok {
-			t.Errorf("knownGaps names the action %s, which cli-access.json does not have", k)
 		}
 	}
 	for id := range builtIDs {

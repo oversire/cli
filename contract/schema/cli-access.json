@@ -98,10 +98,9 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "cloud.status",
-      "kind": "read",
-      "reason": "gap: F-MISC"
+      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -144,10 +143,9 @@
       "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "finding.fix",
-      "kind": "outward",
-      "reason": "gap: F-CI"
+      "kind": "outward"
     },
     {
       "cli": "excluded",
@@ -174,16 +172,14 @@
       "reason": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "groom.undo",
-      "kind": "change",
-      "reason": "gap: F-MISC"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "insights.summary",
-      "kind": "read",
-      "reason": "gap: F-MISC"
+      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -201,10 +197,9 @@
       "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "intake.delete",
-      "kind": "outward",
-      "reason": "gap: F-MISC"
+      "kind": "outward"
     },
     {
       "cli": "allowed",
@@ -227,10 +222,9 @@
       "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "intake.triageAll",
-      "kind": "change",
-      "reason": "gap: F-MISC"
+      "kind": "change"
     },
     {
       "cli": "allowed",
@@ -253,10 +247,9 @@
       "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "item.closeSubItems",
-      "kind": "outward",
-      "reason": "copy of `item done KEY --sub-items`"
+      "kind": "outward"
     },
     {
       "cli": "allowed",
@@ -274,10 +267,9 @@
       "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "item.favorite",
-      "kind": "change",
-      "reason": "gap: F-MISC"
+      "kind": "change"
     },
     {
       "cli": "allowed",
@@ -300,10 +292,9 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "item.markRead",
-      "kind": "change",
-      "reason": "gap: F-MISC"
+      "kind": "change"
     },
     {
       "cli": "allowed",
@@ -380,10 +371,9 @@
       "reason": "copy of `group remove`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "machine.sessions",
-      "kind": "read",
-      "reason": "gap: F-MAC"
+      "kind": "read"
     },
     {
       "cli": "excluded",
@@ -398,16 +388,14 @@
       "reason": "member only: a client app reads the mirror of the home app"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "order.get",
-      "kind": "read",
-      "reason": "gap: F-MAC"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "order.start",
-      "kind": "outward",
-      "reason": "gap: F-MAC"
+      "kind": "outward"
     },
     {
       "cli": "excluded",
@@ -422,10 +410,9 @@
       "reason": "UI only: it moves the page of the window (`oversire open` opens a page)"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "people.get",
-      "kind": "read",
-      "reason": "gap: F-MISC"
+      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -433,64 +420,59 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "plan.accept",
-      "kind": "change",
-      "reason": "gap: F-Q"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "plan.dismiss",
-      "kind": "change",
-      "reason": "gap: F-Q"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
+      "id": "plan.list",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
       "id": "pr.approve",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.close",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.comment",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.deleteBranch",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.get",
-      "kind": "read",
-      "reason": "gap: F-PR"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.list",
-      "kind": "read",
-      "reason": "gap: F-PR"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.merge",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "pr.requestChanges",
-      "kind": "outward",
-      "reason": "gap: F-PR"
+      "kind": "outward"
     },
     {
       "cli": "allowed",
@@ -554,70 +536,59 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "project.updateSettings",
-      "kind": "change",
-      "reason": "gap: F-MISC"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "question.answer",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "question.answerRemote",
-      "kind": "change",
-      "reason": "gap: F-MAC"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "question.dismiss",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "question.list",
-      "kind": "read",
-      "reason": "gap: F-SES"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "queue.add",
-      "kind": "change",
-      "reason": "gap: F-Q"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "queue.list",
-      "kind": "read",
-      "reason": "gap: F-Q"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "queue.move",
-      "kind": "change",
-      "reason": "gap: F-Q"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "queue.remove",
-      "kind": "change",
-      "reason": "gap: F-Q"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "queue.setSlots",
-      "kind": "settings",
-      "reason": "gap: F-Q"
+      "kind": "settings"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "queue.start",
-      "kind": "outward",
-      "reason": "gap: F-Q"
+      "kind": "outward"
     },
     {
       "cli": "excluded",
@@ -654,10 +625,9 @@
       "reason": "copy of `ci show`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "run.ignore",
-      "kind": "change",
-      "reason": "gap: F-CI"
+      "kind": "change"
     },
     {
       "cli": "excluded",
@@ -684,34 +654,29 @@
       "reason": "copy of `ci rerun --job`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.approve",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.create",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "runbook.delete",
-      "kind": "outward",
-      "reason": "gap: F-RB"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.get",
-      "kind": "read",
-      "reason": "gap: F-RB"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.list",
-      "kind": "read",
-      "reason": "gap: F-RB"
+      "kind": "read"
     },
     {
       "cli": "excluded",
@@ -720,70 +685,59 @@
       "reason": "copy of `step done`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.pause",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.resume",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.retry",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.setDefault",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.skip",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "runbook.start",
-      "kind": "outward",
-      "reason": "gap: F-RB"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.status",
-      "kind": "read",
-      "reason": "gap: F-RB"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "runbook.stop",
-      "kind": "outward",
-      "reason": "gap: F-RB"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.undo",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.update",
-      "kind": "change",
-      "reason": "gap: F-RB"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "runbook.validate",
-      "kind": "read",
-      "reason": "gap: F-RB"
+      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -791,16 +745,14 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "session.ask",
-      "kind": "outward",
-      "reason": "gap: F-MAC"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "session.history",
-      "kind": "read",
-      "reason": "gap: F-SES"
+      "kind": "read"
     },
     {
       "cli": "excluded",
@@ -809,34 +761,29 @@
       "reason": "copy of `session ls`"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "session.read",
-      "kind": "read",
-      "reason": "gap: F-MAC"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "session.reveal",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "session.send",
-      "kind": "outward",
-      "reason": "gap: F-SES"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "session.start",
-      "kind": "outward",
-      "reason": "gap: F-SES"
+      "kind": "outward"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "session.tail",
-      "kind": "read",
-      "reason": "gap: F-SES"
+      "kind": "read"
     },
     {
       "cli": "excluded",
@@ -845,34 +792,29 @@
       "reason": "member only: a client app sends its settings to the home app"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "status.approve",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "status.ask",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "status.hold",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "status.markBlocked",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "status.snooze",
-      "kind": "change",
-      "reason": "gap: F-SES"
+      "kind": "change"
     },
     {
       "cli": "allowed",
@@ -900,16 +842,14 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "allowed",
       "id": "work.context",
-      "kind": "read",
-      "reason": "gap: F-MISC"
+      "kind": "read"
     },
     {
-      "cli": "excluded",
+      "cli": "humanOnly",
       "id": "worktree.remove",
-      "kind": "outward",
-      "reason": "gap: F-RT"
+      "kind": "outward"
     }
   ],
   "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1.",
