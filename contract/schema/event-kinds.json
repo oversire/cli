@@ -2994,6 +2994,13 @@
           "cached": {
             "type": "integer",
             "minimum": 0
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
           }
         },
         "additionalProperties": false,

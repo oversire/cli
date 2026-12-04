@@ -43,6 +43,51 @@ func TestVerifyRowsSummary(t *testing.T) {
 	}
 }
 
+func TestVerifyRowsWaitAndPath(t *testing.T) {
+	q := time.Now()
+	at := func(d time.Duration) *time.Time { v := q.Add(d); return &v }
+	cases := []struct {
+		name     string
+		queued   time.Time
+		started  *time.Time
+		path     string
+		wait     any
+		wantPath any
+	}{
+		{"both", q, at(4200 * time.Millisecond), "capture", float64(4200), "capture"},
+		{"no start", q, nil, "capture", nil, "capture"},
+		{"start before queue", q, at(-time.Second), "capture", nil, "capture"},
+		{"no queue time", time.Time{}, at(time.Second), "capture", nil, "capture"},
+		{"repo root", q, at(time.Second), "", float64(1000), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st, w := open(t)
+			r := verifyRun(wire.VerifyPassed)
+			r.QueuedAt, r.StartedAt, r.Path = c.queued, c.started, c.path
+			NewVerifyRows(w).OnEnd(r, wire.DaemonSession{})
+			w.Flush(context.Background())
+			p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+			if err != nil || len(p.Events) != 1 {
+				t.Fatalf("rows %+v %v", p.Events, err)
+			}
+			e := p.Events[0]
+			cat, _ := wire.LoadEventCatalog()
+			if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
+				t.Fatalf("problems %v", pr)
+			}
+			var pl map[string]any
+			_ = json.Unmarshal(e.Payload, &pl)
+			if pl["waitMs"] != c.wait || pl["path"] != c.wantPath {
+				t.Fatalf("payload %v", pl)
+			}
+			if e.Summary != "Verify passed: go test in 2m 10s on mbp" {
+				t.Fatalf("summary %q", e.Summary)
+			}
+		})
+	}
+}
+
 func TestVerifyRowsCancelledNoRow(t *testing.T) {
 	st, w := open(t)
 	NewVerifyRows(w).OnEnd(verifyRun(wire.VerifyCancelled), wire.DaemonSession{})
