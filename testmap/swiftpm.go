@@ -48,7 +48,8 @@ type swiftDescribe struct {
 func (a swiftPM) Build(ctx context.Context, dir string) (wire.TestGraph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	out, errOut, err := a.run.Run(ctx, "swift", []string{"package", "--package-path", dir, "describe", "--type", "json"}, nil)
+	// describe only reads the manifest: --ignore-lock keeps it from waiting for a build in the same folder.
+	out, errOut, err := a.run.Run(ctx, "swift", []string{"package", "--ignore-lock", "--package-path", dir, "describe", "--type", "json"}, nil)
 	if err != nil {
 		return wire.TestGraph{}, fmt.Errorf("swift package describe: %s", firstLine(errOut, err))
 	}

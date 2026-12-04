@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -211,6 +212,29 @@ func TestVerifyNoDaemonRunsDirectly(t *testing.T) {
 	}
 	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "echo hi"}); err != nil || out.String() != "hi\n" || errOut.Len() != 0 {
 		t.Fatalf("err %v out %q err %q", err, out, errOut)
+	}
+}
+
+// OVERSIRE-645: a daemon that takes the POST but does not answer in time is slow, not gone.
+func TestVerifySlowDaemonRunsDirectly(t *testing.T) {
+	c, out, errOut := verifyCLI(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // the server sees the client close only after the body is read
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	saved := verifySubmitWait
+	verifySubmitWait = 50 * time.Millisecond
+	t.Cleanup(func() { verifySubmitWait = saved })
+	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "echo hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "hi\n" || !strings.Contains(errOut.String(), "Verify: the daemon did not answer in 50ms; the command runs directly.") ||
+		strings.Contains(errOut.String(), "no daemon") {
+		t.Fatalf("out %q err %q", out, errOut)
 	}
 }
 

@@ -116,6 +116,10 @@ func TestSwiftPMBuild(t *testing.T) {
 	if len(run.calls) != 1 || !slices.Contains(run.calls[0], "describe") {
 		t.Fatalf("calls %v", run.calls)
 	}
+	// A build in the same folder holds the SwiftPM lock (OVERSIRE-645).
+	if i := slices.Index(run.calls[0], "--ignore-lock"); i < 0 || i > slices.Index(run.calls[0], "describe") {
+		t.Fatalf("describe waits for the build lock: %v", run.calls[0])
+	}
 	var contract *wire.TestGraphUnit
 	for i := range g.Units {
 		if g.Units[i].Name == "ContractTests" {
