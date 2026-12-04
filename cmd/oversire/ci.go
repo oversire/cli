@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/oversire/cli/ci"
@@ -37,6 +38,9 @@ const ciUsage = `usage:
   oversire ci cancel RUN [--repo R] [--json]
   oversire ci dispatch WORKFLOW [--repo R] [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]
   oversire ci approve RUN [--repo R] [--env NAME]... [--comment TEXT] [--json]
+  oversire ci ignore RUN [--repo R] [--off] [--json]
+  oversire ci stats [--repo R] [--days 7|30] [--json]
+ignore hides a failed or stuck run from the status light. --off shows the run again. stats shows the CI use of all repos; --repo limits the tables to one repo.
 REF is a SHA, a branch, #PR, a PR URL or a run URL. The default is HEAD. R is owner/name; the default is the origin of the git folder.
 RUN is a run id or a run URL. The writes take --harness H and --session ID. The default ref of dispatch is the branch with an upstream, else the default branch.
 Exit codes of wait: 0 success, 1 failed or cancelled, 2 usage, 3 no daemon or no app, 4 timeout, 5 no runs.
@@ -100,6 +104,10 @@ func (c *cli) ci(ctx context.Context, args []string) error {
 		return c.ciDispatch(ctx, rest)
 	case "approve":
 		return c.ciApprove(ctx, rest)
+	case "ignore":
+		return c.ciIgnore(ctx, rest)
+	case "stats":
+		return c.ciStats(ctx, rest)
 	}
 	return ciUsageErr()
 }
@@ -231,6 +239,74 @@ func (cl ciClient) AddWatch(ctx context.Context, req wire.CIWatchRequest) (a wir
 func (cl ciClient) Notify(ctx context.Context, req wire.CIWatchRequest) (a wire.CIWatchAnswer, err error) {
 	err = cl.post(ctx, "/v1/ci/notify", req, &a)
 	return a, err
+}
+
+// statsDays reads --days. The stats routes take 7 or 30.
+func statsDays(days int) (string, error) {
+	if days != 7 && days != 30 {
+		return "", &exitError{exitCIUsage, errors.New("Give --days as 7 or 30.")}
+	}
+	return strconv.Itoa(days), nil
+}
+
+// ciStats prints the CI use of the repos of the home daemon.
+func (c *cli) ciStats(ctx context.Context, args []string) error {
+	var days *int
+	_, repoFlag, asJSON, pos, err := c.ciFlags("stats", args, func(fs *flag.FlagSet) { days = fs.Int("days", 7, "7 or 30") })
+	if err != nil || len(pos) > 0 {
+		return ciUsageErr()
+	}
+	q := url.Values{}
+	d, err := statsDays(*days)
+	if err != nil {
+		return err
+	}
+	q.Set("days", d)
+	repo := ""
+	if *repoFlag != "" {
+		if repo, err = c.ciRepo(ctx, *repoFlag); err != nil {
+			return err
+		}
+		q.Set("org", strings.SplitN(repo, "/", 2)[0])
+	}
+	dc, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var s wire.CIStats
+	if err := newCIClient(dc).get(ctx, "/v1/ci/stats", q, &s); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.ciJSON(s)
+	}
+	c.printCIStats(s, repo)
+	return nil
+}
+
+func (c *cli) printCIStats(s wire.CIStats, repo string) {
+	cur, prev := s.Current, s.Previous
+	fmt.Fprintf(c.out, "CI in the last %d days: %d runs, %.0f min, %.0f%% passed, median %.1f min, p90 %.1f min, %d reruns, %d hung.\n",
+		s.Days, cur.Runs, cur.Minutes, cur.PassRate*100, cur.MedianMinutes, cur.P90Minutes, cur.Reruns, cur.Hung)
+	fmt.Fprintf(c.out, "Before that: %d runs, %.0f min, %.0f%% passed, %d reruns, %d hung.\n",
+		prev.Runs, prev.Minutes, prev.PassRate*100, prev.Reruns, prev.Hung)
+	if w := s.RunnerWait; w.P90Seconds > 0 {
+		fmt.Fprintf(c.out, "Runner wait: median %.0f s, p90 %.0f s.\n", w.MedianSeconds, w.P90Seconds)
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "\nREPO\tRUNS\tMIN\tPASS\tMEDIAN\tP90\tFINDINGS")
+	for _, r := range s.Repos {
+		if repo == "" || r.Repo == repo {
+			fmt.Fprintf(tw, "%s\t%d\t%.0f\t%.0f%%\t%.1f\t%.1f\t%d\n", r.Repo, r.Runs, r.Minutes, r.PassRate*100, r.MedianMinutes, r.P90Minutes, r.Findings)
+		}
+	}
+	fmt.Fprintln(tw, "\nWORKFLOW\tREPO\tRUNS\tMIN\tFAILED")
+	for _, w := range s.Workflows {
+		if repo == "" || w.Repo == repo {
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%.0f\t%d\n", w.Workflow, w.Repo, w.Runs, w.Minutes, w.Failed)
+		}
+	}
+	tw.Flush()
 }
 
 // gitDir reads the repo and the commit of a git folder. run is injected for tests.
@@ -1235,6 +1311,8 @@ const ciHelp = `  oversire ci status [REF] [--repo R] [--fresh] [--json]
   oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait]
                                                        start a workflow on a ref (default: the branch with an upstream)
   oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
+  oversire ci ignore RUN [--off]                       hide a failed or stuck run from the status light, or show it again (the app does it)
+  oversire ci stats [--days 7|30] [--json]             show the CI use of all repos: time, pass rate, reruns, hung runs
                   all ci commands take --repo owner/name; the default is the origin of the git folder
 `
 

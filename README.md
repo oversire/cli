@@ -171,6 +171,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ci cancel RUN [--json]` | Cancel a CI run. |
 | `oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]` | Start a workflow on a ref. WORKFLOW is its id, name or file name. The default ref is the branch of the git folder when it has an upstream, else the default branch. The output shows the ref. |
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
+| `oversire ci ignore RUN [--repo R] [--off] [--json]` | Hide a failed or stuck run from the status light. `--off` shows it again. The app does it (`run.ignore`). RUN is an id or a run URL. |
+| `oversire ci stats [--repo R] [--days 7\|30] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. |
 | `oversire verify [--full] [--fresh] [--json] -- CMD` | Run a test or build command through the Verify broker of this machine. The output and the exit code are those of the command. 124: timeout. 130: stopped. A cached pass prints one line and exits 0. `--fresh` runs again. `--json` prints the final answer only. With no daemon, or with `OVERSIRE_VERIFY=off`, the command runs directly. |
 | `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. |
 | `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. |
@@ -180,9 +182,18 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify statuses [REF] [--repo R] [--json]` | List the commit statuses `oversire/verify/<job>` that the daemons posted for a commit (default HEAD). |
 | `oversire verify push-check <remote> <url>` | The pre-push hook runs it. It reads the refs on stdin and checks for a full pass of each pushed tree. See "CI attestation". |
 | `oversire verify push-check status [--json]` | Show the pre-push hook of each repo: `installed`, `removed`, `foreign` (with the line to add) or `none`. |
+| `oversire verify stats [--days 7\|30] [--org O] [--json]` | Show the use of Verify on home: requests, runs, cache hits, shared runs, time saved, waits, slots of each machine and a table of repos. `GET /v1/verify/stats`. |
+| `oversire verify findings fix ID [--mode item\|session] [--project P] [--json]` | Make a tracker item for a finding. The mode `session` (default) also starts the Fix runbook. The app does it (`finding.fix`). An agent cannot run it: the app refuses it. |
 | `oversire testmap show [--repo R] [--json]` | Show the test map of a repo: the suites, the rules, the unit counts, the unmapped files and the map errors. The default repo is the origin of the git folder. |
 | `oversire testmap explain [--json] -- CMD` | Show the units that the map selects for a test command in this folder, with the pass of each unit. It runs nothing. |
 | `oversire testmap refresh [--repo R]` | Read the build graphs of the checkout of R on this machine again and send them to home. |
+| `oversire testmap history [--repo R] [--limit N] [--json]` | List the revisions of the map, the newest first: revision, time, action, actor and summary. |
+| `oversire testmap show --revision N [--repo R] [--json]` | Show one old revision: its action, its actor and its suites. |
+| `oversire testmap outline [--repo R] [--json]` | List the paths of the checkout of R on this machine (no file text). Use it to write a draft. |
+| `oversire testmap set --file F [--repo R] [--base N] [--project P] [--json]` | Write the map from a JSON file `{"state","suites"}` as a new revision. `-` reads stdin. `--base` is the revision that you edit; the default is the revision now. A newer revision gives a conflict (exit 1). |
+| `oversire testmap restore N [--repo R] [--base N] [--project P] [--json]` | Write the map of revision N as a new revision. |
+| `oversire testmap propose --file F --mode draft\|check [--repo R] [--base N] [--engine E] [--project P] [--json]` | Put a change up for approval. The file holds `suites` and optional `notes`. The map does not change until a decision. |
+| `oversire testmap decide accept\|reject [--file F] [--repo R] [--base N] [--project P] [--json]` | Accept or reject the proposal. `--file` gives the edited `suites` for accept. |
 | `oversire orca pair` | Read an Orca runtime pairing link on stdin and pair the live Orca view. The link is never an argument. |
 | `oversire orca unpair` | Forget the Orca pairing. Remove the device in Orca › Settings too. |
 | `oversire orca status [--json]` | Show the state of the live Orca view. |

@@ -598,3 +598,82 @@ func TestCIProgressSkipsSameText(t *testing.T) {
 		t.Fatalf("lines %q", lines)
 	}
 }
+
+func init() {
+	coverRoute("GET /v1/ci/stats", "ci stats")
+	coverAction("run.ignore", "ci ignore")
+}
+
+func TestCIStats(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var query string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ci/stats" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.RawQuery
+		writeJSON(w, wire.CIStats{Days: 30, Current: wire.CITotals{Runs: 40, Minutes: 120, PassRate: 0.9, Reruns: 3},
+			Repos:     []wire.CIRepoStats{{Repo: "o/r", Runs: 30, Minutes: 100, PassRate: 0.8}, {Repo: "p/s", Runs: 10, Minutes: 20}},
+			Workflows: []wire.CIWorkflowStats{{Repo: "o/r", Workflow: "CI", Runs: 30, Failed: 6}, {Repo: "p/s", Workflow: "Lint", Runs: 10}}})
+	}))
+	if err := c.ci(context.Background(), []string{"stats", "--days", "30", "--repo", "o/r"}); err != nil {
+		t.Fatal(err)
+	}
+	if query != "days=30&org=o" {
+		t.Errorf("query %q", query)
+	}
+	s := out.String()
+	for _, want := range []string{"last 30 days: 40 runs, 120 min, 90% passed", "o/r   30    100  80%", "CI        o/r   30"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %q", want, s)
+		}
+	}
+	if strings.Contains(s, "p/s") || strings.Contains(s, "Lint") {
+		t.Errorf("--repo did not limit the tables: %q", s)
+	}
+	out.Reset()
+	if err := c.ci(context.Background(), []string{"stats", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var got wire.CIStats
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Days != 30 || query != "days=7" {
+		t.Errorf("%v %+v %q", err, got, query)
+	}
+	if err := c.ci(context.Background(), []string{"stats", "--days", "9"}); exitCode(err) != 2 {
+		t.Errorf("days 9: %v", err)
+	}
+}
+
+func TestCIIgnore(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "OverSire ignores the failure of run 123.", "")
+	if err := c.ci(context.Background(), []string{"ignore", "https://github.com/o/r/actions/runs/123"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "run.ignore" || call.Agent != "" {
+		t.Fatalf("call %+v", call)
+	}
+	a := app.args(t)
+	if a["repo"] != "o/r" || a["runId"] != "123" || a["on"] != true {
+		t.Errorf("args %v", a)
+	}
+	if !strings.Contains(out.String(), "ignores the failure") {
+		t.Errorf("out %q", out.String())
+	}
+	if err := c.ci(context.Background(), []string{"ignore", "123", "--repo", "x/y", "--off"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); a["repo"] != "x/y" || a["on"] != false {
+		t.Errorf("args %v", a)
+	}
+	n := app.count()
+	if err := c.ci(context.Background(), []string{"ignore"}); exitCode(err) != 2 || app.count() != n {
+		t.Errorf("no run: %v", err)
+	}
+	answerWith(app, wire.AppCallNotAllowed, "OverSire has no loaded run 9 in x/y.", "")
+	if err := c.ci(context.Background(), []string{"ignore", "9", "--repo", "x/y"}); exitCode(err) != 1 {
+		t.Errorf("refusal: %v", err)
+	}
+}
