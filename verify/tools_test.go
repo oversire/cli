@@ -23,8 +23,14 @@ type fakeMise struct {
 	current    []MiseTool
 	currentErr error
 	installed  []MiseTool
-	bins       map[string][]string // "node@22.19.0" -> bin folders
+	bins       map[string][]string // "node@22.19.0" -> bin folders; an install adds an entry
 	calls      []string
+	installErr error
+	installing chan struct{} // gets one value at the start of each install
+	gate       chan struct{} // an install waits for it to close
+	waitCtx    bool          // an install waits for the end of ctx
+	inFlight   int
+	maxFlight  int
 }
 
 func (m *fakeMise) log(c string) { m.mu.Lock(); m.calls = append(m.calls, c); m.mu.Unlock() }
@@ -41,7 +47,51 @@ func (m *fakeMise) Installed(context.Context) ([]MiseTool, error) {
 
 func (m *fakeMise) BinPaths(_ context.Context, tool, version string) ([]string, error) {
 	m.log("bin-paths " + tool + "@" + version)
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.bins[tool+"@"+version], nil
+}
+
+func (m *fakeMise) Version(context.Context) (string, error) { return "2026.1.0", nil }
+
+func (m *fakeMise) Install(ctx context.Context, tool, version string) (string, error) {
+	m.log("install " + tool + "@" + version)
+	m.mu.Lock()
+	m.inFlight++
+	m.maxFlight = max(m.maxFlight, m.inFlight)
+	installing, gate, wait, err := m.installing, m.gate, m.waitCtx, m.installErr
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); m.inFlight--; m.mu.Unlock() }()
+	if installing != nil {
+		installing <- struct{}{}
+	}
+	if wait {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	if m.bins == nil {
+		m.bins = map[string][]string{}
+	}
+	m.bins[tool+"@"+version] = []string{"/mise/" + tool + "/" + version + "/bin"}
+	m.mu.Unlock()
+	return "installed", nil
+}
+
+func (m *fakeMise) count(call string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return strings.Count("\n"+strings.Join(m.calls, "\n")+"\n", "\n"+call+"\n")
 }
 
 type runInCall struct {
@@ -70,8 +120,12 @@ func (f *fakeTools) toolchains() *Toolchains {
 	t.runIn = func(_ context.Context, dir string, env []string, exe string, args ...string) (string, error) {
 		f.calls = append(f.calls, exe)
 		f.in = append(f.in, runInCall{dir, env, exe, args})
+		if exe == "go" && len(args) > 0 && args[0] == "version" { // the check of a Go pin: the go command runs the pin already
+			return "go version go1.26.5 darwin/arm64", nil
+		}
 		return exe + " 1.0\nline2", nil
 	}
+	t.long = t.runIn
 	t.stat = func(exe string) (string, time.Time, bool) { return "/bin/" + exe, f.mtime, true }
 	t.mise = func() (Mise, bool) {
 		if f.mise == nil {
@@ -216,7 +270,7 @@ func TestToolchainsMisePinOutsideTheRepo(t *testing.T) {
 
 func TestToolchainsMiseMissingOrUntrusted(t *testing.T) {
 	gone := nodeTool("/x")
-	gone.Installed = false
+	gone.Installed, gone.Requested = false, "22"
 	cases := map[string]*fakeMise{
 		"untrusted":     {currentErr: ErrMiseUntrusted},
 		"not installed": {current: []MiseTool{gone}},
@@ -254,11 +308,133 @@ func TestToolchainsUninstalledExactMisePin(t *testing.T) {
 	x.Installed = false
 	f := &fakeTools{mise: &fakeMise{current: []MiseTool{x}}}
 	got := f.toolchains().For(context.Background(), root, root, nil)
+	if n := byName(got)["node"]; n != (wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}) {
+		t.Fatalf("an exact request is a pin: %+v", got)
+	}
+	if f.warnings() != 0 {
+		t.Fatalf("log: %s", f.logs.String())
+	}
+	// A request that is not exact keeps the PATH probe and a warning.
+	x.Requested = "22"
+	f = &fakeTools{mise: &fakeMise{current: []MiseTool{x}}}
+	got = f.toolchains().For(context.Background(), root, root, nil)
 	if n := byName(got)["node"]; n.Source != "" || !strings.HasPrefix(n.Version, "node 1.0") {
-		t.Fatalf("an uninstalled version is not a pin: %+v", got)
+		t.Fatalf("a range is not a pin: %+v", got)
 	}
 	if !strings.Contains(f.logs.String(), "mise install") {
 		t.Fatalf("log: %s", f.logs.String())
+	}
+}
+
+func TestToolchainsInstall(t *testing.T) {
+	ctx := context.Background()
+	pin := wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	t.Run("installs", func(t *testing.T) {
+		f := &fakeTools{mise: &fakeMise{}}
+		tc := f.toolchains()
+		if ok, err := tc.Install(ctx, pin); !ok || err != nil {
+			t.Fatalf("%v %v", ok, err)
+		}
+		if f.mise.count("install node@22.19.0") != 1 {
+			t.Fatalf("calls %v", f.mise.calls)
+		}
+		// It is there now.
+		if ok, err := tc.Install(ctx, pin); ok || err != nil {
+			t.Fatalf("again: %v %v", ok, err)
+		}
+		if f.mise.count("install node@22.19.0") != 1 {
+			t.Fatalf("calls %v", f.mise.calls)
+		}
+	})
+	t.Run("fails", func(t *testing.T) {
+		f := &fakeTools{mise: &fakeMise{installErr: errors.New("exit status 1: fetching\nmise ERROR no such version")}}
+		_, err := f.toolchains().Install(ctx, pin)
+		if err == nil || err.Error() != "Cannot install node 22.19.0 with mise: mise ERROR no such version" {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("no mise", func(t *testing.T) {
+		f := &fakeTools{}
+		if _, err := f.toolchains().Install(ctx, pin); err == nil || !strings.HasPrefix(err.Error(), "Cannot install node 22.19.0 with mise:") {
+			t.Fatalf("%v", err)
+		}
+	})
+	t.Run("xcode", func(t *testing.T) {
+		f := &fakeTools{}
+		_, err := f.toolchains().Install(ctx, wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26", Source: ".xcode-version"})
+		if err == nil || err.Error() != "Verify does not install Xcode." {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+func TestToolchainsInstalls(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeTools{mise: &fakeMise{}}
+	tc := f.toolchains()
+	if got := tc.Installs(ctx); !slices.Equal(got, []string{"mise"}) {
+		t.Fatalf("go 1.0 is no go 1.21: %v", got)
+	}
+	tc = f.toolchains()
+	tc.run = func(context.Context, string, ...string) (string, error) { return "go1.26.5 darwin arm64", nil }
+	if got := tc.Installs(ctx); !slices.Equal(got, []string{"mise", "go"}) {
+		t.Fatalf("%v", got)
+	}
+	f.mise = nil
+	tc = f.toolchains()
+	tc.run = func(context.Context, string, ...string) (string, error) { return "go1.20.14 darwin arm64", nil }
+	if got := tc.Installs(ctx); len(got) != 0 {
+		t.Fatalf("go 1.20 and no mise: %v", got)
+	}
+}
+
+func TestGoPinDownload(t *testing.T) {
+	ctx := context.Background()
+	pin := wire.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
+	modCache := t.TempDir()
+	setup := func(local, download string, downloadErr error) (*Toolchains, *[]runInCall) {
+		f := &fakeTools{}
+		tc := f.toolchains()
+		var long []runInCall
+		tc.runIn = func(_ context.Context, dir string, env []string, exe string, args ...string) (string, error) {
+			if args[0] == "env" {
+				return modCache, nil
+			}
+			return local, nil
+		}
+		tc.long = func(_ context.Context, dir string, env []string, exe string, args ...string) (string, error) {
+			long = append(long, runInCall{dir, env, exe, args})
+			return download, downloadErr
+		}
+		return tc, &long
+	}
+	tc, long := setup("go version go1.25.0 darwin/arm64", "go version go1.26.5 darwin/arm64", nil)
+	ok, err := tc.Install(ctx, pin)
+	if !ok || err != nil || len(*long) != 1 {
+		t.Fatalf("%v %v %v", ok, err, *long)
+	}
+	if c := (*long)[0]; envValue(c.env, "GOTOOLCHAIN") != "go1.26.5" || c.dir != os.TempDir() || !slices.Equal(c.args, []string{"version"}) {
+		t.Fatalf("call %+v", c)
+	}
+	tc, _ = setup("go version go1.25.0 darwin/arm64", "go version go1.25.0 darwin/arm64", nil)
+	if _, err = tc.Install(ctx, pin); err == nil || !strings.HasPrefix(err.Error(), "Cannot download go1.26.5: ") {
+		t.Fatalf("bad output: %v", err)
+	}
+	tc, _ = setup("go version go1.25.0 darwin/arm64", "", errors.New("exit status 1: go: downloading go1.26.5\ngo: download go1.26.5: no network"))
+	if _, err = tc.Install(ctx, pin); err == nil || err.Error() != "Cannot download go1.26.5: go: download go1.26.5: no network" {
+		t.Fatalf("failed download: %v", err)
+	}
+	// The go command runs the pin already, or has it in the module cache: no download.
+	tc, long = setup("go version go1.26.5 darwin/arm64", "", nil)
+	if ok, err = tc.Install(ctx, pin); ok || err != nil || len(*long) != 0 {
+		t.Fatalf("local: %v %v %v", ok, err, *long)
+	}
+	tc, long = setup("go version go1.25.0 darwin/arm64", "", nil)
+	if err := os.MkdirAll(filepath.Join(modCache, "golang.org", "toolchain@v0.0.1-go1.26.5."+runtime.GOOS+"-"+runtime.GOARCH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err = tc.Install(ctx, pin); ok || err != nil || len(*long) != 0 {
+		t.Fatalf("cached: %v %v %v", ok, err, *long)
 	}
 }
 

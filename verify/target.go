@@ -2,6 +2,7 @@ package verify
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,8 +58,10 @@ type Target struct {
 	log   *slog.Logger
 	clock func() time.Time
 	// FilesWait is how long a run waits for its files. 0 is two minutes.
-	FilesWait  time.Duration
-	maxGitBody int64
+	FilesWait time.Duration
+	// InstallTimeout is the limit for the install of the pins of a run. 0 is five minutes.
+	InstallTimeout time.Duration
+	maxGitBody     int64
 
 	mu      sync.Mutex
 	inUse   map[string]bool
@@ -217,7 +220,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "No free slot.")
 		return
 	}
-	if missing := missingToolchains(t.b.Toolchains(r.Context()), run.Toolchains); len(missing) > 0 {
+	if missing, _ := missingToolchains(t.b.Toolchains(r.Context()), run.Toolchains, t.b.Installs(r.Context())); len(missing) > 0 {
 		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+toolchainList(missing)+".")
 		return
 	}
@@ -230,14 +233,20 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		}
 		env = append(env, k+"="+rem.Env[k])
 	}
-	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
-	if _, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env); err != nil {
-		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+err.Error())
-		return
-	}
 	repo := t.repoDir(owner, name)
 	if id, err := t.git.Run(r.Context(), repo, nil, "rev-parse", "--verify", "--quiet", hiddenPrefix+run.Key+"^{commit}"); err != nil || id != rem.Head {
 		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")
+		return
+	}
+	run.Requester = caller.Machine
+	// The install comes before Accept: a failure leaves no record here, and the requester runs the command.
+	if err := t.b.ensurePins(r.Context(), run, cmp.Or(t.InstallTimeout, installTimeout)); err != nil {
+		server.WriteError(w, http.StatusConflict, err.Error())
+		return
+	}
+	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
+	if _, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env); err != nil {
+		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+err.Error())
 		return
 	}
 	release, ok := t.b.queue.TryAcquire()
@@ -252,7 +261,6 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		t.uploads[run.ID] = up
 		t.mu.Unlock()
 	}
-	run.Requester = caller.Machine
 	rel := path.Clean(filepath.ToSlash(run.Dir))
 	if rel == "." || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
 		rel = ""

@@ -337,6 +337,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "installs": {
+          "description": "The managers that can install a pinned toolchain here: mise, go.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

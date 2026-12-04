@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,11 +23,15 @@ const (
 )
 
 var (
-	miseFiles    = []string{"mise.toml", ".mise.toml", ".tool-versions"}
-	goPinPattern = regexp.MustCompile(`^go[0-9]\S*$`)
+	miseFiles      = []string{"mise.toml", ".mise.toml", ".tool-versions"}
+	goPinPattern   = regexp.MustCompile(`^go[0-9]\S*$`)
+	exactVersion   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	goInstallable  = regexp.MustCompile(`^go1\.(\d+)`)
+	minGoToolchain = 21 // the first Go that downloads a toolchain
 )
 
-// misePins gives the tools that a mise config file inside the repo pins to an installed version.
+// misePins gives the tools that a mise config file inside the repo pins. A version that is not installed is a pin when the request is exact:
+// the machine that runs the command installs it (see Install).
 // It ignores the global config and the configs above the root. When mise cannot give the pins, the PATH probe works as before.
 func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.VerifyToolchain {
 	var files []string
@@ -70,6 +75,8 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 	for _, x := range tools {
 		switch {
 		case !inside(root, x.Source):
+		case !x.Installed && exactVersion.MatchString(x.Requested):
+			pins = append(pins, wire.VerifyToolchain{Name: x.Name, Version: x.Requested, Source: miseSource})
 		case !x.Installed:
 			t.warn(root+"\x00"+x.Name+"\x00"+x.Version, "not installed", "A pinned tool is not installed. Run `mise install` in the repo.",
 				"root", root, "tool", x.Name, "version", x.Version)
@@ -269,4 +276,101 @@ func (t *Toolchains) warn(key, cause, msg string, args ...any) {
 		log = slog.Default()
 	}
 	log.Warn("verify: "+msg, args...)
+}
+
+// Installs gives the managers that can install a pinned toolchain here: "mise" when mise runs, "go" when the go command is 1.21 or later.
+// The answer stays for 30 s.
+func (t *Toolchains) Installs(ctx context.Context) []string {
+	t.mu.Lock()
+	c := t.mgrs
+	t.mu.Unlock()
+	if !c.at.IsZero() && t.now().Sub(c.at) < pinsTTL {
+		return c.names
+	}
+	var names []string
+	if m, ok := t.mise(); ok {
+		if _, err := m.Version(ctx); err == nil {
+			names = append(names, "mise")
+		}
+	}
+	if g := goInstallable.FindStringSubmatch(t.version(ctx, toolGo)); g != nil {
+		if n, _ := strconv.Atoi(g[1]); n >= minGoToolchain {
+			names = append(names, "go")
+		}
+	}
+	t.mu.Lock()
+	t.mgrs = cachedNames{at: t.now(), names: names}
+	t.mu.Unlock()
+	return names
+}
+
+// Install makes one pinned toolchain available here. installed is false when it was there already.
+// A mise pin runs `mise install`. A Go pin runs the go command with GOTOOLCHAIN=<pin>, which downloads the toolchain.
+// The limit comes from ctx.
+func (t *Toolchains) Install(ctx context.Context, pin wire.VerifyToolchain) (installed bool, err error) {
+	switch {
+	case pin.Source == miseSource:
+		return t.miseInstall(ctx, pin)
+	case pin.Name == "go" && (pin.Source == "go.mod" || pin.Source == "go.work"):
+		v, _, _ := strings.Cut(pin.Version, " ")
+		return t.goDownload(ctx, v)
+	case pin.Source == xcodeSource:
+		return false, errors.New("Verify does not install Xcode.")
+	}
+	return false, nil
+}
+
+func (t *Toolchains) miseInstall(ctx context.Context, pin wire.VerifyToolchain) (bool, error) {
+	fail := func(why string) (bool, error) {
+		return false, fmt.Errorf("Cannot install %s %s with mise: %s", pin.Name, pin.Version, why)
+	}
+	m, ok := t.mise()
+	if !ok {
+		return fail("mise is not found.")
+	}
+	if paths, err := m.BinPaths(ctx, pin.Name, pin.Version); err == nil && len(paths) > 0 {
+		return false, nil
+	}
+	if _, err := m.Install(ctx, pin.Name, pin.Version); err != nil {
+		return fail(lastLine(err.Error()))
+	}
+	if paths, err := m.BinPaths(ctx, pin.Name, pin.Version); err != nil || len(paths) == 0 {
+		return fail("the version is not there after the install.")
+	}
+	t.mu.Lock()
+	t.inst = cachedTools{}
+	t.mu.Unlock()
+	return true, nil
+}
+
+// goDownload makes the go command fetch the toolchain v. It does nothing when the go command runs v already or has v in its module cache.
+func (t *Toolchains) goDownload(ctx context.Context, v string) (bool, error) {
+	fail := func(why string) (bool, error) { return false, fmt.Errorf("Cannot download %s: %s", v, why) }
+	dir := os.TempDir()
+	version := func(env string) (string, error) {
+		return t.runIn(ctx, dir, append(os.Environ(), "GOTOOLCHAIN="+env), toolGo.exe, "version")
+	}
+	if out, err := version("local"); err == nil && strings.HasPrefix(out, "go version "+v+" ") {
+		return false, nil
+	}
+	if mod, err := t.runIn(ctx, dir, append(os.Environ(), "GOTOOLCHAIN=local"), toolGo.exe, "env", "GOMODCACHE"); err == nil && mod != "" {
+		cached := filepath.Join(mod, "golang.org", "toolchain@v0.0.1-"+v+"."+runtime.GOOS+"-"+runtime.GOARCH)
+		if _, err := os.Stat(cached); err == nil {
+			return false, nil
+		}
+	}
+	out, err := t.long(ctx, dir, append(os.Environ(), "GOTOOLCHAIN="+v), toolGo.exe, "version")
+	if err != nil {
+		return fail(lastLine(err.Error()))
+	}
+	if !strings.HasPrefix(out, "go version "+v+" ") {
+		return fail("go version gave " + lastLine(out))
+	}
+	return true, nil
+}
+
+// lastLine is the last non-empty line of s.
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }

@@ -216,3 +216,44 @@ func TestPickPinnedToolchains(t *testing.T) {
 		t.Fatalf("Xcode: %q %v", m, ok)
 	}
 }
+
+func TestPickInstallablePin(t *testing.T) {
+	node := wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+	goPin := wire.VerifyToolchain{Name: "go", Version: "go1.26.5 darwin arm64", Source: "go.mod"}
+	srv := func(installs []string, tc ...wire.VerifyToolchain) *httptest.Server {
+		return loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: tc, Installs: installs}, 0)
+	}
+	pathNode := wire.VerifyToolchain{Name: "node", Version: "v25.4.0"}
+	in := Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{node}}
+	c := pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"mise"}, pathNode)})
+	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != node {
+		t.Fatalf("a mise machine installs the pin: %+v", c)
+	}
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv(nil, pathNode)})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: node 22.19.0 (mise)" {
+		t.Fatalf("no installs: %+v", c)
+	}
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"go"}, pathNode)})
+	if c.Machine != "" {
+		t.Fatalf("go does not install a mise pin: %+v", c)
+	}
+	c = pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{goPin}}, map[string]*httptest.Server{"mba": srv([]string{"go"}, wire.VerifyToolchain{Name: "go", Version: "missing"})})
+	if c.Machine != "mba" || len(c.Install) != 1 || c.Install[0] != goPin {
+		t.Fatalf("a Go pin is installable: %+v", c)
+	}
+	// A machine that has the pin installs nothing.
+	c = pickChoice(t, in, map[string]*httptest.Server{"mba": srv([]string{"mise"}, node)})
+	if c.Machine != "mba" || len(c.Install) != 0 {
+		t.Fatalf("installed pin: %+v", c)
+	}
+}
+
+func TestPickXcodePinIsNotInstallable(t *testing.T) {
+	xcode := wire.VerifyToolchain{Name: "xcodebuild", Version: "Xcode 26.0.1 Build version 17A400", Source: ".xcode-version"}
+	srv := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true, Installs: []string{"mise", "go"},
+		Toolchains: []wire.VerifyToolchain{{Name: "xcodebuild", Version: "Xcode 25.4 Build version 16E1"}}}, 0)
+	c := pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{xcode}}, map[string]*httptest.Server{"mba": srv})
+	if c.Machine != "" || c.Why != "mba: the toolchain differs: xcodebuild Xcode 26.0.1 Build version 17A400 (.xcode-version)" {
+		t.Fatalf("%+v", c)
+	}
+}

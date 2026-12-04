@@ -2,9 +2,11 @@ package verify
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,5 +146,25 @@ func TestRoutesAccess(t *testing.T) {
 		if write && rt.Access != server.LoopbackOnly {
 			t.Errorf("%s must be loopback only", rt.Pattern)
 		}
+	}
+}
+
+func TestLoadRouteListsInstalls(t *testing.T) {
+	load := func(take bool) wire.VerifyLoad {
+		r := newRig(t, func(o *Options) { o.TakeRemote = func() bool { return take } })
+		tc := (&fakeTools{mise: &fakeMise{}}).toolchains()
+		tc.run = func(context.Context, string, ...string) (string, error) { return "go1.26.5 darwin arm64", nil }
+		r.b.keyer.tools = tc
+		var l wire.VerifyLoad
+		if err := json.Unmarshal(r.serve(t, member, "GET", "/v1/verify/load", "").Body.Bytes(), &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if l := load(true); !slices.Equal(l.Installs, []string{"mise", "go"}) {
+		t.Fatalf("%+v", l)
+	}
+	if l := load(false); len(l.Installs) != 0 || len(l.Toolchains) != 0 {
+		t.Fatalf("%+v", l)
 	}
 }

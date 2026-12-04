@@ -29,6 +29,10 @@ type Mise interface {
 	Installed(ctx context.Context) ([]MiseTool, error)
 	// BinPaths gives the bin folders of one installed version. An empty list means that the version is not installed.
 	BinPaths(ctx context.Context, tool, version string) ([]string, error)
+	// Install runs `mise install tool@version` and gives its output. The caller sets the limit with ctx.
+	Install(ctx context.Context, tool, version string) (string, error)
+	// Version gives the version of mise.
+	Version(ctx context.Context) (string, error)
 }
 
 // ExecMise runs the mise binary Bin.
@@ -78,6 +82,14 @@ func (m ExecMise) BinPaths(ctx context.Context, tool, version string) ([]string,
 		}
 	}
 	return paths, nil
+}
+
+func (m ExecMise) Install(ctx context.Context, tool, version string) (string, error) {
+	return ExecRunLong(ctx, os.TempDir(), nil, m.Bin, "install", tool+"@"+version)
+}
+
+func (m ExecMise) Version(ctx context.Context) (string, error) {
+	return ExecRunIn(ctx, os.TempDir(), nil, m.Bin, "--version")
 }
 
 func (m ExecMise) list(ctx context.Context, dir string, env []string, flag string) ([]MiseTool, error) {

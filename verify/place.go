@@ -55,12 +55,14 @@ func (p *Placer) Heavy(ctx context.Context, in Input, full bool) bool {
 type candidate struct {
 	machine string
 	load    wire.VerifyLoad
+	install []wire.VerifyToolchain
 }
 
 // Choice is the result of Pick. An empty Machine means the run stays here. Why tells, for each member, why it did not fit.
 type Choice struct {
 	Machine string
 	Why     string
+	Install []wire.VerifyToolchain // the pins that the machine installs before the run
 }
 
 const maxWhy = 400
@@ -100,7 +102,8 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 	var why []string
 	for i, l := range loads {
 		if l != nil {
-			switch missing := missingToolchains(l.Toolchains, in.Toolchains); {
+			missing, install := missingToolchains(l.Toolchains, in.Toolchains, l.Installs)
+			switch {
 			case !l.TakeRemote:
 				notes[i] = "does not take runs"
 			case l.Slots-l.Running-l.Queued <= 0:
@@ -108,7 +111,7 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 			case len(missing) > 0:
 				notes[i] = "the toolchain differs: " + toolchainList(missing)
 			default:
-				cands = append(cands, candidate{others[i].Machine, *l})
+				cands = append(cands, candidate{others[i].Machine, *l, install})
 			}
 		}
 		if notes[i] != "" {
@@ -136,7 +139,7 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 		}
 		return strings.Compare(a.machine, b.machine)
 	})
-	return Choice{Machine: cands[0].machine}
+	return Choice{Machine: cands[0].machine, Install: cands[0].install}
 }
 
 // load asks one member for its load. A member that has no route or does not answer in time gives nil and a note.
@@ -157,14 +160,20 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 // missingToolchains gives the toolchains of the key that the machine does not have. The package manager is not a machine toolchain.
 // A mise pin needs the same installed version. A Go pin needs a go: GOTOOLCHAIN makes the go command download the pin in the run.
 // Other toolchains need an equal name and version.
-func missingToolchains(have, want []wire.VerifyToolchain) []wire.VerifyToolchain {
-	var missing []wire.VerifyToolchain
+// A pin that is not there, and that a manager in installs can install, is in install and not in missing: mise installs a mise pin, go a Go pin.
+// An Xcode pin is never installable.
+func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (missing, install []wire.VerifyToolchain) {
 	for _, w := range want {
-		if w.Name != "packageManager" && !covers(have, w) {
+		switch {
+		case w.Name == "packageManager" || covers(have, w):
+		case w.Source == miseSource && slices.Contains(installs, "mise"),
+			w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work") && slices.Contains(installs, "go"):
+			install = append(install, w)
+		default:
 			missing = append(missing, w)
 		}
 	}
-	return missing
+	return missing, install
 }
 
 func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {

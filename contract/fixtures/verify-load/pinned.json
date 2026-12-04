@@ -21,5 +21,9 @@
   ],
   "warm": [
     "oversire/cloud"
+  ],
+  "installs": [
+    "mise",
+    "go"
   ]
 }

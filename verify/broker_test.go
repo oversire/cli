@@ -93,10 +93,24 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 
 func (f *fakeRunner) calls() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.specs) }
 
+type toolRow struct {
+	run     wire.VerifyRun
+	machine string
+	tool    wire.VerifyToolchain
+}
+
+// endRows also has OnToolInstalled: the broker finds it with a type check (ToolRows).
 type endRows struct {
-	mu   sync.Mutex
-	runs []wire.VerifyRun
-	sess []wire.DaemonSession
+	mu    sync.Mutex
+	runs  []wire.VerifyRun
+	sess  []wire.DaemonSession
+	tools []toolRow
+}
+
+func (e *endRows) OnToolInstalled(r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {
+	e.mu.Lock()
+	e.tools = append(e.tools, toolRow{r, machine, tool})
+	e.mu.Unlock()
 }
 
 func (e *endRows) OnEnd(r wire.VerifyRun, s wire.DaemonSession) {
@@ -752,11 +766,43 @@ func TestLocalRunUsesPinnedEnv(t *testing.T) {
 	}
 }
 
-func TestLocalRunEndsWhenAPinIsGone(t *testing.T) {
+func TestLocalRunInstallsPin(t *testing.T) {
 	r := pinnedRig(t, nil)
 	a := r.request(t, r.req("npm", "test"))
 	run := r.finish(t, a.Run.ID)
-	if run.State != wire.VerifyError || run.Reason != "Cannot put the pinned tools on the PATH: node 22.19.0 (mise) is not installed." || r.runner.calls() != 0 {
+	if run.State != wire.VerifyPassed {
 		t.Fatalf("%+v", run)
+	}
+	mise := r.b.keyer.tools.mise
+	m, _ := mise()
+	if fm := m.(*fakeMise); fm.count("install node@22.19.0") != 1 {
+		t.Fatalf("calls %v", fm.calls)
+	}
+	r.runner.mu.Lock()
+	env := r.runner.specs[0].Env
+	r.runner.mu.Unlock()
+	if p := envValue(env, "PATH"); p != "/mise/node/22.19.0/bin"+string(os.PathListSeparator)+"/usr/bin" {
+		t.Fatalf("PATH %q", p)
+	}
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.tools) != 1 || r.rows.tools[0].machine != "mbp" || r.rows.tools[0].tool.Name != "node" || r.rows.tools[0].run.ID != run.ID {
+		t.Fatalf("rows %+v", r.rows.tools)
+	}
+}
+
+func TestLocalRunEndsWhenTheInstallFails(t *testing.T) {
+	r := pinnedRig(t, nil)
+	m, _ := r.b.keyer.tools.mise()
+	m.(*fakeMise).installErr = errors.New("exit status 1: mise install node\nmise ERROR no network")
+	a := r.request(t, r.req("npm", "test"))
+	run := r.finish(t, a.Run.ID)
+	if run.State != wire.VerifyError || run.Reason != "Cannot install node 22.19.0 with mise: mise ERROR no network" || r.runner.calls() != 0 {
+		t.Fatalf("%+v", run)
+	}
+	r.rows.mu.Lock()
+	defer r.rows.mu.Unlock()
+	if len(r.rows.tools) != 0 {
+		t.Fatalf("rows %+v", r.rows.tools)
 	}
 }

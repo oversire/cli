@@ -30,6 +30,7 @@ func (b *Broker) Routes() []server.Route {
 			l := b.Load()
 			if l.TakeRemote {
 				l.Toolchains = b.Toolchains(r.Context())
+				l.Installs = b.Installs(r.Context())
 			}
 			server.WriteJSON(w, http.StatusOK, l)
 		}},

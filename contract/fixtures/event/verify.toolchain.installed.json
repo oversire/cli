@@ -1,0 +1,25 @@
+{
+  "seq": 516,
+  "id": "verify:vr_0a1b2c3d4e5f6071:node:installed",
+  "at": "2026-12-03T10:00:41Z",
+  "seenAt": "2026-12-03T10:00:42Z",
+  "kind": "verify.toolchain.installed",
+  "item": "OVERSIRE-651",
+  "project": "oversire",
+  "repo": "oversire/cloud",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "verify",
+  "via": "verify",
+  "summary": "Installed node 22.19.0 (mise) on mini in 34s",
+  "payload": {
+    "run": "vr_0a1b2c3d4e5f6071",
+    "repo": "oversire/cloud",
+    "tool": "node",
+    "version": "22.19.0",
+    "source": "mise",
+    "machine": "mini",
+    "requester": "mbp",
+    "durationMs": 34000
+  }
+}

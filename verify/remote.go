@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,14 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tarPath != ""}
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
 	client := b.place.client
-	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	// The target can install the pins before it answers.
+	post := callTimeout
+	if len(l.install) > 0 || slices.ContainsFunc(run.Toolchains, func(p wire.VerifyToolchain) bool {
+		return p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work")
+	}) {
+		post += installTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, post)
 	var accepted wire.VerifyRun
 	_, err := doJSON(cctx, client, http.MethodPost, base+"/v1/verify/remote", nil, token, false, rem, &accepted)
 	cancel()

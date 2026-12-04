@@ -8,6 +8,7 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -500,11 +501,159 @@ func TestRemoteSetsPinnedEnv(t *testing.T) {
 	if envValue(env, "GOTOOLCHAIN") != "go1.26.5" {
 		t.Fatalf("GOTOOLCHAIN %q", envValue(env, "GOTOOLCHAIN"))
 	}
-	// The version is listed as installed, but its bin folder is gone: the requester runs the command itself.
+	// The version is listed as installed, but its bin folder is gone and the install fails: the requester runs the command itself.
 	f.mise.mu.Lock()
-	f.mise.bins = nil
+	f.mise.bins, f.mise.installErr = nil, errors.New("exit status 1: mise install node\nmise ERROR no network")
 	f.mise.mu.Unlock()
-	if code, text := post("vr_gone", pins[1:]); code != http.StatusConflict || !strings.Contains(text, "The toolchain differs: node 22.19.0 (mise) is not installed.") {
+	if code, text := post("vr_gone", pins[1:]); code != http.StatusConflict || !strings.Contains(text, "Cannot install node 22.19.0 with mise: mise ERROR no network") {
 		t.Fatalf("%d %s", code, text)
+	}
+}
+
+var nodePin = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
+
+// postPins pushes the commit and asks the target for a run with the pins. It gives the status and the body.
+func (r *targetRig) postPins(t *testing.T, id string, pins ...wire.VerifyToolchain) (int, string) {
+	t.Helper()
+	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
+		Argv: []string{"sh", "-c", "true"}, Head: r.head}
+	body, _ := json.Marshal(rem)
+	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	text, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(text)
+}
+
+func (r *targetRig) pushHead(t *testing.T) {
+	t.Helper()
+	if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+hiddenPrefix+testKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteInstallsMissingPin(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	f := &fakeTools{mise: &fakeMise{}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	if code, text := r.postPins(t, "vr_inst", nodePin); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_inst")
+	if n := f.mise.count("install node@22.19.0"); n != 1 {
+		t.Fatalf("installs %d: %v", n, f.mise.calls)
+	}
+	runner.mu.Lock()
+	env := runner.specs[0].Env
+	runner.mu.Unlock()
+	if p := envValue(env, "PATH"); !strings.HasPrefix(p, "/mise/node/22.19.0/bin"+string(os.PathListSeparator)) {
+		t.Fatalf("PATH %q", p)
+	}
+	r.n.rows.mu.Lock()
+	defer r.n.rows.mu.Unlock()
+	if len(r.n.rows.tools) != 1 || r.n.rows.tools[0].machine != "mbt" || r.n.rows.tools[0].tool != nodePin || r.n.rows.tools[0].run.ID != "vr_inst" || r.n.rows.tools[0].run.Requester != "mba" {
+		t.Fatalf("rows %+v", r.n.rows.tools)
+	}
+}
+
+func TestRemoteInstallRefusalsLeaveNoRecord(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	f := &fakeTools{mise: &fakeMise{installErr: errors.New("exit status 1: mise install node\nmise ERROR no network")}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	code, text := r.postPins(t, "vr_bad", nodePin)
+	if code != http.StatusConflict || !strings.Contains(text, "Cannot install node 22.19.0 with mise: mise ERROR no network") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if _, err := r.n.ledger.Get(context.Background(), "vr_bad"); err == nil {
+		t.Fatal("the target wrote a record")
+	}
+	r.n.rows.mu.Lock()
+	defer r.n.rows.mu.Unlock()
+	if len(r.n.rows.runs) != 0 || len(r.n.rows.tools) != 0 {
+		t.Fatalf("rows %+v %+v", r.n.rows.runs, r.n.rows.tools)
+	}
+}
+
+func TestRemoteInstallTimeout(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	f := &fakeTools{mise: &fakeMise{waitCtx: true}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.n.target.InstallTimeout = 50 * time.Millisecond
+	r.pushHead(t)
+	code, text := r.postPins(t, "vr_slow", nodePin)
+	if code != http.StatusConflict || !strings.Contains(text, "The install of node 22.19.0 passed the limit of 50ms.") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if _, err := r.n.ledger.Get(context.Background(), "vr_slow"); err == nil {
+		t.Fatal("the target wrote a record")
+	}
+}
+
+func TestInstallRunsOnceForTwoRuns(t *testing.T) {
+	r := newTargetRigWith(t, newFakeRunner())
+	gate, installing := make(chan struct{}), make(chan struct{}, 4)
+	f := &fakeTools{mise: &fakeMise{gate: gate, installing: installing}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	codes := make(chan int, 2)
+	post := func(id string) {
+		code, _ := r.postPins(t, id, nodePin)
+		codes <- code
+	}
+	go post("vr_one")
+	<-installing
+	go post("vr_two")
+	time.Sleep(20 * time.Millisecond) // lets the second call reach the lock; the check holds with no pause too
+	close(gate)
+	for range 2 {
+		if code := <-codes; code != http.StatusAccepted {
+			t.Fatalf("code %d", code)
+		}
+	}
+	r.finish(t, "vr_one")
+	r.finish(t, "vr_two")
+	f.mise.mu.Lock()
+	defer f.mise.mu.Unlock()
+	if n := strings.Count(strings.Join(f.mise.calls, "\n"), "install node@22.19.0"); n != 1 || f.mise.maxFlight != 1 {
+		t.Fatalf("%d installs, %d at the same time: %v", n, f.mise.maxFlight, f.mise.calls)
+	}
+}
+
+func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	src := repo(t)
+	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
+	write(t, src, "mise.toml", "[tools]\nnode = \"22.19.0\"\n")
+	hf := &fakeTools{mise: &fakeMise{installErr: errors.New("exit status 1: mise install node\nmise ERROR no network")}}
+	home.b.keyer.tools = hf.toolchains()
+	mf := &fakeTools{mise: &fakeMise{current: []MiseTool{nodeTool(src)}, bins: map[string][]string{"node@22.19.0": {"/mise/node/22.19.0/bin"}}}}
+	member.b.keyer.tools = mf.toolchains()
+
+	a := member.request(t, src, true, "sh", "-c", "true")
+	if a.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+	}
+	run, err := member.b.Wait(context.Background(), a.Run.ID, 30*time.Second)
+	if err != nil || run.State != wire.VerifyPassed || run.Machine != "mba" || !strings.HasPrefix(run.Reason, "Ran here. mbp said: Cannot install node 22.19.0 with mise:") {
+		t.Fatalf("%v %+v", err, run)
+	}
+	if n := hf.mise.count("install node@22.19.0"); n != 1 {
+		t.Fatalf("installs on the target: %d", n)
+	}
+	home.b.mu.Lock()
+	live := len(home.b.live)
+	home.b.mu.Unlock()
+	home.rows.mu.Lock()
+	defer home.rows.mu.Unlock()
+	if live != 0 || len(home.rows.runs) != 0 || len(home.rows.tools) != 0 {
+		t.Fatalf("the target kept a run: live %d, rows %+v %+v", live, home.rows.runs, home.rows.tools)
 	}
 }

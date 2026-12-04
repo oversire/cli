@@ -32,6 +32,7 @@ type Toolchains struct {
 
 	run   func(ctx context.Context, exe string, args ...string) (string, error)
 	runIn RunIn
+	long  RunIn // for an install: the limit comes from ctx
 	stat  func(exe string) (path string, mtime time.Time, ok bool)
 	mise  func() (Mise, bool)
 	apps  func() []XcodeApp
@@ -41,6 +42,7 @@ type Toolchains struct {
 	cache  map[string]string
 	pins   map[string]cachedTools
 	inst   cachedTools
+	mgrs   cachedNames
 	warned map[string]bool
 }
 
@@ -50,9 +52,15 @@ type cachedTools struct {
 	tools []wire.VerifyToolchain
 }
 
+// cachedNames is the list of installer names, with the time that the daemon got it.
+type cachedNames struct {
+	at    time.Time
+	names []string
+}
+
 // NewToolchains makes a reader. run starts a tool and gives its stdout.
 func NewToolchains(run func(ctx context.Context, exe string, args ...string) (string, error)) *Toolchains {
-	return &Toolchains{run: run, runIn: ExecRunIn, stat: statExe, mise: FindMise, apps: FindXcodeApps, now: time.Now,
+	return &Toolchains{run: run, runIn: ExecRunIn, long: ExecRunLong, stat: statExe, mise: FindMise, apps: FindXcodeApps, now: time.Now,
 		cache: map[string]string{}, pins: map[string]cachedTools{}, warned: map[string]bool{}}
 }
 
@@ -65,6 +73,11 @@ func ExecRun(ctx context.Context, exe string, args ...string) (string, error) {
 func ExecRunIn(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	return ExecRunLong(ctx, dir, env, exe, args...)
+}
+
+// ExecRunLong is ExecRunIn with no limit of its own: ctx sets the limit. An install uses it.
+func ExecRunLong(ctx context.Context, dir string, env []string, exe string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.Output()

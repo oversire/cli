@@ -115,7 +115,8 @@ type VerifyLoad struct {
 	Queued     int               `json:"queued"`
 	TakeRemote bool              `json:"takeRemote"`
 	Toolchains []VerifyToolchain `json:"toolchains,omitempty"`
-	Warm       []string          `json:"warm,omitempty"` // owner/name of the repos with a slot checkout
+	Warm       []string          `json:"warm,omitempty"`     // owner/name of the repos with a slot checkout
+	Installs   []string          `json:"installs,omitempty"` // the managers that can install a pinned toolchain here: mise, go
 }
 
 // VerifyMachineSettings is the Verify setting of one machine.

@@ -43,6 +43,15 @@ type RunRows interface {
 	OnEnd(r wire.VerifyRun, s wire.DaemonSession)
 }
 
+// ToolRows writes the verify.toolchain.installed row. It is not part of RunRows: the broker checks b.rows with a type check,
+// so RunRows and the test fakes stay as they are (capture.VerifyRows has both).
+type ToolRows interface {
+	OnToolInstalled(run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration)
+}
+
+// installTimeout is the limit for the install of the pins of one run.
+const installTimeout = 5 * time.Minute
+
 // Selector is the test selection of the test maps (testmap.Selector).
 type Selector interface {
 	Select(ctx context.Context, req testmap.Request) (wire.VerifySelection, error)
@@ -94,6 +103,9 @@ type Broker struct {
 	mu      sync.Mutex
 	live    map[string]*liveRun // by run id
 	flights map[string]*liveRun // by flight key: the runs that a new request can join
+
+	pinMu    sync.Mutex
+	pinLocks map[string]chan struct{} // by tool@version: one install at a time
 }
 
 // liveRun is a run that is queued or running. The broker mutex guards its fields.
@@ -110,6 +122,7 @@ type liveRun struct {
 	remote     string // the machine that runs it; "" is this machine
 	in         Input  // for a run that goes to another machine
 	remoteEnv  map[string]string
+	install    []wire.VerifyToolchain                                            // the pins that the target installs first
 	relDir     string                                                            // the sub folder of the command in the repo; for a run that another machine placed here
 	slot       func()                                                            // a slot that the target took already
 	prepare    func(ctx context.Context) (dir string, cleanup func(), err error) // sets up the folder of a run that another machine placed here
@@ -130,7 +143,7 @@ func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, r
 	o.Grace, o.KeepFor = cmp.Or(o.Grace, defaultGrace), cmp.Or(o.KeepFor, defaultKeep)
 	b := &Broker{o: o, keyer: k, ledger: l, logs: logs, queue: q, runner: r, rows: rows, sessions: sessions, notify: notify, clock: clock, log: log,
 		home: home, place: place, outbox: outbox, after: time.After,
-		live: map[string]*liveRun{}, flights: map[string]*liveRun{}}
+		live: map[string]*liveRun{}, flights: map[string]*liveRun{}, pinLocks: map[string]chan struct{}{}}
 	b.started = clock()
 	b.base, b.baseCancel = context.WithCancel(context.Background())
 	return b
@@ -233,9 +246,10 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	}
 
 	machine := ""
+	var install []wire.VerifyToolchain
 	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.Heavy(ctx, in, req.Full) {
 		c := b.place.Pick(ctx, in)
-		machine = c.Machine
+		machine, install = c.Machine, c.Install
 		if machine != "" {
 			run.Machine = machine
 		} else if c.Why != "" {
@@ -288,7 +302,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	l := &liveRun{run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	if machine != "" {
-		l.in, l.remoteEnv = in, b.remoteEnv(req.Env)
+		l.in, l.remoteEnv, l.install = in, b.remoteEnv(req.Env), install
 	}
 	b.live[run.ID] = l
 	if flight != "" {
@@ -523,9 +537,17 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.mu.Unlock()
 	}
 	b.mu.Lock()
-	pins, env := l.run.Toolchains, l.env
+	run, env := l.run, l.env
 	b.mu.Unlock()
-	env, err := b.pinnedEnv(ctx, pins, env)
+	if err := b.ensurePins(ctx, run, installTimeout); err != nil {
+		if ctx.Err() != nil {
+			b.end(l, wire.VerifyCancelled, nil, "")
+		} else {
+			b.end(l, wire.VerifyError, nil, err.Error())
+		}
+		return
+	}
+	env, err := b.pinnedEnv(ctx, run.Toolchains, env)
 	if err != nil {
 		b.end(l, wire.VerifyError, nil, "Cannot put the pinned tools on the PATH: "+err.Error())
 		return
@@ -562,6 +584,60 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	default:
 		b.end(l, wire.VerifyFailed, &exit, "")
 	}
+}
+
+// ensurePins installs each pinned mise tool and Go toolchain of the run that is not here, one at a time, within the limit.
+// A second run with the same pin waits for the install of the first. Call it with no lock held.
+func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.Duration) error {
+	tools := b.keyer.tools
+	if tools == nil {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for _, pin := range run.Toolchains {
+		if pin.Source == xcodeSource || (pin.Source != miseSource && pin.Source != "go.mod" && pin.Source != "go.work") {
+			continue
+		}
+		start := b.clock()
+		installed, err := b.installPin(lctx, pin)
+		if err != nil {
+			if ctx.Err() == nil && lctx.Err() != nil {
+				v, _, _ := strings.Cut(pin.Version, " ")
+				return fmt.Errorf("The install of %s %s passed the limit of %s.", pin.Name, v, limitText(limit))
+			}
+			return err
+		}
+		if rows, ok := b.rows.(ToolRows); ok && installed {
+			rows.OnToolInstalled(run, b.o.Machine, pin, b.clock().Sub(start))
+		}
+	}
+	return nil
+}
+
+func (b *Broker) installPin(ctx context.Context, pin wire.VerifyToolchain) (bool, error) {
+	key := pin.Name + "@" + pin.Version
+	b.pinMu.Lock()
+	lock, ok := b.pinLocks[key]
+	if !ok {
+		lock = make(chan struct{}, 1)
+		b.pinLocks[key] = lock
+	}
+	b.pinMu.Unlock()
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return b.keyer.tools.Install(ctx, pin)
+}
+
+func limitText(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	}
+	return d.String()
 }
 
 // pinnedEnv puts the pinned tools of a key in the env of a run. A broker with no toolchain reader gives env as it is.
@@ -878,6 +954,14 @@ func (b *Broker) Toolchains(ctx context.Context) []wire.VerifyToolchain {
 		return nil
 	}
 	return b.keyer.tools.All(ctx)
+}
+
+// Installs gives the managers that can install a pinned toolchain on this machine. A peer reads them in the load.
+func (b *Broker) Installs(ctx context.Context) []string {
+	if b.keyer.tools == nil {
+		return nil
+	}
+	return b.keyer.tools.Installs(ctx)
 }
 
 // Run keeps the broker: it sets the runs of an earlier daemon to error, then it cancels the runs with no waiter and prunes the ledger.

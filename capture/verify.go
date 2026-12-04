@@ -2,6 +2,7 @@ package capture
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -54,6 +55,23 @@ func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
 		d.ActorType = wire.ActorAgent
 	}
 	r.w.AddFor(s, d)
+}
+
+// OnToolInstalled writes the verify.toolchain.installed row when a machine installs a pinned tool for a run (verify.ToolRows).
+// The row has the tool, never the command line.
+func (r *VerifyRows) OnToolInstalled(run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration) {
+	version, _, _ := strings.Cut(tool.Version, " ")
+	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": tool.Name, "version": version, "source": tool.Source,
+		"machine": machine, "durationMs": max(took.Milliseconds(), 0)}
+	if run.Requester != "" {
+		pl["requester"] = run.Requester
+	}
+	r.w.Add("", wire.EventDraft{
+		ID: ID("verify", run.ID, tool.Name, "installed"), Kind: wire.KindVerifyToolchainInstalled, Via: "verify",
+		Item: run.Item, Repo: run.Repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
+		Summary: fmt.Sprintf("Installed %s %s (%s) on %s in %s", tool.Name, version, tool.Source, machine, duration(took.Milliseconds())),
+		Payload: payload(pl),
+	})
 }
 
 func verb(s wire.VerifyRunState) string {
