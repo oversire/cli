@@ -30,14 +30,17 @@ var mergeSummary = regexp.MustCompile(`^Merged (\S+) into (\S+)(?: \((\S+)\))?`)
 
 // Backfill finds the landed range of the merged reviews of this machine that have none. It checks each merged local
 // review one time (Backfilled). With req.Key it checks that review again. A git.merge row of an item with no review
-// record makes a small merged record. A pull request review has no range. With req.DryRun it writes nothing.
+// record makes a small merged record. A record with no merge time and no group gets the merge too. A pull request
+// review has no range. Only one backfill runs at a time. With req.DryRun it writes nothing.
 func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.BackfillResult, error) {
 	res := wire.BackfillResult{Rows: []wire.BackfillRow{}}
 	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if key != "" && !validKey(key) {
 		return res, server.Refuse(server.Invalid, "The key %q is not valid.", req.Key)
 	}
-	e.back.Lock()
+	if !e.back.TryLock() {
+		return res, server.Refuse(server.Conflict, "A backfill runs now. Run it again in a minute.")
+	}
 	defer e.back.Unlock()
 
 	type target struct {
@@ -104,10 +107,18 @@ func (e *Engine) Backfill(ctx context.Context, req wire.BackfillRequest) (wire.B
 		slices.Sort(items)
 		for _, k := range items {
 			e.mu.Lock()
-			known := e.recs[id(wire.ReviewCode, k)] != nil
+			r := e.recs[id(wire.ReviewCode, k)]
+			done := r != nil && (r.MergedAt != nil || r.Mode == wire.ReviewModePR)
 			e.mu.Unlock()
-			if known {
+			if done {
 				continue
+			}
+			// A record with no merge time merged outside OverSire. With a group, the item can be in work again.
+			if r != nil {
+				if _, open := e.groupOf(ctx, k); open {
+					res.Skipped++
+					continue
+				}
 			}
 			facts := e.facts(ctx, k, "", byItem[k])
 			entries := e.entries(ctx, k, facts, req.DryRun)
@@ -276,7 +287,8 @@ func (e *Engine) markBackfilled(key string, entries []wire.LandedRepo, dry bool)
 	e.save(r)
 }
 
-// addMerged makes the merged record of an item that had none. Its time is the time of the newest merge row.
+// addMerged makes the merged record of an item that had none, or sets the merge of a record that merged outside
+// OverSire. Its time is the time of the newest merge row.
 func (e *Engine) addMerged(key string, entries []wire.LandedRepo, facts []foundMerge) {
 	var at time.Time
 	for _, f := range facts {
@@ -287,12 +299,17 @@ func (e *Engine) addMerged(key string, entries []wire.LandedRepo, facts []foundM
 	at = at.UTC().Truncate(time.Second)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.recs[id(wire.ReviewCode, key)] != nil {
+	r := e.recs[id(wire.ReviewCode, key)]
+	if r == nil {
+		r = e.rec(wire.ReviewCode, key)
+	} else if r.MergedAt != nil {
 		return
 	}
-	r := e.rec(wire.ReviewCode, key)
-	r.MergedAt, r.Landed, r.Backfilled, r.UpdatedAt = &at, entries, true, at
-	r.Root = filepath.Dir(entries[0].Path)
+	r.MergedAt, r.Landed, r.Backfilled = &at, entries, true
+	if at.After(r.UpdatedAt) {
+		r.UpdatedAt = at
+	}
+	r.Root = cmp.Or(r.Root, filepath.Dir(entries[0].Path))
 	e.save(r)
 }
 

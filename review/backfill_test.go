@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -308,5 +309,57 @@ func TestParseMergeRow(t *testing.T) {
 	other.Kind = wire.KindGitPush
 	if _, _, _, _, ok := parseMergeRow(other, "OVERSIRE-673"); ok {
 		t.Error("a push row")
+	}
+}
+
+// oldRecord makes APP-1 a review that merged outside OverSire: a record with no merge time and a merge row.
+func oldRecord(t *testing.T, remove bool) landedCase {
+	t.Helper()
+	c := mergeApp(t, remove, false)
+	c.r.Engine.mu.Lock()
+	r := c.r.Engine.recs[id(wire.ReviewCode, "APP-1")]
+	ready := time.Date(2026, 9, 30, 9, 0, 0, 0, time.UTC)
+	r.MergedAt, r.Landed, r.Backfilled, r.ReadyAt = nil, nil, false, &ready
+	c.r.Engine.mu.Unlock()
+	c.rows(mergeRow("APP-1", c.new, "main", "Merged app-1 into main", "mbp", nil))
+	return c
+}
+
+func TestBackfillOldRecordMergedOutside(t *testing.T) {
+	t.Parallel()
+	c := oldRecord(t, true)
+	if _, err := c.r.Backfill(context.Background(), wire.BackfillRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	rec := c.r.rec_("APP-1")
+	if rec.MergedAt == nil || !rec.Backfilled || len(rec.Landed) != 1 || rec.Landed[0].Source != wire.LandedReflog ||
+		rec.Landed[0].From != c.old || rec.Landed[0].To != c.new || rec.ReadyAt == nil {
+		t.Fatalf("%+v", rec)
+	}
+}
+
+func TestBackfillOldRecordWithGroupStays(t *testing.T) {
+	t.Parallel()
+	c := oldRecord(t, false)
+	res, err := c.r.Backfill(context.Background(), wire.BackfillRequest{})
+	if err != nil || len(res.Rows) != 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if rec := c.r.rec_("APP-1"); rec.MergedAt != nil || len(rec.Landed) != 0 {
+		t.Fatalf("%+v", rec)
+	}
+}
+
+func TestBackfillBusy(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	r := newRig(t, w.root)
+	r.Engine.back.Lock()
+	defer r.Engine.back.Unlock()
+	_, err := r.Backfill(context.Background(), wire.BackfillRequest{})
+	var rf *server.Refusal
+	if !errors.As(err, &rf) || rf.Kind != server.Conflict {
+		t.Fatalf("%v", err)
 	}
 }
