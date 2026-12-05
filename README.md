@@ -313,7 +313,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire vendor remove <vendor> [--json]` | Delete the OverSire copy of the vendor CLI. The PATH copy stays. |
 | `oversire review ready [--key K] [--kind code\|plan] [--note <text>] [--plan <file.md>] [--title <text>] [--body-file <file.md>]` | Hand off a worktree group or a plan for review. In PR mode, it pushes each branch and opens a pull request. The agent runs it. See "Reviews". |
 | `oversire review reply [--key K] <comment id> "<text>"` | Answer a review comment. The agent runs it. |
-| `oversire review ls [--kind code\|plan] [--json]` | Show the reviews of this machine. |
+| `oversire review ls [--kind code\|plan] [--merged] [--json]` | Show the reviews of this machine. `--merged` adds the merged reviews. |
+| `oversire review backfill [--key K] [--dry-run] [--json]` | Find the landed range of old merges on this machine. The daemon runs it at start. `--key` checks one review again. `--dry-run` writes nothing. Exit 3: no daemon. |
 | `oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]` | Local mode: merge the group locally through the daemon, as the app does. PR mode: wait for the CI, then ask the app to merge each pull request. The `land` agent runs it. Exit 4: conflict, or a refusal. 5: the CI failed. 6: the CI is pending at the timeout. See "Reviews". |
 | `oversire review show <KEY> [--kind code\|plan] [--json]` | Show the summary, the repos, the files, the comments and the rounds of a review. |
 | `oversire review diff <KEY> [--repo R] [--path P] [--full] [--json]` | Show the diff of the changed files of a code review. `--full` shows the whole file. |
@@ -918,6 +919,8 @@ A code review is a worktree group: `<root>/.wt/<name>`, and the key is the name 
 
 | Route | Access | What it does |
 | --- | --- | --- |
+| `GET /v1/reviews?merged=1` | member | Adds the merged reviews of this machine to the page. The rows come from the records and run no git. A merged local row has `mergedAt` and `landed` (one `LandedRepo` for each repo: path, base, `from`, `to`, `commits`, `source`, `pushed`). An answer with no `merged` query does not change. |
+| `POST /v1/reviews/backfill` | loopback | Body `BackfillRequest` `{key?, dryRun}`. Answers `BackfillResult`. It finds the landed range of the merged reviews that have none: from the reflog of the base (exact), else from the commit count (an estimate), else none. A `git.merge` row of an item with no record makes a merged record, only when the row merges the branch of that item. 404: `key` has no merged review. |
 | `GET /v1/reviews?kind=code\|plan` | member | `ReviewsPage`: the reviews, newest first, and the bases that are not pushed. No `kind` gives both. The daemon keeps the git state of each group and base. A read computes live only the entries whose git files (HEAD, index, refs, logs) changed. The daemon computes a changed entry 1 min after its last change and sends `review.changed`, and each entry each 10 min. |
 | `GET /v1/reviews/{key}?kind=` | member | `ReviewDetail`: the summary, the changed files (from the merge base to the work tree, with untracked files), the comments, the rounds and the plan. |
 | `GET /v1/reviews?fold=1&nofold=<P1,P2>`, `GET /v1/reviews/{key}?fold=1` | member | Fold (OVERSIRE-590). A sub-item whose worktree binding on this machine names a parent shows in the row of the parent. The row gets `parts` (the sub-items in key order, then the parent), and each repo gets `item`. The detail of the parent has the files and the rounds of each part, with `item`. `nofold` lists the projects (key prefixes) that do not fold. Only one level folds. Without `fold`, the answer does not change. |

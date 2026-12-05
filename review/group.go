@@ -323,24 +323,7 @@ func (gt Git) files(ctx context.Context, g group, r wire.ReviewRepo) ([]wire.Rev
 		return nil, err
 	}
 	out := parseNameStatus(r.Name, status)
-	type counts struct {
-		add, del int
-		binary   bool
-	}
-	byPath := map[string]counts{}
-	tok := strings.Split(stat, "\x00")
-	for i := 0; i < len(tok); i++ {
-		f := strings.SplitN(tok[i], "\t", 3)
-		if len(f) != 3 {
-			continue
-		}
-		path := f[2]
-		if path == "" && i+2 < len(tok) {
-			path = tok[i+2] // a rename: "add\tdel\t", old path, new path
-			i += 2
-		}
-		byPath[path] = counts{atoi(f[0]), atoi(f[1]), f[0] == "-"}
-	}
+	byPath := numstat(stat)
 	for i := range out {
 		c := byPath[out[i].Path]
 		out[i].Added, out[i].Removed, out[i].Binary = c.add, c.del, c.binary
@@ -363,6 +346,31 @@ func (gt Git) files(ctx context.Context, g group, r wire.ReviewRepo) ([]wire.Rev
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// counts are the line counts of one file in git diff -z --numstat.
+type counts struct {
+	add, del int
+	binary   bool
+}
+
+// numstat reads git diff -z --numstat into the counts of each path.
+func numstat(out string) map[string]counts {
+	byPath := map[string]counts{}
+	tok := strings.Split(out, "\x00")
+	for i := 0; i < len(tok); i++ {
+		f := strings.SplitN(tok[i], "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		path := f[2]
+		if path == "" && i+2 < len(tok) {
+			path = tok[i+2] // a rename: "add\tdel\t", old path, new path
+			i += 2
+		}
+		byPath[path] = counts{atoi(f[0]), atoi(f[1]), f[0] == "-"}
+	}
+	return byPath
 }
 
 // parseNameStatus reads git diff -z --name-status. A copy counts as an added file, a type change as a change.
@@ -424,12 +432,23 @@ func (gt Git) diff(ctx context.Context, g group, r wire.ReviewRepo, f wire.Revie
 	if err != nil {
 		return d, err
 	}
+	out, err := gt.rangeDiff(ctx, wt, []string{mb}, f, full)
+	out.Repo = r.Name
+	return out, err
+}
+
+// rangeDiff gives the diff of the file f between the revisions rev, run in dir. One revision compares with the
+// work tree of dir. With full, it gives the whole file as one hunk and sets Full. A file over MaxFullDiffLines
+// falls back to the -U3 diff.
+func (gt Git) rangeDiff(ctx context.Context, dir string, rev []string, f wire.ReviewFile, full bool) (wire.FileDiff, error) {
+	d := wire.FileDiff{Path: f.Path, OldPath: f.OldPath, Status: f.Status, Binary: f.Binary, Hunks: []wire.DiffHunk{}}
 	run := func(unified, limit int) error {
-		args := []string{"diff", "--no-color", "--unified=" + strconv.Itoa(unified), "-M", mb, "--"}
+		args := append([]string{"diff", "--no-color", "--unified=" + strconv.Itoa(unified), "-M"}, rev...)
+		args = append(args, "--")
 		if f.OldPath != "" {
 			args = append(args, f.OldPath)
 		}
-		out, err := gt.Run(ctx, wt, append(args, f.Path)...)
+		out, err := gt.Run(ctx, dir, append(args, f.Path)...)
 		if err != nil {
 			return err
 		}

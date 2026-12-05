@@ -137,7 +137,7 @@ func TestReflogRows(t *testing.T) {
 	}
 	m := k["git.merge"][0]
 	json.Unmarshal(m.Payload, &p)
-	if m.Summary != "Merged app-7 into main" || m.Item != "APP-7" || p["mode"] != "fastForward" || p["commits"] != 2.0 || m.ID != "git:"+p["sha"].(string)+":refs/heads/main" {
+	if m.Summary != "Merged app-7 into main" || m.Item != "APP-7" || p["mode"] != "fastForward" || p["commits"] != 2.0 || p["from"] == nil || m.ID != "git:"+p["sha"].(string)+":refs/heads/main" {
 		t.Errorf("merge %+v %s", m, m.Payload)
 	}
 	if push := k["git.push"][0]; push.ID != "git:"+p["sha"].(string)+":refs/remotes/origin/main" || push.Summary != "Pushed main to origin" {

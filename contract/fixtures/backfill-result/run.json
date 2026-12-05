@@ -1,0 +1,9 @@
+{
+  "rows": [
+    { "key": "OVERSIRE-640", "repo": "cli", "source": "reflog", "from": "1b9a0c42d7e5f3a8b6c4d2e0f1a3b5c7d9e1f302", "to": "7c3d55b1e0a9f8d7c6b5a4938271605f4e3d2c1b", "commits": 3 },
+    { "key": "DTS-1", "repo": "api", "source": "count", "from": "52ee0a91c4b7d3f8a6e1b0c9d8f7a6b5c4d3e2f1", "to": "9d1e07a2c0ffb3a4d5e6f708192a3b4c5d6e7f80", "commits": 2 },
+    { "key": "SLING-170", "repo": "sling-cli", "source": "none", "to": "43cdfecc5a6b7c8d9e0f1a2b3c4d5e6f70819a2b", "reason": "The reflog has no entry for the merge, and the commit count does not match." }
+  ],
+  "checked": 3,
+  "skipped": 1
+}

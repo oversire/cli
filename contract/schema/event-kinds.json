@@ -1228,6 +1228,9 @@
           "commits": {
             "type": "integer",
             "minimum": 0
+          },
+          "from": {
+            "type": "string"
           }
         },
         "additionalProperties": false,

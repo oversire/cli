@@ -1,0 +1,102 @@
+{
+  "summary": {
+    "key": "OVERSIRE-673",
+    "kind": "code",
+    "title": "Keep the changes of a merged review",
+    "machine": "mbp",
+    "state": "merged",
+    "round": 1,
+    "pending": 0,
+    "unanswered": 0,
+    "root": "/Users/fritz/Projects/oversire-workspace",
+    "group": ".wt/oversire-673",
+    "repos": [
+      {
+        "name": "cli",
+        "branch": "oversire-673/keep-the-changes",
+        "base": "main",
+        "ahead": 2,
+        "behind": 0,
+        "added": 120,
+        "removed": 9,
+        "files": 4,
+        "dirty": false,
+        "merge": "fastForward"
+      }
+    ],
+    "subitems": [],
+    "session": {
+      "state": "none",
+      "canSend": false
+    },
+    "updatedAt": "2026-12-05T10:30:00Z",
+    "mergedAt": "2026-12-05T10:30:00Z",
+    "landed": [
+      {
+        "name": "cli",
+        "path": "/Users/fritz/Projects/oversire-workspace/cli",
+        "base": "main",
+        "branch": "oversire-673/keep-the-changes",
+        "from": "1b9a0c42d7e5f3a8b6c4d2e0f1a3b5c7d9e1f302",
+        "to": "7c3d55b1e0a9f8d7c6b5a4938271605f4e3d2c1b",
+        "commits": 2,
+        "files": 4,
+        "added": 120,
+        "removed": 9,
+        "mode": "fastForward",
+        "source": "merge",
+        "ref": "refs/oversire/landed/oversire-673/cli",
+        "pushed": false
+      }
+    ]
+  },
+  "files": [
+    {
+      "repo": "cli",
+      "path": "review/landed.go",
+      "status": "A",
+      "added": 88,
+      "removed": 0,
+      "binary": false,
+      "viewed": false
+    },
+    {
+      "repo": "cli",
+      "path": "review/merge.go",
+      "status": "M",
+      "added": 22,
+      "removed": 5,
+      "binary": false,
+      "viewed": false
+    },
+    {
+      "repo": "cli",
+      "path": "wire/review.go",
+      "status": "M",
+      "added": 9,
+      "removed": 1,
+      "binary": false,
+      "viewed": false
+    },
+    {
+      "repo": "cli",
+      "path": "review/store.go",
+      "oldPath": "review/records.go",
+      "status": "R",
+      "added": 1,
+      "removed": 3,
+      "binary": false,
+      "viewed": false
+    }
+  ],
+  "comments": [],
+  "rounds": [
+    {
+      "n": 1,
+      "verdict": "approve",
+      "count": 0,
+      "submittedAt": "2026-12-05T10:20:00Z",
+      "delivery": "none"
+    }
+  ]
+}

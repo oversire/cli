@@ -5,6 +5,8 @@ import "testing"
 func TestReviewFixtures(t *testing.T) {
 	roundTrip[ReviewsPage](t, "reviews-page")
 	roundTrip[ReviewDetail](t, "review-detail")
+	roundTrip[BackfillRequest](t, "backfill-request")
+	roundTrip[BackfillResult](t, "backfill-result")
 	roundTrip[FileDiff](t, "file-diff")
 	roundTrip[CommentDraft](t, "comment-draft")
 	roundTrip[CommentEdit](t, "comment-edit")

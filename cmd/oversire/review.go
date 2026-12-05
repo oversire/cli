@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,8 @@ import (
 const reviewUsage = `usage:
   oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
   oversire review reply [--key K] <comment id> "<text>"
-  oversire review ls [--kind code|plan] [--json]
+  oversire review ls [--kind code|plan] [--merged] [--json]
+  oversire review backfill [--key K] [--dry-run] [--json]
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
 In pull request mode, ready pushes the branches and opens or updates the PRs. --title and --body-file set the title and the body of the PR.
 In pull request mode, merge waits for CI on all PRs and then merges them. --ci-only stops after CI.
@@ -47,6 +49,8 @@ func (c *cli) review(ctx context.Context, args []string) error {
 		return c.reviewList(ctx, args[1:])
 	case "merge":
 		return c.reviewMerge(ctx, args[1:])
+	case "backfill":
+		return c.reviewBackfill(ctx, args[1:])
 	case "show":
 		return c.reviewShow(ctx, args[1:])
 	case "diff":
@@ -269,6 +273,7 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review ls", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	kind := fs.String("kind", "", "code or plan; empty is both")
+	merged := fs.Bool("merged", false, "add the merged reviews")
 	asJSON := fs.Bool("json", false, "print the page as JSON")
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
@@ -280,9 +285,16 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	path := "/v1/reviews"
+	query := url.Values{}
 	if *kind != "" {
-		path += "?kind=" + url.QueryEscape(*kind)
+		query.Set("kind", *kind)
+	}
+	if *merged {
+		query.Set("merged", "1")
+	}
+	path := "/v1/reviews"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	var page wire.ReviewsPage
 	if err := d.call(ctx, "GET", path, nil, &page); err != nil {
@@ -306,6 +318,49 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	for _, np := range page.NotPushed {
 		fmt.Fprintf(c.out, "Not pushed: %s/%s %s has %d commits.\n", np.Root, np.Repo, np.Base, np.Ahead)
 	}
+	return nil
+}
+
+// reviewBackfill asks the daemon to find the landed range of its old merges.
+func (c *cli) reviewBackfill(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("review backfill", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	key := fs.String("key", "", "check this review again, even when it is done")
+	dry := fs.Bool("dry-run", false, "show what the backfill finds and write nothing")
+	asJSON := fs.Bool("json", false, "print the result as JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New(reviewUsage)}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	var res wire.BackfillResult
+	if err := d.call(ctx, "POST", "/v1/reviews/backfill", wire.BackfillRequest{Key: strings.ToUpper(*key), DryRun: *dry}, &res); err != nil {
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(c.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	short := func(s string) string { return s[:min(7, len(s))] }
+	for _, r := range res.Rows {
+		rng := "-"
+		if r.From != "" {
+			rng = short(r.From) + ".." + short(r.To)
+		}
+		line := fmt.Sprintf("%s  %s  %s  %s  %d", r.Key, cmp.Or(r.Repo, "-"), r.Source, rng, r.Commits)
+		if r.Reason != "" {
+			line += "  " + r.Reason
+		}
+		fmt.Fprintln(c.out, line)
+	}
+	note := ""
+	if *dry {
+		note = " Dry run: nothing is written."
+	}
+	fmt.Fprintf(c.out, "Checked %d, skipped %d.%s\n", res.Checked, res.Skipped, note)
 	return nil
 }
 
@@ -530,7 +585,10 @@ func parsePlan(key, root, text string) wire.PlanDoc {
 const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
                                                        hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
-  oversire review ls [--kind code|plan] [--json]       show the reviews of this machine
+  oversire review ls [--kind code|plan] [--merged] [--json]
+                                                       show the reviews of this machine; --merged adds the merged ones
+  oversire review backfill [--key K] [--dry-run] [--json]
+                                                       find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
                                                        merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
 `

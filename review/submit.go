@@ -26,6 +26,9 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 	if err != nil {
 		return wire.ReviewRound{}, err
 	}
+	if err := e.closed(kind, key); err != nil {
+		return wire.ReviewRound{}, err
+	}
 	dir, err := e.folder(ctx, kind, key)
 	if err != nil {
 		return wire.ReviewRound{}, err
@@ -124,6 +127,14 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 // Run sends the queued rounds: on each change in the book and each 30 s. It also runs the cache loop, which tells
 // review.changed for each group whose git state changed.
 func (e *Engine) Run(ctx context.Context) error {
+	go func() {
+		res, err := e.Backfill(ctx, wire.BackfillRequest{})
+		if err != nil {
+			e.Log.Warn("review backfill", "err", err)
+			return
+		}
+		e.Log.Info("review backfill", "checked", res.Checked, "skipped", res.Skipped, "rows", len(res.Rows))
+	}()
 	go e.cache.Run(ctx, func(key string) {
 		e.d.Notify(wire.ReviewEvent{Type: "review", Event: wire.EventReviewChanged, Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine})
 	})

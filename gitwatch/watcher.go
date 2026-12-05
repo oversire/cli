@@ -375,6 +375,9 @@ func (w *Watcher) row(ctx context.Context, r repo, ref string, e entry) bool {
 		p["worktree"] = wt
 	}
 	w.numstat(ctx, dir, e, p)
+	if kind == wire.KindGitMerge && !zero(e.old) {
+		p["from"] = e.old
+	}
 	if (kind == wire.KindGitMerge || kind == wire.KindGitPush) && !zero(e.old) {
 		if n, err := w.git.Run(ctx, dir, "rev-list", "--count", e.old+".."+e.new); err == nil {
 			if c, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {

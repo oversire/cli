@@ -29,6 +29,7 @@ func (rt *Routes) Routes() []server.Route {
 	}
 	return []server.Route{
 		member("GET /v1/reviews", rt.list),
+		local("POST /v1/reviews/backfill", rt.backfill),
 		member("GET /v1/reviews/{key}", rt.get),
 		member("GET /v1/reviews/{key}/diff", rt.diff),
 		member("POST /v1/reviews/{key}/comments", app(rt.addComment)),
@@ -51,7 +52,19 @@ func queryKind(r *http.Request) wire.ReviewKind { return wire.ReviewKind(r.URL.Q
 
 func (rt *Routes) list(w http.ResponseWriter, r *http.Request) {
 	page, err := rt.engine.List(r.Context(), queryKind(r), foldOf(r.URL.Query()))
+	if err == nil && r.URL.Query().Get("merged") == "1" && queryKind(r) != wire.ReviewPlan {
+		page.Reviews = append(page.Reviews, rt.engine.Merged(r.Context())...)
+	}
 	reply(w, http.StatusOK, page, err)
+}
+
+func (rt *Routes) backfill(w http.ResponseWriter, r *http.Request) {
+	var req wire.BackfillRequest
+	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &req) {
+		return
+	}
+	res, err := rt.engine.Backfill(r.Context(), req)
+	reply(w, http.StatusOK, res, err)
 }
 
 func (rt *Routes) get(w http.ResponseWriter, r *http.Request) {

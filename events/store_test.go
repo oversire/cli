@@ -406,3 +406,20 @@ func TestAppendAfterABadDraft(t *testing.T) {
 		t.Fatal("Append blocks after an error")
 	}
 }
+
+func TestQueryAllReadsKindsAcrossItems(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	rows := []wire.EventDraft{draft("git:1", "git.merge", "APP-1"), draft("git:2", "git.commit", "APP-1"), draft("git:3", "git.merge", "APP-2"),
+		draft("git:4", "git.merge", "")}
+	if _, err := s.Append(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.QueryAll(ctx, wire.EventQuery{Kinds: []string{"git.merge"}, Limit: 1})
+	if err != nil || ids(page) != "git:1" || !page.More {
+		t.Fatalf("%v %+v", err, page)
+	}
+	page, err = s.QueryAll(ctx, wire.EventQuery{Kinds: []string{"git.merge"}, After: page.Next})
+	if err != nil || ids(page) != "git:3" || page.More {
+		t.Fatalf("%v %+v", err, page)
+	}
+}

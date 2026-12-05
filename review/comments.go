@@ -34,6 +34,9 @@ func (e *Engine) AddComment(ctx context.Context, key string, d wire.CommentDraft
 	if err != nil {
 		return wire.ReviewComment{}, err
 	}
+	if err := e.closed(kind, key); err != nil {
+		return wire.ReviewComment{}, err
+	}
 	if err := checkText(d.Text, MaxText); err != nil {
 		return wire.ReviewComment{}, err
 	}
@@ -180,6 +183,19 @@ func (e *Engine) comment(key, cid string) (*record, int, error) {
 	return nil, 0, server.Refuse(server.NotFound, "%s has no comment %s.", key, cid)
 }
 
+// closed refuses a change to the code review of key after its merge. The review is read only.
+func (e *Engine) closed(kind wire.ReviewKind, key string) error {
+	if kind != wire.ReviewCode {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r := e.recs[id(kind, key)]; r != nil && r.MergedAt != nil {
+		return server.Refuse(server.Conflict, "The review of %s is merged. It is read only.", key)
+	}
+	return nil
+}
+
 // MarkViewed sets or clears the viewed mark of a file of the code review of key.
 // The mark keeps the content hash of the file. Get clears the mark when the file changes.
 func (e *Engine) MarkViewed(ctx context.Context, key string, m wire.ViewedMark) error {
@@ -188,6 +204,9 @@ func (e *Engine) MarkViewed(ctx context.Context, key string, m wire.ViewedMark) 
 	}
 	if m.Repo == "" || m.Path == "" {
 		return server.Refuse(server.Invalid, "A viewed mark needs a repo and a path.")
+	}
+	if err := e.closed(wire.ReviewCode, key); err != nil {
+		return err
 	}
 	var print string
 	if m.Viewed {
@@ -295,6 +314,7 @@ func (e *Engine) Ready(ctx context.Context, key string, rd wire.ReviewReady) (wi
 	r.Note, r.ReadyAt, r.Conflict, r.Approved = strings.TrimSpace(rd.Note), &now, false, false
 	if kind == wire.ReviewCode {
 		r.Root, r.MergedAt = g.Root, nil
+		r.Landed, r.Backfilled = nil, false
 		r.Mode, r.PRs = rd.Mode, slices.Clone(rd.PRs)
 		if r.Mode == wire.ReviewModeLocal {
 			r.Mode = ""

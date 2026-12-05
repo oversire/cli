@@ -1,0 +1,72 @@
+{
+  "reviews": [
+    {
+      "key": "OVERSIRE-673",
+      "kind": "code",
+      "title": "Keep the changes of a merged review",
+      "machine": "mbp",
+      "state": "merged",
+      "round": 1,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/Projects/oversire-workspace",
+      "group": ".wt/oversire-673",
+      "repos": [
+        { "name": "cli", "branch": "oversire-673/keep-the-changes", "base": "main", "ahead": 2, "behind": 0, "added": 120, "removed": 9, "files": 4, "dirty": false, "merge": "fastForward" }
+      ],
+      "subitems": [],
+      "session": { "state": "none", "canSend": false },
+      "updatedAt": "2026-12-05T10:30:00Z",
+      "mergedAt": "2026-12-05T10:30:00Z",
+      "landed": [
+        {
+          "name": "cli",
+          "path": "/Users/fritz/Projects/oversire-workspace/cli",
+          "base": "main",
+          "branch": "oversire-673/keep-the-changes",
+          "from": "1b9a0c42d7e5f3a8b6c4d2e0f1a3b5c7d9e1f302",
+          "to": "7c3d55b1e0a9f8d7c6b5a4938271605f4e3d2c1b",
+          "commits": 2,
+          "files": 4,
+          "added": 120,
+          "removed": 9,
+          "mode": "fastForward",
+          "source": "merge",
+          "ref": "refs/oversire/landed/oversire-673/cli",
+          "pushed": false
+        }
+      ]
+    },
+    {
+      "key": "BIG-3",
+      "kind": "code",
+      "title": "Export hours as CSV",
+      "machine": "mba",
+      "state": "merged",
+      "round": 0,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/BTD/big-timer",
+      "group": ".wt/big-3",
+      "repos": [],
+      "subitems": [],
+      "session": { "state": "none", "canSend": false },
+      "updatedAt": "2026-11-21T09:00:00Z",
+      "mode": "pr",
+      "mergedAt": "2026-11-21T09:00:00Z",
+      "prs": [
+        {
+          "repo": "Big-Time-Data/big-timer",
+          "folder": "big-timer",
+          "number": 214,
+          "url": "https://github.com/Big-Time-Data/big-timer/pull/214",
+          "branch": "big-3/export-csv",
+          "base": "main",
+          "headSha": "9d1e07a2c0ff",
+          "state": "merged"
+        }
+      ]
+    }
+  ],
+  "notPushed": []
+}

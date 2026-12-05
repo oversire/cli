@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/review.json",
   "title": "OverSire reviews",
-  "description": "The review gate (OVERSIRE-365). An agent ends a task with commits in its worktree group .wt/<key>, or with a plan. The daemon of the session machine finds each review, computes the diffs, keeps the pending comments and the rounds, sends a submitted batch to the session, and merges locally. It never pushes. Routes: /v1/reviews. Dates are ISO 8601 UTC.",
+  "description": "The review gate (OVERSIRE-365). An agent ends a task with commits in its worktree group .wt/<key>, or with a plan. The daemon of the session machine finds each review, computes the diffs, keeps the pending comments and the rounds, sends a submitted batch to the session, and merges locally. It never pushes. Routes: /v1/reviews. GET /v1/reviews?merged=1 adds the merged reviews. POST /v1/reviews/backfill (loopback only) finds the landed range of old merges. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
     "Date": { "type": "string", "format": "date-time" },
@@ -127,9 +127,75 @@
         "updatedAt": { "$ref": "#/$defs/Date" },
         "parts": { "description": "The groups of a folded parent row (GET ?fold=1): the sub-items in key order, then the parent when it has a group. Absent when the row is not folded.", "type": "array", "items": { "$ref": "#/$defs/ReviewPart" } },
         "mode": { "description": "How the review lands. Absent: local.", "$ref": "#/$defs/ReviewMode" },
-        "prs": { "description": "The pull requests of a review in pull request mode.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } }
+        "prs": { "description": "The pull requests of a review in pull request mode.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } },
+        "mergedAt": { "description": "The time of the merge. Only a merged review has it.", "$ref": "#/$defs/Date" },
+        "landed": { "description": "The commits that a local merge put into each base. Only a merged local review has it.", "type": "array", "items": { "$ref": "#/$defs/LandedRepo" } }
       },
       "required": ["key", "kind", "machine", "state", "round", "pending", "unanswered", "root", "repos", "subitems", "updatedAt"],
+      "additionalProperties": false
+    },
+    "LandedSource": {
+      "description": "How the daemon knows the landed range. merge: recorded at merge time. reflog: found in the reflog of the base, the range is exact. count: an estimate from the commit count, checked with rev-list. none: no range.",
+      "enum": ["merge", "reflog", "count", "none"]
+    },
+    "LandedRepo": {
+      "description": "The commits that one merge put into the base of one repo. The daemon keeps the range and a hidden ref at to (refs/oversire/landed/<key in lower case>/<name>). It never copies the diff.",
+      "type": "object",
+      "properties": {
+        "name": { "description": "The folder name in the root.", "type": "string", "minLength": 1 },
+        "path": { "description": "The absolute path of the primary checkout on the machine of the daemon.", "type": "string", "minLength": 1 },
+        "base": { "description": "The branch that the review merged into.", "type": "string", "minLength": 1 },
+        "branch": { "description": "The branch that the review merged.", "type": "string" },
+        "from": { "description": "The head of base before the merge. Absent when source is none.", "type": "string" },
+        "to": { "description": "The head of base after the merge.", "type": "string", "minLength": 1 },
+        "commits": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "added": { "type": "integer", "minimum": 0 },
+        "removed": { "type": "integer", "minimum": 0 },
+        "mode": { "enum": ["fastForward", "rebase"] },
+        "source": { "$ref": "#/$defs/LandedSource" },
+        "ref": { "description": "The hidden ref at to. Absent when the daemon could not write it.", "type": "string" },
+        "web": { "description": "The https URL of the GitHub origin of the repo. Absent for another host.", "type": "string", "pattern": "^https://" },
+        "pushed": { "description": "to is on origin/<base>, as the last local check saw it. The daemon does no fetch.", "type": "boolean" },
+        "reason": { "description": "Why the range is not known, when source is none.", "type": "string" }
+      },
+      "required": ["name", "path", "base", "to", "commits", "source", "pushed"],
+      "additionalProperties": false
+    },
+    "BackfillRequest": {
+      "description": "The body of POST /v1/reviews/backfill. The daemon checks its merged reviews that have no landed range. key checks one review again. dryRun writes nothing.",
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/Key" },
+        "dryRun": { "type": "boolean" }
+      },
+      "required": ["dryRun"],
+      "additionalProperties": false
+    },
+    "BackfillRow": {
+      "description": "One merge that the backfill found, or one merged review with no merge found (source none, no repo).",
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/Key" },
+        "repo": { "type": "string" },
+        "source": { "$ref": "#/$defs/LandedSource" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "commits": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string" }
+      },
+      "required": ["key", "source"],
+      "additionalProperties": false
+    },
+    "BackfillResult": {
+      "description": "The answer of POST /v1/reviews/backfill. checked: the merged reviews that the run examined. skipped: the merged reviews that it left alone (a pull request review, or one that is done).",
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/BackfillRow" } },
+        "checked": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["rows", "checked", "skipped"],
       "additionalProperties": false
     },
     "ReviewPart": {

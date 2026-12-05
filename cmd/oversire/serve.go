@@ -342,7 +342,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
-		Notify: func(ev wire.ReviewEvent) { srv.Notify(false, ev) }, Events: capt, Bindings: bindings})
+		Notify: func(ev wire.ReviewEvent) { srv.Notify(false, ev) }, Events: capt, Bindings: bindings, MergeRows: rows})
 	reviews.Log = c.log
 	srv.Handle(review.NewRoutes(reviews).Routes()...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)

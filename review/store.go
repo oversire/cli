@@ -33,6 +33,10 @@ type record struct {
 	Root     string     `json:"root,omitempty"`
 	Conflict bool       `json:"conflict,omitempty"`
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
+	// Landed holds the range that a local merge put into each base.
+	Landed []wire.LandedRepo `json:"landed,omitempty"`
+	// Backfilled is true after the start check of the landed range. A merge sets it too.
+	Backfilled bool `json:"backfilled,omitempty"`
 	// Mode is pr after a hand-off that opened pull requests. Empty: local.
 	Mode wire.ReviewMode `json:"mode,omitempty"`
 	PRs  []wire.ReviewPR `json:"prs,omitempty"`

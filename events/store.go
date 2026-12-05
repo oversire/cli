@@ -227,6 +227,11 @@ func (s *Store) Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, e
 	return s.page(ctx, where, args, q.Kinds, q.After, q.Limit)
 }
 
+// QueryAll gives the rows of all items after q.After, in seq order. Only the rows of q.Kinds come. It ignores q.Item and q.Tree.
+func (s *Store) QueryAll(ctx context.Context, q wire.EventQuery) (wire.EventPage, error) {
+	return s.page(ctx, "item IS NOT NULL AND item <> ''", nil, q.Kinds, q.After, q.Limit)
+}
+
 // Tail gives all rows after the seq after, for a home move and the CLI.
 func (s *Store) Tail(ctx context.Context, after int64, limit int) (wire.EventPage, error) {
 	return s.page(ctx, "1 = 1", nil, nil, after, limit)

@@ -123,6 +123,7 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 		g    group
 		repo wire.ReviewRepo
 		rm   wire.RepoMerge
+		from string
 	}
 	var rows []mergeRow
 	fail := func(pi, ri int, rm wire.RepoMerge, text string) {
@@ -195,17 +196,29 @@ parts:
 			merged = append(merged, done{primary, len(res.Repos)})
 			rm.Head, _ = git.Run(ctx, primary, "rev-parse", "--short", r.Base)
 			res.Repos = append(res.Repos, rm)
-			rows = append(rows, mergeRow{p.key, p.g, r, rm})
+			rows = append(rows, mergeRow{p.key, p.g, r, rm, old})
 		}
 	}
 	if res.Error == "" {
 		res.Merged = true
 		now := e.now()
+		landed := map[string][]wire.LandedRepo{}
+		shas := map[string]string{}
+		for _, m := range rows {
+			sha, _ := git.Run(ctx, m.g.primary(m.repo.Name), "rev-parse", m.rm.Head)
+			shas[m.key+"/"+m.repo.Name] = strings.TrimSpace(sha)
+			mode := "fastForward"
+			if m.rm.Result == wire.MergeRebased {
+				mode = "rebase"
+			}
+			landed[m.key] = append(landed[m.key], e.land(ctx, m.key, m.g, m.repo, m.from, shas[m.key+"/"+m.repo.Name], mode, wire.LandedMerge))
+		}
 		e.mu.Lock()
 		for _, p := range parts {
 			at := now
 			rec := e.rec(wire.ReviewCode, p.key)
 			rec.MergedAt, rec.Conflict, rec.Root = &at, false, p.g.Root
+			rec.Landed, rec.Backfilled = landed[p.key], true
 			e.changed(rec, wire.EventReviewMerged)
 		}
 		e.mu.Unlock()
@@ -221,15 +234,15 @@ parts:
 				}
 				names = append(names, m.repo.Name)
 				// The id is the one of the git watcher, so that its read of the reflog gives no second row.
-				sha, _ := git.Run(ctx, m.g.primary(m.repo.Name), "rev-parse", m.rm.Head)
+				sha := shas[m.key+"/"+m.repo.Name]
 				mode := "fastForward"
 				if m.rm.Result == wire.MergeRebased {
 					mode = "rebase"
 				}
-				e.eventBy(self.ID, p.key, "git:"+strings.TrimSpace(sha)+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
+				e.eventBy(self.ID, p.key, "git:"+sha+":refs/heads/"+m.repo.Base, wire.KindGitMerge, actor,
 					fmt.Sprintf("Merged %s into %s (%s)", m.repo.Branch, m.repo.Base, m.repo.Name),
-					map[string]any{"sha": strings.TrimSpace(sha), "ref": "refs/heads/" + m.repo.Base, "branch": m.repo.Branch, "mode": mode,
-						"commits": m.repo.Ahead, "worktree": m.g.primary(m.repo.Name)})
+					map[string]any{"sha": sha, "ref": "refs/heads/" + m.repo.Base, "branch": m.repo.Branch, "mode": mode,
+						"commits": m.repo.Ahead, "worktree": m.g.primary(m.repo.Name), "from": m.from})
 			}
 			if len(names) > 0 {
 				e.eventBy(self.ID, p.key, fmt.Sprintf("review:code:%s:shipped:%d", p.key, now.UnixMilli()), wire.KindItemShipped, actor,
@@ -258,6 +271,24 @@ parts:
 	}
 	res.NotPushed = e.notPushed(ctx, roots)
 	return res, nil
+}
+
+// land makes the landed entry of one merged repo: it writes the hidden ref and reads the counts, the web link and
+// the push state. A failed git call leaves its field empty.
+func (e *Engine) land(ctx context.Context, key string, g group, r wire.ReviewRepo, from, to, mode string, src wire.LandedSource) wire.LandedRepo {
+	path := g.primary(r.Name)
+	l := wire.LandedRepo{Name: r.Name, Path: path, Base: r.Base, Branch: r.Branch, From: from, To: to, Commits: r.Ahead, Mode: mode, Source: src}
+	if ref, ok := landedRef(key, r.Name); ok {
+		if err := e.d.Git.keep(ctx, path, ref, to); err != nil {
+			e.Log.Warn("review landed ref", "key", key, "repo", r.Name, "err", err)
+		} else {
+			l.Ref = ref
+		}
+	}
+	l.Files, l.Added, l.Removed = e.d.Git.stat(ctx, path, from, to)
+	l.Web = e.d.Git.webOf(ctx, path)
+	l.Pushed = e.d.Git.onOrigin(ctx, l)
+	return l
 }
 
 var errPRMode = server.Refuse(server.Conflict, "This review is a pull request. Run oversire review merge, which merges the PR on GitHub.")

@@ -159,6 +159,63 @@ type ReviewSummary struct {
 	// Mode is pr when the agent opened pull requests. Empty: local.
 	Mode ReviewMode `json:"mode,omitempty"`
 	PRs  []ReviewPR `json:"prs,omitempty"`
+	// MergedAt is the time of the merge. Landed holds the commits that a local merge put into each base.
+	MergedAt *time.Time   `json:"mergedAt,omitempty"`
+	Landed   []LandedRepo `json:"landed,omitempty"`
+}
+
+// LandedSource tells how the daemon knows a landed range.
+type LandedSource string
+
+const (
+	LandedMerge  LandedSource = "merge"  // recorded at merge time
+	LandedReflog LandedSource = "reflog" // found in the reflog of the base: exact
+	LandedCount  LandedSource = "count"  // estimated from the commit count and checked with rev-list
+	LandedNone   LandedSource = "none"   // no range
+)
+
+// LandedRepo is the range that one merge put into the base of one repo. The daemon keeps the range and never the diff.
+type LandedRepo struct {
+	Name    string       `json:"name"`
+	Path    string       `json:"path"`
+	Base    string       `json:"base"`
+	Branch  string       `json:"branch,omitempty"`
+	From    string       `json:"from,omitempty"`
+	To      string       `json:"to"`
+	Commits int          `json:"commits"`
+	Files   int          `json:"files,omitempty"`
+	Added   int          `json:"added,omitempty"`
+	Removed int          `json:"removed,omitempty"`
+	Mode    string       `json:"mode,omitempty"` // fastForward or rebase
+	Source  LandedSource `json:"source"`
+	Ref     string       `json:"ref,omitempty"`
+	Web     string       `json:"web,omitempty"`
+	Pushed  bool         `json:"pushed"`
+	Reason  string       `json:"reason,omitempty"`
+}
+
+// BackfillRequest is the body of POST /v1/reviews/backfill.
+type BackfillRequest struct {
+	Key    string `json:"key,omitempty"`
+	DryRun bool   `json:"dryRun"`
+}
+
+// BackfillRow is one merge that the backfill found, or one merged review with no merge found.
+type BackfillRow struct {
+	Key     string       `json:"key"`
+	Repo    string       `json:"repo,omitempty"`
+	Source  LandedSource `json:"source"`
+	From    string       `json:"from,omitempty"`
+	To      string       `json:"to,omitempty"`
+	Commits int          `json:"commits,omitempty"`
+	Reason  string       `json:"reason,omitempty"`
+}
+
+// BackfillResult is the answer of POST /v1/reviews/backfill.
+type BackfillResult struct {
+	Rows    []BackfillRow `json:"rows"`
+	Checked int           `json:"checked"`
+	Skipped int           `json:"skipped"`
 }
 
 // ReviewPart is one group of a folded parent row.

@@ -75,6 +75,15 @@ type Deps struct {
 	Events EventAdder
 	// Bindings gives the bound folder of a key. It can be nil: then only <root>/.wt/<key> is a group.
 	Bindings Bindings
+	// MergeRows gives the git.merge rows for the backfill of old merges. It can be nil: then the backfill reads only the reflogs.
+	MergeRows MergeRows
+}
+
+// MergeRows reads the git.merge rows of the events table (events.Store). Query reads the rows of one item.
+// QueryAll reads the rows of all items. The kinds, the cursor and the limit of the query apply to both.
+type MergeRows interface {
+	Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
+	QueryAll(ctx context.Context, q wire.EventQuery) (wire.EventPage, error)
 }
 
 // Bindings gives the worktree bindings of the home store (binding.Index).
@@ -97,6 +106,7 @@ type Engine struct {
 	d   Deps
 
 	send sync.Mutex
+	back sync.Mutex // one backfill at a time
 
 	cache *Cache
 
@@ -222,6 +232,13 @@ func (e *Engine) Get(ctx context.Context, key string, kind wire.ReviewKind, f Fo
 func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail, error) {
 	kind := wire.ReviewCode
 	d := wire.ReviewDetail{Files: []wire.ReviewFile{}, Comments: []wire.ReviewComment{}, Rounds: []wire.ReviewRound{}}
+	e.mu.Lock()
+	r := e.recs[id(kind, key)]
+	landed := r != nil && r.MergedAt != nil && len(r.Landed) > 0
+	e.mu.Unlock()
+	if landed {
+		e.refreshPushed(ctx, key)
+	}
 	g, ok := e.groupOf(ctx, key)
 	var repos []wire.ReviewRepo
 	var err error
@@ -231,6 +248,9 @@ func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail,
 		}
 	} else if d.Summary, ok = e.goneSummary(key); !ok {
 		return d, noGroup(key)
+	}
+	if landed {
+		return e.landedDetail(ctx, d, key)
 	}
 	viewed, stale := e.viewed(key)
 	prints := map[string]string{}
@@ -260,6 +280,35 @@ func (e *Engine) codeDetail(ctx context.Context, key string) (wire.ReviewDetail,
 	return d, nil
 }
 
+// landedDetail adds the files of the landed ranges to d. A range that is gone has no files, and the counts stay.
+func (e *Engine) landedDetail(ctx context.Context, d wire.ReviewDetail, key string) (wire.ReviewDetail, error) {
+	kind := wire.ReviewCode
+	e.mu.Lock()
+	entries := clone(e.recs[id(kind, key)].Landed)
+	e.mu.Unlock()
+	for _, l := range entries {
+		if l.From == "" {
+			continue
+		}
+		files, err := e.d.Git.landedFiles(ctx, l)
+		if server.NotFound.Of(err) {
+			e.Log.Debug("review landed files", "key", key, "repo", l.Name, "err", err)
+			continue
+		}
+		if err != nil {
+			return d, err
+		}
+		d.Files = append(d.Files, files...)
+	}
+	viewed, stale := e.viewed(key)
+	for i, f := range d.Files {
+		d.Files[i].Viewed = viewed[f.Repo+"/"+f.Path]
+		d.Files[i].ViewedStale = stale[f.Repo+"/"+f.Path]
+	}
+	e.addThread(&d, kind, key)
+	return d, nil
+}
+
 // addThread adds the comments and the rounds of the record of key to d.
 func (e *Engine) addThread(d *wire.ReviewDetail, kind wire.ReviewKind, key string) {
 	e.mu.Lock()
@@ -275,6 +324,18 @@ func (e *Engine) addThread(d *wire.ReviewDetail, kind wire.ReviewKind, key strin
 
 // Diff gives the diff of one file of the code review of key. full asks for the whole file.
 func (e *Engine) Diff(ctx context.Context, key, repo, path string, full bool) (wire.FileDiff, error) {
+	if l, ok := e.landed(key, repo); ok {
+		files, err := e.d.Git.landedFiles(ctx, l)
+		if err != nil {
+			return wire.FileDiff{}, err
+		}
+		for _, f := range files {
+			if f.Path == path {
+				return e.d.Git.landedDiff(ctx, l, f, full)
+			}
+		}
+		return wire.FileDiff{}, server.Refuse(server.NotFound, "The review %s has no changed file %s/%s.", key, repo, path)
+	}
 	g, r, err := e.repoOf(ctx, key, repo)
 	if err != nil {
 		return wire.FileDiff{}, err
@@ -368,6 +429,10 @@ func (e *Engine) goneSummary(key string) (wire.ReviewSummary, bool) {
 	}
 	s := wire.ReviewSummary{Key: key, Kind: wire.ReviewCode, Machine: e.d.Machine, Root: r.Root, Group: rel,
 		Repos: []wire.ReviewRepo{}, Subitems: []string{}}
+	for _, l := range r.Landed {
+		s.Repos = append(s.Repos, wire.ReviewRepo{Name: l.Name, Branch: l.Branch, Base: l.Base, Ahead: l.Commits, Added: l.Added,
+			Removed: l.Removed, Files: l.Files, Merge: wire.MergeFastForward})
+	}
 	e.fill(&s, r, wire.DaemonSession{}, wire.ReviewSession{State: wire.ReviewSessionNone}, time.Time{})
 	s.State = wire.ReviewMerged
 	return s, true
@@ -417,6 +482,10 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 	}
 	s.Round, s.Note, s.ReadyAt = len(r.Rounds), r.Note, r.ReadyAt
 	s.Mode, s.PRs = r.Mode, slices.Clone(r.PRs)
+	if r.MergedAt != nil {
+		t := *r.MergedAt
+		s.MergedAt, s.Landed = &t, clone(r.Landed)
+	}
 	for _, c := range r.Comments {
 		switch c.State {
 		case wire.CommentPending:

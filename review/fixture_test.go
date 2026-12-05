@@ -238,8 +238,10 @@ type rig struct {
 	bindings fakeBindings
 	events   []wire.ReviewEvent
 	rows     []wire.EventDraft
-	from     map[string]string // row id to the session that Add got
-	mu       sync.Mutex
+	// mergeRows gives the git.merge rows to the backfill. Set it before r.engine.
+	mergeRows MergeRows
+	from      map[string]string // row id to the session that Add got
+	mu        sync.Mutex
 }
 
 // fakeBindings are the worktree bindings by key.
@@ -307,7 +309,7 @@ func (r *rig) engine(roots ...string) *Engine {
 	e := NewEngine(Deps{Store: NewStore(r.store), Git: NewGit(run), Repos: fakeRepos{roots}, Sessions: r.book,
 		Sender: r.sender, Launcher: r.launch, Picker: fakePicker{}, Machine: "mbp", Order: Order{"oversire", "cli"},
 		Notify: func(ev wire.ReviewEvent) { r.mu.Lock(); r.events = append(r.events, ev); r.mu.Unlock() }, Clock: r.clock.now, Events: r,
-		Bindings: r.bindings})
+		Bindings: r.bindings, MergeRows: r.mergeRows})
 	e.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	return e
 }

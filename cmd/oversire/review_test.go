@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,10 @@ import (
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
+
+func init() {
+	coverRoute("POST /v1/reviews/backfill", "review backfill")
+}
 
 type noRepos struct{}
 
@@ -287,6 +292,72 @@ func TestReviewReadyPlan(t *testing.T) {
 	}
 }
 
+func TestReviewBackfillCommand(t *testing.T) {
+	var got []byte
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		gotPath = r.Method + " " + r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"rows":[{"key":"APP-1","repo":"app","source":"reflog","from":"1234567890","to":"abcdefabcdef","commits":2},` +
+			`{"key":"APP-2","source":"none","reason":"No merge."}],"checked":2,"skipped":1}`))
+	}))
+	defer srv.Close()
+	c, out, _ := testCLI(t, "")
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	off := false
+	cfg := config.ServeConfig{Port: port, Tailscale: &off}
+	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(context.Background(), []string{"review", "backfill", "--dry-run", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "POST /v1/reviews/backfill" || strings.TrimSpace(string(got)) != `{"dryRun":true}` {
+		t.Fatalf("%s %s", gotPath, got)
+	}
+	var res wire.BackfillResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res.Rows) != 2 || res.Checked != 2 || res.Skipped != 1 {
+		t.Fatalf("%v %s", err, out)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"review", "backfill", "--key", "app-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != `{"key":"APP-1","dryRun":false}` {
+		t.Fatalf("%s", got)
+	}
+	for _, want := range []string{"APP-1  app  reflog  1234567..abcdefa  2", "APP-2  -  none  -  0  No merge.", "Checked 2, skipped 1."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	var e *exitError
+	if err := c.dispatch(context.Background(), []string{"review", "backfill", "extra"}); !errors.As(err, &e) || e.code != 2 {
+		t.Errorf("extra argument: %v", err)
+	}
+}
+
+func TestReviewListMergedQuery(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"reviews":[],"notPushed":[]}`))
+	}))
+	defer srv.Close()
+	c, _, _ := testCLI(t, "")
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	off := false
+	cfg := config.ServeConfig{Port: port, Tailscale: &off}
+	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(context.Background(), []string{"review", "ls", "--merged"}); err != nil || gotQuery != "merged=1" {
+		t.Fatal(err, gotQuery)
+	}
+}
+
 func TestReviewUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	c.wd = t.TempDir()
@@ -299,6 +370,7 @@ func TestReviewUsage(t *testing.T) {
 		{"review", "ready", "--plan", "p.md", "--kind", "code"},
 		{"review", "ready"},
 		{"review", "reply", "c_1"},
+		{"review", "backfill", "--bogus"},
 	} {
 		var e *exitError
 		if err := c.dispatch(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
