@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -70,6 +71,9 @@ func newNode(t *testing.T, name string, clock *fakeClock) *node {
 				return
 			}
 			if ok {
+				if ap, err := netip.ParseAddrPort(req.RemoteAddr); err == nil {
+					c.Addr = ap.Addr().Unmap()
+				}
 				req = req.WithContext(server.WithCaller(req.Context(), c))
 			}
 			r.Handle(w, req)
@@ -356,5 +360,178 @@ func TestPeersWhenTailscaleDoesNotAnswer(t *testing.T) {
 	_ = json.NewDecoder(res.Body).Decode(&body)
 	if res.StatusCode != http.StatusServiceUnavailable || body.Error != "Tailscale does not answer: The Tailscale GUI failed to start" {
 		t.Fatal(res.StatusCode, body)
+	}
+}
+
+const staleAddr = "127.0.0.1:1"
+
+// join adds b to the group of a.
+func join(t *testing.T, a, b *node) {
+	t.Helper()
+	var inv wire.GroupInvite
+	a.local(t, http.MethodPost, "/v1/group/invites", map[string]any{}, &inv)
+	b.local(t, http.MethodPost, "/v1/group/enter", map[string]string{"host": inv.Via, "code": inv.Code}, nil)
+	rounds(t.Context(), 2, a, b)
+}
+
+// stale gives the record of n in the roster of a, with an address that no daemon holds.
+func stale(t *testing.T, a, n *node) wire.GroupMember {
+	t.Helper()
+	for _, m := range a.group(t).Members {
+		if m.Machine == n.name {
+			m.Addrs = []string{staleAddr}
+			return m
+		}
+	}
+	t.Fatal("no member", n.name)
+	return wire.GroupMember{}
+}
+
+func TestRoundPullsAMemberAtItsHostWhenTheAddressIsStale(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	self := b.store.Self()
+	self.Addrs = []string{staleAddr}
+	if err := b.store.EnsureCreated(self); err != nil {
+		t.Fatal(err)
+	}
+	a.syncer.round(t.Context())
+	if m := a.group(t).Members[1]; m.Machine != "b" || m.Addrs[0] != staleAddr {
+		t.Fatalf("a does not hold the stale record: %+v", m)
+	}
+	if err := b.store.SetHome("b"); err != nil {
+		t.Fatal(err)
+	}
+	a.syncer.round(t.Context())
+	if a.group(t).Home != "b" {
+		t.Fatal("a did not pull from b at its host")
+	}
+}
+
+func TestPullOneUsesThePokeAddress(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	m := stale(t, a, b)
+	m.Host = ""
+	if err := b.store.SetHome("b"); err != nil {
+		t.Fatal(err)
+	}
+	a.syncer.pullOne(t.Context(), m, netip.Addr{})
+	if a.group(t).Home == "b" {
+		t.Fatal("a pulled without an address")
+	}
+	a.syncer.pullOne(t.Context(), m, netip.MustParseAddr("127.0.0.1"))
+	if a.group(t).Home != "b" {
+		t.Fatal("a did not pull at the poke address")
+	}
+}
+
+func TestPokeCarriesTheCallerAddress(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	a.syncer.pokeAll(t.Context())
+	select {
+	case p := <-b.syncer.pokes:
+		if p.machine != "a" || p.addr != netip.MustParseAddr("127.0.0.1") {
+			t.Fatalf("%+v", p)
+		}
+	default:
+		t.Fatal("no poke")
+	}
+}
+
+func TestAFallbackThatIsAnotherDaemonIsNotUsed(t *testing.T) {
+	clock := newClock()
+	a, b, c := newNode(t, "a", clock), newNode(t, "b", clock), newNode(t, "c", clock)
+	join(t, a, b)
+	join(t, a, c)
+	m := stale(t, a, b)
+	_, cPort, _ := net.SplitHostPort(c.addr())
+	m.Port, _ = strconv.Atoi(cPort)
+	if err := c.store.SetHome("c"); err != nil {
+		t.Fatal(err)
+	}
+	if unauthorized, err := a.syncer.pull(t.Context(), m, memberURLs(m, netip.Addr{}, nil)); err == nil || unauthorized {
+		t.Fatalf("unauthorized %v, err %v", unauthorized, err)
+	}
+	if a.group(t).Home == "c" {
+		t.Fatal("a took the roster of another daemon")
+	}
+}
+
+func TestSendTriesTheNextAddress(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	self := b.store.Self()
+	self.Addrs = []string{staleAddr}
+	if err := b.store.EnsureCreated(self); err != nil {
+		t.Fatal(err)
+	}
+	a.syncer.round(t.Context())
+	a.syncer.send(t.Context(), "/v1/group/poke", map[string]string{})
+	select {
+	case p := <-b.syncer.pokes:
+		if p.machine != "a" {
+			t.Fatalf("%+v", p)
+		}
+	default:
+		t.Fatal("b got no poke")
+	}
+}
+
+// withAddrs makes the syncer of n write the addresses at each round. The loopback address stays first for the dials of the test.
+func withAddrs(n *node, addrs ...string) {
+	n.syncer.WithSelfAddrs(func(context.Context) ([]netip.Addr, error) {
+		out := []netip.Addr{}
+		for _, a := range addrs {
+			out = append(out, netip.MustParseAddr(a))
+		}
+		return out, nil
+	})
+}
+
+func TestRoundRefreshesTheSelfAddrs(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	converged(t, a, b)
+	before := a.group(t).Version
+	withAddrs(a, "fd7a:115c:a1e0::1", "127.0.0.1", "100.97.81.23")
+	a.syncer.round(t.Context())
+	want := []string{"127.0.0.1", "100.97.81.23", "fd7a:115c:a1e0::1"}
+	if g := a.group(t); g.Version != before+1 || !slices.Equal(g.Members[0].Addrs, want) || !slices.Equal(a.store.Self().Addrs, want) {
+		t.Fatalf("v%d, before v%d: %+v", g.Version, before, g.Members[0])
+	}
+	a.syncer.round(t.Context())
+	if v := a.group(t).Version; v != before+1 {
+		t.Fatalf("the same addresses raised the version to %d", v)
+	}
+	rounds(t.Context(), 1, b)
+	converged(t, a, b)
+}
+
+// Both changes make the same version. The lower machine name wins the home, and each member keeps its own addresses.
+func TestSelfAddrsAndAHomeChangeAtTheSameVersionConverge(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	converged(t, a, b)
+	withAddrs(b, "127.0.0.1", "100.97.81.23")
+	b.syncer.refreshSelf(t.Context())
+	if err := a.store.SetHome("b"); err != nil {
+		t.Fatal(err)
+	}
+	if a.group(t).Version != b.group(t).Version {
+		t.Fatal("the versions differ")
+	}
+	rounds(t.Context(), 3, a, b)
+	converged(t, a, b)
+	g := a.group(t)
+	if g.Home != "b" || !slices.Equal(g.Members[1].Addrs, []string{"127.0.0.1", "100.97.81.23"}) {
+		t.Fatalf("%+v", g)
 	}
 }

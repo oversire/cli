@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ import (
 const (
 	// SyncEvery is the time between two pulls of the roster of each member.
 	SyncEvery = 60 * time.Second
-	// ProbeTimeout is the time limit of one whoami probe in Discover.
+	// ProbeTimeout is the time limit of one whoami probe, in Discover and before a dial of an address that is not in the roster.
 	ProbeTimeout = time.Second
 )
 
@@ -29,8 +30,18 @@ type Syncer struct {
 	tailnet func(context.Context) ([]server.Peer, error)
 	log     *slog.Logger
 	every   time.Duration
-	pokes   chan string
+	pokes   chan poke
 	takers  []HomeTaker
+
+	selfAddrs func(context.Context) ([]netip.Addr, error)
+	mu        sync.Mutex
+	logged    map[string]bool // "machine base" pairs that the log named
+}
+
+// poke is a call of POST /v1/group/poke: the machine and the address that it called from.
+type poke struct {
+	machine string
+	addr    netip.Addr
 }
 
 // NewSyncer makes a syncer. tailnet gives the peers for discovery (server.Tailnet.Peers); nil means no discovery.
@@ -39,7 +50,7 @@ func NewSyncer(store *Store, tailnet func(context.Context) ([]server.Peer, error
 		log = slog.Default()
 	}
 	return &Syncer{store: store, peers: peerClient{&http.Client{Timeout: 10 * time.Second}}, tailnet: tailnet, log: log,
-		every: SyncEvery, pokes: make(chan string, 16)}
+		every: SyncEvery, pokes: make(chan poke, 16), logged: map[string]bool{}}
 }
 
 // Run pulls from all members at the start and each SyncEvery, pokes the members after a local change,
@@ -57,9 +68,9 @@ func (s *Syncer) Run(ctx context.Context) error {
 		case <-s.store.Changed():
 			s.pushRekey(ctx)
 			s.pokeAll(ctx)
-		case machine := <-s.pokes:
-			if m, ok := s.member(machine); ok {
-				s.pullOne(ctx, m)
+		case p := <-s.pokes:
+			if m, ok := s.member(p.machine); ok {
+				s.pullOne(ctx, m, p.addr)
 			}
 		}
 	}
@@ -87,11 +98,16 @@ func (s *Syncer) member(machine string) (wire.GroupMember, bool) {
 // round pulls from each member. When each member that answers refuses the credential of this machine,
 // the machine was removed: it resets to a new group of one.
 func (s *Syncer) round(ctx context.Context) {
+	s.refreshSelf(ctx)
 	s.pushRekey(ctx)
 	others := s.others()
+	if len(others) == 0 {
+		return
+	}
+	peers := s.livePeers(ctx)
 	answered, refused := 0, 0
 	for _, m := range others {
-		unauthorized, err := s.pull(ctx, m)
+		unauthorized, err := s.pull(ctx, m, memberURLs(m, netip.Addr{}, peers))
 		switch {
 		case errors.Is(err, ErrRemoved):
 			s.reset("removed in the roster of " + m.Machine)
@@ -110,8 +126,8 @@ func (s *Syncer) round(ctx context.Context) {
 	}
 }
 
-func (s *Syncer) pullOne(ctx context.Context, m wire.GroupMember) {
-	if _, err := s.pull(ctx, m); errors.Is(err, ErrRemoved) {
+func (s *Syncer) pullOne(ctx context.Context, m wire.GroupMember, hint netip.Addr) {
+	if _, err := s.pull(ctx, m, memberURLs(m, hint, s.livePeers(ctx))); errors.Is(err, ErrRemoved) {
 		s.reset("removed in the roster of " + m.Machine)
 	}
 }
@@ -123,42 +139,140 @@ func (s *Syncer) reset(why string) {
 	}
 }
 
-// pull gets the roster of m and merges it. unauthorized is true when m refuses each credential of this machine.
-func (s *Syncer) pull(ctx context.Context, m wire.GroupMember) (unauthorized bool, err error) {
-	base := memberURL(m.Addrs, m.Host, m.Port)
-	for _, token := range s.store.Tokens() {
-		var g wire.Group
-		code, err := s.peers.do(ctx, http.MethodGet, base+"/v1/group", token, nil, &g)
-		if code == http.StatusUnauthorized {
-			unauthorized = true
+// pull gets the roster of m from the first candidate that answers, and merges it.
+// unauthorized is true when a candidate from the roster or a poke refuses each credential of this machine.
+func (s *Syncer) pull(ctx context.Context, m wire.GroupMember, cands []candidate) (unauthorized bool, err error) {
+	_, code, err := s.reach(ctx, m, cands, func(base string) (int, error) {
+		code := 0
+		for _, token := range s.store.Tokens() {
+			var g wire.Group
+			c, err := s.peers.do(ctx, http.MethodGet, base+"/v1/group", token, nil, &g)
+			if c == http.StatusUnauthorized {
+				code = c
+				continue
+			}
+			if err != nil {
+				return c, err
+			}
+			s.store.Seen(m.Machine)
+			if _, err := s.store.Merge(m.Machine, g); err != nil && !errors.Is(err, ErrOtherGroup) {
+				return c, err
+			}
+			return c, nil
+		}
+		return code, nil
+	})
+	return code == http.StatusUnauthorized, err
+}
+
+// reach calls each candidate in order, until one gives an HTTP answer. It returns that answer.
+// A candidate with verify must name m in whoami first. A transport error, or a 401 from a candidate with verify, goes to the next.
+func (s *Syncer) reach(ctx context.Context, m wire.GroupMember, cands []candidate, call func(base string) (code int, err error)) (base string, code int, err error) {
+	err = fmt.Errorf("no address for %s", m.Machine)
+	for _, c := range cands {
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+		if c.verify && !s.verified(ctx, m, c.base) {
+			err = fmt.Errorf("%s does not answer as %s", c.base, m.Machine)
 			continue
 		}
-		if err != nil {
-			return false, err
+		code, callErr := call(c.base)
+		switch {
+		case code == 0 && callErr != nil:
+			err = callErr
+		case code == http.StatusUnauthorized && c.verify:
+			err = fmt.Errorf("%s refuses the credential", c.base)
+		default:
+			s.logFallback(m, c.base)
+			return c.base, code, callErr
 		}
-		s.store.Seen(m.Machine)
-		if _, err := s.store.Merge(m.Machine, g); err != nil && !errors.Is(err, ErrOtherGroup) {
-			return false, err
-		}
-		return false, nil
 	}
-	return unauthorized, nil
+	return "", 0, err
+}
+
+// verified tells if the daemon at base is machine m of the group of this machine.
+func (s *Syncer) verified(ctx context.Context, m wire.GroupMember, base string) bool {
+	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	defer cancel()
+	var info wire.DaemonInfo
+	if _, err := s.peers.do(ctx, http.MethodGet, base+"/v1/whoami", "", nil, &info); err != nil {
+		return false
+	}
+	id, _ := s.store.Info()
+	return info.Machine == m.Machine && info.Group == id
+}
+
+// logFallback names a base that is not the first stored address of m. It writes one line for each machine and base.
+func (s *Syncer) logFallback(m wire.GroupMember, base string) {
+	if base == memberURL(m.Addrs, m.Host, m.Port) {
+		return
+	}
+	key := m.Machine + " " + base
+	s.mu.Lock()
+	seen := s.logged[key]
+	s.logged[key] = true
+	s.mu.Unlock()
+	if !seen {
+		s.log.Info("group: member reached at another address", "member", m.Machine, "base", base)
+	}
+}
+
+// livePeers gives the peers of the tailnet, or nil without Tailscale.
+func (s *Syncer) livePeers(ctx context.Context) []server.Peer {
+	if s.tailnet == nil {
+		return nil
+	}
+	peers, err := s.tailnet(ctx)
+	if err != nil {
+		s.log.Debug("group: tailnet peers", "err", err)
+		return nil
+	}
+	return peers
 }
 
 // send calls each member with the first credential that it accepts.
 func (s *Syncer) send(ctx context.Context, path string, body any) {
-	for _, m := range s.others() {
-		base := memberURL(m.Addrs, m.Host, m.Port)
-		for _, token := range s.store.Tokens() {
-			code, err := s.peers.do(ctx, http.MethodPost, base+path, token, body, nil)
-			if code == http.StatusUnauthorized {
-				continue
+	others := s.others()
+	if len(others) == 0 {
+		return
+	}
+	peers := s.livePeers(ctx)
+	for _, m := range others {
+		_, _, err := s.reach(ctx, m, memberURLs(m, netip.Addr{}, peers), func(base string) (int, error) {
+			code := 0
+			for _, token := range s.store.Tokens() {
+				c, err := s.peers.do(ctx, http.MethodPost, base+path, token, body, nil)
+				if c == http.StatusUnauthorized {
+					code = c
+					continue
+				}
+				return c, err
 			}
-			if err != nil {
-				s.log.Debug("group call failed", "member", m.Machine, "path", path, "err", err)
-			}
-			break
+			return code, nil
+		})
+		if err != nil {
+			s.log.Debug("group call failed", "member", m.Machine, "path", path, "err", err)
 		}
+	}
+}
+
+// WithSelfAddrs sets the source of the addresses of this machine. Each round writes them to the roster.
+func (s *Syncer) WithSelfAddrs(f func(context.Context) ([]netip.Addr, error)) *Syncer {
+	s.selfAddrs = f
+	return s
+}
+
+func (s *Syncer) refreshSelf(ctx context.Context) {
+	if s.selfAddrs == nil {
+		return
+	}
+	addrs, err := s.selfAddrs(ctx)
+	if err != nil || len(addrs) == 0 {
+		return
+	}
+	if _, err := s.store.SetSelfAddrs(addrStrings(addrs)); err != nil {
+		s.log.Warn("group: save the addresses of this machine", "err", err)
 	}
 }
 
@@ -205,12 +319,16 @@ func (s *Syncer) takeHome(ctx context.Context, machine string) (homeMove, error)
 	if !isMember {
 		return out, nil
 	}
+	base := memberURL(old.Addrs, old.Host, old.Port)
+	if c := memberURLs(old, netip.Addr{}, s.livePeers(ctx)); len(c) > 0 {
+		base = c[0].base
+	}
 	token := ""
 	if t := s.store.Tokens(); len(t) > 0 {
 		token = t[0]
 	}
 	for _, t := range s.takers {
-		n, offline, err := t.TakeHome(ctx, memberURL(old.Addrs, old.Host, old.Port), token)
+		n, offline, err := t.TakeHome(ctx, base, token)
 		if err != nil {
 			return out, fmt.Errorf("group: copy the state of %s: %w", old.Machine, err)
 		}
@@ -281,7 +399,7 @@ func (s *Syncer) Routes() []server.Route {
 				return
 			}
 			select {
-			case s.pokes <- c.Machine:
+			case s.pokes <- poke{c.Machine, c.Addr}:
 			default:
 			}
 			server.WriteJSON(w, http.StatusOK, ok)
