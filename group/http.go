@@ -9,11 +9,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
 )
 
 // Errors of the join flows. statusOf maps them to HTTP status codes.
@@ -138,6 +141,93 @@ func memberURL(addrs []string, host string, port int) string {
 		return Endpoint(addrs[0], port)
 	}
 	return Endpoint(host, port)
+}
+
+// candidate is one base URL to dial a member. verify is true when the member record does not hold it
+// and the poke did not come from it: whoami must name the member first.
+type candidate struct {
+	base   string
+	verify bool
+}
+
+// memberURLs gives the base URLs to dial m, in order: the address of a poke, the live addresses of the matching
+// tailnet peer, the stored addresses, the MagicDNS name, the short host name. A base appears one time.
+func memberURLs(m wire.GroupMember, hint netip.Addr, peers []server.Peer) []candidate {
+	var out []candidate
+	add := func(host string, verify bool) {
+		if host == "" {
+			return
+		}
+		base := Endpoint(host, m.Port)
+		if !slices.ContainsFunc(out, func(c candidate) bool { return c.base == base }) {
+			out = append(out, candidate{base, verify})
+		}
+	}
+	if hint.IsValid() {
+		add(hint.String(), false)
+	}
+	peer, found := matchPeer(m, peers)
+	if found {
+		for _, a := range orderAddrs(addrStrings(peer.Addrs)) {
+			add(a, !slices.Contains(m.Addrs, a))
+		}
+	}
+	for _, a := range m.Addrs {
+		add(a, false)
+	}
+	if found {
+		add(peer.DNS, true)
+	}
+	add(shortName(m.Host), true)
+	return out
+}
+
+func addrStrings(addrs []netip.Addr) []string {
+	out := make([]string, len(addrs))
+	for i, a := range addrs {
+		out[i] = a.String()
+	}
+	return out
+}
+
+// matchPeer finds the tailnet peer of m: a shared address first, then the name (case-insensitive).
+// An online peer wins over an offline one.
+func matchPeer(m wire.GroupMember, peers []server.Peer) (server.Peer, bool) {
+	names := []string{shortName(m.Machine), shortName(m.Host)}
+	named := func(p server.Peer) bool {
+		label, _, _ := strings.Cut(p.DNS, ".")
+		return slices.ContainsFunc(names, func(n string) bool {
+			return n != "" && (strings.EqualFold(n, p.Name) || strings.EqualFold(n, label))
+		})
+	}
+	sharesAddr := func(p server.Peer) bool {
+		return slices.ContainsFunc(p.Addrs, func(a netip.Addr) bool { return slices.Contains(m.Addrs, a.String()) })
+	}
+	for _, match := range []func(server.Peer) bool{sharesAddr, named} {
+		var best server.Peer
+		found := false
+		for _, p := range peers {
+			if match(p) && (!found || p.Online && !best.Online) {
+				best, found = p, true
+			}
+		}
+		if found {
+			return best, true
+		}
+	}
+	return server.Peer{}, false
+}
+
+// shortName gives host without its domain. An IP literal, a host:port and a .ts.net name stay.
+func shortName(host string) string {
+	if strings.Contains(host, ":") || strings.HasSuffix(host, ".ts.net") {
+		return host
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return host
+	}
+	short, _, _ := strings.Cut(host, ".")
+	return short
 }
 
 // via gives host, plus the port when it is not the default port.

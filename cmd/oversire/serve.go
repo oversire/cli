@@ -149,6 +149,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		}
 	}, time.Now)
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
+	if serveCfg.UseTailscale() {
+		syncer.WithSelfAddrs(tailnet.Addrs)
+	}
 	oplog, err := homestore.Open(filepath.Join(data, "store.db"), time.Now)
 	if err != nil {
 		return nil, err

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -357,5 +358,74 @@ func TestMemberEndpoint(t *testing.T) {
 	}
 	if got := s.Members(); len(got) != 2 {
 		t.Fatalf("members %+v", got)
+	}
+}
+
+func TestSetSelfAddrs(t *testing.T) {
+	clock := newClock()
+	s, _ := newTestStore(t, clock, "mbp")
+	before, _ := s.Snapshot()
+	<-s.Changed()
+
+	if changed, err := s.SetSelfAddrs(nil); changed || err != nil {
+		t.Fatal("empty list:", changed, err)
+	}
+	if changed, err := s.SetSelfAddrs([]string{"100.64.0.1"}); changed || err != nil {
+		t.Fatal("same list:", changed, err)
+	}
+	select {
+	case <-s.Changed():
+		t.Fatal("a signal without a change")
+	default:
+	}
+
+	clock.Add(time.Minute)
+	changed, err := s.SetSelfAddrs([]string{"fd7a::1", "100.97.81.23"})
+	if !changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	g, _ := s.Snapshot()
+	want := []string{"100.97.81.23", "fd7a::1"}
+	if g.Version != before.Version+1 || !slices.Equal(g.Members[0].Addrs, want) || !slices.Equal(s.Self().Addrs, want) {
+		t.Fatalf("%+v", g)
+	}
+	if !g.Members[0].JoinedAt.Equal(before.Members[0].JoinedAt) {
+		t.Fatal("JoinedAt changed")
+	}
+	select {
+	case <-s.Changed():
+	default:
+		t.Fatal("no signal")
+	}
+
+	// The same addresses in another order change nothing.
+	if changed, err := s.SetSelfAddrs([]string{"100.97.81.23", "fd7a::1"}); changed || err != nil {
+		t.Fatal("same list again:", changed, err)
+	}
+	if g2, _ := s.Snapshot(); g2.Version != g.Version {
+		t.Fatal("the version rose")
+	}
+
+	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
+	if changed, err := empty.SetSelfAddrs([]string{"100.1.1.1"}); changed || err != nil {
+		t.Fatal("no group:", changed, err)
+	}
+}
+
+func TestEnsureCreatedOrdersTheSelfAddrs(t *testing.T) {
+	clock := newClock()
+	s, _ := newTestStore(t, clock, "mbp")
+	self := member("mbp")
+	self.Addrs = []string{"fd7a::1", "100.64.0.1"}
+	if err := s.EnsureCreated(self); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.Snapshot()
+	v := g.Version
+	if err := s.EnsureCreated(self); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.Snapshot(); g.Version != v || !slices.Equal(g.Members[0].Addrs, []string{"100.64.0.1", "fd7a::1"}) {
+		t.Fatalf("%+v", g)
 	}
 }

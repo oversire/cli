@@ -3,6 +3,7 @@
 package group
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -162,6 +164,7 @@ func (s *Store) ensureLocked(self wire.GroupMember) error {
 		self.JoinedAt = now
 	}
 	before := s.self.Machine
+	self.Addrs = orderAddrs(self.Addrs)
 	s.self = self
 	if s.g != nil {
 		i := slices.IndexFunc(s.g.Members, func(m wire.GroupMember) bool { return m.Machine == self.Machine })
@@ -198,6 +201,40 @@ func (s *Store) ensureLocked(self wire.GroupMember) error {
 		return err
 	}
 	return s.commitLocked(true)
+}
+
+// orderAddrs puts the IPv4 addresses first, then the others. Each part keeps its order.
+func orderAddrs(addrs []string) []string {
+	out := slices.Clone(addrs)
+	slices.SortStableFunc(out, func(a, b string) int {
+		return cmp.Compare(isIPv4(b), isIPv4(a))
+	})
+	return out
+}
+
+func isIPv4(s string) int {
+	if a, err := netip.ParseAddr(s); err == nil && a.Unmap().Is4() {
+		return 1
+	}
+	return 0
+}
+
+// SetSelfAddrs sets the addresses of this machine in its member entry. changed is true when the list differs:
+// the version then goes up, and the syncer pokes the members. Only a member writes its own addresses.
+func (s *Store) SetSelfAddrs(addrs []string) (changed bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	addrs = orderAddrs(addrs)
+	if s.g == nil || len(addrs) == 0 {
+		return false, nil
+	}
+	i := slices.IndexFunc(s.g.Members, func(m wire.GroupMember) bool { return m.Machine == s.self.Machine })
+	if i < 0 || slices.Equal(s.g.Members[i].Addrs, addrs) {
+		return false, nil
+	}
+	s.self.Addrs = addrs
+	s.g.Members[i].Addrs = addrs
+	return true, s.commitLocked(true)
 }
 
 // Snapshot gives a copy of the group. ok is false before the group exists.
