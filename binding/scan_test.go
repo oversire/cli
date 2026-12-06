@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -199,8 +200,8 @@ func TestScannerReadsAfterASessionUpdate(t *testing.T) {
 	now := time.Unix(100, 0)
 	g := &fakeGit{}
 	marks := &fakeMarks{m: map[string]gitwatch.Mark{}}
-	live := fakeSessions{{ID: "s1", Cwd: "/w/a/sub", UpdatedAt: now.Add(-time.Second)}}
-	s := NewScanner(fakeList{wt("/w/a", "a")}, g, marks.read, live, func() time.Time { return now })
+	live := fakeSessions{{ID: "s1", Cwd: filepath.FromSlash("/w/a/sub"), UpdatedAt: now.Add(-time.Second)}}
+	s := NewScanner(fakeList{wt(filepath.FromSlash("/w/a"), "a")}, g, marks.read, live, func() time.Time { return now })
 	s.Worktrees(context.Background(), false, "")
 
 	calls := g.count()
