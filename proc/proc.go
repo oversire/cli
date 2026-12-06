@@ -35,7 +35,7 @@ type Logged struct {
 	log *slog.Logger
 
 	mu   sync.Mutex
-	last map[string]string // the failure of each command line
+	last map[string]string // the failure of each full command line
 }
 
 func NewLogged(log *slog.Logger) *Logged {
@@ -47,7 +47,7 @@ func (l *Logged) Run(ctx context.Context, exe string, args []string, stdin []byt
 	out, errOut, err := Local{}.Run(ctx, exe, args, stdin)
 	line := short(args)
 	a := []any{"exe", filepath.Base(exe), "args", line, "ms", time.Since(start).Milliseconds()}
-	key := exe + " " + line
+	key := exe + "\x00" + strings.Join(args, "\x00")
 	if err == nil {
 		l.seen(key, "")
 		l.log.Debug("command", a...)

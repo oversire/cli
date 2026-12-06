@@ -45,6 +45,28 @@ func TestLoggedWritesAFailureOnce(t *testing.T) {
 	}
 }
 
+// Two folders with the same first 80 characters are two command lines.
+func TestLoggedKeysOnTheFullArgs(t *testing.T) {
+	unix(t)
+	var buf bytes.Buffer
+	l := NewLogged(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	base := strings.Repeat("x", 90)
+	run := func(dir string) {
+		_, _, _ = l.Run(context.Background(), "/bin/sh", []string{"-c", `echo "$0" >&2; exit 3`, base + dir}, nil)
+	}
+	for range 2 {
+		run("a")
+		run("b")
+	}
+	var levels []string
+	for _, ln := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		levels = append(levels, strings.Fields(ln)[1])
+	}
+	if got := strings.Join(levels, " "); got != "level=WARN level=WARN level=DEBUG level=DEBUG" {
+		t.Fatalf("levels %q\n%s", got, buf.String())
+	}
+}
+
 func TestLoggedNoExe(t *testing.T) {
 	var buf bytes.Buffer
 	l := NewLogged(slog.New(slog.NewTextHandler(&buf, nil)))
