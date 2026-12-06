@@ -43,7 +43,11 @@ func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logg
 		}
 	}
 	var list struct{ Terminals []terminal }
-	if err := o.callInto(ctx, 20*time.Second, &list, "terminal", "list", "--limit", "1000"); err != nil {
+	if s, ok := o.firstRead(ctx); ok && len(s.Terminals) < gateLimit {
+		for _, t := range s.Terminals {
+			list.Terminals = append(list.Terminals, terminal{Handle: t.Handle, Title: t.Title, Orphaned: t.Orphaned})
+		}
+	} else if err := o.callInto(ctx, 20*time.Second, &list, "terminal", "list", "--limit", "1000"); err != nil {
 		log.Warn("retire worker: list terminals", "err", err)
 		return
 	}
@@ -53,4 +57,15 @@ func (o *Orca) RetireWorkers(ctx context.Context, journal string, log *slog.Logg
 			log.Info("retire worker: close coordinator", "terminal", t.Handle, "err", err)
 		}
 	}
+}
+
+// firstRead waits up to 20 s for the first shared read. ok is false with no gate.
+func (o *Orca) firstRead(ctx context.Context) (State, bool) {
+	if o.gate == nil {
+		return State{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	s, err := o.gate.First(ctx)
+	return s, err == nil
 }

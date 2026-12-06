@@ -24,8 +24,8 @@ import (
 	"github.com/oversire/cli/runtime/oversire"
 )
 
-// orcaPoll is the time between two reads of the Orca state by the orca backend of the visor.
-const orcaPoll = 3 * time.Second
+// orcaPoll is the tick of the orca backend of the visor. The gate starts a read only when one is due.
+const orcaPoll = 2 * time.Second
 
 // visorHome is <data>/visor. The daemon and the command oversire visor use it.
 func visorHome() (string, error) {
@@ -102,6 +102,7 @@ type localSessions struct {
 	visor  *agentvisor.Visor
 	rt     *oversire.Runtime
 	orca   *vorca.Backend // nil when this machine has no Orca CLI
+	gate   *orca.PollGate // the shared Orca read; nil with no Orca
 	polled atomic.Pointer[func()]
 	sock   string
 	log    *slog.Logger
@@ -114,8 +115,9 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 	var backends []agentvisor.Backend
 	if exe, ok := orca.FindCLI(); ok {
 		// The backend follows the Orca sessions of the visor and adopts the agents that the user starts in Orca.
+		l.gate = orca.NewPollGate(vorca.ExecRunner{}, time.Now)
 		b, err := vorca.New(vorca.Options{
-			CLI: vorca.NewCLI(exe, nil), Dir: filepath.Join(home, "orca"), Poll: orcaPoll, Discover: true,
+			CLI: vorca.NewCLI(exe, l.gate), Dir: filepath.Join(home, "orca"), Poll: orcaPoll, Discover: true,
 			Logger: c.log.With("source", "visor-orca"),
 			OnPoll: func() {
 				if f := l.polled.Load(); f != nil {
@@ -152,9 +154,12 @@ func (c *cli) openSessions(ctx context.Context, cfg config.Config, data string, 
 // useOrca runs the sessions of the orca driver in the visor.
 func (l *localSessions) useOrca(o *orca.Orca) {
 	if l.orca != nil {
-		o.WithVisor(l.visor, l.orca)
+		o.WithVisor(l.visor, l.orca).WithGate(l.gate)
 	}
 }
+
+// Gate gives the shared Orca read, or nil.
+func (l *localSessions) Gate() *orca.PollGate { return l.gate }
 
 // OnOrcaPoll sets the function that runs after each read of the Orca state.
 func (l *localSessions) OnOrcaPoll(f func()) { l.polled.Store(&f) }

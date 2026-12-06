@@ -34,9 +34,12 @@ func (s *sink) OnHook(ev Event) {
 	s.evs = append(s.evs, ev)
 }
 
-type hints struct{ n atomic.Int32 }
+type hints struct {
+	n    atomic.Int32
+	pane atomic.Value
+}
 
-func (h *hints) Hint() { h.n.Add(1) }
+func (h *hints) HintPane(pane string) { h.n.Add(1); h.pane.Store(pane) }
 
 func newIngest(t *testing.T) (*Ingest, *sessions.Book, *sink, *hints) {
 	t.Helper()
@@ -96,8 +99,8 @@ func TestIngestOrcaHint(t *testing.T) {
 	if !ok || got.State != wire.PhaseWaiting || got.Reason != wire.ReasonPermission || got.Terminal != "term_1" || got.Runtime != wire.RuntimeOrca {
 		t.Fatalf("%+v", got)
 	}
-	if h.n.Load() != 1 {
-		t.Fatalf("hints: %d", h.n.Load())
+	if h.n.Load() != 1 || h.pane.Load() != "tab1:leaf1" {
+		t.Fatalf("hints: %d, pane %v", h.n.Load(), h.pane.Load())
 	}
 }
 

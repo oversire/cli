@@ -46,6 +46,8 @@ func (r *replay) Run(_ context.Context, _ string, args []string, _ []byte) ([]by
 }
 
 func (r *replay) args(command string) [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	var out [][]string
 	for _, c := range r.calls {
 		if strings.Join(c[:2], " ") == command {

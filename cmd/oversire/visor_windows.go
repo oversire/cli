@@ -27,6 +27,7 @@ func (*localSessions) Serve(ctx context.Context) error      { <-ctx.Done(); retu
 func (*localSessions) Close(context.Context)                {}
 func (*localSessions) useOrca(*orca.Orca)                   {}
 func (*localSessions) OnOrcaPoll(func())                    {}
+func (*localSessions) Gate() *orca.PollGate                 { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }
 

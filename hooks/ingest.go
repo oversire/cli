@@ -17,8 +17,8 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Hinter gets a poke after each patch of an Orca pane (orcawatch.Watcher).
-type Hinter interface{ Hint() }
+// Hinter gets the pane after each patch of an Orca pane.
+type Hinter interface{ HintPane(pane string) }
 
 // Ingest turns hook calls into patches of the session book. It implements server.HookSink.
 type Ingest struct {
@@ -133,7 +133,7 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 		g.questions.OnHook(ev)
 	}
 	if env.PaneKey != "" && g.hinter != nil {
-		g.hinter.Hint()
+		g.hinter.HintPane(env.PaneKey)
 	}
 	return nil
 }

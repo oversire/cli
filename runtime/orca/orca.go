@@ -60,7 +60,11 @@ func (v visorRunner) Run(ctx context.Context, exe string, args []string) ([]byte
 		return nil, nil, err
 	}
 	defer release()
-	return v.o.run.Run(ctx, exe, args, nil)
+	stdout, stderr, err := v.o.run.Run(ctx, exe, args, nil)
+	if writes(args) {
+		v.o.gate.Touch()
+	}
+	return stdout, stderr, err
 }
 
 // Host is the part of the visor that the driver uses.
@@ -73,7 +77,6 @@ type Host interface {
 
 // Backend is the orca backend of the visor.
 type Backend interface {
-	Snapshot() vorca.Snapshot
 	Binding(session string) (pane, terminal, worktree string, ok bool)
 }
 
@@ -84,8 +87,9 @@ type Orca struct {
 	exe       string
 	run       Runner
 	cli       *vorca.CLI
-	host      Host    // nil: the driver starts the terminals itself
-	backend   Backend // nil with host
+	host      Host      // nil: the driver starts the terminals itself
+	backend   Backend   // nil with host
+	gate      *PollGate // the shared read of the visor backend; nil: each reader calls Orca
 	stat      func(string) (os.FileInfo, error)
 	shellWait time.Duration
 	sendWait  time.Duration // between tries of a prompt that Orca did not send
@@ -131,6 +135,12 @@ func (o *Orca) slot(ctx context.Context, args []string) (release func(), err err
 // and the driver reads the Orca state from its last poll.
 func (o *Orca) WithVisor(h Host, b Backend) *Orca {
 	o.host, o.backend = h, b
+	return o
+}
+
+// WithGate makes the readers use the shared read of the visor backend.
+func (o *Orca) WithGate(g *PollGate) *Orca {
+	o.gate = g
 	return o
 }
 
@@ -690,6 +700,9 @@ func (o *Orca) call(ctx context.Context, timeout time.Duration, args ...string) 
 	defer cancel()
 	full := append(slices.Clone(args), "--json")
 	stdout, stderr, runErr := o.run.Run(ctx, o.exe, full, nil)
+	if writes(args) {
+		o.gate.Touch()
+	}
 	command := strings.Join(args[:min(2, len(args))], " ")
 	var reply struct {
 		OK     bool            `json:"ok"`

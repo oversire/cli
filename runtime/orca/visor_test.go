@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	agentvisor "github.com/trebi-ai/agent-visor"
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
@@ -50,9 +49,7 @@ func (h *fakeHost) Sessions(_ context.Context, f agentvisor.Filter) ([]agentviso
 	return out, nil
 }
 
-type fakeBackend struct{ snap vorca.Snapshot }
-
-func (b *fakeBackend) Snapshot() vorca.Snapshot { return b.snap }
+type fakeBackend struct{}
 
 func (b *fakeBackend) Binding(string) (pane, terminal, worktree string, ok bool) {
 	return "t9:l9", "h9", "c1", true
@@ -111,24 +108,6 @@ func TestVisorSessionIO(t *testing.T) {
 	r.on("terminal close", `{"ok":true,"result":{}}`)
 	if err := o.Stop(ctx, wire.SessionRef{ID: "h1"}); err != nil || len(r.args("terminal close")) != 1 {
 		t.Fatalf("stop outside the visor: %v %q", err, r.calls)
-	}
-}
-
-func TestWorktreesFromTheSnapshot(t *testing.T) {
-	o, r := setup()
-	now := time.Now()
-	o.now = func() time.Time { return now }
-	b := &fakeBackend{snap: vorca.Snapshot{Worktrees: []WorktreeCard{{ID: "w1"}}, Terminals: []Terminal{{Handle: "h1"}}, At: now.Add(-time.Second)}}
-	o.WithVisor(&fakeHost{}, b)
-	wts, err := o.Worktrees(context.Background())
-	terms, _ := o.Terminals(context.Background()) //nolint:errcheck // the snapshot has no error
-	if err != nil || len(wts) != 1 || len(terms) != 1 || len(r.calls) != 0 {
-		t.Fatalf("fresh snapshot: %v %v %v %q", err, wts, terms, r.calls)
-	}
-	b.snap.At = now.Add(-time.Minute)
-	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"w2"}]}}`)
-	if wts, err := o.Worktrees(context.Background()); err != nil || wts[0].ID != "w2" {
-		t.Fatalf("old snapshot: %v %v", err, wts)
 	}
 }
 

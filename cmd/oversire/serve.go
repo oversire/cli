@@ -99,7 +99,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
 	}
-	ingest := hooks.NewIngest(book, asks).WithHinter(watcher).WithEvents(capt)
+	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt)
 	installer := c.installer()
 	// An update can change the hook table. Install the Claude hooks again, so that the daemon and the hooks match.
 	if c.home != "" {
@@ -470,4 +470,15 @@ func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context)
 			}
 		}
 	}
+}
+
+// orcaHints gives a hook of an Orca pane to the watcher and to the shared Orca read.
+type orcaHints struct {
+	watcher interface{ Hint() }
+	gate    interface{ HintPane(string) }
+}
+
+func (h orcaHints) HintPane(pane string) {
+	h.watcher.Hint()
+	h.gate.HintPane(pane)
 }

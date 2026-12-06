@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/wire"
 )
 
@@ -124,5 +125,18 @@ func TestServeFeatures(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || trees.Worktrees == nil {
 		t.Fatalf("worktrees gave %d %+v", resp.StatusCode, trees)
+	}
+}
+
+type hintCount struct{ n int }
+
+func (h *hintCount) Hint() { h.n++ }
+
+func TestOrcaHintsFanOut(t *testing.T) {
+	w := &hintCount{}
+	var none *orca.PollGate
+	orcaHints{w, none}.HintPane("t1:l1")
+	if w.n != 1 {
+		t.Fatalf("the watcher got %d hints", w.n)
 	}
 }

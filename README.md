@@ -10,7 +10,7 @@ A new install has the role `serve`. `oversire hub pair` adds the role `runner`.
 
 There are two runtimes:
 
-- `orca` starts agent sessions in Orca workspaces, reads them, sends text to them and closes them. The daemon has it when the Orca CLI is on the machine. The embedded agent-visor runs the Orca sessions through its `orca` backend: it starts them, follows the Orca agent cards, adopts the agent panes that it did not start, and keeps its sessions through a daemon restart (`oversire visor ls` shows them). The visor polls Orca each 3 s, and the Orca watcher reads that poll. For `sessionHistory`, the daemon finds the transcript of the agent through `orca search`. See [History](#history).
+- `orca` starts agent sessions in Orca workspaces, reads them, sends text to them and closes them. The daemon has it when the Orca CLI is on the machine. The embedded agent-visor runs the Orca sessions through its `orca` backend: it starts them, follows the Orca agent cards, adopts the agent panes that it did not start, and keeps its sessions through a daemon restart (`oversire visor ls` shows them). One shared read of Orca (`worktree ps` and `terminal list`) serves the visor, the Orca watcher and the workspace list. It runs each 6 s while an agent works and each 30 s else. A hook of a new pane, or a command that changes Orca, makes it read at the next 2 s tick. For `sessionHistory`, the daemon finds the transcript of the agent through `orca search`. See [History](#history).
 - `oversire` runs agent sessions without Orca. See [runtime:oversire](#runtimeoversire).
 
 The daemon drives only the runtimes on its own machine. To add a runtime, see [docs/adding-a-runtime.md](docs/adding-a-runtime.md).

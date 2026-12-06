@@ -104,8 +104,21 @@ func (o *Orca) worktrees(ctx context.Context) ([]worktree, error) {
 	return ps.Worktrees, nil
 }
 
-// Workspaces gives the cards that are not archived, each with its terminals.
+// Workspaces gives the cards that are not archived, each with its terminals. It uses the shared read
+// when no command changed Orca after it, else it reads Orca.
 func (o *Orca) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
+	terms := map[string][]wire.DaemonTerminal{}
+	add := func(worktree, handle, title, pane string, orphaned bool) {
+		if handle != "" {
+			terms[worktree] = append(terms[worktree], wire.DaemonTerminal{ID: handle, Title: title, Session: pane, Orphaned: orphaned})
+		}
+	}
+	if s, ok := o.gate.Last(); ok && !s.Dirty && len(s.Terminals) < gateLimit {
+		for _, t := range s.Terminals {
+			add(t.WorktreeID, t.Handle, t.Title, t.PaneKey(), t.Orphaned)
+		}
+		return workspaceCards(s.rows, terms), nil
+	}
 	wts, err := o.worktrees(ctx)
 	if err != nil {
 		return nil, err
@@ -116,13 +129,14 @@ func (o *Orca) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
 	if err := o.callInto(ctx, 20*time.Second, &list, "terminal", "list", "--limit", "1000"); err != nil {
 		return nil, err
 	}
-	terms := map[string][]wire.DaemonTerminal{}
 	for _, t := range list.Terminals {
-		if t.Handle == "" {
-			continue
-		}
-		terms[t.Worktree] = append(terms[t.Worktree], wire.DaemonTerminal{ID: t.Handle, Title: t.Title, Session: t.paneKey(), Orphaned: t.Orphaned})
+		add(t.Worktree, t.Handle, t.Title, t.paneKey(), t.Orphaned)
 	}
+	return workspaceCards(wts, terms), nil
+}
+
+// workspaceCards makes the cards of the workspaces that are not archived. terms holds the terminals of each workspace.
+func workspaceCards(wts []worktree, terms map[string][]wire.DaemonTerminal) []wire.DaemonWorkspace {
 	out := []wire.DaemonWorkspace{}
 	for _, w := range wts {
 		if w.ID == "" || w.IsArchived {
@@ -134,7 +148,7 @@ func (o *Orca) Workspaces(ctx context.Context) ([]wire.DaemonWorkspace, error) {
 			LastActivity: time.UnixMilli(w.LastActivity).UTC(), Terminals: terms[w.ID],
 		})
 	}
-	return out, nil
+	return out
 }
 
 // RemoveWorkspace runs `orca worktree rm`. Orca stops the terminals. A folder card closes, and the folder stays.
