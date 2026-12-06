@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -84,9 +86,161 @@ func wt(path, branch string) gitwatch.Worktree {
 
 func clockAt(t time.Time) func() time.Time { return func() time.Time { return t } }
 
+// moving gives a new mark on each read, so that each refresh reads each worktree.
+func moving() func(gitwatch.Worktree) (gitwatch.Mark, error) {
+	var mu sync.Mutex
+	n := int64(0)
+	return func(gitwatch.Worktree) (gitwatch.Mark, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return gitwatch.Mark{Index: gitwatch.FileMark{Mod: n}}, nil
+	}
+}
+
+// fakeMarks gives the mark of each path. A path in gone is a missing folder.
+type fakeMarks struct {
+	mu   sync.Mutex
+	m    map[string]gitwatch.Mark
+	gone map[string]bool
+}
+
+func (f *fakeMarks) read(wt gitwatch.Worktree) (gitwatch.Mark, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gone[wt.Path] {
+		return gitwatch.Mark{}, fs.ErrNotExist
+	}
+	return f.m[wt.Path], nil
+}
+
+func (f *fakeMarks) set(path string, m gitwatch.Mark) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.m[path] = m
+}
+
+// commands gives the git commands of the calls after the first n.
+func (g *fakeGit) commands(n int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for _, a := range g.args[n:] {
+		if slices.Contains(a, "status") {
+			out = append(out, "status")
+		} else {
+			out = append(out, a[0])
+		}
+	}
+	return out
+}
+
+// again reads the page after the TTL and waits for the refresh.
+func again(t *testing.T, s *Scanner, now *time.Time, d time.Duration) {
+	t.Helper()
+	*now = now.Add(d)
+	s.Worktrees(context.Background(), false, "")
+	s.idle(t)
+}
+
+func TestScannerSkipsAMissingWorktree(t *testing.T) {
+	g := &fakeGit{}
+	marks := &fakeMarks{m: map[string]gitwatch.Mark{}, gone: map[string]bool{"/w/gone": true}}
+	s := NewScanner(fakeList{wt("/w/a", "a"), wt("/w/gone", "b")}, g, marks.read, fakeSessions{}, clockAt(time.Unix(100, 0)))
+	got := s.Worktrees(context.Background(), false, "")
+	if len(got.Worktrees) != 1 || got.Worktrees[0].Path != "/w/a" {
+		t.Fatalf("%+v", got)
+	}
+	if got := g.commands(0); !slices.Equal(got, []string{"status", "rev-list"}) {
+		t.Fatalf("git must run only on /w/a: %v", got)
+	}
+}
+
+func TestScannerSkipsAnUnchangedWorktree(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := &fakeGit{status: map[string]string{"/w/a": " M a.go"}, ahead: map[string]string{"/w/a": "3"}}
+	marks := &fakeMarks{m: map[string]gitwatch.Mark{"/w/a": {Index: gitwatch.FileMark{Mod: 1}}}}
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, marks.read, fakeSessions{}, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+	calls := g.count()
+	again(t, s, &now, time.Minute)
+	if g.count() != calls {
+		t.Fatalf("git ran on an unchanged worktree: %v", g.commands(calls))
+	}
+	got := s.Worktrees(context.Background(), false, "")
+	if len(got.Worktrees) != 1 || got.Worktrees[0].Uncommitted != 1 || got.Worktrees[0].Ahead != 3 {
+		t.Fatalf("the counts are lost: %+v", got)
+	}
+}
+
+func TestScannerReadsAChangedMark(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := &fakeGit{}
+	marks := &fakeMarks{m: map[string]gitwatch.Mark{"/w/a": {}}}
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, marks.read, fakeSessions{}, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+
+	calls := g.count()
+	marks.set("/w/a", gitwatch.Mark{Index: gitwatch.FileMark{Mod: 1}})
+	again(t, s, &now, time.Minute)
+	if got := g.commands(calls); !slices.Equal(got, []string{"status"}) {
+		t.Fatalf("an index change ran %v", got)
+	}
+
+	calls = g.count()
+	marks.set("/w/a", gitwatch.Mark{Index: gitwatch.FileMark{Mod: 1}, Log: gitwatch.FileMark{Mod: 2}})
+	again(t, s, &now, time.Minute)
+	if got := g.commands(calls); !slices.Equal(got, []string{"status", "rev-list"}) {
+		t.Fatalf("a reflog change ran %v", got)
+	}
+}
+
+func TestScannerReadsAfterASessionUpdate(t *testing.T) {
+	now := time.Unix(100, 0)
+	g := &fakeGit{}
+	marks := &fakeMarks{m: map[string]gitwatch.Mark{}}
+	live := fakeSessions{{ID: "s1", Cwd: "/w/a/sub", UpdatedAt: now.Add(-time.Second)}}
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, marks.read, live, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+
+	calls := g.count()
+	again(t, s, &now, time.Minute)
+	if g.count() != calls {
+		t.Fatal("an old session update made a read")
+	}
+	live[0].UpdatedAt = now.Add(time.Second)
+	again(t, s, &now, time.Minute)
+	if got := g.commands(calls); !slices.Equal(got, []string{"status"}) {
+		t.Fatalf("a session update ran %v", got)
+	}
+}
+
+func TestScannerReadsTheOldestByAge(t *testing.T) {
+	now := time.Unix(1000, 0)
+	g := &fakeGit{}
+	marks := &fakeMarks{m: map[string]gitwatch.Mark{}}
+	var list fakeList
+	for i := range 20 {
+		list = append(list, wt(fmt.Sprintf("/w/%02d", i), "b"))
+	}
+	s := NewScanner(list, g, marks.read, fakeSessions{}, func() time.Time { return now })
+	s.Worktrees(context.Background(), false, "")
+
+	calls := g.count()
+	again(t, s, &now, 11*time.Minute)
+	if got := g.commands(calls); len(got) != scanBudget || slices.ContainsFunc(got, func(c string) bool { return c != "status" }) {
+		t.Fatalf("an age sweep ran %v", got)
+	}
+	calls = g.count()
+	again(t, s, &now, time.Minute)
+	if got := g.commands(calls); len(got) != 20-scanBudget {
+		t.Fatalf("the next sweep must read the rest: %v", got)
+	}
+}
+
 func TestScannerChangedOnly(t *testing.T) {
 	g := &fakeGit{status: map[string]string{"/w/dirty": " M a.go"}, fail: "/w/broken"}
-	s := NewScanner(fakeList{wt("/w/clean", "a"), wt("/w/dirty", "b"), wt("/w/broken", "c")}, g, fakeSessions{}, clockAt(time.Unix(100, 0)))
+	s := NewScanner(fakeList{wt("/w/clean", "a"), wt("/w/dirty", "b"), wt("/w/broken", "c")}, g, moving(), fakeSessions{}, clockAt(time.Unix(100, 0)))
 	got := s.Worktrees(context.Background(), true, "")
 	if len(got.Worktrees) != 1 || got.Worktrees[0].Path != "/w/dirty" || got.Worktrees[0].Uncommitted != 1 {
 		t.Fatalf("%+v", got)
@@ -99,7 +253,7 @@ func TestScannerChangedOnly(t *testing.T) {
 func TestScannerAheadAndCache(t *testing.T) {
 	now := time.Unix(100, 0)
 	g := &fakeGit{ahead: map[string]string{"/w/a": "2"}}
-	s := NewScanner(fakeList{wt("/w/a", "a")}, g, fakeSessions{}, func() time.Time { return now })
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, moving(), fakeSessions{}, func() time.Time { return now })
 	if got := s.Worktrees(context.Background(), true, ""); len(got.Worktrees) != 1 || got.Worktrees[0].Ahead != 2 {
 		t.Fatalf("%+v", got)
 	}
@@ -121,7 +275,7 @@ func TestScannerAheadAndCache(t *testing.T) {
 func TestScannerServesOldPageWhileRefresh(t *testing.T) {
 	now := time.Unix(100, 0)
 	g := &fakeGit{status: map[string]string{"/w/a": " M a.go"}}
-	s := NewScanner(fakeList{wt("/w/a", "a")}, g, fakeSessions{}, func() time.Time { return now })
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, moving(), fakeSessions{}, func() time.Time { return now })
 	s.Worktrees(context.Background(), false, "")
 	first := g.count()
 
@@ -163,7 +317,7 @@ func TestScannerServesOldPageWhileRefresh(t *testing.T) {
 func TestScannerFailedWorktreeKeepsInfo(t *testing.T) {
 	now := time.Unix(100, 0)
 	g := &fakeGit{status: map[string]string{"/w/a": " M a.go"}}
-	s := NewScanner(fakeList{wt("/w/a", "a")}, g, fakeSessions{}, func() time.Time { return now })
+	s := NewScanner(fakeList{wt("/w/a", "a")}, g, moving(), fakeSessions{}, func() time.Time { return now })
 	s.Worktrees(context.Background(), false, "")
 	g.mu.Lock()
 	g.fail = "/w/a"
@@ -204,7 +358,7 @@ func TestScannerGuessOrder(t *testing.T) {
 }
 
 func TestScannerNoPromptText(t *testing.T) {
-	s := NewScanner(fakeList{wt("/w/a", "a")}, &fakeGit{status: map[string]string{"/w/a": "?? n"}},
+	s := NewScanner(fakeList{wt("/w/a", "a")}, &fakeGit{status: map[string]string{"/w/a": "?? n"}}, moving(),
 		fakeSessions{{ID: "s1", Cwd: "/w/a", Prompt: "Secret plan for X-2"}}, clockAt(time.Unix(100, 0)))
 	b, _ := json.Marshal(s.Worktrees(context.Background(), false, ""))
 	if strings.Contains(string(b), "Secret") || strings.Contains(string(b), "prompt\":\"") {
@@ -216,7 +370,7 @@ func TestScannerNoPromptText(t *testing.T) {
 }
 
 func TestWorktreesRoute(t *testing.T) {
-	s := NewScanner(fakeList{wt(abs("/w/a"), "a"), wt(abs("/v/b"), "b")}, &fakeGit{}, fakeSessions{}, clockAt(time.Unix(100, 0)))
+	s := NewScanner(fakeList{wt(abs("/w/a"), "a"), wt(abs("/v/b"), "b")}, &fakeGit{}, moving(), fakeSessions{}, clockAt(time.Unix(100, 0)))
 	get := func(q string) (int, wire.WorktreesPage) {
 		w := httptest.NewRecorder()
 		s.serve(w, httptest.NewRequest(http.MethodGet, "/v1/worktrees?"+q, nil))
