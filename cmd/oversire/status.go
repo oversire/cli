@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -198,7 +199,10 @@ func (c *cli) daemon(ctx context.Context, args []string) error {
 	}
 	switch sub {
 	case "run":
-		return c.run(ctx)
+		if err := c.run(ctx); !errors.Is(err, errRestart) {
+			return err
+		}
+		return restart(c.exe)
 	case "reload-service":
 		return c.reloadService(ctx)
 	case "install":

@@ -48,7 +48,19 @@ func (c *cli) registry(ov runtime.Runtime, local *localSessions) *runtime.Regist
 	return runtime.NewRegistry(rts...)
 }
 
+// errRestart ends run after an update, so that its deferred closes run before the new binary replaces it.
+var errRestart = errors.New("daemon: restart with the new binary")
+
 func (c *cli) run(ctx context.Context) error {
+	// Before the first child of this image: the children that are here now come from the image before an in-place restart.
+	inherited, err := proc.Children(os.Getpid())
+	if err != nil {
+		c.log.Warn("list the inherited children", "err", err)
+	} else if len(inherited) > 0 {
+		c.log.Info("inherited children", "count", len(inherited))
+	}
+	reaper := proc.NewReaper(inherited, c.log)
+	go reaper.Run(ctx)
 	if goruntime.GOOS == "darwin" {
 		if p := proc.LoginPath(ctx, os.Getenv("SHELL")); p != "" {
 			os.Setenv("PATH", proc.MergePath(p, os.Getenv("PATH")))
@@ -60,9 +72,13 @@ func (c *cli) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if cfg.KeepAwake && goruntime.GOOS == "darwin" {
-		if err := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid())).Start(); err != nil {
+	// The caffeinate of the image before a restart still watches this pid.
+	if cfg.KeepAwake && goruntime.GOOS == "darwin" && !reaper.Has("caffeinate") {
+		cmd := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid()))
+		if err := cmd.Start(); err != nil {
 			c.log.Warn("caffeinate failed", "err", err)
+		} else {
+			go func() { _ = cmd.Wait() }()
 		}
 	}
 	data, err := cfg.Data()
@@ -131,6 +147,9 @@ func (c *cli) run(ctx context.Context) error {
 		return err
 	}
 	tasks = append(tasks, local.Serve)
+	if c.env("XPC_SERVICE_NAME") == service.Current.Label && config.Home() == "" {
+		tasks = append(tasks, service.NewLogRotator(c.service.LogPath(), c.log).Run)
+	}
 
 	done := make(chan error, len(tasks))
 	for _, t := range tasks {
@@ -143,7 +162,7 @@ func (c *cli) run(ctx context.Context) error {
 		for range tasks {
 			<-done
 		}
-		return restart(c.exe)
+		return errRestart
 	case err = <-done:
 	}
 	cancel()
