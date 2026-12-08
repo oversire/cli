@@ -75,7 +75,7 @@ func TestRecordedClaudeSession(t *testing.T) {
 		return m
 	}
 	first := payload(8)
-	if first["turn"] != 1.0 || first["tools"] != 9.0 || first["filesEdited"] != 2.0 || first["testsRun"] != 2.0 ||
+	if first["turn"] != 1.0 || first["tools"] != 9.0 || first["filesEdited"] != 2.0 || first["testsRun"] != 2.0 || first["testsLocal"] != 2.0 ||
 		first["testsFailed"] != 1.0 || first["toolErrors"] != 1.0 || first["durationSec"] != 140.0 {
 		t.Fatalf("turn 1: %v", first)
 	}

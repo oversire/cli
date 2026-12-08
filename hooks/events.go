@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -43,6 +44,7 @@ type sessionTrack struct {
 
 type turnTrack struct {
 	n, tools, toolErrors, testsRun, testsFailed, ciRedirects, verifyRedirects int
+	testsVerified, testsLocal, verifyBypasses                                 int
 	id                                                                        string
 	at                                                                        time.Time
 	files                                                                     map[string]bool
@@ -127,7 +129,8 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 			return
 		}
 		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
-		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects} {
+		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
+			"testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses} {
 			if v > 0 {
 				pl[k] = v
 			}
@@ -299,6 +302,17 @@ func (t *turnTrack) count(p payload, redirect string) {
 		}
 	}
 	cmd, _ := in["command"].(string)
+	if cmd != "" && redirect == "" {
+		switch verify.Classify(cmd) {
+		case verify.UseVerify:
+			t.testsVerified++
+		case verify.UseLocal:
+			t.testsLocal++
+		case verify.UseEscape:
+			t.testsLocal++
+			t.verifyBypasses++
+		}
+	}
 	if cmd == "" || !testCommand.MatchString(cmd) {
 		return
 	}

@@ -111,6 +111,9 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 		if interrupted {
 			pl["interrupted"] = true
 		}
+		if s.Runtime != "" {
+			pl["runtime"] = s.Runtime
+		}
 		d := mk(wire.KindTurnEnded, wire.ActorAgent, "Turn "+strconv.Itoa(t.turns)+" ended", pl)
 		d.Corr, t.turnID = t.turnID, ""
 		out = append(out, d)

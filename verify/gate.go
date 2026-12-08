@@ -51,6 +51,51 @@ func Match(command string) (Redirect, bool) {
 	return Redirect{}, false
 }
 
+// Use tells how a shell line runs a test or build command.
+type Use string
+
+const (
+	UseNone   Use = ""
+	UseVerify Use = "verify" // through oversire verify
+	UseLocal  Use = "local"  // directly, without Verify
+	UseEscape Use = "escape" // directly, with the Escape prefix
+)
+
+// Classify gives the use of the first known command in a shell line. A line that does not parse gives UseNone.
+func Classify(command string) Use {
+	cmds, ok := shellcmd.Split(command)
+	if !ok {
+		return UseNone
+	}
+	for _, c := range cmds {
+		c = shellcmd.WithoutRedirects(c)
+		prog, escaped := shellcmd.Program(c, Escape)
+		if escaped {
+			prog, _ = shellcmd.Program(slices.DeleteFunc(slices.Clone(c), func(w shellcmd.Word) bool { return w.Text == Escape }), Escape)
+		}
+		if len(prog) == 0 {
+			continue
+		}
+		args := make([]string, len(prog))
+		for i, w := range prog {
+			args[i] = w.Text
+		}
+		name := path.Base(args[0])
+		switch {
+		case name == "oversire":
+			if len(args) > 1 && args[1] == "verify" && slices.Contains(args[2:], "--") {
+				return UseVerify
+			}
+		case !heavy(name, args[1:]):
+		case escaped:
+			return UseEscape
+		default:
+			return UseLocal
+		}
+	}
+	return UseNone
+}
+
 func reason(replacement string) string {
 	return "OverSire refused this command. Use: " + replacement + "\n" +
 		"Verify runs tests in one queue for all agents at low priority, shares a run with the same input, and answers at once when the same input passed. " +

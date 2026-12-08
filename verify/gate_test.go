@@ -98,3 +98,22 @@ func TestDescribe(t *testing.T) {
 		}
 	}
 }
+
+func TestClassify(t *testing.T) {
+	for in, want := range map[string]Use{
+		"oversire verify -- go test ./...":                     UseVerify,
+		"cd x && oversire verify --full -- swift test":         UseVerify,
+		"oversire verify stats":                                UseNone,
+		"go test ./...":                                        UseLocal,
+		"OVERSIRE_VERIFY=off go test ./...":                    UseEscape,
+		"env OVERSIRE_VERIFY=off swift test 2>&1 | tail -5":    UseEscape,
+		"OVERSIRE_VERIFY=off git status":                       UseNone,
+		"git status":                                           UseNone,
+		"go test 'unclosed":                                    UseNone,
+		"git status && go build ./... && oversire verify -- x": UseLocal,
+	} {
+		if got := Classify(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

@@ -122,6 +122,14 @@ func TestSessionRows(t *testing.T) {
 			t.Fatalf("kinds %v, want %v", got, want)
 		}
 	}
+	// item also checks the rows against the catalog.
+	ended := item(t, st, "OVERSIRE-12")[4]
+	var p struct {
+		Runtime string `json:"runtime"`
+	}
+	if err := json.Unmarshal(ended.Payload, &p); err != nil || p.Runtime != "orca" {
+		t.Errorf("turn.ended payload %s", ended.Payload)
+	}
 }
 
 func TestRunbookRows(t *testing.T) {
