@@ -76,6 +76,8 @@ type Broker struct {
 	OnPrune func(ctx context.Context, now time.Time)
 	// Selector picks the test units of a request with the test map. nil: each command runs as it is.
 	Selector Selector
+	// Turns reads the turn.ended rows for the bypass block of the stats. nil: the stats have no bypass block.
+	Turns TurnRows
 	// OnRunEnd gets each run of this broker after its end record (verify.Attestor.OnRunEnd).
 	OnRunEnd func(ctx context.Context, r wire.VerifyRun)
 

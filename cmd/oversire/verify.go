@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -608,6 +610,29 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	fmt.Fprintln(tw, "\nREPO\tREQUESTS\tCACHED\tMEDIAN S\tMAP")
 	for _, r := range s.Repos {
 		fmt.Fprintf(tw, "%s\t%d\t%.0f%%\t%.0f\t%s\n", r.Repo, r.Requests, r.CachedRate*100, r.MedianSeconds, r.MapKind)
+	}
+	if err := tw.Flush(); err != nil || s.Bypass == nil {
+		return err
+	}
+	b := s.Bypass
+	all, share := b.Verified+b.Local, 0.0
+	if all > 0 {
+		share = float64(b.Verified) / float64(all) * 100
+	}
+	fmt.Fprintf(c.out, "\nAgents: %d test and build commands, %d through Verify (%.0f%%), %d local, %d of them with %s. The gate refused %d.\n",
+		all, b.Verified, share, b.Local, b.Escapes, verify.Escape, b.Refused)
+	if b.UnseenTurns > 0 {
+		fmt.Fprintf(c.out, "The hooks did not see %d agent turns in Orca. Run `oversire hooks status`.\n", b.UnseenTurns)
+	}
+	tw = tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	for _, list := range []struct {
+		head, empty string
+		rows        []wire.VerifyBypassRow
+	}{{"AGENT", "(unknown)", b.Agents}, {"REPO", "(no repo)", b.Repos}} {
+		fmt.Fprintf(tw, "\n%s\tVERIFY\tLOCAL\tESCAPES\tREFUSED\tNOT SEEN\n", list.head)
+		for _, r := range list.rows {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\n", cmp.Or(r.Name, list.empty), r.Verified, r.Local, r.Escapes, r.Refused, r.UnseenTurns)
+		}
 	}
 	return tw.Flush()
 }

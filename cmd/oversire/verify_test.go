@@ -437,6 +437,7 @@ func init() {
 func TestVerifyStats(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var query string
+	var bypass *wire.VerifyBypass
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/verify/stats" {
 			http.NotFound(w, r)
@@ -446,7 +447,7 @@ func TestVerifyStats(t *testing.T) {
 		json.NewEncoder(w).Encode(wire.VerifyStats{Days: 30, VerifyCounts: wire.VerifyCounts{Requests: 50, Ran: 20, Cached: 25, Shared: 5, SavedSeconds: 600},
 			Waits: wire.VerifyWaits{MedianSeconds: 2, P90Seconds: 30, PeakQueue: 4},
 			Slots: []wire.VerifySlots{{Machine: "mbp", Used: 1.5, Total: 4}},
-			Repos: []wire.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}})
+			Repos: []wire.VerifyRepoStats{{Repo: "o/r", Requests: 50, CachedRate: 0.5, MapKind: "go"}}, Bypass: bypass})
 	}))
 	if err := c.verify(context.Background(), []string{"stats", "--days", "30", "--org", "o"}); err != nil {
 		t.Fatal(err)
@@ -470,5 +471,28 @@ func TestVerifyStats(t *testing.T) {
 	}
 	if err := c.verify(context.Background(), []string{"stats", "--days", "3"}); exitCode(err) != 2 {
 		t.Errorf("days 3: %v", err)
+	}
+	bypassLines := []string{"through Verify", "OVERSIRE_VERIFY=off", "did not see"}
+	for _, no := range bypassLines {
+		if strings.Contains(s, no) {
+			t.Errorf("no bypass block, but %q in %q", no, s)
+		}
+	}
+
+	counts := func(local, unseen int) wire.VerifyBypassCounts {
+		return wire.VerifyBypassCounts{Turns: 4, UnseenTurns: unseen, Verified: 3, Local: local, Escapes: 1, Refused: 2}
+	}
+	bypass = &wire.VerifyBypass{VerifyBypassCounts: counts(1, 2),
+		Agents: []wire.VerifyBypassRow{{Name: "claude/opus-5-5", VerifyBypassCounts: counts(1, 2)}},
+		Repos:  []wire.VerifyBypassRow{{Name: "", VerifyBypassCounts: counts(1, 2)}}}
+	out.Reset()
+	if err := c.verify(context.Background(), []string{"stats"}); err != nil {
+		t.Fatal(err)
+	}
+	s = out.String()
+	for _, want := range append(bypassLines, "4 test and build commands, 3 through Verify (75%), 1 local", "The gate refused 2.", "2 agent turns", "claude/opus-5-5", "(no repo)") {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %q", want, s)
+		}
 	}
 }

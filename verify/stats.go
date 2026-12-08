@@ -234,6 +234,15 @@ func (b *Broker) Stats(ctx context.Context, days int, org string) (wire.VerifySt
 	}
 	ld := b.Load()
 	s.Slots = append(s.Slots, wire.VerifySlots{Machine: ld.Machine, Used: float64(ld.Running), Total: ld.Slots})
+	if b.Turns != nil {
+		rows, err := b.Turns.Between(ctx, []string{wire.KindTurnEnded}, s.Since, s.Until, maxBypassRows)
+		if err != nil {
+			b.log.Warn("verify: cannot read the turns for the bypass stats", "err", err)
+		} else {
+			by := Bypass(rows, org)
+			s.Bypass = &by
+		}
+	}
 	return s, nil
 }
 
