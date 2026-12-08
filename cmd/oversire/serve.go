@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,7 +79,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	})
 	email, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
 	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
-	book.OnSend(capture.NewSessionRows(capt).OnSend)
+	watch := hooks.NewWatch(time.Now)
+	sessionRows := capture.NewSessionRows(capt)
+	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
+		sessionRows.OnSend(s, action, at)
+		watch.OnSession(s, action, at)
+	})
 
 	exe, ok := orca.FindCLI()
 	if !ok {
@@ -100,16 +106,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
 	}
-	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt)
-	installer := c.installer()
-	// An update can change the hook table. Install the Claude hooks again, so that the daemon and the hooks match.
-	if c.home != "" {
-		if done, err := installer.RefreshOutdated(); err != nil {
-			c.log.Warn("hooks: refresh", "err", err)
-		} else if len(done) > 0 {
-			c.log.Info("hooks: installed again", "harnesses", done)
-		}
-	}
+	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch)
+	installer := c.installer().WithWatch(watch).WithEvents(capt)
 	spool := hooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
 		c.log.Warn("hook spool", "err", err)
@@ -313,6 +311,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
 		capture.NewVerifyRows(capt), book, func(m any) { srv.Notify(false, m) }, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
+	broker.Turns = rows
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
 	broker.OnPrune = func(ctx context.Context, now time.Time) {
 		if err := verifyTarget.Prune(ctx, now); err != nil {
@@ -407,17 +406,52 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 			}
 		}
 	}
-	return []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
+	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
-		outbox.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}, nil
+		outbox.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}
+	if keep := c.keepHooks(installer); keep != nil {
+		tasks = append(tasks, keep)
+	}
+	return tasks, nil
 }
 
-// hookHealth is "live" when a harness has our hooks, else "off".
-func hookHealth(st []wire.HarnessHooks) string {
-	for _, h := range st {
-		if h.Hooks == wire.HooksInstalled {
-			return "live"
+// keepHooks installs the hooks again at the start and then each hour, when a hook table is old or a hook binary is missing.
+// A daemon with a home override (a test or a second daemon) does not edit the hooks of the user, so it gets no task.
+func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
+	if c.home == "" || config.Home() != "" {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			done, err := i.RefreshOutdated()
+			for _, r := range done {
+				c.log.Info("hooks: installed again", "harness", r.Harness, "reason", r.Reason, "exe", r.Exe)
+			}
+			if err != nil {
+				c.log.Warn("hooks: refresh", "err", err)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+			}
 		}
+	}
+}
+
+// hookHealth is "broken" when a hook binary is missing, "stale" when no hook call comes while sessions run,
+// "live" when a harness has our hooks, else "off".
+func hookHealth(st []wire.HarnessHooks) string {
+	has := func(match func(h wire.HarnessHooks) bool) bool { return slices.ContainsFunc(st, match) }
+	switch {
+	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookExeMissing }):
+		return "broken"
+	case has(func(h wire.HarnessHooks) bool { return h.Problem == wire.HookStale }):
+		return "stale"
+	case has(func(h wire.HarnessHooks) bool { return h.Hooks == wire.HooksInstalled }):
+		return "live"
 	}
 	return "off"
 }

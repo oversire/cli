@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/config"
@@ -29,7 +30,7 @@ const hooksUsage = `Usage:
 func (c *cli) installer() *hooks.Installer { return hooks.NewInstaller(c.home, c.exe) }
 
 // hooks runs `oversire hooks <install|remove|status|ci-redirect|verify-redirect>`.
-func (c *cli) hooks(_ context.Context, args []string) error {
+func (c *cli) hooks(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, fmt.Errorf("a hooks command is missing\n\n%s", hooksUsage)}
 	}
@@ -61,7 +62,7 @@ func (c *cli) hooks(_ context.Context, args []string) error {
 		}
 		return c.printHooks(i.Status(), c.hookSettings(), *asJSON)
 	case "status":
-		return c.printHooks(i.Status(), c.hookSettings(), *asJSON)
+		return c.printHooks(c.hookStatus(ctx, i), c.hookSettings(), *asJSON)
 	case "ci-redirect":
 		return c.ciRedirect(fs.Args())
 	case "verify-redirect":
@@ -133,6 +134,20 @@ func (c *cli) verifySetting() bool {
 	return v == nil || *v
 }
 
+// hookStatus asks the local daemon, which also knows the hook calls. Without a daemon, it reads the files.
+func (c *cli) hookStatus(ctx context.Context, i *hooks.Installer) []wire.HarnessHooks {
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil || !cfg.Has(config.RoleServe) {
+		return i.Status()
+	}
+	var st []wire.HarnessHooks
+	if getLocal(ctx, cfg, "/v1/hooks/install", &st) {
+		return st
+	}
+	fmt.Fprintln(c.stderr(), "The daemon does not answer. The check for a stale gate needs it.")
+	return i.Status()
+}
+
 func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON bool) error {
 	if asJSON {
 		b, _ := json.MarshalIndent(st, "", "  ")
@@ -141,11 +156,18 @@ func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON b
 	}
 	for _, h := range st {
 		fmt.Fprintf(c.out, "%-8s %s\n", h.Name, h.Hooks)
-		switch h.Hooks {
-		case wire.HooksUntrusted:
+		switch {
+		case h.Problem == wire.HookExeMissing:
+			fmt.Fprintf(c.out, "         The hooks call %s, which is missing. Run `oversire hooks install`. The daemon also repairs this at start and each hour.\n", h.Exe)
+		case h.Problem == wire.HookStale:
+			fmt.Fprintf(c.out, "         No %s hook call for 15 min while %s sessions ran. The Verify gate does not run. Restart the sessions, or run `oversire hooks install`.\n", h.Name, h.Name)
+		case h.Hooks == wire.HooksUntrusted:
 			fmt.Fprintf(c.out, "         Start %s and approve the new hooks when it asks. OverSire does not approve them for you.\n", h.Name)
-		case wire.HooksOutdated:
+		case h.Hooks == wire.HooksOutdated:
 			fmt.Fprintln(c.out, "         Run `oversire hooks install` to update the hooks.")
+		}
+		if h.LastCall != nil {
+			fmt.Fprintf(c.out, "         Last hook call: %s (%s ago).\n", h.LastCall.Local().Format(time.DateTime), time.Since(*h.LastCall).Round(time.Second))
 		}
 	}
 	fmt.Fprintf(c.out, "CI redirect: %s\n", onOff(set.CIRedirect))

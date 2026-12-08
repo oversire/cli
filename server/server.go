@@ -35,6 +35,7 @@ const (
 const CloseRevoked websocket.StatusCode = 4001
 
 // HealthSources tells the state of each source of the daemon, for example "live", "off" or "failed: <reason>".
+// Hooks is "broken" (a hook binary is missing), "stale" (no hook call while sessions run), "live" or "off".
 type HealthSources struct {
 	Hooks string `json:"hooks"`
 	Orca  string `json:"orca"`

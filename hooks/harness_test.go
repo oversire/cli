@@ -163,6 +163,36 @@ func (m memFS) WriteFile(p string, b []byte) error {
 	return nil
 }
 
+// Executable is false only under /gone/.
+func (memFS) Executable(p string) bool { return !strings.HasPrefix(p, "/gone/") }
+
+func TestCommandExe(t *testing.T) {
+	for _, exe := range []string{testExe, "/Users/o'neil/bin/over sire", "/x/'"} {
+		if got, ok := commandExe(Command(exe, "claude")); !ok || got != exe {
+			t.Errorf("%q: %q %v", exe, got, ok)
+		}
+	}
+	for _, cmd := range []string{"/usr/local/bin/other hook", ": oversire-hook=1; /usr/local/bin/oversire hook claude", ": oversire-hook=2; if [ -x '/x ]; then"} {
+		if got, ok := commandExe(cmd); ok {
+			t.Errorf("%q gave %q", cmd, got)
+		}
+	}
+}
+
+func TestStatusExeMissing(t *testing.T) {
+	path := filepath.Join("/h", ".claude", "settings.json")
+	fs := memFS{path: bytes.ReplaceAll(read(t, "claude/settings.installed.json"), []byte(testExe), []byte("/gone/oversire"))}
+	i := NewInstaller("/h", testExe).WithFS(fs)
+	want := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
+	if st := i.Status(); st[0] != want {
+		t.Fatalf("status %+v", st[0])
+	}
+	fs[path] = read(t, "claude/settings.installed.json")
+	if st := i.Status(); st[0] != (wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled}) {
+		t.Fatalf("installed %+v", st[0])
+	}
+}
+
 func TestInstaller(t *testing.T) {
 	fs := memFS{filepath.Join("/h", ".claude", "settings.json"): read(t, "claude/settings.json")}
 	i := NewInstaller("/h", testExe).WithFS(fs)
@@ -214,8 +244,10 @@ func TestRefreshOutdated(t *testing.T) {
 	if st := i.Status(); st[0].Hooks != wire.HooksOutdated || st[1].Hooks != wire.HooksOutdated {
 		t.Fatalf("before: %+v", st)
 	}
+	r := &rows{}
+	i.WithEvents(r)
 	done, err := i.RefreshOutdated()
-	if err != nil || len(done) != 1 || done[0] != "claude" {
+	if err != nil || len(done) != 1 || done[0] != (Repair{"claude", "outdated", ""}) {
 		t.Fatalf("done %v %v", done, err)
 	}
 	if !bytes.Equal(fs[claudePath], read(t, "claude/settings.installed.json")) {
@@ -226,5 +258,30 @@ func TestRefreshOutdated(t *testing.T) {
 	}
 	if done, err := i.RefreshOutdated(); err != nil || len(done) != 0 {
 		t.Fatalf("second run %v %v", done, err)
+	}
+
+	fs[claudePath] = bytes.ReplaceAll(read(t, "claude/settings.installed.json"), []byte(testExe), []byte("/gone/oversire"))
+	done, err = i.RefreshOutdated()
+	if err != nil || len(done) != 1 || done[0] != (Repair{"claude", "exe-missing", "/gone/oversire"}) {
+		t.Fatalf("dead binary: %v %v", done, err)
+	}
+	if !bytes.Equal(fs[claudePath], read(t, "claude/settings.installed.json")) {
+		t.Fatal("claude does not call the binary again")
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got) != 2 {
+		t.Fatalf("rows %+v", r.got)
+	}
+	for _, d := range r.got {
+		d.Actor = "oversire" // the capture writer sets it
+		if d.Kind != wire.KindHooksRepaired || len(cat.Problems(d)) > 0 {
+			t.Errorf("%+v: %v", d, cat.Problems(d))
+		}
+	}
+	if !strings.Contains(r.got[1].Summary, "the binary was missing") || !strings.Contains(string(r.got[1].Payload), `"reason":"exe-missing"`) {
+		t.Errorf("row %+v %s", r.got[1], r.got[1].Payload)
 	}
 }

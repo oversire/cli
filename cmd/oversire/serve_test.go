@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/wire"
 )
@@ -42,9 +44,22 @@ func TestServeFeatures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The daemon must not touch the hooks of the user: it gets HOME=dir, and its home override stops the hook upkeep.
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	seed, err := hooks.Claude{}.Install(nil, func(h string) string { return hooks.Command("/gone/oversire", h) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed = bytes.ReplaceAll(seed, []byte("oversire-hook=2;"), []byte("oversire-hook=1;"))
+	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, seed, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
-	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir)
+	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +81,13 @@ func TestServeFeatures(t *testing.T) {
 			t.Fatalf("the daemon did not answer: %v", err)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if b, err := os.ReadFile(settings); err != nil || !bytes.Equal(b, seed) {
+		t.Errorf("the daemon changed the hooks: %v %s", err, b)
+	}
+	want := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
+	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
+		t.Errorf("harnesses %+v", info.Harnesses)
 	}
 	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats} {
 		if !slices.Contains(info.Features, f) {
@@ -138,5 +160,57 @@ func TestOrcaHintsFanOut(t *testing.T) {
 	orcaHints{w, none}.HintPane("t1:l1")
 	if w.n != 1 {
 		t.Fatalf("the watcher got %d hints", w.n)
+	}
+}
+
+func TestHookHealth(t *testing.T) {
+	ok := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled}
+	stale := wire.HarnessHooks{Name: "claude", Hooks: wire.HooksInstalled, Problem: wire.HookStale}
+	dead := wire.HarnessHooks{Name: "codex", Hooks: wire.HooksOutdated, Problem: wire.HookExeMissing, Exe: "/gone/oversire"}
+	none := wire.HarnessHooks{Name: "codex", Hooks: wire.HooksMissing}
+	for want, st := range map[string][]wire.HarnessHooks{
+		"broken": {stale, dead},
+		"stale":  {stale, none},
+		"live":   {none, ok},
+		"off":    {none, {Name: "claude", Hooks: wire.HooksOutdated}},
+	} {
+		if got := hookHealth(st); got != want {
+			t.Errorf("%+v: %s, want %s", st, got, want)
+		}
+	}
+}
+
+func TestKeepHooksOffWithHomeOverride(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	if c.keepHooks(c.installer()) != nil {
+		t.Fatal("no home must give no task")
+	}
+	c.home = t.TempDir()
+	t.Setenv("OVERSIRE_RUNNER_HOME", "")
+	t.Setenv("OVERSIRE_DAEMON_HOME", t.TempDir())
+	if c.keepHooks(c.installer()) != nil {
+		t.Fatal("a home override must give no task")
+	}
+}
+
+func TestKeepHooksRepairsAtStart(t *testing.T) {
+	t.Setenv("OVERSIRE_DAEMON_HOME", "")
+	t.Setenv("OVERSIRE_RUNNER_HOME", "")
+	c, _, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	testExe(t, c)
+	deadHooks(t, c)
+	task := c.keepHooks(c.installer())
+	if task == nil {
+		t.Fatal("no task")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := task(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
+	if err != nil || !bytes.Contains(b, []byte("'"+c.exe+"' hook claude")) || bytes.Contains(b, []byte("/gone/")) {
+		t.Fatalf("%v %s", err, b)
 	}
 }

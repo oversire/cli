@@ -2,25 +2,35 @@ package hooks
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/oversire/cli/wire"
 )
 
-// FS reads and writes the config files of the harnesses.
+// FS reads and writes the config files of the harnesses, and finds the binary that the hooks call.
 type FS interface {
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
+	Executable(path string) bool
 }
 
 // OSFS writes through a temporary file and a rename, and keeps the mode of the old file.
 type OSFS struct{}
 
 func (OSFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
+// Executable is true for a regular file with an x bit.
+func (OSFS) Executable(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
+}
 
 func (OSFS) WriteFile(path string, data []byte) error {
 	mode := fs.FileMode(0o600)
@@ -42,6 +52,14 @@ type Installer struct {
 	home, exe string
 	harnesses []Harness
 	fs        FS
+	watch     *Watch
+	events    EventAdder
+}
+
+// Repair is one harness that RefreshOutdated installed again. Reason is "outdated" or "exe-missing".
+// Exe is the missing binary, or "".
+type Repair struct {
+	Harness, Reason, Exe string
 }
 
 // NewInstaller uses OSFS. exe is the absolute path of the oversire binary that the hooks call.
@@ -50,6 +68,18 @@ func NewInstaller(home, exe string, hs ...Harness) *Installer {
 		hs = Harnesses()
 	}
 	return &Installer{home: home, exe: exe, harnesses: hs, fs: OSFS{}}
+}
+
+// WithWatch adds the stale check and the last hook call to Status. nil turns it off.
+func (i *Installer) WithWatch(w *Watch) *Installer {
+	i.watch = w
+	return i
+}
+
+// WithEvents writes a hooks.repaired row for each repair of RefreshOutdated. nil turns it off.
+func (i *Installer) WithEvents(a EventAdder) *Installer {
+	i.events = a
+	return i
 }
 
 // WithFS sets the file system, for tests.
@@ -74,11 +104,11 @@ func (i *Installer) Install(names ...string) ([]wire.HarnessHooks, error) {
 	return i.Status(), nil
 }
 
-// RefreshOutdated installs again the harnesses whose state is outdated, so an update gets the new hook table.
+// RefreshOutdated installs again the harnesses whose state is outdated: an old hook table or a missing binary.
+// So an update gets the new hook table, and the hooks call this binary again.
 // It skips a harness that needs the trust of the user (Codex): the user must approve the new entries there.
-// It gives the names that it changed.
-func (i *Installer) RefreshOutdated() ([]string, error) {
-	var done []string
+func (i *Installer) RefreshOutdated() ([]Repair, error) {
+	var done []Repair
 	for _, st := range i.Status() {
 		if st.Hooks != wire.HooksOutdated {
 			continue
@@ -90,10 +120,30 @@ func (i *Installer) RefreshOutdated() ([]string, error) {
 			if _, err := i.Install(h.Name()); err != nil {
 				return done, err
 			}
-			done = append(done, h.Name())
+			r := Repair{Harness: h.Name(), Reason: "outdated"}
+			if st.Problem == wire.HookExeMissing {
+				r.Reason, r.Exe = string(wire.HookExeMissing), st.Exe
+			}
+			done = append(done, r)
+			i.record(r)
 		}
 	}
 	return done, nil
+}
+
+func (i *Installer) record(r Repair) {
+	if i.events == nil {
+		return
+	}
+	why := "the hook table was old"
+	if r.Reason == string(wire.HookExeMissing) {
+		why = "the binary was missing"
+	}
+	pl, _ := json.Marshal(map[string]string{"harness": r.Harness, "reason": r.Reason, "exe": i.exe})
+	now := time.Now()
+	i.events.Add("", wire.EventDraft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		Kind: wire.KindHooksRepaired, Via: "daemon", ActorType: wire.ActorSystem,
+		Summary: "Installed the " + r.Harness + " hooks again: " + why, Payload: pl})
 }
 
 // Remove takes out only our entries. No names means all harnesses.
@@ -127,9 +177,18 @@ func (i *Installer) Status() []wire.HarnessHooks {
 		if t, ok := h.(Trusting); ok {
 			trust, _ = i.fs.ReadFile(t.TrustPath(i.home))
 		}
-		out = append(out, h.Status(cfg, trust))
+		st := h.Status(cfg, trust)
+		if st.Hooks != wire.HooksMissing {
+			for _, exe := range h.Exes(cfg) {
+				if !i.fs.Executable(exe) {
+					st.Hooks, st.Problem, st.Exe = wire.HooksOutdated, wire.HookExeMissing, exe
+					break
+				}
+			}
+		}
+		out = append(out, st)
 	}
-	return out
+	return i.watch.Annotate(out)
 }
 
 func (i *Installer) edit(h Harness, change func([]byte) ([]byte, error)) error {

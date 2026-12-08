@@ -20,6 +20,7 @@ type Harness interface {
 	Install(cfg []byte, command func(harness string) string) ([]byte, error) // idempotent
 	Remove(cfg []byte) ([]byte, error)
 	Status(cfg []byte, codexTrust []byte) wire.HarnessHooks
+	Exes(cfg []byte) []string // the binaries that our hooks call
 	Map(ev Event) (sessions.Patch, bool)
 }
 
@@ -64,6 +65,8 @@ func (c Claude) Status(cfg, _ []byte) wire.HarnessHooks {
 	return wire.HarnessHooks{Name: c.Name(), Hooks: tableState(claudeTable, cfg, nil)}
 }
 
+func (Claude) Exes(cfg []byte) []string { return claudeTable.exes(cfg) }
+
 func (Claude) Map(ev Event) (sessions.Patch, bool) { return claudeMap.patch(ev) }
 
 // Codex hooks ~/.codex/hooks.json. Codex runs a new hook only after the user trusts it in Codex.
@@ -104,6 +107,8 @@ func (c Codex) Status(cfg, trust []byte) wire.HarnessHooks {
 		return true
 	})}
 }
+
+func (Codex) Exes(cfg []byte) []string { return codexTable.exes(cfg) }
 
 func (Codex) Map(ev Event) (sessions.Patch, bool) { return codexMap.patch(ev) }
 

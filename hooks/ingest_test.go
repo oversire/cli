@@ -326,3 +326,34 @@ func TestOrcaPaneHookGoesToTheVisorAndTheBook(t *testing.T) {
 		t.Fatalf("forward %q, %d posts", spy.harness, calls.Load())
 	}
 }
+
+func TestIngestTellsTheWatch(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	w := NewWatch(time.Now)
+	g.WithWatch(w)
+	last := func() time.Time {
+		st := w.Annotate([]wire.HarnessHooks{{Name: "claude", Hooks: wire.HooksInstalled}})
+		if st[0].LastCall == nil {
+			t.Fatal("no last call")
+		}
+		return *st[0].LastCall
+	}
+	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{})
+	if got := last(); !got.Equal(time.Unix(1001, 0)) {
+		t.Fatalf("ingest: %v", got)
+	}
+	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{OversireSession: "s1"})
+	if got := last(); !got.Equal(time.Unix(1002, 0)) {
+		t.Fatalf("an oversire session: %v", got)
+	}
+	path := filepath.Join(t.TempDir(), "hooks.jsonl")
+	h := NewHook("http://127.0.0.1:1", path)
+	h.Clock = func() time.Time { return time.Unix(5000, 0) }
+	h.spool("claude", server.HookCall{Payload: read(t, "payloads/claude/UserPromptSubmit.json")})
+	if err := g.DrainSpool(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(); !got.Equal(time.Unix(5000, 0)) {
+		t.Fatalf("spool: %v", got)
+	}
+}

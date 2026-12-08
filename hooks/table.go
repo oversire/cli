@@ -3,6 +3,7 @@ package hooks
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,34 @@ func Command(exe, harness string) string {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// commandExe reads the binary path of a command that Command made. ok is false for another command.
+func commandExe(cmd string) (exe string, ok bool) {
+	if _, found := commandVersion(cmd); !found {
+		return "", false
+	}
+	_, rest, found := strings.Cut(cmd, "; if [ -x '")
+	if !found {
+		return "", false
+	}
+	var b strings.Builder
+	for {
+		part, after, found := strings.Cut(rest, "'")
+		if !found {
+			return "", false
+		}
+		b.WriteString(part)
+		if next, quoted := strings.CutPrefix(after, `\''`); quoted {
+			b.WriteByte('\'')
+			rest = next
+			continue
+		}
+		if !strings.HasPrefix(after, " ]") {
+			return "", false
+		}
+		return b.String(), true
+	}
+}
 
 // commandVersion gives the marker version of a command, or ok false when it is not ours.
 func commandVersion(cmd string) (v int, ok bool) {
@@ -45,9 +74,10 @@ type table struct {
 	timeout int // seconds
 }
 
-// place is where our handler is in the table.
+// place is where our handler is in the table. exe is the binary that it calls, or "".
 type place struct {
 	group, handler, version int
+	exe                     string
 }
 
 func (t table) group(e hookEvent, cmd string) (json.RawMessage, error) {
@@ -152,13 +182,29 @@ func (t table) places(cfg []byte) (map[string]place, error) {
 			for hi, h := range handlers {
 				if v, ok := commandVersion(h.command); ok {
 					if _, dup := out[m.Key]; !dup {
-						out[m.Key] = place{gi, hi, v}
+						exe, _ := commandExe(h.command)
+						out[m.Key] = place{gi, hi, v, exe}
 					}
 				}
 			}
 		}
 	}
 	return out, nil
+}
+
+// exes gives the distinct binaries that our handlers call, in the order of the events. A bad config gives nil.
+func (t table) exes(cfg []byte) []string {
+	p, err := t.places(cfg)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range t.events {
+		if pl, ok := p[e.Name]; ok && pl.exe != "" && !slices.Contains(out, pl.exe) {
+			out = append(out, pl.exe)
+		}
+	}
+	return out
 }
 
 // state compares the places with the events. Codex adds the trust check.

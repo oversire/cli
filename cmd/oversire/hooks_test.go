@@ -4,23 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/wire"
 )
 
+// testExe sets c.exe to an executable file, so that the hooks of the tests are not outdated.
+func testExe(t *testing.T, c *cli) {
+	t.Helper()
+	c.exe = filepath.Join(t.TempDir(), "oversire")
+	if err := os.WriteFile(c.exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHooksCommands(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.home = t.TempDir()
+	testExe(t, c)
 	if err := c.hooks(context.Background(), []string{"install", "--harness", "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
-	if err != nil || !strings.Contains(string(b), `'/bin/oversire' hook claude`) {
+	if err != nil || !strings.Contains(string(b), "'"+c.exe+"' hook claude") {
 		t.Fatalf("%v %s", err, b)
 	}
 	if _, err := os.Stat(filepath.Join(c.home, ".codex")); !os.IsNotExist(err) {
@@ -158,5 +170,72 @@ func TestHookCommandUsesConfig(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "oversire ci wait 9") {
 		t.Fatalf("stdout %q", out.String())
+	}
+}
+
+// deadHooks installs the claude hooks with a binary that is missing.
+func deadHooks(t *testing.T, c *cli) {
+	t.Helper()
+	exe := c.exe
+	c.exe = "/gone/oversire"
+	if _, err := c.installer().Install("claude"); err != nil {
+		t.Fatal(err)
+	}
+	c.exe = exe
+}
+
+func TestHooksStatusShowsDeadBinary(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	testExe(t, c)
+	deadHooks(t, c)
+	if err := c.hooks(context.Background(), []string{"status"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "claude   outdated") || !strings.Contains(s, "The hooks call /gone/oversire, which is missing") {
+		t.Fatalf("%s", s)
+	}
+	out.Reset()
+	if err := c.hooks(context.Background(), []string{"status", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var st []wire.HarnessHooks
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st[0].Problem != wire.HookExeMissing || st[0].Exe != "/gone/oversire" {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestHooksStatusAsksTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	testExe(t, c)
+	last := time.Now().Add(-40 * time.Minute)
+	calls := 0
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/hooks/install" {
+			http.NotFound(w, r)
+			return
+		}
+		calls++
+		json.NewEncoder(w).Encode([]wire.HarnessHooks{{Name: "claude", Hooks: wire.HooksInstalled, Problem: wire.HookStale, LastCall: &last}})
+	}))
+	if err := c.hooks(context.Background(), []string{"status"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || strings.Contains(out.String(), "Last hook call") {
+		t.Fatalf("no serve role, but the daemon got %d calls: %s", calls, out)
+	}
+	cfg, _, _ := c.paths.LoadConfig()
+	cfg.Roles = []string{config.RoleServe}
+	if err := c.paths.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.hooks(context.Background(), []string{"status"}); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if calls != 1 || !strings.Contains(s, "No claude hook call for 15 min") || !strings.Contains(s, "Last hook call:") || !strings.Contains(s, "ago).") {
+		t.Fatalf("%d %s", calls, s)
 	}
 }

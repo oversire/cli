@@ -27,6 +27,7 @@ type Ingest struct {
 	byName    map[string]Harness
 	clock     func() time.Time
 	hinter    Hinter
+	watch     *Watch
 	rec       *recorder
 	// lastMessage reads the last reply from a transcript when the Stop payload has none.
 	lastMessage func(harness, transcript string) (string, bool)
@@ -52,6 +53,12 @@ func NewIngest(book *sessions.Book, questions QuestionSink, hs ...Harness) *Inge
 // WithHinter sets the hinter. nil turns it off.
 func (g *Ingest) WithHinter(h Hinter) *Ingest {
 	g.hinter = h
+	return g
+}
+
+// WithWatch tells w of each hook call. nil turns it off.
+func (g *Ingest) WithWatch(w *Watch) *Ingest {
+	g.watch = w
 	return g
 }
 
@@ -82,6 +89,8 @@ func (g *Ingest) Transcript(session string) string {
 }
 
 func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error {
+	// Each call shows that the hook binary runs, also the calls of the oversire runtime.
+	g.watch.Call(harness, at)
 	env, payload := call.Env, call.Payload
 	// Sessions of the oversire runtime report through agent-wire.
 	if env.OversireSession != "" {
