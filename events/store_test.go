@@ -423,3 +423,36 @@ func TestQueryAllReadsKindsAcrossItems(t *testing.T) {
 		t.Fatalf("%v %+v", err, page)
 	}
 }
+
+func TestBetweenReadsKindsInThePeriod(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	at := func(d wire.EventDraft, h int) wire.EventDraft { d.At = t0.Add(time.Duration(h) * time.Hour); return d }
+	rows := []wire.EventDraft{
+		at(draft("hook:late", "turn.ended", "APP-1"), 3),
+		at(draft("hook:before", "turn.ended", "APP-1"), -1),
+		at(draft("hook:early", "turn.ended", ""), 1),
+		at(draft("hook:until", "turn.ended", "APP-1"), 5),
+		at(draft("hook:other", "turn.started", "APP-1"), 2),
+		at(draft("hook:since", "turn.ended", "APP-2"), 0),
+	}
+	if _, err := s.Append(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Between(ctx, []string{"turn.ended"}, t0, t0.Add(5*time.Hour), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range got {
+		names = append(names, e.ID)
+	}
+	if strings.Join(names, ",") != "hook:since,hook:early,hook:late" {
+		t.Fatalf("rows %v", names)
+	}
+	if got, err := s.Between(ctx, []string{"turn.ended"}, t0, t0.Add(5*time.Hour), 2); err != nil || len(got) != 2 || got[1].ID != "hook:early" {
+		t.Fatalf("limit: %+v %v", got, err)
+	}
+	if _, err := s.Between(ctx, nil, t0, t0.Add(time.Hour), 10); err == nil {
+		t.Fatal("empty kinds must fail")
+	}
+}

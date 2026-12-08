@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -280,6 +281,33 @@ func (s *Store) page(ctx context.Context, where string, args []any, kinds []stri
 	rows.Close() // the store has one connection
 	p.Head, err = s.Head(ctx)
 	return p, err
+}
+
+// Between gives the rows of the kinds with at in [since, until), oldest first, at most limit rows.
+func (s *Store) Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]wire.Event, error) {
+	if len(kinds) == 0 {
+		return nil, errors.New("kinds is empty")
+	}
+	args := make([]any, 0, len(kinds)+3)
+	for _, k := range kinds {
+		args = append(args, k)
+	}
+	args = append(args, since.UnixMilli(), until.UnixMilli(), limit)
+	q := "SELECT " + columns + " FROM events WHERE kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ") AND at >= ? AND at < ? ORDER BY at, seq LIMIT ?"
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []wire.Event{}
+	for rows.Next() {
+		e, err := scan(rows)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 type scanner interface{ Scan(...any) error }
