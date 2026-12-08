@@ -125,6 +125,29 @@ type VerifyMachineSettings struct {
 	TakeRemote bool `json:"takeRemote"`
 }
 
+// VerifyPlace tells which runs go to other machines.
+type VerifyPlace string
+
+const (
+	VerifyPlaceHeavy VerifyPlace = "heavy"
+	VerifyPlaceAll   VerifyPlace = "all"
+	VerifyPlaceNone  VerifyPlace = "none"
+)
+
+// VerifyPlacement is the Verify placement of the group. Home keeps it. An empty Order keeps the old sort.
+type VerifyPlacement struct {
+	Order     []string    `json:"order"`
+	Place     VerifyPlace `json:"place"`
+	UpdatedAt *time.Time  `json:"updatedAt,omitempty"`
+	UpdatedBy string      `json:"updatedBy,omitempty"` // the machine of the change
+}
+
+// VerifyPlacementFrame is a frame of GET /v1/connect: the placement changed.
+type VerifyPlacementFrame struct {
+	Type      string          `json:"type"`
+	Placement VerifyPlacement `json:"placement"`
+}
+
 // VerifyClaim is the request of a machine to the home ledger.
 type VerifyClaim struct {
 	Key     string `json:"key"`
@@ -144,8 +167,9 @@ const (
 )
 
 type VerifyClaimAnswer struct {
-	State VerifyClaimState `json:"state"`
-	Run   *VerifyRun       `json:"run,omitempty"`
+	State     VerifyClaimState `json:"state"`
+	Run       *VerifyRun       `json:"run,omitempty"`
+	Placement *VerifyPlacement `json:"placement,omitempty"` // only for claimed. An old home sends none.
 }
 
 // VerifyRemote is what a requester sends to the machine that runs the test.

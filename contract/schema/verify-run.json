@@ -375,6 +375,61 @@
       ],
       "additionalProperties": false
     },
+    "VerifyPlace": {
+      "description": "Which runs go to other machines: heavy (default), all or none.",
+      "enum": [
+        "heavy",
+        "all",
+        "none"
+      ]
+    },
+    "VerifyPlacement": {
+      "description": "The Verify placement of the group, kept on the home daemon. order: the machines in the order that get runs first. An empty order keeps the old sort. place: which runs go to other machines.",
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "maxItems": 64
+        },
+        "place": {
+          "$ref": "#/$defs/VerifyPlace"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "updatedBy": {
+          "description": "The machine of the change.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "order",
+        "place"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyPlacementFrame": {
+      "description": "A frame of GET /v1/connect: the placement changed.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "verifyPlacement"
+        },
+        "placement": {
+          "$ref": "#/$defs/VerifyPlacement"
+        }
+      },
+      "required": [
+        "type",
+        "placement"
+      ],
+      "additionalProperties": false
+    },
     "VerifyClaim": {
       "description": "The request of a machine to the home ledger.",
       "type": "object",
@@ -418,6 +473,10 @@
         },
         "run": {
           "$ref": "#/$defs/VerifyRun"
+        },
+        "placement": {
+          "description": "The group placement. Home sets it only for state claimed. An old home sends none.",
+          "$ref": "#/$defs/VerifyPlacement"
         }
       },
       "required": [

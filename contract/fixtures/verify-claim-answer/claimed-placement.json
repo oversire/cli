@@ -1,0 +1,9 @@
+{
+  "state": "claimed",
+  "placement": {
+    "order": ["mini", "mbp", "mba"],
+    "place": "heavy",
+    "updatedAt": "2026-12-08T09:30:00Z",
+    "updatedBy": "mbp"
+  }
+}

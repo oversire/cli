@@ -1,0 +1,13 @@
+{
+  "seq": 213,
+  "id": "verify:mbp:-:settings:1796722200000",
+  "at": "2026-12-08T09:30:00Z",
+  "seenAt": "2026-12-08T09:30:01Z",
+  "kind": "settings.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli@mbp",
+  "summary": "Verify settings changed from mbp",
+  "payload": { "section": "verify", "keys": ["order"], "from": "mbp" }
+}

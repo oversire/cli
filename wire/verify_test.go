@@ -13,6 +13,8 @@ func TestVerifyFixtures(t *testing.T) {
 	roundTrip[VerifyLog](t, "verify-log")
 	roundTrip[VerifyLoad](t, "verify-load")
 	roundTrip[VerifyMachineSettings](t, "verify-machine-settings")
+	roundTrip[VerifyPlacement](t, "verify-placement")
+	roundTrip[VerifyPlacementFrame](t, "verify-placement-frame")
 	roundTrip[VerifyClaim](t, "verify-claim")
 	roundTrip[VerifyClaimAnswer](t, "verify-claim-answer")
 	roundTrip[VerifyRemote](t, "verify-remote")
