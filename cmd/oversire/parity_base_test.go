@@ -48,6 +48,7 @@ func init() {
 	coverRoutes("testmap explain", "POST /v1/test-maps/explain")
 	coverRoutes("verify repo", "GET /v1/verify/settings", "PUT /v1/verify/settings", "GET /v1/verify/covered")
 	coverRoutes("verify slots", "GET /v1/verify/machine", "PUT /v1/verify/machine", "GET /v1/verify/load")
+	coverRoutes("verify order", "GET /v1/verify/placement", "PUT /v1/verify/placement")
 	coverRoutes("update", "POST /v1/update")
 	coverRoutes("verify", "POST /v1/verify/runs")
 	coverRoutes("verify ls", "GET /v1/verify/runs")

@@ -26,6 +26,8 @@ type fakeVerifyDaemon struct {
 	final   wire.VerifyRun
 	load    wire.VerifyLoad
 	machine wire.VerifyMachineSettings
+	place   wire.VerifyPlacement
+	puts    []string // the raw body of each placement PUT
 	left    chan string
 	hold    chan struct{} // set: a log call waits for the request end
 	asked   chan struct{} // gets a value at each held log call
@@ -52,6 +54,19 @@ func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
 		defer f.mu.Unlock()
 		_ = json.NewDecoder(r.Body).Decode(&f.machine)
 		_ = json.NewEncoder(w).Encode(f.machine)
+	})
+	mux.HandleFunc("GET /v1/verify/placement", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(f.place)
+	})
+	mux.HandleFunc("PUT /v1/verify/placement", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		body, _ := io.ReadAll(r.Body)
+		f.puts = append(f.puts, strings.TrimSpace(string(body)))
+		_ = json.Unmarshal(body, &f.place)
+		_ = json.NewEncoder(w).Encode(f.place)
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.load) })
 	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.final) })
@@ -349,6 +364,69 @@ func TestVerifySlots(t *testing.T) {
 		if err := c.verify(context.Background(), bad); err == nil {
 			t.Fatalf("%v", bad)
 		}
+	}
+}
+
+func TestVerifyOrder(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{place: wire.VerifyPlacement{Order: []string{"mini", "mbp", "mba"}, Place: wire.VerifyPlaceHeavy}}
+	f.serve(t, c)
+	ctx := context.Background()
+	if err := c.verify(ctx, []string{"order"}); err != nil || out.String() != "Verify order: mini, mbp, mba. Send runs to other machines: heavy.\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"order", "mini", "mbp"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.puts; len(got) != 1 || got[0] != `{"order":["mini","mbp"],"place":"heavy"}` {
+		t.Fatalf("%q", got)
+	}
+	if out.String() != "Verify order: mini, mbp. Send runs to other machines: heavy.\n" {
+		t.Fatalf("%q", out)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"order", "--clear"}); err != nil || out.String() != "Verify order: none (the old rule). Send runs to other machines: heavy.\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	if got := f.puts[1]; got != `{"order":[],"place":"heavy"}` {
+		t.Fatalf("%q", got)
+	}
+	out.Reset()
+	if err := c.verify(ctx, []string{"order", "--json"}); err != nil || !strings.Contains(out.String(), `"order": []`) {
+		t.Fatalf("%v %q", err, out)
+	}
+	for _, bad := range [][]string{{"order", "mini", "--clear"}, {"order", "--bogus"}} {
+		if err := c.verify(ctx, bad); vExit(t, err) != exitVerifyUsage {
+			t.Fatalf("%v", bad)
+		}
+	}
+	if len(f.puts) != 2 {
+		t.Fatalf("a usage error sent a call: %q", f.puts)
+	}
+}
+
+func TestVerifyPlace(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{place: wire.VerifyPlacement{Order: []string{"mini", "mbp"}, Place: wire.VerifyPlaceHeavy}}
+	f.serve(t, c)
+	ctx := context.Background()
+	if err := c.verify(ctx, []string{"place"}); err != nil || out.String() != "Verify order: mini, mbp. Send runs to other machines: heavy.\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+	if err := c.verify(ctx, []string{"place", "all"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.puts; len(got) != 1 || got[0] != `{"order":["mini","mbp"],"place":"all"}` {
+		t.Fatalf("%q", got)
+	}
+	for _, bad := range [][]string{{"place", "fast"}, {"place", "all", "none"}} {
+		if err := c.verify(ctx, bad); vExit(t, err) != exitVerifyUsage {
+			t.Fatalf("%v", bad)
+		}
+	}
+	if len(f.puts) != 1 {
+		t.Fatalf("a usage error sent a call: %q", f.puts)
 	}
 }
 

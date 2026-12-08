@@ -25,6 +25,8 @@ const verifyUsage = `Usage:
   oversire verify show RUN [--log] [--json]
   oversire verify cancel RUN
   oversire verify slots [N] [--take-remote on|off]   show or set the slots of this machine
+  oversire verify order [MACHINE...] [--clear] [--json]   show or set the machine order of the group for Verify runs
+  oversire verify place [heavy|all|none] [--json]   show or set which runs go to other machines
   oversire verify findings [--state S]... [--repo R]... [--json]   list the CI waste that the daemon found
   oversire verify findings fix ID [--mode item|session] [--project P]   make an item for a finding (not for agents)
   oversire verify stats [--days 7|30] [--org O] [--json]   show the use of Verify
@@ -119,6 +121,10 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 			return c.verifyCancel(ctx, args[1:])
 		case "slots":
 			return c.verifySlots(ctx, args[1:])
+		case "order":
+			return c.verifyOrder(ctx, args[1:])
+		case "place":
+			return c.verifyPlace(ctx, args[1:])
 		case "push-check":
 			return c.verifyPushCheck(ctx, args[1:])
 		case "repo":
@@ -413,6 +419,78 @@ func (c *cli) verifySlots(ctx context.Context, args []string) error {
 	return nil
 }
 
+// verifyOrder shows or sets the machine order of the group. The daemon of the group home keeps it.
+func (c *cli) verifyOrder(ctx context.Context, args []string) error {
+	var asJSON, clear bool
+	var machines []string
+	for _, a := range args {
+		switch {
+		case a == "--json":
+			asJSON = true
+		case a == "--clear":
+			clear = true
+		case strings.HasPrefix(a, "-"):
+			return verifyUsageErr()
+		default:
+			machines = append(machines, a)
+		}
+	}
+	if clear && len(machines) > 0 {
+		return verifyUsageErr()
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	return c.verifyPlacement(ctx, cl, asJSON, clear || len(machines) > 0, func(p *wire.VerifyPlacement) {
+		p.Order = append([]string{}, machines...)
+	})
+}
+
+// verifyPlace shows or sets which runs go to other machines.
+func (c *cli) verifyPlace(ctx context.Context, args []string) error {
+	var asJSON bool
+	var place wire.VerifyPlace
+	for _, a := range args {
+		switch v := wire.VerifyPlace(a); {
+		case a == "--json":
+			asJSON = true
+		case place == "" && (v == wire.VerifyPlaceHeavy || v == wire.VerifyPlaceAll || v == wire.VerifyPlaceNone):
+			place = v
+		default:
+			return verifyUsageErr()
+		}
+	}
+	cl, err := c.verifyClient()
+	if err != nil {
+		return err
+	}
+	return c.verifyPlacement(ctx, cl, asJSON, place != "", func(p *wire.VerifyPlacement) { p.Place = place })
+}
+
+// verifyPlacement reads the placement. With set, it applies change and sends the whole placement back.
+func (c *cli) verifyPlacement(ctx context.Context, cl verifyClient, asJSON, set bool, change func(*wire.VerifyPlacement)) error {
+	var p wire.VerifyPlacement
+	if err := cl.call(ctx, http.MethodGet, "/v1/verify/placement", 0, nil, &p); err != nil {
+		return err
+	}
+	if set {
+		change(&p)
+		if err := cl.call(ctx, http.MethodPut, "/v1/verify/placement", 0, wire.VerifyPlacement{Order: p.Order, Place: p.Place}, &p); err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		return c.printJSON(p)
+	}
+	order := "none (the old rule)"
+	if len(p.Order) > 0 {
+		order = strings.Join(p.Order, ", ")
+	}
+	fmt.Fprintf(c.out, "Verify order: %s. Send runs to other machines: %s.\n", order, p.Place)
+	return nil
+}
+
 func (c *cli) verifyShow(ctx context.Context, args []string) error {
 	var asLog, asJSON bool
 	var pos []string
@@ -541,6 +619,9 @@ const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a
   oversire verify show RUN [--log] [--json]            show a run or its log
   oversire verify cancel RUN                           cancel a run
   oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify order [MACHINE...] [--clear] [--json]
+                                                       show or set the machine order of the group for Verify runs
+  oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]
                                                        show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted

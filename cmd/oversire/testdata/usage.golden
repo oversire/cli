@@ -152,6 +152,9 @@ Usage:
   oversire verify show RUN [--log] [--json]            show a run or its log
   oversire verify cancel RUN                           cancel a run
   oversire verify slots [N] [--take-remote on|off]     show or set the slots of this machine
+  oversire verify order [MACHINE...] [--clear] [--json]
+                                                       show or set the machine order of the group for Verify runs
+  oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]
                                                        show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
