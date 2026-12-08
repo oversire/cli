@@ -225,9 +225,21 @@ type AppOpenRequest struct {
 	Agent   string `json:"agent,omitempty"`
 }
 
+// HookProblem tells why the hooks of a harness do not work. Open set.
+type HookProblem string
+
+const (
+	HookExeMissing HookProblem = "exe-missing" // the hooks call a missing binary; Hooks is then outdated
+	HookStale      HookProblem = "stale"       // sessions ran, but no hook call came for 15 min
+)
+
+// HarnessHooks is the hook state of one harness. Exe is the missing binary with HookExeMissing.
 type HarnessHooks struct {
-	Name  string    `json:"name"`
-	Hooks HookState `json:"hooks"`
+	Name     string      `json:"name"`
+	Hooks    HookState   `json:"hooks"`
+	Problem  HookProblem `json:"problem,omitempty"`
+	Exe      string      `json:"exe,omitempty"`
+	LastCall *time.Time  `json:"lastCall,omitempty"`
 }
 
 // Values of the roles of a daemon. Open set.

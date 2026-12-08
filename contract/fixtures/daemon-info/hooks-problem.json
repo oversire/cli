@@ -1,0 +1,13 @@
+{
+  "machine": "mbp",
+  "version": "0.9.0",
+  "contract": 2,
+  "roles": ["serve"],
+  "runtimes": ["orca", "oversire"],
+  "harnesses": [
+    { "name": "claude", "hooks": "outdated", "problem": "exe-missing", "exe": "/private/var/folders/T/TestServeFeatures/001/oversire", "lastCall": "2026-11-21T22:40:00Z" },
+    { "name": "codex", "hooks": "installed", "problem": "stale", "lastCall": "2026-12-08T09:10:00Z" },
+    { "name": "opencode", "hooks": "missing" }
+  ],
+  "listen": { "loopback": "127.0.0.1:7690" }
+}

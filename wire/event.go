@@ -137,6 +137,7 @@ const (
 	KindSessionClaimed     = "session.claimed"
 	KindTurnStarted        = "turn.started"
 	KindTurnEnded          = "turn.ended"
+	KindHooksRepaired      = "hooks.repaired"
 	KindTurnInterrupted    = "turn.interrupted"
 	KindWaitStarted        = "wait.started"
 	KindWaitEnded          = "wait.ended"

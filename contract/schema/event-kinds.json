@@ -194,6 +194,25 @@
             "type": "integer",
             "minimum": 0
           },
+          "testsVerified": {
+            "description": "Test and build commands that ran through oversire verify.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "testsLocal": {
+            "description": "Test and build commands that the Verify gate knows and that ran without Verify. The escapes are included.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "verifyBypasses": {
+            "description": "The part of testsLocal that ran with OVERSIRE_VERIFY=off.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "runtime": {
+            "description": "The runtime of a session without hooks. Only rows that the daemon makes set it.",
+            "type": "string"
+          },
           "interrupted": {
             "type": "boolean"
           },
@@ -2430,6 +2449,37 @@
           "account",
           "command",
           "exit"
+        ]
+      }
+    },
+    {
+      "kind": "hooks.repaired",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the harness and why the daemon installed its hooks again",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "harness": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "outdated",
+              "exe-missing"
+            ]
+          },
+          "exe": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "harness",
+          "reason"
         ]
       }
     },

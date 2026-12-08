@@ -121,7 +121,10 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1 },
-        "hooks": { "enum": ["installed", "missing", "untrusted", "outdated", "unsupported"] }
+        "hooks": { "enum": ["installed", "missing", "untrusted", "outdated", "unsupported"] },
+        "problem": { "type": "string", "description": "Open set. exe-missing: a hook calls a binary that is missing or not executable (hooks is then outdated). stale: sessions of the harness ran, but no hook call came for 15 min." },
+        "exe": { "type": "string", "description": "The missing binary, with problem exe-missing." },
+        "lastCall": { "$ref": "#/$defs/Date", "description": "The last hook call of the harness that this daemon got." }
       },
       "required": ["name", "hooks"],
       "additionalProperties": false

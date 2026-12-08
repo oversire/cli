@@ -23,6 +23,9 @@
     "testsRun": 2,
     "testsFailed": 1,
     "ciRedirects": 1,
+    "testsVerified": 1,
+    "testsLocal": 2,
+    "verifyBypasses": 1,
     "interrupted": false,
     "durationSec": 410
   }

@@ -1,0 +1,17 @@
+{
+  "seq": 2041,
+  "id": "hooks:repaired:claude:1796731200000",
+  "at": "2026-12-08T12:00:00Z",
+  "seenAt": "2026-12-08T12:00:00Z",
+  "kind": "hooks.repaired",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Installed the claude hooks again: the binary was missing",
+  "payload": {
+    "harness": "claude",
+    "reason": "exe-missing",
+    "exe": "/usr/local/bin/oversire"
+  }
+}

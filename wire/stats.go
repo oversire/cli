@@ -163,4 +163,39 @@ type VerifyStats struct {
 	ByHour   []int             `json:"byHour"`
 	Waits    VerifyWaits       `json:"waits"`
 	Repos    []VerifyRepoStats `json:"repos"`
+	// Bypass is nil when the daemon has no events table.
+	Bypass *VerifyBypass `json:"bypass,omitempty"`
+}
+
+// VerifyBypassCounts are the test and build commands of the agents. Local includes Escapes.
+type VerifyBypassCounts struct {
+	Turns       int `json:"turns"`
+	UnseenTurns int `json:"unseenTurns"`
+	Verified    int `json:"verified"`
+	Local       int `json:"local"`
+	Escapes     int `json:"escapes"`
+	Refused     int `json:"refused"`
+}
+
+// Add adds the counts of o.
+func (c *VerifyBypassCounts) Add(o VerifyBypassCounts) {
+	c.Turns += o.Turns
+	c.UnseenTurns += o.UnseenTurns
+	c.Verified += o.Verified
+	c.Local += o.Local
+	c.Escapes += o.Escapes
+	c.Refused += o.Refused
+}
+
+// VerifyBypassRow is the counts of one agent (harness/model) or one repo. An empty name is no repo.
+type VerifyBypassRow struct {
+	Name string `json:"name"`
+	VerifyBypassCounts
+}
+
+// VerifyBypass is the use of Verify by the agents, from the turn.ended rows of the period.
+type VerifyBypass struct {
+	VerifyBypassCounts
+	Agents []VerifyBypassRow `json:"agents"`
+	Repos  []VerifyBypassRow `json:"repos"`
 }

@@ -157,6 +157,102 @@
       ],
       "additionalProperties": false
     },
+    "VerifyBypassRow": {
+      "description": "The counts of one agent (harness/model) or one repo. An empty name is no repo.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unseenTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "local": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "escapes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "turns",
+        "unseenTurns",
+        "verified",
+        "local",
+        "escapes",
+        "refused"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyBypass": {
+      "description": "The use of Verify by the agents in the period, from the turn.ended rows of the events table of the daemon. turns: turns with hook counts. unseenTurns: turns of Orca sessions that the hooks did not see. local includes escapes.",
+      "type": "object",
+      "properties": {
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unseenTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "local": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "escapes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyBypassRow"
+          }
+        },
+        "repos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyBypassRow"
+          }
+        }
+      },
+      "required": [
+        "turns",
+        "unseenTurns",
+        "verified",
+        "local",
+        "escapes",
+        "refused",
+        "agents",
+        "repos"
+      ],
+      "additionalProperties": false
+    },
     "VerifyStats": {
       "description": "The Verify stats of the last `days` days.",
       "type": "object",
@@ -229,6 +325,9 @@
           "items": {
             "$ref": "#/$defs/VerifyRepoStats"
           }
+        },
+        "bypass": {
+          "$ref": "#/$defs/VerifyBypass"
         }
       },
       "required": [
