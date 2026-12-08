@@ -88,3 +88,37 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 		}
 	}
 }
+
+// The place all sends a light run to the first machine of the order. The order with this machine first keeps it.
+func TestPlaceAllSendsALightRun(t *testing.T) {
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	src := repo(t)
+	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
+	ctx := context.Background()
+	set := func(order ...string) {
+		t.Helper()
+		if _, err := home.ledger.SetPlacement(ctx, wire.VerifyPlacement{Order: order, Place: wire.VerifyPlaceAll}, "mbp", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("mbp", "mba")
+	a := member.request(t, src, false, "sh", "-c", "echo light")
+	if a.Run.Machine != "mbp" || a.Run.Requester != "mba" {
+		t.Fatalf("placed on %q for %q", a.Run.Machine, a.Run.Requester)
+	}
+	r, err := member.b.Wait(ctx, a.Run.ID, 30*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
+		t.Fatalf("%v %+v", err, r)
+	}
+
+	set("mba", "mbp")
+	write(t, src, "b.txt", "other\n")
+	a = member.request(t, src, false, "sh", "-c", "echo light again")
+	if a.Run.Machine != "mba" || a.Run.Reason != "" {
+		t.Fatalf("stays on mba: %q %q", a.Run.Machine, a.Run.Reason)
+	}
+	if r, err = member.b.Wait(ctx, a.Run.ID, 30*time.Second); err != nil || r.State != wire.VerifyPassed || r.Machine != "mba" {
+		t.Fatalf("%v %+v", err, r)
+	}
+}

@@ -153,7 +153,7 @@ type VerifyConfig struct {
 	Background *bool    `json:"background,omitempty"` // nil is true
 	Env        []string `json:"env,omitempty"`        // env var names in each key
 	KeepDays   int      `json:"keepDays,omitempty"`   // 0 is 35
-	// TakeRemote lets other machines send heavy runs here. nil is false.
+	// TakeRemote lets other machines send runs here. nil is false.
 	TakeRemote *bool `json:"takeRemote,omitempty"`
 }
 
@@ -190,7 +190,7 @@ func (c Config) VerifyEnv() []string {
 	return c.Verify.Env
 }
 
-// VerifyTakeRemote tells if this machine takes heavy runs from other machines. The default is off.
+// VerifyTakeRemote tells if this machine takes runs from other machines. The default is off.
 func (c Config) VerifyTakeRemote() bool {
 	return c.Verify != nil && c.Verify.TakeRemote != nil && *c.Verify.TakeRemote
 }

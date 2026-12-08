@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,16 +64,22 @@ func pick(t *testing.T, in Input, members map[string]*httptest.Server) (string, 
 
 func pickChoice(t *testing.T, in Input, members map[string]*httptest.Server) Choice {
 	t.Helper()
+	return pickOrdered(t, in, members, nil, wire.VerifyLoad{})
+}
+
+// pickOrdered is pickChoice with an order and the load of this machine (mbp).
+func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, order []string, self wire.VerifyLoad) Choice {
+	t.Helper()
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
-	for _, n := range []string{"mba", "mbc", "mbd"} {
+	for _, n := range []string{"mini", "mba", "mbc", "mbd"} {
 		if s := members[n]; s != nil {
 			g.addMember(n, s.URL)
 		}
 	}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	p.Timeout = 150 * time.Millisecond
-	return p.Pick(context.Background(), in)
+	return p.Pick(context.Background(), in, order, self)
 }
 
 var goTool = []wire.VerifyToolchain{{Name: "go", Version: "1.24"}}
@@ -143,7 +151,7 @@ func TestPickSkipsLinksAndStaleMembers(t *testing.T) {
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if c := p.Pick(context.Background(), Input{Repo: "o/r"}); c.Machine != "" {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
 	}
 }
@@ -184,7 +192,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba"}, {Machine: "mbc", LastSeen: &t0}}}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if got := p.Pick(context.Background(), in); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -255,5 +263,156 @@ func TestPickXcodePinIsNotInstallable(t *testing.T) {
 	c := pickChoice(t, Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{xcode}}, map[string]*httptest.Server{"mba": srv})
 	if c.Machine != "" || c.Why != "mba: the toolchain differs: xcodebuild Xcode 26.0.1 Build version 17A400 (.xcode-version)" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+var (
+	freeSelf = wire.VerifyLoad{Slots: 2}
+	fullSelf = wire.VerifyLoad{Slots: 2, Running: 1, Queued: 1}
+)
+
+// counting wraps a load server and counts its requests.
+func counting(t *testing.T, l *wire.VerifyLoad) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		json.NewEncoder(w).Encode(l)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+func okLoad() *wire.VerifyLoad {
+	return &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+}
+
+func TestPickFollowsTheOrder(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	mini := loadServer(t, okLoad(), 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": mini}, []string{"mini", "mbp"}, freeSelf)
+	if c.Machine != "mini" || c.Here {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickSelfFirstMakesNoLoadCall(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	mini, calls := counting(t, okLoad())
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": mini}, []string{"mbp", "mini"}, freeSelf)
+	if !c.Here || c.Machine != "" || c.Why != "" || calls.Load() != 0 {
+		t.Fatalf("%+v calls %d", c, calls.Load())
+	}
+}
+
+func TestPickSkipsAFullMachine(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	full := loadServer(t, &wire.VerifyLoad{Slots: 2, Running: 2, TakeRemote: true, Toolchains: goTool}, 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"mini", "mbp"}, freeSelf)
+	if !c.Here || c.Why != "mini: no free slot" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickTakeRemoteOffGetsOnlyItsOwnRuns(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	off := loadServer(t, &wire.VerifyLoad{Slots: 4, Toolchains: goTool}, 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mba": off}, []string{"mba", "mbp"}, freeSelf)
+	if !c.Here || c.Why != "mba: does not take runs" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickUnlistedAfterListed(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	warm := loadServer(t, &wire.VerifyLoad{Slots: 2, TakeRemote: true, Toolchains: goTool, Warm: []string{"o/r"}}, 0)
+	free := loadServer(t, okLoad(), 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full, "mba": warm, "mbc": free}, []string{"mini"}, freeSelf)
+	if c.Machine != "mba" || c.Here {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickAllFullWaitsHere(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"mini", "mbp"}, fullSelf)
+	if c.Machine != "" || c.Here || c.Why != "mini: no free slot; mbp: no free slot" {
+		t.Fatalf("%+v", c)
+	}
+	// A machine that is not in the order has no note.
+	c = pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"mini"}, fullSelf)
+	if c.Machine != "" || c.Here || c.Why != "mini: no free slot" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickIgnoresNamesNotInTheGroup(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	mini := loadServer(t, okLoad(), 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": mini}, []string{"gone", "mini"}, freeSelf)
+	if c.Machine != "mini" || strings.Contains(c.Why, "gone") {
+		t.Fatalf("%+v", c)
+	}
+	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	c = pickOrdered(t, in, map[string]*httptest.Server{"mini": full}, []string{"gone", "mini", "mbp"}, freeSelf)
+	if !c.Here || c.Why != "mini: no free slot" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickEmptyOrderKeepsTheOldRule(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mba": full}, nil, freeSelf)
+	if c.Here || c.Machine != "" || c.Why != "mba: no free slot" {
+		t.Fatalf("%+v", c)
+	}
+	mba := loadServer(t, okLoad(), 0)
+	c = pickOrdered(t, in, map[string]*httptest.Server{"mba": mba}, []string{}, freeSelf)
+	if c.Here || c.Machine != "mba" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPickAsksOnlyTheMachinesBeforeThisOne(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	mini, miniCalls := counting(t, okLoad())
+	mba, mbaCalls := counting(t, okLoad())
+	c := pickOrdered(t, in, map[string]*httptest.Server{"mini": mini, "mba": mba}, []string{"mba", "mbp", "mini"}, freeSelf)
+	if c.Machine != "mba" || miniCalls.Load() != 0 || mbaCalls.Load() != 1 {
+		t.Fatalf("%+v mini %d mba %d", c, miniCalls.Load(), mbaCalls.Load())
+	}
+	// A full machine asks all.
+	mini, miniCalls = counting(t, okLoad())
+	full := loadServer(t, &wire.VerifyLoad{Slots: 1, Running: 1, TakeRemote: true, Toolchains: goTool}, 0)
+	c = pickOrdered(t, in, map[string]*httptest.Server{"mini": mini, "mba": full}, []string{"mba", "mbp", "mini"}, fullSelf)
+	if c.Machine != "mini" || miniCalls.Load() != 1 {
+		t.Fatalf("%+v mini %d", c, miniCalls.Load())
+	}
+}
+
+func TestShouldPlace(t *testing.T) {
+	ctx := context.Background()
+	l, _ := testLedger(t)
+	p := NewPlacer(&fakeGroup{self: "mbp"}, l, http.DefaultClient, nil)
+	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./..."}}
+	for _, c := range []struct {
+		place wire.VerifyPlace
+		full  bool
+		want  bool
+	}{
+		{wire.VerifyPlaceNone, true, false},
+		{wire.VerifyPlaceNone, false, false},
+		{wire.VerifyPlaceAll, false, true},
+		{wire.VerifyPlaceHeavy, true, true},
+		{wire.VerifyPlaceHeavy, false, false},
+		{"", true, true},
+		{"", false, false},
+	} {
+		if got := p.ShouldPlace(ctx, c.place, in, c.full); got != c.want {
+			t.Errorf("place %q full %v: %v", c.place, c.full, got)
+		}
 	}
 }

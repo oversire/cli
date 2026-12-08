@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -98,7 +99,12 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 		return wire.VerifyClaimAnswer{}, err
 	}
 	l.poke()
-	return wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &run}, nil
+	// The read waits for the commit: the pool has one connection.
+	pl, err := l.Placement(ctx)
+	if err != nil {
+		pl = DefaultPlacement()
+	}
+	return wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &run, Placement: &pl}, nil
 }
 
 // Merge adds a run or updates it by id. A later state wins: queued, running, then a done state. A done run never changes.
@@ -270,8 +276,8 @@ func median(d []int64) int64 {
 	return s[len(s)/2]
 }
 
-// TakeHome copies the runs of the old home to this ledger (group.HomeTaker). It reads the pages of the old home and merges them.
-// offline is true when the old home gives no usable answer; the move then goes on.
+// TakeHome copies the runs and the placement of the old home to this ledger (group.HomeTaker).
+// It reads the pages of the old home and merges them. offline is true when the old home gives no usable answer; the move then goes on.
 func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	client := l.Client
 	if client == nil {
@@ -308,8 +314,36 @@ func (l *Ledger) TakeHome(ctx context.Context, base, token string) (records int,
 			records++
 		}
 		if page.Next == "" {
+			if l.takePlacement(ctx, client, base, token) {
+				records++
+			}
 			return records, false, nil
 		}
 		after = page.Next
 	}
+}
+
+// takePlacement copies the placement of the old home. An old home with no such route, or no answer, keeps the local value.
+func (l *Ledger) takePlacement(ctx context.Context, client *http.Client, base, token string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/verify/placement", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var p wire.VerifyPlacement
+	if err != nil || resp.StatusCode != http.StatusOK || wire.Decode(body, &p) != nil || p.Place == "" {
+		return false
+	}
+	at := l.now()
+	if p.UpdatedAt != nil {
+		at = *p.UpdatedAt
+	}
+	_, err = l.SetPlacement(ctx, p, p.UpdatedBy, at)
+	return err == nil
 }

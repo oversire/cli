@@ -33,7 +33,7 @@ type Options struct {
 	EnvNames   func() []string // the env vars that each key covers
 	Grace      time.Duration   // 5 min: how long a run goes on with no waiter
 	KeepFor    time.Duration   // 35 days
-	TakeRemote func() bool     // true when other machines can send heavy runs here
+	TakeRemote func() bool     // true when other machines can send runs here
 	Warm       func() []string // owner/name of the repos with a slot checkout here
 	TmpDir     string          // for the files that go to another machine; empty is the system temp folder
 }
@@ -229,6 +229,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 
 	// The home ledger answers for a key. A build command stays with the local ledger: its product is in one folder.
 	viaHome := b.home != nil && run.Key != "" && !build
+	pl := DefaultPlacement() // an old home sends none
 	if viaHome {
 		ans, err := b.claim(ctx, wire.VerifyClaim{Key: run.Key, Repo: run.Repo, Machine: b.o.Machine, Tree: run.Tree, Full: req.Full, Fresh: req.Fresh})
 		switch {
@@ -237,6 +238,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 				return a, nil
 			}
 			run.ID = ans.Run.ID
+			if ans.Placement != nil {
+				pl = *ans.Placement
+			}
 		case homeGone(err):
 			b.log.Debug("verify: home does not answer; the run uses the local ledger", "err", err)
 			viaHome = false
@@ -247,12 +251,15 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 
 	machine := ""
 	var install []wire.VerifyToolchain
-	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.Heavy(ctx, in, req.Full) {
-		c := b.place.Pick(ctx, in)
+	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.ShouldPlace(ctx, pl.Place, in, req.Full) {
+		c := b.place.Pick(ctx, in, pl.Order, b.Load())
 		machine, install = c.Machine, c.Install
-		if machine != "" {
+		switch {
+		case machine != "":
 			run.Machine = machine
-		} else if c.Why != "" {
+		case c.Here && c.Why != "":
+			run.Reason = "Ran here. " + c.Why
+		case !c.Here && c.Why != "":
 			run.Reason = "Ran here. No machine can take it. " + c.Why
 		}
 	}

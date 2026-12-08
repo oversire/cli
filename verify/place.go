@@ -26,7 +26,7 @@ const (
 	loadMaxReply = 1 << 20
 )
 
-// Placer picks the machine that runs a heavy run.
+// Placer picks the machine that runs a run.
 type Placer struct {
 	g       Members
 	l       *Ledger
@@ -58,22 +58,38 @@ type candidate struct {
 	install []wire.VerifyToolchain
 }
 
-// Choice is the result of Pick. An empty Machine means the run stays here. Why tells, for each member, why it did not fit.
+// Choice is the result of Pick. An empty Machine means the run stays here.
+// Here is true when this machine is the pick by the order. Why tells, for each member, why it did not fit.
 type Choice struct {
 	Machine string
+	Here    bool
 	Why     string
 	Install []wire.VerifyToolchain // the pins that the machine installs before the run
 }
 
 const maxWhy = 400
 
-// Pick gives the machine for a heavy run. When no member can take it, Machine is empty and the run stays here.
+// ShouldPlace tells if a run goes through Pick. The place none keeps all runs here. The place all sends each run through Pick.
+// The place heavy (the default) sends only a heavy run.
+func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Input, full bool) bool {
+	switch place {
+	case wire.VerifyPlaceNone:
+		return false
+	case wire.VerifyPlaceAll:
+		return true
+	}
+	return p.Heavy(ctx, in, full)
+}
+
+// Pick gives the machine for a run. The order of the group sets the rank: this machine is a candidate at its own place, when it is in the order.
+// A member that is not in the order ranks after the listed machines, by warm, free slots and name.
 // A member must take runs, have a free slot and have the toolchains of the key. A run with linked repos stays here: the links are paths of this machine.
-func (p *Placer) Pick(ctx context.Context, in Input) Choice {
-	self, now := p.g.Self().Machine, p.clock()
+// When no member fits, Machine is empty and the run stays here.
+func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad) Choice {
+	me, now := p.g.Self().Machine, p.clock()
 	var others []wire.GroupMember
 	for _, m := range p.g.Members() {
-		if m.Machine != self {
+		if m.Machine != me {
 			others = append(others, m)
 		}
 	}
@@ -83,11 +99,27 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 	if len(in.Links) > 0 {
 		return Choice{Why: "The run has linked repos."}
 	}
+	var listed []string // the machines of the order that are in the group
+	for _, n := range order {
+		inGroup := n == me || slices.ContainsFunc(others, func(m wire.GroupMember) bool { return m.Machine == n })
+		if inGroup && !slices.Contains(listed, n) {
+			listed = append(listed, n)
+		}
+	}
+	meAt := slices.Index(listed, me)
+	meFree := self.Slots-self.Running-self.Queued > 0
+	// A member that ranks after a free machine never gets the run, so it gets no load call.
+	ask := func(m string) bool {
+		return meAt < 0 || !meFree || slices.Index(listed, m) >= 0 && slices.Index(listed, m) < meAt
+	}
 	loads := make([]*wire.VerifyLoad, len(others))
 	notes := make([]string, len(others))
 	var wg sync.WaitGroup
 	for i, m := range others {
-		if m.LastSeen == nil || now.Sub(*m.LastSeen) > seenWithin {
+		switch {
+		case !ask(m.Machine):
+			continue
+		case m.LastSeen == nil || now.Sub(*m.LastSeen) > seenWithin:
 			notes[i] = "not seen for 5 min"
 			continue
 		}
@@ -98,9 +130,10 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 		}()
 	}
 	wg.Wait()
-	var cands []candidate
-	var why []string
+	cands := map[string]candidate{}
+	note := map[string]string{}
 	for i, l := range loads {
+		name := others[i].Machine
 		if l != nil {
 			missing, install := missingToolchains(l.Toolchains, in.Toolchains, l.Installs)
 			switch {
@@ -111,23 +144,45 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 			case len(missing) > 0:
 				notes[i] = "the toolchain differs: " + toolchainList(missing)
 			default:
-				cands = append(cands, candidate{others[i].Machine, *l, install})
+				cands[name] = candidate{name, *l, install}
 			}
 		}
-		if notes[i] != "" {
-			why = append(why, others[i].Machine+": "+notes[i])
+		note[name] = notes[i]
+	}
+	var why []string
+	addNote := func(m string) {
+		if note[m] != "" {
+			why = append(why, m+": "+note[m])
 		}
 	}
-	if len(cands) == 0 {
-		w := strings.Join(why, "; ")
-		if r := []rune(w); len(r) > maxWhy {
-			w = string(r[:maxWhy-3]) + "..."
+	for _, n := range listed {
+		switch c, fit := cands[n]; {
+		case n == me && meFree:
+			return Choice{Here: true, Why: clip(why)}
+		case n == me:
+			why = append(why, me+": no free slot")
+		case fit:
+			return Choice{Machine: n, Install: c.install}
+		default:
+			addNote(n)
 		}
-		return Choice{Why: w}
+	}
+	var rest []candidate
+	for _, m := range others {
+		if slices.Contains(listed, m.Machine) {
+			continue
+		}
+		if c, ok := cands[m.Machine]; ok {
+			rest = append(rest, c)
+		}
+		addNote(m.Machine)
+	}
+	if len(rest) == 0 {
+		return Choice{Why: clip(why)}
 	}
 	warm := func(c candidate) bool { return slices.Contains(c.load.Warm, in.Repo) }
 	free := func(c candidate) int { return c.load.Slots - c.load.Running - c.load.Queued }
-	slices.SortFunc(cands, func(a, b candidate) int {
+	slices.SortFunc(rest, func(a, b candidate) int {
 		switch {
 		case warm(a) != warm(b):
 			if warm(a) {
@@ -139,7 +194,16 @@ func (p *Placer) Pick(ctx context.Context, in Input) Choice {
 		}
 		return strings.Compare(a.machine, b.machine)
 	})
-	return Choice{Machine: cands[0].machine, Install: cands[0].install}
+	return Choice{Machine: rest[0].machine, Install: rest[0].install}
+}
+
+// clip joins the notes and cuts the text at maxWhy characters.
+func clip(notes []string) string {
+	w := strings.Join(notes, "; ")
+	if r := []rune(w); len(r) > maxWhy {
+		w = string(r[:maxWhy-3]) + "..."
+	}
+	return w
 }
 
 // load asks one member for its load. A member that has no route or does not answer in time gives nil and a note.

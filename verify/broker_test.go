@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -575,6 +576,9 @@ type homeStub struct {
 	mu   sync.Mutex
 	puts []wire.VerifyRun
 	post int
+
+	placement *wire.VerifyPlacement // the placement in a claimed answer; nil is an old home
+	loads     atomic.Int32          // the load calls that the stub got
 }
 
 func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
@@ -582,7 +586,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	h := &homeStub{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/verify/ledger/claim", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: "vr_stub"}})
+		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: "vr_stub"}, Placement: h.placement})
 	})
 	mux.HandleFunc("PUT /v1/verify/ledger/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var run wire.VerifyRun
@@ -593,6 +597,7 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) {
+		h.loads.Add(1)
 		json.NewEncoder(w).Encode(wire.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true})
 	})
 	if remote != nil {
@@ -732,6 +737,60 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
 		t.Fatalf("reason: %q", r.Reason)
+	}
+}
+
+// stayRig is a node B with a member mbt (the stub) and the given placement on the home stub.
+func stayRig(t *testing.T, pl *wire.VerifyPlacement) (*node, *homeStub, string) {
+	t.Helper()
+	stub := newHomeStub(t, nil)
+	stub.placement = pl
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	g.addMember("mbt", stub.URL)
+	fixed, _ := fixedClock(t0)
+	n := newNode(t, "B", newLateServer(t), g, newFakeRunner(), gitOK{&fakeGit{tree: "tree1"}}, fixed)
+	n.b.keyer.tools = (&fakeTools{}).toolchains()
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module x\n")
+	return n, stub, dir
+}
+
+func (n *node) stays(t *testing.T, dir string, full bool) wire.VerifyRun {
+	t.Helper()
+	a := n.request(t, dir, full, "go", "test", "./...")
+	r, err := n.b.Wait(context.Background(), a.Run.ID, 10*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "B" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	return r
+}
+
+func TestPlaceNoneKeepsAHeavyRun(t *testing.T) {
+	n, stub, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"mbt", "B"}, Place: wire.VerifyPlaceNone})
+	if r := n.stays(t, dir, true); r.Reason != "" || stub.loads.Load() != 0 {
+		t.Fatalf("%q, %d load calls", r.Reason, stub.loads.Load())
+	}
+}
+
+func TestOrderSelfFirstKeepsTheHeavyRun(t *testing.T) {
+	n, stub, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"B", "mbt"}, Place: wire.VerifyPlaceHeavy})
+	if r := n.stays(t, dir, true); r.Reason != "" || stub.loads.Load() != 0 {
+		t.Fatalf("%q, %d load calls", r.Reason, stub.loads.Load())
+	}
+}
+
+func TestOrderPickHereRecordsWhyTheMembersBeforeSkipped(t *testing.T) {
+	n, _, dir := stayRig(t, &wire.VerifyPlacement{Order: []string{"mbt", "B"}, Place: wire.VerifyPlaceHeavy})
+	r := n.stays(t, dir, true)
+	if !strings.HasPrefix(r.Reason, "Ran here. mbt: the toolchain differs: ") || strings.Contains(r.Reason, "No machine can take it") {
+		t.Fatalf("reason: %q", r.Reason)
+	}
+}
+
+func TestOldHomeGivesTheHeavyRule(t *testing.T) {
+	n, stub, dir := stayRig(t, nil)
+	if r := n.stays(t, dir, false); r.Reason != "" || stub.loads.Load() != 0 {
+		t.Fatalf("%q, %d load calls", r.Reason, stub.loads.Load())
 	}
 }
 
