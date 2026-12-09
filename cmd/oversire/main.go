@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
@@ -24,6 +26,7 @@ import (
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/service"
+	"github.com/oversire/cli/update"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -124,6 +127,29 @@ type cli struct {
 	git     func(ctx context.Context, dir string, args ...string) (string, error) // runs git; nil is the real git
 	tty     func(io.Writer) bool                                                  // tells if out is a terminal; nil checks the file
 	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
+	moved   update.Result                                                         // the move that ended run, with errMoved
+	restart func(exe string) error                                                // starts the new binary; nil is restart
+	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one
+}
+
+// newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.
+// A test daemon with a home override never moves.
+func (c *cli) newUpdater() *update.Updater {
+	if c.updater != nil {
+		return c.updater(c.exe)
+	}
+	u := update.NewUpdater(&http.Client{Timeout: 5 * time.Minute}, proc.Local{}, update.LatestURL, version, goruntime.GOOS, goruntime.GOARCH, c.exe)
+	if goruntime.GOOS == "darwin" && config.Home() == "" {
+		u = u.WithUserBin(filepath.Join(c.home, ".local", "bin"))
+	}
+	return u
+}
+
+func (c *cli) restartTo(exe string) error {
+	if c.restart != nil {
+		return c.restart(exe)
+	}
+	return restart(exe)
 }
 
 func (c *cli) env(key string) string {

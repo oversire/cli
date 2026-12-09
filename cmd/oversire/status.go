@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/service"
+	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -160,7 +162,12 @@ func (c *cli) install(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.KeepAwake = *keepAwake
+	// Without the flag, the saved setting stays.
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "keep-awake" {
+			cfg.KeepAwake = *keepAwake
+		}
+	})
 	if err := c.paths.SaveConfig(cfg); err != nil {
 		return err
 	}
@@ -169,6 +176,22 @@ func (c *cli) install(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "The service is installed. It runs %s daemon run at login.\n", c.exe)
 	return nil
+}
+
+// moveService runs after an update that put the new binary in another folder. It points the hooks and
+// the service to the new binary, then starts it. A hook or reload error goes to the log: the new version runs anyway.
+func (c *cli) moveService(ctx context.Context, r update.Result) error {
+	repairs, err := hooks.NewInstaller(c.home, r.Exe).Adopt(r.From)
+	if err != nil {
+		c.log.Warn("hooks not moved to the new binary", "err", err)
+	}
+	for _, rp := range repairs {
+		c.log.Info("hooks moved to the new binary", "harness", rp.Harness, "exe", r.Exe)
+	}
+	if err := c.service.At(r.Exe).Reload(ctx); err != nil {
+		c.log.Warn("service not moved to the new binary", "err", err)
+	}
+	return c.restartTo(r.Exe)
 }
 
 func (c *cli) uninstall(ctx context.Context) error {
@@ -199,10 +222,14 @@ func (c *cli) daemon(ctx context.Context, args []string) error {
 	}
 	switch sub {
 	case "run":
-		if err := c.run(ctx); !errors.Is(err, errRestart) {
-			return err
+		err := c.run(ctx)
+		switch {
+		case errors.Is(err, errRestart):
+			return c.restartTo(c.exe)
+		case errors.Is(err, errMoved):
+			return c.moveService(ctx, c.moved)
 		}
-		return restart(c.exe)
+		return err
 	case "reload-service":
 		return c.reloadService(ctx)
 	case "install":

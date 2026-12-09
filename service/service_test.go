@@ -35,7 +35,7 @@ func (r *record) has(call ...string) bool {
 }
 
 func TestLaunchdPlist(t *testing.T) {
-	p := LaunchdPlist(Current.Label, "/opt/o&r/oversire", "/Users/ada/Library/Logs/oversire-daemon.log")
+	p := LaunchdPlist(Current.Label, "/opt/o&r/oversire", "/Users/ada/Library/Logs/oversire-daemon.log", "/Users/a&da/bin:/usr/bin")
 	for _, want := range []string{
 		"<string>com.oversire.daemon</string>",
 		"<string>com.oversire.daemon</string>", "<string>/opt/o&amp;r/oversire</string>\n\t\t<string>daemon</string>\n\t\t<string>run</string>",
@@ -44,10 +44,35 @@ func TestLaunchdPlist(t *testing.T) {
 		"<key>ThrottleInterval</key>\n\t<integer>30</integer>",
 		"<key>ProcessType</key>\n\t<string>Interactive</string>",
 		"<string>/Users/ada/Library/Logs/oversire-daemon.log</string>",
+		"<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PATH</key>\n\t\t<string>/Users/a&amp;da/bin:/usr/bin</string>",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("plist has no %q", want)
 		}
+	}
+}
+
+func TestLaunchPath(t *testing.T) {
+	m := NewManager("darwin", "/Users/ada", 501, "/x/oversire", &record{})
+	p := m.LaunchPath()
+	for _, want := range []string{"/Users/ada/.local/bin:/Users/ada/.local/share/mise/shims:/opt/homebrew/bin", ":/usr/sbin:/sbin"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("path %q has no %q", p, want)
+		}
+	}
+	if !strings.HasPrefix(p, "/Users/ada/.local/bin:") || !strings.HasSuffix(p, "/usr/sbin:/sbin") {
+		t.Errorf("path %q", p)
+	}
+}
+
+func TestManagerAt(t *testing.T) {
+	m := NewManager("darwin", t.TempDir(), 501, "/x/oversire", &record{})
+	at := m.At("/y/oversire")
+	if !strings.Contains(at.Template(), "<string>/y/oversire</string>") {
+		t.Fatal("At does not use the new exe")
+	}
+	if !strings.Contains(m.Template(), "<string>/x/oversire</string>") || strings.Contains(m.Template(), "/y/oversire") {
+		t.Fatal("At changed the first manager")
 	}
 }
 
@@ -169,6 +194,16 @@ func TestDarwinOutdated(t *testing.T) {
 	}
 	if m.Outdated() {
 		t.Fatal("outdated after Install")
+	}
+	noPath := strings.Replace(m.Template(), "\t<key>EnvironmentVariables</key>", "\t<key>Unused</key>", 1)
+	if err := writeFile(m.PlistPath(), noPath); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Outdated() {
+		t.Fatal("a plist from before the PATH is not outdated")
+	}
+	if err := m.Install(ctx); err != nil || m.Outdated() {
+		t.Fatal("outdated after Install", err)
 	}
 	other := NewManager("darwin", home, 501, "/opt/other/oversire", &record{})
 	if err := writeFile(other.PlistPath(), strings.Replace(m.Template(), "Interactive", "Standard", 1)); err != nil {

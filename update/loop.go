@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -24,6 +26,11 @@ type Checker interface {
 	Check(ctx context.Context) (Result, error)
 }
 
+// EventAdder takes the event rows of the loop (capture.Writer).
+type EventAdder interface {
+	Add(session string, d wire.EventDraft)
+}
+
 // Loop checks for a newer CLI on a timer, on a hub hint and on a request. It keeps the result of the last check.
 type Loop struct {
 	u     Checker
@@ -31,22 +38,30 @@ type Loop struct {
 	Log   *slog.Logger
 
 	hints     chan struct{}
-	installed chan string
+	installed chan Result
+	events    EventAdder
 
 	run    sync.Mutex // one check at a time
 	mu     sync.Mutex
 	status *wire.UpdateStatus
+	last   Result
 }
 
 func NewLoop(u Checker, clock func() time.Time) *Loop {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Loop{u: u, clock: clock, Log: slog.Default(), hints: make(chan struct{}, 1), installed: make(chan string, 1)}
+	return &Loop{u: u, clock: clock, Log: slog.Default(), hints: make(chan struct{}, 1), installed: make(chan Result, 1)}
 }
 
-// Installed gets the version after an install. The daemon then restarts.
-func (l *Loop) Installed() <-chan string { return l.installed }
+// WithEvents writes a daemon.moved row for an install that moved the binary. nil turns it off. Call it before Run.
+func (l *Loop) WithEvents(a EventAdder) *Loop {
+	l.events = a
+	return l
+}
+
+// Installed gets the result after an install. The daemon then restarts.
+func (l *Loop) Installed() <-chan Result { return l.installed }
 
 // Hint asks for a check now.
 func (l *Loop) Hint() {
@@ -84,7 +99,7 @@ func (l *Loop) Run(ctx context.Context) {
 			return
 		}
 		if s.Installed != "" {
-			l.done(s.Installed)
+			l.done(l.lastResult())
 			return
 		}
 	}
@@ -104,14 +119,28 @@ func (l *Loop) Check(ctx context.Context) (wire.UpdateStatus, error) {
 		l.Log.Warn("update check failed", "err", err)
 	}
 	l.mu.Lock()
-	l.status = &s
+	l.status, l.last = &s, r
 	l.mu.Unlock()
 	return s, err
 }
 
-func (l *Loop) done(version string) {
+func (l *Loop) lastResult() Result {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.last
+}
+
+// done hands an install to the daemon. After a move, it writes the daemon.moved row first.
+func (l *Loop) done(r Result) {
+	if r.Exe != "" && l.events != nil {
+		now := l.clock()
+		pl, _ := json.Marshal(map[string]string{"from": r.From, "to": r.Exe, "version": r.Installed, "reason": "no-write-access"})
+		l.events.Add("", wire.EventDraft{ID: "daemon:moved:" + r.Installed + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+			Kind: wire.KindDaemonMoved, Via: "daemon", ActorType: wire.ActorSystem,
+			Summary: "Moved oversire from " + filepath.Dir(r.From) + " to " + filepath.Dir(r.Exe) + ": no write access", Payload: pl})
+	}
 	select {
-	case l.installed <- version:
+	case l.installed <- r:
 	default:
 	}
 }
@@ -128,7 +157,7 @@ func (l *Loop) Routes() []server.Route {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			l.done(s.Installed)
+			l.done(l.lastResult())
 		}
 	}}}
 }

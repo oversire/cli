@@ -8,12 +8,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	goruntime "runtime"
 	"strconv"
 	"time"
 
 	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
@@ -27,28 +26,54 @@ func (c *cli) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var r update.Result
 	s, err := askUpdate(ctx, cfg)
 	if err != nil {
-		r, err := update.NewUpdater(&http.Client{Timeout: 5 * time.Minute}, proc.Local{}, update.LatestURL, version, goruntime.GOOS, goruntime.GOARCH, c.exe).Check(ctx)
+		r, err = c.newUpdater().Check(ctx)
 		s = wire.UpdateStatus{Latest: r.Latest, Installed: r.Installed}
 		if err != nil {
 			s.Error = err.Error()
 		}
-		if s.Installed != "" && c.service.Status(ctx).Running {
-			if err := c.service.Install(ctx); err != nil {
-				s.Error = "the daemon did not restart: " + err.Error()
+		if s.Installed != "" {
+			if msg := c.restartAfterUpdate(ctx, r); msg != "" {
+				s.Error = msg
 			}
 		}
 	}
 	switch {
 	case s.Error != "":
 		return &exitError{1, errors.New(s.Error)}
+	case r.Exe != "":
+		fmt.Fprintf(c.out, "Updated to %s. The binary is now %s. %s is an old copy: open OverSire to link it, or run: sudo ln -sf %s %s\n", s.Installed, r.Exe, r.From, r.Exe, r.From)
 	case s.Installed != "":
 		fmt.Fprintf(c.out, "Updated to %s. The daemon restarts.\n", s.Installed)
 	default:
 		fmt.Fprintf(c.out, "oversire %s is the latest.\n", cmp.Or(s.Latest, version))
 	}
 	return nil
+}
+
+// restartAfterUpdate points the hooks and the service to the new binary after a move, or starts the running service again.
+// It gives an error text, or "".
+func (c *cli) restartAfterUpdate(ctx context.Context, r update.Result) string {
+	svc := c.service
+	if r.Exe == "" {
+		if !svc.Status(ctx).Running {
+			return ""
+		}
+	} else {
+		if _, err := hooks.NewInstaller(c.home, r.Exe).Adopt(r.From); err != nil {
+			c.log.Warn("hooks not moved to the new binary", "err", err)
+		}
+		if !svc.Status(ctx).Installed {
+			return ""
+		}
+		svc = svc.At(r.Exe)
+	}
+	if err := svc.Install(ctx); err != nil {
+		return "the daemon did not restart: " + err.Error()
+	}
+	return ""
 }
 
 func askUpdate(ctx context.Context, cfg config.Config) (wire.UpdateStatus, error) {

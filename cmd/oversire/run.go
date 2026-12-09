@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +49,9 @@ func (c *cli) registry(ov runtime.Runtime, local *localSessions) *runtime.Regist
 
 // errRestart ends run after an update, so that its deferred closes run before the new binary replaces it.
 var errRestart = errors.New("daemon: restart with the new binary")
+
+// errMoved ends run after an update that put the new binary in another folder. c.moved tells where.
+var errMoved = errors.New("daemon: restart from the new folder")
 
 func (c *cli) run(ctx context.Context) error {
 	// Before the first child of this image: the children that are here now come from the image before an in-place restart.
@@ -107,9 +109,8 @@ func (c *cli) run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	updates := update.NewLoop(update.NewUpdater(&http.Client{Timeout: 5 * time.Minute}, proc.Local{}, update.LatestURL, version, goruntime.GOOS, goruntime.GOARCH, c.exe), time.Now)
+	updates := update.NewLoop(c.newUpdater(), time.Now)
 	updates.Log = c.log
-	go updates.Run(ctx)
 
 	var tasks []func(context.Context) error
 	// One allow list, journal and order runner for the hub path and the direct path.
@@ -142,6 +143,8 @@ func (c *cli) run(ctx context.Context) error {
 		}
 		tasks = append(tasks, serve...)
 	}
+	// After the serve block: it sets the event sink of the loop.
+	go updates.Run(ctx)
 	// Boot after the sinks are in, so that each sink gets the sessions that run already.
 	if err := local.Boot(ctx, reps); err != nil {
 		return err
@@ -156,11 +159,15 @@ func (c *cli) run(ctx context.Context) error {
 		go func() { done <- t(ctx) }()
 	}
 	select {
-	case v := <-updates.Installed():
-		c.log.Info("daemon updated, restart", "version", v)
+	case r := <-updates.Installed():
+		c.log.Info("daemon updated, restart", "version", r.Installed, "exe", r.Exe)
 		cancel()
 		for range tasks {
 			<-done
+		}
+		if r.Exe != "" {
+			c.moved = r
+			return errMoved
 		}
 		return errRestart
 	case err = <-done:

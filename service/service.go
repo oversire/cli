@@ -53,6 +53,23 @@ func (m *Manager) Legacy() *Manager {
 	return &l
 }
 
+// At is a manager for another binary.
+func (m *Manager) At(exe string) *Manager {
+	c := *m
+	c.exe = exe
+	return &c
+}
+
+// LaunchPath is the fixed PATH of the service. launchd gives only the system folders.
+func (m *Manager) LaunchPath() string {
+	return strings.Join([]string{
+		filepath.Join(m.home, ".local", "bin"),
+		filepath.Join(m.home, ".local", "share", "mise", "shims"),
+		"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/go/bin",
+		"/usr/bin", "/bin", "/usr/sbin", "/sbin",
+	}, ":")
+}
+
 type Status struct {
 	Installed bool `json:"installed"`
 	Running   bool `json:"running"`
@@ -76,7 +93,7 @@ func (m *Manager) domain() string { return fmt.Sprintf("gui/%d", m.uid) }
 func (m *Manager) Install(ctx context.Context) error {
 	switch m.goos {
 	case "darwin":
-		if err := writeFile(m.PlistPath(), LaunchdPlist(m.names.Label, m.exe, m.LogPath())); err != nil {
+		if err := writeFile(m.PlistPath(), LaunchdPlist(m.names.Label, m.exe, m.LogPath(), m.LaunchPath())); err != nil {
 			return err
 		}
 		_ = os.MkdirAll(filepath.Dir(m.LogPath()), 0o755)
@@ -120,7 +137,7 @@ func (m *Manager) ReloadPath() string {
 
 // Template is the plist that Install writes now.
 func (m *Manager) Template() string {
-	return LaunchdPlist(m.names.Label, m.exe, m.LogPath())
+	return LaunchdPlist(m.names.Label, m.exe, m.LogPath(), m.LaunchPath())
 }
 
 // TemplateHash identifies Template.
@@ -222,7 +239,7 @@ func (m *Manager) do(ctx context.Context, exe string, args ...string) error {
 
 // LaunchdPlist restarts the daemon after a failed exit, at most each 30 s.
 // The process type is Interactive: it gets the scheduling of an app. Standard got priority 20 under load.
-func LaunchdPlist(label, exe, logPath string) string {
+func LaunchdPlist(label, exe, logPath, path string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -243,6 +260,11 @@ func LaunchdPlist(label, exe, logPath string) string {
 	<integer>30</integer>
 	<key>ProcessType</key>
 	<string>Interactive</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>` + xmlEscape(path) + `</string>
+	</dict>
 	<key>StandardOutPath</key>
 	<string>` + xmlEscape(logPath) + `</string>
 	<key>StandardErrorPath</key>

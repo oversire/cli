@@ -220,8 +220,83 @@ func TestUpdateWithoutWriteAccess(t *testing.T) {
 	os.Chmod(filepath.Dir(exe), 0o555)
 	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
 	got, err := NewUpdater(f, &codesign{}, latestURL, "0.1.0", "linux", "amd64", exe).Check(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "no write access to "+filepath.Dir(exe)) || got.Latest != "0.2.0" {
+	var we *WriteError
+	if err == nil || !errors.As(err, &we) || we.Dir != filepath.Dir(exe) || !strings.Contains(err.Error(), "no write access to "+filepath.Dir(exe)) || got.Latest != "0.2.0" {
 		t.Fatal(got, err)
+	}
+}
+
+// lockedExe gives an exe in a folder that the user cannot write.
+func lockedExe(t *testing.T) string {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder modes")
+	}
+	exe := exeFile(t)
+	os.Chmod(filepath.Dir(exe), 0o555)
+	t.Cleanup(func() { os.Chmod(filepath.Dir(exe), 0o755) })
+	return exe
+}
+
+func darwinFeed(t *testing.T) *feed {
+	name := ArchiveName("0.2.0", "darwin", "arm64")
+	archive := targz(t, "oversire", []byte("new"))
+	return newFeed("v0.2.0", name, archive, sha(archive)+"  "+name+"\n")
+}
+
+func TestUpdateMovesToTheUserFolder(t *testing.T) {
+	exe := lockedExe(t)
+	userBin := filepath.Join(t.TempDir(), ".local", "bin")
+	cs := &codesign{team: TeamID, valid: true}
+	u := NewUpdater(darwinFeed(t), cs, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
+	got, err := u.Check(context.Background())
+	moved := filepath.Join(userBin, "oversire")
+	if err != nil || got != (Result{Latest: "0.2.0", Installed: "0.2.0", Exe: moved, From: exe}) {
+		t.Fatal(got, err)
+	}
+	if b, _ := os.ReadFile(moved); string(b) != "new" {
+		t.Fatalf("new binary %q", b)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "old" {
+		t.Fatalf("old binary %q", b)
+	}
+	if len(cs.calls) != 2 || cs.calls[0][3] != moved+".new" {
+		t.Fatalf("codesign calls %q", cs.calls)
+	}
+}
+
+func TestUpdateMoveFails(t *testing.T) {
+	exe := lockedExe(t)
+	userBin := t.TempDir()
+	os.Chmod(userBin, 0o555)
+	t.Cleanup(func() { os.Chmod(userBin, 0o755) })
+	u := NewUpdater(darwinFeed(t), &codesign{team: TeamID, valid: true}, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
+	got, err := u.Check(context.Background())
+	var we *WriteError
+	if !errors.As(err, &we) || got.Exe != "" || got.Installed != "" {
+		t.Fatal(got, err)
+	}
+	for _, want := range []string{"no write access to " + filepath.Dir(exe), "the move to " + userBin + " failed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q has no %q", err, want)
+		}
+	}
+	for _, f := range []string{exe + ".new", filepath.Join(userBin, "oversire.new")} {
+		if _, err := os.Stat(f); err == nil {
+			t.Errorf("%s stays", f)
+		}
+	}
+}
+
+func TestUpdateMoveRefusesABadSignature(t *testing.T) {
+	exe := lockedExe(t)
+	userBin := t.TempDir()
+	u := NewUpdater(darwinFeed(t), &codesign{team: TeamID}, latestURL, "0.1.0", "darwin", "arm64", exe).WithUserBin(userBin)
+	got, err := u.Check(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "signature") || got.Exe != "" {
+		t.Fatal(got, err)
+	}
+	if left, _ := os.ReadDir(userBin); len(left) != 0 {
+		t.Fatalf("files in userBin: %v", left)
 	}
 }
 

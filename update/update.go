@@ -48,6 +48,7 @@ type Updater struct {
 	goos    string
 	goarch  string
 	exe     string
+	userBin string
 }
 
 // NewUpdater replaces exe, the path of the running binary.
@@ -55,11 +56,36 @@ func NewUpdater(http Doer, run Runner, api, version, goos, goarch, exe string) *
 	return &Updater{http: http, run: run, api: api, version: version, goos: goos, goarch: goarch, exe: exe}
 }
 
-// Result is one check. Installed is empty when this build is the latest.
-type Result struct {
-	Latest    string
-	Installed string
+// WithUserBin sets the folder for a move when the folder of the binary is not writable. "" turns the move off.
+func (u *Updater) WithUserBin(dir string) *Updater {
+	u.userBin = dir
+	return u
 }
+
+// Result is one check. Installed is empty when this build is the latest.
+// After a move, Exe is the new binary and From is the old one. Both are empty for an install in place.
+type Result struct {
+	Latest, Installed string
+	Exe, From         string
+}
+
+// WriteError is a binary folder that the user cannot write. Move is the folder of a failed move, if any.
+type WriteError struct {
+	Dir  string
+	Exe  string
+	Move string
+	Err  error
+}
+
+func (e *WriteError) Error() string {
+	msg := fmt.Sprintf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again from the OverSire app", e.Dir, e.Exe)
+	if e.Move != "" {
+		msg += fmt.Sprintf(", and the move to %s failed: %v", e.Move, e.Err)
+	}
+	return msg
+}
+
+func (e *WriteError) Unwrap() error { return e.Err }
 
 // ErrDev: a dev build does not update.
 var ErrDev = errors.New("update: a dev build does not update")
@@ -94,10 +120,14 @@ func (u *Updater) Check(ctx context.Context) (Result, error) {
 	if err != nil {
 		return r, err
 	}
-	if err := u.replace(ctx, bin); err != nil {
+	exe, err := u.replace(ctx, bin)
+	if err != nil {
 		return r, err
 	}
 	r.Installed = version
+	if exe != "" {
+		r.Exe, r.From = exe, u.exe
+	}
 	return r, nil
 }
 
@@ -148,12 +178,32 @@ func (u *Updater) get(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, maxSize))
 }
 
-// replace writes the new binary next to the old one, checks it and renames it into place.
-func (u *Updater) replace(ctx context.Context, bin []byte) error {
-	next := u.exe + ".new"
+// replace installs the new binary next to the old one. When that folder is not writable, it puts the
+// binary in userBin and gives its path. The old file stays as it is. An install in place gives "".
+func (u *Updater) replace(ctx context.Context, bin []byte) (string, error) {
+	err := u.put(ctx, bin, u.exe)
+	var we *WriteError
+	if !errors.As(err, &we) || u.userBin == "" {
+		return "", err
+	}
+	moved := filepath.Join(u.userBin, u.binaryName())
+	if err := os.MkdirAll(u.userBin, 0o755); err != nil {
+		we.Move, we.Err = u.userBin, err
+		return "", we
+	}
+	if err := u.put(ctx, bin, moved); err != nil {
+		we.Move, we.Err = u.userBin, err
+		return "", we
+	}
+	return moved, nil
+}
+
+// put writes the new binary next to exe, checks it and renames it into place.
+func (u *Updater) put(ctx context.Context, bin []byte, exe string) error {
+	next := exe + ".new"
 	if err := os.WriteFile(next, bin, 0o755); err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again from the OverSire app", filepath.Dir(u.exe), u.exe)
+			return &WriteError{Dir: filepath.Dir(exe), Exe: exe, Err: err}
 		}
 		return fmt.Errorf("update: %w", err)
 	}
@@ -165,13 +215,13 @@ func (u *Updater) replace(ctx context.Context, bin []byte) error {
 	}
 	if u.goos == "windows" {
 		// Windows cannot rename over a running binary, but it can rename the running binary.
-		old := u.exe + ".old"
+		old := exe + ".old"
 		_ = os.Remove(old)
-		if err := os.Rename(u.exe, old); err != nil {
+		if err := os.Rename(exe, old); err != nil {
 			return fmt.Errorf("update: %w", err)
 		}
 	}
-	if err := os.Rename(next, u.exe); err != nil {
+	if err := os.Rename(next, exe); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
 	return nil

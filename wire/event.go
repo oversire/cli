@@ -138,6 +138,7 @@ const (
 	KindTurnStarted        = "turn.started"
 	KindTurnEnded          = "turn.ended"
 	KindHooksRepaired      = "hooks.repaired"
+	KindDaemonMoved        = "daemon.moved"
 	KindTurnInterrupted    = "turn.interrupted"
 	KindWaitStarted        = "wait.started"
 	KindWaitEnded          = "wait.ended"

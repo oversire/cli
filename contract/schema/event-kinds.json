@@ -2484,6 +2484,41 @@
       }
     },
     {
+      "kind": "daemon.moved",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the old and the new path of the oversire binary",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no-write-access",
+              "app-install"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "reason"
+        ]
+      }
+    },
+    {
       "kind": "vendor.installed",
       "domain": "system",
       "actorTypes": [

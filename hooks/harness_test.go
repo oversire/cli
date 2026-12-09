@@ -287,6 +287,34 @@ func TestRefreshOutdated(t *testing.T) {
 	}
 }
 
+func TestAdoptRepointsTheOldBinary(t *testing.T) {
+	claudePath, codexPath := filepath.Join("/h", ".claude", "settings.json"), filepath.Join("/h", ".codex", "hooks.json")
+	from := func(b []byte, exe string) []byte { return bytes.ReplaceAll(b, []byte(testExe), []byte(exe)) }
+	oldClaude, oldCodex := from(read(t, "claude/settings.installed.json"), "/old/oversire"), from(read(t, "codex/hooks.installed.json"), "/old/oversire")
+	fs := memFS{claudePath: oldClaude, codexPath: oldCodex}
+	r := &rows{}
+	i := NewInstaller("/h", testExe).WithFS(fs).WithEvents(r)
+	done, err := i.Adopt("/old/oversire")
+	if err != nil || len(done) != 1 || done[0] != (Repair{"claude", "moved", "/old/oversire"}) {
+		t.Fatalf("done %v %v", done, err)
+	}
+	if !bytes.Equal(fs[claudePath], read(t, "claude/settings.installed.json")) {
+		t.Fatal("claude does not call the new binary")
+	}
+	if !bytes.Equal(fs[codexPath], oldCodex) {
+		t.Fatal("codex was changed")
+	}
+	if len(r.got) != 0 {
+		t.Fatalf("rows %+v", r.got)
+	}
+
+	other := from(read(t, "claude/settings.installed.json"), "/other/oversire")
+	fs[claudePath] = other
+	if done, err := i.Adopt("/old/oversire"); err != nil || len(done) != 0 || !bytes.Equal(fs[claudePath], other) {
+		t.Fatalf("hooks of another binary: %v %v", done, err)
+	}
+}
+
 func TestOSFSExecutable(t *testing.T) {
 	dir := t.TempDir()
 	plain := filepath.Join(dir, "plain")

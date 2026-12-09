@@ -11,12 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/service"
+	"github.com/oversire/cli/update"
 )
 
 type noRun struct{ calls [][]string }
@@ -137,6 +140,54 @@ func TestInstallKeepAwake(t *testing.T) {
 	}
 	if cfg, _, _ := c.paths.LoadConfig(); !cfg.KeepAwake {
 		t.Fatal("keepAwake not stored")
+	}
+}
+
+func TestInstallKeepsKeepAwake(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.paths.SaveConfig(config.Config{Hub: "https://hub", Device: "DEV1", KeepAwake: true})
+	if err := c.install(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, _ := c.paths.LoadConfig(); !cfg.KeepAwake {
+		t.Fatal("keepAwake cleared by an install without the flag")
+	}
+	if err := c.install(context.Background(), []string{"--keep-awake=false"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, _ := c.paths.LoadConfig(); cfg.KeepAwake {
+		t.Fatal("keepAwake stays after --keep-awake=false")
+	}
+}
+
+func TestMoveServiceReloadsAtTheNewPath(t *testing.T) {
+	c, _, run := testCLI(t, "")
+	c.home = t.TempDir()
+	c.service = service.NewManager("darwin", c.home, 501, "/old/oversire", run)
+	var started []string
+	c.restart = func(exe string) error { started = append(started, exe); return nil }
+	if _, err := hooks.NewInstaller(c.home, "/old/oversire").Install("claude"); err != nil {
+		t.Fatal(err)
+	}
+	r := update.Result{Latest: "0.4.0", Installed: "0.4.0", Exe: "/new/oversire", From: "/old/oversire"}
+	if err := c.moveService(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(started, []string{"/new/oversire"}) {
+		t.Fatalf("restart %q", started)
+	}
+	plist, err := os.ReadFile(c.service.ReloadPath())
+	if err != nil || !strings.Contains(string(plist), "<string>/new/oversire</string>") || strings.Contains(string(plist), "/old/oversire") {
+		t.Fatalf("reload plist %s %v", plist, err)
+	}
+	if !slices.ContainsFunc(run.calls, func(call []string) bool {
+		return call[0] == "launchctl" && call[1] == "bootstrap" && call[len(call)-1] == c.service.ReloadPath()
+	}) {
+		t.Fatalf("calls %q", run.calls)
+	}
+	cfg, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
+	if err != nil || !strings.Contains(string(cfg), "/new/oversire") || strings.Contains(string(cfg), "/old/oversire") {
+		t.Fatalf("hooks %s %v", cfg, err)
 	}
 }
 

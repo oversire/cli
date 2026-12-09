@@ -79,6 +79,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	})
 	email, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
 	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
+	updates.WithEvents(capt)
 	watch := hooks.NewWatch(time.Now)
 	sessionRows := capture.NewSessionRows(capt)
 	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {

@@ -1,0 +1,18 @@
+{
+  "seq": 2042,
+  "id": "daemon:moved:0.3.53:1796731260000",
+  "at": "2026-12-08T12:01:00Z",
+  "seenAt": "2026-12-08T12:01:00Z",
+  "kind": "daemon.moved",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Moved oversire from /usr/local/bin to ~/.local/bin: no write access",
+  "payload": {
+    "from": "/usr/local/bin/oversire",
+    "to": "/Users/ada/.local/bin/oversire",
+    "version": "0.3.53",
+    "reason": "no-write-access"
+  }
+}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -128,6 +129,26 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 			done = append(done, r)
 			i.record(r)
 		}
+	}
+	return done, nil
+}
+
+// Adopt points the hooks of each harness that call the binary old to this binary. It skips a harness
+// that needs the trust of the user (Codex), as RefreshOutdated does. It writes no row: daemon.moved tells.
+func (i *Installer) Adopt(old string) ([]Repair, error) {
+	var done []Repair
+	for _, h := range i.harnesses {
+		if _, trusting := h.(Trusting); trusting {
+			continue
+		}
+		cfg, err := i.fs.ReadFile(h.ConfigPath(i.home))
+		if err != nil || !slices.Contains(h.Exes(cfg), old) {
+			continue
+		}
+		if _, err := i.Install(h.Name()); err != nil {
+			return done, err
+		}
+		done = append(done, Repair{Harness: h.Name(), Reason: "moved", Exe: old})
 	}
 	return done, nil
 }
