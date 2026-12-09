@@ -1,0 +1,17 @@
+{
+  "seq": 2043,
+  "id": "daemon:updated:0.3.53:1796731320000",
+  "at": "2026-12-08T12:02:00Z",
+  "seenAt": "2026-12-08T12:02:00Z",
+  "kind": "daemon.updated",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "oversire 0.3.52 → 0.3.53",
+  "payload": {
+    "from": "0.3.52",
+    "to": "0.3.53",
+    "exe": "/Users/ada/.local/bin/oversire"
+  }
+}

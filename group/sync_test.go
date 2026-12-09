@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,12 +31,17 @@ type node struct {
 	frames frames
 	loop   *httptest.Server
 	net    *httptest.Server
+	netMux *http.ServeMux
 }
 
-func newNode(t *testing.T, name string, clock *fakeClock) *node {
+func newNode(t *testing.T, name string, clock *fakeClock) *node { return newNodeV(t, name, "", clock) }
+
+// newNodeV makes a node that runs daemon version.
+func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	t.Helper()
 	n := &node{name: name}
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
+	n.netMux = netMux
 	n.loop = httptest.NewServer(loopMux)
 	n.net = httptest.NewServer(netMux)
 	t.Cleanup(func() { n.loop.Close(); n.net.Close() })
@@ -43,7 +49,7 @@ func newNode(t *testing.T, name string, clock *fakeClock) *node {
 
 	n.store = NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now,
 		func() { n.frames.add(map[string]any{"type": "group"}) })
-	self := wire.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}}
+	self := wire.GroupMember{Machine: name, Host: "127.0.0.1", Addrs: []string{"127.0.0.1"}, Port: port, Roles: []string{"serve"}, Version: version}
 	if err := n.store.EnsureCreated(self); err != nil {
 		t.Fatal(err)
 	}
@@ -533,5 +539,66 @@ func TestSelfAddrsAndAHomeChangeAtTheSameVersionConverge(t *testing.T) {
 	g := a.group(t)
 	if g.Home != "b" || !slices.Equal(g.Members[1].Addrs, []string{"127.0.0.1", "100.97.81.23"}) {
 		t.Fatalf("%+v", g)
+	}
+}
+
+type fakeFollower struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (f *fakeFollower) Follow(v string) { f.mu.Lock(); f.got = append(f.got, v); f.mu.Unlock() }
+
+func TestMemberFollowsTheHome(t *testing.T) {
+	clock := newClock()
+	a, b := newNodeV(t, "a", "0.3.53", clock), newNodeV(t, "b", "0.3.52", clock)
+	join(t, a, b)
+	fa, fb := &fakeFollower{}, &fakeFollower{}
+	a.syncer.WithFollower(fa)
+	b.syncer.WithFollower(fb)
+	rounds(t.Context(), 2, a, b)
+	if !slices.Equal(fb.got, []string{"0.3.53", "0.3.53"}) {
+		t.Fatalf("member got %v", fb.got)
+	}
+	if len(fa.got) != 0 {
+		t.Fatalf("the home got %v", fa.got)
+	}
+}
+
+func TestHintUpdatesCallsEachMember(t *testing.T) {
+	clock := newClock()
+	a, b, c := newNodeV(t, "a", "0.3.53", clock), newNodeV(t, "b", "0.3.52", clock), newNodeV(t, "c", "0.3.52", clock)
+	join(t, a, b)
+	join(t, a, c)
+	rounds(t.Context(), 2, a, b, c)
+	var mu sync.Mutex
+	hints := map[string]int{}
+	for _, n := range []*node{a, b, c} {
+		n.netMux.HandleFunc("POST /v1/update", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if r.URL.Query().Get("hint") == "1" {
+				hints[n.name]++
+			}
+			mu.Unlock()
+			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+		})
+	}
+	a.syncer.HintUpdates(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hints) != 2 || hints["b"] != 1 || hints["c"] != 1 {
+		t.Fatalf("%v", hints)
+	}
+}
+
+func TestSyncerHome(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	if !a.syncer.Home() {
+		t.Fatal("a group of one")
+	}
+	join(t, a, b)
+	if !a.syncer.Home() || b.syncer.Home() {
+		t.Fatalf("home %v, member %v", a.syncer.Home(), b.syncer.Home())
 	}
 }

@@ -109,7 +109,7 @@ func (c *cli) run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	updates := update.NewLoop(c.newUpdater(), time.Now)
+	updates := update.NewLoop(c.newUpdater(), version, time.Now)
 	updates.Log = c.log
 
 	var tasks []func(context.Context) error

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -16,9 +17,10 @@ import (
 )
 
 const (
-	firstCheck = time.Minute
-	every      = 6 * time.Hour
-	timeout    = 5 * time.Minute
+	firstCheck  = time.Minute
+	memberEvery = 6 * time.Hour
+	leadEvery   = 30 * time.Minute
+	timeout     = 5 * time.Minute
 )
 
 // Checker installs a newer release (Updater).
@@ -31,33 +33,91 @@ type EventAdder interface {
 	Add(session string, d wire.EventDraft)
 }
 
+// Group tells the loop its place in the group (group.Syncer).
+type Group interface {
+	Home() bool
+	HintUpdates(ctx context.Context)
+}
+
 // Loop checks for a newer CLI on a timer, on a hub hint and on a request. It keeps the result of the last check.
 type Loop struct {
-	u     Checker
-	clock func() time.Time
-	Log   *slog.Logger
+	u       Checker
+	current string
+	clock   func() time.Time
+	Log     *slog.Logger
 
 	hints     chan struct{}
 	installed chan Result
 	events    EventAdder
+	group     Group
 
-	run    sync.Mutex // one check at a time
-	mu     sync.Mutex
-	status *wire.UpdateStatus
-	last   Result
+	run      sync.Mutex // one check at a time
+	mu       sync.Mutex
+	status   *wire.UpdateStatus
+	last     Result
+	followed string // last home version that made a hint
 }
 
-func NewLoop(u Checker, clock func() time.Time) *Loop {
+// NewLoop makes a loop. current is the version that runs.
+func NewLoop(u Checker, current string, clock func() time.Time) *Loop {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Loop{u: u, clock: clock, Log: slog.Default(), hints: make(chan struct{}, 1), installed: make(chan Result, 1)}
+	return &Loop{u: u, current: current, clock: clock, Log: slog.Default(), hints: make(chan struct{}, 1), installed: make(chan Result, 1)}
 }
 
-// WithEvents writes a daemon.moved row for an install that moved the binary. nil turns it off. Call it before Run.
+// WithEvents writes the daemon.moved and daemon.updated rows. nil turns it off. Call it before Run.
 func (l *Loop) WithEvents(a EventAdder) *Loop {
 	l.events = a
 	return l
+}
+
+// WithGroup sets the group. The home checks more often than a member. Call it before Run.
+func (l *Loop) WithGroup(g Group) *Loop {
+	l.group = g
+	return l
+}
+
+func (l *Loop) every() time.Duration {
+	if l.group != nil && l.group.Home() {
+		return leadEvery
+	}
+	return memberEvery
+}
+
+// Follow hints a check when the home runs a newer version. It hints once for each home version.
+func (l *Loop) Follow(home string) {
+	l.mu.Lock()
+	hint := Newer(home, l.current) && home != l.followed
+	if hint {
+		l.followed = home
+	}
+	l.mu.Unlock()
+	if hint {
+		l.Hint()
+	}
+}
+
+// Arrived tells that the daemon starts with a new version: prev ran here before. It writes a daemon.updated row.
+// On the home, it then hints the members.
+func (l *Loop) Arrived(ctx context.Context, prev string) {
+	if !Newer(l.current, prev) {
+		return
+	}
+	if l.events != nil {
+		now := l.clock()
+		exe, _ := os.Executable()
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		pl, _ := json.Marshal(map[string]string{"from": prev, "to": l.current, "exe": exe})
+		l.events.Add("", wire.EventDraft{ID: "daemon:updated:" + l.current + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+			Kind: wire.KindDaemonUpdated, Via: "daemon", ActorType: wire.ActorSystem,
+			Summary: "oversire " + prev + " → " + l.current, Payload: pl})
+	}
+	if l.group != nil && l.group.Home() {
+		go l.group.HintUpdates(ctx)
+	}
 }
 
 // Installed gets the result after an install. The daemon then restarts.
@@ -82,7 +142,7 @@ func (l *Loop) Status() *wire.UpdateStatus {
 	return &s
 }
 
-// Run checks one minute after the start, then each 6 hours and on each hint.
+// Run checks one minute after the start, then at each interval (see every) and on each hint.
 func (l *Loop) Run(ctx context.Context) {
 	timer := time.NewTimer(firstCheck)
 	defer timer.Stop()
@@ -91,7 +151,6 @@ func (l *Loop) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			timer.Reset(every)
 		case <-l.hints:
 		}
 		s, err := l.Check(ctx)
@@ -102,6 +161,7 @@ func (l *Loop) Run(ctx context.Context) {
 			l.done(l.lastResult())
 			return
 		}
+		timer.Reset(l.every())
 	}
 }
 
@@ -145,9 +205,15 @@ func (l *Loop) done(r Result) {
 	}
 }
 
-// Routes: POST /v1/update checks now and answers the UpdateStatus. After an install, the daemon restarts.
+// Routes: POST /v1/update checks now and answers the UpdateStatus. With ?hint=1 it asks for a check and answers 202 at once.
+// After an install, the daemon restarts.
 func (l *Loop) Routes() []server.Route {
 	return []server.Route{{Pattern: "POST /v1/update", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("hint") == "1" {
+			l.Hint()
+			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
 		defer cancel()
 		s, _ := l.Check(ctx)

@@ -25,18 +25,22 @@ const (
 
 // Syncer keeps the roster the same on all members: it pulls GET /v1/group from each member, and pokes them after a local change.
 type Syncer struct {
-	store   *Store
-	peers   peerClient
-	tailnet func(context.Context) ([]server.Peer, error)
-	log     *slog.Logger
-	every   time.Duration
-	pokes   chan poke
-	takers  []HomeTaker
+	store    *Store
+	peers    peerClient
+	tailnet  func(context.Context) ([]server.Peer, error)
+	log      *slog.Logger
+	every    time.Duration
+	pokes    chan poke
+	takers   []HomeTaker
+	follower Follower
 
 	selfAddrs func(context.Context) ([]netip.Addr, error)
 	mu        sync.Mutex
 	logged    map[string]bool // "machine base" pairs that the log named
 }
+
+// Follower takes the version that the home runs (update.Loop).
+type Follower interface{ Follow(version string) }
 
 // poke is a call of POST /v1/group/poke: the machine and the address that it called from.
 type poke struct {
@@ -158,6 +162,7 @@ func (s *Syncer) pull(ctx context.Context, m wire.GroupMember, cands []candidate
 			if _, err := s.store.Merge(m.Machine, g); err != nil && !errors.Is(err, ErrOtherGroup) {
 				return c, err
 			}
+			s.follow()
 			return c, nil
 		}
 		return code, nil
@@ -274,6 +279,36 @@ func (s *Syncer) refreshSelf(ctx context.Context) {
 	if _, err := s.store.SetSelfAddrs(addrStrings(addrs)); err != nil {
 		s.log.Warn("group: save the addresses of this machine", "err", err)
 	}
+}
+
+// WithFollower sets the taker of the home version. A member calls it after each pull.
+func (s *Syncer) WithFollower(f Follower) *Syncer {
+	s.follower = f
+	return s
+}
+
+// follow gives the version of the home to the follower. The home gives nothing.
+func (s *Syncer) follow() {
+	g, ok := s.store.Snapshot()
+	if !ok || s.follower == nil || g.Home == s.store.Self().Machine {
+		return
+	}
+	for _, m := range g.Members {
+		if m.Machine == g.Home && m.Version != "" {
+			s.follower.Follow(m.Version)
+		}
+	}
+}
+
+// Home tells if this machine is the home. A machine with no group is its own home.
+func (s *Syncer) Home() bool {
+	_, home := s.store.Info()
+	return home == "" || home == s.store.Self().Machine
+}
+
+// HintUpdates asks each other member to check for an update now. A member that does not answer follows at its next pull.
+func (s *Syncer) HintUpdates(ctx context.Context) {
+	s.send(ctx, "/v1/update?hint=1", map[string]string{})
 }
 
 func (s *Syncer) pokeAll(ctx context.Context) { s.send(ctx, "/v1/group/poke", map[string]string{}) }

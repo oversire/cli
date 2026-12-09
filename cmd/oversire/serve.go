@@ -140,6 +140,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 			}
 		}
 	}
+	prev := store.Self().Version // Load set it from group.json: the version that ran before
 	if err := store.EnsureCreated(self); err != nil {
 		return nil, err
 	}
@@ -149,6 +150,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		}
 	}, time.Now)
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
+	syncer.WithFollower(updates)
+	updates.WithGroup(syncer).Arrived(ctx, prev)
 	if serveCfg.UseTailscale() {
 		syncer.WithSelfAddrs(tailnet.Addrs)
 	}

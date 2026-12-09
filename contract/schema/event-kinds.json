@@ -2519,6 +2519,34 @@
       }
     },
     {
+      "kind": "daemon.updated",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the old and the new oversire version",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "exe": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to"
+        ]
+      }
+    },
+    {
       "kind": "vendor.installed",
       "domain": "system",
       "actorTypes": [
