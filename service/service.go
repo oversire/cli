@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -61,10 +62,11 @@ func (m *Manager) At(exe string) *Manager {
 }
 
 // LaunchPath is the fixed PATH of the service. launchd gives only the system folders.
+// It is a macOS PATH, so it joins with slashes on each OS.
 func (m *Manager) LaunchPath() string {
 	return strings.Join([]string{
-		filepath.Join(m.home, ".local", "bin"),
-		filepath.Join(m.home, ".local", "share", "mise", "shims"),
+		path.Join(m.home, ".local", "bin"),
+		path.Join(m.home, ".local", "share", "mise", "shims"),
 		"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/go/bin",
 		"/usr/bin", "/bin", "/usr/sbin", "/sbin",
 	}, ":")
