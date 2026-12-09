@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -283,5 +284,27 @@ func TestRefreshOutdated(t *testing.T) {
 	}
 	if !strings.Contains(r.got[1].Summary, "the binary was missing") || !strings.Contains(string(r.got[1].Payload), `"reason":"exe-missing"`) {
 		t.Errorf("row %+v %s", r.got[1], r.got[1].Payload)
+	}
+}
+
+func TestOSFSExecutable(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain")
+	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "exe")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var fs OSFS
+	if !fs.Executable(exe) {
+		t.Error("a file with an x bit must be executable")
+	}
+	if got := fs.Executable(plain); got != (runtime.GOOS == "windows") {
+		t.Errorf("a file with no x bit gave %v on %s", got, runtime.GOOS)
+	}
+	if fs.Executable(dir) || fs.Executable(filepath.Join(dir, "gone")) {
+		t.Error("a folder or a missing path must not be executable")
 	}
 }

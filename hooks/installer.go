@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -26,10 +27,10 @@ type OSFS struct{}
 
 func (OSFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
 
-// Executable is true for a regular file with an x bit.
+// Executable is true for a regular file with an x bit. Windows has no x bit, so there a regular file is enough.
 func (OSFS) Executable(path string) bool {
 	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
+	return err == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0o111 != 0)
 }
 
 func (OSFS) WriteFile(path string, data []byte) error {

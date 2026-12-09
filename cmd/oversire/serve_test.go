@@ -44,7 +44,7 @@ func TestServeFeatures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The daemon must not touch the hooks of the user: it gets HOME=dir, and its home override stops the hook upkeep.
+	// The daemon must not touch the hooks of the user: it gets HOME and USERPROFILE (Windows) as dir, and its home override stops the hook upkeep.
 	settings := filepath.Join(dir, ".claude", "settings.json")
 	seed, err := hooks.Claude{}.Install(nil, func(h string) string { return hooks.Command("/gone/oversire", h) })
 	if err != nil {
@@ -59,7 +59,7 @@ func TestServeFeatures(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
-	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir)
+	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,10 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
-	if err != nil || !bytes.Contains(b, []byte("'"+c.exe+"' hook claude")) || bytes.Contains(b, []byte("/gone/")) {
+	if err != nil || bytes.Contains(b, []byte("/gone/")) {
 		t.Fatalf("%v %s", err, b)
+	}
+	if st := c.installer().Status()[0]; st.Name != "claude" || st.Hooks != wire.HooksInstalled || st.Problem != "" {
+		t.Fatalf("%+v", st)
 	}
 }
