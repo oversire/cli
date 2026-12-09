@@ -65,7 +65,8 @@ func TestMatchGhRunList(t *testing.T) {
 
 func TestMatchPrChecks(t *testing.T) {
 	for cmd, want := range map[string]string{
-		"gh pr checks 212 --watch --fail-fast":       "oversire ci wait '#212' --fail-fast",
+		"gh pr checks 212 --watch --fail-fast":       "oversire ci wait '#212'",
+		"gh pr checks 212 --watch":                   "oversire ci wait '#212' --until all",
 		"gh pr checks":                               "oversire ci status",
 		"gh pr checks 5":                             "oversire ci status '#5'",
 		"gh pr checks https://github.com/o/r/pull/9": "oversire ci status '#9'",

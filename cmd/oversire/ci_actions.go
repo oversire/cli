@@ -253,7 +253,7 @@ func (c *cli) ciWritten(ctx context.Context, cl ciClient, f ciWriteFlags, repo s
 		}
 		return nil
 	}
-	w := ciWaiter{cl: cl, c: c, repo: repo, ref: ref, timeout: *f.timeout, settle: time.Minute, workflows: workflows,
+	w := ciWaiter{cl: cl, c: c, repo: repo, ref: ref, timeout: *f.timeout, settle: time.Minute, until: wire.CIUntilJob, workflows: workflows,
 		logLines: defaultCILogs, json: *f.json, pr: c.ciPrinter()}
 	return w.run(ctx)
 }

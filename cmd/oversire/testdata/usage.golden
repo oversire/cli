@@ -137,8 +137,8 @@ Usage:
   oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the app)
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
-  oversire ci wait [REF] [--timeout 30m] [--fail-fast] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
-                                                       block until the CI ends (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
+  oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
+                                                       block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
   oversire ci watches [--json]                         list the CI watches of the group and the notify jobs of this machine
   oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again (the app does it)
   oversire ci cancel RUN                               cancel a CI run (the app does it)

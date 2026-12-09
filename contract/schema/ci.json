@@ -656,7 +656,7 @@
       "additionalProperties": false
     },
     "CIRollup": {
-      "description": "The answer of GET /v1/ci/status and GET /v1/ci/wait. Each answer type repeats the freshness fields (asOf, source, stale, degraded).",
+      "description": "The answer of GET /v1/ci/status and GET /v1/ci/wait. Each answer type repeats the freshness fields (asOf, source, stale, degraded). `state` is `failure` also while a run runs, when one of its jobs has failed.",
       "type": "object",
       "properties": {
         "repo": {
@@ -675,7 +675,7 @@
           "$ref": "#/$defs/CIRollupState"
         },
         "done": {
-          "description": "True when no run or check can change the state.",
+          "description": "True when no run or check can change the state. In an answer of GET /v1/ci/wait, also true when the wait ends at a failure before the end (`until`).",
           "type": "boolean"
         },
         "rev": {
@@ -1203,7 +1203,7 @@
       "additionalProperties": false
     },
     "CIWatchRequest": {
-      "description": "P3. The body of POST /v1/ci/watches. With `notify`, the local daemon sends the result into the agent session (POST /v1/ci/notify).",
+      "description": "P3. The body of POST /v1/ci/watches. With `notify`, the local daemon sends the result into the agent session (POST /v1/ci/notify). The default of `until` is `job`.",
       "type": "object",
       "properties": {
         "repo": {
@@ -1217,6 +1217,15 @@
           "type": "integer",
           "minimum": 60,
           "maximum": 7200
+        },
+        "until": {
+          "description": "When the wait of POST /v1/ci/notify ends. `job` (the default): at the first failed job, also while other jobs run. `run`: at the first failed run. `all`: when all runs and checks end. POST /v1/ci/watches ignores it.",
+          "type": "string",
+          "enum": [
+            "job",
+            "run",
+            "all"
+          ]
         },
         "notify": {
           "$ref": "#/$defs/CINotifyTarget"

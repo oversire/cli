@@ -77,17 +77,86 @@ func TestWaitFirstCallAnswersAtOnce(t *testing.T) {
 	}
 }
 
-func TestWaitFailFast(t *testing.T) {
+// putJobFailure puts run 1 with a failed job and run 2, both running.
+func putJobFailure(a *api) {
+	a.put(state("o/r"), runsDoc("o/r", run("1", "test", "in_progress", "", sha1, "main"), run("2", "lint", "in_progress", "", sha1, "main")),
+		jobsDoc("o/r", "1", 1, false, wire.CIJob{ID: "11", Name: "unit", Status: "completed", Conclusion: "failure"}, wire.CIJob{ID: "12", Name: "e2e", Status: "in_progress"}))
+}
+
+func TestWaitUntilJob(t *testing.T) {
+	a := newAPI(t)
+	putJobFailure(a)
+	var first, r wire.CIRollup
+	a.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
+	if first.Done || first.State != wire.CIFailure {
+		t.Fatalf("status: %+v", first)
+	}
+	start := time.Now()
+	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=30&until=job&since="+first.Rev, 200, &r)
+	if !r.Done || r.State != wire.CIFailure || time.Since(start) > 2*time.Second {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitDefaultUntilIsJob(t *testing.T) {
+	a := newAPI(t)
+	putJobFailure(a)
+	var first, r wire.CIRollup
+	a.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
+	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=30&since="+first.Rev, 200, &r)
+	if !r.Done || r.State != wire.CIFailure {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitUntilRun(t *testing.T) {
 	a := newAPI(t)
 	a.put(state("o/r"), runsDoc("o/r", run("1", "test", "completed", "failure", sha1, "main"), run("2", "lint", "in_progress", "", sha1, "main")))
 	var first, r wire.CIRollup
 	a.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
 	if first.Done {
-		t.Fatal("done without failFast")
+		t.Fatal("done in status")
 	}
-	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=30&failFast=1&since="+first.Rev, 200, &r)
+	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=30&until=run&since="+first.Rev, 200, &r)
 	if !r.Done || r.State != wire.CIFailure {
 		t.Fatalf("%+v", r)
+	}
+	b := newAPI(t)
+	putJobFailure(b)
+	b.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
+	b.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=1&until=run&since="+first.Rev, 200, &r)
+	if r.Done || r.State != wire.CIFailure {
+		t.Fatalf("a failed job ended an until=run wait: %+v", r)
+	}
+}
+
+func TestWaitUntilAll(t *testing.T) {
+	a := newAPI(t)
+	a.put(state("o/r"), runsDoc("o/r", run("1", "test", "completed", "failure", sha1, "main"), run("2", "lint", "in_progress", "", sha1, "main")))
+	var first, r wire.CIRollup
+	a.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
+	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=1&until=all&since="+first.Rev, 200, &r)
+	if r.Done || r.State != wire.CIFailure {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitIgnoresCancelledJob(t *testing.T) {
+	a := newAPI(t)
+	a.put(state("o/r"), runsDoc("o/r", run("1", "test", "in_progress", "", sha1, "main")),
+		jobsDoc("o/r", "1", 1, false, wire.CIJob{ID: "11", Name: "unit", Status: "completed", Conclusion: "cancelled"}))
+	var first, r wire.CIRollup
+	a.getJSON("/v1/ci/status?repo=o/r&ref=main", 200, &first)
+	a.getJSON("/v1/ci/wait?repo=o/r&ref=main&timeout=1&until=job&since="+first.Rev, 200, &r)
+	if r.Done || r.State != wire.CIRunning {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitBadUntil(t *testing.T) {
+	a := seeded(t)
+	if got := a.errText("/v1/ci/wait?repo=o/r&ref=main&until=fast", 400); got != "Give until as job, run or all." {
+		t.Fatalf("%q", got)
 	}
 }
 

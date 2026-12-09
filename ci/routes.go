@@ -430,7 +430,7 @@ func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
 type waitParams struct {
 	repo, ref, since string
 	timeout, settle  time.Duration
-	failFast         bool
+	until            wire.CIWaitUntil
 	started          time.Time
 	workflows        []string
 }
@@ -450,7 +450,10 @@ func (q query) waitParams(now time.Time) (p waitParams, err error) {
 	if err != nil {
 		return p, err
 	}
-	p.since, p.failFast, p.workflows = q.Get("since"), q.flag("failFast"), q.Values["workflow"]
+	if p.until, err = wire.ParseCIWaitUntil(q.Get("until")); err != nil {
+		return p, invalid("%s", err)
+	}
+	p.since, p.workflows = q.Get("since"), q.Values["workflow"]
 	p.timeout, p.settle, p.started = time.Duration(timeout)*time.Second, time.Duration(settle)*time.Second, now
 	if s := q.Get("started"); s != "" {
 		n, err := strconv.ParseInt(s, 10, 64)
@@ -499,7 +502,7 @@ func (r *Routes) wait(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		roll.Ref = p.ref
-		if roll.State == wire.CINone && r.x.now().After(settleAt) || p.failFast && roll.State == wire.CIFailure {
+		if roll.State == wire.CINone && r.x.now().After(settleAt) || endsEarly(roll, p.until) {
 			roll.Done = true
 		}
 		if roll.Rev != p.since || roll.Done {

@@ -399,7 +399,7 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 	}
 	waiter := func(ref string) *ciWaiter {
 		return &ciWaiter{cl: newCIClient(d), c: c, repo: j.pr.Repo, ref: ref, timeout: max(time.Until(deadline), time.Second),
-			settle: prSettle, logLines: defaultCILogs, pr: c.ciPrinter()}
+			settle: prSettle, until: wire.CIUntilJob, logLines: defaultCILogs, pr: c.ciPrinter()}
 	}
 	what := fmt.Sprintf("PR #%d", j.pr.Number)
 	w := waiter("#" + strconv.Itoa(j.pr.Number))
@@ -430,10 +430,15 @@ func (c *cli) prCI(ctx context.Context, d daemonClient, j prJob, o mergeOpts, de
 		fmt.Fprintf(c.out, "CI of PR #%d of %s failed. Nothing is merged.\n", j.pr.Number, j.pr.Repo)
 		if w.prev != nil {
 			for _, r := range w.prev.Runs {
-				if ciFailedState(r.Conclusion) {
-					fmt.Fprintf(c.out, "Find the cause: oversire ci why %s --repo %s\n", r.ID, j.pr.Repo)
-					break
+				if !ciRunFailed(r) {
+					continue
 				}
+				if jobs := r.FailedJobs(); r.Conclusion == "" {
+					fmt.Fprintf(c.out, "Find the cause: oversire ci logs %s --repo %s\n", jobs[0].ID, j.pr.Repo)
+				} else {
+					fmt.Fprintf(c.out, "Find the cause: oversire ci why %s --repo %s\n", r.ID, j.pr.Repo)
+				}
+				break
 			}
 		}
 		return &exitError{exitMergeCIFailed, errSilent}

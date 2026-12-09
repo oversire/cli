@@ -38,7 +38,7 @@ func TestHomeClientSelf(t *testing.T) {
 	var s seen
 	local := homeServer(t, &s)
 	h := NewHomeClient(homeIs{machine: "mbp", home: "mbp"}, local.URL, http.DefaultClient)
-	r, err := h.Wait(context.Background(), WaitQuery{Repo: "o/r", Ref: "main", Since: "r0", Timeout: 30 * time.Second, Settle: time.Minute, FailFast: true,
+	r, err := h.Wait(context.Background(), WaitQuery{Repo: "o/r", Ref: "main", Since: "r0", Timeout: 30 * time.Second, Settle: time.Minute, Until: wire.CIUntilRun,
 		Started: time.Unix(100, 0), Workflows: []string{"CI"}})
 	if err != nil || r.Rev != "r1" {
 		t.Fatalf("%v %+v", err, r)
@@ -52,7 +52,7 @@ func TestHomeClientSelf(t *testing.T) {
 	w := s.reqs[0]
 	q := w.URL.Query()
 	if w.Header.Get("Authorization") != "" || w.Header.Get(ForwardedHeader) != "" || q.Get("repo") != "o/r" || q.Get("ref") != "main" || q.Get("since") != "r0" ||
-		q.Get("timeout") != "30" || q.Get("settle") != "60" || q.Get("started") != "100" || q.Get("failFast") != "1" || q.Get("workflow") != "CI" {
+		q.Get("timeout") != "30" || q.Get("settle") != "60" || q.Get("started") != "100" || q.Get("until") != "run" || q.Has("failFast") || q.Get("workflow") != "CI" {
 		t.Fatalf("%s %v", w.URL, w.Header)
 	}
 	if p := s.reqs[1]; p.Method != "POST" || p.Header.Get("Content-Type") != "application/json" {

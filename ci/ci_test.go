@@ -93,6 +93,12 @@ func TestRollupStates(t *testing.T) {
 	ok, bad, going, queued := view("a", "completed", "success"), view("b", "completed", "failure"), view("c", "in_progress", ""), view("d", "queued", "")
 	cancelled, timedOut := view("e", "completed", "cancelled"), view("f", "completed", "timed_out")
 	vercelBad := []wire.CICheck{{Name: "Vercel", Kind: wire.CICheckStatus, State: wire.CICheckFailure}}
+	jobFailed := view("g", "in_progress", "")
+	jobFailed.Jobs = []wire.CIJob{{ID: "1", Name: "test", Conclusion: "failure"}, {ID: "2", Name: "e2e", Status: "in_progress"}}
+	jobCancelled := view("h", "in_progress", "")
+	jobCancelled.Jobs = []wire.CIJob{{ID: "3", Name: "test", Conclusion: "cancelled"}}
+	passedWithFailedJob := view("i", "completed", "success")
+	passedWithFailedJob.Jobs = []wire.CIJob{{ID: "4", Name: "flaky", Conclusion: "failure"}}
 	for _, c := range []struct {
 		name   string
 		runs   runSet
@@ -100,6 +106,9 @@ func TestRollupStates(t *testing.T) {
 		want   wire.CIRollupState
 		done   bool
 	}{
+		{"job failed while running", runSet{jobFailed}, nil, wire.CIFailure, false},
+		{"cancelled job while running", runSet{jobCancelled}, nil, wire.CIRunning, false},
+		{"failed job in a completed run that passed", runSet{passedWithFailedJob}, nil, wire.CISuccess, true},
 		{"none", nil, nil, wire.CINone, false},
 		{"success", runSet{ok}, nil, wire.CISuccess, true},
 		{"failure", runSet{ok, bad}, nil, wire.CIFailure, true},
@@ -114,6 +123,35 @@ func TestRollupStates(t *testing.T) {
 		got, done := c.runs.state(c.checks)
 		if got != c.want || done != c.done {
 			t.Errorf("%s: %s done %v, want %s done %v", c.name, got, done, c.want, c.done)
+		}
+	}
+}
+
+func TestEndsEarly(t *testing.T) {
+	failedJob := view("a", "in_progress", "")
+	failedJob.Jobs = []wire.CIJob{{ID: "1", Name: "test", Conclusion: "failure"}}
+	cancelledJob := view("b", "in_progress", "")
+	cancelledJob.Jobs = []wire.CIJob{{ID: "2", Name: "test", Conclusion: "cancelled"}}
+	badRun := view("c", "completed", "failure")
+	badCheck := []wire.CICheck{{Name: "Vercel", Kind: wire.CICheckStatus, State: wire.CICheckFailure}}
+	roll := func(checks []wire.CICheck, runs ...wire.CIRunView) wire.CIRollup {
+		return wire.CIRollup{Runs: runs, Checks: checks}
+	}
+	for _, c := range []struct {
+		name          string
+		r             wire.CIRollup
+		job, run, all bool
+	}{
+		{"running run with a failed job", roll(nil, failedJob), true, false, false},
+		{"failed run and running run", roll(nil, badRun, view("d", "in_progress", "")), true, true, false},
+		{"failed check", roll(badCheck, view("d", "in_progress", "")), true, true, false},
+		{"only a cancelled job", roll(nil, cancelledJob), false, false, false},
+		{"no failure", roll(nil, view("d", "in_progress", "")), false, false, false},
+	} {
+		for until, want := range map[wire.CIWaitUntil]bool{wire.CIUntilJob: c.job, wire.CIUntilRun: c.run, wire.CIUntilAll: c.all, "": c.job} {
+			if got := endsEarly(c.r, until); got != want {
+				t.Errorf("%s, until %q: %v, want %v", c.name, until, got, want)
+			}
 		}
 	}
 }

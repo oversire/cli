@@ -68,8 +68,27 @@ func (s runSet) latest() runSet {
 	return out
 }
 
-func failed(conclusion string) bool {
-	return conclusion == "failure" || conclusion == "timed_out" || conclusion == "startup_failure"
+func failed(conclusion string) bool { return wire.CIFailedConclusion(conclusion) }
+
+// endsEarly tells if a failure in r ends a wait before all runs and checks end.
+func endsEarly(r wire.CIRollup, until wire.CIWaitUntil) bool {
+	if until == wire.CIUntilAll {
+		return false
+	}
+	for _, c := range r.Checks {
+		if c.State == wire.CICheckFailure {
+			return true
+		}
+	}
+	for _, v := range r.Runs {
+		switch {
+		case v.Status == "completed" && failed(v.Conclusion):
+			return true
+		case until != wire.CIUntilRun && v.Status != "completed" && len(v.FailedJobs()) > 0:
+			return true
+		}
+	}
+	return false
 }
 
 // state gives the rollup state and done. Done is true when no run or check can change. No run and no check is not done:
@@ -81,6 +100,9 @@ func (s runSet) state(checks []wire.CICheck) (wire.CIRollupState, bool) {
 	var fail, run, pend, cancel bool
 	done := true
 	for _, v := range s {
+		if v.Status != "completed" && len(v.FailedJobs()) > 0 {
+			fail = true
+		}
 		switch {
 		case v.Status == "in_progress":
 			run, done = true, false

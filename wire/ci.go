@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"errors"
 	"slices"
 	"time"
 )
@@ -354,11 +355,51 @@ type CINotifyTarget struct {
 	HarnessSession string `json:"harnessSession,omitempty"`
 }
 
+// CIWaitUntil tells when a wait ends.
+type CIWaitUntil string
+
+const (
+	CIUntilJob CIWaitUntil = "job"
+	CIUntilRun CIWaitUntil = "run"
+	CIUntilAll CIWaitUntil = "all"
+)
+
+var ErrBadCIUntil = errors.New("Give until as job, run or all.")
+
+// ParseCIWaitUntil gives the value of s. An empty text gives CIUntilJob.
+func ParseCIWaitUntil(s string) (CIWaitUntil, error) {
+	switch u := CIWaitUntil(s); u {
+	case "":
+		return CIUntilJob, nil
+	case CIUntilJob, CIUntilRun, CIUntilAll:
+		return u, nil
+	}
+	return "", ErrBadCIUntil
+}
+
+// CIFailedConclusion tells if a run or job conclusion is a failure. A cancelled job is not.
+func CIFailedConclusion(c string) bool {
+	return c == "failure" || c == "timed_out" || c == "startup_failure"
+}
+
+// FailedJobs gives the failed jobs of the run, in their order.
+func (r CIRunView) FailedJobs() []CIJob {
+	var out []CIJob
+	for _, j := range r.Jobs {
+		if CIFailedConclusion(j.Conclusion) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
 // CIWatchRequest is the body of POST /v1/ci/watches and POST /v1/ci/notify.
+// Only the notify route reads Until.
 type CIWatchRequest struct {
 	Repo   string          `json:"repo"`
 	Ref    string          `json:"ref"`
 	TTL    int             `json:"ttl,omitempty"`
+	Until  CIWaitUntil     `json:"until,omitempty"`
 	Notify *CINotifyTarget `json:"notify,omitempty"`
 }
 

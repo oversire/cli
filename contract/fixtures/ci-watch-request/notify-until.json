@@ -1,0 +1,9 @@
+{
+  "repo": "oversire/cli",
+  "ref": "#86",
+  "ttl": 1800,
+  "until": "run",
+  "notify": {
+    "session": "s-4f2a"
+  }
+}

@@ -100,6 +100,11 @@ func NewNotifier(sessions SessionFinder, sender Sender, waiter RollupWaiter, wat
 
 // Start adds the watch and queues the job. A rollup that has ended gives done and no job.
 func (n *Notifier) Start(_ context.Context, req wire.CIWatchRequest) (wire.CIWatchAnswer, error) {
+	until, err := wire.ParseCIWaitUntil(string(req.Until))
+	if err != nil {
+		return wire.CIWatchAnswer{}, invalid("%s", err)
+	}
+	req.Until = until
 	s, err := n.session(req.Notify)
 	if err != nil {
 		return wire.CIWatchAnswer{}, err
@@ -116,12 +121,14 @@ func (n *Notifier) Start(_ context.Context, req wire.CIWatchRequest) (wire.CIWat
 	}
 	n.mu.Unlock()
 
-	ans, err := n.watches.AddWatch(n.ctx, req)
+	watch := req
+	watch.Until = ""
+	ans, err := n.watches.AddWatch(n.ctx, watch)
 	if err != nil {
 		return wire.CIWatchAnswer{}, err
 	}
-	if ans.Done {
-		ans.Notify = "done"
+	if ans.Done || ans.Rollup != nil && endsEarly(*ans.Rollup, until) {
+		ans.Done, ans.Notify = true, "done"
 		return ans, nil
 	}
 	ttl := req.TTL
@@ -302,18 +309,19 @@ func (n *Notifier) run(j NotifyJob, extend bool) {
 func (n *Notifier) step(j NotifyJob, extend bool, since string, left time.Duration) (roll wire.CIRollup, done bool, err error) {
 	if extend {
 		req := j.Request
+		req.Until = ""
 		req.TTL = min(max(int(left/time.Second), minWatchTTL), maxWatchTTL)
 		ans, err := n.watches.AddWatch(n.ctx, req)
 		if err != nil {
 			return roll, false, err
 		}
-		if ans.Done && ans.Rollup != nil {
+		if ans.Rollup != nil && (ans.Done || endsEarly(*ans.Rollup, j.Request.Until)) {
 			return *ans.Rollup, true, nil
 		}
 	}
 	timeout := min(n.poll, left)
 	roll, err = n.waiter.Wait(n.ctx, WaitQuery{Repo: j.Request.Repo, Ref: j.Request.Ref, Since: since, Timeout: max(timeout.Round(time.Second), time.Second),
-		Settle: n.settle, Started: j.CreatedAt})
+		Settle: n.settle, Started: j.CreatedAt, Until: j.Request.Until})
 	return roll, err == nil && roll.Done, err
 }
 
@@ -444,27 +452,56 @@ func sha7(r wire.CIRollup, ref string) string {
 	return sanitize(ref, 12)
 }
 
-// failureText names the first failed step and the first message or log line. A failure of a check only points to the status.
+// failureText names the first failed step or job and the first message or log line. A failure of a check only points to the status.
+// A run with no conclusion counts when one of its jobs failed. The text then tells how many runs still run.
 func failureText(r wire.CIRollup, ref string) string {
+	open := 0
 	for _, run := range r.Runs {
-		if run.Conclusion != "failure" && run.Conclusion != "timed_out" && run.Conclusion != "startup_failure" {
+		if run.Conclusion == "" {
+			open++
+		}
+	}
+	for _, run := range r.Runs {
+		jobs := run.FailedJobs()
+		running := run.Conclusion == "" && len(jobs) > 0
+		if !running && !failed(run.Conclusion) {
 			continue
 		}
 		flow := run.Workflow
 		if flow == "" {
 			flow = run.Name
 		}
-		out := ""
-		if len(run.Failures) > 0 {
+		out, cmd := "", " Run: oversire ci why "+run.ID
+		switch {
+		case len(run.Failures) > 0:
 			f := run.Failures[0]
 			out = " " + sanitize(strings.TrimSpace(strings.Join(nonEmpty(flow, f.Job, f.Step), " › ")), notifyLineMax) + ":"
 			if line := firstLine(f); line != "" {
 				out += " " + sanitize(line, notifyLineMax)
 			}
+		case running:
+			out = " " + sanitize(strings.Join(nonEmpty(flow, jobs[0].Name), " › "), notifyLineMax) + ":"
 		}
-		return out + " Run: oversire ci why " + run.ID
+		if running {
+			id := jobs[0].ID
+			if len(run.Failures) > 0 && run.Failures[0].JobID != "" {
+				id = run.Failures[0].JobID
+			}
+			cmd = " Run: oversire ci logs " + id
+		}
+		return out + cmd + stillRunText(open)
 	}
 	return " Run: oversire ci status " + ref
+}
+
+func stillRunText(open int) string {
+	switch open {
+	case 0:
+		return ""
+	case 1:
+		return ". 1 run still runs."
+	}
+	return fmt.Sprintf(". %d runs still run.", open)
 }
 
 func firstLine(f wire.CIFailureView) string {

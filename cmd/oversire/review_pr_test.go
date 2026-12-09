@@ -421,6 +421,7 @@ func TestMergePRExitCodes(t *testing.T) {
 		{name: "no app at merge", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), noApp: true, code: 3},
 		{name: "refused", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CISuccess, true), app: mergeApp("Refused: base branch policy"), code: 4, want: "Refused: base branch policy", merges: 1},
 		{name: "CI failed", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: failedRollup(), app: mergeApp(""), code: 5, want: "oversire ci why 7"},
+		{name: "CI job failed", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: jobFailedRollup(), app: mergeApp(""), code: 5, want: "Find the cause: oversire ci logs 71 --repo o/app"},
 		{name: "CI cancelled", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CICancelled, true), app: mergeApp(""), code: 5, want: "failed. Nothing is merged"},
 		{name: "CI pending", prs: []wire.ReviewPR{pr("o/app", 1)}, ci: rollup("o/app", wire.CIRunning, false), app: mergeApp(""), args: []string{"--timeout", "1s"}, code: 6, want: ""},
 		{name: "usage", prs: []wire.ReviewPR{pr("o/app", 1)}, args: []string{"--timeout", "0s"}, code: 2},

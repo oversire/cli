@@ -111,7 +111,7 @@ func (h *HomeClient) do(ctx context.Context, method, path string, q url.Values, 
 type WaitQuery struct {
 	Repo, Ref, Since string
 	Timeout, Settle  time.Duration
-	FailFast         bool
+	Until            wire.CIWaitUntil
 	Started          time.Time
 	Workflows        []string
 }
@@ -125,8 +125,8 @@ func (q WaitQuery) values() url.Values {
 	if q.Since != "" {
 		v.Set("since", q.Since)
 	}
-	if q.FailFast {
-		v.Set("failFast", "1")
+	if q.Until != "" {
+		v.Set("until", string(q.Until))
 	}
 	for _, w := range q.Workflows {
 		v.Add("workflow", w)

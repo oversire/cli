@@ -305,8 +305,8 @@ func ghPRChecks(p parsed) []string {
 		verb = "wait"
 	}
 	out := withRepo(p, verb, prTarget(p.first()))
-	if verb == "wait" && p.has("fail-fast") {
-		out = append(out, "--fail-fast")
+	if verb == "wait" && !p.has("fail-fast") {
+		out = append(out, "--until", "all")
 	}
 	if p.has("json") {
 		out = append(out, "--json")

@@ -208,6 +208,98 @@ func TestNotifierDoneAtOnce(t *testing.T) {
 	}
 }
 
+// jobFailedRollup has a running run with a failed job and no failure view, and a second running run.
+func jobFailedRollup(open int) wire.CIRollup {
+	r := wire.CIRollup{Repo: "o/r", Ref: "main", SHA: sha1, State: wire.CIFailure, Done: false, Rev: "r2", Checks: []wire.CICheck{},
+		Runs: []wire.CIRunView{{ID: "7", Workflow: "CI", Name: "CI", Status: "in_progress",
+			Jobs: []wire.CIJob{{ID: "71", Name: "test", Conclusion: "failure"}, {ID: "72", Name: "lint", Status: "in_progress"}}}}}
+	if open > 1 {
+		r.Runs = append(r.Runs, wire.CIRunView{ID: "8", Workflow: "Deploy", Name: "Deploy", Status: "in_progress"})
+	}
+	return r
+}
+
+func TestNotifierPassesUntil(t *testing.T) {
+	e := newNotifyEnv(t, func(int, WaitQuery) (wire.CIRollup, error) { return failedRollup(), nil })
+	req := e.req("s1")
+	req.Until = wire.CIUntilRun
+	if _, err := e.n.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the text", func() bool { return len(e.sender.sent()) == 1 })
+	if q := e.waiter.calls[0]; q.Until != wire.CIUntilRun {
+		t.Fatalf("%+v", q)
+	}
+	for _, r := range e.adder.reqs {
+		if r.Until != "" {
+			t.Fatalf("AddWatch got until: %+v", r)
+		}
+	}
+}
+
+func TestNotifierKeepsUntilInJob(t *testing.T) {
+	e := newNotifyEnv(t, func(int, WaitQuery) (wire.CIRollup, error) {
+		return wire.CIRollup{Repo: "o/r", State: wire.CIRunning, Rev: "r1"}, nil
+	})
+	req := e.req("s1")
+	req.Until = wire.CIUntilRun
+	if _, err := e.n.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if l := e.n.List(); len(l) != 1 || l[0].Request.Until != wire.CIUntilRun {
+		t.Fatalf("%+v", l)
+	}
+}
+
+func TestNotifierDefaultUntil(t *testing.T) {
+	e := newNotifyEnv(t, func(int, WaitQuery) (wire.CIRollup, error) { return failedRollup(), nil })
+	if _, err := e.n.Start(context.Background(), e.req("s1")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the text", func() bool { return len(e.sender.sent()) == 1 })
+	if q := e.waiter.calls[0]; q.Until != wire.CIUntilJob {
+		t.Fatalf("%+v", q)
+	}
+}
+
+func TestNotifierDoneAtOnceOnFailedJob(t *testing.T) {
+	e := newNotifyEnv(t, func(int, WaitQuery) (wire.CIRollup, error) { return jobFailedRollup(2), nil })
+	r := jobFailedRollup(2)
+	e.adder.ans = wire.CIWatchAnswer{Rollup: &r}
+	ans, err := e.n.Start(context.Background(), e.req("s1"))
+	if err != nil || !ans.Done || ans.Notify != "done" || ans.Rollup == nil || len(e.n.List()) != 0 || len(e.waiter.calls) != 0 {
+		t.Fatalf("%v %+v", err, ans)
+	}
+	until := e.req("s1")
+	until.Until = wire.CIUntilAll
+	if ans, err := e.n.Start(context.Background(), until); err != nil || ans.Done || ans.Notify != "queued" {
+		t.Fatalf("until all: %v %+v", err, ans)
+	}
+}
+
+func TestNotifierJobFailureText(t *testing.T) {
+	r := jobFailedRollup(2)
+	got := resultText(r, "main")
+	for _, want := range []string{"failed.", "CI › test", "oversire ci logs 71", "2 runs still run."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q has no %q", got, want)
+		}
+	}
+	if got := resultText(jobFailedRollup(1), "main"); !strings.HasSuffix(got, "Run: oversire ci logs 71. 1 run still runs.") {
+		t.Errorf("%q", got)
+	}
+	r.Runs[0].Failures = []wire.CIFailureView{{Job: "test", JobID: "71", Step: "Run tests", Messages: []string{}, LogTail: []string{"FAIL TestX"}}}
+	want := "[OverSire] CI of 9d1e07a (o/r) failed. CI › test › Run tests: FAIL TestX Run: oversire ci logs 71. 2 runs still run."
+	if got := resultText(r, "main"); got != want {
+		t.Errorf("%q", got)
+	}
+	done := failedRollup()
+	done.Runs = append(done.Runs, wire.CIRunView{ID: "8", Workflow: "Deploy", Status: "in_progress"})
+	if got := resultText(done, "main"); !strings.HasSuffix(got, "Run: oversire ci why 7. 1 run still runs.") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestNotifierCannotSend(t *testing.T) {
 	e := newNotifyEnv(t, nil)
 	if _, err := e.n.Start(context.Background(), e.req("c1")); !errors.Is(err, ErrCannotSend) {
@@ -412,6 +504,9 @@ func TestNotifierRoutes(t *testing.T) {
 	}
 	if code, _ := post(`{"repo":"o/r","ref":"main"}`); code != 400 {
 		t.Fatalf("%d", code)
+	}
+	if code, body := post(`{"repo":"o/r","ref":"main","until":"x","notify":{"session":"s1"}}`); code != 400 || !strings.Contains(body, "Give until as job, run or all.") {
+		t.Fatalf("%d %s", code, body)
 	}
 	e.adder.fail(&HomeError{Status: 404, Text: "OverSire does not track o/r."})
 	if code, body := post(`{"repo":"o/r","ref":"dev","notify":{"session":"s1"}}`); code != 404 || !strings.Contains(body, "does not track") {
