@@ -1,0 +1,17 @@
+{
+  "seq": 2044,
+  "id": "daemon:update_failed:0.3.53:1796731500000",
+  "at": "2026-12-08T12:05:00Z",
+  "seenAt": "2026-12-08T12:05:00Z",
+  "kind": "daemon.update_failed",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Update to 0.3.53 failed: update: no write access to /usr/local/bin.",
+  "payload": {
+    "latest": "0.3.53",
+    "error": "update: no write access to /usr/local/bin.",
+    "fix": "move"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "machine": "mini",
+  "version": "0.3.43",
+  "contract": 2,
+  "roles": ["serve"],
+  "runtimes": ["oversire"],
+  "harnesses": [],
+  "group": "9f3c1a2b7d4e5f60",
+  "home": "mbp",
+  "update": {
+    "checkedAt": "2026-12-08T12:05:00Z",
+    "latest": "0.3.53",
+    "error": "update: no write access to /usr/local/bin. Give your user write access to it, or remove /usr/local/bin/oversire and install the CLI again from the OverSire app",
+    "fix": "move"
+  },
+  "listen": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.24:7690" }
+}

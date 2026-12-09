@@ -176,12 +176,48 @@ func (l *Loop) Check(ctx context.Context) (wire.UpdateStatus, error) {
 	s := wire.UpdateStatus{CheckedAt: l.clock(), Latest: r.Latest, Installed: r.Installed}
 	if err != nil {
 		s.Error = err.Error()
+		var we *WriteError
+		if errors.As(err, &we) {
+			s.Fix = wire.UpdateFixMove
+		}
 		l.Log.Warn("update check failed", "err", err)
 	}
 	l.mu.Lock()
+	fresh := s.Error != "" && (l.status == nil || l.status.Error != s.Error)
 	l.status, l.last = &s, r
 	l.mu.Unlock()
+	if fresh {
+		l.failed(s)
+	}
 	return s, err
+}
+
+// failed writes the daemon.update_failed row. The caller calls it once for each new error text.
+func (l *Loop) failed(s wire.UpdateStatus) {
+	if l.events == nil {
+		return
+	}
+	pl := map[string]string{"error": s.Error}
+	summary := "Update failed: " + s.Error
+	if s.Latest != "" {
+		pl["latest"] = s.Latest
+		summary = "Update to " + s.Latest + " failed: " + s.Error
+	}
+	if s.Fix != "" {
+		pl["fix"] = s.Fix
+	}
+	raw, _ := json.Marshal(pl)
+	l.events.Add("", wire.EventDraft{ID: "daemon:update_failed:" + s.Latest + ":" + strconv.FormatInt(s.CheckedAt.UnixMilli(), 10), At: s.CheckedAt,
+		Kind: wire.KindDaemonUpdateFailed, Via: "daemon", ActorType: wire.ActorSystem,
+		Summary: cut(summary, 200), Payload: raw})
+}
+
+// cut shortens s to n runes.
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 func (l *Loop) lastResult() Result {

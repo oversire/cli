@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -228,5 +229,85 @@ func TestUpdateRouteHint(t *testing.T) {
 	l.Routes()[0].Handle(w, httptest.NewRequest(http.MethodPost, "/v1/update?hint=1", nil))
 	if w.Code != http.StatusAccepted || f.n != 0 || !drained(l) {
 		t.Fatal(w.Code, f.n)
+	}
+}
+
+func TestLoopSetsTheMoveFix(t *testing.T) {
+	f := &fakeChecker{r: Result{Latest: "0.2.2"}, err: &WriteError{Dir: "/usr/local/bin", Exe: "/usr/local/bin/oversire"}}
+	l := NewLoop(f, "0.2.1", func() time.Time { return at })
+	_, _ = l.Check(context.Background())
+	if s := l.Status(); s.Fix != wire.UpdateFixMove || s.Error == "" {
+		t.Fatalf("%+v", s)
+	}
+	// A plain error has no fix.
+	f.err = errors.New("update: offline")
+	_, _ = l.Check(context.Background())
+	if s := l.Status(); s.Fix != "" || s.Error == "" {
+		t.Fatalf("%+v", s)
+	}
+	f.err = &WriteError{Dir: "/usr/local/bin"}
+	_, _ = l.Check(context.Background())
+	f.err = nil
+	_, _ = l.Check(context.Background())
+	if s := l.Status(); s.Fix != "" || s.Error != "" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestLoopWritesOneFailedRow(t *testing.T) {
+	sink := &rowSink{}
+	f := &fakeChecker{r: Result{Latest: "0.2.2"}, err: &WriteError{Dir: "/usr/local/bin", Exe: "/usr/local/bin/oversire"}}
+	l := NewLoop(f, "0.2.1", func() time.Time { return at }).WithEvents(sink)
+	check := func(want int) {
+		t.Helper()
+		_, _ = l.Check(context.Background())
+		if len(sink.got) != want {
+			t.Fatalf("rows %d, want %d", len(sink.got), want)
+		}
+	}
+	check(1)
+	check(1) // the same text
+	d := sink.got[0]
+	if d.Kind != wire.KindDaemonUpdateFailed || d.Via != "daemon" || d.ActorType != wire.ActorSystem || d.ID != "daemon:update_failed:0.2.2:"+strconv.FormatInt(at.UnixMilli(), 10) {
+		t.Fatalf("%+v", d)
+	}
+	var pl map[string]string
+	if err := json.Unmarshal(d.Payload, &pl); err != nil || pl["latest"] != "0.2.2" || pl["fix"] != wire.UpdateFixMove || pl["error"] == "" {
+		t.Fatalf("%s %v", d.Payload, err)
+	}
+	if !strings.HasPrefix(d.Summary, "Update to 0.2.2 failed: update: no write access") {
+		t.Fatal(d.Summary)
+	}
+
+	f.err = errors.New("update: offline")
+	check(2) // another text
+	f.err = nil
+	check(2) // a good check
+	f.err = &WriteError{Dir: "/usr/local/bin", Exe: "/usr/local/bin/oversire"}
+	check(3) // the first text again
+
+	f.err = errors.New(strings.Repeat("long ", 100))
+	check(4)
+	if n := len([]rune(sink.got[3].Summary)); n != 200 {
+		t.Fatalf("summary of %d characters", n)
+	}
+
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range sink.got {
+		d.Actor = "oversire" // the capture writer sets it
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Fatal(p)
+		}
+	}
+
+	// A dev build writes no row.
+	sink.got = nil
+	l = NewLoop(&fakeChecker{err: ErrDev}, "dev", nil).WithEvents(sink)
+	_, _ = l.Check(context.Background())
+	if len(sink.got) != 0 {
+		t.Fatalf("rows %+v", sink.got)
 	}
 }

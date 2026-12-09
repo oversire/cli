@@ -148,6 +148,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 			line = "failed: " + u.Error
 		}
 		fmt.Fprintf(c.out, "update:    %s (checked %s)\n", line, u.CheckedAt.Local().Format(time.DateTime))
+		if u.Fix == wire.UpdateFixMove {
+			fmt.Fprintln(c.out, "fix:       open OverSire, or run: oversire update (it moves the binary to ~/.local/bin)")
+		}
 	}
 	return nil
 }

@@ -140,6 +140,7 @@ const (
 	KindHooksRepaired      = "hooks.repaired"
 	KindDaemonMoved        = "daemon.moved"
 	KindDaemonUpdated      = "daemon.updated"
+	KindDaemonUpdateFailed = "daemon.update_failed"
 	KindTurnInterrupted    = "turn.interrupted"
 	KindWaitStarted        = "wait.started"
 	KindWaitEnded          = "wait.ended"

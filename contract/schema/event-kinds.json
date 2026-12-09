@@ -2547,6 +2547,33 @@
       }
     },
     {
+      "kind": "daemon.update_failed",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the version that did not install, and why",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "latest": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ]
+      }
+    },
+    {
       "kind": "vendor.installed",
       "domain": "system",
       "actorTypes": [

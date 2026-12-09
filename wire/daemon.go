@@ -294,7 +294,11 @@ type UpdateStatus struct {
 	Latest    string    `json:"latest,omitempty"`
 	Installed string    `json:"installed,omitempty"` // the daemon restarts with it
 	Error     string    `json:"error,omitempty"`
+	Fix       string    `json:"fix,omitempty"` // an UpdateFix value
 }
+
+// The values of UpdateStatus.Fix. The set is open.
+const UpdateFixMove = "move" // the folder of the binary is not writable: move the install to ~/.local/bin
 
 // DaemonListen holds host:port addresses.
 type DaemonListen struct {

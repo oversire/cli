@@ -236,7 +236,8 @@
         "checkedAt": { "$ref": "#/$defs/Date" },
         "latest": { "description": "The version of the latest release.", "type": "string" },
         "installed": { "description": "The version that the check installed. The daemon restarts with it.", "type": "string" },
-        "error": { "description": "Why the check or the install failed, and what to do.", "type": "string" }
+        "error": { "description": "Why the check or the install failed, and what to do.", "type": "string" },
+        "fix": { "description": "What fixes the failure. Open set: move (the folder of the binary is not writable; move the install to ~/.local/bin).", "type": "string" }
       },
       "required": ["checkedAt"],
       "additionalProperties": false

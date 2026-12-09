@@ -68,3 +68,26 @@ func TestStatusServe(t *testing.T) {
 		t.Fatalf("%+v", r.Serve)
 	}
 }
+
+func TestStatusShowsTheUpdateFix(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/whoami" {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mini", Listen: wire.DaemonListen{Loopback: "127.0.0.1:7690"},
+			Update: &wire.UpdateStatus{Latest: "0.3.53", Error: "update: no write access to /usr/local/bin", Fix: wire.UpdateFixMove}})
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	c, out, _ := testCLI(t, "")
+	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
+	if err := c.status(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"update:    failed: update: no write access", "fix:       open OverSire, or run: oversire update (it moves the binary to ~/.local/bin)\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("want %q in %q", want, out)
+		}
+	}
+}
