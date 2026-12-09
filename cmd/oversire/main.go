@@ -130,6 +130,8 @@ type cli struct {
 	moved   update.Result                                                         // the move that ended run, with errMoved
 	restart func(exe string) error                                                // starts the new binary; nil is restart
 	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one
+	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
+	zone    *time.Location                                                        // the zone of printed clock times; nil is time.Local
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.

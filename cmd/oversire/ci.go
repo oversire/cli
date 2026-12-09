@@ -424,7 +424,13 @@ func (c *cli) ciJSON(v any) error {
 	return enc.Encode(v)
 }
 
-func (c *cli) ciPrinter() ciPrinter { return ciPrinter{w: c.out, now: time.Now} }
+func (c *cli) ciPrinter() ciPrinter {
+	now := c.clock
+	if now == nil {
+		now = time.Now
+	}
+	return ciPrinter{w: c.out, now: now, loc: c.zone}
+}
 
 func (c *cli) ciStatus(ctx context.Context, args []string) error {
 	var fresh *bool
@@ -878,7 +884,7 @@ func (w *ciWaiter) checkStale(r wire.CIRollup) error {
 func (w *ciWaiter) progress(r wire.CIRollup) {
 	switch {
 	case w.events:
-		for _, e := range ciEvents(w.prev, r) {
+		for _, e := range ciEvents(w.prev, r, w.pr.now()) {
 			w.c.ciJSONLine(e)
 		}
 	case !w.json:
@@ -960,7 +966,7 @@ func (w *ciWaiter) report(r wire.CIRollup, fails []wire.CIFailureView) error {
 		}{r, fails})
 	case w.events:
 		for _, f := range fails {
-			w.c.ciJSONLine(ciEvent{Type: "failure", Job: f.Job, JobID: f.JobID, Step: f.Step, Messages: f.Messages, LogTail: f.LogTail, URL: f.URL})
+			w.c.ciJSONLine(ciEvent{Type: "failure", At: ciEventTime("", w.pr.now()), Job: f.Job, JobID: f.JobID, Step: f.Step, Messages: f.Messages, LogTail: f.LogTail, URL: f.URL})
 		}
 		return nil
 	}
@@ -997,19 +1003,23 @@ func ciFailedState(s string) bool {
 
 // ciEvent is one line of ci wait --events.
 type ciEvent struct {
-	Type     string   `json:"type"`
-	Run      string   `json:"run,omitempty"`
-	Workflow string   `json:"workflow,omitempty"`
-	Job      string   `json:"job,omitempty"`
-	JobID    string   `json:"jobId,omitempty"`
-	Step     string   `json:"step,omitempty"`
-	State    string   `json:"state,omitempty"`
-	Done     *bool    `json:"done,omitempty"`
-	Failed   *int     `json:"failed,omitempty"`
-	Total    *int     `json:"total,omitempty"`
-	Messages []string `json:"messages,omitempty"`
-	LogTail  []string `json:"logTail,omitempty"`
-	URL      string   `json:"url,omitempty"`
+	Type     string    `json:"type"`
+	At       time.Time `json:"at,omitzero"`
+	Run      string    `json:"run,omitempty"`
+	Workflow string    `json:"workflow,omitempty"`
+	Job      string    `json:"job,omitempty"`
+	JobID    string    `json:"jobId,omitempty"`
+	Step     string    `json:"step,omitempty"`
+	State    string    `json:"state,omitempty"`
+	Done     *bool     `json:"done,omitempty"`
+	Failed   *int      `json:"failed,omitempty"`
+	Total    *int      `json:"total,omitempty"`
+	Messages []string  `json:"messages,omitempty"`
+	LogTail  []string  `json:"logTail,omitempty"`
+	URL      string    `json:"url,omitempty"`
+
+	secs int // the run time for the text line
+	tie  int // sort order at one time: 0 run not ended, 1 job, 2 run ended
 }
 
 func jobState(j wire.CIJob) string {
@@ -1048,32 +1058,78 @@ func ciCounts(r wire.CIRollup) (failed, total int) {
 	return failed, total
 }
 
-// ciEvents gives the changes from prev to next: run lines, job lines, then one rollup line.
-// A nil prev is the first answer.
-func ciEvents(prev *wire.CIRollup, next wire.CIRollup) []ciEvent {
-	old := map[string]wire.CIRunView{}
-	oldJobs := map[string]string{}
+// ciEvents gives the changes from prev to next: run and job lines in time order, then one rollup line.
+// A nil prev is the first answer. It gives the current state only, with no missed states.
+// seen is the time of the answer. It stands in for a change time that GitHub did not give.
+func ciEvents(prev *wire.CIRollup, next wire.CIRollup, seen time.Time) []ciEvent {
+	type was struct {
+		state string
+		rank  int
+	}
+	oldRuns := map[string]was{}
+	oldJobs := map[string]was{}
 	if prev != nil {
 		for _, r := range prev.Runs {
-			old[r.ID] = r
+			oldRuns[r.ID] = was{runState(r), ciRank(r.Status, r.Conclusion)}
 			for _, j := range r.Jobs {
-				oldJobs[r.ID+"/"+j.ID] = jobState(j)
+				oldJobs[r.ID+"/"+j.ID] = was{jobState(j), ciRank(j.Status, j.Conclusion)}
 			}
 		}
+	}
+	// change tells if a line prints, if the start was missed, and the time of the current state.
+	change := func(o was, known bool, state string, cur int, started string, times [3]string) (print, missed bool, at time.Time) {
+		if known && o.state == state {
+			return false, false, time.Time{}
+		}
+		missed = prev != nil && cur == 2 && (!known || o.rank < 1) && started != ""
+		t := times[cur]
+		if known && o.rank == cur {
+			t = ""
+		}
+		return true, missed, ciEventTime(t, seen)
 	}
 	var out []ciEvent
 	for _, r := range next.Runs {
-		if o, ok := old[r.ID]; !ok || runState(o) != runState(r) {
-			out = append(out, ciEvent{Type: "run", Run: r.ID, Workflow: r.Workflow, State: runState(r), URL: r.URL})
+		flow := cmp.Or(r.Workflow, r.Name)
+		cur := ciRank(r.Status, r.Conclusion)
+		o, known := oldRuns[r.ID]
+		if ok, missed, at := change(o, known, runState(r), cur, r.StartedAt, [3]string{r.StartedAt, r.StartedAt, r.UpdatedAt}); ok {
+			if missed {
+				out = append(out, ciEvent{Type: "run", At: ciEventTime(r.StartedAt, seen), Run: r.ID, Workflow: flow, State: "in_progress", URL: r.URL})
+			}
+			e := ciEvent{Type: "run", At: at, Run: r.ID, Workflow: flow, State: runState(r), URL: r.URL}
+			if cur == 2 {
+				e.tie, e.secs = 2, r.DurationS
+			}
+			out = append(out, e)
 		}
 		for _, j := range r.Jobs {
-			if s, ok := oldJobs[r.ID+"/"+j.ID]; !ok || s != jobState(j) {
-				out = append(out, ciEvent{Type: "job", Run: r.ID, Job: j.Name, JobID: j.ID, State: jobState(j), URL: j.URL})
+			cur := ciRank(j.Status, j.Conclusion)
+			o, known := oldJobs[r.ID+"/"+j.ID]
+			ok, missed, at := change(o, known, jobState(j), cur, j.StartedAt, [3]string{j.CreatedAt, j.StartedAt, j.CompletedAt})
+			if !ok {
+				continue
 			}
+			if missed {
+				out = append(out, ciEvent{Type: "job", At: ciEventTime(j.StartedAt, seen), Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: "in_progress", URL: j.URL, tie: 1})
+			}
+			e := ciEvent{Type: "job", At: at, Run: r.ID, Workflow: flow, Job: j.Name, JobID: j.ID, State: jobState(j), URL: j.URL, tie: 1}
+			if cur == 2 {
+				e.secs = jobSeconds(j)
+			}
+			if wire.CIFailedConclusion(j.Conclusion) {
+				if i := slices.IndexFunc(j.Steps, func(s wire.CIStep) bool { return wire.CIFailedConclusion(s.Conclusion) }); i >= 0 {
+					e.Step = j.Steps[i].Name
+				}
+			}
+			out = append(out, e)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b ciEvent) int {
+		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.tie, b.tie))
+	})
 	failed, total := ciCounts(next)
-	roll := ciEvent{Type: "rollup", State: string(next.State), Done: &next.Done, Failed: &failed, Total: &total}
+	roll := ciEvent{Type: "rollup", At: ciEventTime("", seen), State: string(next.State), Done: &next.Done, Failed: &failed, Total: &total}
 	changed := len(out) > 0 || prev == nil || prev.State != next.State || prev.Done != next.Done
 	if !changed {
 		pf, pt := ciCounts(*prev)
@@ -1085,10 +1141,45 @@ func ciEvents(prev *wire.CIRollup, next wire.CIRollup) []ciEvent {
 	return out
 }
 
+// ciRank gives 0 before the start, 1 when started and 2 when ended.
+func ciRank(status, conclusion string) int {
+	switch {
+	case conclusion != "" || status == "completed":
+		return 2
+	case status == "in_progress":
+		return 1
+	}
+	return 0
+}
+
+// ciEventTime parses an RFC 3339 time as UTC to the second. It gives seen when s is empty or bad.
+func ciEventTime(s string, seen time.Time) time.Time {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC().Truncate(time.Second)
+	}
+	return seen.UTC().Truncate(time.Second)
+}
+
+// ciStateWord gives the symbol and the word of a run or job state.
+func ciStateWord(state string) (symbol, word string) {
+	switch {
+	case state == "in_progress":
+		return "▶", "started"
+	case state == "success":
+		return "✓", "success"
+	case wire.CIFailedConclusion(state):
+		return "✗", strings.ReplaceAll(state, "_", " ")
+	case slices.Contains([]string{"cancelled", "skipped", "neutral", "action_required", "stale", "completed"}, state):
+		return "–", strings.ReplaceAll(state, "_", " ")
+	}
+	return "·", state
+}
+
 // ciPrinter prints the answers as text.
 type ciPrinter struct {
 	w   io.Writer
 	now func() time.Time
+	loc *time.Location // nil is time.Local
 }
 
 // Fresh prints a line when the answer is old or the quota is low.
@@ -1264,49 +1355,26 @@ func ciJobCounts(r wire.CIRollup) (done, failed, total int) {
 	return done, failed, total
 }
 
-// JobEnds prints one line for each job that ended between prev and next. A nil prev prints nothing.
-// It reuses the job events of ciEvents.
-func (p ciPrinter) JobEnds(prev *wire.CIRollup, next wire.CIRollup) {
-	if prev == nil {
-		return
-	}
-	type ref struct {
-		run wire.CIRunView
-		job wire.CIJob
-	}
-	jobs := map[string]ref{}
-	for _, run := range next.Runs {
-		for _, j := range run.Jobs {
-			jobs[run.ID+"/"+j.ID] = ref{run, j}
-		}
-	}
-	for _, e := range ciEvents(prev, next) {
-		x, ok := jobs[e.Run+"/"+e.JobID]
-		if e.Type != "job" || !ok || x.job.Conclusion == "" {
+// Events prints one line for each run and job event, in the given order.
+func (p ciPrinter) Events(es []ciEvent) {
+	loc := cmp.Or(p.loc, time.Local)
+	for _, e := range es {
+		if e.Type != "run" && e.Type != "job" {
 			continue
 		}
-		flow := cmp.Or(x.run.Workflow, x.run.Name)
-		name := flow + " › " + x.job.Name
-		switch c := x.job.Conclusion; {
-		case c == "success":
-			line := "  ✓ " + name
-			if d := jobSeconds(x.job); d > 0 {
-				line += " (" + ciDuration(d) + ")"
-			}
-			fmt.Fprintln(p.w, line)
-		case wire.CIFailedConclusion(c):
-			text := "failed"
-			if c != "failure" {
-				text = strings.ReplaceAll(c, "_", " ")
-			}
-			line := "  ✗ " + name + " " + text
-			if i := slices.IndexFunc(x.job.Steps, func(s wire.CIStep) bool { return wire.CIFailedConclusion(s.Conclusion) }); i >= 0 {
-				line += " (step " + x.job.Steps[i].Name + ")"
-			}
-			fmt.Fprintln(p.w, line)
-		default:
-			fmt.Fprintln(p.w, "  – "+name+" "+c)
+		symbol, word := ciStateWord(e.State)
+		name := "run " + e.Workflow
+		if e.Type == "job" {
+			name = e.Workflow + " › " + e.Job
 		}
+		line := fmt.Sprintf("%s  %s %-9s  %s", e.At.In(loc).Format("15:04:05"), symbol, word, name)
+		if d := ciDuration(e.secs); d != "" {
+			line += "  " + d
+		}
+		if e.Step != "" {
+			line += "  step " + e.Step
+		}
+		fmt.Fprintln(p.w, line)
 	}
 }
 
@@ -1320,11 +1388,12 @@ func jobSeconds(j wire.CIJob) int {
 	return int(end.Sub(start) / time.Second)
 }
 
-// Progress prints one line for each job that ended since prev, then one wait line that names the open runs and checks.
+// Progress prints one line for each run or job state change since prev, also on the first answer.
+// Then it prints one wait line that names the open runs and checks.
 // It skips the wait line when its key is shown. The key is the line with no ETA, so a new ETA alone prints nothing.
 func (p ciPrinter) Progress(prev *wire.CIRollup, r wire.CIRollup, shown string) string {
 	p.Fresh(r.CIFreshness)
-	p.JobEnds(prev, r)
+	p.Events(ciEvents(prev, r, p.now()))
 	done, failed, total := ciJobCounts(r)
 	var open, keys []string
 	for _, it := range ciOpen(r) {

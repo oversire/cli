@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -147,18 +148,206 @@ func TestCIEventsDiff(t *testing.T) {
 	prev.Runs[0].Jobs[0].Status = "in_progress"
 	next := rollupOf(wire.CIFailure, false, "r2")
 	next.Runs = []wire.CIRunView{run("failure")}
-	ev := ciEvents(&prev, next)
+	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+	ev := ciEvents(&prev, next, seen)
 	if len(ev) != 2 || ev[0].Type != "job" || ev[0].State != "failure" || ev[1].Type != "rollup" || ev[1].State != "failure" {
 		t.Fatalf("events %+v", ev)
 	}
 	if f := ev[1].Failed; f == nil || *f != 1 {
 		t.Fatalf("a failed job in a running run: %+v", ev[1])
 	}
-	if ev := ciEvents(&next, next); len(ev) != 0 {
+	if ev[0].Workflow != "CI" {
+		t.Fatalf("workflow %q", ev[0].Workflow)
+	}
+	for _, e := range ev {
+		if !e.At.Equal(seen) {
+			t.Fatalf("at %v, want %v", e.At, seen)
+		}
+	}
+	if ev := ciEvents(&next, next, seen); len(ev) != 0 {
 		t.Fatalf("same state gave %+v", ev)
 	}
-	if ev := ciEvents(nil, prev); len(ev) != 3 || ev[0].Type != "run" {
+	if ev := ciEvents(nil, prev, seen); len(ev) != 3 || ev[0].Type != "run" {
 		t.Fatalf("first answer gave %+v", ev)
+	}
+}
+
+func ciRollupOf(runs ...wire.CIRunView) wire.CIRollup {
+	r := rollupOf(wire.CIRunning, false, "r")
+	r.Runs = runs
+	return r
+}
+
+func ciAt(hms string) string { return "2026-12-09T" + hms + "Z" }
+
+func TestCIEventsTimes(t *testing.T) {
+	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "completed", Conclusion: "success", UpdatedAt: "2026-12-09T17:00:05+02:00", Jobs: []wire.CIJob{
+		{ID: "a", Name: "queued", Status: "queued", CreatedAt: ciAt("15:00:01")},
+		{ID: "b", Name: "started", Status: "in_progress", StartedAt: ciAt("15:00:02")},
+		{ID: "c", Name: "ended", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:03")},
+		{ID: "d", Name: "bad", Status: "queued", CreatedAt: "yesterday"},
+	}})
+	want := map[string]string{"queued": "15:00:01", "started": "15:00:02", "ended": "15:00:03", "bad": "15:42:12"}
+	for _, e := range ciEvents(nil, next, seen) {
+		switch {
+		case e.Type == "job":
+			if got := e.At.Format("15:04:05"); got != want[e.Job] || e.At.Location() != time.UTC {
+				t.Errorf("job %s at %v, want %s", e.Job, e.At, want[e.Job])
+			}
+		case e.Type == "run":
+			if got := e.At.Format("15:04:05"); got != "15:00:05" {
+				t.Errorf("run end at %s", got)
+			}
+		}
+	}
+}
+
+func TestCIEventsBackfillStart(t *testing.T) {
+	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+	job := func(status, conclusion, started string) wire.CIRollup {
+		return ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []wire.CIJob{
+			{ID: "a", Name: "t", Status: status, Conclusion: conclusion, StartedAt: started, CompletedAt: ciAt("15:01:00")}}})
+	}
+	prev, next := job("queued", "", ""), job("completed", "success", ciAt("15:00:00"))
+	states := func(ev []ciEvent) string {
+		var out []string
+		for _, e := range ev {
+			if e.Type == "job" {
+				out = append(out, e.State+"@"+e.At.Format("15:04:05"))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	if got := states(ciEvents(&prev, next, seen)); got != "in_progress@15:00:00,success@15:01:00" {
+		t.Errorf("backfill gave %s", got)
+	}
+	if got := states(ciEvents(&prev, job("completed", "success", ""), seen)); got != "success@15:01:00" {
+		t.Errorf("no start time gave %s", got)
+	}
+	if got := states(ciEvents(nil, next, seen)); got != "success@15:01:00" {
+		t.Errorf("first answer gave %s", got)
+	}
+	empty := ciRollupOf()
+	if got := states(ciEvents(&empty, next, seen)); got != "in_progress@15:00:00,success@15:01:00" {
+		t.Errorf("new job gave %s", got)
+	}
+}
+
+func TestCIEventsOrder(t *testing.T) {
+	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+	next := ciRollupOf(
+		wire.CIRunView{ID: "1", Workflow: "A", Status: "completed", Conclusion: "success", UpdatedAt: ciAt("15:00:05"), Jobs: []wire.CIJob{
+			{ID: "a", Name: "late", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:09")},
+			{ID: "b", Name: "tie", Status: "completed", Conclusion: "success", CompletedAt: ciAt("15:00:05")}}},
+		wire.CIRunView{ID: "2", Workflow: "B", Status: "in_progress", StartedAt: ciAt("15:00:05"), Jobs: []wire.CIJob{
+			{ID: "c", Name: "early", Status: "in_progress", StartedAt: ciAt("15:00:01")}}},
+	)
+	var got []string
+	for _, e := range ciEvents(nil, next, seen) {
+		got = append(got, e.Type+":"+e.Workflow+e.Job+"@"+e.At.Format("15:04:05"))
+	}
+	want := "job:Bearly@15:00:01,run:B@15:00:05,job:Atie@15:00:05,run:A@15:00:05,job:Alate@15:00:09,rollup:@15:42:12"
+	if strings.Join(got, ",") != want {
+		t.Errorf("got  %s\nwant %s", strings.Join(got, ","), want)
+	}
+}
+
+func TestCIEventsFailedStep(t *testing.T) {
+	seen := time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+	steps := []wire.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
+	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: []wire.CIJob{
+		{ID: "a", Name: "bad", Status: "completed", Conclusion: "failure", Steps: steps},
+		{ID: "b", Name: "good", Status: "completed", Conclusion: "success", Steps: steps}}})
+	for _, e := range ciEvents(nil, next, seen) {
+		switch {
+		case e.Job == "bad" && e.Step != "Run tests":
+			t.Errorf("failed job step %q", e.Step)
+		case e.Job == "good" && e.Step != "":
+			t.Errorf("success job step %q", e.Step)
+		}
+	}
+}
+
+// sampleCIAnswers gives the three answers of a watch with two workflows.
+func sampleCIAnswers() []wire.CIRollup {
+	job := func(id, name, status, conclusion, created, started, completed string) wire.CIJob {
+		return wire.CIJob{ID: id, Name: name, Status: status, Conclusion: conclusion, CreatedAt: created, StartedAt: started, CompletedAt: completed}
+	}
+	ciRun := func(status, conclusion string, eta int, jobs ...wire.CIJob) wire.CIRunView {
+		r := wire.CIRunView{ID: "101", Workflow: "ci", Status: status, Conclusion: conclusion, StartedAt: ciAt("15:42:01"), ETAS: eta, Jobs: jobs}
+		if conclusion != "" {
+			r.UpdatedAt, r.DurationS = ciAt("15:44:40"), 159
+		}
+		return r
+	}
+	release := func(eta int) wire.CIRunView {
+		return wire.CIRunView{ID: "102", Workflow: "release", Status: "in_progress", StartedAt: ciAt("15:42:02"), ETAS: eta,
+			Jobs: []wire.CIJob{job("4", "goreleaser", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:09"), "")}}
+	}
+	a := ciRollupOf(ciRun("in_progress", "", 405,
+		job("1", "contract", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:05"), ""),
+		job("2", "test (ubuntu-latest)", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:08"), ""),
+		job("3", "test (macos-latest)", "queued", "", ciAt("15:42:01"), "", "")), release(292))
+	b := ciRollupOf(ciRun("in_progress", "", 270,
+		job("1", "contract", "completed", "success", ciAt("15:42:01"), ciAt("15:42:05"), ciAt("15:42:12")),
+		job("2", "test (ubuntu-latest)", "completed", "success", ciAt("15:42:01"), ciAt("15:42:08"), ciAt("15:43:04")),
+		job("3", "test (macos-latest)", "in_progress", "", ciAt("15:42:01"), ciAt("15:42:20"), "")), release(160))
+	c := ciRollupOf(ciRun("completed", "failure", 0,
+		job("1", "contract", "completed", "success", ciAt("15:42:01"), ciAt("15:42:05"), ciAt("15:42:12")),
+		job("2", "test (ubuntu-latest)", "completed", "success", ciAt("15:42:01"), ciAt("15:42:08"), ciAt("15:43:04")),
+		job("3", "test (macos-latest)", "completed", "failure", ciAt("15:42:01"), ciAt("15:42:20"), ciAt("15:44:38"))), release(149))
+	c.Runs[0].Jobs[2].Steps = []wire.CIStep{{Name: "Set up job", Conclusion: "success"}, {Name: "Run tests", Conclusion: "failure"}}
+	c.State = wire.CIFailure
+	return []wire.CIRollup{a, b, c}
+}
+
+func TestCIPrinterEventLines(t *testing.T) {
+	var out strings.Builder
+	var now time.Time
+	p := ciPrinter{w: &out, now: func() time.Time { return now }, loc: time.UTC}
+	as := sampleCIAnswers()
+	var prev *wire.CIRollup
+	shown := ""
+	for i, hms := range []string{"15:42:12", "15:44:30", "15:44:41"} {
+		now, _ = time.Parse(time.RFC3339, ciAt(hms))
+		shown = p.Progress(prev, as[i], shown)
+		prev = &as[i]
+	}
+	want := `15:42:01  ▶ started    run ci
+15:42:01  · queued     ci › test (macos-latest)
+15:42:02  ▶ started    run release
+15:42:05  ▶ started    ci › contract
+15:42:08  ▶ started    ci › test (ubuntu-latest)
+15:42:09  ▶ started    release › goreleaser
+running: 0 of 4 jobs done, 0 failed; waiting on ci › contract, test (ubuntu-latest) (+1 queued) (eta 6m45s); release › goreleaser (eta 4m52s)
+15:42:12  ✓ success    ci › contract  7s
+15:42:20  ▶ started    ci › test (macos-latest)
+15:43:04  ✓ success    ci › test (ubuntu-latest)  56s
+running: 2 of 4 jobs done, 0 failed; waiting on ci › test (macos-latest) (eta 4m30s); release › goreleaser (eta 2m40s)
+15:44:38  ✗ failure    ci › test (macos-latest)  2m18s  step Run tests
+15:44:40  ✗ failure    run ci  2m39s
+failure: 3 of 4 jobs done, 1 failed; waiting on release › goreleaser (eta 2m29s)
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestCIPrinterStateWords(t *testing.T) {
+	var out strings.Builder
+	p := ciPrinter{w: &out, now: time.Now, loc: time.UTC}
+	var jobs []wire.CIJob
+	for i, c := range []string{"cancelled", "skipped", "timed_out", "startup_failure", "action_required"} {
+		jobs = append(jobs, wire.CIJob{ID: strconv.Itoa(i), Name: c, Status: "completed", Conclusion: c})
+	}
+	jobs = append(jobs, wire.CIJob{ID: "w", Name: "waiting", Status: "waiting"})
+	next := ciRollupOf(wire.CIRunView{ID: "1", Workflow: "CI", Status: "in_progress", Jobs: jobs})
+	p.Events(ciEvents(nil, next, time.Now()))
+	for _, want := range []string{"– cancelled  ", "– skipped    ", "✗ timed out  ", "✗ startup failure  ", "– action required  ", "· waiting    "} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
 	}
 }
 
@@ -354,6 +543,33 @@ func TestCIWaitEventsPrintsLines(t *testing.T) {
 		types = append(types, e.Type)
 	}
 	if strings.Join(types, ",") != "run,rollup,failure" {
+		t.Fatalf("types %v", types)
+	}
+}
+
+func TestCIWaitEventsHaveAt(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.clock = func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
+	c.zone = time.UTC
+	r := failedRollup()
+	r.Runs[0].Jobs = []wire.CIJob{{ID: "99", Name: "build", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-09T11:00:00Z"}}
+	fakeDaemon(t, c, &ciDaemon{h: func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSON(w, r) }})
+	_ = c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--events"})
+	var types []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var e ciEvent
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatalf("line %q: %v", l, err)
+		}
+		if e.At.IsZero() {
+			t.Fatalf("no at in %q", l)
+		}
+		if e.Type == "job" && (e.At.Format(time.RFC3339) != "2026-12-09T11:00:00Z" || e.Workflow != "CI") {
+			t.Fatalf("job line %q", l)
+		}
+		types = append(types, e.Type)
+	}
+	if strings.Join(types, ",") != "job,run,rollup,failure" {
 		t.Fatalf("types %v", types)
 	}
 }
@@ -660,10 +876,18 @@ func progressRollup(job string, eta int) wire.CIRollup {
 	}, Checks: []wire.CICheck{{Name: "Pages", State: wire.CICheckPending}}}
 }
 
+// ciClockTime is a printer clock at 15:42:12 UTC.
+var ciClockTime = time.Date(2026, 12, 9, 15, 42, 12, 0, time.UTC)
+
 func TestCIProgressNamesOpenRuns(t *testing.T) {
 	var out strings.Builder
-	ciPrinter{w: &out, now: time.Now}.Progress(nil, progressRollup("test", 287), "")
-	want := "running: 2 of 4 jobs done, 0 failed; waiting on Deploy › test (eta 4m47s); Pages\n"
+	ciPrinter{w: &out, now: func() time.Time { return ciClockTime }, loc: time.UTC}.Progress(nil, progressRollup("test", 287), "")
+	want := `15:42:12  ▶ started    run Deploy
+15:42:12  ✓ success    Deploy › deploy
+15:42:12  ▶ started    Deploy › test
+15:42:12  ✓ success    run Build
+running: 2 of 4 jobs done, 0 failed; waiting on Deploy › test (eta 4m47s); Pages
+`
 	if out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
@@ -671,12 +895,21 @@ func TestCIProgressNamesOpenRuns(t *testing.T) {
 
 func TestCIProgressSkipsSameText(t *testing.T) {
 	var out strings.Builder
-	p := ciPrinter{w: &out, now: time.Now}
+	p := ciPrinter{w: &out, now: func() time.Time { return ciClockTime }, loc: time.UTC}
 	r1, r2, r3 := progressRollup("test", 300), progressRollup("test", 240), progressRollup("e2e", 120)
 	shown := p.Progress(nil, r1, "")
+	first := strings.Count(out.String(), "\n")
 	shown = p.Progress(&r1, r2, shown)
+	if got := strings.Count(out.String(), "\n"); got != first {
+		t.Fatalf("the ETA-only answer printed %d lines, want 0", got-first)
+	}
 	p.Progress(&r2, r3, shown)
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if !strings.HasPrefix(l, "15:42:12") {
+			lines = append(lines, l)
+		}
+	}
 	if len(lines) != 2 || !strings.Contains(lines[1], "Deploy › e2e (eta 2m0s)") {
 		t.Fatalf("lines %q", lines)
 	}
@@ -709,6 +942,8 @@ func jobProgress(lint, test, e2e string) wire.CIRollup {
 
 func TestCIWaitProgressJobLevel(t *testing.T) {
 	c, out, _ := testCLI(t, "")
+	c.clock = func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
+	c.zone = time.UTC
 	first := jobProgress("in_progress", "in_progress", "")
 	second := jobProgress("success", "failure", "")
 	second.State = wire.CIFailure
@@ -732,11 +967,17 @@ func TestCIWaitProgressJobLevel(t *testing.T) {
 	_ = c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r"})
 	got := strings.Split(out.String(), "\n")
 	want := []string{
+		"12:00:00  ▶ started    run CI",
+		"12:00:00  ▶ started    CI › lint",
+		"12:00:00  ▶ started    CI › test",
+		"12:00:00  · queued     CI › e2e",
 		"running: 0 of 3 jobs done, 0 failed; waiting on CI › lint, test (+1 queued)",
-		"  ✓ CI › lint (1m2s)",
-		"  ✗ CI › test failed (step Run tests)",
+		"10:01:02  ✓ success    CI › lint  1m2s",
+		"12:00:00  ✗ failure    CI › test  step Run tests",
+		"12:00:00  ▶ started    CI › deploy",
 		"failure: 2 of 4 jobs done, 1 failed; waiting on CI › deploy (+1 queued)",
-		"  – CI › deploy cancelled",
+		"12:00:00  ▶ started    CI › e2e",
+		"12:00:00  – cancelled  CI › deploy",
 		"failure: 3 of 4 jobs done, 1 failed; waiting on CI › e2e",
 	}
 	if len(got) < len(want) || !reflect.DeepEqual(got[:len(want)], want) {
@@ -746,13 +987,16 @@ func TestCIWaitProgressJobLevel(t *testing.T) {
 
 func TestCIProgressNewETAAloneAndJobEnd(t *testing.T) {
 	var out strings.Builder
-	p := ciPrinter{w: &out, now: time.Now}
+	p := ciPrinter{w: &out, now: func() time.Time { return ciClockTime }, loc: time.UTC}
 	a, b := jobProgress("in_progress", "in_progress", ""), jobProgress("success", "in_progress", "")
 	shown := p.Progress(nil, a, "")
 	shown = p.Progress(&a, a, shown)
+	if n := strings.Count(out.String(), "\n"); n != 5 {
+		t.Fatalf("first answer and the same answer printed %d lines, want 5:\n%s", n, out.String())
+	}
 	p.Progress(&a, b, shown)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[1], "  ✓ CI › lint") || !strings.Contains(lines[2], "1 of 3 jobs done") {
+	if len(lines) != 7 || lines[5] != "10:01:02  ✓ success    CI › lint  1m2s" || !strings.Contains(lines[6], "1 of 3 jobs done") {
 		t.Fatalf("lines %q", lines)
 	}
 }
