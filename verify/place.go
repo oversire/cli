@@ -88,8 +88,8 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 // A member must take runs, have a free slot and have the toolchains of the key. A run with linked repos stays here: the links are paths of this machine.
 // When no member fits, Machine is empty and the run stays here.
 func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad) Choice {
-	self0 := p.g.Self()
-	me, mine, now := self0.Machine, self0.Version, p.clock()
+	id := p.g.Self()
+	me, mine, now := id.Machine, id.Version, p.clock()
 	var others []wire.GroupMember
 	for _, m := range p.g.Members() {
 		if m.Machine != me {
