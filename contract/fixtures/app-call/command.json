@@ -1,0 +1,7 @@
+{
+  "id": "c-7f3a93",
+  "action": "item.create",
+  "args": { "title": "Fix the login page" },
+  "agent": "claude s1",
+  "command": "item create"
+}

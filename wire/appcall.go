@@ -9,6 +9,8 @@ type AppCall struct {
 	Action string          `json:"action"`
 	Args   json.RawMessage `json:"args"`
 	Agent  string          `json:"agent,omitempty"`
+	// Command is the command words without the args, for example "item create". The app.opened row names it.
+	Command string `json:"command,omitempty"`
 }
 
 type AppCallStatus string

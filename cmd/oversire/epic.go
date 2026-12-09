@@ -53,10 +53,9 @@ settings changes the project in its tracker. A missing flag keeps the value. The
 --patch-file takes a JSON object with the keys of ProjectSettingsPatch: name, description, logo, lead, defaultAssignee, visibility, features and newLabels. A flag wins over the file.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
-const appUsage = "usage: oversire app run <action> ['<args as a JSON object>'] [--json]"
-
-// appCallTimeout is longer than the wait of the daemon (appcall.Wait), so the daemon answers first.
-const appCallTimeout = 70 * time.Second
+// appCallTimeout is longer than the open of the app (appopen.Wait) plus the wait of the daemon (appcall.Wait),
+// so the daemon answers first.
+const appCallTimeout = 100 * time.Second
 
 // appFlags are the flags of each command that the app runs.
 type appFlags struct {
@@ -368,28 +367,6 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
 }
 
-// app runs `oversire app run <action> [json]`: any action of the allowed list of the app.
-func (c *cli) app(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "run" {
-		return &exitError{2, errors.New(appUsage)}
-	}
-	f := newAppFlags("app run")
-	pos, err := f.parse(args[1:])
-	if err != nil {
-		return f.usage(appUsage, err)
-	}
-	if len(pos) == 0 || len(pos) > 2 {
-		return f.usage(appUsage, nil)
-	}
-	a := map[string]any{}
-	if len(pos) == 2 {
-		if err := json.Unmarshal([]byte(pos[1]), &a); err != nil || a == nil {
-			return f.usage(appUsage, errors.New("the args must be a JSON object"))
-		}
-	}
-	return c.runApp(ctx, f, pos[0], a, c.printData)
-}
-
 // callApp sends the call through the daemon to the app and gives the result.
 func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[string]any) (wire.AppCallResult, error) {
 	d, err := c.daemonClient()
@@ -400,7 +377,8 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 	if err != nil {
 		return wire.AppCallResult{}, err
 	}
-	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent()})
+	c.noteAppOpen(ctx, d)
+	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
 
 // runApp sends the call through the daemon to the app and prints the result. show prints the data of an ok
@@ -870,13 +848,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        change the name, description, lead or default assignee of the project
 `
 
-// appHelp is the part of the main usage text for app.
-const appHelp = `  oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
-                                                       epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
-`
-
 func init() {
 	addFamily(family{name: "epic", order: 90, usage: epicHelp, run: (*cli).epic})
 	addFamily(family{name: "project", order: 100, usage: projectHelp, run: (*cli).project})
-	addFamily(family{name: "app", order: 150, usage: appHelp, run: (*cli).app})
 }

@@ -1,0 +1,13 @@
+{
+  "seq": 513,
+  "id": "appopen:mbp:1796775420000",
+  "at": "2026-12-09T00:17:00Z",
+  "seenAt": "2026-12-09T00:17:06Z",
+  "kind": "app.opened",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "auto-open",
+  "via": "daemon",
+  "summary": "Opened the OverSire app for oversire item create. Ready in 6 s.",
+  "payload": { "trigger": "app-call", "command": "item create", "agent": "claude s1", "result": "ok", "waitMs": 6000 }
+}

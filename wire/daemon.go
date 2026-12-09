@@ -187,6 +187,44 @@ type HookSettings struct {
 	VerifyRedirect *bool `json:"verifyRedirect,omitempty"`
 }
 
+// AppOpenSettings is the body of PUT /v1/app/settings. Loopback only.
+// Via names the program that makes the change, for example "cli" or "app@mbp".
+type AppOpenSettings struct {
+	AutoOpen bool   `json:"autoOpen"`
+	Via      string `json:"via,omitempty"`
+}
+
+// The values of AppOpenRecord.Result.
+const (
+	AppOpenOK      = "ok"
+	AppOpenTimeout = "timeout"
+	AppOpenFailed  = "failed"
+)
+
+// AppOpenRecord is the last open of the app by the daemon. The daemon keeps it in memory.
+type AppOpenRecord struct {
+	At      time.Time `json:"at"`
+	Command string    `json:"command,omitempty"`
+	Agent   string    `json:"agent,omitempty"`
+	Result  string    `json:"result"`
+	WaitMs  int       `json:"waitMs,omitempty"`
+}
+
+// AppOpenState is the answer of GET /v1/app, PUT /v1/app/settings and POST /v1/app/open. Loopback only.
+type AppOpenState struct {
+	Connected bool           `json:"connected"`
+	CanOpen   bool           `json:"canOpen"`
+	AutoOpen  bool           `json:"autoOpen"`
+	Opening   bool           `json:"opening"`
+	Last      *AppOpenRecord `json:"last,omitempty"`
+}
+
+// AppOpenRequest is the body of POST /v1/app/open.
+type AppOpenRequest struct {
+	Command string `json:"command,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+}
+
 type HarnessHooks struct {
 	Name  string    `json:"name"`
 	Hooks HookState `json:"hooks"`
@@ -234,6 +272,7 @@ const (
 	FeatureLinks            = "links"              // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 	FeatureTestMaps         = "test-maps"          // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
 	FeatureVerifyPlacement  = "verify-placement"   // GET|PUT /v1/verify/placement, VerifyClaimAnswer.Placement and the frame verifyPlacement
+	FeatureAppOpen          = "app-open"           // GET /v1/app, PUT /v1/app/settings and POST /v1/app/open (loopback only)
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 )
 

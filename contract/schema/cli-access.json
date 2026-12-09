@@ -42,10 +42,20 @@
       "kind": "read"
     },
     {
+      "cli": "allowed",
+      "id": "app.loginItem",
+      "kind": "read"
+    },
+    {
       "cli": "excluded",
       "id": "app.refresh",
       "kind": "change",
       "reason": "member only: a client app asks the home app for a mirror"
+    },
+    {
+      "cli": "humanOnly",
+      "id": "app.setLoginItem",
+      "kind": "settings"
     },
     {
       "cli": "allowed",

@@ -279,3 +279,69 @@ func TestResultBodyLimit(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+type fakeOpener struct {
+	mu    sync.Mutex
+	calls []wire.AppCall
+	run   func()
+	err   error
+}
+
+func (o *fakeOpener) OpenFor(_ context.Context, c wire.AppCall) error {
+	o.mu.Lock()
+	o.calls = append(o.calls, c)
+	o.mu.Unlock()
+	if o.run != nil {
+		o.run()
+	}
+	return o.err
+}
+
+func TestNoAppOpensThenDelivers(t *testing.T) {
+	app := &fakeApp{}
+	var mu sync.Mutex
+	has := false
+	r := New(app.notify, func() bool { mu.Lock(); defer mu.Unlock(); return has }, time.Second)
+	r.Log = slog.New(slog.DiscardHandler)
+	r.Opener = &fakeOpener{run: func() { mu.Lock(); has = true; mu.Unlock() }}
+	app.answer = func(c wire.AppCall) {
+		if err := r.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "done."}); err != nil {
+			t.Error(err)
+		}
+	}
+	res, err := r.Do(context.Background(), wire.AppCall{Action: "item.create", Command: "item create"})
+	if err != nil || res.Summary != "done." {
+		t.Fatal(res, err)
+	}
+	if app.count() != 1 || app.frames[0].Call.Command != "item create" {
+		t.Fatal(app.frames)
+	}
+}
+
+func TestOpenerNotCalledWithAnApp(t *testing.T) {
+	app := &fakeApp{}
+	r := newRelay(app, true, 20*time.Millisecond)
+	o := &fakeOpener{}
+	r.Opener = o
+	r.Do(context.Background(), wire.AppCall{Action: "epic.list"})
+	if len(o.calls) != 0 {
+		t.Fatal("the opener ran with an app connected")
+	}
+}
+
+func TestOpenerErrorIs503(t *testing.T) {
+	r := newRelay(&fakeApp{}, false, time.Second)
+	// The text of the opener error goes to the CLI with status 503.
+	r.Opener = &fakeOpener{err: errors.New("The OverSire app did not connect in 30 s. Open it, then try again.")}
+	loop, _ := rig(t, r)
+	if code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list"}`); code != 503 || !strings.Contains(body, "did not connect in 30 s") {
+		t.Fatal(code, body)
+	}
+}
+
+func TestNoOpenerKeepsNoApp(t *testing.T) {
+	r := newRelay(&fakeApp{}, false, time.Second)
+	if _, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"}); err == nil || err.Error() != "Open the OverSire app." {
+		t.Fatal(err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
@@ -200,7 +201,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen}
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
@@ -230,7 +231,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	srv.Handle(asks.Routes()...)
 	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
 	appCalls.Log = c.log
+	appOpener := appopen.New(appopen.Options{Paths: c.paths, GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
+		Connected:     func() bool { return srv.HasClient(true) },
+		WaitConnected: func(ctx context.Context) bool { return srv.WaitClient(ctx, true) }})
+	appCalls.Opener = appOpener
 	srv.Handle(appCalls.Routes()...)
+	srv.Handle(appOpener.Routes()...)
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	srv.Handle(members.Routes()...)

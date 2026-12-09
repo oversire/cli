@@ -2864,6 +2864,49 @@
       }
     },
     {
+      "kind": "app.opened",
+      "domain": "system",
+      "actorTypes": [
+        "system",
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the command that opened the app, without its arguments, and the wait or the failure",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "trigger": {
+            "enum": [
+              "app-call",
+              "command"
+            ]
+          },
+          "command": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "ok",
+              "timeout",
+              "failed"
+            ]
+          },
+          "waitMs": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "trigger",
+          "result"
+        ]
+      }
+    },
+    {
       "kind": "settings.reloaded",
       "domain": "system",
       "actorTypes": [

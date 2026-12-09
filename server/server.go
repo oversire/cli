@@ -86,6 +86,7 @@ type Server struct {
 	port    int
 	nets    map[netip.Addr]*http.Server
 	clients map[*client]struct{}
+	joined  chan struct{} // closed and replaced when a client connects
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -95,7 +96,7 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		Log: slog.Default(), cfg: cfg, info: info, verifier: v, events: events, sessions: sessions, hooks: hooks,
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
 		loopMux: http.NewServeMux(), netMux: http.NewServeMux(),
-		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{},
+		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{}, joined: make(chan struct{}),
 	}
 	s.started = s.now()
 	s.Handle(
@@ -160,6 +161,26 @@ func (s *Server) HasClient(loopbackOnly bool) bool {
 		}
 	}
 	return false
+}
+
+// WaitClient waits until a WebSocket client is connected, or ctx ends. loopbackOnly counts only the clients on loopback.
+func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
+	for {
+		s.mu.Lock()
+		for c := range s.clients {
+			if !loopbackOnly || c.caller.Loopback {
+				s.mu.Unlock()
+				return true
+			}
+		}
+		joined := s.joined
+		s.mu.Unlock()
+		select {
+		case <-joined:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // HasCaller tells if a connected WebSocket client matches.
@@ -524,6 +545,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	c := &client{conn: conn, caller: caller, out: make(chan []byte, 16)}
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
+	close(s.joined)
+	s.joined = make(chan struct{})
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

@@ -1,0 +1,13 @@
+{
+  "connected": true,
+  "canOpen": true,
+  "autoOpen": true,
+  "opening": false,
+  "last": {
+    "at": "2026-12-09T00:17:00Z",
+    "command": "item create",
+    "agent": "claude s1",
+    "result": "ok",
+    "waitMs": 6000
+  }
+}

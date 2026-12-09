@@ -582,3 +582,40 @@ func TestCallerTrusted(t *testing.T) {
 		t.Error("a context with no caller is trusted")
 	}
 }
+
+func TestWaitClientWakesOnConnect(t *testing.T) {
+	f := newFixture(t, true)
+	got := make(chan bool, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { got <- f.s.WaitClient(ctx, true) }()
+	time.Sleep(30 * time.Millisecond)
+	// A client on the tailnet does not count for loopbackOnly.
+	dial(t, f.net.URL, http.Header{"Authorization": {"Bearer good"}})
+	select {
+	case v := <-got:
+		t.Fatalf("a tailnet client woke the waiter: %v", v)
+	case <-time.After(50 * time.Millisecond):
+	}
+	dial(t, f.loop.URL, nil)
+	select {
+	case v := <-got:
+		if !v {
+			t.Fatal("false after a loopback client connected")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the waiter did not wake")
+	}
+	if !f.s.WaitClient(ctx, true) {
+		t.Fatal("false with a client connected")
+	}
+}
+
+func TestWaitClientEndsWithContext(t *testing.T) {
+	f := newFixture(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if f.s.WaitClient(ctx, true) {
+		t.Fatal("true with no client")
+	}
+}

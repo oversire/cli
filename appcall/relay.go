@@ -1,6 +1,6 @@
 // Package appcall relays the app calls of the CLI (app-call.json): `oversire epic …` asks the app on this Mac
 // to run an action. The daemon sends the call on the WebSocket of the app and holds the request until the app
-// posts the result.
+// posts the result. When the app is closed, an Opener can open it first.
 package appcall
 
 import (
@@ -36,8 +36,16 @@ var (
 	ErrAnswered = errors.New("the app call has a result")
 )
 
+// Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse
+// the open, or an error with the text for the CLI.
+type Opener interface {
+	OpenFor(ctx context.Context, call wire.AppCall) error
+}
+
 type Relay struct {
 	Log *slog.Logger
+	// Opener opens the app for a call. Nil: no open, the call gets ErrNoApp.
+	Opener Opener
 
 	notify func(loopbackOnly bool, msg any) int
 	hasApp func() bool
@@ -56,11 +64,16 @@ func New(notify func(loopbackOnly bool, msg any) int, hasApp func() bool, wait t
 		pending: map[string]chan wire.AppCallResult{}, answered: map[string]time.Time{}}
 }
 
-// Do gives the call a new id, sends it to the app and waits for its result.
-// The end of the wait gives context.DeadlineExceeded.
+// Do gives the call a new id, sends it to the app and waits for its result. The wait starts after an open.
+// The end of the wait gives context.DeadlineExceeded. An error of the Opener must not wrap it.
 func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error) {
 	if !r.hasApp() {
-		return wire.AppCallResult{}, ErrNoApp
+		if r.Opener == nil {
+			return wire.AppCallResult{}, ErrNoApp
+		}
+		if err := r.Opener.OpenFor(ctx, c); err != nil {
+			return wire.AppCallResult{}, err
+		}
 	}
 	c.ID = newID()
 	if len(c.Args) == 0 {

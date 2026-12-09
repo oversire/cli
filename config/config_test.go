@@ -140,3 +140,15 @@ func TestVerifyTakeRemoteDefaultsToOff(t *testing.T) {
 		t.Fatal("on")
 	}
 }
+
+func TestAppAutoOpenDefaultOn(t *testing.T) {
+	off, on := false, true
+	for _, tc := range []struct {
+		c    Config
+		want bool
+	}{{Config{}, true}, {Config{App: &AppConfig{}}, true}, {Config{App: &AppConfig{AutoOpen: &on}}, true}, {Config{App: &AppConfig{AutoOpen: &off}}, false}} {
+		if got := tc.c.AppAutoOpen(); got != tc.want {
+			t.Errorf("%+v: %v", tc.c, got)
+		}
+	}
+}

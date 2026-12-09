@@ -136,6 +136,51 @@
       "required": ["ciRedirect"],
       "additionalProperties": false
     },
+    "AppOpenSettings": {
+      "description": "The body of PUT /v1/app/settings (loopback only). autoOpen: when the app is closed, the daemon opens it for an app call from this Mac. via names the program that makes the change, for example cli or app@mbp.",
+      "type": "object",
+      "properties": {
+        "autoOpen": { "type": "boolean" },
+        "via": { "type": "string", "minLength": 1 }
+      },
+      "required": ["autoOpen"],
+      "additionalProperties": false
+    },
+    "AppOpenRecord": {
+      "description": "The last open of the app by the daemon. The daemon keeps it in memory.",
+      "type": "object",
+      "properties": {
+        "at": { "$ref": "#/$defs/Date" },
+        "command": { "description": "The command words without the args, for example item create.", "type": "string" },
+        "agent": { "type": "string" },
+        "result": { "enum": ["ok", "timeout", "failed"] },
+        "waitMs": { "description": "The time until the app connected.", "type": "integer" }
+      },
+      "required": ["at", "result"],
+      "additionalProperties": false
+    },
+    "AppOpenState": {
+      "description": "The answer of GET /v1/app, PUT /v1/app/settings and POST /v1/app/open (loopback only). connected: an app on this Mac is connected. canOpen: false on a system that is not macOS, and on a test daemon. opening: an open is in progress.",
+      "type": "object",
+      "properties": {
+        "connected": { "type": "boolean" },
+        "canOpen": { "type": "boolean" },
+        "autoOpen": { "type": "boolean" },
+        "opening": { "type": "boolean" },
+        "last": { "$ref": "#/$defs/AppOpenRecord" }
+      },
+      "required": ["connected", "canOpen", "autoOpen", "opening"],
+      "additionalProperties": false
+    },
+    "AppOpenRequest": {
+      "description": "The body of POST /v1/app/open (loopback only). The daemon opens the app and waits until it connects. command and agent name the caller for the event row.",
+      "type": "object",
+      "properties": {
+        "command": { "type": "string" },
+        "agent": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "DaemonInfo": {
       "description": "The answer of GET /v1/whoami on a daemon. device is set only on a call with a credential. group is absent before the machine has a group.",
       "type": "object",
@@ -150,7 +195,7 @@
         "home": { "description": "The home machine of the group.", "$ref": "#/$defs/MachineName" },
         "device": { "description": "The device id of the credential of the call.", "type": "string" },
         "update": { "$ref": "#/$defs/UpdateStatus" },
-        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json).", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), app-open (the loopback routes GET /v1/app, PUT /v1/app/settings and POST /v1/app/open, AppOpenState).", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "listen": {
           "type": "object",
           "properties": {

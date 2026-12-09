@@ -171,6 +171,8 @@ const (
 	KindWorkerEscalated    = "worker.escalated"
 	KindWorkerDone         = "worker.done"
 	KindLinkOpened         = "link.opened"
+	KindAppOpened          = "app.opened"
+	KindSettingsChanged    = "settings.changed"
 )
 
 // The Verify kinds. Contract: verify-run.json.
