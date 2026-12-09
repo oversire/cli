@@ -161,15 +161,37 @@ func drained(l *Loop) bool {
 	}
 }
 
-func TestFollowHintsOncePerVersion(t *testing.T) {
-	l := NewLoop(&fakeChecker{}, "0.3.52", nil)
+func TestFollowHintsAgainWithGrowingGap(t *testing.T) {
+	now := at
+	l := NewLoop(&fakeChecker{}, "0.3.52", func() time.Time { return now })
 	for _, c := range []struct {
-		home string
-		hint bool
-	}{{"0.3.53", true}, {"0.3.53", false}, {"0.3.52", false}, {"", false}, {"0.3.54", true}} {
+		after time.Duration
+		home  string
+		hint  bool
+	}{
+		{0, "0.3.53", true},
+		{30 * time.Second, "0.3.53", false},
+		{30 * time.Second, "0.3.53", true}, // 1 min
+		{90 * time.Second, "0.3.53", false},
+		{30 * time.Second, "0.3.53", true}, // 2 min
+		{0, "0.3.52", false},
+		{0, "", false},
+		{0, "0.3.54", true}, // a new home version hints at once
+		{30 * time.Second, "0.3.54", false},
+		{30 * time.Second, "0.3.54", true}, // 1 min
+		{2 * time.Minute, "0.3.54", true},  // 2 min
+		{4 * time.Minute, "0.3.54", true},  // 4 min
+		{8 * time.Minute, "0.3.54", true},  // 8 min
+		{16 * time.Minute, "0.3.54", true}, // 16 min
+		{29 * time.Minute, "0.3.54", false},
+		{time.Minute, "0.3.54", true},       // 30 min
+		{29 * time.Minute, "0.3.54", false}, // stays at 30 min
+		{time.Minute, "0.3.54", true},
+	} {
+		now = now.Add(c.after)
 		l.Follow(c.home)
 		if got := drained(l); got != c.hint {
-			t.Fatalf("Follow(%q) hint %v, want %v", c.home, got, c.hint)
+			t.Fatalf("Follow(%q) at +%v hint %v, want %v", c.home, now.Sub(at), got, c.hint)
 		}
 	}
 }

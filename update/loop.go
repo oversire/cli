@@ -20,7 +20,10 @@ const (
 	firstCheck  = time.Minute
 	memberEvery = 6 * time.Hour
 	leadEvery   = 30 * time.Minute
-	timeout     = 5 * time.Minute
+	// followGap is the first gap between two hints for one home version. It doubles up to leadEvery.
+	// The redirect of LatestURL can give the old tag for some time after a release.
+	followGap = time.Minute
+	timeout   = 5 * time.Minute
 )
 
 // Checker installs a newer release (Updater).
@@ -55,7 +58,9 @@ type Loop struct {
 	mu       sync.Mutex
 	status   *wire.UpdateStatus
 	last     Result
-	followed string // last home version that made a hint
+	followed string    // last home version that made a hint
+	followAt time.Time // time of that hint
+	followIn time.Duration
 }
 
 // NewLoop makes a loop. current is the version that runs.
@@ -85,12 +90,21 @@ func (l *Loop) every() time.Duration {
 	return memberEvery
 }
 
-// Follow hints a check when the home runs a newer version. It hints once for each home version.
+// Follow hints a check when the home runs a newer version. While this daemon stays older, it hints again
+// for the same version after followGap, and the gap doubles up to leadEvery.
 func (l *Loop) Follow(home string) {
+	now := l.clock()
 	l.mu.Lock()
-	hint := Newer(home, l.current) && home != l.followed
+	hint := false
+	switch {
+	case !Newer(home, l.current):
+	case home != l.followed:
+		l.followed, l.followIn, hint = home, followGap, true
+	case now.Sub(l.followAt) >= l.followIn:
+		l.followIn, hint = min(2*l.followIn, leadEvery), true
+	}
 	if hint {
-		l.followed = home
+		l.followAt = now
 	}
 	l.mu.Unlock()
 	if hint {
