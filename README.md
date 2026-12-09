@@ -684,7 +684,7 @@ The agent rights are in the app, in Settings › Agents › CI. By default an ag
 
 The Verify broker runs the test and build commands of all agents on this machine through one queue (OVERSIRE-634). It lives in `verify/`. `oversire verify -- CMD` is the client. The PreToolUse hook sends the agents there (see "Hooks and questions").
 
-**Queue.** A FIFO queue with `verify.slots` slots (default 2). Each run takes one slot, also a build. A run in the queue shows `queued` and its place in the load (`GET /v1/verify/load`). A run uses a low priority: `taskpolicy -b` on macOS, `nice -n 10` on Linux, and none on Windows. A run has its own process group. A stop sends SIGTERM, then SIGKILL after 10 s. The limit of a run is `verify.timeoutMin` (default 60). Its state is then `timedOut`.
+**Queue.** A FIFO queue with `verify.slots` slots (default 2). Each run takes one slot, also a build. A run in the queue shows `queued` and its place in the load (`GET /v1/verify/load`). A run uses a low priority: `taskpolicy -c utility` on macOS (it can use the performance cores), `nice -n 10` on Linux, and none on Windows. A run has its own process group. A stop sends SIGTERM, then SIGKILL after 10 s. The limit of a run is `verify.timeoutMin` (default 60). Its state is then `timedOut`.
 
 **Key.** The key is the sha256 of these fields: the command, the folder inside the repo, the repo (`owner/name` of origin), the working tree ID, the versions of the toolchains (`go`, `swift`, `xcodebuild`, `node` and its package manager, `rustc`, found from the marker files of the folder, and the OS and architecture of the daemon) with the `source` of a version that a file of the repo pins (see Pins), the blob IDs of the lock files, the tree IDs of linked repos (`replace` and `use` in Go, `file:` in `package.json`, `.package(path:)` in Swift), the hashes of the env vars in `verify.env`, and `full`. The working tree ID is the git tree of the working tree, from a copy of the index in a temp file (`git add -A` and `git write-tree`). The real index stays as it is. An ignored file is not in the key. The tree ID equals the tree of HEAD when the tree is clean, so a commit of the same tree keeps the key. The folder of the checkout is not in the key. An env value is never stored, only its hash. A folder that is not in a git repo gets no key: the run is not shared and not cached.
 
@@ -720,7 +720,7 @@ mise must be on the PATH of the daemon, or in `~/.local/bin`, `/opt/homebrew/bin
 |---|---|---|
 | `verify.slots` | 2 | Runs at the same time. |
 | `verify.timeoutMin` | 60 | Limit of one run, in minutes. |
-| `verify.background` | true | Run with a low priority. |
+| `verify.background` | true | Run with a low priority (utility on macOS). |
 | `verify.env` | none | Names of the env vars that the key covers. |
 | `verify.keepDays` | 35 | Days that the ledger and the logs keep a run. |
 | `verify.takeRemote` | false | Other machines can send runs here. |

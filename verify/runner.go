@@ -38,7 +38,7 @@ func (Exec) Run(ctx context.Context, s Spec) Result {
 	}
 	argv := s.Argv
 	if s.Background {
-		argv = background(argv)
+		argv = lowPriority(argv)
 	}
 	rctx := ctx
 	if s.Timeout > 0 {
