@@ -287,19 +287,16 @@ func TestReloadOnce(t *testing.T) {
 		}
 		return n
 	}
-	c.reloadServiceIfOld(context.Background(), data)
-	if count() != 1 {
+	if !c.reloadServiceIfOld(context.Background(), data) || count() != 1 {
 		t.Fatalf("calls %q", run.calls)
 	}
-	c.reloadServiceIfOld(context.Background(), data)
-	if count() != 1 {
+	if c.reloadServiceIfOld(context.Background(), data) || count() != 1 {
 		t.Fatalf("second call ran: %q", run.calls)
 	}
 	// A child process of another job does not reload.
 	os.Remove(filepath.Join(data, "service-reload"))
 	c.getenv = func(string) string { return "" }
-	c.reloadServiceIfOld(context.Background(), data)
-	if count() != 1 {
+	if c.reloadServiceIfOld(context.Background(), data) || count() != 1 {
 		t.Fatalf("not the daemon: %q", run.calls)
 	}
 }

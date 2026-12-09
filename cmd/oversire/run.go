@@ -87,7 +87,15 @@ func (c *cli) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c.reloadServiceIfOld(ctx, data)
+	if c.reloadServiceIfOld(ctx, data) {
+		// launchd stops this process soon. A start now would lose its first rows, such as daemon.updated.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(reloadWait):
+			c.log.Warn("service reload did not stop the daemon; it starts", "wait", reloadWait)
+		}
+	}
 	// agents lists the models of each harness. The sessions run in the visor. The ledger stops the
 	// agent processes that a daemon from before the visor left behind.
 	agents := agentwire.New(agentwire.Options{ClientName: "oversire", ClientVersion: version, LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
@@ -179,25 +187,31 @@ func (c *cli) run(ctx context.Context) error {
 	return err
 }
 
+// reloadWait is the longest wait for launchd to stop the daemon after a reload starts.
+const reloadWait = 30 * time.Second
+
 // reloadServiceIfOld fixes the plist of an old install, one time for each template. The daemon keeps its
 // job until launchd boots it out, so the job of an old install keeps the old process type.
-func (c *cli) reloadServiceIfOld(ctx context.Context, data string) {
+// It tells if it started the reload job.
+func (c *cli) reloadServiceIfOld(ctx context.Context, data string) bool {
 	if c.env("XPC_SERVICE_NAME") != service.Current.Label || config.Home() != "" || !c.service.Outdated() {
-		return
+		return false
 	}
 	marker := filepath.Join(data, "service-reload")
 	hash := c.service.TemplateHash()
 	if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == hash {
-		return
+		return false
 	}
 	if err := os.WriteFile(marker, []byte(hash+"\n"), 0o600); err != nil {
 		c.log.Warn("service reload marker not written", "err", err)
-		return
+		return false
 	}
 	c.log.Info("service file is old, reload")
 	if err := c.service.Reload(ctx); err != nil {
 		c.log.Warn("service reload failed", "err", err)
+		return false
 	}
+	return true
 }
 
 // reloadService runs in the one-shot launchd job. It writes the plist again with the current exe, and
