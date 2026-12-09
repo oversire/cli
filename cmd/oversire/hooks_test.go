@@ -32,7 +32,8 @@ func TestHooksCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(c.home, ".claude", "settings.json"))
-	if err != nil || !strings.Contains(string(b), "'"+c.exe+"' hook claude") {
+	want, _ := json.Marshal("'" + c.exe + "' hook claude") // JSON escapes the backslashes of a Windows path
+	if err != nil || !strings.Contains(string(b), strings.Trim(string(want), `"`)) {
 		t.Fatalf("%v %s", err, b)
 	}
 	if _, err := os.Stat(filepath.Join(c.home, ".codex")); !os.IsNotExist(err) {
