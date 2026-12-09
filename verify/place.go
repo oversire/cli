@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
 )
 
@@ -83,10 +84,12 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 
 // Pick gives the machine for a run. The order of the group sets the rank: this machine is a candidate at its own place, when it is in the order.
 // A member that is not in the order ranks after the listed machines, by warm, free slots and name.
+// A member must run the same oversire version as this machine.
 // A member must take runs, have a free slot and have the toolchains of the key. A run with linked repos stays here: the links are paths of this machine.
 // When no member fits, Machine is empty and the run stays here.
 func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad) Choice {
-	me, now := p.g.Self().Machine, p.clock()
+	self0 := p.g.Self()
+	me, mine, now := self0.Machine, self0.Version, p.clock()
 	var others []wire.GroupMember
 	for _, m := range p.g.Members() {
 		if m.Machine != me {
@@ -118,6 +121,9 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 	for i, m := range others {
 		switch {
 		case !ask(m.Machine):
+			continue
+		case m.Version != mine:
+			notes[i] = versionNote(m.Version, mine)
 			continue
 		case m.LastSeen == nil || now.Sub(*m.LastSeen) > seenWithin:
 			notes[i] = "not seen for 5 min"
@@ -195,6 +201,19 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 		return strings.Compare(a.machine, b.machine)
 	})
 	return Choice{Machine: rest[0].machine, Install: rest[0].install}
+}
+
+// versionNote tells why a member with another oversire version gets no run.
+func versionNote(theirs, mine string) string {
+	switch {
+	case theirs == "":
+		return "runs an oversire before 0.2.2"
+	case update.Newer(mine, theirs):
+		return "is updating (runs " + theirs + ", needs " + mine + ")"
+	case update.Newer(theirs, mine):
+		return "runs a newer oversire (" + theirs + ", this machine " + mine + ")"
+	}
+	return "runs oversire " + theirs + ", this machine " + mine
 }
 
 // clip joins the notes and cuts the text at maxWhy characters.

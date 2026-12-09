@@ -190,7 +190,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 	}
 
 	l, _ := testLedger(t)
-	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba"}, {Machine: "mbc", LastSeen: &t0}}}
+	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
@@ -414,5 +414,83 @@ func TestShouldPlace(t *testing.T) {
 		if got := p.ShouldPlace(ctx, c.place, in, c.full); got != c.want {
 			t.Errorf("place %q full %v: %v", c.place, c.full, got)
 		}
+	}
+}
+
+// versionPick picks with mbp (0.3.53), mini at miniVer, and the other members at 0.3.53.
+func versionPick(t *testing.T, miniVer string, order []string, servers map[string]*httptest.Server) Choice {
+	t.Helper()
+	l, _ := testLedger(t)
+	g := &fakeGroup{self: "mbp"}
+	for _, n := range []string{"mini", "mba"} {
+		if s := servers[n]; s != nil {
+			g.addMember(n, s.URL)
+		}
+	}
+	g.setVersion("mini", miniVer)
+	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{})
+}
+
+func TestPickSkipsADifferentVersion(t *testing.T) {
+	var calls atomic.Int32
+	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	mini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		json.NewEncoder(w).Encode(load)
+	}))
+	t.Cleanup(mini.Close)
+	servers := map[string]*httptest.Server{"mini": mini, "mba": loadServer(t, load, 0)}
+	got := versionPick(t, "0.3.52", []string{"mini", "mba"}, servers)
+	if got.Machine != "mba" {
+		t.Fatalf("%+v", got)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("load calls to mini: %d", calls.Load())
+	}
+}
+
+func TestPickVersionMatchesAgain(t *testing.T) {
+	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	servers := map[string]*httptest.Server{"mini": loadServer(t, load, 0), "mba": loadServer(t, load, 0)}
+	l, _ := testLedger(t)
+	g := &fakeGroup{self: "mbp"}
+	g.addMember("mini", servers["mini"].URL)
+	g.addMember("mba", servers["mba"].URL)
+	g.setVersion("mini", "0.3.52")
+	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	order := []string{"mini", "mba"}
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mba" {
+		t.Fatalf("old version: %+v", c)
+	}
+	g.setVersion("mini", "0.3.53")
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mini" {
+		t.Fatalf("same version: %+v", c)
+	}
+}
+
+func TestPickVersionWording(t *testing.T) {
+	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	cases := []struct{ name, ver, want string }{
+		{"newer", "0.3.54", "mini: runs a newer oversire (0.3.54, this machine 0.3.53)"},
+		{"none", "", "mini: runs an oversire before 0.2.2"},
+		{"dev", "dev", "mini: runs oversire dev, this machine 0.3.53"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := versionPick(t, c.ver, nil, map[string]*httptest.Server{"mini": loadServer(t, load, 0)})
+			if got.Machine != "" || got.Why != c.want {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestPickVersionKeepsTheRunHere(t *testing.T) {
+	load := &wire.VerifyLoad{Slots: 4, TakeRemote: true, Toolchains: goTool}
+	got := versionPick(t, "0.3.52", []string{"mini"}, map[string]*httptest.Server{"mini": loadServer(t, load, 0)})
+	if got.Machine != "" || got.Here || got.Why != "mini: is updating (runs 0.3.52, needs 0.3.53)" {
+		t.Fatalf("%+v", got)
 	}
 }

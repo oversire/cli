@@ -20,6 +20,7 @@ type fakeGroup struct {
 	homeBase  string
 	homeToken string
 	members   []wire.GroupMember
+	version   string // the version of every member that addMember adds; empty gives defaultVersion
 	eps       map[string][2]string
 }
 
@@ -29,7 +30,29 @@ func (g *fakeGroup) MirrorHome() (string, string, bool) {
 	return g.homeBase, g.homeToken, g.home == g.self
 }
 func (g *fakeGroup) Info() (string, string) { g.mu.Lock(); defer g.mu.Unlock(); return "g1", g.home }
-func (g *fakeGroup) Self() wire.GroupMember { return wire.GroupMember{Machine: g.self} }
+func (g *fakeGroup) Self() wire.GroupMember {
+	return wire.GroupMember{Machine: g.self, Version: g.ver()}
+}
+
+const defaultVersion = "0.3.53"
+
+func (g *fakeGroup) ver() string {
+	if g.version == "" {
+		return defaultVersion
+	}
+	return g.version
+}
+
+// setVersion sets the version of a member.
+func (g *fakeGroup) setVersion(machine, v string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.members {
+		if g.members[i].Machine == machine {
+			g.members[i].Version = v
+		}
+	}
+}
 func (g *fakeGroup) Members() []wire.GroupMember {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -47,7 +70,7 @@ func (g *fakeGroup) addMember(name, base string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	seen := t0
-	g.members = append(g.members, wire.GroupMember{Machine: name, LastSeen: &seen})
+	g.members = append(g.members, wire.GroupMember{Machine: name, LastSeen: &seen, Version: g.ver()})
 	if g.eps == nil {
 		g.eps = map[string][2]string{}
 	}
