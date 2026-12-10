@@ -47,7 +47,7 @@ func (r *rig) accept(t *testing.T, argv []string, slot string, withSlot bool) wi
 	}
 	rn := run("vr_link", "klink", wire.VerifyQueued, t0)
 	rn.Tool = "swift test"
-	if err := r.b.Accept(context.Background(), rn, argv, nil, "", func() {}, prepare); err != nil {
+	if err := r.b.Accept(context.Background(), rn, argv, nil, "", "", func() {}, prepare); err != nil {
 		t.Fatal(err)
 	}
 	return r.finish(t, rn.ID)

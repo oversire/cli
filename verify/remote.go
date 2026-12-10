@@ -101,7 +101,7 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	b.mu.Lock()
 	run := l.run
 	b.mu.Unlock()
-	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
+	rem := wire.VerifyRemote{Run: run, Argv: remoteArgv(in, l.argv), Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
 	rem.Prepare = b.prepareCommand(ctx, run.Repo)
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
 	if len(lay.Links) > 0 {
@@ -146,6 +146,25 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 		}
 	}
 	return b.followRemote(ctx, l, base, token)
+}
+
+// remoteArgv makes argv fit the member. An absolute command inside the repo becomes a path relative to the folder of the run.
+func remoteArgv(in Input, argv []string) []string {
+	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
+		return argv
+	}
+	if inside, err := filepath.Rel(in.Root, argv[0]); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return argv
+	}
+	rel, err := filepath.Rel(runDir(in.Root, in.Dir), argv[0])
+	if err != nil {
+		return argv
+	}
+	rel = filepath.ToSlash(rel)
+	if !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	return append([]string{rel}, argv[1:]...)
 }
 
 // prepareCommand gives the prepare command of a repo from the Verify settings. An error gives "": the run goes without it.

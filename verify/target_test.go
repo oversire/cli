@@ -532,8 +532,14 @@ var nodePin = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mi
 // postPins pushes the commit and asks the target for a run with the pins. It gives the status and the body.
 func (r *targetRig) postPins(t *testing.T, id string, pins ...wire.VerifyToolchain) (int, string) {
 	t.Helper()
+	return r.postArgv(t, id, []string{"sh", "-c", "true"}, pins...)
+}
+
+// postArgv is postPins with a command.
+func (r *targetRig) postArgv(t *testing.T, id string, argv []string, pins ...wire.VerifyToolchain) (int, string) {
+	t.Helper()
 	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now(), Toolchains: pins},
-		Argv: []string{"sh", "-c", "true"}, Head: r.head}
+		Argv: argv, Head: r.head}
 	body, _ := json.Marshal(rem)
 	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok-mba")
@@ -1042,11 +1048,12 @@ func (d dropFiles) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestRemoteStartErrorHandsBack(t *testing.T) {
 	home, member, src := handBackRig(t, Exec{})
-	bin := t.TempDir()
-	if err := os.WriteFile(bin+"/only-here", []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
+	// The file is ignored: the files of the tar do not carry it to the member.
+	write(t, src, ".gitignore", "only-here\n")
+	if err := os.WriteFile(filepath.Join(src, "only-here"), []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"only-here"}, Dir: src, Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}, Full: true})
+	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"./only-here"}, Dir: src, Full: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1054,7 +1061,7 @@ func TestRemoteStartErrorHandsBack(t *testing.T) {
 		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
 	}
 	r := waitRun(t, member, a.Run.ID)
-	if r.State != wire.VerifyPassed || r.Machine != "mba" || !strings.HasPrefix(r.Reason, "Ran here. mbp could not run it: The command only-here did not start: ") {
+	if r.State != wire.VerifyPassed || r.Machine != "mba" || !strings.HasPrefix(r.Reason, "Ran here. mbp could not run it: The command ./only-here did not start: ") {
 		t.Fatalf("%+v", r)
 	}
 	if n := backFault(t, member, "mbp", "o/r"); n != wire.EnvFaultTool {
@@ -1064,6 +1071,161 @@ func TestRemoteStartErrorHandsBack(t *testing.T) {
 	defer home.rows.mu.Unlock()
 	if len(home.rows.runs) != 0 {
 		t.Fatalf("rows %+v", home.rows.runs)
+	}
+}
+
+// The member does not have the tool: it refuses before it takes the run, and the requester runs the command.
+func TestRemoteRefusesAMissingTool(t *testing.T) {
+	home, member, src := handBackRig(t, Exec{})
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/lint-only-here", []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"lint-only-here"}, Dir: src, Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}, Full: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+	}
+	r := waitRun(t, member, a.Run.ID)
+	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp said: The command lint-only-here is not on mbp." {
+		t.Fatalf("%+v", r)
+	}
+	home.rows.mu.Lock()
+	defer home.rows.mu.Unlock()
+	if len(home.rows.runs) != 0 {
+		t.Fatalf("rows %+v", home.rows.runs)
+	}
+}
+
+func TestRemoteMapsAnAbsoluteToolByName(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	r.pushHead(t)
+	if code, text := r.postArgv(t, "vr_abs", []string{"/nope/bin/sh", "-c", "true"}); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_abs")
+	runner.mu.Lock()
+	argv := runner.specs[0].Argv
+	runner.mu.Unlock()
+	found, err := lookPath("sh", os.Getenv("PATH"))
+	if err != nil || !slices.Equal(argv, []string{found, "-c", "true"}) {
+		t.Fatalf("%v %v", argv, err)
+	}
+	lg, err := r.n.b.ReadLog(context.Background(), "vr_abs", 0, time.Second)
+	if want := "oversire: /nope/bin/sh is not on mbt. The run uses " + found + ".\n"; err != nil || !strings.HasPrefix(lg.Data, want) {
+		t.Fatalf("%v %q", err, lg.Data)
+	}
+	// An absolute path that runs stays, and the log has no note.
+	r2 := newTargetRigWith(t, runner)
+	r2.pushHead(t)
+	if code, text := r2.postArgv(t, "vr_same", []string{found, "-c", "true"}); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r2.finish(t, "vr_same")
+	lg, _ = r2.n.b.ReadLog(context.Background(), "vr_same", 0, time.Second)
+	runner.mu.Lock()
+	got := runner.specs[1].Argv[0]
+	runner.mu.Unlock()
+	if got != found || strings.Contains(lg.Data, "oversire:") {
+		t.Fatalf("%q %q", got, lg.Data)
+	}
+}
+
+func TestRemoteFindsAToolOfAPin(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/pinned-npm", []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTools{mise: &fakeMise{
+		installed: []MiseTool{{Name: "node", Version: "22.19.0"}},
+		bins:      map[string][]string{"node@22.19.0": {bin}},
+	}}
+	r.n.b.keyer.tools = f.toolchains()
+	r.pushHead(t)
+	if code, text := r.postArgv(t, "vr_nopin", []string{"pinned-npm", "ci"}); code != http.StatusConflict || !strings.Contains(text, "The command pinned-npm is not on mbt.") {
+		t.Fatalf("%d %s", code, text)
+	}
+	if code, text := r.postArgv(t, "vr_npm", []string{"pinned-npm", "ci"}, nodePin); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_npm")
+	runner.mu.Lock()
+	argv := runner.specs[0].Argv
+	runner.mu.Unlock()
+	if !slices.Equal(argv, []string{"pinned-npm", "ci"}) {
+		t.Fatalf("%v", argv)
+	}
+}
+
+func TestRemoteSkipsTheCheckForARelativePath(t *testing.T) {
+	runner := newFakeRunner()
+	r := newTargetRigWith(t, runner)
+	r.pushHead(t)
+	for i, name := range []string{"./nope", "../nope", "bin/nope"} {
+		id := fmt.Sprintf("vr_rel%d", i)
+		if code, text := r.postArgv(t, id, []string{name, "x"}); code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", name, code, text)
+		}
+		r.finish(t, id)
+		runner.mu.Lock()
+		argv := runner.specs[i].Argv
+		runner.mu.Unlock()
+		if !slices.Equal(argv, []string{name, "x"}) {
+			t.Fatalf("%v", argv)
+		}
+	}
+}
+
+func TestResolveTool(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/tool", []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin+"/plain", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	out, note, err := resolveTool([]string{"/gone/tool", "a"}, env, "mini")
+	if want := "oversire: /gone/tool is not on mini. The run uses " + bin + "/tool."; err != nil || note != want || !slices.Equal(out, []string{bin + "/tool", "a"}) {
+		t.Fatalf("%v %q %v", out, note, err)
+	}
+	// A file that cannot run maps by name too.
+	if _, _, err = resolveTool([]string{bin + "/plain"}, env, "mini"); err == nil || err.Error() != "The command plain is not on mini." {
+		t.Fatalf("%v", err)
+	}
+	if _, _, err = resolveTool([]string{"/gone/other"}, env, "mini"); err == nil || err.Error() != "The command other is not on mini." {
+		t.Fatalf("%v", err)
+	}
+	if _, _, err = resolveTool([]string{"other"}, env, "mini"); err == nil || err.Error() != "The command other is not on mini." {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRemoteArgvInsideTheRepoGoesRelative(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "w", "repo")
+	at := func(dir string, argv ...string) []string { return remoteArgv(Input{Root: root, Dir: dir}, argv) }
+	for _, c := range []struct {
+		dir  string
+		argv []string
+		want []string
+	}{
+		{"", []string{root + "/bin/lint", "./..."}, []string{"./bin/lint", "./..."}},
+		{"sub", []string{root + "/sub/run.sh"}, []string{"./run.sh"}},
+		{"sub", []string{root + "/bin/lint"}, []string{"../bin/lint"}},
+		{"a/b", []string{root + "/bin/lint"}, []string{"../../bin/lint"}},
+		{"", []string{"/w/other/bin/lint"}, []string{"/w/other/bin/lint"}},
+		{"", []string{"/w/repo2/lint"}, []string{"/w/repo2/lint"}},
+		{"", []string{"go", "test"}, []string{"go", "test"}},
+		{"", []string{"./x"}, []string{"./x"}},
+	} {
+		if got := at(c.dir, c.argv...); !slices.Equal(got, c.want) {
+			t.Errorf("%q %v: got %v, want %v", c.dir, c.argv, got, c.want)
+		}
 	}
 }
 

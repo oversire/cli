@@ -292,8 +292,15 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The broker puts the pins in the env of the run. This call refuses a pin that is gone now, while the requester can still run the command.
-	if _, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env); err != nil {
+	pinned, err := t.b.pinnedEnv(r.Context(), run.Toolchains, env)
+	if err != nil {
 		server.WriteError(w, http.StatusConflict, "The toolchain differs: "+err.Error())
+		return
+	}
+	// The check needs the PATH of the pins. The run puts the pins in its own env again.
+	argv, note, err := resolveTool(rem.Argv, pinned, t.b.o.Machine)
+	if err != nil {
+		server.WriteError(w, http.StatusConflict, err.Error())
 		return
 	}
 	release, ok := t.b.queue.TryAcquire()
@@ -323,13 +330,41 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		t.touchRef(p.repo, linkRef(run.Key, i+1))
 	}
 	prep := t.prepare(run, rel, parts, strings.TrimSpace(rem.Prepare), rem.Fresh)
-	if err := t.b.Accept(r.Context(), run, rem.Argv, env, rel, release, prep); err != nil {
+	if err := t.b.Accept(r.Context(), run, argv, env, rel, note, release, prep); err != nil {
 		release()
 		server.Fail(w, err)
 		return
 	}
 	got, _ := t.b.Get(r.Context(), run.ID)
 	server.WriteJSON(w, http.StatusAccepted, got.Summary())
+}
+
+// resolveTool checks that the command can start with the PATH of env. A bare name must be in the PATH.
+// An absolute path that cannot run maps to the file of the same name in the PATH, and note tells it.
+// A relative path with a slash stays: Exec.Run checks it in the folder of the run.
+func resolveTool(argv, env []string, machine string) (out []string, note string, err error) {
+	name := argv[0]
+	pathEnv := envValue(env, "PATH")
+	missing := func(n string) error { return fmt.Errorf("The command %s is not on %s.", n, machine) }
+	switch {
+	case !strings.ContainsAny(name, "/"+string(filepath.Separator)):
+		if _, err := lookPath(name, pathEnv); err != nil {
+			return nil, "", missing(name)
+		}
+	case filepath.IsAbs(name):
+		if exit, _ := (Spec{Argv: argv}).check(); exit == 0 {
+			break
+		}
+		base := filepath.Base(name)
+		found, err := lookPath(base, pathEnv)
+		if err != nil {
+			return nil, "", missing(base)
+		}
+		out = slices.Clone(argv)
+		out[0] = found
+		return out, fmt.Sprintf("oversire: %s is not on %s. The run uses %s.", name, machine, found), nil
+	}
+	return argv, "", nil
 }
 
 // validLinks checks the slot paths and the repos of a run with links. A run with no links must have no Path.
@@ -906,7 +941,8 @@ func (t *Target) pruneWorktrees(ctx context.Context, mirror string) {
 
 // Accept starts a run that another machine placed here. The caller holds the slot already (Queue.TryAcquire).
 // prepare sets up the folder of the run when the run starts; relDir is the folder of the command inside it.
-func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir string, slot func(), prepare func(context.Context) (Prepared, error)) error {
+// preface is the first line of the log.
+func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir, preface string, slot func(), prepare func(context.Context) (Prepared, error)) error {
 	run.Machine, run.State, run.QueuedAt = b.o.Machine, wire.VerifyQueued, b.clock()
 	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir = nil, nil, nil, nil, 0, 0, ""
 	env = append(slices.Clone(env), "OVERSIRE_VERIFY_RUN="+run.ID)
@@ -915,7 +951,7 @@ func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []str
 	}
 	rctx, cancel := context.WithCancel(b.base)
 	// The run has no waiter of this machine. The requester follows it, and Cancel stops it.
-	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, slot: slot, prepare: prepare, placed: true,
+	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, preface: preface, slot: slot, prepare: prepare, placed: true,
 		waiters: map[string]bool{"remote": true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	b.mu.Lock()
 	b.live[run.ID] = l
