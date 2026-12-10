@@ -100,8 +100,7 @@ func reason(replacement string) string {
 	return "OverSire refused this command. Use: " + replacement + "\n" +
 		"Verify runs tests in one queue for all agents at low priority, shares a run with the same input, and answers at once when the same input passed. " +
 		"The output and the exit code are the same.\n" +
-		"Keep the rest of the line (cd, pipes).\n" +
-		"To run the command directly, put " + Escape + " in front."
+		"Keep the rest of the line (cd, pipes)."
 }
 
 // Describe gives the tool name of a command, for example "go test", and tells if it builds.

@@ -496,3 +496,40 @@ func TestVerifyStats(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyNoDaemonNamesEscape(t *testing.T) {
+	c, _, errOut := verifyCLI(t)
+	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	setDaemonPort(t, c, port)
+	if err := c.verify(context.Background(), []string{"--", "sh", "-c", "exit 0"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "ask the user") || !strings.Contains(errOut.String(), "OVERSIRE_VERIFY=off") {
+		t.Fatalf("err %q", errOut)
+	}
+}
+
+func TestVerifyBrokenErrorNamesEscape(t *testing.T) {
+	c, _, _ := verifyCLI(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"broker down"}`, http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	err := c.verify(context.Background(), []string{"--", "x"})
+	if err == nil || !strings.Contains(err.Error(), "broker down") || !strings.Contains(err.Error(), "ask the user") {
+		t.Fatalf("err %v", err)
+	}
+	// A failed command is the result of the command: no text about the escape.
+	c, _, _ = verifyCLI(t)
+	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},
+		logs: []wire.VerifyLog{{Done: true}}, final: wire.VerifyRun{State: wire.VerifyTimedOut, Reason: "The run took more than 60 min."}}
+	f.serve(t, c)
+	if err := c.verify(context.Background(), []string{"--", "x"}); err == nil || strings.Contains(err.Error(), "OVERSIRE_VERIFY") {
+		t.Fatalf("err %v", err)
+	}
+}

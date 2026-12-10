@@ -55,6 +55,17 @@ var verifySubmitWait = 2 * time.Minute
 // errVerifySlow: the daemon took the POST of a run but did not answer in verifySubmitWait.
 var errVerifySlow = errors.New("the daemon did not answer in time")
 
+// verifyAsk ends the text of a broken Verify. The gate text does not name the escape; only this text does.
+const verifyAsk = "If Verify stays broken, ask the user. The user can allow " + verify.Escape + "."
+
+// verifyBroken adds verifyAsk to an error of the broker that is not the result of the command.
+func verifyBroken(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w\n%s", err, verifyAsk)
+}
+
 func verifyUsageErr() error { return &exitError{exitVerifyUsage, errors.New(verifyUsage)} }
 
 // verifyClient calls the Verify routes. A call has no total timeout: each long poll gets its wait plus a margin.
@@ -175,15 +186,15 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 	}
 	if errors.Is(err, errVerifySlow) {
-		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly.\n", verifySubmitWait)
+		fmt.Fprintf(c.stderr(), "Verify: the daemon did not answer in %s; the command runs directly. %s\n", verifySubmitWait, verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
 	if errors.Is(err, ticket.ErrNoDaemon) {
-		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly.")
+		fmt.Fprintln(c.stderr(), "Verify: no daemon; the command runs directly. "+verifyAsk)
 		return c.verifyDirect(ctx, argv)
 	}
 	if err != nil {
-		return err
+		return verifyBroken(err)
 	}
 	if a.Answer == wire.VerifyCached {
 		return c.verifyCached(a, *asJSON)
@@ -240,7 +251,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 				if ctx.Err() != nil {
 					return interrupted()
 				}
-				return err
+				return verifyBroken(err)
 			}
 			io.WriteString(c.out, l.Data)
 			after, done = l.Next, l.Done
@@ -257,7 +268,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 				if ctx.Err() != nil {
 					return interrupted()
 				}
-				return err
+				return verifyBroken(err)
 			}
 			done = r.State.Done()
 		}
@@ -267,7 +278,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 	}
 	r, err := cl.run(ctx, id, 0)
 	if err != nil {
-		return err
+		return verifyBroken(err)
 	}
 	if !stream {
 		if err := c.ciJSON(wire.VerifyRunAnswer{Run: r, Answer: a.Answer, Waiter: a.Waiter}); err != nil {
@@ -303,6 +314,9 @@ func (c *cli) verifyResult(r wire.VerifyRun) error {
 	msg := "Verify: the run " + string(r.State) + "."
 	if r.Reason != "" {
 		msg = "Verify: " + r.Reason
+	}
+	if r.State == wire.VerifyError {
+		return &exitError{verifyExit(r), verifyBroken(errors.New(msg))}
 	}
 	return &exitError{verifyExit(r), errors.New(msg)}
 }

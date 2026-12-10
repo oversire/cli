@@ -57,7 +57,7 @@ func TestMatchOther(t *testing.T) {
 func TestGateRefuse(t *testing.T) {
 	bash := json.RawMessage(`{"command":"go test ./..."}`)
 	g := NewGate(func(string) string { return "" })
-	if r, ok := g.Refuse("Bash", bash); !ok || !strings.Contains(r, "oversire verify -- go test ./...") || !strings.Contains(r, Escape) {
+	if r, ok := g.Refuse("Bash", bash); !ok || !strings.Contains(r, "oversire verify -- go test ./...") {
 		t.Fatalf("got %q %v", r, ok)
 	}
 	if _, ok := g.Refuse("Read", bash); ok {
@@ -115,5 +115,16 @@ func TestClassify(t *testing.T) {
 		if got := Classify(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestReasonDoesNotNameEscape(t *testing.T) {
+	if r := reason("oversire verify -- go test"); strings.Contains(r, "Escape") || strings.Contains(r, "OVERSIRE_VERIFY") {
+		t.Errorf("reason names the escape: %q", r)
+	}
+	g := NewGate(func(string) string { return "" })
+	in, _ := json.Marshal(map[string]string{"command": "go test ./..."})
+	if text, refused := g.Refuse("Bash", in); !refused || strings.Contains(text, "OVERSIRE_VERIFY") {
+		t.Errorf("refused %v text %q", refused, text)
 	}
 }
