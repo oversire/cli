@@ -41,9 +41,9 @@ func linkRig(t *testing.T, steps ...func(s Spec) Result) (*rig, *scriptRunner, s
 
 func (r *rig) accept(t *testing.T, argv []string, slot string, withSlot bool) wire.VerifyRun {
 	t.Helper()
-	var prepare func(context.Context) (string, func(), error)
+	var prepare func(context.Context) (Prepared, error)
 	if withSlot {
-		prepare = func(context.Context) (string, func(), error) { return slot, func() {}, nil }
+		prepare = func(context.Context) (Prepared, error) { return Prepared{Dir: slot, Cleanup: func() {}}, nil }
 	}
 	rn := run("vr_link", "klink", wire.VerifyQueued, t0)
 	rn.Tool = "swift test"

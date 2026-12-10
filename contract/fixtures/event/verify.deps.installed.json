@@ -1,0 +1,24 @@
+{
+  "seq": 517,
+  "id": "verify:vr_0a1b2c3d4e5f6071:oversire/cloud::npm:deps",
+  "at": "2026-12-03T10:00:52Z",
+  "seenAt": "2026-12-03T10:00:53Z",
+  "kind": "verify.deps.installed",
+  "item": "OVERSIRE-651",
+  "project": "oversire",
+  "repo": "oversire/cloud",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "verify",
+  "via": "verify",
+  "summary": "Installed the npm packages of oversire/cloud on mini in 11s",
+  "payload": {
+    "run": "vr_0a1b2c3d4e5f6071",
+    "repo": "oversire/cloud",
+    "manager": "npm",
+    "lockfile": "package-lock.json",
+    "machine": "mini",
+    "requester": "mbp",
+    "durationMs": 11000
+  }
+}

@@ -191,6 +191,9 @@ type VerifyRemote struct {
 	Files bool               `json:"files,omitempty"`
 	Path  string             `json:"path,omitempty"` // the folder of the main repo in the slot; only for a run with links
 	Links []VerifyRemoteLink `json:"links,omitempty"`
+	// Prepare is the prepare command of the repo. The target runs it in the main checkout after the installs. Fresh runs it again.
+	Prepare string `json:"prepare,omitempty"`
+	Fresh   bool   `json:"fresh,omitempty"`
 }
 
 // VerifyRemoteLink is a linked repo of a run on another machine. Link n (from 1) has its commit on refs/oversire/verify/<key>-<n>.
@@ -233,6 +236,7 @@ type VerifyRepoSettings struct {
 	Env       []string         `json:"env,omitempty"`   // the names of env vars in the key
 	Links     []string         `json:"links,omitempty"` // owner/name of linked repos
 	RunOn     string           `json:"runOn,omitempty"`
+	Prepare   string           `json:"prepare,omitempty"` // a shell command that a member runs in the main checkout after the lockfiles install
 	UpdatedAt *time.Time       `json:"updatedAt,omitempty"`
 }
 

@@ -173,6 +173,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.Var(&uncovers, "uncover", "")
 	fs.Var(&envs, "env", "")
 	fs.Var(&links, "link", "")
+	prepare := fs.String("prepare", "", "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
 	if err != nil || len(pos) > 0 {
@@ -181,6 +182,11 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	switch wire.VerifyPushCheck(*push) {
 	case "", wire.PushCheckWarn, wire.PushCheckBlock, wire.PushCheckOff:
 	default:
+		return verifyUsageErr()
+	}
+	prepareSet := false
+	fs.Visit(func(f *flag.Flag) { prepareSet = prepareSet || f.Name == "prepare" })
+	if prepareSet && strings.TrimSpace(*prepare) == "" {
 		return verifyUsageErr()
 	}
 	repo, err := c.ciRepo(ctx, *repoFlag)
@@ -199,7 +205,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	changed := false
 	fs.Visit(func(*flag.Flag) { changed = true })
 	if changed {
-		if err := applyRepoFlags(&s, wire.VerifyPushCheck(*push), covers, uncovers, envs, links); err != nil {
+		if err := applyRepoFlags(&s, wire.VerifyPushCheck(*push), covers, uncovers, envs, links, strings.TrimSpace(*prepare)); err != nil {
 			return &exitError{exitVerifyUsage, err}
 		}
 		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
@@ -227,12 +233,15 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if len(s.Links) > 0 {
 		fmt.Fprintf(c.out, "  links %s\n", strings.Join(s.Links, ", "))
 	}
+	if s.Prepare != "" {
+		fmt.Fprintf(c.out, "  prepare %s\n", s.Prepare)
+	}
 	return nil
 }
 
 // applyRepoFlags changes s. --cover JOB=[DIR:]CMD adds a command to a job, --uncover JOB removes the job,
-// --env and --link replace their lists.
-func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, covers, uncovers, envs, links []string) error {
+// --env and --link replace their lists. --prepare sets the prepare command, and "none" clears it.
+func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, covers, uncovers, envs, links []string, prepare string) error {
 	if push != "" {
 		s.PushCheck = push
 	}
@@ -259,6 +268,13 @@ func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, cover
 	}
 	if len(links) > 0 {
 		s.Links = links
+	}
+	switch prepare {
+	case "":
+	case "none":
+		s.Prepare = ""
+	default:
+		s.Prepare = prepare
 	}
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}

@@ -312,6 +312,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	var verifyTarget *verify.Target
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),
 		EnvNames: func() []string { return cfg.VerifyEnv() }, KeepFor: cfg.VerifyKeep(), TakeRemote: verifyMachine.TakeRemote,
+		Prepare: func(ctx context.Context, repo string) (string, error) {
+			s, err := verifyHome.RepoSettings(ctx, repo)
+			return s.Prepare, err
+		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},
 		capture.NewVerifyRows(capt), book, func(m any) { srv.Notify(false, m) }, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)

@@ -141,3 +141,38 @@ func TestVerifyRepoCoverFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifyRepoPrepare(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		s := stored
+		s.Repo = r.URL.Query().Get("repo")
+		_ = json.NewEncoder(w).Encode(s)
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		stored = wire.VerifyRepoSettings{}
+		_ = json.NewDecoder(r.Body).Decode(&stored)
+		_ = json.NewEncoder(w).Encode(stored)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--prepare", "npm run build"}); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Prepare != "npm run build" || !strings.Contains(out.String(), "prepare npm run build") {
+		t.Fatalf("%+v %q", stored, out.String())
+	}
+	// A change of another setting keeps the command.
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--push-check", "block"}); err != nil || stored.Prepare != "npm run build" {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--prepare", "none"}); err != nil || stored.Prepare != "" {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--prepare", " "}); vExit(t, err) != exitVerifyUsage {
+		t.Fatal(err)
+	}
+}

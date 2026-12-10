@@ -63,7 +63,9 @@ type Target struct {
 	FilesWait time.Duration
 	// InstallTimeout is the limit for the install of the pins of a run. 0 is five minutes.
 	InstallTimeout time.Duration
-	maxGitBody     int64
+	// DepsTimeout is the limit for each install of the project packages and for the prepare command. 0 is 10 min.
+	DepsTimeout time.Duration
+	maxGitBody  int64
 
 	mu      sync.Mutex
 	inUse   map[string]bool
@@ -320,7 +322,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	for i, p := range parts[1:] {
 		t.touchRef(p.repo, linkRef(run.Key, i+1))
 	}
-	prep := t.prepare(owner, name, run.ID, parts)
+	prep := t.prepare(run, rel, parts, strings.TrimSpace(rem.Prepare), rem.Fresh)
 	if err := t.b.Accept(r.Context(), run, rem.Argv, env, rel, release, prep); err != nil {
 		release()
 		server.Fail(w, err)
@@ -474,8 +476,11 @@ func checkTar(r io.Reader) error {
 }
 
 // prepare gives the setup of the folder of a run: a slot, the commits, then the files. parts[0] is the main repo; the command runs in its folder.
-func (t *Target) prepare(owner, name, id string, parts []checkoutPart) func(context.Context) (string, func(), error) {
-	return func(ctx context.Context) (string, func(), error) {
+// The Setup of the result installs the packages of each checkout, then runs the prepare command in the main checkout.
+func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, prepareCmd string, fresh bool) func(context.Context) (Prepared, error) {
+	owner, name := repoPath(run.Repo)
+	id := run.ID
+	return func(ctx context.Context) (Prepared, error) {
 		slot, free := t.takeSlot(owner, name, len(parts) > 1)
 		cleanup := func() {
 			free()
@@ -492,9 +497,9 @@ func (t *Target) prepare(owner, name, id string, parts []checkoutPart) func(cont
 				}
 			}
 		}
-		fail := func(err error) (string, func(), error) {
+		fail := func(err error) (Prepared, error) {
 			cleanup()
-			return "", nil, err
+			return Prepared{}, err
 		}
 		if len(parts) > 1 {
 			if err := t.fitSlot(slot, parts); err != nil {
@@ -532,8 +537,47 @@ func (t *Target) prepare(owner, name, id string, parts []checkoutPart) func(cont
 			}
 		}
 		t.markRun(owner + "/" + name)
-		return dirs[0], cleanup, nil
+		p := Prepared{Dir: dirs[0], Cleanup: cleanup}
+		plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
+		if len(plan("")) > 0 || prepareCmd != "" {
+			p.Setup = func(ctx context.Context, env []string, out io.Writer) error {
+				steps := plan(envValue(env, "PATH"))
+				if err := t.installDeps(ctx, run, steps, env, out); err != nil {
+					return err
+				}
+				if prepareCmd == "" {
+					return nil
+				}
+				var locks []string
+				for _, s := range steps {
+					h, _ := depsHash(s, run.Toolchains)
+					locks = append(locks, h)
+				}
+				main := DepsStep{Dir: dirs[0], Repo: parts[0].repo, Manager: managerPrepare, Argv: []string{"sh", "-c", prepareCmd}}
+				return t.runPrepare(ctx, run, main, locks, fresh, env, out)
+			}
+		}
+		return p, nil
 	}
+}
+
+// depsPlan gives the install steps of the checkouts of a run: the links by path, then the main repo.
+// The main repo has a second set of steps in the folder of the command when that is not its root.
+func (t *Target) depsPlan(parts []checkoutPart, dirs []string, rel, path string) []DepsStep {
+	var steps []DepsStep
+	links := make([]int, 0, len(parts))
+	for i := 1; i < len(parts); i++ {
+		links = append(links, i)
+	}
+	slices.SortFunc(links, func(a, b int) int { return strings.Compare(parts[a].path, parts[b].path) })
+	for _, i := range links {
+		steps = append(steps, detectDeps(dirs[i], "", parts[i].repo, path)...)
+	}
+	steps = append(steps, detectDeps(dirs[0], "", parts[0].repo, path)...)
+	if sub := runDir(dirs[0], rel); sub != dirs[0] {
+		steps = append(steps, detectDeps(sub, rel, parts[0].repo, path)...)
+	}
+	return steps
 }
 
 // takeSlot gives the first free slot folder of a repo. A run with links gets a slot root w<n>.
@@ -764,6 +808,7 @@ func (t *Target) Prune(ctx context.Context, now time.Time) error {
 		}
 	}
 	note(t.pruneSlots(now))
+	t.pruneDeps()
 	owners, _ := os.ReadDir(filepath.Join(t.dir, "repos"))
 	for _, o := range owners {
 		repos, _ := os.ReadDir(filepath.Join(t.dir, "repos", o.Name()))
@@ -861,7 +906,7 @@ func (t *Target) pruneWorktrees(ctx context.Context, mirror string) {
 
 // Accept starts a run that another machine placed here. The caller holds the slot already (Queue.TryAcquire).
 // prepare sets up the folder of the run when the run starts; relDir is the folder of the command inside it.
-func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir string, slot func(), prepare func(context.Context) (string, func(), error)) error {
+func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir string, slot func(), prepare func(context.Context) (Prepared, error)) error {
 	run.Machine, run.State, run.QueuedAt = b.o.Machine, wire.VerifyQueued, b.clock()
 	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir = nil, nil, nil, nil, 0, 0, ""
 	env = append(slices.Clone(env), "OVERSIRE_VERIFY_RUN="+run.ID)

@@ -574,7 +574,7 @@ func settingsFields(a, b wire.VerifyRepoSettings) []string {
 		name string
 		x, y any
 	}{{"verify.pushCheck", a.PushCheck, b.PushCheck}, {"verify.jobs", a.Jobs, b.Jobs}, {"verify.env", a.Env, b.Env},
-		{"verify.links", a.Links, b.Links}, {"verify.runOn", a.RunOn, b.RunOn}} {
+		{"verify.links", a.Links, b.Links}, {"verify.runOn", a.RunOn, b.RunOn}, {"verify.prepare", a.Prepare, b.Prepare}} {
 		if !eq(f.x, f.y) {
 			out = append(out, f.name)
 		}

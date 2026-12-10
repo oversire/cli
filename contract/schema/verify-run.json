@@ -533,6 +533,14 @@
           "items": {
             "$ref": "#/$defs/VerifyRemoteLink"
           }
+        },
+        "prepare": {
+          "description": "The prepare command of the repo. The target runs it in the main checkout after the installs of the lockfiles.",
+          "type": "string"
+        },
+        "fresh": {
+          "description": "The request is fresh: the target runs the prepare command again.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -634,6 +642,10 @@
         },
         "runOn": {
           "description": "A machine.",
+          "type": "string"
+        },
+        "prepare": {
+          "description": "A shell command that a member runs in the main checkout after the lockfiles install. It runs again only when the command or a lockfile changes, or on a fresh run.",
           "type": "string"
         },
         "updatedAt": {

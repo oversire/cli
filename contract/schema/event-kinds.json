@@ -3285,6 +3285,53 @@
       }
     },
     {
+      "kind": "verify.deps.installed",
+      "domain": "ci",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the manager, repo, machine and time, never the command line",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "manager": {
+            "type": "string"
+          },
+          "lockfile": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "requester": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "repo",
+          "manager",
+          "lockfile",
+          "machine"
+        ]
+      }
+    },
+    {
       "kind": "verify.toolchain.installed",
       "domain": "ci",
       "actorTypes": [

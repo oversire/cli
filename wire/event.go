@@ -184,6 +184,7 @@ const (
 	KindVerifyRunEnded           = "verify.run.ended"
 	KindVerifyStatusPosted       = "verify.status.posted"
 	KindVerifyToolchainInstalled = "verify.toolchain.installed"
+	KindVerifyDepsInstalled      = "verify.deps.installed"
 	KindVerifyFindingOpened      = "verify.finding.opened"
 	KindVerifyFindingChanged     = "verify.finding.changed"
 	KindVerifyMapChanged         = "verify.map.changed"

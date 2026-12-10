@@ -106,6 +106,13 @@ type endRows struct {
 	runs  []wire.VerifyRun
 	sess  []wire.DaemonSession
 	tools []toolRow
+	deps  []string // manager and folder of each install: "npm web"
+}
+
+func (e *endRows) OnDepsInstalled(_ wire.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
+	e.mu.Lock()
+	e.deps = append(e.deps, manager+" "+repo+"/"+path)
+	e.mu.Unlock()
 }
 
 func (e *endRows) OnToolInstalled(r wire.VerifyRun, machine string, tool wire.VerifyToolchain, _ time.Duration) {

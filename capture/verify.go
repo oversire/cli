@@ -74,6 +74,27 @@ func (r *VerifyRows) OnToolInstalled(run wire.VerifyRun, machine string, tool wi
 	})
 }
 
+// OnDepsInstalled writes the verify.deps.installed row when a machine installs the project packages, or runs the prepare command, for a run (verify.DepsRows).
+// The row has the manager, never the command line.
+func (r *VerifyRows) OnDepsInstalled(run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration) {
+	pl := map[string]any{"run": run.ID, "repo": repo, "manager": manager, "lockfile": lockfile, "machine": machine, "durationMs": max(took.Milliseconds(), 0)}
+	if path != "" {
+		pl["path"] = path
+	}
+	if run.Requester != "" {
+		pl["requester"] = run.Requester
+	}
+	summary := fmt.Sprintf("Installed the %s packages of %s on %s in %s", manager, repo, machine, duration(took.Milliseconds()))
+	if manager == "prepare" {
+		summary = fmt.Sprintf("Ran the prepare command of %s on %s in %s", repo, machine, duration(took.Milliseconds()))
+	}
+	r.w.Add("", wire.EventDraft{
+		ID: ID("verify", run.ID, repo, path, manager, "deps"), Kind: wire.KindVerifyDepsInstalled, Via: "verify",
+		Item: run.Item, Repo: repo, Machine: machine, ActorType: wire.ActorSystem, Actor: "verify",
+		Summary: summary, Payload: payload(pl),
+	})
+}
+
 func verb(s wire.VerifyRunState) string {
 	if s == wire.VerifyTimedOut {
 		return "timed out"

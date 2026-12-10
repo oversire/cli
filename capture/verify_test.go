@@ -162,3 +162,36 @@ func TestVerifyToolInstalledRow(t *testing.T) {
 		t.Fatalf("the payload has the command: %s", e.Payload)
 	}
 }
+
+func TestVerifyRowsDepsInstalled(t *testing.T) {
+	st, w := open(t)
+	rows := NewVerifyRows(w)
+	rows.OnDepsInstalled(verifyRun(wire.VerifyPassed), "mini", "o/r", "web", "npm", "package-lock.json", 11*time.Second)
+	rows.OnDepsInstalled(verifyRun(wire.VerifyPassed), "mini", "o/r", "", "prepare", "", 2*time.Second)
+	w.Flush(context.Background())
+	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	if err != nil || len(p.Events) != 2 {
+		t.Fatalf("rows %+v %v", p.Events, err)
+	}
+	cat, _ := wire.LoadEventCatalog()
+	byID := map[string]wire.Event{}
+	for _, e := range p.Events {
+		byID[e.ID] = e
+		if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
+			t.Fatalf("problems %v", pr)
+		}
+	}
+	e := byID["verify:vr_1:o/r:web:npm:deps"]
+	if e.Kind != wire.KindVerifyDepsInstalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" || e.Machine != "mini" ||
+		e.Summary != "Installed the npm packages of o/r on mini in 11s" {
+		t.Fatalf("row %+v", e)
+	}
+	var pl map[string]any
+	_ = json.Unmarshal(e.Payload, &pl)
+	if pl["path"] != "web" || pl["lockfile"] != "package-lock.json" || pl["durationMs"] != float64(11000) || pl["requester"] != "me" || pl["command"] != nil {
+		t.Fatalf("payload %v", pl)
+	}
+	if e := byID["verify:vr_1:o/r::prepare:deps"]; e.Summary != "Ran the prepare command of o/r on mini in 2s" {
+		t.Fatalf("row %+v", e)
+	}
+}

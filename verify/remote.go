@@ -101,7 +101,8 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	b.mu.Lock()
 	run := l.run
 	b.mu.Unlock()
-	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tars[0] != ""}
+	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
+	rem.Prepare = b.prepareCommand(ctx, run.Repo)
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
 	if len(lay.Links) > 0 {
 		rem.Path = lay.Main
@@ -145,6 +146,20 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 		}
 	}
 	return b.followRemote(ctx, l, base, token)
+}
+
+// prepareCommand gives the prepare command of a repo from the Verify settings. An error gives "": the run goes without it.
+func (b *Broker) prepareCommand(ctx context.Context, repo string) string {
+	if b.o.Prepare == nil {
+		return ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	cmd, err := b.o.Prepare(cctx, repo)
+	if err != nil {
+		b.log.Debug("verify: cannot read the prepare command", "repo", repo, "err", err)
+	}
+	return strings.TrimSpace(cmd)
 }
 
 // pushBuffer is the http.postBuffer of a push. A pack up to this size goes with a Content-Length:

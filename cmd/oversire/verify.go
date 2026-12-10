@@ -33,7 +33,7 @@ const verifyUsage = `Usage:
   oversire verify findings fix ID [--mode item|session] [--project P]   make an item for a finding (not for agents)
   oversire verify stats [--days 7|30] [--org O] [--json]   show the use of Verify
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB]
-                       [--env NAME]... [--link OWNER/NAME]... [--json]   show or change the settings of a repo
+                       [--env NAME]... [--link OWNER/NAME]... [--prepare CMD|none] [--json]   show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
   oversire verify push-check <remote> <url>   the pre-push hook: check for a full pass of each pushed tree
   oversire verify push-check status [--json]   show the pre-push hook of each repo
@@ -664,7 +664,7 @@ const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a
   oversire verify order [MACHINE...] [--clear] [--json]
                                                        show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines
-  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--json]
+  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--prepare CMD|none] [--json]
                                                        show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
   oversire verify push-check <remote> <url> | status [--json]

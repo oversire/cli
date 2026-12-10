@@ -31,6 +31,8 @@ type Options struct {
 	Timeout    time.Duration // 0: no limit
 	Background bool
 	EnvNames   func() []string // the env vars that each key covers
+	// Prepare gives the prepare command of a repo (the Verify settings). A run on another machine carries it. nil: no command.
+	Prepare    func(ctx context.Context, repo string) (string, error)
 	Grace      time.Duration   // 5 min: how long a run goes on with no waiter
 	KeepFor    time.Duration   // 35 days
 	TakeRemote func() bool     // true when other machines can send runs here
@@ -47,6 +49,19 @@ type RunRows interface {
 // so RunRows and the test fakes stay as they are (capture.VerifyRows has both).
 type ToolRows interface {
 	OnToolInstalled(run wire.VerifyRun, machine string, tool wire.VerifyToolchain, took time.Duration)
+}
+
+// DepsRows writes the verify.deps.installed row. The broker finds it with a type check on rows, as it does for ToolRows.
+type DepsRows interface {
+	OnDepsInstalled(run wire.VerifyRun, machine, repo, path, manager, lockfile string, took time.Duration)
+}
+
+// Prepared is the folder of a placed run. Setup installs the project dependencies; nil means that there is nothing to install.
+// It runs with the pinned env and writes its output into the log of the run.
+type Prepared struct {
+	Dir     string
+	Cleanup func()
+	Setup   func(ctx context.Context, env []string, out io.Writer) error
 }
 
 // installTimeout is the limit for the install of the pins of one run.
@@ -123,13 +138,14 @@ type liveRun struct {
 	reason     string // why the broker stops the run
 	remote     string // the machine that runs it; "" is this machine
 	placed     bool   // another machine placed the run here
+	fresh      bool   // the request has --fresh; for a run that goes to another machine
 	preface    string // the text at the top of the local log, after a hand back
 	in         Input  // for a run that goes to another machine
 	remoteEnv  map[string]string
-	install    []wire.VerifyToolchain                                            // the pins that the target installs first
-	relDir     string                                                            // the sub folder of the command in the repo; for a run that another machine placed here
-	slot       func()                                                            // a slot that the target took already
-	prepare    func(ctx context.Context) (dir string, cleanup func(), err error) // sets up the folder of a run that another machine placed here
+	install    []wire.VerifyToolchain                      // the pins that the target installs first
+	relDir     string                                      // the sub folder of the command in the repo; for a run that another machine placed here
+	slot       func()                                      // a slot that the target took already
+	prepare    func(ctx context.Context) (Prepared, error) // sets up the folder of a run that another machine placed here
 	cancel     context.CancelFunc
 	done       chan struct{} // closed when the run has ended
 	changed    chan struct{} // closed and replaced at each log write
@@ -313,7 +329,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	l := &liveRun{run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	if machine != "" {
-		l.in, l.remoteEnv, l.install = in, b.remoteEnv(req.Env), install
+		l.in, l.remoteEnv, l.install, l.fresh = in, b.remoteEnv(req.Env), install, req.Fresh
 	}
 	b.live[run.ID] = l
 	if flight != "" {
@@ -538,9 +554,9 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		}
 		b.end(l, wire.VerifyError, nil, why)
 	}
-	var cleanup func()
+	var setup func(context.Context, []string, io.Writer) error
 	if l.prepare != nil {
-		dir, c, err := l.prepare(ctx)
+		p, err := l.prepare(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				b.end(l, wire.VerifyCancelled, nil, "")
@@ -549,10 +565,10 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 			}
 			return
 		}
-		cleanup = c
-		defer cleanup()
+		defer p.Cleanup()
+		setup = p.Setup
 		b.mu.Lock()
-		l.run.Dir = dir
+		l.run.Dir = p.Dir
 		b.mu.Unlock()
 	}
 	b.mu.Lock()
@@ -571,6 +587,30 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		fail(wire.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
 		return
 	}
+	b.mu.Lock()
+	dir, preface := l.run.Dir, l.preface
+	b.mu.Unlock()
+	w, err := b.logs.Create(run.ID)
+	if err != nil {
+		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
+		return
+	}
+	out := &pokeWriter{w: w, b: b, l: l}
+	if preface != "" {
+		_, _ = io.WriteString(w, preface+"\n")
+	}
+	// The install runs while the run is queued, so the pass time does not include it.
+	if setup != nil {
+		if err := setup(ctx, env, out); err != nil {
+			_ = w.Close()
+			if ctx.Err() != nil {
+				b.end(l, wire.VerifyCancelled, nil, "")
+			} else {
+				fail(wire.EnvFaultDeps, err.Error())
+			}
+			return
+		}
+	}
 	now := b.clock()
 	b.mu.Lock()
 	l.run.State, l.run.StartedAt = wire.VerifyRunning, &now
@@ -582,24 +622,13 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	}
 	b.publish(ctx, running)
 	b.poke(l)
-	w, err := b.logs.Create(running.ID)
-	if err != nil {
-		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
-		return
-	}
-	b.mu.Lock()
-	preface := l.preface
-	b.mu.Unlock()
-	if preface != "" {
-		_, _ = io.WriteString(w, preface+"\n")
-	}
-	dir, out := runDir(running.Dir, l.relDir), &pokeWriter{w: w, b: b, l: l}
-	spec := Spec{Dir: dir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background}
+	rdir := runDir(dir, l.relDir)
+	spec := Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background}
 	watch := &linkWatch{w: out}
 	spec.Out = watch
 	res := b.runner.Run(ctx, spec)
 	// A slot keeps its build folder between trees. After a link error, build again from clean, one time.
-	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, dir) {
+	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, rdir) {
 		_, _ = io.WriteString(out, "\nVerify: link error in the slot. The build folder is removed and the run starts again.\n")
 		spec.Out = out
 		res = b.runner.Run(ctx, spec)

@@ -1,0 +1,23 @@
+{
+  "run": {
+    "id": "vr_4e5f60718293a4b6",
+    "key": "8b2e4d6f1a3c5e7092b4d6f8a1c3e5072941b6d8f0a2c4e6183a5c7e9b1d3f51",
+    "repo": "oversire/cloud",
+    "command": "npm test",
+    "tool": "npm",
+    "tree": "4a7c1e9d2b5f8a3c6e9d1b4f7a2c5e8d0b3f6a92",
+    "head": "e1f3a5c7d9b2e4f6a8c0d2e4f6a8b0c2d4e6f8a2",
+    "full": true,
+    "machine": "mini",
+    "requester": "mbp",
+    "state": "queued",
+    "queuedAt": "2026-12-10T09:00:00Z"
+  },
+  "argv": [
+    "npm",
+    "test"
+  ],
+  "head": "e1f3a5c7d9b2e4f6a8c0d2e4f6a8b0c2d4e6f8a2",
+  "prepare": "npm run build:contract",
+  "fresh": true
+}
