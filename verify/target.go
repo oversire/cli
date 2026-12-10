@@ -80,6 +80,8 @@ type checkoutPart struct {
 	path   string // slash path in the slot; "." for the main repo of a run with no links
 	head   string
 	up     *upload // nil: no files
+	// base is the default branch of the requester and baseHead its tip. Both are "" for a repo with no default branch.
+	base, baseHead string
 }
 
 // uploadKey is the key of an upload in t.uploads: link 0 is the main repo.
@@ -278,10 +280,18 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")
 		return
 	}
+	if !t.hasBase(r.Context(), repo, hiddenPrefix+run.Key, rem.Base, rem.BaseHead) {
+		server.WriteError(w, http.StatusConflict, "The base commit is not on this machine.")
+		return
+	}
 	for i, ln := range rem.Links {
 		lo, lname := repoPath(ln.Repo)
 		if id, err := t.git.Run(r.Context(), t.repoDir(lo, lname), nil, "rev-parse", "--verify", "--quiet", linkRef(run.Key, i+1)+"^{commit}"); err != nil || id != ln.Head {
 			server.WriteError(w, http.StatusConflict, "The commit of the link "+ln.Path+" is not on this machine.")
+			return
+		}
+		if !t.hasBase(r.Context(), t.repoDir(lo, lname), linkRef(run.Key, i+1), ln.Base, ln.BaseHead) {
+			server.WriteError(w, http.StatusConflict, "The base commit of the link "+ln.Path+" is not on this machine.")
 			return
 		}
 	}
@@ -308,10 +318,10 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "No free slot.")
 		return
 	}
-	parts := []checkoutPart{{repo: owner + "/" + name, mirror: repo, path: cmp.Or(rem.Path, "."), head: rem.Head}}
+	parts := []checkoutPart{{repo: owner + "/" + name, mirror: repo, path: cmp.Or(rem.Path, "."), head: rem.Head, base: rem.Base, baseHead: rem.BaseHead}}
 	for _, ln := range rem.Links {
 		lo, lname := repoPath(ln.Repo)
-		parts = append(parts, checkoutPart{repo: lo + "/" + lname, mirror: t.repoDir(lo, lname), path: ln.Path, head: ln.Head})
+		parts = append(parts, checkoutPart{repo: lo + "/" + lname, mirror: t.repoDir(lo, lname), path: ln.Path, head: ln.Head, base: ln.Base, baseHead: ln.BaseHead})
 	}
 	t.mu.Lock()
 	for i := range parts {
@@ -326,8 +336,10 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		rel = ""
 	}
 	t.touchRef(owner+"/"+name, hiddenPrefix+run.Key)
+	t.touchRef(owner+"/"+name, baseRef(hiddenPrefix+run.Key))
 	for i, p := range parts[1:] {
 		t.touchRef(p.repo, linkRef(run.Key, i+1))
+		t.touchRef(p.repo, baseRef(linkRef(run.Key, i+1)))
 	}
 	prep := t.prepare(run, rel, parts, strings.TrimSpace(rem.Prepare), rem.Fresh)
 	if err := t.b.Accept(r.Context(), run, argv, env, rel, note, release, prep); err != nil {
@@ -365,6 +377,37 @@ func resolveTool(argv, env []string, machine string) (out []string, note string,
 		return out, fmt.Sprintf("oversire: %s is not on %s. The run uses %s.", name, machine, found), nil
 	}
 	return argv, "", nil
+}
+
+// hasBase checks the base of a repo of a run: a valid branch name, and the tip on the base ref of ref. A run with no base passes.
+func (t *Target) hasBase(ctx context.Context, mirror, ref, base, baseHead string) bool {
+	if base == "" && baseHead == "" {
+		return true
+	}
+	if base == "" || !hexRe.MatchString(baseHead) {
+		return false
+	}
+	if _, err := t.git.Run(ctx, mirror, nil, "check-ref-format", "refs/heads/"+base); err != nil {
+		return false
+	}
+	id, err := t.git.Run(ctx, mirror, nil, "rev-parse", "--verify", "--quiet", baseRef(ref)+"^{commit}")
+	return err == nil && id == baseHead
+}
+
+// setBase points refs/heads/<base> and refs/remotes/origin/<base> of the mirror at the base tip of the requester.
+// The slots of one mirror share these refs: the last run wins.
+func (t *Target) setBase(ctx context.Context, p checkoutPart) error {
+	if p.base == "" {
+		return nil
+	}
+	unlock := t.lockMirror(p.mirror)
+	defer unlock()
+	for _, ref := range []string{"refs/heads/" + p.base, "refs/remotes/origin/" + p.base} {
+		if _, err := t.git.Run(ctx, p.mirror, nil, "update-ref", ref, p.baseHead); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validLinks checks the slot paths and the repos of a run with links. A run with no links must have no Path.
@@ -544,6 +587,9 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 		dirs := make([]string, len(parts))
 		for i, p := range parts {
 			dir, err := safeJoin(slot, p.path)
+			if err == nil {
+				err = t.setBase(ctx, p)
+			}
 			if err == nil {
 				err = t.checkout(ctx, p.mirror, dir, p.head)
 			}

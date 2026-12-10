@@ -534,6 +534,14 @@
             "$ref": "#/$defs/VerifyRemoteLink"
           }
         },
+        "base": {
+          "description": "The default branch of the repo. The target sets refs/heads/<base> and refs/remotes/origin/<base> of the mirror to baseHead. With baseHead, or none of the two.",
+          "type": "string"
+        },
+        "baseHead": {
+          "description": "The tip of the default branch, on refs/oversire/verify/<key>-base.",
+          "type": "string"
+        },
         "prepare": {
           "description": "The prepare command of the repo. The target runs it in the main checkout after the installs of the lockfiles.",
           "type": "string"
@@ -569,6 +577,14 @@
         "files": {
           "description": "An upload of uncommitted files of the link follows.",
           "type": "boolean"
+        },
+        "base": {
+          "description": "The default branch of the linked repo. With baseHead, or none of the two.",
+          "type": "string"
+        },
+        "baseHead": {
+          "description": "The tip of the default branch of the link, on refs/oversire/verify/<key>-<n>-base.",
+          "type": "string"
         }
       },
       "required": [

@@ -69,11 +69,15 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	if err != nil {
 		return here("%v", err)
 	}
-	if err := b.push(ctx, in, base, token, l.run.Key); err != nil {
+	mainBase, mainTip, err := b.push(ctx, in, base, token, l.run.Key)
+	if err != nil {
 		return here("The push to %s failed: %v", machine, err)
 	}
+	linkBase := make([][2]string, len(lay.Links))
 	for n, ln := range lay.Links {
-		if err := b.pushRef(ctx, ln.Root, ln.Repo, ln.Head, linkRef(l.run.Key, n+1), base, token); err != nil {
+		ref := linkRef(l.run.Key, n+1)
+		linkBase[n][0], linkBase[n][1] = b.baseBranch(ctx, ln.Root)
+		if err := b.pushRef(ctx, ln.Root, ln.Repo, ln.Head, ref, base, token, baseSpec(linkBase[n][1], ref)); err != nil {
 			return here("The push of the link %s to %s failed: %v", ln.Path, machine, err)
 		}
 	}
@@ -102,12 +106,15 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	run := l.run
 	b.mu.Unlock()
 	rem := wire.VerifyRemote{Run: run, Argv: remoteArgv(in, l.argv), Env: l.remoteEnv, Head: in.Head, Files: tars[0] != "", Fresh: l.fresh}
+	if mainTip != "" {
+		rem.Base, rem.BaseHead = mainBase, mainTip
+	}
 	rem.Prepare = b.prepareCommand(ctx, run.Repo)
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
 	if len(lay.Links) > 0 {
 		rem.Path = lay.Main
 		for n, ln := range lay.Links {
-			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != ""})
+			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != "", Base: linkBase[n][0], BaseHead: linkBase[n][1]})
 		}
 	}
 	client := b.place.client
@@ -186,8 +193,11 @@ func (b *Broker) prepareCommand(ctx context.Context, repo string) string {
 const pushBuffer = "67108864"
 
 // push sends the commit of the main repo to the hidden ref of the mirror checkout on the target.
-func (b *Broker) push(ctx context.Context, in Input, base, token, key string) error {
-	return b.pushRef(ctx, in.Root, in.Repo, in.Head, hiddenPrefix+key, base, token)
+// It sends the tip of the default branch too, and gives its name and tip.
+func (b *Broker) push(ctx context.Context, in Input, base, token, key string) (branch, tip string, err error) {
+	branch, tip = b.baseBranch(ctx, in.Root)
+	ref := hiddenPrefix + key
+	return branch, tip, b.pushRef(ctx, in.Root, in.Repo, in.Head, ref, base, token, baseSpec(tip, ref))
 }
 
 // linkRef is the hidden ref of link n (from 1) of a run.
@@ -195,12 +205,49 @@ func linkRef(key string, n int) string {
 	return hiddenPrefix + key + "-" + strconv.Itoa(n)
 }
 
-// pushRef sends head from the repo at root to ref of the mirror of repo on the target. The token goes in the env, never in argv.
-func (b *Broker) pushRef(ctx context.Context, root, repo, head, ref, base, token string) error {
+// baseRef is the hidden ref of the base branch that goes with ref.
+func baseRef(ref string) string { return ref + "-base" }
+
+// baseSpec is the extra refspec that sends the base tip with the commit of ref. No tip gives "".
+func baseSpec(tip, ref string) string {
+	if tip == "" {
+		return ""
+	}
+	return tip + ":" + baseRef(ref)
+}
+
+// baseBranch gives the default branch of the repo at root and its tip: the branch of origin/HEAD, else main, else master.
+// A local branch wins over the branch of origin. A repo with no default branch gives "".
+func (b *Broker) baseBranch(ctx context.Context, root string) (name, tip string) {
+	git := b.keyer.git
+	var names []string
+	if out, err := git.Run(ctx, root, nil, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		names = append(names, strings.TrimPrefix(strings.TrimSpace(out), "origin/"))
+	}
+	names = append(names, "main", "master")
+	for _, n := range names {
+		for _, ref := range []string{"refs/heads/" + n, "refs/remotes/origin/" + n} {
+			if tip, err := git.Run(ctx, root, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil && hexRe.MatchString(tip) {
+				return n, tip
+			}
+		}
+	}
+	return "", ""
+}
+
+// pushRef sends head from the repo at root to ref of the mirror of repo on the target. Each extra refspec goes in the same push.
+// The token goes in the env, never in argv.
+func (b *Broker) pushRef(ctx context.Context, root, repo, head, ref, base, token string, extra ...string) error {
 	owner, name := repoPath(repo)
 	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + token,
 		"GIT_CONFIG_KEY_1=http.postBuffer", "GIT_CONFIG_VALUE_1=" + pushBuffer}
-	_, err := b.keyer.git.Run(ctx, root, env, "push", "--no-verify", "--force", base+"/v1/verify/git/"+owner+"/"+name+".git", head+":"+ref)
+	args := []string{"push", "--no-verify", "--force", base + "/v1/verify/git/" + owner + "/" + name + ".git", head + ":" + ref}
+	for _, spec := range extra {
+		if spec != "" {
+			args = append(args, spec)
+		}
+	}
+	_, err := b.keyer.git.Run(ctx, root, env, args...)
 	return err
 }
 

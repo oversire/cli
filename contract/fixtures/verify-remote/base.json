@@ -1,0 +1,50 @@
+{
+  "run": {
+    "id": "vr_5f6071829304a5b6",
+    "key": "8b2e4d6f1a3c5e7092b4d6f8a1c3e5072941b6d8f0a2c4e6183a5c7e9b1d3f50",
+    "repo": "slingdata-io/sling",
+    "command": "go test ./...",
+    "tool": "go test",
+    "tree": "4a7c1e9d2b5f8a3c6e9d1b4f7a2c5e8d0b3f6a91",
+    "head": "e1f3a5c7d9b2e4f6a8c0d2e4f6a8b0c2d4e6f8a1",
+    "full": true,
+    "machine": "mini",
+    "requester": "mbp",
+    "state": "queued",
+    "queuedAt": "2026-12-10T09:00:00Z",
+    "toolchains": [
+      {
+        "name": "go",
+        "version": "go1.26.5 darwin/arm64",
+        "source": "go.mod"
+      }
+    ]
+  },
+  "argv": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "head": "e1f3a5c7d9b2e4f6a8c0d2e4f6a8b0c2d4e6f8a1",
+  "files": true,
+  "path": "sling",
+  "links": [
+    {
+      "repo": "flarco/g",
+      "path": "g",
+      "head": "5d7f9b1c3e5a7092b4d6f8a0c2e4a6b8d0f2a4c6",
+      "base": "main",
+      "baseHead": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d"
+    },
+    {
+      "repo": "slingdata-io/sling-cli",
+      "path": "sling-cli",
+      "head": "9a1c3e5f7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a",
+      "files": true,
+      "base": "master",
+      "baseHead": "8e0a2c4e6b8d0f2a4c6e8b0d2f4a6c8e0b2d4f6a"
+    }
+  ],
+  "base": "main",
+  "baseHead": "c4e6a8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2"
+}

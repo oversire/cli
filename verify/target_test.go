@@ -172,7 +172,7 @@ func TestPushToHiddenRef(t *testing.T) {
 	rs := newLateServer(t)
 	rn := newNode(t, "mba", rs, &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), rec, nil)
 	in := Input{Root: r.src, Repo: "o/r", Head: r.head}
-	if err := rn.b.push(context.Background(), in, r.n.srv.URL, "tok-mba", testKey); err != nil {
+	if _, _, err := rn.b.push(context.Background(), in, r.n.srv.URL, "tok-mba", testKey); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != r.head {
@@ -180,16 +180,17 @@ func TestPushToHiddenRef(t *testing.T) {
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if len(rec.calls) != 1 || rec.calls[0][0] != "push" {
+	last := len(rec.calls) - 1
+	if last < 0 || rec.calls[last][0] != "push" {
 		t.Fatalf("%v", rec.calls)
 	}
-	for _, a := range rec.calls[0] {
+	for _, a := range rec.calls[last] {
 		if strings.Contains(a, "tok-mba") || strings.Contains(a, "Bearer") {
-			t.Fatalf("the token is in argv: %v", rec.calls[0])
+			t.Fatalf("the token is in argv: %v", rec.calls[last])
 		}
 	}
-	if !strings.Contains(strings.Join(rec.envs[0], "\n"), "GIT_CONFIG_VALUE_0=Authorization: Bearer tok-mba") {
-		t.Fatalf("%v", rec.envs[0])
+	if !strings.Contains(strings.Join(rec.envs[last], "\n"), "GIT_CONFIG_VALUE_0=Authorization: Bearer tok-mba") {
+		t.Fatalf("%v", rec.envs[last])
 	}
 }
 
@@ -197,7 +198,7 @@ func TestPushOfARepoWithNoOrigin(t *testing.T) {
 	r := newTargetRig(t)
 	rs := newLateServer(t)
 	rn := newNode(t, "mba", rs, &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), &recGit{}, nil)
-	if err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "r", Head: r.head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
+	if _, _, err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "r", Head: r.head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, filepath.Join(r.n.dir, "target", "repos", "_", "r.git"), "rev-parse", hiddenPrefix+testKey); got != r.head {
@@ -449,7 +450,7 @@ func TestPushSendsALargePack(t *testing.T) {
 	git(t, r.src, "commit", "-q", "-m", "big")
 	head := git(t, r.src, "rev-parse", "HEAD")
 	rn := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), &recGit{}, nil)
-	if err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "o/r", Head: head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
+	if _, _, err := rn.b.push(context.Background(), Input{Root: r.src, Repo: "o/r", Head: head}, r.n.srv.URL, "tok-mba", testKey); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, r.bare(), "rev-parse", hiddenPrefix+testKey); got != head {

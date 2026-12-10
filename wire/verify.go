@@ -191,6 +191,9 @@ type VerifyRemote struct {
 	Files bool               `json:"files,omitempty"`
 	Path  string             `json:"path,omitempty"` // the folder of the main repo in the slot; only for a run with links
 	Links []VerifyRemoteLink `json:"links,omitempty"`
+	// Base is the default branch of the repo, and BaseHead its tip on refs/oversire/verify/<key>-base. Both or none.
+	Base     string `json:"base,omitempty"`
+	BaseHead string `json:"baseHead,omitempty"`
 	// Prepare is the prepare command of the repo. The target runs it in the main checkout after the installs. Fresh runs it again.
 	Prepare string `json:"prepare,omitempty"`
 	Fresh   bool   `json:"fresh,omitempty"`
@@ -202,6 +205,9 @@ type VerifyRemoteLink struct {
 	Path  string `json:"path"` // the folder in the slot
 	Head  string `json:"head"`
 	Files bool   `json:"files,omitempty"`
+	// Base and BaseHead are the default branch of the link and its tip on refs/oversire/verify/<key>-<n>-base. Both or none.
+	Base     string `json:"base,omitempty"`
+	BaseHead string `json:"baseHead,omitempty"`
 }
 
 type VerifyPushCheck string
