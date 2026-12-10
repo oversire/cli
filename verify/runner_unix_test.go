@@ -102,3 +102,39 @@ func TestRunnerKillsTheGroup(t *testing.T) {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	t.Fatal("the child of the command is still alive")
 }
+
+func aliveAfter(pid int) bool {
+	for i := 0; i < 2000; i++ {
+		if syscall.Kill(pid, 0) != nil {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
+// A child with its own process group and a grandchild with another group escape the group stop.
+func TestStopKillsGrandchildInOwnGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &signalWriter{ready: make(chan struct{})}
+	done := make(chan Result, 1)
+	script := `set -m; sh -c 'set -m; sleep 61 & echo $!; wait' & wait`
+	go func() {
+		done <- Exec{}.Run(ctx, Spec{Argv: []string{"sh", "-c", script}, Env: unixEnv, Out: out})
+	}()
+	<-out.ready
+	out.mu.Lock()
+	pid, err := strconv.Atoi(strings.TrimSpace(out.buf.String()))
+	out.mu.Unlock()
+	if err != nil {
+		t.Fatalf("pid %q: %v", out.buf.String(), err)
+	}
+	cancel()
+	if res := <-done; !res.Cancelled {
+		t.Fatalf("result %+v", res)
+	}
+	if aliveAfter(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatal("the grandchild in its own group is still alive")
+	}
+}
