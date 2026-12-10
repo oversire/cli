@@ -62,6 +62,7 @@ type Prepared struct {
 	Dir     string
 	Cleanup func()
 	Setup   func(ctx context.Context, env []string, out io.Writer) error
+	Note    string // a line for the top of the log, after the preface
 }
 
 // installTimeout is the limit for the install of the pins of one run.
@@ -555,6 +556,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyError, nil, why)
 	}
 	var setup func(context.Context, []string, io.Writer) error
+	var note string
 	if l.prepare != nil {
 		p, err := l.prepare(ctx)
 		if err != nil {
@@ -566,7 +568,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 			return
 		}
 		defer p.Cleanup()
-		setup = p.Setup
+		setup, note = p.Setup, p.Note
 		b.mu.Lock()
 		l.run.Dir = p.Dir
 		b.mu.Unlock()
@@ -598,6 +600,9 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	out := &pokeWriter{w: w, b: b, l: l}
 	if preface != "" {
 		_, _ = io.WriteString(w, preface+"\n")
+	}
+	if note != "" {
+		_, _ = io.WriteString(w, note+"\n")
 	}
 	// The install runs while the run is queued, so the pass time does not include it.
 	if setup != nil {

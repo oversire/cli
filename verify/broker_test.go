@@ -43,7 +43,7 @@ func (g *fakeGit) Run(_ context.Context, dir string, _ []string, args ...string)
 	case args[0] == "write-tree":
 		g.treeRuns++
 		return g.tree, nil
-	case args[0] == "add":
+	case args[0] == "add", args[0] == "ls-files":
 		return "", nil
 	}
 	return "", errors.New("no remote")

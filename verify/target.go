@@ -598,7 +598,12 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 			}
 			dirs[i] = dir
 		}
+		// An ignored manifest of an old run must not stay in a warm slot.
+		if _, err := t.dropUntracked(ctx, dirs[0], rel); err != nil {
+			return fail(fmt.Errorf("Cannot set up the folder: %v", err))
+		}
 		deadline := t.b.after(cmpDuration(t.FilesWait, filesWait))
+		var came []string
 		for i, p := range parts {
 			if p.up == nil {
 				continue
@@ -613,12 +618,19 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 			if p.up.err != nil {
 				return fail(p.up.err)
 			}
-			if err := applyTar(p.up.path, dirs[i]); err != nil {
+			names, err := applyTar(p.up.path, dirs[i])
+			if err != nil {
 				return fail(fmt.Errorf("Cannot write the files: %v", err))
+			}
+			if i == 0 {
+				came = names
 			}
 		}
 		t.markRun(owner + "/" + name)
 		p := Prepared{Dir: dirs[0], Cleanup: cleanup}
+		if len(came) > 0 {
+			p.Note = "oversire: the ignored files " + strings.Join(came, ", ") + " came with the run."
+		}
 		plan := func(path string) []DepsStep { return t.depsPlan(parts, dirs, rel, path) }
 		if len(plan("")) > 0 || prepareCmd != "" {
 			p.Setup = func(ctx context.Context, env []string, out io.Writer) error {
@@ -720,11 +732,65 @@ func (t *Target) checkout(ctx context.Context, repo, slot, head string) error {
 	return err
 }
 
+// dropUntracked removes each file of ignoredNames in dir and in dir/rel that git does not track. It gives the removed paths.
+// A stale ignored manifest of an old run stays after the checkout: git clean keeps ignored files.
+func (t *Target) dropUntracked(ctx context.Context, dir, rel string) (dropped []string, err error) {
+	var paths []string
+	folders := []string{""}
+	if rel != "" {
+		folders = append(folders, rel)
+	}
+	for _, d := range folders {
+		if d != "" && !plainFolder(dir, d) {
+			continue
+		}
+		for _, n := range ignoredNames {
+			if st, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(d), n)); err == nil && !st.IsDir() {
+				paths = append(paths, path.Join(d, n))
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := t.git.Run(ctx, dir, []string{"GIT_LITERAL_PATHSPECS=1"}, append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	tracked := map[string]bool{}
+	for _, p := range strings.Split(out, "\x00") {
+		tracked[p] = true
+	}
+	for _, p := range paths {
+		if tracked[p] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(p))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return dropped, err
+		}
+		dropped = append(dropped, p)
+	}
+	return dropped, nil
+}
+
+// plainFolder tells that root/rel exists and no part of it is a symlink.
+func plainFolder(root, rel string) bool {
+	cur := root
+	for _, seg := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, seg)
+		if st, err := os.Lstat(cur); err != nil || !st.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
 // applyTar writes the files of the tar into root and removes the deleted paths. It does not follow a link in a folder path.
-func applyTar(tarFile, root string) error {
+// It gives the paths of the files that the asker marked as ignored.
+func applyTar(tarFile, root string) (ignored []string, err error) {
 	f, err := os.Open(tarFile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	tr := tar.NewReader(f)
@@ -735,19 +801,22 @@ func applyTar(tarFile, root string) error {
 			break
 		}
 		if err != nil {
-			return err
+			return ignored, err
 		}
 		if h.Name == deletedList {
 			list, err := io.ReadAll(tr)
 			if err != nil {
-				return err
+				return ignored, err
 			}
 			deleted = strings.Split(string(list), "\n")
 			continue
 		}
 		dst, err := safeJoin(root, h.Name)
 		if err != nil {
-			return err
+			return ignored, err
+		}
+		if h.PAXRecords[ignoredMark] != "" {
+			ignored = append(ignored, h.Name)
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
@@ -766,7 +835,7 @@ func applyTar(tarFile, root string) error {
 			}
 		}
 		if err != nil {
-			return err
+			return ignored, err
 		}
 	}
 	for _, p := range deleted {
@@ -775,13 +844,13 @@ func applyTar(tarFile, root string) error {
 		}
 		dst, err := safeJoin(root, p)
 		if err != nil {
-			return err
+			return ignored, err
 		}
 		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return ignored, err
 		}
 	}
-	return nil
+	return ignored, nil
 }
 
 // safeJoin gives root/name. It makes the folders on the way and refuses a path that goes through a link.

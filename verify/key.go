@@ -33,6 +33,7 @@ type Input struct {
 	Toolchains []wire.VerifyToolchain
 	Locks      map[string]string // path -> blob ID
 	Links      map[string]string // owner/name or path -> tree ID of that repo
+	Ignored    map[string]string // slash path in the repo -> blob ID of each ignored, untracked manifest in Dir and Root; sent to a member
 	Env        map[string]string // name -> sha256 of the value; "" when not set
 	Full       bool              // true for each run in T2: no test selection yet
 	Linked     []LinkedRepo      // the linked repos, one for each Top, for a run on another machine; not in the key
@@ -72,9 +73,10 @@ func (i Input) Key() string {
 		Toolchains []wire.VerifyToolchain `json:"toolchains"`
 		Locks      map[string]string      `json:"locks"`
 		Links      map[string]string      `json:"links"`
+		Ignored    map[string]string      `json:"ignored,omitempty"`
 		Env        map[string]string      `json:"env"`
 		Full       bool                   `json:"full"`
-	}{1, i.Dir, i.Argv, i.Repo, i.Tree, i.Toolchains, i.Locks, i.Links, i.Env, i.Full})
+	}{1, i.Dir, i.Argv, i.Repo, i.Tree, i.Toolchains, i.Locks, i.Links, i.Ignored, i.Env, i.Full})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -88,6 +90,9 @@ func (i Input) Globals() string {
 
 var lockFiles = []string{"go.sum", "Package.resolved", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
 	"Cargo.lock", "poetry.lock", "uv.lock", "Gemfile.lock", "Podfile.lock"}
+
+// ignoredNames are the manifests and lock files that change a run. The asker sends them when git ignores them.
+var ignoredNames = append([]string{"go.mod", "go.work", "go.work.sum", "package.json", "Package.swift"}, lockFiles...)
 
 // Keyer makes the Input of a request.
 type Keyer struct {
@@ -138,6 +143,9 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		in.Toolchains = k.tools.For(ctx, root, dir, req.Env, settingsPins(settings)...)
 	}
 	in.Locks = k.locks(ctx, root, dir)
+	if in.Ignored, err = k.ignored(ctx, root, dir); err != nil {
+		return Input{}, err
+	}
 	if in.Links, in.Linked, err = k.links(ctx, root, dir, settings.Links); err != nil {
 		return Input{}, err
 	}
@@ -258,6 +266,50 @@ func (k *Keyer) locks(ctx context.Context, root, dir string) map[string]string {
 		}
 	}
 	return out
+}
+
+// ignored gives the blob ID of each file of ignoredNames in root and dir that git ignores and does not track.
+// The tree ID does not cover such a file.
+func (k *Keyer) ignored(ctx context.Context, root, dir string) (map[string]string, error) {
+	var paths []string
+	for _, d := range uniq(dir, root) {
+		for _, n := range ignoredNames {
+			if st, err := os.Lstat(filepath.Join(d, n)); err == nil && st.Mode().IsRegular() {
+				r, _ := filepath.Rel(root, filepath.Join(d, n))
+				paths = append(paths, filepath.ToSlash(r))
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	literal := []string{"GIT_LITERAL_PATHSPECS=1"}
+	res, err := k.git.Run(ctx, root, literal, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var hit []string
+	for _, p := range strings.Split(res, "\x00") {
+		if p != "" {
+			hit = append(hit, p)
+		}
+	}
+	if len(hit) == 0 {
+		return nil, nil
+	}
+	res, err = k.git.Run(ctx, root, nil, append([]string{"hash-object", "--"}, hit...)...)
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Split(res, "\n")
+	if len(ids) != len(hit) {
+		return nil, errors.New("Cannot read the ignored files.")
+	}
+	out := make(map[string]string, len(hit))
+	for i, p := range hit {
+		out[p] = ids[i]
+	}
+	return out, nil
 }
 
 // links gives the tree ID of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.

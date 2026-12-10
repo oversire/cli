@@ -279,7 +279,7 @@ func applyTarBytes(t *testing.T, files map[string]string) error {
 	}
 	f := filepath.Join(t.TempDir(), "f.tar")
 	os.WriteFile(f, mkTar(t, files), 0o600)
-	err := applyTar(f, root)
+	_, err := applyTar(f, root)
 	if _, serr := os.Stat(filepath.Join(outside, "x")); serr == nil {
 		t.Fatal("the file went outside")
 	}

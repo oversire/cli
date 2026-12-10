@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -90,14 +91,14 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 			}
 		}
 	}()
-	if !in.Clean {
-		if tars[0], err = b.packFiles(ctx, in.Root); err != nil {
+	if !in.Clean || len(in.Ignored) > 0 {
+		if tars[0], err = b.packFiles(ctx, in.Root, slices.Sorted(maps.Keys(in.Ignored))); err != nil {
 			return here("%v", err)
 		}
 	}
 	for n, ln := range lay.Links {
 		if !ln.Clean {
-			if tars[n+1], err = b.packFiles(ctx, ln.Root); err != nil {
+			if tars[n+1], err = b.packFiles(ctx, ln.Root, nil); err != nil {
 				return here("%v", err)
 			}
 		}
@@ -251,8 +252,12 @@ func (b *Broker) pushRef(ctx context.Context, root, repo, head, ref, base, token
 	return err
 }
 
+// ignoredMark is the PAX record on a tar entry of a file that git ignores. The target tells these files in its log.
+const ignoredMark = "OVERSIRE.ignored"
+
 // packFiles makes a tar of the files of the repo at root that are not in the commit: the changed and the new files, and the list of deleted paths.
-func (b *Broker) packFiles(ctx context.Context, root string) (string, error) {
+// ignored are more paths that go, with the same checks.
+func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (string, error) {
 	git := b.keyer.git
 	changed, err := git.Run(ctx, root, nil, "diff", "--no-renames", "--name-status", "-z", "HEAD")
 	if err != nil {
@@ -275,6 +280,13 @@ func (b *Broker) packFiles(ctx context.Context, root string) (string, error) {
 		if p != "" {
 			present = append(present, p)
 		}
+	}
+	mark := map[string]bool{}
+	for _, p := range ignored {
+		if !slices.Contains(present, p) {
+			present = append(present, p)
+		}
+		mark[p] = true
 	}
 	if b.o.TmpDir != "" {
 		if err := os.MkdirAll(b.o.TmpDir, 0o700); err != nil {
@@ -319,6 +331,9 @@ func (b *Broker) packFiles(ctx context.Context, root string) (string, error) {
 			return fail(fmt.Errorf("%s is not a file.", p))
 		}
 		hdr.Name, hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = p, 0, 0, "", ""
+		if mark[p] {
+			hdr.PAXRecords = map[string]string{ignoredMark: "1"}
+		}
 		if total += hdr.Size; total > maxFilesTar {
 			return fail(errors.New("The changed files are over 200 MB."))
 		}
