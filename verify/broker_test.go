@@ -865,3 +865,15 @@ func TestLocalRunEndsWhenTheInstallFails(t *testing.T) {
 		t.Fatalf("rows %+v", r.rows.tools)
 	}
 }
+
+func TestLocalExit127StaysAFailure(t *testing.T) {
+	for _, code := range []int{126, 127, 128} {
+		r := newRig(t, nil)
+		r.runner.result = Result{Exit: code}
+		a := r.request(t, r.req("go", "test", "./..."))
+		done := r.finish(t, a.Run.ID)
+		if done.State != wire.VerifyFailed || done.Exit == nil || *done.Exit != code || done.EnvFault != "" {
+			t.Fatalf("%d: %+v", code, done)
+		}
+	}
+}

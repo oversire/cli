@@ -180,6 +180,16 @@
         },
         "selection": {
           "$ref": "#/$defs/VerifySelection"
+        },
+        "envFault": {
+          "description": "Set by the machine that gave a placed run back to its requester.",
+          "enum": [
+            "prepare",
+            "toolchain",
+            "deps",
+            "tool",
+            "exit"
+          ]
         }
       },
       "required": [

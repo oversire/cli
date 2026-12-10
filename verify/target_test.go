@@ -136,16 +136,33 @@ func (r *targetRig) finish(t *testing.T, id string) wire.VerifyRun {
 	if err != nil || !run.State.Done() {
 		t.Fatalf("%v %+v", err, run)
 	}
+	r.idle(t)
+	return run
+}
+
+// idle waits until no slot is in use.
+func (r *targetRig) idle(t *testing.T) {
+	t.Helper()
 	for range 2000 {
 		r.n.target.mu.Lock()
 		busy := len(r.n.target.inUse)
 		r.n.target.mu.Unlock()
 		if busy == 0 {
-			return run
+			return
 		}
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("the slot stayed in use")
+}
+
+// handedBack waits for a run that the target gave back for a failed prepare.
+func (r *targetRig) handedBack(t *testing.T, id string) wire.VerifyRun {
+	t.Helper()
+	run, err := r.n.b.Wait(context.Background(), id, 30*time.Second)
+	if err != nil || run.State != wire.VerifyQueued || run.EnvFault != wire.EnvFaultPrepare || run.Reason == "" {
+		t.Fatalf("%v %+v", err, run)
+	}
+	r.idle(t)
 	return run
 }
 
@@ -245,9 +262,7 @@ func TestFilesTarRefusesBadPaths(t *testing.T) {
 		if code := r.sendFiles(t, id, mkTar(t, map[string]string{name: "x"})); code != http.StatusBadRequest {
 			t.Fatalf("%s: %d", name, code)
 		}
-		if run := r.finish(t, id); run.State != wire.VerifyError {
-			t.Fatalf("%s: %s", name, run.State)
-		}
+		r.handedBack(t, id)
 	}
 	if err := applyTarBytes(t, map[string]string{"link/x": "x"}); err == nil {
 		t.Fatal("a file went through a link")
@@ -847,9 +862,7 @@ func TestFilesForALink(t *testing.T) {
 	if code := r.sendLinkFiles(t, "vr_lf", "2", body); code != http.StatusBadRequest {
 		t.Fatalf("link 2: %d", code)
 	}
-	if run := r.finish(t, "vr_lf"); run.State != wire.VerifyError {
-		t.Fatalf("%+v", run)
-	}
+	r.handedBack(t, "vr_lf")
 }
 
 func TestTargetPruneClearsLinkWorktrees(t *testing.T) {
@@ -898,5 +911,215 @@ func TestSlotCheckoutTouchesChangedFiles(t *testing.T) {
 	st, err := os.Stat(filepath.Join(slot, "a.txt"))
 	if err != nil || !st.ModTime().After(old.Add(time.Minute)) {
 		t.Fatalf("the changed file keeps its old mtime: %v %v", st, err)
+	}
+}
+
+// slotRunner fails a command in a target slot. A command in any other folder passes.
+type slotRunner struct {
+	exit  int
+	err   error
+	out   string
+	mu    sync.Mutex
+	local int
+}
+
+func (r *slotRunner) Run(_ context.Context, s Spec) Result {
+	if strings.Contains(filepath.ToSlash(s.Dir), "/slots/") {
+		fmt.Fprintln(s.Out, r.out)
+		return Result{Exit: r.exit, Err: r.err}
+	}
+	r.mu.Lock()
+	r.local++
+	r.mu.Unlock()
+	return Result{}
+}
+
+func (r *slotRunner) locals() int { r.mu.Lock(); defer r.mu.Unlock(); return r.local }
+
+// handBackRig is a pair with a repo that has an origin. The home (mbp) is the target. The member (mba) asks.
+func handBackRig(t *testing.T, runner Runner) (home, member *node, src string) {
+	t.Helper()
+	home, member = pair(t, runner)
+	home.take.Store(true)
+	src = repo(t)
+	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
+	return home, member, src
+}
+
+func waitRun(t *testing.T, n *node, id string) wire.VerifyRun {
+	t.Helper()
+	r, err := n.b.Wait(context.Background(), id, 30*time.Second)
+	if err != nil || !r.State.Done() {
+		t.Fatalf("%v %+v", err, r)
+	}
+	return r
+}
+
+// homeRun waits until the ledger of n has the run in a state.
+func homeRun(t *testing.T, n *node, id string, state wire.VerifyRunState) wire.VerifyRun {
+	t.Helper()
+	var r wire.VerifyRun
+	for range 500 {
+		if r, _ = n.ledger.Get(context.Background(), id); r.State == state {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return r
+}
+
+func TestRemoteEnvExitsHandBack(t *testing.T) {
+	for _, c := range []struct {
+		exit  int
+		back  bool
+		state wire.VerifyRunState
+	}{
+		{126, true, wire.VerifyPassed}, {127, true, wire.VerifyPassed}, {128, true, wire.VerifyPassed},
+		{1, false, wire.VerifyFailed}, {2, false, wire.VerifyFailed},
+	} {
+		t.Run(fmt.Sprint(c.exit), func(t *testing.T) {
+			runner := &slotRunner{exit: c.exit, out: "start\nvitest: command not found"}
+			home, member, src := handBackRig(t, runner)
+			write(t, src, "a.txt", "dirty\n")
+			a := member.request(t, src, true, "sh", "-c", "true")
+			if a.Run.Machine != "mbp" {
+				t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+			}
+			r := waitRun(t, member, a.Run.ID)
+			if r.State != c.state {
+				t.Fatalf("%+v", r)
+			}
+			home.rows.mu.Lock()
+			rows := len(home.rows.runs)
+			home.rows.mu.Unlock()
+			if !c.back {
+				if r.Machine != "mbp" || runner.locals() != 0 || rows != 1 {
+					t.Fatalf("local runs %d, rows %d, %+v", runner.locals(), rows, r)
+				}
+				return
+			}
+			want := fmt.Sprintf("Ran here. mbp could not run it: The command exited with %d: vitest: command not found", c.exit)
+			if r.Machine != "mba" || r.Reason != want || r.EnvFault != "" || runner.locals() != 1 || rows != 0 {
+				t.Fatalf("local runs %d, rows %d, %+v", runner.locals(), rows, r)
+			}
+			lg, err := member.b.ReadLog(context.Background(), a.Run.ID, 0, time.Second)
+			if err != nil || !strings.HasPrefix(lg.Data, "--- mbp could not run it. Its log: ---\nstart\nvitest: command not found\n") {
+				t.Fatalf("%v %q", err, lg.Data)
+			}
+			// The home record ends as passed on the asker.
+			if h := homeRun(t, home, a.Run.ID, wire.VerifyPassed); h.State != wire.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
+				t.Fatalf("home: %+v", h)
+			}
+		})
+	}
+}
+
+func TestRemotePrepareFailureHandsBack(t *testing.T) {
+	runner := &slotRunner{}
+	home, member, src := handBackRig(t, runner)
+	home.target.FilesWait = 10 * time.Millisecond
+	member.b.place.client.Transport = dropFiles{http.DefaultTransport}
+	write(t, src, "a.txt", "dirty\n")
+	a := member.request(t, src, true, "sh", "-c", "true")
+	r := waitRun(t, member, a.Run.ID)
+	if r.State != wire.VerifyPassed || r.Machine != "mba" || r.Reason != "Ran here. mbp could not run it: The files did not arrive." || runner.locals() != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if got := homeRun(t, home, a.Run.ID, wire.VerifyPassed); got.State != wire.VerifyPassed || got.Machine != "mba" {
+		t.Fatalf("home: %+v", got)
+	}
+}
+
+// dropFiles answers an upload of files with 202 and sends nothing.
+type dropFiles struct{ next http.RoundTripper }
+
+func (d dropFiles) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/files") {
+		return &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}
+	return d.next.RoundTrip(r)
+}
+
+func TestRemoteStartErrorHandsBack(t *testing.T) {
+	home, member, src := handBackRig(t, Exec{})
+	bin := t.TempDir()
+	if err := os.WriteFile(bin+"/only-here", []byte("#!/bin/sh\necho from here\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, err := member.b.Request(t.Context(), wire.VerifyRequest{Argv: []string{"only-here"}, Dir: src, Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}, Full: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+	}
+	r := waitRun(t, member, a.Run.ID)
+	if r.State != wire.VerifyPassed || r.Machine != "mba" || !strings.HasPrefix(r.Reason, "Ran here. mbp could not run it: The command only-here did not start: ") {
+		t.Fatalf("%+v", r)
+	}
+	if n := backFault(t, member, "mbp", "o/r"); n != wire.EnvFaultTool {
+		t.Fatalf("fault %q", n)
+	}
+	home.rows.mu.Lock()
+	defer home.rows.mu.Unlock()
+	if len(home.rows.runs) != 0 {
+		t.Fatalf("rows %+v", home.rows.runs)
+	}
+}
+
+// backFault gives the fault of the last hand back that n noted for a member and repo.
+func backFault(t *testing.T, n *node, machine, repo string) string {
+	t.Helper()
+	n.b.place.mu.Lock()
+	defer n.b.place.mu.Unlock()
+	return n.b.place.backs[machine+"\x00"+repo].fault
+}
+
+// The target is not home: the home is the asker. The hand back must not reach the home as an end state.
+func TestHandBackIsNotPending(t *testing.T) {
+	runner := &slotRunner{exit: 127, out: "no tool"}
+	hs, ms := newLateServer(t), newLateServer(t)
+	hg := &fakeGroup{self: "mbp", home: "mbp"}
+	mg := &fakeGroup{self: "mba", home: "mbp", homeBase: hs.URL, homeToken: "tok-mba"}
+	hg.addMember("mba", ms.URL)
+	mg.addMember("mbp", hs.URL)
+	now := time.Now()
+	hg.members[0].LastSeen, mg.members[0].LastSeen = &now, &now
+	asker := newNode(t, "mbp", hs, hg, runner, NewGit(), nil)
+	target := newNode(t, "mba", ms, mg, runner, NewGit(), nil)
+	target.take.Store(true)
+	src := repo(t)
+	git(t, src, "remote", "add", "origin", "https://github.com/o/r.git")
+	write(t, src, "a.txt", "dirty\n")
+
+	a := asker.request(t, src, true, "sh", "-c", "true")
+	if a.Run.Machine != "mba" {
+		t.Fatalf("placed on %q: %s", a.Run.Machine, a.Run.Reason)
+	}
+	r := waitRun(t, asker, a.Run.ID)
+	if r.State != wire.VerifyPassed || r.Machine != "mbp" || !strings.HasPrefix(r.Reason, "Ran here. mba could not run it: The command exited with 127") {
+		t.Fatalf("%+v", r)
+	}
+	got, err := target.ledger.Get(context.Background(), a.Run.ID)
+	if err != nil || got.State != wire.VerifyQueued || got.EnvFault != wire.EnvFaultExit || got.Machine != "mba" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if p, _ := target.ledger.Pending(context.Background(), 10); len(p) != 0 {
+		t.Fatalf("pending %+v", p)
+	}
+	if h := homeRun(t, asker, a.Run.ID, wire.VerifyPassed); h.State != wire.VerifyPassed || h.Machine != "mbp" {
+		t.Fatalf("home: %+v", h)
+	}
+}
+
+func TestHandBackWhenTheTargetIsHome(t *testing.T) {
+	runner := &slotRunner{exit: 127, out: "no tool"}
+	home, member, src := handBackRig(t, runner)
+	write(t, src, "a.txt", "dirty\n")
+	a := member.request(t, src, true, "sh", "-c", "true")
+	waitRun(t, member, a.Run.ID)
+	h := homeRun(t, home, a.Run.ID, wire.VerifyPassed)
+	if h.State != wire.VerifyPassed || h.Machine != "mba" || h.EnvFault != "" {
+		t.Fatalf("home: %+v", h)
 	}
 }

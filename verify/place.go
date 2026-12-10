@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path"
 	"slices"
@@ -30,6 +31,9 @@ const (
 	loadMaxReply  = 1 << 20
 )
 
+// handBackWait is how long a member that gave a run back gets no run of the same repo.
+const handBackWait = 10 * time.Minute
+
 // Placer picks the machine that runs a run.
 type Placer struct {
 	g       Members
@@ -37,6 +41,36 @@ type Placer struct {
 	client  *http.Client
 	clock   func() time.Time
 	Timeout time.Duration // for each load call; 0 is one second
+
+	mu    sync.Mutex
+	backs map[string]handBack // by machine and repo
+}
+
+// handBack is the last time that a member gave a run of a repo back.
+type handBack struct {
+	at    time.Time
+	fault string
+}
+
+// NoteHandBack records that a member gave a run of a repo back. Pick sends no run of that repo to it for 10 min.
+func (p *Placer) NoteHandBack(machine, repo, fault string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.backs == nil {
+		p.backs = map[string]handBack{}
+	}
+	p.backs[machine+"\x00"+repo] = handBack{at: p.clock(), fault: fault}
+}
+
+// gaveBack tells why a member gets no run of the repo: it gave one back in the last 10 min.
+func (p *Placer) gaveBack(machine, repo string, now time.Time) (note string, ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	h, found := p.backs[machine+"\x00"+repo]
+	if !found || now.Sub(h.at) >= handBackWait {
+		return "", false
+	}
+	return fmt.Sprintf("gave back a run of %s %d min ago (%s)", repo, int(now.Sub(h.at).Minutes()), h.fault), true
 }
 
 func NewPlacer(g Members, l *Ledger, client *http.Client, clock func() time.Time) *Placer {
@@ -174,6 +208,10 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 			continue
 		case m.LastSeen == nil || now.Sub(*m.LastSeen) > seenWithin:
 			notes[i] = "not seen for 5 min"
+			continue
+		}
+		if note, back := p.gaveBack(m.Machine, in.Repo, now); back {
+			notes[i] = note
 			continue
 		}
 		wg.Add(1)

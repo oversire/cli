@@ -70,7 +70,17 @@ type VerifyRun struct {
 	Toolchains  []VerifyToolchain `json:"toolchains,omitempty"`
 	Reason      string            `json:"reason,omitempty"`
 	Selection   *VerifySelection  `json:"selection,omitempty"`
+	EnvFault    string            `json:"envFault,omitempty"` // set by the machine that gave a placed run back to its requester
 }
+
+// The causes of a hand back (VerifyRun.EnvFault).
+const (
+	EnvFaultPrepare   = "prepare"
+	EnvFaultToolchain = "toolchain"
+	EnvFaultDeps      = "deps"
+	EnvFaultTool      = "tool"
+	EnvFaultExit      = "exit"
+)
 
 // Summary gives a copy with no Command, for answers to other members.
 func (r VerifyRun) Summary() VerifyRun {

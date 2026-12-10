@@ -515,3 +515,38 @@ func TestPickVersionKeepsTheRunHere(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestPickWaitsAfterAHandBack(t *testing.T) {
+	in := Input{Repo: "o/r", Toolchains: goTool}
+	mini, calls := counting(t, okLoad())
+	l, _ := testLedger(t)
+	g := &fakeGroup{self: "mbp"}
+	g.addMember("mini", mini.URL)
+	now, advance := fixedClock(t0)
+	p := NewPlacer(g, l, http.DefaultClient, now)
+	pick := func(repo string) Choice {
+		in := in
+		in.Repo = repo
+		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{})
+	}
+	if c := pick("o/r"); c.Machine != "mini" {
+		t.Fatalf("%+v", c)
+	}
+	p.NoteHandBack("mini", "o/r", wire.EnvFaultDeps)
+	advance(3 * time.Minute)
+	before := calls.Load()
+	if c := pick("o/r"); c.Machine != "" || c.Why != "mini: gave back a run of o/r 3 min ago (deps)" || calls.Load() != before {
+		t.Fatalf("%+v, load calls %d", c, calls.Load()-before)
+	}
+	if c := pick("o/other"); c.Machine != "mini" {
+		t.Fatalf("another repo: %+v", c)
+	}
+	advance(8 * time.Minute)
+	seen := t0.Add(11 * time.Minute)
+	g.mu.Lock()
+	g.members[0].LastSeen = &seen
+	g.mu.Unlock()
+	if c := pick("o/r"); c.Machine != "mini" {
+		t.Fatalf("after 10 min: %+v", c)
+	}
+}

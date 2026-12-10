@@ -332,3 +332,24 @@ func TestTakeHome(t *testing.T) {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
 }
+
+func TestFailOpenSkipsAHandedBackRun(t *testing.T) {
+	ctx := context.Background()
+	l, now := testLedger(t)
+	back := run("back", "k", wire.VerifyQueued, t0)
+	back.EnvFault = wire.EnvFaultDeps
+	_ = l.Add(ctx, back)
+	_ = l.Add(ctx, run("open", "k", wire.VerifyRunning, t0))
+	*now = t0.Add(30 * time.Minute)
+	got, err := l.FailOpen(ctx, t0.Add(30*time.Minute), "The daemon stopped.")
+	if err != nil || len(got) != 1 || got[0].ID != "open" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if r, _ := l.Get(ctx, "back"); r.State != wire.VerifyQueued || r.EnvFault != wire.EnvFaultDeps {
+		t.Fatalf("%+v", r)
+	}
+	// Prune drops the given-back run when it is old.
+	if n, err := l.Prune(ctx, t0.Add(time.Hour)); err != nil || n != 2 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+}

@@ -870,7 +870,7 @@ func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []str
 	}
 	rctx, cancel := context.WithCancel(b.base)
 	// The run has no waiter of this machine. The requester follows it, and Cancel stops it.
-	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, slot: slot, prepare: prepare,
+	l := &liveRun{run: run, argv: argv, env: env, relDir: relDir, slot: slot, prepare: prepare, placed: true,
 		waiters: map[string]bool{"remote": true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	b.mu.Lock()
 	b.live[run.ID] = l

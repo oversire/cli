@@ -49,6 +49,33 @@ func TestRunnerUsesTheRequestPath(t *testing.T) {
 	}
 }
 
+func TestExecChecksTheCommandBeforeTaskpolicy(t *testing.T) {
+	for _, bg := range []bool{false, true} {
+		res := Exec{}.Run(context.Background(), Spec{Dir: t.TempDir(), Argv: []string{"no-such-tool-x", "run"}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
+		if res.Exit != 127 || res.Err == nil {
+			t.Fatalf("background %v: %+v", bg, res)
+		}
+	}
+}
+
+func TestExecChecksAPathCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/plain", []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/ok", []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, bg := range []bool{false, true} {
+		for argv0, want := range map[string]int{"./nope": 127, "./plain": 126, dir + "/nope": 127, dir + "/plain": 126, "./ok": 0} {
+			res := Exec{}.Run(context.Background(), Spec{Dir: dir, Argv: []string{argv0}, Env: unixEnv, Out: &bytes.Buffer{}, Background: bg})
+			if res.Exit != want || (want != 0) != (res.Err != nil) {
+				t.Fatalf("%s background %v: %+v", argv0, bg, res)
+			}
+		}
+	}
+}
+
 func TestRunnerTimeout(t *testing.T) {
 	res := Exec{}.Run(context.Background(), Spec{Argv: []string{"sleep", "30"}, Env: unixEnv, Out: &bytes.Buffer{}, Timeout: 20 * time.Millisecond})
 	if !res.TimedOut || res.Cancelled {

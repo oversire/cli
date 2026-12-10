@@ -22,11 +22,13 @@ import (
 )
 
 const (
-	maxFilesTar  = 200 << 20        // the tar of the files that are not in a commit
-	noAnswerFor  = 90 * time.Second // then the run stays here
-	followWait   = 30 * time.Second
-	deletedList  = ".oversire-deleted"
-	hiddenPrefix = "refs/oversire/verify/"
+	maxFilesTar   = 200 << 20        // the tar of the files that are not in a commit
+	noAnswerFor   = 90 * time.Second // then the run stays here
+	followWait    = 30 * time.Second
+	deletedList   = ".oversire-deleted"
+	hiddenPrefix  = "refs/oversire/verify/"
+	handBackLines = 20 // the lines of the member log that the asker keeps after a hand back
+	handBackPages = 4  // the log pages that the asker reads for them
 )
 
 // repoPath gives the folder of a repo on a target: owner/name, or _/name for a repo with no origin.
@@ -313,6 +315,14 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 			return ctx.Err()
 		case err == nil:
 			last = b.clock()
+			if r.EnvFault != "" {
+				tail := b.remoteTail(ctx, base, token, id, handBackLines)
+				b.mu.Lock()
+				l.preface = tail
+				b.mu.Unlock()
+				b.place.NoteHandBack(machine, l.run.Repo, r.EnvFault)
+				return fmt.Errorf("Ran here. %s could not run it: %s", machine, r.Reason)
+			}
 			if r.State.Done() {
 				b.endRemote(ctx, l, r)
 				return nil
@@ -330,6 +340,37 @@ func (b *Broker) followRemote(ctx context.Context, l *liveRun, base, token strin
 		case <-ctx.Done():
 		}
 	}
+}
+
+// remoteTail reads the log of a run on a member and gives its last lines, with a header. An error gives "".
+func (b *Broker) remoteTail(ctx context.Context, base, token, id string, lines int) string {
+	var data string
+	var after int64
+	for range handBackPages {
+		cctx, cancel := context.WithTimeout(ctx, callTimeout)
+		var lg wire.VerifyLog
+		_, err := doJSON(cctx, b.place.client, http.MethodGet, base+"/v1/verify/runs/"+url.PathEscape(id)+"/log", url.Values{"after": {fmt.Sprint(after)}}, token, false, nil, &lg)
+		cancel()
+		if err != nil {
+			return ""
+		}
+		data += lg.Data
+		if lg.Data == "" || lg.Done {
+			break
+		}
+		after = lg.Next
+	}
+	if strings.TrimSpace(data) == "" {
+		return ""
+	}
+	b.mu.Lock()
+	machine := ""
+	if l := b.live[id]; l != nil {
+		machine = l.remote
+	}
+	b.mu.Unlock()
+	all := strings.Split(strings.TrimRight(data, "\n"), "\n")
+	return fmt.Sprintf("--- %s could not run it. Its log: ---\n%s", machine, strings.Join(all[max(0, len(all)-lines):], "\n"))
 }
 
 // cancelRemote tells the target to stop a run. It does not wait for the answer.

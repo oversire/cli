@@ -3,8 +3,13 @@ package verify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -15,6 +20,30 @@ type Spec struct {
 	Out        io.Writer
 	Timeout    time.Duration // 0: no limit
 	Background bool
+}
+
+// check tells if the command can start. A bare name must be in the PATH of the env.
+// A path is tested from Dir. The exit is 127 for a missing file and 126 for a file that cannot run.
+func (s Spec) check() (exit int, err error) {
+	name := s.Argv[0]
+	if !strings.ContainsAny(name, "/"+string(filepath.Separator)) {
+		if _, err := lookPath(name, envValue(s.Env, "PATH")); err != nil {
+			return 127, err
+		}
+		return 0, nil
+	}
+	p := name
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(s.Dir, p)
+	}
+	st, err := os.Stat(p)
+	switch {
+	case err != nil:
+		return 127, fmt.Errorf("The command %s does not exist.", name)
+	case st.IsDir() || runtime.GOOS != "windows" && st.Mode()&0o111 == 0:
+		return 126, fmt.Errorf("The command %s cannot run.", name)
+	}
+	return 0, nil
 }
 
 // Result is how a command ended. Exit is 127 when the command did not start.
@@ -35,6 +64,9 @@ type Exec struct{}
 func (Exec) Run(ctx context.Context, s Spec) Result {
 	if len(s.Argv) == 0 {
 		return Result{Exit: 127, Err: errors.New("The command is empty.")}
+	}
+	if exit, err := s.check(); err != nil {
+		return Result{Exit: exit, Err: err}
 	}
 	argv := s.Argv
 	if s.Background {

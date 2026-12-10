@@ -312,8 +312,9 @@ func (l *Ledger) Answer(ctx context.Context, run string, a wire.VerifyAnswer, ma
 }
 
 // FailOpen sets each queued or running run that was queued before cutoff to error with reason. It gives the runs.
+// A run that this machine gave back stays as it is.
 func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) ([]wire.VerifyRun, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE state IN (?, ?) AND queued < ?`,
+	rows, err := l.db.QueryContext(ctx, `SELECT body FROM runs WHERE state IN (?, ?) AND queued < ? AND json_extract(body, '$.envFault') IS NULL`,
 		string(wire.VerifyQueued), string(wire.VerifyRunning), cutoff.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -345,8 +346,10 @@ func (l *Ledger) FailOpen(ctx context.Context, cutoff time.Time, reason string) 
 }
 
 // Prune deletes the ended runs from before the cutoff, with their answers. It gives the number of runs.
+// A run that this machine gave back has no end time. It goes by its queue time.
 func (l *Ledger) Prune(ctx context.Context, before time.Time) (int, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT id FROM runs WHERE ended IS NOT NULL AND ended < ?`, before.UnixMilli())
+	rows, err := l.db.QueryContext(ctx, `SELECT id FROM runs WHERE ended IS NOT NULL AND ended < ?1
+		OR ended IS NULL AND queued < ?1 AND json_extract(body, '$.envFault') IS NOT NULL`, before.UnixMilli())
 	if err != nil {
 		return 0, err
 	}

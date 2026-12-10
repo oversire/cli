@@ -122,6 +122,8 @@ type liveRun struct {
 	graceUntil time.Time
 	reason     string // why the broker stops the run
 	remote     string // the machine that runs it; "" is this machine
+	placed     bool   // another machine placed the run here
+	preface    string // the text at the top of the local log, after a hand back
 	in         Input  // for a run that goes to another machine
 	remoteEnv  map[string]string
 	install    []wire.VerifyToolchain                                            // the pins that the target installs first
@@ -528,6 +530,14 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		}
 	}
 	defer release()
+	// A placed run goes back to its requester. A local run ends as an error.
+	fail := func(fault, why string) {
+		if l.placed {
+			b.handBack(l, fault, why)
+			return
+		}
+		b.end(l, wire.VerifyError, nil, why)
+	}
 	var cleanup func()
 	if l.prepare != nil {
 		dir, c, err := l.prepare(ctx)
@@ -535,7 +545,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 			if ctx.Err() != nil {
 				b.end(l, wire.VerifyCancelled, nil, "")
 			} else {
-				b.end(l, wire.VerifyError, nil, err.Error())
+				fail(wire.EnvFaultPrepare, err.Error())
 			}
 			return
 		}
@@ -552,13 +562,13 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		if ctx.Err() != nil {
 			b.end(l, wire.VerifyCancelled, nil, "")
 		} else {
-			b.end(l, wire.VerifyError, nil, err.Error())
+			fail(wire.EnvFaultToolchain, err.Error())
 		}
 		return
 	}
 	env, err := b.pinnedEnv(ctx, run.Toolchains, env)
 	if err != nil {
-		b.end(l, wire.VerifyError, nil, "Cannot put the pinned tools on the PATH: "+err.Error())
+		fail(wire.EnvFaultToolchain, "Cannot put the pinned tools on the PATH: "+err.Error())
 		return
 	}
 	now := b.clock()
@@ -576,6 +586,12 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	if err != nil {
 		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
 		return
+	}
+	b.mu.Lock()
+	preface := l.preface
+	b.mu.Unlock()
+	if preface != "" {
+		_, _ = io.WriteString(w, preface+"\n")
 	}
 	dir, out := runDir(running.Dir, l.relDir), &pokeWriter{w: w, b: b, l: l}
 	spec := Spec{Dir: dir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background}
@@ -596,13 +612,51 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyCancelled, &exit, "")
 	case res.TimedOut:
 		b.end(l, wire.VerifyTimedOut, &exit, fmt.Sprintf("The run passed the limit of %d min.", int(b.o.Timeout.Minutes())))
+	case res.Err != nil && l.placed:
+		b.handBack(l, wire.EnvFaultTool, fmt.Sprintf("The command %s did not start: %v", l.argv[0], res.Err))
 	case res.Err != nil:
 		b.end(l, wire.VerifyError, nil, "Cannot run the command: "+res.Err.Error())
+	case l.placed && (exit == 126 || exit == 127 || exit == 128):
+		why := fmt.Sprintf("The command exited with %d.", exit)
+		if last, _ := b.logs.Tail(running.ID, 1); last != "" {
+			why = fmt.Sprintf("The command exited with %d: %s", exit, last)
+		}
+		b.handBack(l, wire.EnvFaultExit, why)
 	case res.Exit == 0:
 		b.end(l, wire.VerifyPassed, &exit, "")
 	default:
 		b.end(l, wire.VerifyFailed, &exit, "")
 	}
+}
+
+// handBack gives a placed run back to its requester. The record goes to queued with the fault, and the requester runs the command itself.
+// The machine stays this one, so the log route reads the local log. The home gets no end state, and no row or end hook runs.
+func (b *Broker) handBack(l *liveRun, fault, why string) {
+	ctx := context.WithoutCancel(b.base)
+	b.mu.Lock()
+	run := l.run
+	run.State, run.EnvFault, run.Reason = wire.VerifyQueued, fault, why
+	run.StartedAt, run.EndedAt, run.Exit = nil, nil, nil
+	b.mu.Unlock()
+	if err := b.ledger.Update(ctx, run); err != nil {
+		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+	} else if b.home != nil && !b.home.IsHome() {
+		if err := b.ledger.MarkSynced(ctx, run); err != nil {
+			b.log.Warn("verify: cannot mark the run", "run", run.ID, "err", err)
+		}
+	}
+	b.mu.Lock()
+	delete(b.live, run.ID)
+	if b.flights[l.flight] == l {
+		delete(b.flights, l.flight)
+	}
+	l.run = run
+	b.mu.Unlock()
+	if b.notify != nil {
+		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
+	}
+	b.poke(l)
+	close(l.done)
 }
 
 // ensurePins installs each pinned mise tool and Go toolchain of the run that is not here, one at a time, within the limit.

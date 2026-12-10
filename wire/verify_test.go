@@ -95,3 +95,13 @@ func TestHookSettingsWithoutVerifyRedirect(t *testing.T) {
 		t.Fatalf("verify.json: %v %+v", err, set)
 	}
 }
+
+func TestVerifyHandedBackFixtureHasTheFault(t *testing.T) {
+	var r VerifyRun
+	if err := Decode(fixtures(t, "verify-run")["handed-back.json"], &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.State != VerifyQueued || r.EnvFault != EnvFaultDeps || r.Reason == "" {
+		t.Fatalf("%+v", r)
+	}
+}
