@@ -418,10 +418,10 @@ func (b *Broker) answerClaim(ans wire.VerifyClaimAnswer) (a wire.VerifyRunAnswer
 	return a, false
 }
 
-// remoteEnv keeps the env vars that the key covers. Other vars stay on this machine.
+// remoteEnv keeps the env vars that the key covers, and GOOS and GOARCH. Other vars stay on this machine.
 func (b *Broker) remoteEnv(env map[string]string) map[string]string {
 	out := map[string]string{}
-	for _, n := range b.envNames() {
+	for _, n := range append(slices.Clone(b.envNames()), crossEnv...) {
 		if v, ok := env[n]; ok {
 			out[n] = v
 		}

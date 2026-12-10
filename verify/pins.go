@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -159,7 +160,7 @@ func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[
 		goLine, tc := goDirectives(f)
 		fmt.Fprintf(&salt, "\x00%s go=%s toolchain=%s", f, goLine, tc)
 		if goPinPattern.MatchString(tc) && (cur == "" || cur == tc) {
-			return wire.VerifyToolchain{Name: "go", Version: tc + " " + runtime.GOOS + " " + runtime.GOARCH, Source: filepath.Base(f)}
+			return wire.VerifyToolchain{Name: "go", Version: tc + " " + goEnv(env, "GOOS", runtime.GOOS) + " " + goEnv(env, "GOARCH", runtime.GOARCH), Source: filepath.Base(f)}
 		}
 	}
 	var pairs []string
@@ -167,6 +168,18 @@ func (t *Toolchains) goToolchain(ctx context.Context, root, dir string, env map[
 		pairs = envPairs(env)
 	}
 	return wire.VerifyToolchain{Name: "go", Version: t.probe(ctx, toolGo, dir, pairs, salt.String())}
+}
+
+// crossEnv are the env vars that pick the target of a Go build. A run on another machine gets them too.
+var crossEnv = []string{"GOOS", "GOARCH"}
+
+// goEnv gives name from the request env, else from the env of the daemon when the request has none, else def.
+func goEnv(env map[string]string, name, def string) string {
+	v := os.Getenv(name)
+	if env != nil {
+		v = env[name]
+	}
+	return cmp.Or(v, def)
 }
 
 // goFiles are the files that can pin Go, in order: go.work in root, go.mod in dir, go.mod in root.

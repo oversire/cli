@@ -265,7 +265,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	names := t.b.envNames()
 	env := os.Environ()
 	for _, k := range slices.Sorted(mapKeys(rem.Env)) {
-		if !slices.Contains(names, k) {
+		if !slices.Contains(names, k) && !slices.Contains(crossEnv, k) {
 			server.WriteError(w, http.StatusConflict, "The env differs.")
 			return
 		}

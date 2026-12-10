@@ -320,3 +320,19 @@ func TestKeyLinkIntoASubfolder(t *testing.T) {
 		t.Fatalf("linked %+v", in.Linked)
 	}
 }
+
+func TestKeyDiffersByGOOS(t *testing.T) {
+	dir := repo(t)
+	k := NewKeyer(NewGit(), (&fakeTools{}).toolchains(), t.TempDir())
+	write(t, dir, "go.mod", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.5\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "mod")
+	linux := input(t, k, dir, map[string]string{"GOOS": "linux"})
+	windows := input(t, k, dir, map[string]string{"GOOS": "windows"})
+	if linux.Key() == windows.Key() {
+		t.Fatal("GOOS does not change the key of a pinned Go repo")
+	}
+	if again := input(t, k, dir, map[string]string{"GOOS": "linux"}); again.Key() != linux.Key() {
+		t.Fatal("the same request gives the same key")
+	}
+}
