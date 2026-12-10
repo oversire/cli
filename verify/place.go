@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +21,13 @@ type Members interface {
 }
 
 const (
-	heavyMedian  = 60 * time.Second
-	heavySample  = 10
-	seenWithin   = 5 * time.Minute
-	loadTimeout  = time.Second
-	loadMaxReply = 1 << 20
+	heavyMedian   = 60 * time.Second
+	fullMedian    = 30 * time.Second // the tool median that makes a full suite heavy
+	commandPasses = 3                // the passes of a command that give its own median
+	heavySample   = 10
+	seenWithin    = 5 * time.Minute
+	loadTimeout   = time.Second
+	loadMaxReply  = 1 << 20
 )
 
 // Placer picks the machine that runs a run.
@@ -43,14 +46,55 @@ func NewPlacer(g Members, l *Ledger, client *http.Client, clock func() time.Time
 	return &Placer{g: g, l: l, client: client, clock: clock}
 }
 
-// Heavy is true for a run that was asked with --full, or when the median of the last 10 passes of the repo and tool is 60 s or more.
+// Heavy is true for a run that was asked with --full. Else it is true when the median of the last 10 passes of the same command is 60 s or more.
+// A command with fewer than 3 passes uses the median of the repo and tool. A full suite (see fullSuite) is heavy from 30 s.
 func (p *Placer) Heavy(ctx context.Context, in Input, full bool) bool {
 	if full {
 		return true
 	}
+	if d, err := p.l.PassDurationsFor(ctx, in.Repo, joinArgv(in.Argv), heavySample); err == nil && len(d) >= commandPasses {
+		return time.Duration(median(d))*time.Millisecond >= heavyMedian
+	}
 	tool, _ := Describe(in.Argv)
 	d, err := p.l.PassDurations(ctx, in.Repo, tool, heavySample)
-	return err == nil && time.Duration(median(d))*time.Millisecond >= heavyMedian
+	if err != nil {
+		return false
+	}
+	m := time.Duration(median(d)) * time.Millisecond
+	return m >= heavyMedian || m >= fullMedian && fullSuite(in.Argv)
+}
+
+// fullSuite tells if a command runs all tests. Go has a `...` package. Swift has no --filter or --skip.
+// Other known test commands have no argument after the tool words. A flag value counts as an argument, so the answer is false then.
+func fullSuite(argv []string) bool {
+	tool, build := Describe(argv)
+	if build || len(argv) == 0 {
+		return false
+	}
+	args := argv[1:]
+	switch tool {
+	case "go test", "go vet":
+		return slices.ContainsFunc(args, func(a string) bool { return strings.HasSuffix(a, "...") })
+	case "swift test":
+		return !slices.ContainsFunc(args, func(a string) bool {
+			return a == "--filter" || a == "--skip" || strings.HasPrefix(a, "--filter=") || strings.HasPrefix(a, "--skip=")
+		})
+	}
+	if _, ok := classify(path.Base(argv[0]), args); !ok {
+		return false
+	}
+	// Describe gives "<program> <action>" or the program alone.
+	skip := len(strings.Fields(tool)) - 1
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "-"):
+		case skip > 0:
+			skip--
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type candidate struct {

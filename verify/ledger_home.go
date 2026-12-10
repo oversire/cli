@@ -248,9 +248,14 @@ func (l *Ledger) MarkSynced(ctx context.Context, runs ...wire.VerifyRun) error {
 
 // PassDurations gives the run times in ms of the newest passed runs of a repo and tool, newest first.
 func (l *Ledger) PassDurations(ctx context.Context, repo, tool string, limit int) ([]int64, error) {
+	return l.passDurations(ctx, `json_extract(body, '$.tool') = ?`, repo, tool, limit)
+}
+
+// passDurations reads the durations of the passed runs of a repo that match one body field.
+func (l *Ledger) passDurations(ctx context.Context, field, repo, value string, limit int) ([]int64, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT json_extract(body, '$.durationMs') FROM runs
-		WHERE repo = ? AND state = ? AND json_extract(body, '$.tool') = ? ORDER BY ended DESC, id DESC LIMIT ?`,
-		repo, string(wire.VerifyPassed), tool, limit)
+		WHERE repo = ? AND state = ? AND `+field+` ORDER BY ended DESC, id DESC LIMIT ?`,
+		repo, string(wire.VerifyPassed), value, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +269,11 @@ func (l *Ledger) PassDurations(ctx context.Context, repo, tool string, limit int
 		out = append(out, d.Int64)
 	}
 	return out, rows.Err()
+}
+
+// PassDurationsFor gives the run times in ms of the newest passed runs of a repo with this command text, newest first.
+func (l *Ledger) PassDurationsFor(ctx context.Context, repo, command string, limit int) ([]int64, error) {
+	return l.passDurations(ctx, `json_extract(body, '$.command') = ?`, repo, command, limit)
 }
 
 // median gives the middle value of d, or 0 for an empty list.

@@ -18,7 +18,7 @@ func TestHeavyByFullAndMedian(t *testing.T) {
 	ctx := context.Background()
 	l, _ := testLedger(t)
 	p := NewPlacer(&fakeGroup{self: "mbp"}, l, http.DefaultClient, nil)
-	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./..."}}
+	in := Input{Repo: "o/r", Argv: []string{"go", "test", "./a"}}
 	if !p.Heavy(ctx, in, true) {
 		t.Fatal("--full is heavy")
 	}
