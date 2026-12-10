@@ -577,7 +577,17 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyError, nil, "Cannot write the log: "+err.Error())
 		return
 	}
-	res := b.runner.Run(ctx, Spec{Dir: runDir(running.Dir, l.relDir), Argv: l.argv, Env: env, Out: &pokeWriter{w: w, b: b, l: l}, Timeout: b.o.Timeout, Background: b.o.Background})
+	dir, out := runDir(running.Dir, l.relDir), &pokeWriter{w: w, b: b, l: l}
+	spec := Spec{Dir: dir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background}
+	watch := &linkWatch{w: out}
+	spec.Out = watch
+	res := b.runner.Run(ctx, spec)
+	// A slot keeps its build folder between trees. After a link error, build again from clean, one time.
+	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, dir) {
+		_, _ = io.WriteString(out, "\nVerify: link error in the slot. The build folder is removed and the run starts again.\n")
+		spec.Out = out
+		res = b.runner.Run(ctx, spec)
+	}
 	_ = w.Close()
 	release()
 	exit := res.Exit

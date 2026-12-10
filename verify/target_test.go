@@ -874,3 +874,29 @@ func TestTargetPruneClearsLinkWorktrees(t *testing.T) {
 		t.Fatalf("after: %d", n)
 	}
 }
+
+// A slot checkout writes each changed file with a new mtime. SwiftPM and Go then see the change.
+func TestSlotCheckoutTouchesChangedFiles(t *testing.T) {
+	mirror := repo(t)
+	first := git(t, mirror, "rev-parse", "HEAD")
+	write(t, mirror, "a.txt", "two\n")
+	git(t, mirror, "commit", "-q", "-am", "second")
+	second := git(t, mirror, "rev-parse", "HEAD")
+	tg := &Target{git: NewGit(), mirrors: map[string]*sync.Mutex{}}
+	slot := filepath.Join(t.TempDir(), "slot")
+	ctx := context.Background()
+	if err := tg.checkout(ctx, mirror, slot, first); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(slot, "a.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := tg.checkout(ctx, mirror, slot, second); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(slot, "a.txt"))
+	if err != nil || !st.ModTime().After(old.Add(time.Minute)) {
+		t.Fatalf("the changed file keeps its old mtime: %v %v", st, err)
+	}
+}
