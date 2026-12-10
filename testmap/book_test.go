@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +173,28 @@ func TestPutSettingsChecksLinks(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "is not owner/name or a path such as ../name.") {
 			t.Fatalf("%q: %v", l, err)
 		}
+	}
+}
+
+func TestBookSettingsPins(t *testing.T) {
+	b := openBook(t)
+	got, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Pins: []string{"node@22.19.0", "golangci-lint@2.14.0", "npm:@biomejs/biome@1.9.4"}}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"golangci-lint@2.14.0", "node@22.19.0", "npm:@biomejs/biome@1.9.4"}
+	if !slices.Equal(got.Pins, want) {
+		t.Fatalf("pins %v", got.Pins)
+	}
+	back, err := b.Settings("o/m")
+	if err != nil || !slices.Equal(back.Pins, want) {
+		t.Fatalf("%+v %v", back, err)
+	}
+	if _, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Pins: []string{}}, human); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	if err := b.db.QueryRow(`SELECT body FROM settings WHERE repo = ?`, "o/m").Scan(&body); err != nil || strings.Contains(body, "pins") {
+		t.Fatalf("%s %v", body, err)
 	}
 }

@@ -1,0 +1,9 @@
+{
+  "repo": "trebi/trebi",
+  "pushCheck": "warn",
+  "jobs": [],
+  "pins": [
+    "golangci-lint@2.14.0",
+    "npm:@biomejs/biome@1.9.4"
+  ]
+}

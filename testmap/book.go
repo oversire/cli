@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ var (
 
 const (
 	maxJobs       = 50
+	maxPins       = 32
 	keepRevisions = 100
 	keepSuspects  = 35 * 24 * time.Hour
 )
@@ -494,12 +496,40 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l)
 		}
 	}
+	var err error
+	if s.Pins, err = normalizePins(s.Pins); err != nil {
+		return s, fmt.Errorf("%w %s", ErrInvalid, err)
+	}
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}
 	}
 	now := b.now().UTC()
 	s.UpdatedAt = &now
 	return s, b.saveSettings(s)
+}
+
+// normalizePins checks each pin and gives the list as name@version, sorted by tool. An empty list is nil.
+func normalizePins(pins []string) ([]string, error) {
+	if len(pins) > maxPins {
+		return nil, fmt.Errorf("Give at most %d pins.", maxPins)
+	}
+	var parsed []wire.VerifyToolchain
+	for _, p := range pins {
+		t, err := wire.ParseVerifyPin(p)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(parsed, func(x wire.VerifyToolchain) bool { return x.Name == t.Name }) {
+			return nil, fmt.Errorf("The tool %s has two pins.", t.Name)
+		}
+		parsed = append(parsed, t)
+	}
+	slices.SortFunc(parsed, func(a, b wire.VerifyToolchain) int { return strings.Compare(a.Name, b.Name) })
+	var out []string
+	for _, t := range parsed {
+		out = append(out, t.Name+"@"+t.Version)
+	}
+	return out, nil
 }
 
 var linkSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)

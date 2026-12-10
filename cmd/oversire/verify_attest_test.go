@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -222,5 +223,78 @@ func TestVerifyRepoLinks(t *testing.T) {
 	stored.Links = []string{"o/keep"}
 	if err := run("--link", "bad"); err == nil || !strings.Contains(err.Error(), "is not owner/name") || stored.Links[0] != "o/keep" {
 		t.Fatalf("%v %+v", err, stored)
+	}
+}
+
+func TestVerifyRepoPins(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}, Pins: []string{"node@20.1.0"}}
+	puts := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		s := stored
+		s.Repo = r.URL.Query().Get("repo")
+		_ = json.NewEncoder(w).Encode(s)
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		puts++
+		stored = wire.VerifyRepoSettings{}
+		_ = json.NewDecoder(r.Body).Decode(&stored)
+		_ = json.NewEncoder(w).Encode(stored)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	run := func(args ...string) error {
+		return c.verify(context.Background(), append([]string{"repo", "--repo", "o/r"}, args...))
+	}
+	if err := run(); err != nil || !strings.Contains(out.String(), "pins node@20.1.0") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := run("--pin", "golangci-lint@2.14.0", "--pin", "node@22.19.0"); err != nil || !slices.Equal(stored.Pins, []string{"golangci-lint@2.14.0", "node@22.19.0"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if !strings.Contains(out.String(), "pins golangci-lint@2.14.0, node@22.19.0") {
+		t.Fatal(out.String())
+	}
+	if err := run("--unpin", "node"); err != nil || !slices.Equal(stored.Pins, []string{"golangci-lint@2.14.0"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run("--pin", "none", "--pin", "x@1.2.3"); err != nil || !slices.Equal(stored.Pins, []string{"x@1.2.3"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run("--pin", "none"); err != nil || stored.Pins != nil {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	puts = 0
+	stored.Pins = []string{"node@20.1.0"}
+	if err := run("--pin", "node@22"); vExit(t, err) != exitVerifyUsage || puts != 0 {
+		t.Fatalf("%v puts %d", err, puts)
+	}
+}
+
+func TestApplyPins(t *testing.T) {
+	for name, tc := range map[string]struct {
+		have, pins, unpins, want []string
+	}{
+		"add":             {nil, []string{"a@1.0.0"}, nil, []string{"a@1.0.0"}},
+		"replace":         {[]string{"a@1.0.0"}, []string{"a@2.0.0"}, nil, []string{"a@2.0.0"}},
+		"none":            {[]string{"a@1.0.0"}, []string{"none"}, nil, nil},
+		"none then add":   {[]string{"a@1.0.0"}, []string{"none", "b@1.0.0"}, nil, []string{"b@1.0.0"}},
+		"unpin":           {[]string{"a@1.0.0", "b@1.0.0"}, nil, []string{"a"}, []string{"b@1.0.0"}},
+		"unpin unknown":   {[]string{"a@1.0.0"}, nil, []string{"z"}, []string{"a@1.0.0"}},
+		"unpin after pin": {nil, []string{"a@1.0.0"}, []string{"a"}, nil},
+		"sort":            {[]string{"z@1.0.0"}, []string{"m@1.0.0", "a@1.0.0"}, nil, []string{"a@1.0.0", "m@1.0.0", "z@1.0.0"}},
+		"scoped name":     {nil, []string{"npm:@biomejs/biome@1.9.4"}, nil, []string{"npm:@biomejs/biome@1.9.4"}},
+		"unpin scoped":    {[]string{"npm:@biomejs/biome@1.9.4"}, nil, []string{"npm:@biomejs/biome"}, nil},
+	} {
+		got, err := applyPins(tc.have, tc.pins, tc.unpins)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	if _, err := applyPins(nil, []string{"node@22"}, nil); err == nil || !strings.Contains(err.Error(), "needs an exact version") {
+		t.Fatal(err)
 	}
 }

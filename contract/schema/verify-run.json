@@ -40,7 +40,7 @@
           "type": "string"
         },
         "source": {
-          "description": "mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.",
+          "description": "mise, settings, go.mod, go.work or .xcode-version when a file of the repo or the repo settings pin the version.",
           "type": "string"
         }
       },
@@ -663,6 +663,14 @@
         "prepare": {
           "description": "A shell command that a member runs in the main checkout after the lockfiles install. It runs again only when the command or a lockfile changes, or on a fresh run.",
           "type": "string"
+        },
+        "pins": {
+          "description": "Tool pins for Verify, as tool@version with an exact version (2.14.0). The machine of the run installs each one with mise and puts its bin folders first on the PATH. A pin of the same tool in the mise config of the repo wins.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^@\\s]\\S*@[0-9]+\\.[0-9]+\\.[0-9]+$"
+          }
         },
         "updatedAt": {
           "$ref": "#/$defs/Date"

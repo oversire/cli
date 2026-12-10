@@ -26,7 +26,6 @@ const (
 var (
 	miseFiles      = []string{"mise.toml", ".mise.toml", ".tool-versions"}
 	goPinPattern   = regexp.MustCompile(`^go[0-9]\S*$`)
-	exactVersion   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 	goInstallable  = regexp.MustCompile(`^go1\.(\d+)`)
 	minGoToolchain = 21 // the first Go that downloads a toolchain
 )
@@ -76,7 +75,7 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 	for _, x := range tools {
 		switch {
 		case !inside(root, x.Source):
-		case !x.Installed && exactVersion.MatchString(x.Requested):
+		case !x.Installed && wire.IsExactVersion(x.Requested):
 			pins = append(pins, wire.VerifyToolchain{Name: x.Name, Version: x.Requested, Source: miseSource})
 		case !x.Installed:
 			t.warn(root+"\x00"+x.Name+"\x00"+x.Version, "not installed", "A pinned tool is not installed. Run `mise install` in the repo.",
@@ -89,6 +88,26 @@ func (t *Toolchains) misePins(ctx context.Context, root, dir string) []wire.Veri
 	t.pins[key] = cachedTools{at: t.now(), tools: pins}
 	t.mu.Unlock()
 	return pins
+}
+
+// withSettings adds the pins of the repo settings to the pins of the mise config. A mise pin of the same tool wins.
+// It never calls mise.
+func (t *Toolchains) withSettings(root string, mise, settings []wire.VerifyToolchain) []wire.VerifyToolchain {
+	out := slices.Clone(mise)
+	for _, s := range settings {
+		if slices.ContainsFunc(mise, func(p wire.VerifyToolchain) bool { return p.Name == s.Name }) {
+			t.warn(root+"\x00"+s.Name, "settings pin",
+				"The mise config of the repo pins "+s.Name+". Verify ignores the pin of the repo settings.", "root", root, "tool", s.Name)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// isMisePin is true for a pin that mise installs: from the mise config of the repo, or from the repo settings.
+func isMisePin(p wire.VerifyToolchain) bool {
+	return p.Source == miseSource || p.Source == wire.PinSourceSettings
 }
 
 // miseInstalled lists each installed mise version. The answer stays for 30 s: a load call has a limit of 1 s.
@@ -221,7 +240,7 @@ func envPairs(env map[string]string) []string {
 	return out
 }
 
-// Env puts the pins of a key in env: the bin folders of the mise pins come first in PATH, a Go pin sets GOTOOLCHAIN
+// Env puts the pins of a key in env: the bin folders of the mise and settings pins come first in PATH, a Go pin sets GOTOOLCHAIN
 // (an env that sets it to a value keeps that value), and an Xcode pin sets DEVELOPER_DIR.
 // It fails when a pinned version is not installed.
 func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env []string) ([]string, error) {
@@ -229,14 +248,14 @@ func (t *Toolchains) Env(ctx context.Context, pins []wire.VerifyToolchain, env [
 	var bins []string
 	for _, p := range pins {
 		switch {
-		case p.Source == miseSource:
+		case isMisePin(p):
 			m, ok := t.mise()
 			if !ok {
-				return nil, fmt.Errorf("%s %s (mise) needs mise, which is not found.", p.Name, p.Version)
+				return nil, fmt.Errorf("%s %s (%s) needs mise, which is not found.", p.Name, p.Version, p.Source)
 			}
 			paths, err := m.BinPaths(ctx, p.Name, p.Version)
 			if err != nil || len(paths) == 0 {
-				return nil, fmt.Errorf("%s %s (mise) is not installed.", p.Name, p.Version)
+				return nil, fmt.Errorf("%s %s (%s) is not installed.", p.Name, p.Version, p.Source)
 			}
 			bins = append(bins, paths...)
 		case p.Name == "go" && (p.Source == "go.mod" || p.Source == "go.work"):
@@ -321,11 +340,11 @@ func (t *Toolchains) Installs(ctx context.Context) []string {
 }
 
 // Install makes one pinned toolchain available here. installed is false when it was there already.
-// A mise pin runs `mise install`. A Go pin runs the go command with GOTOOLCHAIN=<pin>, which downloads the toolchain.
+// A mise pin or a settings pin runs `mise install`. A Go pin runs the go command with GOTOOLCHAIN=<pin>, which downloads the toolchain.
 // The limit comes from ctx.
 func (t *Toolchains) Install(ctx context.Context, pin wire.VerifyToolchain) (installed bool, err error) {
 	switch {
-	case pin.Source == miseSource:
+	case isMisePin(pin):
 		return t.miseInstall(ctx, pin)
 	case pin.Name == "go" && (pin.Source == "go.mod" || pin.Source == "go.work"):
 		v, _, _ := strings.Cut(pin.Version, " ")

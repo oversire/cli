@@ -326,15 +326,15 @@ func (p *Placer) load(ctx context.Context, machine string) (*wire.VerifyLoad, st
 }
 
 // missingToolchains gives the toolchains of the key that the machine does not have. The package manager is not a machine toolchain.
-// A mise pin needs the same installed version. A Go pin needs a go: GOTOOLCHAIN makes the go command download the pin in the run.
+// A mise pin or a settings pin needs the same installed version. A Go pin needs a go: GOTOOLCHAIN makes the go command download the pin in the run.
 // Other toolchains need an equal name and version.
-// A pin that is not there, and that a manager in installs can install, is in install and not in missing: mise installs a mise pin, go a Go pin.
+// A pin that is not there, and that a manager in installs can install, is in install and not in missing: mise installs a mise pin and a settings pin, go a Go pin.
 // An Xcode pin is never installable.
 func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (missing, install []wire.VerifyToolchain) {
 	for _, w := range want {
 		switch {
 		case w.Name == "packageManager" || covers(have, w):
-		case w.Source == miseSource && slices.Contains(installs, "mise"),
+		case isMisePin(w) && slices.Contains(installs, "mise"),
 			w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work") && slices.Contains(installs, "go"):
 			install = append(install, w)
 		default:
@@ -347,8 +347,8 @@ func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (mi
 func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {
 	return slices.ContainsFunc(have, func(h wire.VerifyToolchain) bool {
 		switch {
-		case w.Source == miseSource:
-			return h == w
+		case isMisePin(w):
+			return h.Source == miseSource && h.Name == w.Name && h.Version == w.Version
 		case w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work"):
 			return h.Name == "go" && h.Version != "missing" && h.Version != "unknown"
 		}

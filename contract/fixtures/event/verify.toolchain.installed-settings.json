@@ -1,0 +1,25 @@
+{
+  "seq": 516,
+  "id": "verify:vr_0a1b2c3d4e5f6071:golangci-lint:installed",
+  "at": "2026-12-03T10:00:41Z",
+  "seenAt": "2026-12-03T10:00:42Z",
+  "kind": "verify.toolchain.installed",
+  "item": "OVERSIRE-651",
+  "project": "oversire",
+  "repo": "oversire/cloud",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "verify",
+  "via": "verify",
+  "summary": "Installed golangci-lint 2.14.0 (settings) on mini in 12s",
+  "payload": {
+    "run": "vr_0a1b2c3d4e5f6071",
+    "repo": "oversire/cloud",
+    "tool": "golangci-lint",
+    "version": "2.14.0",
+    "source": "settings",
+    "machine": "mini",
+    "requester": "mbp",
+    "durationMs": 12000
+  }
+}

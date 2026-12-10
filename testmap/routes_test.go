@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -186,5 +187,38 @@ func TestPutRepoSettingsBadJobs(t *testing.T) {
 	s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{{Workflow: "CI", Job: "*", Commands: []string{}}}}
 	if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m", s, nil); code != http.StatusOK {
 		t.Fatalf("workflow %d", code)
+	}
+}
+
+func TestPutRepoSettingsBadPins(t *testing.T) {
+	r := newRoutesRig(t)
+	many := make([]string, 33)
+	for i := range many {
+		many[i] = fmt.Sprintf("tool%d@1.0.0", i)
+	}
+	for name, pins := range map[string][]string{
+		"range":      {"node@22"},
+		"no version": {"node"},
+		"daemon":     {"daemon@1.0.0"},
+		"two pins":   {"node@22.19.0", "node@20.1.0"},
+		"33 pins":    many,
+	} {
+		s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Pins: pins}
+		if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m", s, nil); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+}
+
+func TestRoutesSettingsPinsEvent(t *testing.T) {
+	r := newRoutesRig(t)
+	s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Pins: []string{"node@22.19.0", "golangci-lint@2.14.0"}}
+	for i := 0; i < 2; i++ {
+		if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m&project=OVERSIRE", s, nil); code != http.StatusOK {
+			t.Fatalf("%d", code)
+		}
+	}
+	if len(r.events.rows) != 1 || !strings.Contains(r.events.rows[0].Summary, "verify.pins") {
+		t.Fatalf("rows %+v", r.events.rows)
 	}
 }

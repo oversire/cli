@@ -122,9 +122,9 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	}
 	in := Input{Root: filepath.Clean(filepath.FromSlash(root)), Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
 	in.Repo = k.repoName(ctx, root)
-	var extra []string
+	var settings wire.VerifyRepoSettings
 	if k.Settings != nil {
-		extra = k.Settings(ctx, in.Repo).Links
+		settings = k.Settings(ctx, in.Repo)
 	}
 	var headTree string
 	if out, err := k.git.Run(ctx, root, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
@@ -135,10 +135,10 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	}
 	in.Clean = headTree != "" && in.Tree == headTree
 	if k.tools != nil {
-		in.Toolchains = k.tools.For(ctx, root, dir, req.Env)
+		in.Toolchains = k.tools.For(ctx, root, dir, req.Env, settingsPins(settings)...)
 	}
 	in.Locks = k.locks(ctx, root, dir)
-	if in.Links, in.Linked, err = k.links(ctx, root, dir, extra); err != nil {
+	if in.Links, in.Linked, err = k.links(ctx, root, dir, settings.Links); err != nil {
 		return Input{}, err
 	}
 	in.Env = map[string]string{}
@@ -152,6 +152,17 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		in.Env[n] = hex.EncodeToString(sum[:])
 	}
 	return in, nil
+}
+
+// settingsPins reads the pins of the repo settings. It skips a pin that does not parse.
+func settingsPins(s wire.VerifyRepoSettings) []wire.VerifyToolchain {
+	var out []wire.VerifyToolchain
+	for _, p := range s.Pins {
+		if t, err := wire.ParseVerifyPin(p); err == nil {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func (k *Keyer) repoName(ctx context.Context, root string) string {

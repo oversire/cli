@@ -688,7 +688,7 @@ func (b *Broker) handBack(l *liveRun, fault, why string) {
 	close(l.done)
 }
 
-// ensurePins installs each pinned mise tool and Go toolchain of the run that is not here, one at a time, within the limit.
+// ensurePins installs each pinned mise or settings tool and Go toolchain of the run that is not here, one at a time, within the limit.
 // A second run with the same pin waits for the install of the first. Call it with no lock held.
 func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.Duration) error {
 	tools := b.keyer.tools
@@ -698,7 +698,7 @@ func (b *Broker) ensurePins(ctx context.Context, run wire.VerifyRun, limit time.
 	lctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for _, pin := range run.Toolchains {
-		if pin.Source == xcodeSource || (pin.Source != miseSource && pin.Source != "go.mod" && pin.Source != "go.work") {
+		if pin.Source == xcodeSource || (!isMisePin(pin) && pin.Source != "go.mod" && pin.Source != "go.work") {
 			continue
 		}
 		start := b.clock()

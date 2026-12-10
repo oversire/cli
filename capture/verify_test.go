@@ -195,3 +195,22 @@ func TestVerifyRowsDepsInstalled(t *testing.T) {
 		t.Fatalf("row %+v", e)
 	}
 }
+
+func TestVerifyToolInstalledSettingsRow(t *testing.T) {
+	st, w := open(t)
+	NewVerifyRows(w).OnToolInstalled(verifyRun(wire.VerifyPassed), "mini", wire.VerifyToolchain{Name: "golangci-lint", Version: "2.14.0", Source: wire.PinSourceSettings}, 12*time.Second)
+	w.Flush(context.Background())
+	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	if err != nil || len(p.Events) != 1 {
+		t.Fatalf("rows %+v %v", p.Events, err)
+	}
+	e := p.Events[0]
+	if e.Summary != "Installed golangci-lint 2.14.0 (settings) on mini in 12s" {
+		t.Fatalf("summary %q", e.Summary)
+	}
+	var pl map[string]any
+	_ = json.Unmarshal(e.Payload, &pl)
+	if pl["source"] != "settings" || pl["tool"] != "golangci-lint" {
+		t.Fatalf("payload %v", pl)
+	}
+}

@@ -2,6 +2,7 @@ package wire
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +104,33 @@ func TestVerifyHandedBackFixtureHasTheFault(t *testing.T) {
 	}
 	if r.State != VerifyQueued || r.EnvFault != EnvFaultDeps || r.Reason == "" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestParseVerifyPin(t *testing.T) {
+	for in, want := range map[string]VerifyToolchain{
+		"golangci-lint@2.14.0":     {Name: "golangci-lint", Version: "2.14.0", Source: PinSourceSettings},
+		"npm:@biomejs/biome@1.9.4": {Name: "npm:@biomejs/biome", Version: "1.9.4", Source: PinSourceSettings},
+	} {
+		got, err := ParseVerifyPin(in)
+		if err != nil || got != want {
+			t.Errorf("%s: %+v %v", in, got, err)
+		}
+	}
+	for in, text := range map[string]string{
+		"node@22":              "needs an exact version",
+		"node@lts":             "needs an exact version",
+		"node@22.19.0-rc1":     "needs an exact version",
+		"node":                 "Give the pin as TOOL@VERSION",
+		"@1.2.3":               "Give the pin as TOOL@VERSION",
+		"node@":                "Give the pin as TOOL@VERSION",
+		"no de@1.2.3":          "Give the pin as TOOL@VERSION",
+		"daemon@1.0.0":         "Verify cannot pin daemon.",
+		"packageManager@9.0.0": "Verify cannot pin packageManager.",
+		"xcodebuild@26.0.1":    "Verify cannot pin xcodebuild.",
+	} {
+		if _, err := ParseVerifyPin(in); err == nil || !strings.Contains(err.Error(), text) {
+			t.Errorf("%s: %v", in, err)
+		}
 	}
 }

@@ -1,6 +1,11 @@
 package wire
 
-import "time"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
 
 // The Verify broker and ledger types. Contract: verify-run.json.
 
@@ -31,8 +36,40 @@ const (
 type VerifyToolchain struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
-	// Source is mise, go.mod, go.work or .xcode-version when a file of the repo pins the version.
+	// Source is mise, settings, go.mod, go.work or .xcode-version when a file of the repo or the repo settings pin the version.
 	Source string `json:"source,omitempty"`
+}
+
+// PinSourceSettings is the source of a pin from the Verify repo settings.
+const PinSourceSettings = "settings"
+
+var exactVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+// IsExactVersion is true for x.y.z.
+func IsExactVersion(v string) bool { return exactVersion.MatchString(v) }
+
+// unpinnable are the toolchains that Verify reads from the machine, not from mise.
+var unpinnable = []string{"daemon", "packageManager", "xcodebuild"}
+
+// ParseVerifyPin reads TOOL@VERSION. It cuts at the last "@", so npm:@biomejs/biome@1.9.4 works.
+func ParseVerifyPin(s string) (VerifyToolchain, error) {
+	i := strings.LastIndex(s, "@")
+	name, version := "", ""
+	if i >= 0 {
+		name, version = s[:i], s[i+1:]
+	}
+	if name == "" || version == "" || strings.ContainsAny(s, " \t\r\n") {
+		return VerifyToolchain{}, fmt.Errorf("Give the pin as TOOL@VERSION, not %q.", s)
+	}
+	if !IsExactVersion(version) {
+		return VerifyToolchain{}, fmt.Errorf("The pin %q needs an exact version, such as golangci-lint@2.14.0.", s)
+	}
+	for _, u := range unpinnable {
+		if name == u {
+			return VerifyToolchain{}, fmt.Errorf("Verify cannot pin %s.", name)
+		}
+	}
+	return VerifyToolchain{Name: name, Version: version, Source: PinSourceSettings}, nil
 }
 
 type VerifyAnswers struct {
@@ -243,6 +280,7 @@ type VerifyRepoSettings struct {
 	Links     []string         `json:"links,omitempty"` // extra linked repos: owner/name or ../path
 	RunOn     string           `json:"runOn,omitempty"`
 	Prepare   string           `json:"prepare,omitempty"` // a shell command that a member runs in the main checkout after the lockfiles install
+	Pins      []string         `json:"pins,omitempty"`    // tool@version with an exact version, installed with mise
 	UpdatedAt *time.Time       `json:"updatedAt,omitempty"`
 }
 

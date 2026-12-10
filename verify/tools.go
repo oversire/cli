@@ -136,8 +136,9 @@ func sorted(ts []wire.VerifyToolchain) []wire.VerifyToolchain {
 
 // For gives the toolchains of the markers in dir and root, sorted by name.
 // The daemon GOOS and GOARCH are always in the list. env is the env of the request; nil is the env of the daemon.
-// A pinned version (see Toolchains) takes the place of the version that the PATH gives.
-func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string) []wire.VerifyToolchain {
+// A pinned version (see Toolchains) takes the place of the version that the PATH gives. settings are the pins of the repo settings.
+// A mise pin of the same tool wins over a settings pin.
+func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]string, settings ...wire.VerifyToolchain) []wire.VerifyToolchain {
 	var asks []tool
 	have := map[string]bool{}
 	want := func(x tool) {
@@ -169,7 +170,7 @@ func (t *Toolchains) For(ctx context.Context, root, dir string, env map[string]s
 		}
 	}
 	out := append([]wire.VerifyToolchain{{Name: "daemon", Version: runtime.GOOS + "/" + runtime.GOARCH}}, extra...)
-	pinned := t.misePins(ctx, root, dir)
+	pinned := t.withSettings(root, t.misePins(ctx, root, dir), settings)
 	out = append(out, pinned...)
 	var xcode *XcodeApp
 	if have["swift"] || have["xcodebuild"] {

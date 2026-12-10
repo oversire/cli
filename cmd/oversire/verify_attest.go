@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -168,11 +169,13 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.SetOutput(new(strings.Builder))
 	repoFlag := fs.String("repo", "", "")
 	push := fs.String("push-check", "", "")
-	var covers, uncovers, envs, links stringList
+	var covers, uncovers, envs, links, pins, unpins stringList
 	fs.Var(&covers, "cover", "")
 	fs.Var(&uncovers, "uncover", "")
 	fs.Var(&envs, "env", "")
 	fs.Var(&links, "link", "")
+	fs.Var(&pins, "pin", "")
+	fs.Var(&unpins, "unpin", "")
 	prepare := fs.String("prepare", "", "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
@@ -205,7 +208,8 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	changed := false
 	fs.Visit(func(*flag.Flag) { changed = true })
 	if changed {
-		if err := applyRepoFlags(&s, wire.VerifyPushCheck(*push), covers, uncovers, envs, links, strings.TrimSpace(*prepare)); err != nil {
+		if err := applyRepoFlags(&s, repoFlags{push: wire.VerifyPushCheck(*push), covers: covers, uncovers: uncovers, envs: envs, links: links,
+			pins: pins, unpins: unpins, prepare: strings.TrimSpace(*prepare)}); err != nil {
 			return &exitError{exitVerifyUsage, err}
 		}
 		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
@@ -236,19 +240,30 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if s.Prepare != "" {
 		fmt.Fprintf(c.out, "  prepare %s\n", s.Prepare)
 	}
+	if len(s.Pins) > 0 {
+		fmt.Fprintf(c.out, "  pins %s\n", strings.Join(s.Pins, ", "))
+	}
 	return nil
+}
+
+// repoFlags are the values of the flags of `verify repo` that change the settings. A zero field changes nothing.
+type repoFlags struct {
+	push                                        wire.VerifyPushCheck
+	covers, uncovers, envs, links, pins, unpins []string
+	prepare                                     string
 }
 
 // applyRepoFlags changes s. --cover JOB=[DIR:]CMD adds a command to a job, --uncover JOB removes the job,
 // --env and --link replace their lists, and "--link none" clears the links. --prepare sets the prepare command, and "none" clears it.
-func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, covers, uncovers, envs, links []string, prepare string) error {
-	if push != "" {
-		s.PushCheck = push
+// --pin TOOL@VERSION sets the pin of a tool, --unpin TOOL removes it, and "--pin none" clears the pins.
+func applyRepoFlags(s *wire.VerifyRepoSettings, f repoFlags) error {
+	if f.push != "" {
+		s.PushCheck = f.push
 	}
-	for _, name := range uncovers {
+	for _, name := range f.uncovers {
 		s.Jobs = slices.DeleteFunc(s.Jobs, func(j wire.VerifyJobCover) bool { return j.Name() == name })
 	}
-	for _, cv := range covers {
+	for _, cv := range f.covers {
 		job, cmd, ok := strings.Cut(cv, "=")
 		job, cmd = strings.TrimSpace(job), strings.TrimSpace(cmd)
 		if !ok || job == "" || cmd == "" {
@@ -263,28 +278,62 @@ func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, cover
 			s.Jobs[i].Commands = append(s.Jobs[i].Commands, cmd)
 		}
 	}
-	if len(envs) > 0 {
-		s.Env = envs
+	if len(f.envs) > 0 {
+		s.Env = f.envs
 	}
-	if slices.Contains(links, "none") {
-		if len(links) > 1 {
+	if slices.Contains(f.links, "none") {
+		if len(f.links) > 1 {
 			return fmt.Errorf("Give --link none alone.")
 		}
 		s.Links = nil
-	} else if len(links) > 0 {
-		s.Links = links
+	} else if len(f.links) > 0 {
+		s.Links = f.links
 	}
-	switch prepare {
+	switch f.prepare {
 	case "":
 	case "none":
 		s.Prepare = ""
 	default:
-		s.Prepare = prepare
+		s.Prepare = f.prepare
 	}
+	pins, err := applyPins(s.Pins, f.pins, f.unpins)
+	if err != nil {
+		return err
+	}
+	s.Pins = pins
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}
 	}
 	return nil
+}
+
+// applyPins reads the --pin values in order: "none" clears the list, TOOL@VERSION sets the pin of that tool.
+// Then each --unpin TOOL removes the pin of that tool. The result is sorted by tool. An empty result is nil.
+func applyPins(have, pins, unpins []string) ([]string, error) {
+	byTool := map[string]string{}
+	toolOf := func(p string) string { i := strings.LastIndex(p, "@"); return p[:max(i, 0)] }
+	for _, p := range have {
+		byTool[toolOf(p)] = p
+	}
+	for _, p := range pins {
+		if p == "none" {
+			clear(byTool)
+			continue
+		}
+		t, err := wire.ParseVerifyPin(p)
+		if err != nil {
+			return nil, err
+		}
+		byTool[t.Name] = t.Name + "@" + t.Version
+	}
+	for _, name := range unpins {
+		delete(byTool, name)
+	}
+	var out []string
+	for _, tool := range slices.Sorted(maps.Keys(byTool)) {
+		out = append(out, byTool[tool])
+	}
+	return out, nil
 }
 
 // verifyStatuses lists the commit statuses that the daemons posted for a commit.
