@@ -119,6 +119,11 @@
     },
     {
       "cli": "allowed",
+      "id": "epic.autoClose",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
       "id": "epic.close",
       "kind": "change"
     },

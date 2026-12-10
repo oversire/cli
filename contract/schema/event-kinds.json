@@ -2657,7 +2657,8 @@
       "actorTypes": [
         "human",
         "provider",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the epic title and done or canceled",
@@ -2680,6 +2681,12 @@
           "open": {
             "type": "integer",
             "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "all-items-done"
+            ]
           }
         },
         "additionalProperties": false,

@@ -31,10 +31,12 @@ const epicUsage = `usage:
   oversire epic remove KEY... [--project P]
   oversire epic plan --project P
   oversire epic plan <epic> [--project P]
+  oversire epic auto-close [on|off] [--project P]
 Each command takes --json, --harness H and --session ID. <epic> is the short ID, the id, the key or the title of the epic.
 Without --project, the search covers all projects.
 The state is planned, active, paused, done or canceled. The value none removes a date or the lead.
 A health or a note file posts an epic update. --note-file takes a path, or - for stdin.
+auto-close with no value shows the setting. on closes an epic when all its items are done. off keeps it open.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const projectUsage = `usage:
@@ -141,6 +143,9 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(epicUsage)}
 	}
 	sub := args[0]
+	if sub == "auto-close" {
+		return c.epicAutoClose(ctx, args[1:])
+	}
 	f := newAppFlags("epic " + sub)
 	// The epic fields by flag name, with the arg name of the action.
 	type field struct {
@@ -277,6 +282,31 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
 		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan"}[sub]
 	return c.runApp(ctx, f, action, a, show)
+}
+
+// epicAutoClose runs `oversire epic auto-close [on|off]`: it shows or sets the Epic auto-close setting of a project.
+func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
+	f := newAppFlags("epic auto-close")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(epicUsage, err)
+	}
+	if len(pos) > 1 {
+		return f.usage(epicUsage, nil)
+	}
+	p, err := f.projectArg()
+	if err != nil {
+		return f.usage(epicUsage, err)
+	}
+	a := map[string]any{"project": p}
+	if len(pos) == 1 {
+		on, ok := reviewSwitch(pos[0])
+		if !ok {
+			return f.usage(epicUsage, errors.New("auto-close takes on or off"))
+		}
+		a["on"] = on
+	}
+	return c.runApp(ctx, f, "epic.autoClose", a, nil)
 }
 
 // labelColor is a hex color of a new label.
@@ -835,6 +865,7 @@ const epicHelp = `  oversire epic list [--project P]                     list th
   oversire epic close <epic> [--project P]             set an epic to done
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
+  oversire epic auto-close [on|off] [--project P]      show or set: close an epic when all its items are done
 `
 
 // projectHelp is the part of the main usage text for project.

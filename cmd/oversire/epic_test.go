@@ -347,6 +347,43 @@ func TestEpicUpdateNoneClears(t *testing.T) {
 	}
 }
 
+func TestEpicAutoCloseSets(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	if err := c.dispatch(context.Background(), []string{"epic", "auto-close", "off", "--project", "SLING"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "epic.autoClose" {
+		t.Fatal(app.last(t).Action)
+	}
+	if b, _ := json.Marshal(app.args(t)); string(b) != `{"on":false,"project":"SLING"}` {
+		t.Fatal(string(b))
+	}
+}
+
+func TestEpicAutoCloseReads(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	if err := c.dispatch(context.Background(), []string{"epic", "auto-close", "--project", "SLING"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); len(a) != 1 || a["project"] != "SLING" {
+		t.Fatal(a)
+	}
+}
+
+func TestEpicAutoCloseBadValue(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	err := c.dispatch(context.Background(), []string{"epic", "auto-close", "maybe", "--project", "SLING"})
+	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 2 {
+		t.Fatal(err)
+	}
+	if app.count() != 0 {
+		t.Fatal("the app got a call")
+	}
+}
+
 func TestEpicAddTakesTheProjectOfTheKeys(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)

@@ -110,6 +110,7 @@ func init() {
 	coverAction("ci.rerunJob", "ci rerun")
 	coverAction("ci.workflows", "ci workflows")
 	coverAction("epic.addItems", "epic add")
+	coverAction("epic.autoClose", "epic auto-close")
 	coverAction("epic.close", "epic close")
 	coverAction("epic.create", "epic create")
 	coverAction("epic.list", "epic list")
