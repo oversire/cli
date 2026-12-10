@@ -200,3 +200,37 @@ func TestEndToEndLinkedRepos(t *testing.T) {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
+
+// A link of the repo settings goes to the other machine like a declared link.
+func TestEndToEndExtraLink(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	ws := realTemp(t)
+	app := repoAt(t, filepath.Join(ws, "app"))
+	git(t, app, "remote", "add", "origin", "https://github.com/o/app.git")
+	sib := repoAt(t, filepath.Join(ws, "sib"))
+	write(t, sib, "f", "sibling\n")
+	git(t, sib, "remote", "add", "origin", "https://github.com/o/sib.git")
+	git(t, sib, "add", "-A")
+	git(t, sib, "commit", "-q", "-m", "f")
+	member.b.keyer.Settings = func(_ context.Context, repo string) wire.VerifyRepoSettings {
+		if repo != "o/app" {
+			return wire.VerifyRepoSettings{}
+		}
+		return wire.VerifyRepoSettings{Links: []string{"o/sib"}}
+	}
+
+	h := member.request(t, app, true, "sh", "-c", `test "$(cat ../sib/f)" = sibling && echo extra-ok`)
+	if h.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
+	}
+	r, err := member.b.Wait(context.Background(), h.Run.ID, 30*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	log, err := member.b.ReadLog(context.Background(), h.Run.ID, 0, 5*time.Second)
+	if err != nil || !strings.Contains(log.Data, "extra-ok") {
+		t.Fatalf("%v %+v", err, log)
+	}
+}

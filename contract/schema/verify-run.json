@@ -634,7 +634,7 @@
           }
         },
         "links": {
-          "description": "owner/name of linked repos.",
+          "description": "Extra linked repos of a run: owner/name of a repo one or two folders up, or a path such as ../name. Verify adds them to the key and sends them to a member.",
           "type": "array",
           "items": {
             "type": "string"

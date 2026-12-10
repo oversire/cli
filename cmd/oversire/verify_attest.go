@@ -240,7 +240,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 }
 
 // applyRepoFlags changes s. --cover JOB=[DIR:]CMD adds a command to a job, --uncover JOB removes the job,
-// --env and --link replace their lists. --prepare sets the prepare command, and "none" clears it.
+// --env and --link replace their lists, and "--link none" clears the links. --prepare sets the prepare command, and "none" clears it.
 func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, covers, uncovers, envs, links []string, prepare string) error {
 	if push != "" {
 		s.PushCheck = push
@@ -266,7 +266,12 @@ func applyRepoFlags(s *wire.VerifyRepoSettings, push wire.VerifyPushCheck, cover
 	if len(envs) > 0 {
 		s.Env = envs
 	}
-	if len(links) > 0 {
+	if slices.Contains(links, "none") {
+		if len(links) > 1 {
+			return fmt.Errorf("Give --link none alone.")
+		}
+		s.Links = nil
+	} else if len(links) > 0 {
 		s.Links = links
 	}
 	switch prepare {

@@ -1,0 +1,17 @@
+{
+  "repo": "oversire/cloud",
+  "pushCheck": "warn",
+  "jobs": [
+    {
+      "job": "test",
+      "commands": [
+        "npm run contract:check"
+      ]
+    }
+  ],
+  "links": [
+    "oversire/oversire",
+    "../shared"
+  ],
+  "updatedAt": "2026-12-10T10:00:00Z"
+}

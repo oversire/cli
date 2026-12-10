@@ -94,6 +94,8 @@ type Keyer struct {
 	git   Git
 	tools *Toolchains
 	tmp   string
+	// Settings gives the Verify settings of a repo. nil: no settings.
+	Settings func(ctx context.Context, repo string) wire.VerifyRepoSettings
 }
 
 // NewKeyer makes a keyer. tmp holds the temp index files. tools can be nil.
@@ -120,6 +122,10 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	}
 	in := Input{Root: filepath.Clean(filepath.FromSlash(root)), Dir: filepath.ToSlash(rel), Argv: slices.Clone(req.Argv), Full: true}
 	in.Repo = k.repoName(ctx, root)
+	var extra []string
+	if k.Settings != nil {
+		extra = k.Settings(ctx, in.Repo).Links
+	}
 	var headTree string
 	if out, err := k.git.Run(ctx, root, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
 		in.Head, headTree, _ = strings.Cut(out, "\n")
@@ -132,7 +138,7 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		in.Toolchains = k.tools.For(ctx, root, dir, req.Env)
 	}
 	in.Locks = k.locks(ctx, root, dir)
-	if in.Links, in.Linked, err = k.links(ctx, root, dir); err != nil {
+	if in.Links, in.Linked, err = k.links(ctx, root, dir, extra); err != nil {
 		return Input{}, err
 	}
 	in.Env = map[string]string{}
@@ -244,8 +250,8 @@ func (k *Keyer) locks(ctx context.Context, root, dir string) map[string]string {
 }
 
 // links gives the tree ID of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.
-// It also gives one LinkedRepo for each Top (for a path with no Top, one for each path).
-func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string, []LinkedRepo, error) {
+// extra are the links of the repo settings. It also gives one LinkedRepo for each Top (for a path with no Top, one for each path).
+func (k *Keyer) links(ctx context.Context, root, dir string, extra []string) (map[string]string, []LinkedRepo, error) {
 	out := map[string]string{}
 	var linked []LinkedRepo
 	seen := map[string]bool{}
@@ -263,11 +269,22 @@ func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string,
 		}
 		paths = append(paths, l...)
 	}
+	unresolved := map[string]bool{}
+	for _, e := range extra {
+		p, found := k.resolveExtra(ctx, root, strings.TrimSpace(e))
+		if p == "" || slices.Contains(paths, p) {
+			continue
+		}
+		paths = append(paths, p)
+		if !found {
+			unresolved[p] = true
+		}
+	}
 	for _, p := range paths {
 		if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
 			continue // inside the repo: the tree covers it
 		}
-		if _, err := os.Stat(p); err != nil {
+		if _, err := os.Stat(p); err != nil || unresolved[p] {
 			out[p] = "missing"
 			add("path:"+p, LinkedRepo{Path: p, State: LinkMissing})
 			continue
@@ -302,6 +319,35 @@ func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string,
 		}
 	}
 	return out, linked, nil
+}
+
+// resolveExtra gives the path of a link of the repo settings. An owner/name entry is a folder one or two levels above root
+// with that origin. found is false when there is none: the path is then the first guess, and it stays missing.
+func (k *Keyer) resolveExtra(ctx context.Context, root, entry string) (path string, found bool) {
+	if entry == "" {
+		return "", false
+	}
+	if strings.HasPrefix(entry, ".") {
+		return filepath.Join(root, entry), true
+	}
+	_, name, ok := strings.Cut(entry, "/")
+	if !ok || name == "" {
+		return "", false
+	}
+	first := filepath.Join(filepath.Dir(root), name)
+	for _, c := range []string{first, filepath.Join(filepath.Dir(filepath.Dir(root)), name)} {
+		real, err := filepath.EvalSymlinks(c)
+		if err != nil {
+			continue
+		}
+		if top, err := k.git.Run(ctx, c, nil, "rev-parse", "--show-toplevel"); err != nil || filepath.Clean(top) != real {
+			continue
+		}
+		if repo, ok := k.origin(ctx, c); ok && strings.EqualFold(repo, entry) {
+			return c, true
+		}
+	}
+	return first, false
 }
 
 // linkTop gives the folder of the linked checkout as path reaches it: path less its sub folder in the repo at root.

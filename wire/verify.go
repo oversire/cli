@@ -234,7 +234,7 @@ type VerifyRepoSettings struct {
 	PushCheck VerifyPushCheck  `json:"pushCheck"`
 	Jobs      []VerifyJobCover `json:"jobs"`
 	Env       []string         `json:"env,omitempty"`   // the names of env vars in the key
-	Links     []string         `json:"links,omitempty"` // owner/name of linked repos
+	Links     []string         `json:"links,omitempty"` // extra linked repos: owner/name or ../path
 	RunOn     string           `json:"runOn,omitempty"`
 	Prepare   string           `json:"prepare,omitempty"` // a shell command that a member runs in the main checkout after the lockfiles install
 	UpdatedAt *time.Time       `json:"updatedAt,omitempty"`

@@ -155,7 +155,7 @@ Usage:
   oversire verify order [MACHINE...] [--clear] [--json]
                                                        show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines
-  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME]... [--prepare CMD|none] [--json]
+  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME|../DIR|none]... [--prepare CMD|none] [--json]
                                                        show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
   oversire verify push-check <remote> <url> | status [--json]

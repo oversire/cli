@@ -305,6 +305,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	// Runs and files go between machines without an overall timeout. Each call sets its own.
 	verifyClient := &http.Client{}
 	verifyHome := verify.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), verifyClient)
+	verifySettings := verify.NewSettingsCache(verifyHome, time.Now)
+	verifySettings.Log = c.log
+	verifyKeys.Settings = verifySettings.Get
 	verifyQueue := verify.NewQueue(cfg.VerifySlots())
 	verifyMachine := verify.NewMachineSettings(c.paths, verifyQueue)
 	verifyPlacer := verify.NewPlacer(store, vledger, verifyClient, time.Now)
@@ -313,8 +316,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	broker := verify.NewBroker(verify.Options{Machine: cfg.Machine(), Slots: cfg.VerifySlots(), Timeout: cfg.VerifyTimeout(), Background: cfg.VerifyBackground(),
 		EnvNames: func() []string { return cfg.VerifyEnv() }, KeepFor: cfg.VerifyKeep(), TakeRemote: verifyMachine.TakeRemote,
 		Prepare: func(ctx context.Context, repo string) (string, error) {
-			s, err := verifyHome.RepoSettings(ctx, repo)
-			return s.Prepare, err
+			return verifySettings.Get(ctx, repo).Prepare, nil
 		},
 		Warm: func() []string { return verifyTarget.Warm() }, TmpDir: filepath.Join(data, "verify", "tmp")},
 		verifyKeys, vledger, verify.NewLogs(filepath.Join(data, "verify", "logs"), verify.MaxLog), verifyQueue, verify.Exec{},

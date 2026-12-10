@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -487,12 +489,32 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 			}
 		}
 	}
+	for _, l := range s.Links {
+		if !validLink(l) {
+			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l)
+		}
+	}
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}
 	}
 	now := b.now().UTC()
 	s.UpdatedAt = &now
 	return s, b.saveSettings(s)
+}
+
+var linkSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+// validLink is true for owner/name, or for a clean path that goes up one or two folders, such as ../name.
+func validLink(l string) bool {
+	if strings.HasPrefix(l, "../") {
+		rest, up := l, 0
+		for strings.HasPrefix(rest, "../") {
+			rest, up = rest[3:], up+1
+		}
+		return up <= 2 && rest != "" && rest != ".." && path.Clean(l) == l
+	}
+	owner, name, ok := strings.Cut(l, "/")
+	return ok && linkSegment.MatchString(owner) && linkSegment.MatchString(name)
 }
 
 func (b *Book) saveSettings(s wire.VerifyRepoSettings) error {

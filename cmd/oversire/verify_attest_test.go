@@ -176,3 +176,51 @@ func TestVerifyRepoPrepare(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifyRepoLinks(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		s := stored
+		s.Repo = r.URL.Query().Get("repo")
+		_ = json.NewEncoder(w).Encode(s)
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		var s wire.VerifyRepoSettings
+		_ = json.NewDecoder(r.Body).Decode(&s)
+		for _, l := range s.Links {
+			if l == "bad" {
+				http.Error(w, `{"error":"The link \"bad\" is not owner/name or a path such as ../name."}`, http.StatusBadRequest)
+				return
+			}
+		}
+		stored = s
+		_ = json.NewEncoder(w).Encode(stored)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	run := func(args ...string) error {
+		return c.verify(context.Background(), append([]string{"repo", "--repo", "o/r"}, args...))
+	}
+	if err := run("--link", "../oversire", "--link", "o/n"); err != nil || len(stored.Links) != 2 || stored.Links[0] != "../oversire" || stored.Links[1] != "o/n" {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if !strings.Contains(out.String(), "links ../oversire, o/n") {
+		t.Fatal(out.String())
+	}
+	if err := run("--push-check", "block"); err != nil || len(stored.Links) != 2 {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run("--link", "none"); err != nil || len(stored.Links) != 0 {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run("--link", "o/n", "--link", "none"); vExit(t, err) != exitVerifyUsage {
+		t.Fatal(err)
+	}
+	stored.Links = []string{"o/keep"}
+	if err := run("--link", "bad"); err == nil || !strings.Contains(err.Error(), "is not owner/name") || stored.Links[0] != "o/keep" {
+		t.Fatalf("%v %+v", err, stored)
+	}
+}

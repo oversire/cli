@@ -3,9 +3,12 @@ package verify
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/server"
@@ -139,4 +142,59 @@ func (h *HomeClient) AddStatus(ctx context.Context, s wire.VerifyStatus) (added 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+const settingsTTL = 30 * time.Second
+
+type cachedSettings struct {
+	at   time.Time
+	s    wire.VerifyRepoSettings
+	good bool // s is an answer of home
+}
+
+// SettingsCache gives the Verify settings of a repo from home. It keeps each answer for 30 s.
+type SettingsCache struct {
+	Log *slog.Logger
+
+	h     *HomeClient
+	clock func() time.Time
+	mu    sync.Mutex
+	cache map[string]cachedSettings
+}
+
+func NewSettingsCache(h *HomeClient, clock func() time.Time) *SettingsCache {
+	return &SettingsCache{h: h, clock: clock, cache: map[string]cachedSettings{}}
+}
+
+// Get gives the settings of repo. A home error gives the last good answer, else the zero value.
+// A repo with no "/" has no settings. The error time counts as an answer time: no new call goes out for 30 s.
+func (s *SettingsCache) Get(ctx context.Context, repo string) wire.VerifyRepoSettings {
+	if !strings.Contains(repo, "/") {
+		return wire.VerifyRepoSettings{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock()
+	c, ok := s.cache[repo]
+	if ok && now.Sub(c.at) < settingsTTL {
+		return c.s
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	got, err := s.h.RepoSettings(cctx, repo)
+	if err != nil {
+		log := s.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Debug("verify: cannot read the repo settings", "repo", repo, "err", err)
+		c.at = now
+		s.cache[repo] = c
+		if !c.good {
+			return wire.VerifyRepoSettings{}
+		}
+		return c.s
+	}
+	s.cache[repo] = cachedSettings{at: now, s: got, good: true}
+	return got
 }

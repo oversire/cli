@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,5 +157,20 @@ func TestBookTakeHome(t *testing.T) {
 	}
 	if m, ok, _ := seeded.Map("o/c"); !ok || m.Revision != 4 {
 		t.Fatalf("seeded %+v", m)
+	}
+}
+
+func TestPutSettingsChecksLinks(t *testing.T) {
+	b := openBook(t)
+	for _, l := range []string{"o/n", "../x", "../../x", "../a/b", "Org-1/na.me"} {
+		if _, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Links: []string{l}}, human); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+	}
+	for _, l := range []string{"", "x", "o/", "/n", "a/b/c", "../../../x", "..", "../", "../..", "../a/../b", "./x", "/abs/x", "o/..", "o/n m"} {
+		_, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Links: []string{l}}, human)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "is not owner/name or a path such as ../name.") {
+			t.Fatalf("%q: %v", l, err)
+		}
 	}
 }
