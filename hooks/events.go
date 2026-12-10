@@ -44,7 +44,7 @@ type sessionTrack struct {
 
 type turnTrack struct {
 	n, tools, toolErrors, testsRun, testsFailed, ciRedirects, verifyRedirects int
-	testsVerified, testsLocal, verifyBypasses                                 int
+	testsVerified, testsLocal, verifyBypasses, hookBypasses                   int
 	id                                                                        string
 	at                                                                        time.Time
 	files                                                                     map[string]bool
@@ -130,7 +130,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
 		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
-			"testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses} {
+			"testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
 			if v > 0 {
 				pl[k] = v
 			}
@@ -276,9 +276,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 // count adds one tool call to the turn. redirect names the gate that refused the call, or "".
 func (t *turnTrack) count(p payload, redirect string) {
 	t.tools++
-	switch redirect {
-	case "":
-	case "verify":
+	var in map[string]any
+	_ = json.Unmarshal(p.ToolInput, &in)
+	cmd, _ := in["command"].(string)
+	hookBypass := cmd != "" && verify.Classify(cmd) == verify.UseHookBypass
+	switch {
+	case redirect == "":
+	case redirect == "verify" && hookBypass:
+	case redirect == "verify":
 		t.verifyRedirects++
 	default:
 		t.ciRedirects++
@@ -290,8 +295,6 @@ func (t *turnTrack) count(p payload, redirect string) {
 	} else if e, _ := resp["error"].(string); e != "" {
 		t.toolErrors++
 	}
-	var in map[string]any
-	_ = json.Unmarshal(p.ToolInput, &in)
 	if editTools[p.ToolName] {
 		if f, _ := in["file_path"].(string); f != "" {
 			t.files[f] = true
@@ -301,7 +304,9 @@ func (t *turnTrack) count(p payload, redirect string) {
 			t.files[p.ToolName+strconv.Itoa(t.tools)] = true
 		}
 	}
-	cmd, _ := in["command"].(string)
+	if hookBypass {
+		t.hookBypasses++
+	}
 	if cmd != "" && redirect == "" {
 		switch verify.Classify(cmd) {
 		case verify.UseVerify:

@@ -128,3 +128,61 @@ func TestReasonDoesNotNameEscape(t *testing.T) {
 		t.Errorf("refused %v text %q", refused, text)
 	}
 }
+
+func TestClassifyHookBypass(t *testing.T) {
+	for _, in := range []string{
+		"git -c core.hooksPath=/dev/null commit -m x",
+		"git -c core.hookspath=.git/nohooks push",
+		"git -C repo -c core.hooksPath=/dev/null status",
+		"git commit --no-verify -m x",
+		"git commit -m x --no-verify",
+		"git push --no-verify origin main",
+		"git push origin main --no-verify",
+		"git merge --no-verify topic",
+		"git commit -n -m x",
+		"git commit -nm x",
+		"git commit -an",
+		"cd x && git commit -n",
+		"OVERSIRE_VERIFY=off git commit --no-verify",
+	} {
+		if got := Classify(in); got != UseHookBypass {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	for _, in := range []string{
+		"git commit -m x", "git -c user.name=x commit", "git config core.hooksPath", "git commit -am n",
+		"git commit -mn", "git push -n", "git status --no-verify", "git rebase --no-verify", "git log -n 3",
+		"git commit -m '--no-verify'",
+	} {
+		if got := Classify(in); got != UseNone {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestGateRefusesHookBypass(t *testing.T) {
+	g := NewGate(func(string) string { return "" })
+	call := func(cmd string) (string, bool) {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		return g.Refuse("Bash", in)
+	}
+	text, ok := call("git commit --no-verify -m x")
+	if !ok || !strings.Contains(text, "skips the git hooks") || strings.Contains(text, "OVERSIRE_VERIFY") {
+		t.Fatalf("refused %v text %q", ok, text)
+	}
+	for _, cmd := range []string{"git -c core.hooksPath=/dev/null commit -m x", "git push --no-verify", "ls && git commit -n"} {
+		if _, ok := call(cmd); !ok {
+			t.Errorf("%q passed", cmd)
+		}
+	}
+	for _, cmd := range []string{"git commit -m x", "OVERSIRE_VERIFY=off git commit --no-verify", "env OVERSIRE_VERIFY=off git push --no-verify"} {
+		if text, ok := call(cmd); ok {
+			t.Errorf("%q refused: %q", cmd, text)
+		}
+	}
+	off := NewGate(func(string) string { return "off" })
+	in, _ := json.Marshal(map[string]string{"command": "git commit -n"})
+	if _, ok := off.Refuse("Bash", in); ok {
+		t.Error("refused with the env off")
+	}
+}

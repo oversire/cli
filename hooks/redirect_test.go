@@ -258,3 +258,38 @@ func TestTurnEndedSplitsTestRuns(t *testing.T) {
 		t.Fatalf("payload %v", pl)
 	}
 }
+
+func TestHookBypassCounts(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	for _, c := range []server.HookCall{
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"UserPromptSubmit","prompt":"go"}`)},
+		{Payload: bashPayload("PostToolUse", "git commit -m x")},
+		{Payload: bashPayload("PostToolUse", "OVERSIRE_VERIFY=off git commit --no-verify -m x")},
+		{Payload: bashPayload("PreToolUse", "git -c core.hooksPath=/dev/null commit -m x"), Redirected: true, Redirect: "verify"},
+		{Payload: bashPayload("PreToolUse", "go test ./x"), Redirected: true, Redirect: "verify"},
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
+	} {
+		if err := g.Ingest(context.Background(), "claude", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pl map[string]any
+	for _, d := range r.got {
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Errorf("%s: %v", d.ID, p)
+		}
+		if d.Kind == wire.KindTurnEnded {
+			_ = json.Unmarshal(d.Payload, &pl)
+		}
+	}
+	if pl["hookBypasses"] != 2.0 || pl["verifyRedirects"] != 1.0 || pl["tools"] != 4.0 {
+		t.Fatalf("payload %v", pl)
+	}
+}

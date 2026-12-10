@@ -45,13 +45,14 @@ func Bypass(rows []wire.Event, org string) wire.VerifyBypass {
 			Local    int    `json:"testsLocal"`
 			Escapes  int    `json:"verifyBypasses"`
 			Refused  int    `json:"verifyRedirects"`
+			Hooks    int    `json:"hookBypasses"`
 			Runtime  string `json:"runtime"`
 		}
 		_ = json.Unmarshal(e.Payload, &p)
 		var c wire.VerifyBypassCounts
 		switch {
 		case e.Via == "hook":
-			c = wire.VerifyBypassCounts{Turns: 1, Verified: p.Verified, Local: p.Local, Escapes: p.Escapes, Refused: p.Refused}
+			c = wire.VerifyBypassCounts{Turns: 1, Verified: p.Verified, Local: p.Local, Escapes: p.Escapes, Refused: p.Refused, HookBypasses: p.Hooks}
 		case e.Via == "daemon" && p.Runtime == wire.RuntimeOrca:
 			c = wire.VerifyBypassCounts{UnseenTurns: 1}
 		default:

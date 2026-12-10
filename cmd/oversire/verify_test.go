@@ -480,7 +480,7 @@ func TestVerifyStats(t *testing.T) {
 	}
 
 	counts := func(local, unseen int) wire.VerifyBypassCounts {
-		return wire.VerifyBypassCounts{Turns: 4, UnseenTurns: unseen, Verified: 3, Local: local, Escapes: 1, Refused: 2}
+		return wire.VerifyBypassCounts{Turns: 4, UnseenTurns: unseen, Verified: 3, Local: local, Escapes: 1, Refused: 2, HookBypasses: 5}
 	}
 	bypass = &wire.VerifyBypass{VerifyBypassCounts: counts(1, 2),
 		Agents: []wire.VerifyBypassRow{{Name: "claude/opus-5-5", VerifyBypassCounts: counts(1, 2)}},
@@ -490,7 +490,7 @@ func TestVerifyStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = out.String()
-	for _, want := range append(bypassLines, "4 test and build commands, 3 through Verify (75%), 1 local", "The gate refused 2.", "2 agent turns", "claude/opus-5-5", "(no repo)") {
+	for _, want := range append(bypassLines, "4 test and build commands, 3 through Verify (75%), 1 local", "The gate refused 2.", "skip the git hooks: 5", "HOOKS", "2 agent turns", "claude/opus-5-5", "(no repo)") {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in %q", want, s)
 		}

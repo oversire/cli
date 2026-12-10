@@ -635,6 +635,9 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "\nAgents: %d test and build commands, %d through Verify (%.0f%%), %d local, %d of them with %s. The gate refused %d.\n",
 		all, b.Verified, share, b.Local, b.Escapes, verify.Escape, b.Refused)
+	if b.HookBypasses > 0 {
+		fmt.Fprintf(c.out, "Git commands that skip the git hooks: %d.\n", b.HookBypasses)
+	}
 	if b.UnseenTurns > 0 {
 		fmt.Fprintf(c.out, "The hooks did not see %d agent turns in Orca. Run `oversire hooks status`.\n", b.UnseenTurns)
 	}
@@ -643,9 +646,9 @@ func (c *cli) verifyStats(ctx context.Context, args []string) error {
 		head, empty string
 		rows        []wire.VerifyBypassRow
 	}{{"AGENT", "(unknown)", b.Agents}, {"REPO", "(no repo)", b.Repos}} {
-		fmt.Fprintf(tw, "\n%s\tVERIFY\tLOCAL\tESCAPES\tREFUSED\tNOT SEEN\n", list.head)
+		fmt.Fprintf(tw, "\n%s\tVERIFY\tLOCAL\tESCAPES\tHOOKS\tREFUSED\tNOT SEEN\n", list.head)
 		for _, r := range list.rows {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\n", cmp.Or(r.Name, list.empty), r.Verified, r.Local, r.Escapes, r.Refused, r.UnseenTurns)
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\n", cmp.Or(r.Name, list.empty), r.Verified, r.Local, r.Escapes, r.HookBypasses, r.Refused, r.UnseenTurns)
 		}
 	}
 	return tw.Flush()

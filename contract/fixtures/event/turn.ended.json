@@ -26,6 +26,7 @@
     "testsVerified": 1,
     "testsLocal": 2,
     "verifyBypasses": 1,
+    "hookBypasses": 2,
     "interrupted": false,
     "durationSec": 410
   }

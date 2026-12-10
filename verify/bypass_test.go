@@ -17,17 +17,17 @@ func turnRow(via, actor, repo, payload string) wire.Event {
 func TestBypassCounts(t *testing.T) {
 	rows := []wire.Event{
 		turnRow("hook", "claude/opus", "o/app", `{"testsVerified":3,"testsLocal":1,"verifyRedirects":1}`),
-		turnRow("hook", "codex/gpt", "o/app", `{"testsLocal":4,"verifyBypasses":2}`),
+		turnRow("hook", "codex/gpt", "o/app", `{"testsLocal":4,"verifyBypasses":2,"hookBypasses":3}`),
 		turnRow("hook", "claude/opus", "x/lib", `{"testsVerified":1}`),
 		turnRow("daemon", "codex/gpt", "o/cli", `{"runtime":"orca","tools":0}`),
 		turnRow("daemon", "claude/opus", "o/app", `{"runtime":"oversire","tools":0}`),
 	}
 	b := Bypass(rows, "")
-	want := wire.VerifyBypassCounts{Turns: 3, UnseenTurns: 1, Verified: 4, Local: 5, Escapes: 2, Refused: 1}
+	want := wire.VerifyBypassCounts{Turns: 3, UnseenTurns: 1, Verified: 4, Local: 5, Escapes: 2, Refused: 1, HookBypasses: 3}
 	if b.VerifyBypassCounts != want {
 		t.Fatalf("totals %+v", b.VerifyBypassCounts)
 	}
-	if len(b.Agents) != 2 || b.Agents[0].Name != "codex/gpt" || b.Agents[0].Local != 4 || b.Agents[0].UnseenTurns != 1 {
+	if len(b.Agents) != 2 || b.Agents[0].Name != "codex/gpt" || b.Agents[0].Local != 4 || b.Agents[0].HookBypasses != 3 || b.Agents[0].UnseenTurns != 1 {
 		t.Fatalf("agents %+v", b.Agents)
 	}
 	if len(b.Repos) != 3 || b.Repos[0].Name != "o/app" || b.Repos[1].Name != "o/cli" || b.Repos[2].Name != "x/lib" {

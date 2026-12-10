@@ -59,6 +59,8 @@ const (
 	UseVerify Use = "verify" // through oversire verify
 	UseLocal  Use = "local"  // directly, without Verify
 	UseEscape Use = "escape" // directly, with the Escape prefix
+
+	UseHookBypass Use = "hook-bypass" // a git command that skips the git hooks
 )
 
 // Classify gives the use of the first known command in a shell line. A line that does not parse gives UseNone.
@@ -68,20 +70,16 @@ func Classify(command string) Use {
 		return UseNone
 	}
 	for _, c := range cmds {
-		c = shellcmd.WithoutRedirects(c)
-		prog, escaped := shellcmd.Program(c, Escape)
-		if escaped {
-			prog, _ = shellcmd.Program(slices.DeleteFunc(slices.Clone(c), func(w shellcmd.Word) bool { return w.Text == Escape }), Escape)
-		}
-		if len(prog) == 0 {
+		args, escaped := simple(c)
+		if len(args) == 0 {
 			continue
-		}
-		args := make([]string, len(prog))
-		for i, w := range prog {
-			args[i] = w.Text
 		}
 		name := path.Base(args[0])
 		switch {
+		case name == "git":
+			if gitSkipsHooks(args[1:]) {
+				return UseHookBypass
+			}
 		case name == "oversire":
 			if len(args) > 1 && args[1] == "verify" && slices.Contains(args[2:], "--") {
 				return UseVerify
@@ -95,6 +93,8 @@ func Classify(command string) Use {
 	}
 	return UseNone
 }
+
+const hookReason = "OverSire refused this command: it skips the git hooks of the repo. Fix the cause that the hook shows. If the hook is wrong, ask the user."
 
 func reason(replacement string) string {
 	return "OverSire refused this command. Use: " + replacement + "\n" +
@@ -232,6 +232,11 @@ func (g *Gate) Refuse(tool string, input json.RawMessage) (reason string, refuse
 	if json.Unmarshal(input, &in) != nil {
 		return "", false
 	}
-	r, ok := Match(in.Command)
-	return r.Reason, ok
+	if r, ok := Match(in.Command); ok {
+		return r.Reason, true
+	}
+	if skips, escaped := SkipsHooks(in.Command); skips && !escaped {
+		return hookReason, true
+	}
+	return "", false
 }

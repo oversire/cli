@@ -209,6 +209,11 @@
             "type": "integer",
             "minimum": 0
           },
+          "hookBypasses": {
+            "description": "Git commands that skip the git hooks (core.hooksPath, --no-verify, commit -n). The gate refuses them.",
+            "type": "integer",
+            "minimum": 0
+          },
           "runtime": {
             "description": "The runtime of a session without hooks. Only rows that the daemon makes set it.",
             "type": "string"

@@ -175,6 +175,8 @@ type VerifyBypassCounts struct {
 	Local       int `json:"local"`
 	Escapes     int `json:"escapes"`
 	Refused     int `json:"refused"`
+	// HookBypasses counts the git commands that skip the git hooks.
+	HookBypasses int `json:"hookBypasses,omitempty"`
 }
 
 // Add adds the counts of o.
@@ -185,6 +187,7 @@ func (c *VerifyBypassCounts) Add(o VerifyBypassCounts) {
 	c.Local += o.Local
 	c.Escapes += o.Escapes
 	c.Refused += o.Refused
+	c.HookBypasses += o.HookBypasses
 }
 
 // VerifyBypassRow is the counts of one agent (harness/model) or one repo. An empty name is no repo.
