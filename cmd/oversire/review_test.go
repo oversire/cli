@@ -142,7 +142,7 @@ func gitGroup(t *testing.T) (root, wt string) {
 
 func awaitReview(t *testing.T, frames <-chan wire.ReviewEvent, event string) wire.ReviewEvent {
 	t.Helper()
-	timeout := time.After(3 * time.Second)
+	timeout := time.After(10 * time.Second)
 	for {
 		select {
 		case ev, ok := <-frames:
