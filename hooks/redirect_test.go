@@ -293,3 +293,88 @@ func TestHookBypassCounts(t *testing.T) {
 		t.Fatalf("payload %v", pl)
 	}
 }
+
+func subagentPayload(event, command string) []byte {
+	in, _ := json.Marshal(map[string]string{"command": command})
+	b, _ := json.Marshal(map[string]any{"session_id": "s1", "cwd": "/tmp", "hook_event_name": event, "tool_name": "Bash", "agent_id": "a1", "tool_input": json.RawMessage(in)})
+	return b
+}
+
+// turnEndedPayloads ingests the calls and gives the payload of each turn.ended row.
+func turnEndedPayloads(t *testing.T, calls ...[]byte) []map[string]any {
+	t.Helper()
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	for _, c := range calls {
+		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, d := range r.got {
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Errorf("%s: %v", d.ID, p)
+		}
+		if d.Kind == wire.KindTurnEnded {
+			var pl map[string]any
+			_ = json.Unmarshal(d.Payload, &pl)
+			out = append(out, pl)
+		}
+	}
+	return out
+}
+
+func plainEvent(name string) []byte {
+	return []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"` + name + `","prompt":"go"}`)
+}
+
+func TestBackgroundSubagentBypassCounts(t *testing.T) {
+	got := turnEndedPayloads(t,
+		plainEvent("UserPromptSubmit"), plainEvent("Stop"),
+		subagentPayload("PostToolUse", "OVERSIRE_VERIFY=off go test ./..."),
+		subagentPayload("PostToolUse", "git commit -n -m x"),
+		plainEvent("UserPromptSubmit"), bashPayload("PostToolUse", "ls"), plainEvent("Stop"),
+		plainEvent("UserPromptSubmit"), plainEvent("Stop"),
+	)
+	if len(got) != 3 {
+		t.Fatalf("turn.ended rows %v", got)
+	}
+	if got[0]["verifyBypasses"] != nil {
+		t.Errorf("first turn %v", got[0])
+	}
+	second := got[1]
+	if second["verifyBypasses"] != 1.0 || second["testsLocal"] != 1.0 || second["hookBypasses"] != 1.0 || second["tools"] != 3.0 {
+		t.Errorf("second turn %v", second)
+	}
+	if got[2]["verifyBypasses"] != nil || got[2]["tools"] != 0.0 {
+		t.Errorf("the tally is not cleared: %v", got[2])
+	}
+}
+
+func TestBackgroundSubagentCountFlushesAtSessionEnd(t *testing.T) {
+	got := turnEndedPayloads(t,
+		plainEvent("UserPromptSubmit"), plainEvent("Stop"),
+		subagentPayload("PostToolUse", "OVERSIRE_VERIFY=off go test ./..."),
+		plainEvent("SessionEnd"),
+	)
+	if len(got) != 2 || got[1]["verifyBypasses"] != 1.0 || got[1]["turn"] != 1.0 || got[1]["tools"] != 1.0 {
+		t.Fatalf("rows %v", got)
+	}
+	// A session with no idle calls writes no extra row.
+	if got := turnEndedPayloads(t, plainEvent("UserPromptSubmit"), plainEvent("Stop"), plainEvent("SessionEnd")); len(got) != 1 {
+		t.Fatalf("rows %v", got)
+	}
+}
+
+func TestSubagentCallInOpenTurnCounts(t *testing.T) {
+	got := turnEndedPayloads(t, plainEvent("UserPromptSubmit"), subagentPayload("PostToolUse", "go test ./..."), plainEvent("Stop"))
+	if len(got) != 1 || got[0]["testsLocal"] != 1.0 {
+		t.Fatalf("rows %v", got)
+	}
+}

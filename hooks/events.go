@@ -39,6 +39,7 @@ type sessionTrack struct {
 	started        time.Time
 	turns          int
 	turn           *turnTrack
+	idle           *turnTrack // counts of subagent calls with no open turn
 	wait           *waitTrack
 }
 
@@ -128,6 +129,10 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		if t == nil {
 			return
 		}
+		if s.idle != nil {
+			t.add(s.idle)
+			s.idle = nil
+		}
 		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
 		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
 			"testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
@@ -160,10 +165,17 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	if name == "PreToolUse" {
 		redirect = ev.Redirect
 	}
-	// A subagent call only counts its tools.
+	// A subagent call only counts its tools. A background subagent runs after its turn: its calls wait in the idle tally.
 	if p.AgentID != "" && name != "SubagentStop" {
-		if (name == "PostToolUse" || redirect != "") && s.turn != nil {
-			s.turn.count(p, redirect)
+		if name == "PostToolUse" || redirect != "" {
+			t := s.turn
+			if t == nil {
+				if s.idle == nil {
+					s.idle = &turnTrack{files: map[string]bool{}}
+				}
+				t = s.idle
+			}
+			t.count(p, redirect)
 		}
 		return nil
 	}
@@ -258,6 +270,9 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 	case "SessionEnd":
 		endWait(wire.ActorSystem)
+		if s.turn == nil && s.idle != nil {
+			s.turn = &turnTrack{n: s.turns, at: at, files: map[string]bool{}}
+		}
 		endTurn(false)
 		actor := wire.ActorHuman
 		if p.Reason == "other" || p.Reason == "" {
@@ -271,6 +286,23 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		delete(r.by, session)
 	}
 	return out
+}
+
+// add adds the counts of o.
+func (t *turnTrack) add(o *turnTrack) {
+	t.tools += o.tools
+	t.toolErrors += o.toolErrors
+	t.testsRun += o.testsRun
+	t.testsFailed += o.testsFailed
+	t.ciRedirects += o.ciRedirects
+	t.verifyRedirects += o.verifyRedirects
+	t.testsVerified += o.testsVerified
+	t.testsLocal += o.testsLocal
+	t.verifyBypasses += o.verifyBypasses
+	t.hookBypasses += o.hookBypasses
+	for f := range o.files {
+		t.files[f] = true
+	}
 }
 
 // count adds one tool call to the turn. redirect names the gate that refused the call, or "".
