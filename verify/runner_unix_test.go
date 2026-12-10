@@ -145,7 +145,8 @@ func TestStopKillsGrandchildInOwnGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out := &signalWriter{ready: make(chan struct{})}
 	done := make(chan Result, 1)
-	script := `set -m; sh -c 'set -m; sleep 61 & echo $!; wait' & wait`
+	// dash without a tty writes a job control warning to stderr. The test reads only the pid.
+	script := `exec 2>/dev/null; set -m; sh -c 'set -m; sleep 61 & echo $!; wait' & wait`
 	go func() {
 		done <- Exec{}.Run(ctx, Spec{Argv: []string{"sh", "-c", script}, Env: unixEnv, Out: out})
 	}()
