@@ -1,4 +1,4 @@
-# oversire land <KEY>: plan, work, merge and close a ticket
+# oversire ship <KEY>: plan, work, merge and close a ticket
 
 Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merged pull request{{else}}a local merge{{end}} and Done. The user asked for the plan and the merge. Do not ask for approval. Stop only for the stops at the end of this text.
 
@@ -9,9 +9,9 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 {{else -}}
 - Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.
 {{end -}}
-- `oversire review ready` prints "Do not merge." That line is for the other commands. In `land`, step 5 merges.
+- `oversire review ready` prints "Do not merge." That line is for the other commands. In `ship`, step 5 merges.
 - Work in this session. Do not use `oversire ticket skill delegate`. Subagents in this session are allowed.
-- Run `land` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
+- Run `ship` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
 - Ask only about open design decisions, in one prompt (use AskUserQuestion when it exists).
 - Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`.
 
@@ -46,7 +46,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 ## 5. Merge
 
 {{if eq .Review.Mode "pr" -}}
-{{if .Review.LandMerges -}}
+{{if .Review.ShipMerges -}}
 - Go to the workspace root. Run `oversire review merge <KEY> --sub-items{{if .Review.Cleanup}} --remove-group{{end}}`. It waits for CI on each PR, then merges the PRs in order.
 - Read the exit code:
   - Exit 0: the PRs are merged. Go on.
@@ -84,7 +84,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 
 {{if eq .Review.Mode "pr" -}}
 - Give the URL of the ticket and the URL of each PR.
-{{if not .Review.LandMerges -}}
+{{if not .Review.ShipMerges -}}
 - Tell the user that a person merges each PR on GitHub.
 {{end -}}
 {{else -}}

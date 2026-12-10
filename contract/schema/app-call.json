@@ -3,7 +3,7 @@
   "$id": "https://oversire.dev/contract/app-call.json",
   "title": "OverSire app calls",
   "description": "A CLI command that the app runs (OVERSIRE-484). The CLI calls its local daemon. The daemon sends AppCallFrame on the WebSocket /v1/connect of the app on the same Mac (loopback only). The app runs the action from its action catalog and sends AppCallResult to POST /v1/app-calls/{id}/result. The app runs only the actions of its allowed list. Other actions give notAllowed. The daemon advertises the feature app-calls in DaemonInfo.features. A member call (OVERSIRE-528) is an app call from a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, the daemon sends MemberCallFrame on the WebSocket of the source app of the mirror, and the source app answers with AppCallResult to POST /v1/member-calls/{id}/result. The daemon advertises the feature member-calls.",
-  "x-oversire-schema": 1,
+  "x-oversire-schema": 2,
   "$defs": {
     "AppCall": {
       "description": "One action for the app. action is an id of the action catalog, for example epic.list. args holds the args of the action. agent names the agent that ran the command. The events of a change name it as the actor.",
@@ -227,11 +227,12 @@
           }
         },
         "merge": { "enum": ["squash", "merge", "rebase"] },
-        "landMerges": { "description": "An agent may merge the pull request when CI passes.", "type": "boolean" },
+        "shipMerges": { "description": "An agent may merge the pull request when CI passes.", "type": "boolean" },
+        "landMerges": { "description": "Deprecated. The old name of shipMerges, with the same value, for one release. Read shipMerges.", "type": "boolean" },
         "cleanup": { "description": "Remove the worktree group after the merge.", "type": "boolean" },
         "line": { "type": "string" }
       },
-      "required": ["project", "mode", "effective", "detected", "repos", "merge", "landMerges", "cleanup", "line"],
+      "required": ["project", "mode", "effective", "detected", "repos", "merge", "shipMerges", "cleanup", "line"],
       "additionalProperties": false
     }
   }

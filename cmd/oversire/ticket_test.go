@@ -754,8 +754,25 @@ func TestTicketSkillNoApp(t *testing.T) {
 		t.Fatal(out)
 	}
 	out.Reset()
-	if err := c.ticket([]string{"skill", "land"}); err != nil || !strings.Contains(out.String(), "a local merge and Done") {
+	if err := c.ticket([]string{"skill", "ship"}); err != nil || !strings.Contains(out.String(), "a local merge and Done") {
 		t.Fatal(err, out)
+	}
+}
+
+// OVERSIRE-789: an app before the rename sends only landMerges. The ship body still merges.
+func TestTicketSkillOldAppAnswer(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home, c.wd = t.TempDir(), "/w"
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		b := []byte(`{"project":"BIG","mode":"pr","effective":"pr","detected":"","repos":[],"merge":"squash","landMerges":true,"cleanup":true,"line":"x"}`)
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "x", Data: b}
+	}
+	if err := c.ticket([]string{"skill", "ship"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "--sub-items --remove-group") || strings.Contains(out.String(), "--ci-only") {
+		t.Fatal(out)
 	}
 }
 
@@ -764,9 +781,9 @@ func TestTicketSkillReviewLine(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.home, c.wd = t.TempDir(), "/w"
 	app := appDaemon(t, c)
-	line := "- Review: pull request. Base: dev. Merge: squash. Land merges: yes."
+	line := "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."
 	app.answer = func(call wire.AppCall) wire.AppCallResult {
-		b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", LandMerges: true, Cleanup: true,
+		b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "pr", Effective: "pr", Merge: "squash", ShipMerges: true, Cleanup: true,
 			Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Base: "dev"}}, Line: line})
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: line, Data: b}
 	}

@@ -9,7 +9,7 @@
     { "folder": "cli", "repo": "oversire/cli", "githubDefault": "main" }
   ],
   "merge": "squash",
-  "landMerges": true,
+  "shipMerges": true,
   "cleanup": true,
-  "line": "- Review: in OverSire. Land merges locally. No push."
+  "line": "- Review: in OverSire. Ship merges locally. No push."
 }

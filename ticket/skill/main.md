@@ -11,7 +11,7 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | `plan [KEY...]` | Plan an existing ticket that has no full spec, or a batch of them (no key: choose by date). |
 | `work <KEY>` | Work a ticket, in this session or in a new session. |
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
-| `land <KEY>` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
+| `ship <KEY>` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
 | `groom [PROJECT] [--backlog]` | Groom the intake of the project: merge, close and fold items, after your yes. |
 | `sweep [--project P]` | Clean up started tickets: set Done what is merged, end the old sessions, fix wrong states. |
 | `done [KEY]` | Close the ticket and attach the transcript of this session. |
@@ -21,7 +21,7 @@ Find the command in the arguments of the skill. With no command:
 - The user asks for a ticket in plain words ("create a ticket", "make a ticket for this"): use `new`.
 - The user names a ticket to work ("pick up OVERSIRE-12"): use `work`.
 - The user asks to hand a planned ticket to a worker ("delegate OVERSIRE-12", "give it to codex"): use `delegate`.
-- The user asks to land a ticket ("land OVERSIRE-12", "plan, work, merge and close it"): use `land`.
+- The user asks to ship a ticket ("ship OVERSIRE-12", "plan, work, merge and close it"): use `ship`.
 - The user asks to make an epic, or to break a goal into tickets: use `epic`.
 - The user asks to plan more items ("plan the new items", "plan these"): use `plan`.
 - The user asks to "groom the intake", "clean up the intake" or "combine the intake items": use `groom`.
@@ -54,9 +54,9 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Do not change the OverSire block of a description: the lines from "OverSire block ▾" to "OverSire block ▴". When you write a new description, keep the block at the end with no change.
 - Write the files for the tracker in your scratchpad folder if you have one, else in a temporary folder.
 {{if eq .Review.Mode "pr" -}}
-- Only `land` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
+- Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
 {{else -}}
-- Only `land` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
+- Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
 {{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.
 - In commit messages, add the trailer line `Item: <KEY>`, unless the repository has a different rule.

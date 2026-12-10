@@ -38,7 +38,7 @@ Usage:
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
-  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
                                                        show or set the GitHub links, workspace folder and branch template
@@ -98,7 +98,7 @@ Usage:
   oversire review backfill [--key K] [--dry-run] [--json]
                                                        find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
-                                                       merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
+                                                       merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
   oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
                                                        start the worker session of an item and oversee it (the overseer runs it)
@@ -117,7 +117,7 @@ Usage:
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
   oversire visor ls | session | workdir | project | harness | status
                                                        show and control the agent sessions of the daemon
-  oversire ticket skill [new|epic|plan|work|delegate|land|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
+  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)

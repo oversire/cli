@@ -680,10 +680,10 @@ func TestEpicShowAndListHealth(t *testing.T) {
 
 func reviewAnswer(call wire.AppCall) wire.AppCallResult {
 	b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "auto", Effective: "pr", Detected: "The workspace folder is one git repo.",
-		Root: "/w", Merge: "squash", LandMerges: true, Cleanup: false,
+		Root: "/w", Merge: "squash", ShipMerges: true, Cleanup: false,
 		Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Repo: "o/big-timer", Base: "dev", GithubDefault: "main"}, {Folder: "lib", GithubDefault: "main"}, {Folder: "x"}},
-		Line:  "- Review: pull request. Base: dev. Merge: squash. Land merges: yes."})
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "- Review: pull request. Base: dev. Merge: squash. Land merges: yes.", Data: b}
+		Line:  "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes."})
+	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes.", Data: b}
 }
 
 func TestProjectReviewShow(t *testing.T) {
@@ -694,10 +694,10 @@ func TestProjectReviewShow(t *testing.T) {
 	if err := c.dispatch(context.Background(), []string{"project", "review"}); err != nil {
 		t.Fatal(err)
 	}
-	want := `- Review: pull request. Base: dev. Merge: squash. Land merges: yes.
+	want := `- Review: pull request. Base: dev. Merge: squash. Ship merges: yes.
 Project: BIG
 Setting: auto. In use: pr. The workspace folder is one git repo.
-Merge: squash. Land merges: on. Remove the group after the merge: off.
+Merge: squash. Ship merges: on. Remove the group after the merge: off.
 Base of big-timer: dev
 Base of lib: GitHub default (main)
 Base of x: GitHub default
@@ -722,7 +722,7 @@ func TestProjectReviewSet(t *testing.T) {
 	c.wd = "/w"
 	app := appDaemon(t, c)
 	app.answer = reviewAnswer
-	args := []string{"project", "review", "big", "--mode", "pr", "--base", "cli=dev", "--base", "lib=", "--merge", "rebase", "--land-merge", "off", "--cleanup", "on"}
+	args := []string{"project", "review", "big", "--mode", "pr", "--base", "cli=dev", "--base", "lib=", "--merge", "rebase", "--ship-merge", "off", "--cleanup", "on"}
 	if err := c.dispatch(context.Background(), args); err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,7 @@ func TestProjectReviewSet(t *testing.T) {
 	}
 	var got map[string]any
 	json.Unmarshal(call.Args, &got)
-	want := map[string]any{"project": "BIG", "mode": "pr", "bases": map[string]any{"cli": "dev", "lib": ""}, "merge": "rebase", "landMerges": false, "cleanup": true}
+	want := map[string]any{"project": "BIG", "mode": "pr", "bases": map[string]any{"cli": "dev", "lib": ""}, "merge": "rebase", "shipMerges": false, "landMerges": false, "cleanup": true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
@@ -764,7 +764,7 @@ func TestProjectReviewBadFlags(t *testing.T) {
 	app := appDaemon(t, c)
 	app.answer = reviewAnswer
 	for _, args := range [][]string{
-		{"--mode", "both"}, {"--merge", "fast"}, {"--land-merge", "yes"}, {"--cleanup", "1"},
+		{"--mode", "both"}, {"--merge", "fast"}, {"--ship-merge", "yes"}, {"--land-merge", "off"}, {"--cleanup", "1"},
 		{"--base", "cli"}, {"--base", "=dev"}, {"BIG", "OTHER"}, {"--project", "OTHER", "BIG", "--mode", "pr"}, {"--nope"},
 	} {
 		err := c.dispatch(context.Background(), append([]string{"project", "review"}, args...))

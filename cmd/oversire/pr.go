@@ -22,7 +22,7 @@ const prUsage = `usage:
 Each command takes --json, --harness H and --session ID. N is a PR number. R is owner/name.
 Without --repo, a command uses the origin remote of the git folder. ls lists all repos when the folder has no origin.
 - reads the text from stdin. The app on this Mac runs each command.
-An agent needs a right in Settings › Agents › Pull requests for each write. A merge also needs Land merges in the project.
+An agent needs a right in Settings › Agents › Pull requests for each write. A merge also needs Ship merges in the project.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 // prActions maps a command to its app action.

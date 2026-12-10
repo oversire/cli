@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -213,8 +214,8 @@ func TestMainBodyHasNoVendorSkillLoad(t *testing.T) {
 	}
 }
 
-func TestLandBodyOrder(t *testing.T) {
-	b, err := NewSkill().Body("land", Context{Session: "s1"})
+func TestShipBodyOrder(t *testing.T) {
+	b, err := NewSkill().Body("ship", Context{Session: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,32 +224,43 @@ func TestLandBodyOrder(t *testing.T) {
 		"oversire review merge", "oversire ticket skill done", "oversire ticket done"} {
 		i := strings.Index(b[at:], want)
 		if i < 0 {
-			t.Fatalf("land body has no %q after offset %d", want, at)
+			t.Fatalf("ship body has no %q after offset %d", want, at)
 		}
 		at += i + len(want)
 	}
 	for _, want := range []string{"--sub-items", "--remove-group", "Never push", "Exit 4", "Do not use `oversire ticket skill delegate`", "workspace root"} {
 		if !strings.Contains(b, want) {
-			t.Errorf("land body has no %q", want)
+			t.Errorf("ship body has no %q", want)
 		}
 	}
 }
 
-func TestLandBodyStops(t *testing.T) {
-	b, _ := NewSkill().Body("land", Context{})
+// OVERSIRE-789: land became ship, with no alias.
+func TestLandIsNotAVerb(t *testing.T) {
+	s := NewSkill()
+	if _, err := s.Body("land", Context{}); err == nil {
+		t.Fatal("land is still a verb")
+	}
+	if !slices.Contains(s.Verbs(), "ship") {
+		t.Fatal(s.Verbs())
+	}
+}
+
+func TestShipBodyStops(t *testing.T) {
+	b, _ := NewSkill().Body("ship", Context{})
 	if !strings.Contains(b, "## Stops") {
 		t.Fatal("no Stops heading")
 	}
 	for _, want := range []string{"S1.", "S2.", "S3.", "S4.", "S5.", "S6.", "open design", "conflict"} {
 		if !strings.Contains(b, want) {
-			t.Errorf("land body has no %q", want)
+			t.Errorf("ship body has no %q", want)
 		}
 	}
 }
 
-func TestMainBodyListsLand(t *testing.T) {
+func TestMainBodyListsShip(t *testing.T) {
 	b, _ := NewSkill().Body("", Context{})
-	for _, want := range []string{"`land <KEY>`", "land OVERSIRE-12", "Only `land` merges"} {
+	for _, want := range []string{"`ship <KEY>`", "ship OVERSIRE-12", "Only `ship` merges"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("main body has no %q", want)
 		}
@@ -259,10 +271,10 @@ func reviewCtx(mode string) Context {
 	c := Context{Version: "v1", Machine: "mba", Cwd: "/w", Session: "s1", Harness: "claude"}
 	switch mode {
 	case "pr":
-		c.Review = SkillReview{Mode: "pr", Base: "main", Merge: "squash", LandMerges: true, Cleanup: true,
-			Line: "- Review: pull request. Base: main. Merge: squash. Land merges: yes."}
+		c.Review = SkillReview{Mode: "pr", Base: "main", Merge: "squash", ShipMerges: true, Cleanup: true,
+			Line: "- Review: pull request. Base: main. Merge: squash. Ship merges: yes."}
 	case "local":
-		c.Review = SkillReview{Mode: "local", Line: "- Review: in OverSire. Land merges locally. No push."}
+		c.Review = SkillReview{Mode: "local", Line: "- Review: in OverSire. Ship merges locally. No push."}
 	case "unknown":
 		c.Review = SkillReview{Mode: "unknown", Line: UnknownReviewLine}
 	}
@@ -292,9 +304,9 @@ func TestSkillThisSessionReviewLine(t *testing.T) {
 	}
 }
 
-func TestSkillLandPRVariant(t *testing.T) {
+func TestSkillShipPRVariant(t *testing.T) {
 	s := NewSkill()
-	b, err := s.Body("land", reviewCtx("pr"))
+	b, err := s.Body("ship", reviewCtx("pr"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,10 +334,10 @@ func TestSkillLandPRVariant(t *testing.T) {
 		}
 	}
 
-	// Land does not merge: --ci-only, and a person merges.
+	// Ship does not merge: --ci-only, and a person merges.
 	c := reviewCtx("pr")
-	c.Review.LandMerges, c.Review.Cleanup = false, false
-	b, _ = s.Body("land", c)
+	c.Review.ShipMerges, c.Review.Cleanup = false, false
+	b, _ = s.Body("ship", c)
 	if !strings.Contains(b, "review merge <KEY> --sub-items --ci-only") || strings.Contains(b, "--remove-group`. It waits") ||
 		!strings.Contains(b, "A person merges the PR on GitHub.") || !strings.Contains(b, "a person merges each PR on GitHub") {
 		t.Error(b)
@@ -333,7 +345,7 @@ func TestSkillLandPRVariant(t *testing.T) {
 	// Cleanup off: no --remove-group.
 	c = reviewCtx("pr")
 	c.Review.Cleanup = false
-	b, _ = s.Body("land", c)
+	b, _ = s.Body("ship", c)
 	if !strings.Contains(b, "Run `oversire review merge <KEY> --sub-items`. It waits") {
 		t.Error(b)
 	}
@@ -345,7 +357,7 @@ func TestSkillLandPRVariant(t *testing.T) {
 		}
 		want := map[string]string{
 			"work":     "It pushes the branch and opens a ready PR into main.",
-			"delegate": "A person merges the PR on GitHub, or `land` merges it.",
+			"delegate": "A person merges the PR on GitHub, or `ship` merges it.",
 			"done":     "OverSire sets Done when the PR merges.",
 		}[v]
 		if !strings.Contains(b, want) {
@@ -358,8 +370,8 @@ func TestSkillLandPRVariant(t *testing.T) {
 func TestSkillLocalUnchanged(t *testing.T) {
 	s := NewSkill()
 	old := map[string][]string{
-		"": {"- Only `land` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.\n"},
-		"land": {
+		"": {"- Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.\n"},
+		"ship": {
 			"Goal: one run takes a ticket from its text to a local merge and Done.",
 			"- Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.\n",
 			"## 4. Hand off\n\n- Run `oversire review ready --key <KEY> --kind code --note \"<what changed>\"`. It names the root for the daemon and shows the review in OverSire.\n",
@@ -389,10 +401,10 @@ func TestSkillLocalUnchanged(t *testing.T) {
 				}
 			}
 		}
-		// The land body ends as before: with the S6 line and one newline.
-		b, _ := s.Body("land", reviewCtx(mode))
+		// The ship body ends as before: with the S6 line and one newline.
+		b, _ := s.Body("ship", reviewCtx(mode))
 		if !strings.HasSuffix(b, "Tell the user to open the OverSire app.\n") {
-			t.Errorf("%s: the land body ends with %q", mode, b[len(b)-40:])
+			t.Errorf("%s: the ship body ends with %q", mode, b[len(b)-40:])
 		}
 	}
 }

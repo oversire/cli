@@ -8,7 +8,7 @@
     { "folder": "big-timer", "repo": "Big-Time-Data/big-timer", "base": "main", "githubDefault": "main" }
   ],
   "merge": "squash",
-  "landMerges": true,
+  "shipMerges": true,
   "cleanup": true,
-  "line": "- Review: pull request. Base: main. Merge: squash. Land merges: yes."
+  "line": "- Review: pull request. Base: main. Merge: squash. Ship merges: yes."
 }

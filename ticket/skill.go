@@ -33,7 +33,7 @@ type SkillReview struct {
 	Line                string
 	Base                string // the base branch of the PR; empty is the default of the repo
 	Merge               string // squash, merge or rebase
-	LandMerges, Cleanup bool
+	ShipMerges, Cleanup bool
 }
 
 type Skill struct {

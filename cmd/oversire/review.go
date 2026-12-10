@@ -590,7 +590,7 @@ const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note
   oversire review backfill [--key K] [--dry-run] [--json]
                                                        find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
-                                                       merge the group locally, or the PRs after CI (the land agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
+                                                       merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
 `
 
 func init() {

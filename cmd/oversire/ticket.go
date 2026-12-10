@@ -29,7 +29,7 @@ import (
 )
 
 const ticketUsage = `Usage:
-  oversire ticket skill [new|epic|plan|work|delegate|land|done|groom|sweep|spec]
+  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|spec]
                                                           print the body of the oversire agent skill
   oversire ticket skill --install|--refresh [--harness claude,codex]
                                                           install the skill file, or update the installed files
@@ -206,7 +206,7 @@ func (c *cli) skillReview(ctx context.Context, items []string) ticket.SkillRevie
 	if r.Effective == "unknown" {
 		return ticket.SkillReview{Mode: "unknown", Line: ticket.UnknownReviewLine}
 	}
-	sr := ticket.SkillReview{Mode: r.Effective, Line: r.Line, Merge: r.Merge, LandMerges: r.LandMerges, Cleanup: r.Cleanup}
+	sr := ticket.SkillReview{Mode: r.Effective, Line: r.Line, Merge: r.Merge, ShipMerges: r.ShipMerges, Cleanup: r.Cleanup}
 	if len(r.Repos) == 1 {
 		sr.Base = r.Repos[0].Base
 		if sr.Base == "" {
@@ -707,7 +707,7 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string) error {
 }
 
 // ticketHelp is the part of the main usage text for ticket.
-const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|land|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
+const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)

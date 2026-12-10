@@ -5,7 +5,7 @@
   "detected": "No workspace folder. Set it in Links.",
   "repos": [],
   "merge": "squash",
-  "landMerges": true,
+  "shipMerges": true,
   "cleanup": true,
   "line": "- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
 }

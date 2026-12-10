@@ -1,6 +1,9 @@
 package wire
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // The review gate (review.json, OVERSIRE-365).
 
@@ -105,9 +108,30 @@ type ProjectReview struct {
 	Root       string              `json:"root,omitempty"`
 	Repos      []ProjectReviewRepo `json:"repos"`
 	Merge      string              `json:"merge"` // squash, merge or rebase
-	LandMerges bool                `json:"landMerges"`
+	ShipMerges bool                `json:"shipMerges"`
 	Cleanup    bool                `json:"cleanup"`
 	Line       string              `json:"line"`
+}
+
+// UnmarshalJSON also reads landMerges, the old name of shipMerges, from an app before OVERSIRE-789.
+func (r *ProjectReview) UnmarshalJSON(data []byte) error {
+	type plain ProjectReview
+	var v struct {
+		plain
+		ShipMerges *bool `json:"shipMerges"`
+		LandMerges *bool `json:"landMerges"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*r = ProjectReview(v.plain)
+	switch {
+	case v.ShipMerges != nil:
+		r.ShipMerges = *v.ShipMerges
+	case v.LandMerges != nil:
+		r.ShipMerges = *v.LandMerges
+	}
+	return nil
 }
 
 // ProjectReviewRepo is one repo of the workspace folder of a project.

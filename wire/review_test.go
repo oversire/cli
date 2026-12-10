@@ -1,6 +1,10 @@
 package wire
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestReviewFixtures(t *testing.T) {
 	roundTrip[ReviewsPage](t, "reviews-page")
@@ -50,5 +54,21 @@ func TestMergeCallerFind(t *testing.T) {
 	}
 	if _, ok := none.Find(book); ok {
 		t.Error("an empty caller finds a session")
+	}
+}
+
+// OVERSIRE-789: an app before the rename sends landMerges. shipMerges wins, and Marshal writes only shipMerges.
+func TestProjectReviewReadsOldLandMerges(t *testing.T) {
+	var old ProjectReview
+	if err := json.Unmarshal([]byte(`{"project":"P","landMerges":true}`), &old); err != nil || !old.ShipMerges || old.Project != "P" {
+		t.Fatal(err, old)
+	}
+	var both ProjectReview
+	if err := json.Unmarshal([]byte(`{"shipMerges":false,"landMerges":true}`), &both); err != nil || both.ShipMerges {
+		t.Fatal(err, both)
+	}
+	b, _ := json.Marshal(old)
+	if !strings.Contains(string(b), `"shipMerges":true`) || strings.Contains(string(b), "landMerges") {
+		t.Fatal(string(b))
 	}
 }

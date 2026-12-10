@@ -30,4 +30,4 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 Tell the user the result in a few lines. If the user asked to close the ticket, run `oversire ticket skill done` and continue. Else hand off{{if eq .Review.Mode "pr"}}:
 
 - Run `oversire review ready --key <KEY> --note "<what changed>"`. It pushes the branch and opens a ready PR into {{if .Review.Base}}{{.Review.Base}}{{else}}the base branch{{end}}. To follow the PR rules of the repository, give `--title` and `--body-file`.
-- Do not run `git push`, `gh pr create` or `gh pr merge`. Do not merge: a person merges the PR, or `land` does.{{else}} as the rules of the repository tell.{{end}}
+- Do not run `git push`, `gh pr create` or `gh pr merge`. Do not merge: a person merges the PR, or `ship` does.{{else}} as the rules of the repository tell.{{end}}

@@ -13,7 +13,7 @@
       "enum": ["ready", "waiting", "conflict", "merged"]
     },
     "ReviewMode": {
-      "description": "local: the user reviews the diff in OverSire and land merges locally. pr: the review is a GitHub pull request.",
+      "description": "local: the user reviews the diff in OverSire and ship merges locally. pr: the review is a GitHub pull request.",
       "enum": ["local", "pr"]
     },
     "ReviewPR": {

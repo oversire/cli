@@ -181,7 +181,7 @@ func modeAnswer(effective string) func(wire.AppCall) wire.AppCallResult {
 	return func(call wire.AppCall) wire.AppCallResult {
 		switch call.Action {
 		case "project.review":
-			return appOK("line", wire.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", LandMerges: true, Cleanup: true,
+			return appOK("line", wire.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", ShipMerges: true, Cleanup: true,
 				Repos: []wire.ProjectReviewRepo{{Folder: "app", Repo: "o/app", Base: "main", GithubDefault: "main"}}, Line: "line"})
 		case "item.get":
 			return appOK("ok", map[string]string{"title": "Add N"})

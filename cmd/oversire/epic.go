@@ -42,7 +42,7 @@ const projectUsage = `usage:
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
-  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off] [--json]
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off] [--json]
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
@@ -712,12 +712,12 @@ func reviewSwitch(v string) (bool, bool) {
 // projectReview runs `oversire project review`: it shows or sets how a project reviews code.
 func (c *cli) projectReview(ctx context.Context, args []string) error {
 	f := newAppFlags("project review")
-	var mode, merge, landMerge, cleanup string
+	var mode, merge, shipMerge, cleanup string
 	var bases stringList
 	f.fs.StringVar(&mode, "mode", "", "auto, local or pr")
 	f.fs.Var(&bases, "base", "REPO=BRANCH; repeat for more; an empty BRANCH clears the base")
 	f.fs.StringVar(&merge, "merge", "", "squash, merge or rebase")
-	f.fs.StringVar(&landMerge, "land-merge", "", "on or off")
+	f.fs.StringVar(&shipMerge, "ship-merge", "", "on or off")
 	f.fs.StringVar(&cleanup, "cleanup", "", "on or off")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -745,7 +745,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 		}
 		set["merge"] = merge
 	}
-	for _, sw := range []struct{ flag, arg, v string }{{"land-merge", "landMerges", landMerge}, {"cleanup", "cleanup", cleanup}} {
+	for _, sw := range []struct{ flag, arg, v string }{{"ship-merge", "shipMerges", shipMerge}, {"cleanup", "cleanup", cleanup}} {
 		if sw.v == "" {
 			continue
 		}
@@ -754,6 +754,9 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 			return f.usage(projectUsage, fmt.Errorf("--%s is on or off", sw.flag))
 		}
 		set[sw.arg] = on
+	}
+	if v, ok := set["shipMerges"]; ok {
+		set["landMerges"] = v // the old name, for an app before OVERSIRE-789
 	}
 	if len(bases) > 0 {
 		m := map[string]string{}
@@ -807,7 +810,7 @@ func (c *cli) printProjectReview(data json.RawMessage) error {
 	}
 	fmt.Fprintf(c.out, "Project: %s\n", r.Project)
 	fmt.Fprintf(c.out, "Setting: %s. In use: %s. %s\n", r.Mode, r.Effective, r.Detected)
-	fmt.Fprintf(c.out, "Merge: %s. Land merges: %s. Remove the group after the merge: %s.\n", r.Merge, onOff(r.LandMerges), onOff(r.Cleanup))
+	fmt.Fprintf(c.out, "Merge: %s. Ship merges: %s. Remove the group after the merge: %s.\n", r.Merge, onOff(r.ShipMerges), onOff(r.Cleanup))
 	for _, repo := range r.Repos {
 		base := repo.Base
 		if base == "" {
@@ -840,7 +843,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
-  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--land-merge on|off] [--cleanup on|off]
+  oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
                                                        show or set the GitHub links, workspace folder and branch template
