@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -34,6 +35,29 @@ type Input struct {
 	Links      map[string]string // owner/name or path -> tree ID of that repo
 	Env        map[string]string // name -> sha256 of the value; "" when not set
 	Full       bool              // true for each run in T2: no test selection yet
+	Linked     []LinkedRepo      // the linked repos, one for each Top, for a run on another machine; not in the key
+}
+
+// LinkState tells what a link points to.
+type LinkState string
+
+const (
+	LinkRepo    LinkState = "repo"
+	LinkMissing LinkState = "missing"
+	LinkNotRepo LinkState = "not-repo"
+)
+
+// LinkedRepo is a repo outside root that the run links to. It is not part of the key.
+type LinkedRepo struct {
+	Path  string // the link as Links gives it: absolute, symlinks not resolved
+	Top   string // the folder of the linked checkout as the link reaches it; "" when the sub folder goes through a symlink, or State is not LinkRepo
+	Root  string // the real toplevel; git runs here
+	Repo  string // repoName(Root)
+	Named bool   // true when Repo comes from origin
+	Head  string // HEAD commit; "" when the repo has no commit
+	Tree  string // the tree ID of the working tree (the value in Input.Links)
+	Clean bool   // Tree equals HEAD^{tree}
+	State LinkState
 }
 
 // Key is the sha256 of the fields that make a result the same. Root, Head and Clean stay out:
@@ -108,7 +132,7 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		in.Toolchains = k.tools.For(ctx, root, dir, req.Env)
 	}
 	in.Locks = k.locks(ctx, root, dir)
-	if in.Links, err = k.links(ctx, root, dir); err != nil {
+	if in.Links, in.Linked, err = k.links(ctx, root, dir); err != nil {
 		return Input{}, err
 	}
 	in.Env = map[string]string{}
@@ -125,12 +149,19 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 }
 
 func (k *Keyer) repoName(ctx context.Context, root string) string {
-	if out, err := k.git.Run(ctx, root, nil, "remote", "get-url", "origin"); err == nil {
-		if repo, ok := gitrepo.ParseRemote(out); ok {
-			return repo
-		}
+	if repo, ok := k.origin(ctx, root); ok {
+		return repo
 	}
 	return filepath.Base(root)
+}
+
+// origin gives the owner/name of origin. ok is false when there is no origin or it does not parse.
+func (k *Keyer) origin(ctx context.Context, root string) (repo string, ok bool) {
+	out, err := k.git.Run(ctx, root, nil, "remote", "get-url", "origin")
+	if err != nil {
+		return "", false
+	}
+	return gitrepo.ParseRemote(out)
 }
 
 // treeID gives the tree ID of the working tree of root. It adds all files to a copy of the index, so the real index stays as it is.
@@ -213,13 +244,22 @@ func (k *Keyer) locks(ctx context.Context, root, dir string) map[string]string {
 }
 
 // links gives the tree ID of each repo that root or dir link to. A path that is not a repo gets a hash of its files and mtimes.
-func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string, error) {
+// It also gives one LinkedRepo for each Top (for a path with no Top, one for each path).
+func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string, []LinkedRepo, error) {
 	out := map[string]string{}
+	var linked []LinkedRepo
+	seen := map[string]bool{}
+	add := func(id string, l LinkedRepo) {
+		if !seen[id] {
+			seen[id] = true
+			linked = append(linked, l)
+		}
+	}
 	var paths []string
 	for _, d := range uniq(dir, root) {
 		l, err := Links(d)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		paths = append(paths, l...)
 	}
@@ -229,20 +269,60 @@ func (k *Keyer) links(ctx context.Context, root, dir string) (map[string]string,
 		}
 		if _, err := os.Stat(p); err != nil {
 			out[p] = "missing"
+			add("path:"+p, LinkedRepo{Path: p, State: LinkMissing})
 			continue
 		}
 		top, err := k.git.Run(ctx, p, nil, "rev-parse", "--show-toplevel")
 		if err != nil || top == "" {
 			out[p] = fileListHash(p)
+			add("path:"+p, LinkedRepo{Path: p, State: LinkNotRepo})
 			continue
 		}
 		id, err := k.treeID(ctx, top)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out[k.repoName(ctx, top)] = id
+		l := LinkedRepo{Path: p, Root: filepath.Clean(filepath.FromSlash(top)), Tree: id, State: LinkRepo}
+		if l.Repo, l.Named = k.origin(ctx, top); !l.Named {
+			l.Repo = filepath.Base(top)
+		}
+		out[l.Repo] = id
+		if l.Top, err = linkTop(p, l.Root); err != nil {
+			l.Top = ""
+		}
+		var headTree string
+		if res, err := k.git.Run(ctx, top, nil, "rev-parse", "HEAD", "HEAD^{tree}"); err == nil {
+			l.Head, headTree, _ = strings.Cut(res, "\n")
+		}
+		l.Clean = headTree != "" && id == headTree
+		if l.Top != "" {
+			add("top:"+l.Top, l)
+		} else {
+			add("path:"+p, l)
+		}
 	}
-	return out, nil
+	return out, linked, nil
+}
+
+// linkTop gives the folder of the linked checkout as path reaches it: path less its sub folder in the repo at root.
+func linkTop(path, root string) (string, error) {
+	errLink := errors.New("the link goes through a symlink in its repo")
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	sub, err := filepath.Rel(root, resolved)
+	if err != nil || sub == ".." || strings.HasPrefix(sub, ".."+string(filepath.Separator)) {
+		return "", errLink
+	}
+	if sub == "." {
+		return path, nil
+	}
+	top, ok := strings.CutSuffix(path, string(filepath.Separator)+sub)
+	if !ok || top == "" {
+		return "", errLink
+	}
+	return top, nil
 }
 
 // fileListHash hashes the paths, sizes and mtimes of the files under dir. It skips .git and gives up after 50000 files.

@@ -174,11 +174,21 @@ type VerifyClaimAnswer struct {
 
 // VerifyRemote is what a requester sends to the machine that runs the test.
 type VerifyRemote struct {
-	Run   VerifyRun         `json:"run"`
-	Argv  []string          `json:"argv"`
-	Env   map[string]string `json:"env,omitempty"` // only the listed names
-	Head  string            `json:"head"`          // the commit on the hidden ref
-	Files bool              `json:"files,omitempty"`
+	Run   VerifyRun          `json:"run"`
+	Argv  []string           `json:"argv"`
+	Env   map[string]string  `json:"env,omitempty"` // only the listed names
+	Head  string             `json:"head"`          // the commit on the hidden ref
+	Files bool               `json:"files,omitempty"`
+	Path  string             `json:"path,omitempty"` // the folder of the main repo in the slot; only for a run with links
+	Links []VerifyRemoteLink `json:"links,omitempty"`
+}
+
+// VerifyRemoteLink is a linked repo of a run on another machine. Link n (from 1) has its commit on refs/oversire/verify/<key>-<n>.
+type VerifyRemoteLink struct {
+	Repo  string `json:"repo"`
+	Path  string `json:"path"` // the folder in the slot
+	Head  string `json:"head"`
+	Files bool   `json:"files,omitempty"`
 }
 
 type VerifyPushCheck string

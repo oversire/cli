@@ -18,6 +18,15 @@ func repo(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return repoAt(t, dir)
+}
+
+// repoAt makes a git repo with one commit in dir.
+func repoAt(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	git(t, dir, "init", "-q", "-b", "main")
 	write(t, dir, "a.txt", "one\n")
 	write(t, dir, ".gitignore", "out/\n")
@@ -223,5 +232,91 @@ func TestKeyUnchangedWithoutPins(t *testing.T) {
 	in.Toolchains[1] = wire.VerifyToolchain{Name: "node", Version: "22.19.0", Source: "mise"}
 	if in.Key() == want {
 		t.Fatal("a pin does not change the key")
+	}
+}
+
+// realTemp is a temp folder with no symlink in its path.
+func realTemp(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func linkedByPath(in Input) map[string]LinkedRepo {
+	out := map[string]LinkedRepo{}
+	for _, l := range in.Linked {
+		out[l.Path] = l
+	}
+	return out
+}
+
+func TestKeyLinkedRepos(t *testing.T) {
+	ws, other, k := realTemp(t), realTemp(t), keyer(t)
+	app := repoAt(t, filepath.Join(ws, "app"))
+	write(t, app, "go.mod", "module app\nreplace lib => ../lib\nreplace g => ../g\nreplace gone => ../gone\nreplace plain => ../plain\n")
+	git(t, app, "add", "-A")
+	git(t, app, "commit", "-q", "-m", "links")
+	lib := repoAt(t, filepath.Join(ws, "lib"))
+	git(t, lib, "remote", "add", "origin", "https://github.com/o/lib.git")
+	write(t, lib, "a.txt", "edited\n")
+	g := repoAt(t, filepath.Join(other, "g"))
+	git(t, g, "remote", "add", "origin", "https://github.com/o/g.git")
+	if err := os.Symlink(g, filepath.Join(ws, "g")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(ws, "plain"), "f.txt", "x")
+
+	in := input(t, k, app, nil)
+	if len(in.Linked) != 4 {
+		t.Fatalf("linked %+v", in.Linked)
+	}
+	by := linkedByPath(in)
+	l := by[filepath.Join(ws, "lib")]
+	if l.State != LinkRepo || !l.Named || l.Repo != "o/lib" || l.Head == "" || l.Clean || l.Top != filepath.Join(ws, "lib") || !samePath(l.Root, lib) {
+		t.Fatalf("lib %+v", l)
+	}
+	gl := by[filepath.Join(ws, "g")]
+	if gl.State != LinkRepo || gl.Top != filepath.Join(ws, "g") || !samePath(gl.Root, g) || gl.Root == gl.Top || gl.Repo != "o/g" || !gl.Clean {
+		t.Fatalf("g %+v", gl)
+	}
+	if s := by[filepath.Join(ws, "gone")].State; s != LinkMissing {
+		t.Fatalf("gone %q", s)
+	}
+	if s := by[filepath.Join(ws, "plain")].State; s != LinkNotRepo {
+		t.Fatalf("plain %q", s)
+	}
+	libTree, err := k.treeID(context.Background(), lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"o/lib": libTree, "o/g": git(t, g, "rev-parse", "HEAD^{tree}"),
+		filepath.Join(ws, "gone"): "missing", filepath.Join(ws, "plain"): fileListHash(filepath.Join(ws, "plain"))}
+	if len(in.Links) != len(want) {
+		t.Fatalf("links %v", in.Links)
+	}
+	for name, v := range want {
+		if in.Links[name] != v {
+			t.Fatalf("links[%s] = %q, want %q", name, in.Links[name], v)
+		}
+	}
+}
+
+func TestKeyLinkIntoASubfolder(t *testing.T) {
+	ws, k := realTemp(t), keyer(t)
+	app := repoAt(t, filepath.Join(ws, "app"))
+	write(t, app, "go.mod", "module app\nreplace pkg => ../mono/go/pkg\nreplace cmd => ../mono/go/cmd\n")
+	git(t, app, "add", "-A")
+	git(t, app, "commit", "-q", "-m", "links")
+	mono := filepath.Join(ws, "mono")
+	write(t, mono, "go/pkg/f.go", "package pkg\n")
+	write(t, mono, "go/cmd/f.go", "package main\n")
+	repoAt(t, mono)
+
+	in := input(t, k, app, nil)
+	if len(in.Linked) != 1 || in.Linked[0].Top != mono || in.Linked[0].State != LinkRepo {
+		t.Fatalf("linked %+v", in.Linked)
 	}
 }

@@ -9,11 +9,13 @@ import (
 	crand "crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -655,5 +657,220 @@ func TestRemoteInstallFailureStaysOnRequester(t *testing.T) {
 	defer home.rows.mu.Unlock()
 	if live != 0 || len(home.rows.runs) != 0 || len(home.rows.tools) != 0 {
 		t.Fatalf("the target kept a run: live %d, rows %+v %+v", live, home.rows.runs, home.rows.tools)
+	}
+}
+
+// pushLink makes a repo with <name>.txt and pushes its head to link ref n of the mirror o/<name>.
+func (r *targetRig) pushLink(t *testing.T, name string, n int) wire.VerifyRemoteLink {
+	t.Helper()
+	src := repo(t)
+	write(t, src, name+".txt", name+"\n")
+	write(t, src, ".gitignore", "out/\n.build/\n")
+	git(t, src, "add", "-A")
+	git(t, src, "commit", "-q", "-m", "link")
+	head := git(t, src, "rev-parse", "HEAD")
+	if err := rawPush(t, src, r.n.srv.URL+"/v1/verify/git/o/"+name+".git", "tok-mba", head+":"+linkRef(testKey, n)); err != nil {
+		t.Fatal(err)
+	}
+	return wire.VerifyRemoteLink{Repo: "o/" + name, Path: name, Head: head}
+}
+
+// postLinked pushes the main commit and asks for a run in the slot folder r with the links. It gives the status and the body.
+func (r *targetRig) postLinked(t *testing.T, id string, links []wire.VerifyRemoteLink, argv ...string) (int, string) {
+	t.Helper()
+	r.pushHead(t)
+	if len(argv) == 0 {
+		argv = []string{"sh", "-c", "true"}
+	}
+	rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()}, Argv: argv, Head: r.head, Links: links}
+	if len(links) > 0 {
+		rem.Path = "r"
+	}
+	return r.postRemote(t, rem)
+}
+
+func (r *targetRig) postRemote(t *testing.T, rem wire.VerifyRemote) (int, string) {
+	t.Helper()
+	body, _ := json.Marshal(rem)
+	req, _ := http.NewRequest("POST", r.n.srv.URL+"/v1/verify/remote", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	text, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(text)
+}
+
+func (r *targetRig) sendLinkFiles(t *testing.T, id, link string, body []byte) int {
+	t.Helper()
+	req, _ := http.NewRequest("PUT", r.n.srv.URL+"/v1/verify/remote/"+id+"/files?link="+link, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer tok-mba")
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func (r *targetRig) slots() string { return filepath.Join(r.n.dir, "target", "slots", "o", "r") }
+
+func TestPushLinkToItsRef(t *testing.T) {
+	r := newTargetRig(t)
+	rec := &recGit{}
+	rn := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mbt", homeBase: r.n.srv.URL, homeToken: "tok-mba"}, newFakeRunner(), rec, nil)
+	other := repo(t)
+	head := git(t, other, "rev-parse", "HEAD")
+	if err := rn.b.pushRef(context.Background(), other, "o/a", head, linkRef(testKey, 1), r.n.srv.URL, "tok-mba"); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(r.n.dir, "target", "repos", "o", "a.git")
+	if got := git(t, bare, "rev-parse", hiddenPrefix+testKey+"-1"); got != head {
+		t.Fatalf("%s != %s", got, head)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	for _, a := range rec.calls[0] {
+		if strings.Contains(a, "tok-mba") || strings.Contains(a, "Bearer") {
+			t.Fatalf("the token is in argv: %v", rec.calls[0])
+		}
+	}
+}
+
+func TestSlotLaysOutLinks(t *testing.T) {
+	r := newTargetRig(t)
+	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
+	b.Files = true
+	code, text := r.postLinked(t, "vr_lay", []wire.VerifyRemoteLink{a, b}, "sh", "-c", `test -f ../a/a.txt && test "$(cat ../b/b.txt)" = edited`)
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	if code := r.sendLinkFiles(t, "vr_lay", "2", mkTar(t, map[string]string{"b.txt": "edited\n"})); code != http.StatusNoContent {
+		t.Fatalf("files %d", code)
+	}
+	run := r.finish(t, "vr_lay")
+	if run.State != wire.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(run.Dir), "slots/o/r/w1/r") {
+		t.Fatalf("%+v", run)
+	}
+	marker, err := os.ReadFile(filepath.Join(r.slots(), "w1", slotMarker))
+	if err != nil || string(marker) != "a o/a\nb o/b\nr o/r\n" {
+		t.Fatalf("%q %v", marker, err)
+	}
+}
+
+func TestLinkedSlotStaysWarmAndResets(t *testing.T) {
+	r := newTargetRig(t)
+	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
+	run := func(id string, links ...wire.VerifyRemoteLink) wire.VerifyRun {
+		t.Helper()
+		if code, text := r.postLinked(t, id, links); code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", id, code, text)
+		}
+		got := r.finish(t, id)
+		if got.State != wire.VerifyPassed {
+			t.Fatalf("%s: %+v", id, got)
+		}
+		return got
+	}
+	w1 := filepath.Join(r.slots(), "w1")
+	run("vr_w1", a, b)
+	write(t, filepath.Join(w1, "a"), ".build/cache", "warm")
+	if got := run("vr_w2", a, b); filepath.Dir(got.Dir) != w1 {
+		t.Fatalf("%s", got.Dir)
+	}
+	if _, err := os.Stat(filepath.Join(w1, "a", ".build", "cache")); err != nil {
+		t.Fatalf("the ignored folder went: %v", err)
+	}
+	run("vr_w3", a)
+	if _, err := os.Stat(filepath.Join(w1, "b")); !os.IsNotExist(err) {
+		t.Fatalf("b stayed: %v", err)
+	}
+	if got := run("vr_plain"); got.Dir != filepath.Join(r.slots(), "1") {
+		t.Fatalf("%s", got.Dir)
+	}
+}
+
+func TestRemoteRefusesBadLinks(t *testing.T) {
+	r := newTargetRig(t)
+	r.pushHead(t)
+	base := wire.VerifyRemote{Run: wire.VerifyRun{ID: "vr_l", Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
+		Argv: []string{"true"}, Head: r.head, Path: "r", Links: []wire.VerifyRemoteLink{{Repo: "o/a", Path: "a", Head: r.head}}}
+	if code, text := r.postRemote(t, base); code != http.StatusConflict || !strings.Contains(text, "The commit of the link a is not on this machine.") {
+		t.Fatalf("no ref: %d %s", code, text)
+	}
+	r.pushLink(t, "a", 1)
+	link := func(f func(*wire.VerifyRemote)) wire.VerifyRemote {
+		rem := base
+		rem.Links = slices.Clone(base.Links)
+		f(&rem)
+		return rem
+	}
+	cases := map[string]wire.VerifyRemote{
+		"up":        link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "../x" }),
+		"absolute":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "/x" }),
+		"git":       link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = ".git/x" }),
+		"inside":    link(func(rem *wire.VerifyRemote) { rem.Links[0].Path = "r/sub" }),
+		"bad head":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Head = "zz" }),
+		"no links":  link(func(rem *wire.VerifyRemote) { rem.Links = nil }),
+		"main is .": link(func(rem *wire.VerifyRemote) { rem.Path = "." }),
+		"bad repo":  link(func(rem *wire.VerifyRemote) { rem.Links[0].Repo = "o/.github" }),
+		"many links": link(func(rem *wire.VerifyRemote) {
+			for i := range maxLinks {
+				rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: "o/a", Path: fmt.Sprintf("l%d", i), Head: r.head})
+			}
+		}),
+	}
+	for name, rem := range cases {
+		if code, text := r.postRemote(t, rem); code != http.StatusBadRequest || !strings.Contains(text, "The links are not valid.") {
+			t.Fatalf("%s: %d %s", name, code, text)
+		}
+	}
+}
+
+func TestFilesForALink(t *testing.T) {
+	r := newTargetRig(t)
+	a, b := r.pushLink(t, "a", 1), r.pushLink(t, "b", 2)
+	b.Files = true
+	if code, text := r.postLinked(t, "vr_lf", []wire.VerifyRemoteLink{a, b}); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	body := mkTar(t, map[string]string{"../x": "x"})
+	if code := r.sendLinkFiles(t, "vr_lf", "1", body); code != http.StatusNotFound {
+		t.Fatalf("link 1: %d", code)
+	}
+	if code := r.sendLinkFiles(t, "vr_lf", "x", body); code != http.StatusNotFound {
+		t.Fatalf("link x: %d", code)
+	}
+	if code := r.sendLinkFiles(t, "vr_lf", "2", body); code != http.StatusBadRequest {
+		t.Fatalf("link 2: %d", code)
+	}
+	if run := r.finish(t, "vr_lf"); run.State != wire.VerifyError {
+		t.Fatalf("%+v", run)
+	}
+}
+
+func TestTargetPruneClearsLinkWorktrees(t *testing.T) {
+	r := newTargetRig(t)
+	a := r.pushLink(t, "a", 1)
+	if code, text := r.postLinked(t, "vr_pl", []wire.VerifyRemoteLink{a}); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, text)
+	}
+	r.finish(t, "vr_pl")
+	mirror := filepath.Join(r.n.dir, "target", "repos", "o", "a.git")
+	worktrees := func() int { return len(strings.Split(git(t, mirror, "worktree", "list"), "\n")) }
+	if n := worktrees(); n != 2 {
+		t.Fatalf("before: %d", n)
+	}
+	if err := r.n.target.Prune(context.Background(), time.Now().Add(slotKeep+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r.slots()); !os.IsNotExist(err) {
+		t.Fatalf("the slots stayed: %v", err)
+	}
+	if n := worktrees(); n != 1 {
+		t.Fatalf("after: %d", n)
 	}
 }

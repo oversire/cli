@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,23 +63,50 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	}
 	here := func(format string, a ...any) error { return fmt.Errorf("Ran here. "+format, a...) }
 	in, id := l.in, l.run.ID
+	lay, err := slotLayout(in.Root, in.Linked)
+	if err != nil {
+		return here("%v", err)
+	}
 	if err := b.push(ctx, in, base, token, l.run.Key); err != nil {
 		return here("The push to %s failed: %v", machine, err)
 	}
-	var tarPath string
+	for n, ln := range lay.Links {
+		if err := b.pushRef(ctx, ln.Root, ln.Repo, ln.Head, linkRef(l.run.Key, n+1), base, token); err != nil {
+			return here("The push of the link %s to %s failed: %v", ln.Path, machine, err)
+		}
+	}
+	// tars[0] is the main repo, tars[n] link n; "" means no files.
+	tars := make([]string, len(lay.Links)+1)
+	defer func() {
+		for _, p := range tars {
+			if p != "" {
+				os.Remove(p)
+			}
+		}
+	}()
 	if !in.Clean {
-		p, err := b.packFiles(ctx, in)
-		if err != nil {
+		if tars[0], err = b.packFiles(ctx, in.Root); err != nil {
 			return here("%v", err)
 		}
-		tarPath = p
-		defer os.Remove(p)
+	}
+	for n, ln := range lay.Links {
+		if !ln.Clean {
+			if tars[n+1], err = b.packFiles(ctx, ln.Root); err != nil {
+				return here("%v", err)
+			}
+		}
 	}
 	b.mu.Lock()
 	run := l.run
 	b.mu.Unlock()
-	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tarPath != ""}
+	rem := wire.VerifyRemote{Run: run, Argv: l.argv, Env: l.remoteEnv, Head: in.Head, Files: tars[0] != ""}
 	rem.Run.Dir = cmp.Or(filepath.ToSlash(in.Dir), ".") // the folder in the repo
+	if len(lay.Links) > 0 {
+		rem.Path = lay.Main
+		for n, ln := range lay.Links {
+			rem.Links = append(rem.Links, wire.VerifyRemoteLink{Repo: ln.Repo, Path: ln.Path, Head: ln.Head, Files: tars[n+1] != ""})
+		}
+	}
 	client := b.place.client
 	// The target can install the pins before it answers.
 	post := callTimeout
@@ -89,7 +117,7 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, post)
 	var accepted wire.VerifyRun
-	_, err := doJSON(cctx, client, http.MethodPost, base+"/v1/verify/remote", nil, token, false, rem, &accepted)
+	_, err = doJSON(cctx, client, http.MethodPost, base+"/v1/verify/remote", nil, token, false, rem, &accepted)
 	cancel()
 	if err != nil {
 		var se *statusError
@@ -98,10 +126,20 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 		}
 		return here("%s did not take the run: %v", machine, err)
 	}
-	if tarPath != "" {
-		if err := b.putFiles(ctx, base+"/v1/verify/remote/"+url.PathEscape(id)+"/files", token, tarPath); err != nil {
+	files := base + "/v1/verify/remote/" + url.PathEscape(id) + "/files"
+	if tars[0] != "" {
+		if err := b.putFiles(ctx, files, token, tars[0]); err != nil {
 			b.cancelRemote(base, token, id)
 			return here("The files did not reach %s: %v", machine, err)
+		}
+	}
+	for n, ln := range lay.Links {
+		if tars[n+1] == "" {
+			continue
+		}
+		if err := b.putFiles(ctx, files+"?link="+strconv.Itoa(n+1), token, tars[n+1]); err != nil {
+			b.cancelRemote(base, token, id)
+			return here("The files of the link %s did not reach %s: %v", ln.Path, machine, err)
 		}
 	}
 	return b.followRemote(ctx, l, base, token)
@@ -111,23 +149,33 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 // git 2.44.0 on the system libcurl of macOS sends an empty chunked body. The target spools a larger pack.
 const pushBuffer = "67108864"
 
-// push sends the commit to the hidden ref of the mirror checkout on the target. The token goes in the env, never in argv.
+// push sends the commit of the main repo to the hidden ref of the mirror checkout on the target.
 func (b *Broker) push(ctx context.Context, in Input, base, token, key string) error {
-	owner, name := repoPath(in.Repo)
+	return b.pushRef(ctx, in.Root, in.Repo, in.Head, hiddenPrefix+key, base, token)
+}
+
+// linkRef is the hidden ref of link n (from 1) of a run.
+func linkRef(key string, n int) string {
+	return hiddenPrefix + key + "-" + strconv.Itoa(n)
+}
+
+// pushRef sends head from the repo at root to ref of the mirror of repo on the target. The token goes in the env, never in argv.
+func (b *Broker) pushRef(ctx context.Context, root, repo, head, ref, base, token string) error {
+	owner, name := repoPath(repo)
 	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + token,
 		"GIT_CONFIG_KEY_1=http.postBuffer", "GIT_CONFIG_VALUE_1=" + pushBuffer}
-	_, err := b.keyer.git.Run(ctx, in.Root, env, "push", "--no-verify", "--force", base+"/v1/verify/git/"+owner+"/"+name+".git", in.Head+":"+hiddenPrefix+key)
+	_, err := b.keyer.git.Run(ctx, root, env, "push", "--no-verify", "--force", base+"/v1/verify/git/"+owner+"/"+name+".git", head+":"+ref)
 	return err
 }
 
-// packFiles makes a tar of the files that are not in the commit: the changed and the new files, and the list of deleted paths.
-func (b *Broker) packFiles(ctx context.Context, in Input) (string, error) {
+// packFiles makes a tar of the files of the repo at root that are not in the commit: the changed and the new files, and the list of deleted paths.
+func (b *Broker) packFiles(ctx context.Context, root string) (string, error) {
 	git := b.keyer.git
-	changed, err := git.Run(ctx, in.Root, nil, "diff", "--no-renames", "--name-status", "-z", "HEAD")
+	changed, err := git.Run(ctx, root, nil, "diff", "--no-renames", "--name-status", "-z", "HEAD")
 	if err != nil {
 		return "", err
 	}
-	others, err := git.Run(ctx, in.Root, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	others, err := git.Run(ctx, root, nil, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return "", err
 	}
@@ -164,7 +212,7 @@ func (b *Broker) packFiles(ctx context.Context, in Input) (string, error) {
 		if strings.ContainsAny(p, "\n") {
 			return fail(errors.New("A file name has a line break."))
 		}
-		full := filepath.Join(in.Root, filepath.FromSlash(p))
+		full := filepath.Join(root, filepath.FromSlash(p))
 		info, err := os.Lstat(full)
 		if errors.Is(err, os.ErrNotExist) {
 			deleted = append(deleted, p)

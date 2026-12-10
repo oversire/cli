@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,11 +142,31 @@ func TestPickTimeout(t *testing.T) {
 	}
 }
 
-func TestPickSkipsLinksAndStaleMembers(t *testing.T) {
-	a := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 0)
-	if _, ok := pick(t, Input{Repo: "o/r", Links: map[string]string{"o/x": "t"}}, map[string]*httptest.Server{"mba": a}); ok {
-		t.Fatal("a run with links stays here")
+// missingLink is the input of a run in /w/app with one missing link ../x.
+func missingLink() Input {
+	return Input{Repo: "o/r", Root: filepath.FromSlash("/w/app"), Links: map[string]string{filepath.FromSlash("/w/x"): "missing"},
+		Linked: []LinkedRepo{{Path: filepath.FromSlash("/w/x"), State: LinkMissing}}}
+}
+
+func TestPickSendsLinkedRun(t *testing.T) {
+	dirty := goodLink("/w/lib")
+	dirty.Clean = false
+	in := Input{Repo: "o/r", Root: filepath.FromSlash("/w/app"), Toolchains: goTool, Linked: []LinkedRepo{goodLink("/w/g"), dirty}}
+	if m, ok := pick(t, in, map[string]*httptest.Server{"mba": loadServer(t, okLoad(), 0)}); !ok || m != "mba" {
+		t.Fatalf("%q %v", m, ok)
 	}
+}
+
+func TestPickKeepsABadLink(t *testing.T) {
+	srv, calls := counting(t, okLoad())
+	c := pickChoice(t, missingLink(), map[string]*httptest.Server{"mba": srv})
+	if c.Machine != "" || c.Why != "The link ../x does not exist." || calls.Load() != 0 {
+		t.Fatalf("%+v, %d load calls", c, calls.Load())
+	}
+}
+
+func TestPickSkipsStaleMembers(t *testing.T) {
+	a := loadServer(t, &wire.VerifyLoad{Slots: 4, TakeRemote: true}, 0)
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp"}
 	g.addMember("mba", a.URL)
@@ -172,7 +193,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot"},
 		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0"},
 		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call"},
-		{"linked repos", Input{Repo: "o/r", Links: map[string]string{"o/x": "t"}}, map[string]*wire.VerifyLoad{"mba": ok}, "The run has linked repos."},
+		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist."},
 		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0"},
 		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, ""},
 	}

@@ -4,6 +4,8 @@ package verify
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +121,82 @@ func TestPlaceAllSendsALightRun(t *testing.T) {
 		t.Fatalf("stays on mba: %q %q", a.Run.Machine, a.Run.Reason)
 	}
 	if r, err = member.b.Wait(ctx, a.Run.ID, 30*time.Second); err != nil || r.State != wire.VerifyPassed || r.Machine != "mba" {
+		t.Fatalf("%v %+v", err, r)
+	}
+}
+
+// A run whose repo links to sibling repos goes to the other machine with each link. A link that is not a repo keeps the run here.
+func TestEndToEndLinkedRepos(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	ws, other := realTemp(t), realTemp(t)
+	commit := func(dir, origin string) {
+		t.Helper()
+		if origin != "" {
+			git(t, dir, "remote", "add", "origin", "https://github.com/"+origin+".git")
+		}
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "-m", "setup")
+	}
+	app := repoAt(t, filepath.Join(ws, "app"))
+	write(t, app, "go.mod", "module app\nreplace lib => ../lib\nreplace g => ../g\n")
+	commit(app, "o/app")
+	lib := repoAt(t, filepath.Join(ws, "lib"))
+	write(t, lib, "go.mod", "module lib\nreplace app => ../app\n")
+	write(t, lib, "l.txt", "one\n")
+	commit(lib, "o/lib")
+	g := repoAt(t, filepath.Join(other, "g"))
+	write(t, g, "g.txt", "gee\n")
+	commit(g, "o/g")
+	if err := os.Symlink(g, filepath.Join(ws, "g")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, app, "a.txt", "dirty\n")
+	write(t, lib, "l.txt", "dirty\n")
+	write(t, lib, "new.txt", "fresh\n")
+	ctx := context.Background()
+
+	h := member.request(t, app, true, "sh", "-c", `test "$(cat a.txt)" = dirty && test "$(cat ../lib/l.txt)" = dirty && test -f ../lib/new.txt && test -f ../g/g.txt && echo linked-ok`)
+	if h.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
+	}
+	r, err := member.b.Wait(ctx, h.Run.ID, 30*time.Second)
+	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" || r.Reason != "" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 5*time.Second)
+	if err != nil || !strings.Contains(log.Data, "linked-ok") {
+		t.Fatalf("%v %+v", err, log)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(r.Dir), "slots/o/app/w1/app") {
+		t.Fatalf("dir %s", r.Dir)
+	}
+	for _, m := range []string{"lib", "g"} {
+		if _, err := os.Stat(filepath.Join(home.dir, "target", "repos", "o", m+".git")); err != nil {
+			t.Fatalf("mirror %s: %v", m, err)
+		}
+	}
+	var onHome wire.VerifyRun
+	for range 500 {
+		if onHome, _ = home.ledger.Get(ctx, h.Run.ID); onHome.State == wire.VerifyPassed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if onHome.State != wire.VerifyPassed || onHome.Machine != "mbp" {
+		t.Fatalf("home: %+v", onHome)
+	}
+
+	write(t, app, "go.mod", "module app\nreplace lib => ../lib\nreplace g => ../g\nreplace plain => ../plain\n")
+	write(t, filepath.Join(ws, "plain"), "p.txt", "p\n")
+	git(t, app, "add", "go.mod")
+	git(t, app, "commit", "-q", "-m", "plain")
+	p := member.request(t, app, true, "sh", "-c", "true")
+	if p.Run.Machine != "mba" {
+		t.Fatalf("placed on %q", p.Run.Machine)
+	}
+	if r, err = member.b.Wait(ctx, p.Run.ID, 30*time.Second); err != nil || r.Machine != "mba" || r.Reason != "Ran here. No machine can take it. The link ../plain is not in a git repo." {
 		t.Fatalf("%v %+v", err, r)
 	}
 }

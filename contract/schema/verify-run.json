@@ -512,11 +512,50 @@
         "files": {
           "description": "An upload of uncommitted files follows.",
           "type": "boolean"
+        },
+        "path": {
+          "description": "The folder of the main repo in the slot. Only for a run with linked repos.",
+          "type": "string"
+        },
+        "links": {
+          "description": "The linked repos. Link n (from 1) has its commit on refs/oversire/verify/<key>-<n>.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyRemoteLink"
+          }
         }
       },
       "required": [
         "run",
         "argv",
+        "head"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyRemoteLink": {
+      "description": "A linked repo of a run on another machine.",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "description": "owner/name from origin.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder of the linked repo in the slot.",
+          "type": "string"
+        },
+        "head": {
+          "description": "The commit on the hidden ref of the link.",
+          "type": "string"
+        },
+        "files": {
+          "description": "An upload of uncommitted files of the link follows.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "path",
         "head"
       ],
       "additionalProperties": false

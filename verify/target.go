@@ -32,6 +32,7 @@ const (
 	filesWait   = 2 * time.Minute // how long a run waits for its files
 	maxGitBody  = 4 << 30
 	maxRemoteIn = 1 << 20
+	slotMarker  = ".oversire-slot" // in the slot root of a run with links: one line "<path> <owner>/<name>" for each checkout
 )
 
 var (
@@ -51,6 +52,7 @@ exit 1
 
 // Target is the machine side of a placed run. It has the git route, the route that takes a run and the route that takes the files.
 // <dir>/repos/<owner>/<name>.git are the mirror checkouts (bare). <dir>/slots/<owner>/<name>/<n> are the folders of the runs.
+// A run with linked repos uses the slot root <dir>/slots/<owner>/<name>/w<n>, with one checkout for each repo.
 type Target struct {
 	dir   string
 	b     *Broker
@@ -65,7 +67,38 @@ type Target struct {
 
 	mu      sync.Mutex
 	inUse   map[string]bool
-	uploads map[string]*upload
+	uploads map[string]*upload // by uploadKey
+	mirrors map[string]*sync.Mutex
+}
+
+// checkoutPart is one checkout in a slot: the main repo or one linked repo.
+type checkoutPart struct {
+	repo   string // owner/name
+	mirror string // t.repoDir(owner, name)
+	path   string // slash path in the slot; "." for the main repo of a run with no links
+	head   string
+	up     *upload // nil: no files
+}
+
+// uploadKey is the key of an upload in t.uploads: link 0 is the main repo.
+func uploadKey(id string, link int) string {
+	if link == 0 {
+		return id
+	}
+	return id + "#" + strconv.Itoa(link)
+}
+
+// lockMirror holds the worktree changes of one mirror. Two slots can link the same repo.
+func (t *Target) lockMirror(mirror string) (unlock func()) {
+	t.mu.Lock()
+	m := t.mirrors[mirror]
+	if m == nil {
+		m = &sync.Mutex{}
+		t.mirrors[mirror] = m
+	}
+	t.mu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 // upload is the tar of the files of one run.
@@ -80,7 +113,8 @@ func NewTarget(dir string, b *Broker, git Git, log *slog.Logger) *Target {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Target{dir: dir, b: b, git: git, log: log, clock: b.clock, maxGitBody: maxGitBody, inUse: map[string]bool{}, uploads: map[string]*upload{}}
+	return &Target{dir: dir, b: b, git: git, log: log, clock: b.clock, maxGitBody: maxGitBody, inUse: map[string]bool{}, uploads: map[string]*upload{},
+		mirrors: map[string]*sync.Mutex{}}
 }
 
 func (t *Target) repoDir(owner, name string) string {
@@ -216,6 +250,10 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The run is not valid.")
 		return
 	}
+	if !validLinks(rem) {
+		server.WriteError(w, http.StatusBadRequest, "The links are not valid.")
+		return
+	}
 	if !t.takes() {
 		server.WriteError(w, http.StatusConflict, "No free slot.")
 		return
@@ -238,6 +276,13 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "The commit is not on this machine.")
 		return
 	}
+	for i, ln := range rem.Links {
+		lo, lname := repoPath(ln.Repo)
+		if id, err := t.git.Run(r.Context(), t.repoDir(lo, lname), nil, "rev-parse", "--verify", "--quiet", linkRef(run.Key, i+1)+"^{commit}"); err != nil || id != ln.Head {
+			server.WriteError(w, http.StatusConflict, "The commit of the link "+ln.Path+" is not on this machine.")
+			return
+		}
+	}
 	run.Requester = caller.Machine
 	// The install comes before Accept: a failure leaves no record here, and the requester runs the command.
 	if err := t.b.ensurePins(r.Context(), run, cmp.Or(t.InstallTimeout, installTimeout)); err != nil {
@@ -254,19 +299,28 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusConflict, "No free slot.")
 		return
 	}
-	var up *upload
-	if rem.Files {
-		up = &upload{requester: caller.Machine, ready: make(chan struct{})}
-		t.mu.Lock()
-		t.uploads[run.ID] = up
-		t.mu.Unlock()
+	parts := []checkoutPart{{repo: owner + "/" + name, mirror: repo, path: cmp.Or(rem.Path, "."), head: rem.Head}}
+	for _, ln := range rem.Links {
+		lo, lname := repoPath(ln.Repo)
+		parts = append(parts, checkoutPart{repo: lo + "/" + lname, mirror: t.repoDir(lo, lname), path: ln.Path, head: ln.Head})
 	}
+	t.mu.Lock()
+	for i := range parts {
+		if i == 0 && rem.Files || i > 0 && rem.Links[i-1].Files {
+			parts[i].up = &upload{requester: caller.Machine, ready: make(chan struct{})}
+			t.uploads[uploadKey(run.ID, i)] = parts[i].up
+		}
+	}
+	t.mu.Unlock()
 	rel := path.Clean(filepath.ToSlash(run.Dir))
 	if rel == "." || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
 		rel = ""
 	}
 	t.touchRef(owner+"/"+name, hiddenPrefix+run.Key)
-	prep := t.prepare(owner, name, rem.Head, run.ID, up)
+	for i, p := range parts[1:] {
+		t.touchRef(p.repo, linkRef(run.Key, i+1))
+	}
+	prep := t.prepare(owner, name, run.ID, parts)
 	if err := t.b.Accept(r.Context(), run, rem.Argv, env, rel, release, prep); err != nil {
 		release()
 		server.Fail(w, err)
@@ -274,6 +328,26 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	}
 	got, _ := t.b.Get(r.Context(), run.ID)
 	server.WriteJSON(w, http.StatusAccepted, got.Summary())
+}
+
+// validLinks checks the slot paths and the repos of a run with links. A run with no links must have no Path.
+func validLinks(rem wire.VerifyRemote) bool {
+	if len(rem.Links) == 0 {
+		return rem.Path == ""
+	}
+	cleanPath := func(p string) bool { return p != "." && p == path.Clean(p) && tarPath(p) == nil }
+	if len(rem.Links) > maxLinks || !cleanPath(rem.Path) {
+		return false
+	}
+	paths := []string{rem.Path}
+	for _, ln := range rem.Links {
+		if !validRepoPath(ln.Repo) || !hexRe.MatchString(ln.Head) || !cleanPath(ln.Path) {
+			return false
+		}
+		paths = append(paths, ln.Path)
+	}
+	_, _, found := overlapping(paths)
+	return !found
 }
 
 func mapKeys[V any](m map[string]V) func(func(string) bool) {
@@ -294,11 +368,19 @@ func (t *Target) cancel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// putFiles takes the tar of the files that are not in the commit.
+// putFiles takes the tar of the files that are not in the commit. The query link=<n> names a linked repo; no link is the main repo.
 func (t *Target) putFiles(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	id, link := r.PathValue("id"), 0
+	if q := r.URL.Query().Get("link"); q != "" {
+		n, err := strconv.Atoi(q)
+		if err != nil || n < 1 {
+			server.WriteError(w, http.StatusNotFound, "The run does not wait for files.")
+			return
+		}
+		link = n
+	}
 	t.mu.Lock()
-	up := t.uploads[id]
+	up := t.uploads[uploadKey(id, link)]
 	t.mu.Unlock()
 	if up == nil || up.path != "" || up.requester != callerOf(r).Machine {
 		server.WriteError(w, http.StatusNotFound, "The run does not wait for files.")
@@ -391,19 +473,22 @@ func checkTar(r io.Reader) error {
 	}
 }
 
-// prepare gives the setup of the folder of a run: a slot, the commit, then the files.
-func (t *Target) prepare(owner, name, head, id string, up *upload) func(context.Context) (string, func(), error) {
+// prepare gives the setup of the folder of a run: a slot, the commits, then the files. parts[0] is the main repo; the command runs in its folder.
+func (t *Target) prepare(owner, name, id string, parts []checkoutPart) func(context.Context) (string, func(), error) {
 	return func(ctx context.Context) (string, func(), error) {
-		repo := t.repoDir(owner, name)
-		slot, free := t.takeSlot(owner, name)
+		slot, free := t.takeSlot(owner, name, len(parts) > 1)
 		cleanup := func() {
 			free()
-			if up != nil {
-				t.mu.Lock()
-				delete(t.uploads, id)
-				t.mu.Unlock()
-				if up.path != "" {
-					os.Remove(up.path)
+			t.mu.Lock()
+			for i, p := range parts {
+				if p.up != nil {
+					delete(t.uploads, uploadKey(id, i))
+				}
+			}
+			t.mu.Unlock()
+			for _, p := range parts {
+				if p.up != nil && p.up.path != "" {
+					os.Remove(p.up.path)
 				}
 			}
 		}
@@ -411,40 +496,83 @@ func (t *Target) prepare(owner, name, head, id string, up *upload) func(context.
 			cleanup()
 			return "", nil, err
 		}
-		if err := t.checkout(ctx, repo, slot, head); err != nil {
-			return fail(fmt.Errorf("Cannot set up the folder: %v", err))
+		if len(parts) > 1 {
+			if err := t.fitSlot(slot, parts); err != nil {
+				return fail(fmt.Errorf("Cannot set up the folder: %v", err))
+			}
 		}
-		if up != nil {
+		dirs := make([]string, len(parts))
+		for i, p := range parts {
+			dir, err := safeJoin(slot, p.path)
+			if err == nil {
+				err = t.checkout(ctx, p.mirror, dir, p.head)
+			}
+			if err != nil {
+				return fail(fmt.Errorf("Cannot set up the folder: %v", err))
+			}
+			dirs[i] = dir
+		}
+		deadline := t.b.after(cmpDuration(t.FilesWait, filesWait))
+		for i, p := range parts {
+			if p.up == nil {
+				continue
+			}
 			select {
-			case <-up.ready:
-			case <-t.b.after(cmpDuration(t.FilesWait, filesWait)):
+			case <-p.up.ready:
+			case <-deadline:
 				return fail(errors.New("The files did not arrive."))
 			case <-ctx.Done():
 				return fail(ctx.Err())
 			}
-			if up.err != nil {
-				return fail(up.err)
+			if p.up.err != nil {
+				return fail(p.up.err)
 			}
-			if err := applyTar(up.path, slot); err != nil {
+			if err := applyTar(p.up.path, dirs[i]); err != nil {
 				return fail(fmt.Errorf("Cannot write the files: %v", err))
 			}
 		}
 		t.markRun(owner + "/" + name)
-		return slot, cleanup, nil
+		return dirs[0], cleanup, nil
 	}
 }
 
-// takeSlot gives the first free slot folder of a repo.
-func (t *Target) takeSlot(owner, name string) (dir string, free func()) {
+// takeSlot gives the first free slot folder of a repo. A run with links gets a slot root w<n>.
+func (t *Target) takeSlot(owner, name string, linked bool) (dir string, free func()) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	prefix := ""
+	if linked {
+		prefix = "w"
+	}
 	for n := 1; ; n++ {
-		dir = filepath.Join(t.dir, "slots", owner, name, strconv.Itoa(n))
+		dir = filepath.Join(t.dir, "slots", owner, name, prefix+strconv.Itoa(n))
 		if !t.inUse[dir] {
 			t.inUse[dir] = true
 			return dir, func() { t.mu.Lock(); delete(t.inUse, dir); t.mu.Unlock() }
 		}
 	}
+}
+
+// fitSlot keeps a slot root when its marker lists the same checkouts as parts. Else it removes the slot root and writes the new marker.
+// The next worktree add prunes the stale worktree entries of the mirrors.
+func (t *Target) fitSlot(slot string, parts []checkoutPart) error {
+	lines := make([]string, len(parts))
+	for i, p := range parts {
+		lines[i] = p.path + " " + p.repo + "\n"
+	}
+	slices.Sort(lines)
+	want := strings.Join(lines, "")
+	marker := filepath.Join(slot, slotMarker)
+	if got, err := os.ReadFile(marker); err == nil && string(got) == want {
+		return nil
+	}
+	if err := os.RemoveAll(slot); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(slot, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, []byte(want), 0o600)
 }
 
 // checkout puts the commit into the slot. Ignored files stay, so build folders stay warm. Other untracked files go.
@@ -454,6 +582,8 @@ func (t *Target) checkout(ctx context.Context, repo, slot, head string) error {
 		if err := os.MkdirAll(filepath.Dir(slot), 0o700); err != nil {
 			return err
 		}
+		unlock := t.lockMirror(repo)
+		defer unlock()
 		_, _ = t.git.Run(ctx, repo, nil, "worktree", "prune")
 		_, err := t.git.Run(ctx, repo, nil, "worktree", "add", "--detach", "--force", slot, head)
 		return err
@@ -625,6 +755,7 @@ func (t *Target) markRun(repo string) {
 }
 
 // Prune deletes the hidden refs that are older than 24 h and runs git gc. It removes the slot folders of a repo that has not run for 14 days.
+// The slots go first: then the worktree prune of each mirror also drops the checkouts of the linked repos in those slots.
 func (t *Target) Prune(ctx context.Context, now time.Time) error {
 	var firstErr error
 	note := func(err error) {
@@ -632,6 +763,7 @@ func (t *Target) Prune(ctx context.Context, now time.Time) error {
 			firstErr = err
 		}
 	}
+	note(t.pruneSlots(now))
 	owners, _ := os.ReadDir(filepath.Join(t.dir, "repos"))
 	for _, o := range owners {
 		repos, _ := os.ReadDir(filepath.Join(t.dir, "repos", o.Name()))
@@ -642,11 +774,11 @@ func (t *Target) Prune(ctx context.Context, now time.Time) error {
 				key = name
 			}
 			note(t.pruneRefs(ctx, repo, key, now))
+			t.pruneWorktrees(ctx, repo)
 			_, err := t.git.Run(ctx, repo, nil, "gc", "--auto", "--quiet")
 			note(err)
 		}
 	}
-	note(t.pruneSlots(ctx, now))
 	return firstErr
 }
 
@@ -684,7 +816,7 @@ func (t *Target) pruneRefs(ctx context.Context, repo, key string, now time.Time)
 	return nil
 }
 
-func (t *Target) pruneSlots(ctx context.Context, now time.Time) error {
+func (t *Target) pruneSlots(now time.Time) error {
 	var old []string // owner/name
 	t.update(func(s *targetState) {
 		for _, w := range t.Warm() {
@@ -716,9 +848,15 @@ func (t *Target) pruneSlots(ctx context.Context, now time.Time) error {
 		if err := os.RemoveAll(slots); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		_, _ = t.git.Run(ctx, t.repoDir(owner, name), nil, "worktree", "prune")
 	}
 	return firstErr
+}
+
+// pruneWorktrees drops the worktree entries of a mirror whose folder is gone.
+func (t *Target) pruneWorktrees(ctx context.Context, mirror string) {
+	unlock := t.lockMirror(mirror)
+	defer unlock()
+	_, _ = t.git.Run(ctx, mirror, nil, "worktree", "prune")
 }
 
 // Accept starts a run that another machine placed here. The caller holds the slot already (Queue.TryAcquire).

@@ -85,7 +85,8 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 // Pick gives the machine for a run. The order of the group sets the rank: this machine is a candidate at its own place, when it is in the order.
 // A member that is not in the order ranks after the listed machines, by warm, free slots and name.
 // A member must run the same oversire version as this machine.
-// A member must take runs, have a free slot and have the toolchains of the key. A run with linked repos stays here: the links are paths of this machine.
+// A member must take runs, have a free slot and have the toolchains of the key.
+// A run with linked repos stays here when slotLayout refuses the links. Then Why is its text.
 // When no member fits, Machine is empty and the run stays here.
 func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad) Choice {
 	id := p.g.Self()
@@ -99,8 +100,10 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 	if len(others) == 0 {
 		return Choice{}
 	}
-	if len(in.Links) > 0 {
-		return Choice{Why: "The run has linked repos."}
+	if len(in.Linked) > 0 {
+		if _, err := slotLayout(in.Root, in.Linked); err != nil {
+			return Choice{Why: err.Error()}
+		}
 	}
 	var listed []string // the machines of the order that are in the group
 	for _, n := range order {
