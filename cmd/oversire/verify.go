@@ -182,7 +182,11 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	a, err := cl.post(ctx, wire.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION")})
+	item := ""
+	if c.paths.Dir != "" {
+		item, _ = c.ledger().Current(cmp.Or(c.env("CLAUDE_CODE_SESSION_ID"), c.env("OVERSIRE_SESSION")))
+	}
+	a, err := cl.post(ctx, wire.VerifyRequest{Argv: argv, Dir: dir, Env: envMap(os.Environ()), Full: *full, Fresh: *fresh, Session: c.env("OVERSIRE_SESSION"), Item: item})
 	if err != nil && ctx.Err() != nil {
 		return &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 	}

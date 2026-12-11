@@ -29,6 +29,7 @@ type Input struct {
 	Argv       []string
 	Repo       string // owner/name from origin, else the base name of Root
 	Head, Tree string // HEAD commit, tree ID of the working tree
+	Branch     string // the current branch; "" on a detached HEAD. Not in the key.
 	Clean      bool
 	Toolchains []wire.VerifyToolchain
 	Locks      map[string]string // path -> blob ID
@@ -139,6 +140,9 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		return Input{}, err
 	}
 	in.Clean = headTree != "" && in.Tree == headTree
+	if out, err := k.git.Run(ctx, root, nil, "branch", "--show-current"); err == nil {
+		in.Branch = strings.TrimSpace(out)
+	}
 	if k.tools != nil {
 		in.Toolchains = k.tools.For(ctx, root, dir, req.Env, settingsPins(settings)...)
 	}

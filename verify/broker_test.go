@@ -26,6 +26,7 @@ type fakeGit struct {
 	tree     string
 	notRepo  bool
 	treeRuns int
+	branch   string
 }
 
 func (g *fakeGit) Run(_ context.Context, dir string, _ []string, args ...string) (string, error) {
@@ -45,6 +46,8 @@ func (g *fakeGit) Run(_ context.Context, dir string, _ []string, args ...string)
 		return g.tree, nil
 	case args[0] == "add", args[0] == "ls-files":
 		return "", nil
+	case args[0] == "branch" && g.branch != "":
+		return g.branch, nil
 	}
 	return "", errors.New("no remote")
 }
@@ -282,6 +285,29 @@ func TestBuildCachedOnlyInTheSameFolder(t *testing.T) {
 	c := r.request(t, other)
 	if c.Answer != wire.VerifyRan || c.Run.ID == a.Run.ID {
 		t.Fatalf("other folder %+v", c)
+	}
+}
+
+func TestRunGetsItsItem(t *testing.T) {
+	r := newRig(t, nil)
+	wt := filepath.Join(r.dir, ".wt", "demo-7", "cli")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req := r.req("go", "test")
+	req.Dir, req.Item = wt, "OTHER-1"
+	if a := r.request(t, req); a.Run.Item != "DEMO-7" {
+		t.Fatalf("folder: item %q", a.Run.Item)
+	}
+	r.git.branch = "demo-8/fix"
+	if a := r.request(t, r.req("go", "vet")); a.Run.Item != "DEMO-8" {
+		t.Fatalf("branch: item %q", a.Run.Item)
+	}
+	r.git.branch = "main"
+	req = r.req("go", "build")
+	req.Item = "DEMO-9"
+	if a := r.request(t, req); a.Run.Item != "DEMO-9" {
+		t.Fatalf("session: item %q", a.Run.Item)
 	}
 }
 

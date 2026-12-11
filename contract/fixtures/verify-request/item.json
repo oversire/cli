@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "dir": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-808/cli",
+  "session": "cce2efb0-a664-4b66-9523-0fda0a5d4544",
+  "harness": "claude",
+  "item": "OVERSIRE-808"
+}

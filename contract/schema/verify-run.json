@@ -236,6 +236,10 @@
         },
         "harness": {
           "type": "string"
+        },
+        "item": {
+          "description": "The ticket of the session that asks, from the ticket ledger.",
+          "type": "string"
         }
       },
       "required": [

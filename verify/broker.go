@@ -220,6 +220,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		}
 		run.Repo = filepath.Base(dir)
 	}
+	run.Item = runItem(dir, in.Branch, req.Item)
 	argv := req.Argv
 	if haveInput && !build && b.Selector != nil {
 		sel, err := b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,

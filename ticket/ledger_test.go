@@ -75,3 +75,36 @@ func TestLedgerKeys(t *testing.T) {
 		t.Fatal(keys, err)
 	}
 }
+
+func TestLedgerCurrent(t *testing.T) {
+	l := NewLedger(t.TempDir())
+	t0 := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	if k, err := l.Current("s1"); err != nil || k != "" {
+		t.Fatalf("empty: %q %v", k, err)
+	}
+	for _, r := range []SessionRecord{
+		{Key: "A-1", Session: "s1", Role: "work", At: t0},
+		{Key: "A-2", Session: "s1", Role: "new", At: t0.Add(2 * time.Hour)},
+		{Key: "A-3", Session: "s1", Role: "work", At: t0.Add(time.Hour)},
+		{Key: "A-4", Session: "s2", Role: "work", At: t0.Add(3 * time.Hour)},
+	} {
+		if err := l.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k, _ := l.Current("s1"); k != "A-3" {
+		t.Fatalf("work wins: %q", k)
+	}
+	if err := l.Close("A-3", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close("A-1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if k, _ := l.Current("s1"); k != "A-2" {
+		t.Fatalf("open record: %q", k)
+	}
+	if k, _ := l.Current(""); k != "" {
+		t.Fatalf("no session: %q", k)
+	}
+}

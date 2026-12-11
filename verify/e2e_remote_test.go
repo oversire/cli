@@ -51,11 +51,12 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 
-	// A heavy run with an edit that is not committed goes to home, the other machine.
+	// A heavy run with an edit that is not committed goes to home, the other machine. It keeps the item of its branch.
+	git(t, src, "checkout", "-q", "-b", "demo-5/edit")
 	write(t, src, "a.txt", "dirty\n")
 	write(t, src, "new.txt", "fresh\n")
 	h := member.request(t, src, true, "sh", "-c", `test "$(cat a.txt)" = dirty && test -f new.txt && echo remote-ok`)
-	if h.Run.Machine != "mbp" || h.Run.Requester != "mba" {
+	if h.Run.Machine != "mbp" || h.Run.Requester != "mba" || h.Run.Item != "DEMO-5" {
 		t.Fatalf("placed on %q for %q", h.Run.Machine, h.Run.Requester)
 	}
 	r = wait(member, h.Run.ID)
@@ -73,7 +74,7 @@ func TestEndToEndTwoDaemons(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if onHome.State != wire.VerifyPassed || onHome.Machine != "mbp" || onHome.Requester != "mba" {
+	if onHome.State != wire.VerifyPassed || onHome.Machine != "mbp" || onHome.Requester != "mba" || onHome.Item != "DEMO-5" {
 		t.Fatalf("home: %+v", onHome)
 	}
 	// The row of the end comes from the machine that ran the test.

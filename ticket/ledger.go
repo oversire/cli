@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,6 +116,38 @@ func (l *Ledger) Items(session string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// Current gives the ticket that a session works on: the newest open record with role work, else the newest open record.
+// It gives "" when the session has no open record.
+func (l *Ledger) Current(session string) (string, error) {
+	if session == "" {
+		return "", nil
+	}
+	names, err := filepath.Glob(filepath.Join(l.dir, "*.json"))
+	if err != nil {
+		return "", err
+	}
+	var work, latest SessionRecord
+	for _, n := range names {
+		f, err := l.read(strings.TrimSuffix(filepath.Base(n), ".json"))
+		if err != nil {
+			continue
+		}
+		for _, s := range f.Sessions {
+			if s.Session != session || s.Done {
+				continue
+			}
+			s.Key = f.Key
+			if s.Role == "work" && s.At.After(work.At) {
+				work = s
+			}
+			if s.At.After(latest.At) {
+				latest = s
+			}
+		}
+	}
+	return cmp.Or(work.Key, latest.Key), nil
 }
 
 // Close marks the records of a session on a ticket as done.

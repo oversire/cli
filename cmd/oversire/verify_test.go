@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -136,6 +137,27 @@ func TestVerifyCachedPrintsTheMachine(t *testing.T) {
 	}
 	if strings.Join(f.posted.Argv, " ") != "go test ./..." || f.posted.Dir != c.wd || f.posted.Session != "work:X-1" || f.posted.Env["PATH"] == "" {
 		t.Fatalf("request %v %q %q %q", f.posted.Argv, f.posted.Dir, f.posted.Session, f.posted.Env["PATH"])
+	}
+}
+
+func TestVerifySendsTheTicketOfTheSession(t *testing.T) {
+	c, _, _ := verifyCLI(t)
+	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: wire.VerifyRun{ID: "vr_1", Machine: "mbp", State: wire.VerifyPassed}}}
+	f.serve(t, c)
+	if err := c.ledger().Add(ticket.SessionRecord{Key: "X-7", Harness: "claude", Session: "h1", Role: "work", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	if err := c.verify(context.Background(), []string{"--", "go", "test", "./..."}); err != nil {
+		t.Fatal(err)
+	}
+	if f.posted.Item != "X-7" {
+		t.Fatalf("item %q", f.posted.Item)
 	}
 }
 

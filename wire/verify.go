@@ -134,6 +134,7 @@ type VerifyRequest struct {
 	Fresh   bool              `json:"fresh,omitempty"`
 	Session string            `json:"session,omitempty"`
 	Harness string            `json:"harness,omitempty"`
+	Item    string            `json:"item,omitempty"` // the ticket of the session, from the ticket ledger
 }
 
 type VerifyRunAnswer struct {
