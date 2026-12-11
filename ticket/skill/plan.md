@@ -15,14 +15,14 @@ Choose the mode. With one key, do "One ticket". With no key, or with two or more
 
 Write `brief.md` from the ticket: the request, the facts from the comments and the links, and the earlier sessions. Read the code that the ticket names only as far as the brief needs it. The planner reads the rest.
 
-If the ticket already has a full spec (Changes with signatures, and Tests), tell the user and stop, unless the user asked to plan again. Before you stop, set the ticket to Todo if it is in Backlog or Triage (see step 4).
+If the ticket already has a full spec (Changes with signatures, and Tests), tell the user and stop, unless the user asked to plan again. If that spec has no "## Overview", first write one from the spec (see `oversire ticket skill spec`). Put it at the top, add `---` and "## Technical plan" above the old spec, and write the description. Before you stop, set the ticket to Todo if it is in Backlog or Triage (see step 4).
 
 ### 3. Plan
 
 {{template "planning" .}}
 ### 4. Update the ticket
 
-- Write the new description: the context, the spec, then the old text under "## Original request". Keep the OverSire block at the end.
+- Write the new description: the spec (Overview, then Technical plan), then the old text under "## Original request". Keep the OverSire block at the end.
 - Write the description with `oversire item edit <KEY> --body-file <file>`.
 - Make the sub-items that the spec proposes, with `oversire item create --project <PROJECT> --title <T> --body-file <file> --status todo --parent <KEY>`. If the ticket has sub-items, update them with `oversire item edit`. Do not make a second copy of a sub-item.
 - Set the ticket to Todo if it is in Backlog or Triage: `oversire item status <KEY> todo`.
@@ -45,7 +45,7 @@ If the arguments (or Groom) give the keys, skip this step. Else ask with AskUser
 
 - Read the work items with `oversire item list --project <PROJECT> --group todo --limit 200`. For a date scope, add `--created-since <YYYY-MM-DD>`. It filters the loaded items. For older closed items, use the pass-through (see the rules).
 - Add the pending intake items: `oversire intake list --project <PROJECT> --limit 200 --json`. When it answers "<Tracker> has no intake", skip this step.
-- Keep only the items whose description has no `## Changes` and no `## Tests`.
+- Keep only the items whose description has no Changes heading and no Tests heading (`## Changes` in old specs, `### Changes` in new specs).
 - Show a numbered table: #, key, title, created, state.
 - The user types `all`, `1-5,8` or `all but 3`. Tell back the selected keys.
 - Above 20 keys, ask the user to split the batch.

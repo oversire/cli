@@ -16,7 +16,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 - Give each sub-item to a subagent. Call the Agent tool with `model: sonnet`. If the ticket has no sub-items, give the full spec to one subagent. If you do not have the Agent tool, do the work yourself.
 - Start one subagent at a time. Two subagents in the same worktree make conflicts.
 - The prompt of the subagent holds:
-  - The spec of the sub-item, and the parts of the parent spec that it needs. Do not include the OverSire block.
+  - The spec of the sub-item (Overview and Technical plan), and the parts of the parent spec that it needs. Do not include the OverSire block.
   - Your decisions from this session that the spec does not hold, and the work that is done.
   - The absolute path of the worktree group, the build and test commands, and the commit trailer `Item: <KEY>`.
   - The rules: write the code and the tests of the spec, run the tests, commit, do not push or merge, do not use the tracker. Report the commits, the test result and each change from the spec.

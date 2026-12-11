@@ -6,7 +6,8 @@ Start one planner subagent (type `Plan` if it exists, else `general-purpose`). G
 
 - Read the rules files first: `CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md` of the root and of each repository that the change touches.
 - Read the code. Do not change files.
-- Fill the template at the interface level. Each changed function gets its old and new signature, its new behavior and its callers. Each new function or type gets its name, parameters, return types and errors. Give no function bodies.
+- Write the Overview for a human who does not read the code: the problem, the solution and the result. Add a Mermaid diagram or a table when it makes the change easier to understand.
+- Fill the Technical plan at the interface level. Each changed function gets its old and new signature, its new behavior and its callers. Each new function or type gets its name, parameters, return types and errors. Give no function bodies.
 - Give a test for each change, with the test name and the case.
 - Mark each fact that it could not check with "(not checked)".
 - Return the open design questions apart from the spec. Give each question its options and a recommendation.
@@ -16,6 +17,8 @@ Start one planner subagent (type `Plan` if it exists, else `general-purpose`). G
 ### Check with a second subagent
 
 When the spec changes more than one file, start a checker subagent (type `Explore` if it exists, else `general-purpose`). Give it only the spec and the folder, not the brief. Tell it to compare the spec with the code and return a list of corrections:
+
+- The Overview agrees with the Technical plan, and it has no code names.
 
 - Each "Changed" signature is the current signature in the code.
 - Each caller in the spec exists, and no caller is missing. Search the code for the callers.
