@@ -33,6 +33,12 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 	if err != nil {
 		return wire.ReviewRound{}, err
 	}
+	var heads []wire.ReviewHead
+	if kind == wire.ReviewCode && s.Verdict == wire.VerdictApprove {
+		if heads, err = e.approvable(ctx, key); err != nil {
+			return wire.ReviewRound{}, err
+		}
+	}
 	e.send.Lock()
 	defer e.send.Unlock()
 	e.mu.Lock()
@@ -62,7 +68,11 @@ func (e *Engine) Submit(ctx context.Context, key string, s wire.SubmitReview) (w
 	round := wire.ReviewRound{N: n, Verdict: s.Verdict, Summary: strings.TrimSpace(s.Summary), Count: len(batch), SubmittedAt: e.now(), Delivery: wire.DeliveryNone}
 	if s.Verdict == wire.VerdictApprove {
 		r.Approved = kind == wire.ReviewPlan
+		if kind == wire.ReviewCode {
+			r.Approval = &approvalMemo{Round: n, At: round.SubmittedAt, Heads: heads}
+		}
 	} else {
+		r.Approval = nil
 		round.Delivery = ""
 		for i := range batch {
 			batch[i].Round = n
@@ -117,6 +127,7 @@ func (e *Engine) Fix(ctx context.Context, key string, launch *wire.AgentLaunch) 
 	r := e.rec(wire.ReviewCode, key)
 	n := len(r.Rounds) + 1
 	r.Rounds = append(r.Rounds, wire.ReviewRound{N: n, Verdict: wire.VerdictRequestChanges, Summary: "Fix the merge conflicts.", SubmittedAt: e.now()})
+	r.Approval = nil
 	e.setPrompt(r, n, fixPrompt(key, g.Dir(), repos, onto))
 	e.changed(r, wire.EventReviewChanged)
 	e.mu.Unlock()
@@ -147,7 +158,8 @@ func (e *Engine) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ids:
+		case sid := <-ids:
+			e.moved(ctx, sid)
 		case <-t.C:
 		}
 	}

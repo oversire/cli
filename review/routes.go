@@ -37,6 +37,7 @@ func (rt *Routes) Routes() []server.Route {
 		member("DELETE /v1/reviews/{key}/comments/{id}", app(rt.deleteComment)),
 		member("PUT /v1/reviews/{key}/viewed", app(rt.viewed)),
 		member("POST /v1/reviews/{key}/submit", app(rt.submit)),
+		member("DELETE /v1/reviews/{key}/approval", app(rt.unapprove)),
 		member("POST /v1/reviews/{key}/merge", app(rt.merge)),
 		member("POST /v1/reviews/{key}/fix", app(rt.fix)),
 		member("PUT /v1/reviews/{key}/prs", app(rt.updatePR)),
@@ -124,6 +125,10 @@ func (rt *Routes) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	round, err := rt.engine.Submit(r.Context(), pathKey(r), s)
 	reply(w, http.StatusOK, round, err)
+}
+
+func (rt *Routes) unapprove(w http.ResponseWriter, r *http.Request) {
+	none(w, rt.engine.Unapprove(r.Context(), pathKey(r)))
 }
 
 func (rt *Routes) merge(w http.ResponseWriter, r *http.Request) {

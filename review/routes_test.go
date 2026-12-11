@@ -186,6 +186,27 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestUnapproveRoute(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	_, tailnet := serve(t, r.Engine)
+	app := []string{"Authorization", "Bearer good"}
+	peer := []string{"Authorization", "Bearer peer"}
+	url := tailnet + "/v1/reviews/APP-1/approval"
+	if code, body := send(t, "POST", tailnet+"/v1/reviews/APP-1/submit", `{"verdict":"approve"}`, app...); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := send(t, "DELETE", url, "", peer...); code != 403 {
+		t.Fatal("a peer daemon withdraws", code, body)
+	}
+	if code, body := send(t, "DELETE", url, "", app...); code != 204 {
+		t.Fatal(code, body)
+	}
+	if code, body := send(t, "DELETE", url, "", app...); code != 404 || !strings.Contains(body, "APP-1 has no approval.") {
+		t.Fatal(code, body)
+	}
+}
+
 func TestMergeCallerOnlyOnLoopback(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)

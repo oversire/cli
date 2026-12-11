@@ -160,6 +160,30 @@ type ReviewRepo struct {
 	Item string `json:"item,omitempty"`
 }
 
+// ReviewHead is the tip of the branch of one repo at the time of an approval.
+type ReviewHead struct {
+	Repo  string `json:"repo"`
+	SHA   string `json:"sha"`
+	Dirty bool   `json:"dirty"`
+}
+
+// ApprovalStale tells why an approval is stale.
+type ApprovalStale string
+
+const (
+	ApprovalStaleHeads  ApprovalStale = "heads"  // a branch tip or a dirty flag changed
+	ApprovalStaleWorked ApprovalStale = "worked" // the agent worked after the approval
+)
+
+// ReviewApproval is the last approve round of a code review, while no later round came.
+type ReviewApproval struct {
+	Round   int           `json:"round"`
+	At      time.Time     `json:"at"`
+	Heads   []ReviewHead  `json:"heads"`
+	Stale   bool          `json:"stale"`
+	StaleBy ApprovalStale `json:"staleBy,omitempty"`
+}
+
 // ReviewSummary is one row of Work › Review.
 type ReviewSummary struct {
 	Key        string         `json:"key"`
@@ -186,6 +210,8 @@ type ReviewSummary struct {
 	// MergedAt is the time of the merge. Landed holds the commits that a local merge put into each base.
 	MergedAt *time.Time   `json:"mergedAt,omitempty"`
 	Landed   []LandedRepo `json:"landed,omitempty"`
+	// Approval is code only. A folded row has none: each part has its own.
+	Approval *ReviewApproval `json:"approval,omitempty"`
 }
 
 // LandedSource tells how the daemon knows a landed range.
@@ -244,17 +270,18 @@ type BackfillResult struct {
 
 // ReviewPart is one group of a folded parent row.
 type ReviewPart struct {
-	Key        string         `json:"key"`
-	Root       string         `json:"root"`
-	Group      string         `json:"group,omitempty"`
-	State      ReviewState    `json:"state"`
-	Round      int            `json:"round"`
-	Pending    int            `json:"pending"`
-	Unanswered int            `json:"unanswered"`
-	Session    *ReviewSession `json:"session,omitempty"`
-	Note       string         `json:"note,omitempty"`
-	ReadyAt    *time.Time     `json:"readyAt,omitempty"`
-	MergedAt   *time.Time     `json:"mergedAt,omitempty"`
+	Key        string          `json:"key"`
+	Root       string          `json:"root"`
+	Group      string          `json:"group,omitempty"`
+	State      ReviewState     `json:"state"`
+	Round      int             `json:"round"`
+	Pending    int             `json:"pending"`
+	Unanswered int             `json:"unanswered"`
+	Session    *ReviewSession  `json:"session,omitempty"`
+	Note       string          `json:"note,omitempty"`
+	ReadyAt    *time.Time      `json:"readyAt,omitempty"`
+	MergedAt   *time.Time      `json:"mergedAt,omitempty"`
+	Approval   *ReviewApproval `json:"approval,omitempty"`
 }
 
 // NotPushed is a base branch with local commits that its upstream does not have.

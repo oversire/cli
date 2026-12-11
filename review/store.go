@@ -42,11 +42,22 @@ type record struct {
 	PRs  []wire.ReviewPR `json:"prs,omitempty"`
 	// Approved is true after a plan round that approves. A new plan or a hand-off clears it.
 	Approved bool `json:"approved,omitempty"`
+	// Approval is the last code approve. A later round, a fix or an unapprove clears it.
+	Approval *approvalMemo `json:"approval,omitempty"`
 	// Agent is the agent of the last known session, for a new session after it ended.
 	Agent *agentMemo `json:"agent,omitempty"`
 	// Session is the DaemonSession id of the last known session.
 	Session   string    `json:"session,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// approvalMemo is a code approve with the repo heads at that time.
+type approvalMemo struct {
+	Round int               `json:"round"`
+	At    time.Time         `json:"at"`
+	Heads []wire.ReviewHead `json:"heads"`
+	// Worked latches when the agent worked after At. It stays after the session ends.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // agentMemo is the runtime and the agent of a session.

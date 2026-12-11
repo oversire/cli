@@ -85,6 +85,7 @@ func (fd *folded) summary(machine string) wire.ReviewSummary {
 	if own := fd.parts[len(fd.parts)-1]; own.Key == fd.parent {
 		s = own
 	}
+	s.Approval = nil
 	s.Repos, s.Subitems, s.Parts = []wire.ReviewRepo{}, []string{}, []wire.ReviewPart{}
 	s.Pending, s.Unanswered = 0, 0
 	for _, p := range fd.parts {
@@ -107,7 +108,7 @@ func (fd *folded) summary(machine string) wire.ReviewSummary {
 			s.ReadyAt = p.ReadyAt
 		}
 		s.Parts = append(s.Parts, wire.ReviewPart{Key: p.Key, Root: p.Root, Group: p.Group, State: p.State, Round: p.Round,
-			Pending: p.Pending, Unanswered: p.Unanswered, Session: p.Session, Note: p.Note, ReadyAt: p.ReadyAt, MergedAt: fd.merged[p.Key]})
+			Pending: p.Pending, Unanswered: p.Unanswered, Session: p.Session, Note: p.Note, ReadyAt: p.ReadyAt, MergedAt: fd.merged[p.Key], Approval: p.Approval})
 	}
 	slices.SortFunc(s.Subitems, keyCompare)
 	s.State = fd.state()

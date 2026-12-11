@@ -151,6 +151,7 @@ const (
 	KindQuestionAnswered   = "question.answered"
 	KindReviewSubmitted    = "review.submitted"
 	KindReviewApproved     = "review.approved"
+	KindReviewUnapproved   = "review.unapproved"
 	KindReviewViewed       = "review.viewed"
 	KindReviewUnviewed     = "review.unviewed"
 	KindItemShipped        = "item.shipped"

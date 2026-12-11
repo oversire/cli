@@ -71,7 +71,7 @@ type Deps struct {
 	Order  Order
 	Notify func(wire.ReviewEvent)
 	Clock  func() time.Time
-	// Events takes the rows review.ready, review.submitted, review.approved, git.merge and item.shipped. It can be nil.
+	// Events takes the rows review.ready, review.submitted, review.approved, review.unapproved, git.merge and item.shipped. It can be nil.
 	Events EventAdder
 	// Bindings gives the bound folder of a key. It can be nil: then only <root>/.wt/<key> is a group.
 	Bindings Bindings
@@ -114,6 +114,8 @@ type Engine struct {
 	recs  map[string]*record // by kind + ":" + key
 	roots []string           // the roots that a hand-off named
 	sent  map[string]time.Time
+	// working holds the last working flag of each code review that moved saw.
+	working map[string]bool
 }
 
 // NewEngine loads the records and the roots of the store.
@@ -124,7 +126,7 @@ func NewEngine(d Deps) *Engine {
 	if d.Notify == nil {
 		d.Notify = func(wire.ReviewEvent) {}
 	}
-	e := &Engine{Log: slog.Default(), d: d, cache: NewCache(d.Git, d.Order, d.Clock), recs: map[string]*record{}, sent: map[string]time.Time{}}
+	e := &Engine{Log: slog.Default(), d: d, cache: NewCache(d.Git, d.Order, d.Clock), recs: map[string]*record{}, sent: map[string]time.Time{}, working: map[string]bool{}}
 	recs, err := d.Store.Load()
 	if err != nil {
 		e.Log.Warn("review load", "err", err)
@@ -481,6 +483,13 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 		e.save(r)
 	}
 	s.Round, s.Note, s.ReadyAt = len(r.Rounds), r.Note, r.ReadyAt
+	if s.Kind == wire.ReviewCode {
+		var worked bool
+		if s.Approval, worked = approvalOf(r.Approval, s.Repos, r.ReadyAt, ses); worked && !r.Approval.Worked {
+			r.Approval.Worked = true
+			e.save(r)
+		}
+	}
 	s.Mode, s.PRs = r.Mode, slices.Clone(r.PRs)
 	if r.MergedAt != nil {
 		t := *r.MergedAt

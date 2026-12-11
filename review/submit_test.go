@@ -229,9 +229,18 @@ func TestFixPrompt(t *testing.T) {
 	w.commit(app, "Theirs", map[string]string{"lib.go": "package lib\n\nfunc Theirs() {}\n"})
 	r := newRig(t, w.root)
 	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	if _, err := r.Submit(context.Background(), "APP-1", wire.SubmitReview{Verdict: wire.VerdictApprove}); err != nil {
+		t.Fatal(err)
+	}
+	if list(t, r)[0].Approval == nil {
+		t.Fatal("no approval")
+	}
 	round, err := r.Fix(context.Background(), "APP-1", nil)
 	if err != nil || round.Delivery != wire.DeliverySent || round.Count != 0 {
 		t.Fatalf("%v %+v", err, round)
 	}
 	golden(t, "fix.txt", strings.TrimPrefix(r.sender.all()[0], "s1: "), w.root, "<root>")
+	if a := list(t, r)[0].Approval; a != nil {
+		t.Fatalf("a fix keeps the approval: %+v", a)
+	}
 }

@@ -23,7 +23,8 @@ const reviewHumanUsage = `  oversire review show <KEY> [--kind code|plan] [--jso
   oversire review comment edit <KEY> <comment id> --body-file F|-
   oversire review comment rm <KEY> <comment id> [--kind code|plan]
   oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker]
-  oversire review fix <KEY>`
+  oversire review fix <KEY>
+  oversire review unapprove <KEY>`
 
 // reviewHumanHelp is the part of the main usage text for the review commands of the user.
 const reviewHumanHelp = `  oversire review show <KEY> [--kind code|plan] [--json]
@@ -39,6 +40,7 @@ const reviewHumanHelp = `  oversire review show <KEY> [--kind code|plan] [--json
   oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker]
                                                        send the batch as one round, or approve
   oversire review fix <KEY>                            send the merge conflicts of a code review to its session
+  oversire review unapprove <KEY>                      withdraw the approval of a code review; the round stays
 `
 
 // reviewKeyArgs parses args with fs. The key is the first argument. Flags can come before and after it.
@@ -116,6 +118,15 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "%s  %s  %s  round %d  %d pending  %d unanswered  %s\n", s.Key, s.Kind, s.State, s.Round, s.Pending, s.Unanswered, s.Title)
 	if s.Note != "" {
 		fmt.Fprintf(c.out, "Note: %s\n", s.Note)
+	}
+	if a := s.Approval; a != nil {
+		fmt.Fprintf(c.out, "Approved: round %d at %s\n", a.Round, a.At.Local().Format("2006-01-02 15:04"))
+		switch a.StaleBy {
+		case wire.ApprovalStaleHeads:
+			fmt.Fprintln(c.out, "Changed since approval: new commits")
+		case wire.ApprovalStaleWorked:
+			fmt.Fprintln(c.out, "Changed since approval: the agent worked")
+		}
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	if len(s.Repos) > 0 {
@@ -432,6 +443,23 @@ func (c *cli) reviewFix(ctx context.Context, args []string) error {
 		return err
 	}
 	c.printRound(key, round)
+	return nil
+}
+
+func (c *cli) reviewUnapprove(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("review unapprove", flag.ContinueOnError)
+	key, _, err := reviewKeyArgs(fs, args, 0)
+	if err != nil {
+		return err
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	if err := d.call(ctx, "DELETE", reviewPath(key, "/approval"), nil, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Approval of %s withdrawn.\n", key)
 	return nil
 }
 

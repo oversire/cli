@@ -19,6 +19,7 @@ func init() {
 	coverRoute("DELETE /v1/reviews/{key}/comments/{id}", "review comment rm")
 	coverRoute("POST /v1/reviews/{key}/submit", "review submit")
 	coverRoute("POST /v1/reviews/{key}/fix", "review fix")
+	coverRoute("DELETE /v1/reviews/{key}/approval", "review unapprove")
 }
 
 // reviewReadyGroup makes the group APP-1 and hands it off, so that the daemon knows its review.
@@ -223,6 +224,39 @@ func TestReviewSubmitVerdict(t *testing.T) {
 		if err := reviewRun(t, c, out, args...); !errors.As(err, &e) || e.code != 2 {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestReviewUnapprove(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	reviewReadyGroup(t, c)
+	if err := reviewRun(t, c, out, "submit", "APP-1", "--verdict", "approve"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewRun(t, c, out, "show", "APP-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "Approved: round 1 at ") || strings.Contains(s, "Changed since approval") {
+		t.Fatal(s)
+	}
+	if err := reviewRun(t, c, out, "unapprove", "APP-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); s != "Approval of APP-1 withdrawn.\n" {
+		t.Fatal(s)
+	}
+	var e *exitError
+	if err := reviewRun(t, c, out, "unapprove", "APP-1"); err == nil || !strings.Contains(err.Error(), "APP-1 has no approval.") || errors.As(err, &e) && e.code != 1 {
+		t.Fatal(err)
+	}
+	if err := reviewRun(t, c, out, "unapprove"); !errors.As(err, &e) || e.code != 2 {
+		t.Fatal(err)
+	}
+	if err := reviewRun(t, c, out, "show", "APP-1"); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); strings.Contains(s, "Approved:") {
+		t.Fatal(s)
 	}
 }
 

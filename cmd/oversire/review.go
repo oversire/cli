@@ -61,6 +61,8 @@ func (c *cli) review(ctx context.Context, args []string) error {
 		return c.reviewSubmit(ctx, args[1:])
 	case "fix":
 		return c.reviewFix(ctx, args[1:])
+	case "unapprove":
+		return c.reviewUnapprove(ctx, args[1:])
 	}
 	return &exitError{2, errors.New(reviewUsage + "\n" + reviewHumanUsage)}
 }

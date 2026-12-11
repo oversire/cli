@@ -214,6 +214,17 @@ func TestGetFolded(t *testing.T) {
 	if len(d.Rounds) != 1 || d.Rounds[0].Item != "OVERSIRE-402" || len(d.Summary.Parts) != 3 {
 		t.Fatalf("%+v", d.Rounds)
 	}
+	if d.Summary.Approval != nil {
+		t.Fatalf("a folded row has an approval: %+v", d.Summary.Approval)
+	}
+	for _, p := range d.Summary.Parts {
+		if has := p.Approval != nil; has != (p.Key == "OVERSIRE-402") {
+			t.Errorf("part %s approval %+v", p.Key, p.Approval)
+		}
+	}
+	if rows := foldList(t, r, Fold{On: true}); len(rows) != 1 || rows[0].Approval != nil || rows[0].Parts[1].Approval == nil {
+		t.Fatalf("%+v", rows)
+	}
 	own, err := r.Get(ctx, "OVERSIRE-401", wire.ReviewCode, Fold{On: true})
 	if err != nil || own.Summary.Key != "OVERSIRE-401" || own.Summary.Parts != nil || len(own.Files) != 1 {
 		t.Fatalf("%+v %v", own.Summary, err)
