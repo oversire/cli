@@ -1,0 +1,104 @@
+{
+  "reviews": [
+    {
+      "key": "APP-1",
+      "kind": "code",
+      "title": "Fresh approval",
+      "machine": "mbp",
+      "state": "ready",
+      "round": 2,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/Projects/app-workspace",
+      "group": ".wt/app-1",
+      "repos": [
+        { "name": "api", "branch": "app-1", "base": "main", "ahead": 2, "behind": 0, "added": 30, "removed": 4, "files": 2, "dirty": false, "merge": "fastForward" },
+        { "name": "web", "branch": "app-1", "base": "main", "ahead": 1, "behind": 0, "added": 8, "removed": 0, "files": 1, "dirty": false, "merge": "fastForward" }
+      ],
+      "subitems": [],
+      "session": { "id": "s-0001aaaa", "state": "idle", "harness": "claude", "canSend": true },
+      "readyAt": "2026-12-01T09:00:00Z",
+      "updatedAt": "2026-12-01T10:05:00Z",
+      "approval": {
+        "round": 2,
+        "at": "2026-12-01T10:00:00Z",
+        "heads": [
+          { "repo": "api", "sha": "a1b2c3d4", "dirty": false },
+          { "repo": "web", "sha": "e5f6a7b8", "dirty": false }
+        ],
+        "stale": false
+      }
+    },
+    {
+      "key": "APP-2",
+      "kind": "code",
+      "title": "Approval with new commits",
+      "machine": "mbp",
+      "state": "ready",
+      "round": 1,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/Projects/app-workspace",
+      "group": ".wt/app-2",
+      "repos": [
+        { "name": "api", "branch": "app-2", "base": "main", "ahead": 3, "behind": 0, "added": 41, "removed": 2, "files": 3, "dirty": true, "merge": "fastForward" }
+      ],
+      "subitems": [],
+      "session": { "id": "s-0002bbbb", "state": "idle", "harness": "claude", "canSend": true },
+      "readyAt": "2026-12-01T09:30:00Z",
+      "updatedAt": "2026-12-01T11:00:00Z",
+      "approval": {
+        "round": 1,
+        "at": "2026-12-01T10:30:00Z",
+        "heads": [
+          { "repo": "api", "sha": "0a1b2c3d", "dirty": true }
+        ],
+        "stale": true,
+        "staleBy": "heads"
+      }
+    },
+    {
+      "key": "APP-3",
+      "kind": "code",
+      "title": "Folded parent",
+      "machine": "mbp",
+      "state": "ready",
+      "round": 1,
+      "pending": 0,
+      "unanswered": 0,
+      "root": "/Users/fritz/Projects/app-workspace",
+      "group": ".wt/app-3",
+      "repos": [
+        { "name": "api", "branch": "app-3-1", "base": "main", "ahead": 1, "behind": 0, "added": 12, "removed": 1, "files": 1, "dirty": false, "merge": "fastForward", "item": "APP-3-1" },
+        { "name": "api", "branch": "app-3", "base": "main", "ahead": 1, "behind": 0, "added": 5, "removed": 0, "files": 1, "dirty": false, "merge": "fastForward", "item": "APP-3" }
+      ],
+      "subitems": ["APP-3-1"],
+      "session": { "id": "s-0003cccc", "state": "idle", "harness": "claude", "canSend": true },
+      "readyAt": "2026-12-01T09:45:00Z",
+      "updatedAt": "2026-12-01T12:00:00Z",
+      "parts": [
+        {
+          "key": "APP-3-1",
+          "root": "/Users/fritz/Projects/app-workspace",
+          "group": ".wt/app-3-1",
+          "state": "ready",
+          "round": 1,
+          "pending": 0,
+          "unanswered": 0,
+          "readyAt": "2026-12-01T09:45:00Z",
+          "approval": {
+            "round": 1,
+            "at": "2026-12-01T10:45:00Z",
+            "heads": [
+              { "repo": "api", "sha": "7c8d9e0f", "dirty": false }
+            ],
+            "stale": true,
+            "staleBy": "worked"
+          }
+        },
+        { "key": "APP-3", "root": "/Users/fritz/Projects/app-workspace", "group": ".wt/app-3", "state": "ready", "round": 0, "pending": 0, "unanswered": 0, "readyAt": "2026-12-01T09:50:00Z" }
+      ]
+    }
+  ],
+  "notPushed": []
+}

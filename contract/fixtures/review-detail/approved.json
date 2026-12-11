@@ -1,0 +1,120 @@
+{
+  "summary": {
+    "key": "APP-1",
+    "kind": "code",
+    "title": "Fresh approval",
+    "machine": "mbp",
+    "state": "ready",
+    "round": 2,
+    "pending": 0,
+    "unanswered": 0,
+    "root": "/Users/fritz/Projects/app-workspace",
+    "group": ".wt/app-1",
+    "repos": [
+      {
+        "name": "api",
+        "branch": "app-1",
+        "base": "main",
+        "ahead": 2,
+        "behind": 0,
+        "added": 30,
+        "removed": 4,
+        "files": 2,
+        "dirty": false,
+        "merge": "fastForward",
+        "commits": [
+          {
+            "sha": "a1b2c3d4",
+            "subject": "Add the check (round 1)"
+          },
+          {
+            "sha": "9f8e7d6c",
+            "subject": "Add the first version",
+            "items": [
+              "APP-1"
+            ]
+          }
+        ]
+      }
+    ],
+    "subitems": [],
+    "session": {
+      "id": "s-0001aaaa",
+      "state": "idle",
+      "harness": "claude",
+      "canSend": true
+    },
+    "updatedAt": "2026-12-01T10:05:00Z",
+    "readyAt": "2026-12-01T09:00:00Z",
+    "approval": {
+      "round": 2,
+      "at": "2026-12-01T10:00:00Z",
+      "heads": [
+        {
+          "repo": "api",
+          "sha": "a1b2c3d4",
+          "dirty": false
+        }
+      ],
+      "stale": false
+    }
+  },
+  "files": [
+    {
+      "repo": "api",
+      "path": "core/check.go",
+      "status": "M",
+      "added": 25,
+      "removed": 4,
+      "binary": false,
+      "viewed": true
+    },
+    {
+      "repo": "api",
+      "path": "core/check_test.go",
+      "status": "A",
+      "added": 5,
+      "removed": 0,
+      "binary": false,
+      "viewed": true
+    }
+  ],
+  "comments": [
+    {
+      "id": "c_1a2b3c4d",
+      "key": "APP-1",
+      "round": 1,
+      "state": "answered",
+      "anchor": {
+        "repo": "api",
+        "path": "core/check.go",
+        "line": 12
+      },
+      "excerpt": "\tif x == nil {",
+      "text": "Add a test for the nil case.",
+      "reply": "Added TestCheckNil.",
+      "createdAt": "2026-12-01T08:30:00Z",
+      "answeredAt": "2026-12-01T09:20:00Z"
+    }
+  ],
+  "rounds": [
+    {
+      "n": 1,
+      "verdict": "requestChanges",
+      "summary": "One test is missing.",
+      "count": 1,
+      "submittedAt": "2026-12-01T08:40:00Z",
+      "delivery": "sent",
+      "session": "s-0001aaaa",
+      "deliveredAt": "2026-12-01T08:40:00Z",
+      "answeredAt": "2026-12-01T09:20:00Z"
+    },
+    {
+      "n": 2,
+      "verdict": "approve",
+      "count": 0,
+      "submittedAt": "2026-12-01T10:00:00Z",
+      "delivery": "none"
+    }
+  ]
+}

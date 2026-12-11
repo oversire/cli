@@ -105,6 +105,30 @@
       "required": ["sha", "subject"],
       "additionalProperties": false
     },
+    "ReviewHead": {
+      "description": "The tip of the branch of one repo at the time of an approval.",
+      "type": "object",
+      "properties": {
+        "repo": { "type": "string", "minLength": 1 },
+        "sha": { "description": "The short tip of the branch, the same as commits[0].sha. Empty when ahead is 0.", "type": "string" },
+        "dirty": { "type": "boolean" }
+      },
+      "required": ["repo", "sha", "dirty"],
+      "additionalProperties": false
+    },
+    "ReviewApproval": {
+      "description": "The last approve round of a code review, while no later round came. stale: the heads changed, or the agent worked after `at`.",
+      "type": "object",
+      "properties": {
+        "round": { "type": "integer", "minimum": 1 },
+        "at": { "$ref": "#/$defs/Date" },
+        "heads": { "type": "array", "items": { "$ref": "#/$defs/ReviewHead" } },
+        "stale": { "type": "boolean" },
+        "staleBy": { "description": "Why the approval is stale. Absent when it is not stale.", "enum": ["heads", "worked"] }
+      },
+      "required": ["round", "at", "heads", "stale"],
+      "additionalProperties": false
+    },
     "ReviewSummary": {
       "description": "One row of Work › Review.",
       "type": "object",
@@ -129,7 +153,8 @@
         "mode": { "description": "How the review lands. Absent: local.", "$ref": "#/$defs/ReviewMode" },
         "prs": { "description": "The pull requests of a review in pull request mode.", "type": "array", "items": { "$ref": "#/$defs/ReviewPR" } },
         "mergedAt": { "description": "The time of the merge. Only a merged review has it.", "$ref": "#/$defs/Date" },
-        "landed": { "description": "The commits that a local merge put into each base. Only a merged local review has it.", "type": "array", "items": { "$ref": "#/$defs/LandedRepo" } }
+        "landed": { "description": "The commits that a local merge put into each base. Only a merged local review has it.", "type": "array", "items": { "$ref": "#/$defs/LandedRepo" } },
+        "approval": { "description": "Code only. Absent when there is no approval, or when a later round came. Absent on a folded row: each part carries its own.", "$ref": "#/$defs/ReviewApproval" }
       },
       "required": ["key", "kind", "machine", "state", "round", "pending", "unanswered", "root", "repos", "subitems", "updatedAt"],
       "additionalProperties": false
@@ -212,7 +237,8 @@
         "session": { "$ref": "#/$defs/ReviewSession" },
         "note": { "type": "string" },
         "readyAt": { "$ref": "#/$defs/Date" },
-        "mergedAt": { "$ref": "#/$defs/Date" }
+        "mergedAt": { "$ref": "#/$defs/Date" },
+        "approval": { "description": "Code only. Absent when there is no approval, or when a later round came.", "$ref": "#/$defs/ReviewApproval" }
       },
       "required": ["key", "root", "state", "round", "pending", "unanswered"],
       "additionalProperties": false

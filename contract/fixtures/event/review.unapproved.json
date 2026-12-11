@@ -1,0 +1,18 @@
+{
+  "seq": 114,
+  "id": "review:code:APP-1:2:unapprove",
+  "at": "2026-12-01T10:10:00Z",
+  "seenAt": "2026-12-01T10:10:01Z",
+  "kind": "review.unapproved",
+  "item": "APP-1",
+  "project": "app",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "You withdrew the approval of round 2",
+  "payload": {
+    "kind": "code",
+    "round": 2
+  }
+}

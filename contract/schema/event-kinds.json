@@ -822,6 +822,34 @@
       }
     },
     {
+      "kind": "review.unapproved",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the kind and the round of the withdrawn approval",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "code"
+            ]
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "round"
+        ]
+      }
+    },
+    {
       "kind": "review.viewed",
       "domain": "human",
       "actorTypes": [
