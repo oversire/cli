@@ -526,7 +526,7 @@ When no app is connected, the daemon opens the app for a call that comes from th
 | `PUT /v1/app/settings` | loopback | Body `AppOpenSettings` `{autoOpen, via?}`. Writes `app.autoOpen` to `config.json` and answers `AppOpenState`. A change writes a `settings.changed` row (section `startup`). |
 | `POST /v1/app/open` | loopback | Body `AppOpenRequest` `{command?, agent?}`, or no body. Opens the app also when `autoOpen` is off, and waits. Answers `AppOpenState`. 503 with the error text when the app does not connect or is not on this Mac. |
 
-The body limit of `POST /v1/app-calls` is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, relations, priority, intake or epics).
+The body limit of `POST /v1/app-calls` is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
 
 The review commands in PR mode use four more actions: `project.review` (a read), `project.setReview`, `review.openPR` and `review.mergePR`. `project.review` takes `{dirs, key?, project?}` and gives `ProjectReview`. `project.setReview` takes `{project, mode?, bases?, merge?, shipMerges?, cleanup?}`. `review.openPR` takes `{key, remote, folder, branch, title, body, headSha, base?}` and gives a `ReviewPR`. `review.mergePR` takes `{key, repo, number, headSha, caller?}`. It sends no merge method: the app uses its setting. An older app that does not know an action answers `notAllowed`.
 
