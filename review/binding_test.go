@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,34 @@ func TestSingleWorktreeGroup(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 	res, err := r.Merge(ctx, "X-2", wire.MergeRequest{RemoveGroup: true})
+	if err != nil || !res.Merged || !res.Removed || res.Error != "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("the worktree stays", err)
+	}
+}
+
+// A .wt/<key> folder in a repo that is itself one worktree is a single group with no binding (OVERSIRE-824).
+func TestUnboundSingleWorktreeGroup(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	app := w.repo("app")
+	dir := filepath.Join(app, ".wt", "x-3")
+	w.git(app, "worktree", "add", "-q", "-b", "x-3/fix", dir, "main")
+	w.commit(dir, "Fix\n\nItem: X-3", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, app)
+	ctx := context.Background()
+
+	g, ok := r.groupOf(ctx, "X-3")
+	if !ok || !g.single || !slices.Equal(g.Repos, []string{"app"}) || g.Root != w.root || g.Dir() != dir || g.Rel() != "app/.wt/x-3" {
+		t.Fatalf("%+v", g)
+	}
+	page, err := r.List(ctx, wire.ReviewCode, Fold{})
+	if err != nil || len(page.Reviews) != 1 || page.Reviews[0].Key != "X-3" || len(page.Reviews[0].Repos) != 1 || page.Reviews[0].Repos[0].Ahead != 1 {
+		t.Fatalf("%v %+v", err, page.Reviews)
+	}
+	res, err := r.Merge(ctx, "X-3", wire.MergeRequest{RemoveGroup: true})
 	if err != nil || !res.Merged || !res.Removed || res.Error != "" {
 		t.Fatalf("%+v %v", res, err)
 	}

@@ -92,8 +92,26 @@ func (g group) print(name, path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// readGroup reads <root>/.wt/<name>. ok is false when it is not a folder.
-func readGroup(root, name string) (group, bool) { return group{Root: root, Name: name}.read() }
+// readGroup reads <root>/.wt/<name>. A folder that is one git worktree gives a single group. ok is false when it
+// is not a folder.
+func readGroup(root, name string) (group, bool) {
+	g := group{Root: root, Name: name}
+	if s, ok := g.asSingle(g.Dir()); ok {
+		return s, true
+	}
+	return g.read()
+}
+
+// asSingle gives g as the single group of dir when dir is a linked git worktree. Its root is the parent of the
+// main checkout.
+func (g group) asSingle(dir string) (group, bool) {
+	primary, ok := MainCheckout(dir)
+	if !ok {
+		return g, false
+	}
+	g.dir, g.Root, g.Repos, g.single = dir, filepath.Dir(primary), []string{filepath.Base(primary)}, true
+	return g, true
+}
 
 // read fills the repos and the links of g from its folder. ok is false when it is not a folder.
 func (g group) read() (group, bool) {
@@ -118,9 +136,8 @@ func (g group) read() (group, bool) {
 // group, whose root is the parent of its main checkout. ok is false when the folder is missing.
 func readBound(b wire.WorktreeBinding, key string) (group, bool) {
 	g := group{Root: b.Root, Name: strings.ToLower(key), dir: b.Dir()}
-	if primary, ok := MainCheckout(g.dir); ok {
-		g.Root, g.Repos, g.single = filepath.Dir(primary), []string{filepath.Base(primary)}, true
-		return g, true
+	if s, ok := g.asSingle(g.dir); ok {
+		return s, true
 	}
 	return g.read()
 }
