@@ -19,7 +19,9 @@ import (
 const (
 	// StaleAfter is the age of the last poll or hint of a repo after which the data counts as stale.
 	StaleAfter = 5 * time.Minute
-	tick       = 30 * time.Second
+	// StaleAfterWebhook is the limit when the source app gets webhooks. It covers the safety poll of 10 min.
+	StaleAfterWebhook = 15 * time.Minute
+	tick              = 30 * time.Second
 	// expectHold is how long a rerun shows as queued while the mirror has no new attempt.
 	expectHold = 2 * time.Minute
 	docV       = 1
@@ -293,7 +295,11 @@ func (x *Index) Freshness(repo string) wire.CIFreshness {
 			}
 		}
 	}
-	f.Stale = !x.online() || x.now().Sub(f.AsOf) > StaleAfter
+	limit := StaleAfter
+	if f.Source == wire.CISourceWebhook {
+		limit = StaleAfterWebhook
+	}
+	f.Stale = !x.online() || x.now().Sub(f.AsOf) > limit
 	return f
 }
 

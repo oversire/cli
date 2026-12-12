@@ -622,7 +622,7 @@ The routes need member access, and only the home member serves them: another mem
 
 ### CI
 
-The daemon at home answers CI questions from the mirror feed. The feature is `ci` in `GET /v1/whoami`. The routes need member access. The data comes from the source app, so a question about a repo that the app does not track gives 404. The index reads the feed in memory. `<data>/ci.db` keeps the run history (7 days), the job logs and the workflow lists. Every answer has the flat fields `asOf`, `source` (`webhook` or `poll`), `stale` and `degraded`. `stale` is true when the source app is offline, or when the data is more than 5 min old. `degraded` is true when the GitHub quota is low.
+The daemon at home answers CI questions from the mirror feed. The feature is `ci` in `GET /v1/whoami`. The routes need member access. The data comes from the source app, so a question about a repo that the app does not track gives 404. The index reads the feed in memory. `<data>/ci.db` keeps the run history (7 days), the job logs and the workflow lists. Every answer has the flat fields `asOf`, `source` (`webhook` or `poll`), `stale` and `degraded`. `stale` is true when the source app is offline, or when the data is more than 5 min old (15 min when `source` is `webhook`). `degraded` is true when the GitHub quota is low.
 
 | Route | What it does |
 | --- | --- |

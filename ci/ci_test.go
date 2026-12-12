@@ -259,10 +259,10 @@ func TestIndexUntracked(t *testing.T) {
 func TestFreshnessStale(t *testing.T) {
 	e := newEnv(t)
 	polled := t0.Add(-6 * time.Minute)
-	e.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourceWebhook, Repos: []wire.CIRepoState{
+	e.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourcePoll, Repos: []wire.CIRepoState{
 		{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &polled},
 		{Repo: "o/q", CI: "GitHub Actions", Capabilities: []string{}}}}))
-	if f := e.x.Freshness("o/r"); !f.Stale || !f.AsOf.Equal(polled) || f.Source != wire.CISourceWebhook {
+	if f := e.x.Freshness("o/r"); !f.Stale || !f.AsOf.Equal(polled) || f.Source != wire.CISourcePoll {
 		t.Fatalf("old poll: %+v", f)
 	}
 	if f := e.x.Freshness("o/q"); f.Stale {
@@ -270,6 +270,24 @@ func TestFreshnessStale(t *testing.T) {
 	}
 	e.setOnline(false)
 	if f := e.x.Freshness("o/q"); !f.Stale {
+		t.Fatalf("offline: %+v", f)
+	}
+}
+
+func TestFreshnessWebhookLimit(t *testing.T) {
+	e := newEnv(t)
+	young, old := t0.Add(-6*time.Minute), t0.Add(-16*time.Minute)
+	e.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourceWebhook, Repos: []wire.CIRepoState{
+		{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &young},
+		{Repo: "o/q", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &old}}}))
+	if f := e.x.Freshness("o/r"); f.Stale {
+		t.Fatalf("6 min: %+v", f)
+	}
+	if f := e.x.Freshness("o/q"); !f.Stale {
+		t.Fatalf("16 min: %+v", f)
+	}
+	e.setOnline(false)
+	if f := e.x.Freshness("o/r"); !f.Stale {
 		t.Fatalf("offline: %+v", f)
 	}
 }
