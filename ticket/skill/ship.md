@@ -23,12 +23,12 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 ## 2. Plan
 
 - If the description has `## Changes` with signatures and `## Tests`, skip this step.
-- Else run `oversire ticket skill plan`. Do only steps 2 to 4 of "One ticket": the brief, the planner and checker subagents, the open questions, `oversire item edit`, and `oversire item create ... --parent <KEY>` for the sub-items. Skip its step 1 (this session is bound) and its step 5 (the report). "Set the plan to Todo" is optional here.
+- Else run `oversire ticket skill plan`. Do only steps 2 to 4 of "One ticket": the brief, the planner and checker subagents, the open questions, `oversire item edit`, and `oversire item create ... --parent <KEY>` for the sub-items, and `oversire item relate <SUB> --blocked-by <OTHER>` for their relations. Skip its step 1 (this session is bound) and its step 5 (the report). "Set the plan to Todo" is optional here.
 - Stop S1 applies to the open questions.
 
 ## 3. Work
 
-- Run `oversire ticket skill work`. Do only its step 2: `oversire item start <KEY>`, the worktree group with the `worktree-groups` skill, one subagent at a time, a read of each diff, and the tests.
+- Run `oversire ticket skill work`. Do only its step 2: `oversire item start <KEY>`, the worktree group with the `worktree-groups` skill, at most 3 subagents at one time on sub-items that are not blocked and share no file (or the number that the user gives), a read of each diff, and the tests.
 - When the tests of a sub-item pass, run `oversire item comment <SUB> --body-file -` with a comment that names the commit. Then run `oversire item done <SUB>`.
 - Run the tests of the spec and of each repository. Commit all changes in the group.
 - Stop S2 applies.

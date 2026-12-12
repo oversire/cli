@@ -11,7 +11,7 @@ Start one planner subagent (type `Plan` if it exists, else `general-purpose`). G
 - Give a test for each change, with the test name and the case.
 - Mark each fact that it could not check with "(not checked)".
 - Return the open design questions apart from the spec. Give each question its options and a recommendation.
-- Propose sub-items when the change is large: more than one repository, or parts that can merge alone. Each sub-item gets its own Changes and Tests.
+- Propose sub-items when the change is large: more than one repository, or parts that can merge alone. Each sub-item gets its own Changes and Tests. Its Changes section names each file that it changes. Propose blocked-by relations among the sub-items: a sub-item that needs the code of another sub-item is blocked by it. Name the shared generated files (for example `cli-access.json`) in the parent spec. Main makes them one time at the end.
 - Keep the detail in proportion. A one-line fix gets a short spec, but it still names the function and the test.
 
 ### Check with a second subagent

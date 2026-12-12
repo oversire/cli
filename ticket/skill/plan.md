@@ -25,6 +25,7 @@ If the ticket already has a full spec (Changes with signatures, and Tests), tell
 - Write the new description: the spec (Overview, then Technical plan), then the old text under "## Original request". Keep the OverSire block at the end.
 - Write the description with `oversire item edit <KEY> --body-file <file>`.
 - Make the sub-items that the spec proposes, with `oversire item create --project <PROJECT> --title <T> --body-file <file> --status todo --parent <KEY>`. If the ticket has sub-items, update them with `oversire item edit`. Do not make a second copy of a sub-item.
+- Add the blocked-by relations among the sub-items that the spec proposes: `oversire item relate <SUB> --blocked-by <OTHER>`. It takes keys.
 - Set the ticket to Todo if it is in Backlog or Triage: `oversire item status <KEY> todo`.
 - Move the existing sub-items in Backlog or Triage to Todo. Read `subItems` from `oversire item show <KEY> --json` and the group of each status from `oversire project statuses <PROJECT> --json`. Then run `oversire item status <SUB> todo` on each.
 - Add a comment: "Planned: <one line>. Set to Todo."

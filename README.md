@@ -1208,6 +1208,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 - `new` writes a brief, then a planner subagent writes the spec at the interface level (`oversire ticket skill spec`), and a checker subagent compares it with the code.
 - The ledger `<config>/tickets/<KEY>.json` keeps the sessions of each ticket on this machine. `work` uses it to print the digest of the last session. When the transcript is on a different machine, it prints the `ssh` command that gets the digest.
 - `plan` with no key or many keys plans a batch: one group brief, at most 5 planners at one time, and one round of questions.
+- `work` and `ship` run at most 3 subagents at one time, on sub-items that are not blocked and share no file. The user can give a different number, or say "one at a time". Main reads each diff and runs the tests.
 - `groom` does the Groom of the app in the chat: the same kinds and the same writes, through `oversire intake` and `oversire item`, after a yes. `oversire ticket groom` checks the key `groom:<PROJECT>` on the local daemon and lists the busy items. It sets no key, because the app adopts each live `groom:` session.
 - When no daemon answers, `oversire ticket applied` keeps the rows in the events spool, and the daemon writes them at its next start.
 - The skill prints a Review line in `This session`: the mode of the project (`local`, `pr` or unknown) and the base branch. In PR mode, `work`, `ship`, `delegate`, `done` and `sweep` use the pull request steps. In `sweep`, the table has a `PR` column.

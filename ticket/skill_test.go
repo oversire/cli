@@ -408,3 +408,78 @@ func TestSkillLocalUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
+	b, err := NewSkill().Body("work", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"If the ticket has one sub-item or no sub-items, start one subagent.",
+		"Run at most 3 subagents at one time.",
+		`"one at a time"`,
+		"oversire item context <SUB>",
+		"`blockers`",
+		"share no file",
+		"in the background",
+		"the names that they add",
+		"git commit -m <message> -- <paths>",
+		"Do not edit a file of another sub-item.",
+		"cli-access.json",
+		"fake daemons",
+		"port 7690",
+		"read its diff and run the tests yourself",
+		"make the shared generated files one time",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("work body has no %q", want)
+		}
+	}
+	for _, old := range []string{"Start one subagent at a time", "Two subagents in the same worktree make conflicts"} {
+		if strings.Contains(b, old) {
+			t.Errorf("work body still has %q", old)
+		}
+	}
+}
+
+func TestShipBodyRunsThreeSubagents(t *testing.T) {
+	for _, mode := range []string{"local", "pr"} {
+		b, err := NewSkill().Body("ship", reviewCtx(mode))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"at most 3 subagents at one time on sub-items that are not blocked and share no file",
+			"oversire item relate <SUB> --blocked-by <OTHER>` for their relations",
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("ship body (%s) has no %q", mode, want)
+			}
+		}
+		if strings.Contains(b, "one subagent at a time") {
+			t.Errorf("ship body (%s) still has %q", mode, "one subagent at a time")
+		}
+	}
+}
+
+func TestPlanningNamesFilesAndRelations(t *testing.T) {
+	for _, verb := range []string{"new", "plan", "epic"} {
+		b, err := NewSkill().Body(verb, Context{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"names each file that it changes",
+			"Propose blocked-by relations among the sub-items",
+			"Main makes them one time at the end",
+		}
+		if verb != "epic" {
+			want = append(want, "oversire item relate <SUB> --blocked-by <OTHER>")
+		}
+		for _, w := range want {
+			if !strings.Contains(b, w) {
+				t.Errorf("%s body has no %q", verb, w)
+			}
+		}
+	}
+}
