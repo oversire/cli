@@ -23,7 +23,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 ## 2. Plan
 
 - If the description has `## Changes` with signatures and `## Tests`, skip this step.
-- Else run `oversire ticket skill plan`. Do only steps 2 to 4 of "One ticket": the brief, the planner and checker subagents, the open questions, `oversire item edit`, and `oversire item create ... --parent <KEY>` for the sub-items, and `oversire item relate <SUB> --blocked-by <OTHER>` for their relations. Skip its step 1 (this session is bound) and its step 5 (the report). "Set the plan to Todo" is optional here.
+- Else run `oversire ticket skill plan`. Do only steps 2 to 4 of "One ticket": the brief, the planner and checker subagents, the open questions, `oversire item edit`, `oversire item create ... --parent <KEY>` for the sub-items, and `oversire item relate <SUB> --blocked-by <OTHER>` for their relations. Skip its step 1 (this session is bound) and its step 5 (the report). "Set the plan to Todo" is optional here.
 - Stop S1 applies to the open questions.
 
 ## 3. Work
