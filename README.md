@@ -301,6 +301,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire alerts channel test <id> \| --kind discord` | Send a test message to a channel, or with `--kind` to the webhook URL on stdin before the add. The cloud does not keep that URL. A human runs it. |
 | `oversire alerts channel remove <id>` | Remove an alert channel. The cloud deletes its sealed URL. A human runs it. |
 | `oversire alerts history [--days N] [--json]` | List the alerts of the last N days (1 to 7, default 7), newest first, with the reason for each alert that did not go out. |
+| `oversire limits [--refresh] [--json]` | Show the agent accounts of the group: the level (`▲ Warn`, `◆ High`, `■ Reached`, `ok`, `unknown`), the harness, the plan, the short id, the machines, "acknowledged", and one line for each window with the use, the reset time and "full in ~N". `--refresh` reads each machine now (time limit 40 s). `--json` prints the page. Exit 1 on a member that is not home (it prints "mini is home"), 3 when no daemon answers. |
+| `oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]` | Acknowledge the level of an account until its window resets or goes higher. ACCOUNT is the full id, its last 4 or more characters, or the secret `scope/agent/KEY`. No account: all accounts. With `--window`, only the level that shows now. `--undo` removes the acknowledges. An agent session (`CLAUDE_CODE_SESSION_ID`, or `--harness` and `--session`) acknowledges as the agent. Exit 2 when ACCOUNT matches two accounts. |
+| `oversire limits levels [--warn N] [--high N]` | Show or set Warn at (1 to 98) and High at (2 to 99), in percent, for the whole group. Warn at is below High at, else exit 2. The change applies at once. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
@@ -497,7 +500,7 @@ An env key matches `^[A-Za-z_][A-Za-z0-9_]*$` and has at most 200 characters. Th
 
 `GET /v1/whoami` has `features: ["launch-env","agent-secrets","app-calls","mirror","member-calls"]`. The app sends `env` and `envSecrets` only to a daemon with the first two features.
 
-The home daemon keeps the secret values in the Keychain (service `oversire.agent-env`, account `<scope>/<agent>/<KEY>`). The value goes to `security -i` on stdin, as base64, so quotes and new lines are safe. On Linux the store is the Secret Service, else a 0600 file for each account in `<data>/agent-secrets/`. `<data>/agent-secrets.json` is the index: the keys and their `setAt`, no value.
+The home daemon keeps the secret values in the Keychain (service `oversire.agent-env`, account `<scope>/<agent>/<KEY>`). The value goes to `security -i` on stdin, as base64, so quotes and new lines are safe. On Linux the store is the Secret Service, else a 0600 file for each account in `<data>/agent-secrets/`. `<data>/agent-secrets.json` is the index: the keys and their `setAt`, no value. The index also keeps the agent account id of a login token (agent-wire `TokenAccount`), never the value.
 
 | Route | Access | What it does |
 |---|---|---|
@@ -598,6 +601,34 @@ The home member of the group keeps named leases in `<data>/leases.json`, also wh
 | `GET /v1/leases/{name}` | Answers the `Lease`. 404: nobody holds it. |
 
 The routes need member access. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`, as the store routes do. Each new holder sends the frame `{"type":"lease","lease":…}` on `GET /v1/connect`. The app renews each 30 s with a time limit of 90 s. A Mac that sleeps or quits gives the lease back.
+
+### Agent accounts
+
+Each daemon reads the plan limits (5 h, weekly, monthly) of the agent accounts on its machine: the harness logins and the live sessions with their own token. It reads with no new process when a session is live, each 10 min, and each 2 min at Warn or higher. It never reads a harness that is not installed or not logged in. An outbox sends the rows to home after each change and each 10 min, with backoff from 2 s to 5 min. Home merges the rows of all machines into one list, finds the level of each window, and writes the `limits.*` rows.
+
+A token secret on home (for example `CLAUDE_CODE_OAUTH_TOKEN` of an agent) is an account too. Home gives it an id from the token when the user sets it (agent-wire `TokenAccount`) and keeps only the id. A session with that token on another machine gets the same id, so the numbers join one account. Home reads the numbers of a secret only when the harness is installed on home. Else they come only from the sessions that use the token.
+
+Home keeps the levels, the acknowledges and the use history in `<data>/agent-accounts.json` (0600). The levels are for the whole group: Warn at 70 % and High at 90 % by default. Reached is 100 %, or a call that the vendor refused. An acknowledge holds until the window resets or goes to a higher level. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`. Without a group, or with a cloud, each daemon keeps its own list, as the events table does. A new home copies the levels and the acknowledges from the old home.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/agent-accounts[?refresh=1]` | Member: loopback, an app or a daemon of the group | Answers `AgentAccountsPage`. `refresh=1` reads home, the secrets and each member first (time limit 25 s). A member that does not answer keeps its last rows. |
+| `POST /v1/agent-accounts/ack` | Member: loopback or an app (a daemon gets 403) | Body `AgentAccountAckRequest`, answers `AgentAccountAckResult`. 400: a bad body, id or window ref. 404: no such account or window. With `agent`, the row has the actor type agent. |
+| `PUT /v1/agent-accounts/levels` | Member: loopback or an app (a daemon gets 403) | Body `AgentLimitLevels` with `via`. Answers the levels with no `via`. 400 when the values are out of range. |
+| `POST /v1/agent-accounts/report` | Internal: only a daemon credential, for its own machine | Body `AgentAccountReport`, at most 100 accounts and 1 MiB. Answers the page. |
+| `POST /v1/agent-accounts/read` | Internal: only the daemon credential of home | Reads this machine now and answers its `AgentAccountReport`. |
+
+The rows:
+
+| Kind | When | Actor |
+|---|---|---|
+| `limits.warned` | A window goes to Warn or High. | system `agent-limits`, via `daemon` |
+| `limits.reached` | A window goes to Reached. | system `agent-limits`, via `daemon` |
+| `limits.reset` | A window at Warn or higher resets. | system `agent-limits`, via `daemon` |
+| `limits.acknowledged` | An acknowledge is added or removed (`action: acknowledged \| undone`). | the human (name with no email), or the agent `harness/session` |
+| `settings.changed` | The levels change (`section: limits`, `keys`, `from`). | the human |
+
+The ack and levels rows have `via`: `cli` for loopback, else `app@<machine>`, or the `via` of the body.
 
 ### Mirror feed
 

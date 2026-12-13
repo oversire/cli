@@ -165,5 +165,9 @@ Usage:
   oversire testmap show [--repo OWNER/NAME] [--json]   show the test map of a repo
   oversire testmap explain [--json] -- CMD             show the tests that the map selects for a command
   oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
+  oversire limits [--refresh] [--json]                 show the plan limits of the agent accounts of the group
+  oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
+                                                       acknowledge the level of an account; no account: all
+  oversire limits levels [--warn N] [--high N]         show or set Warn at and High at, in percent
   oversire update                                      install the latest release now
   oversire version                                     show the version

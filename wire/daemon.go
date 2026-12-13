@@ -289,6 +289,7 @@ const (
 	FeatureAppOpen          = "app-open"           // GET /v1/app, PUT /v1/app/settings and POST /v1/app/open (loopback only)
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 	FeatureCloudAlerts      = "cloud-alerts"       // POST /v1/alerts/link and DaemonInfo.Alerts
+	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits
 )
 
 // UpdateStatus is the last self-update check of a daemon.

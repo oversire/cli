@@ -51,24 +51,26 @@ type Routes struct {
 	events  Events
 	http    Doer
 	clock   func() time.Time
+	human   func() string
 }
 
-// NewRoutes takes a nil secrets until home reads the token secrets.
-func NewRoutes(book *Book, ledger *Ledger, secrets secretReads, group Group, events Events, client Doer, clock func() time.Time) *Routes {
+// NewRoutes takes a nil secrets until home reads the token secrets. human gives the user name of an ack or a
+// levels change, with no email (capture.Writer.Human); nil or "" is the machine name of the caller.
+func NewRoutes(book *Book, ledger *Ledger, secrets secretReads, group Group, events Events, client Doer, clock func() time.Time, human func() string) *Routes {
 	if client == nil {
 		client = &http.Client{Timeout: httpLimit}
 	}
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Routes{Log: slog.Default(), book: book, ledger: ledger, secrets: secrets, group: group, events: events, http: client, clock: clock}
+	return &Routes{Log: slog.Default(), book: book, ledger: ledger, secrets: secrets, group: group, events: events, http: client, clock: clock, human: human}
 }
 
 func (r *Routes) Routes() []server.Route {
-	return []server.Route{
-		{Pattern: "POST /v1/agent-accounts/report", Access: server.Member, Handle: r.home(r.report)},
-		{Pattern: "POST /v1/agent-accounts/read", Access: server.Member, Handle: r.read},
-	}
+	return append(r.userRoutes(),
+		server.Route{Pattern: "POST /v1/agent-accounts/report", Access: server.Member, Handle: r.home(r.report)},
+		server.Route{Pattern: "POST /v1/agent-accounts/read", Access: server.Member, Handle: r.read},
+	)
 }
 
 // notHome is the 409 body, as in the other home routes.
