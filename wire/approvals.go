@@ -233,8 +233,11 @@ const (
 
 // HookApproval is what the hook reports about one check. Not in the contract.
 type HookApproval struct {
-	Verdict   ApprovalVerdict
-	Rule      ApprovalRule
-	Group     AskGroup
-	AgentType string
+	Verdict   ApprovalVerdict `json:"verdict"`
+	Rule      ApprovalRule    `json:"rule,omitempty"`
+	Group     AskGroup        `json:"group,omitempty"`
+	AgentType string          `json:"agentType,omitempty"`
 }
+
+// Allowed tells if a rule allowed the call.
+func (a *HookApproval) Allowed() bool { return a != nil && a.Verdict == VerdictAllowed }

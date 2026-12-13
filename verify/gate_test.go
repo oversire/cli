@@ -186,3 +186,24 @@ func TestGateRefusesHookBypass(t *testing.T) {
 		t.Error("refused with the env off")
 	}
 }
+
+func TestIsTestOrBuild(t *testing.T) {
+	cases := []struct {
+		argv []string
+		want bool
+	}{
+		{[]string{"go", "test", "./..."}, true},
+		{[]string{"oversire", "verify", "--", "go", "test", "./..."}, true},
+		{[]string{"oversire", "verify", "--", "ls"}, false},
+		{[]string{"oversire", "verify", "status"}, false},
+		{[]string{"./build.sh"}, true},
+		{[]string{"build.sh"}, true},
+		{[]string{"ls"}, false},
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := IsTestOrBuild(c.argv); got != c.want {
+			t.Errorf("%v: got %v, want %v", c.argv, got, c.want)
+		}
+	}
+}

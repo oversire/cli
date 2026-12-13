@@ -119,6 +119,26 @@ func Describe(argv []string) (tool string, build bool) {
 	return prog, false
 }
 
+// IsTestOrBuild tells if argv is a test or build command: a known tool, `oversire verify -- <such a command>`, or build.sh.
+func IsTestOrBuild(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	name := path.Base(argv[0])
+	switch name {
+	case "build.sh":
+		return true
+	case "oversire":
+		if len(argv) > 2 && argv[1] == "verify" {
+			if i := slices.Index(argv, "--"); i > 1 {
+				return IsTestOrBuild(argv[i+1:])
+			}
+		}
+		return false
+	}
+	return heavy(name, argv[1:])
+}
+
 // heavy tells if the program with these arguments is a test or build command.
 func heavy(prog string, args []string) bool {
 	for _, a := range args {

@@ -9,9 +9,10 @@ require (
 	github.com/trebi-ai/agent-visor v0.13.0
 	github.com/trebi-ai/agent-wire v0.21.0
 	golang.org/x/crypto v0.47.0
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.47.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/term v0.48.0
 	modernc.org/sqlite v1.59.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
