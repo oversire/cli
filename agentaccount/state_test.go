@@ -2,6 +2,7 @@ package agentaccount
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,8 @@ func TestLedgerKeepsAcksOverRestart(t *testing.T) {
 	if after.Levels != before.Levels || len(after.Acks) != 1 || after.Acks[0].Window != "five_hour" || len(after.Accounts) != 1 {
 		t.Fatalf("after a restart: %+v", after)
 	}
-	if info, err := os.Stat(tl.path); err != nil || info.Mode().Perm() != 0o600 {
+	// Windows has no Unix file modes.
+	if info, err := os.Stat(tl.path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("file mode %v %v", info.Mode(), err)
 	}
 
