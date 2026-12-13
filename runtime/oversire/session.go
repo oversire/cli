@@ -282,7 +282,7 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 	// The full block repeats its deltas (claude, codex). Keep only the deltas after it.
 	if rest, ok := strings.CutPrefix(s.partial, ev.Text); ok && ev.Type == agentwire.EventAssistant && ev.Text != "" {
 		s.partial = rest
-	} else {
+	} else if flushes(ev.Type) {
 		s.flushPartial()
 	}
 	switch ev.Type {
@@ -416,6 +416,16 @@ func originOf(kind string) wire.TurnOrigin {
 		return wire.OriginSystem
 	}
 	return wire.OriginUser
+}
+
+// flushes tells if an event ends the open text block. Status, thought, usage, limits and init events do not.
+func flushes(t agentwire.EventType) bool {
+	switch t {
+	case agentwire.EventAssistant, agentwire.EventTool, agentwire.EventPermission,
+		agentwire.EventResult, agentwire.EventError, agentwire.EventExit:
+		return true
+	}
+	return false
 }
 
 func (s *session) flushPartial() {

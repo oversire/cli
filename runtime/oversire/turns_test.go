@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -191,6 +192,93 @@ func TestChatDeltasThenFullBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, history, brief{4, wire.RoleAssistant, "Hello."}, brief{5, wire.RoleAssistant, "Only"})
+}
+
+func TestChatNonTextEventsKeepTheBlock(t *testing.T) {
+	t.Parallel()
+	f := setup(t, chat, Options{})
+	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rt.mu.Lock()
+	s := f.rt.sessions[ref.ID]
+	f.rt.mu.Unlock()
+	one := 1
+	for _, ev := range []agentvisor.Event{
+		{Type: agentvisor.EventAssistant, Text: "Hel", Delta: true},
+		{Type: agentvisor.EventStatus, Status: "running", Background: &one},
+		{Type: agentvisor.EventThought, Text: "plan", Delta: true},
+		{Type: agentvisor.EventLimits},
+		{Type: agentvisor.EventAssistant, Text: "lo.", Delta: true},
+		{Type: agentvisor.EventAssistant, Text: "Hello."},
+		{Type: agentvisor.EventResult},
+	} {
+		s.apply(ev)
+	}
+	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := src.Turns(context.Background(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, history, brief{3, wire.RoleAssistant, "Hello."})
+}
+
+// thoughts sends a thought before the answer of each turn.
+const thoughts = `n=0
+while read -r line; do
+  case "$line" in
+    *'"type":"user"'*) n=$((n+1))
+      echo '{"type":"thought","text":"plan","delta":true}'
+      echo '{"type":"thought","text":"plan"}'
+      echo "{\"type\":\"assistant\",\"text\":\"turn $n\"}"
+      echo '{"type":"result","subtype":"success"}';;
+  esac
+done`
+
+func TestThoughtIsNotAChatTurn(t *testing.T) {
+	t.Parallel()
+	f := setup(t, thoughts, Options{})
+	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	lines, err := f.rt.Read(context.Background(), ref, 200)
+	if err != nil || !slices.Equal(lines, []string{"> go", "turn 1"}) {
+		t.Fatalf("lines %q %v", lines, err)
+	}
+	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := src.Turns(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, history, brief{1, wire.RoleUser, "go"}, brief{2, wire.RoleAssistant, "turn 1"})
+}
+
+func TestBackgroundStatusKeepsTheState(t *testing.T) {
+	t.Parallel()
+	f := setup(t, chat, Options{})
+	ref := f.launch(t, "APP-9", runtime.Order{ID: "o1"})
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	f.rt.mu.Lock()
+	s := f.rt.sessions[ref.ID]
+	f.rt.mu.Unlock()
+	one := 1
+	s.apply(agentvisor.Event{Type: agentvisor.EventStatus, Status: "running", Background: &one})
+	if got := f.inspect(t, ref).Session.State; got != wire.SessionWaitingInput {
+		t.Fatalf("state %q", got)
+	}
+	src, err := f.rt.Chat(context.Background(), wire.DaemonSession{ID: ref.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := src.Turns(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, history, brief{1, wire.RoleUser, "go"}, brief{2, wire.RoleAssistant, "turn 1"})
 }
 
 func TestChatClipsTools(t *testing.T) {
