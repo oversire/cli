@@ -1,0 +1,23 @@
+{
+  "seq": 602,
+  "id": "approval:hook:5f1c2a:pretooluse:1797000060000:held",
+  "at": "2026-12-13T09:42:10Z",
+  "seenAt": "2026-12-13T09:42:11Z",
+  "kind": "approval.held",
+  "item": "OVERSIRE-856",
+  "parentItem": "OVERSIRE-855",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-856",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "hook",
+  "summary": "Asked you: Push and release",
+  "payload": {
+    "group": "push",
+    "rule": "allBash",
+    "tool": "Bash",
+    "input": "git push origin oversire-856"
+  }
+}

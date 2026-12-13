@@ -1,0 +1,23 @@
+{
+  "seq": 601,
+  "id": "approval:hook:5f1c2a:pretooluse:1797000000000:allowed",
+  "at": "2026-12-13T09:41:10Z",
+  "seenAt": "2026-12-13T09:41:11Z",
+  "kind": "approval.allowed",
+  "item": "OVERSIRE-856",
+  "parentItem": "OVERSIRE-855",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-856",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "hook",
+  "summary": "Allowed by rule: Bash commands in worktree groups",
+  "payload": {
+    "rule": "worktreeBash",
+    "tool": "Bash",
+    "input": "go test ./hooks/...",
+    "agentType": "general-purpose"
+  }
+}

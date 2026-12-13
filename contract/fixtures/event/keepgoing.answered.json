@@ -1,0 +1,24 @@
+{
+  "seq": 603,
+  "id": "keepgoing:turn:cli:7c6b5a49:1797000120000:answered",
+  "at": "2026-12-13T09:44:10Z",
+  "seenAt": "2026-12-13T09:44:11Z",
+  "kind": "keepgoing.answered",
+  "item": "OVERSIRE-856",
+  "parentItem": "OVERSIRE-855",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-856",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Keep going answered, 1 of 3 in a row",
+  "payload": {
+    "question": "Shall I go on with the next step?",
+    "reply": "Yes, continue.",
+    "inRow": 1,
+    "limit": 3,
+    "waitedSec": 120
+  }
+}

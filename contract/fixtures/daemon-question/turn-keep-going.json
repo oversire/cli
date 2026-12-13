@@ -1,0 +1,25 @@
+{
+  "id": "turn:cli:7c6b5a49-3e2d-4c1b-8a09-f8e7d6c5b4a3:1797000000000",
+  "session": "cli:7c6b5a49-3e2d-4c1b-8a09-f8e7d6c5b4a3",
+  "harness": "claude",
+  "via": "turn",
+  "items": [
+    {
+      "id": "reply",
+      "text": "Shall I go on with the next step?",
+      "kind": "free",
+      "options": [],
+      "allowsOther": false
+    }
+  ],
+  "answerable": true,
+  "source": "transcript",
+  "askedAt": "2026-12-13T09:42:00Z",
+  "keepGoing": {
+    "state": "planned",
+    "answerAt": "2026-12-13T09:44:00Z",
+    "reply": "Yes, continue.",
+    "inRow": 1,
+    "limit": 3
+  }
+}

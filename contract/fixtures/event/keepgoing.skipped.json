@@ -1,0 +1,22 @@
+{
+  "seq": 604,
+  "id": "keepgoing:turn:cli:7c6b5a49:1797000300000:skipped",
+  "at": "2026-12-13T09:47:10Z",
+  "seenAt": "2026-12-13T09:47:11Z",
+  "kind": "keepgoing.skipped",
+  "item": "OVERSIRE-856",
+  "parentItem": "OVERSIRE-855",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-856",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Keep going did not answer: a choice",
+  "payload": {
+    "reason": "choice",
+    "question": "Which store should the hub use, D1 or Durable Object storage?",
+    "inRow": 1
+  }
+}

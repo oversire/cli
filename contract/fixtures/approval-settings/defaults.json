@@ -1,0 +1,24 @@
+{
+  "revision": 0,
+  "autoApprove": false,
+  "rules": {
+    "worktreeBash": true,
+    "worktreeEdits": true,
+    "testsBuilds": false,
+    "allBash": false
+  },
+  "alwaysAsk": {
+    "push": true,
+    "deploy": true,
+    "merge": true,
+    "deleteWork": true,
+    "system": true,
+    "secrets": true
+  },
+  "keepGoing": {
+    "on": false,
+    "afterSec": 120,
+    "reply": "Yes, continue.",
+    "limit": 3
+  }
+}

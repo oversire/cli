@@ -3990,6 +3990,165 @@
           "action"
         ]
       }
+    },
+    {
+      "kind": "approval.allowed",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the rule, for example Allowed by rule: Bash commands in worktree groups",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "enum": [
+              "worktreeBash",
+              "worktreeEdits",
+              "testsBuilds",
+              "allBash"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "agentType": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "rule",
+          "tool"
+        ]
+      }
+    },
+    {
+      "kind": "approval.held",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the always-ask group that kept the prompt",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "enum": [
+              "push",
+              "deploy",
+              "merge",
+              "deleteWork",
+              "system",
+              "secrets"
+            ]
+          },
+          "rule": {
+            "enum": [
+              "worktreeBash",
+              "worktreeEdits",
+              "testsBuilds",
+              "allBash"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "agentType": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "group",
+          "tool"
+        ]
+      }
+    },
+    {
+      "kind": "keepgoing.answered",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "Keep going answered, 1 of 3 in a row",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "reply": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "inRow": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waitedSec": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "inRow"
+        ]
+      }
+    },
+    {
+      "kind": "keepgoing.skipped",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the reason, for example Keep going did not answer: a choice",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "enum": [
+              "notGoOn",
+              "choice",
+              "options",
+              "notAnswerable",
+              "held",
+              "limit",
+              "failed"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "inRow": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ]
+      }
     }
   ]
 }
