@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -122,6 +123,8 @@ type Runtime struct {
 	log    *slog.Logger
 	// digests gives the transcript reader of a harness.
 	digests func(harness string) (digest.Reader, error)
+	// onEvent gets each live event of the visor.
+	onEvent atomic.Pointer[func(agentvisor.Event)]
 
 	mu       sync.Mutex
 	sessions map[string]*session // by OverSire id
@@ -155,6 +158,10 @@ func New(opts Options, host Host, git Runner, report Reporter) *Runtime {
 }
 
 func (rt *Runtime) ID() string { return ID }
+
+// OnEvent sets fn to get each live event of the visor, of all backends. A replay event does not go
+// to fn. fn must not block.
+func (rt *Runtime) OnEvent(fn func(agentvisor.Event)) { rt.onEvent.Store(&fn) }
 
 var (
 	workspaceKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -238,6 +245,9 @@ func (rt *Runtime) follow(ctx context.Context, stream *agentvisor.EventStream, h
 				goLive()
 			}
 			return
+		}
+		if fn := rt.onEvent.Load(); live && fn != nil {
+			(*fn)(e)
 		}
 		if s := rt.forVisor(ctx, e.Session); s != nil {
 			// The events have no kind: a handover changes the kind, then the state.

@@ -634,3 +634,50 @@ func TestStartPassesTheEnvAndOversireSessionWins(t *testing.T) {
 		t.Fatal("the spec changed the env map of the request")
 	}
 }
+
+// tapped keeps the events of an OnEvent tap.
+type tapped struct {
+	mu  sync.Mutex
+	all []agentvisor.Event
+}
+
+func (p *tapped) add(e agentvisor.Event) {
+	p.mu.Lock()
+	p.all = append(p.all, e)
+	p.mu.Unlock()
+}
+
+func (p *tapped) len() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.all)
+}
+
+func TestOnEventGetsOnlyLiveEvents(t *testing.T) {
+	t.Parallel()
+	f := setup(t, chat, Options{})
+	first := f.launch(t, "APP-1", runtime.Order{ID: "o1"})
+	f.rec.wait(t, first.ID, wire.SessionWaitingInput)
+
+	// A second runtime on the same visor replays the events of the first session.
+	tap := &tapped{}
+	rt := New(Options{Runner: "r1", DataDir: f.data, Fake: true}, f.visor, proc.Local{}, &recorder{})
+	rt.OnEvent(tap.add)
+	if err := rt.Boot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.Close(context.Background()) })
+	if n := tap.len(); n != 0 {
+		t.Fatalf("the tap got %d replay events", n)
+	}
+
+	second := f.launch(t, "APP-2", runtime.Order{ID: "o2"})
+	f.rec.wait(t, second.ID, wire.SessionWaitingInput)
+	deadline := time.Now().Add(10 * time.Second)
+	for tap.len() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tap.len() == 0 {
+		t.Fatal("the tap got no live event")
+	}
+}
