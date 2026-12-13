@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
+	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
@@ -116,6 +117,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	screen := orca.NewScreen(orcaCLI)
 	userHome, _ := os.UserHomeDir()
 	files := questions.NewFiles(filepath.Join(userHome, ".claude", "projects"), screen)
+	apStore := approve.NewStore(c.paths.Approvals(), time.Now)
 	asks := questions.NewChannel(book, screen, files, hints, time.Now).WithEvents(capt)
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
@@ -266,7 +268,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
@@ -316,6 +318,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := ci.NewForward(store, ciClient)
+	srv.Handle(approve.NewRoutes(apStore, rows, capt, ciFwd, func() string { return store.Self().Machine }, time.Now).Routes()...)
 	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -485,7 +488,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		outbox.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
-		accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
+		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}

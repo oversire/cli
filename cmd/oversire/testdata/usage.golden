@@ -169,5 +169,15 @@ Usage:
   oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
                                                        acknowledge the level of an account; no account: all
   oversire limits levels [--warn N] [--high N]         show or set Warn at and High at, in percent
+  oversire approvals show [--local] [--json]           show the auto-approve and Keep going settings
+  oversire approvals set auto on|off                   turn auto-approve on or off
+  oversire approvals set rule NAME on|off              turn a preset rule on or off
+  oversire approvals set ask GROUP on|off              turn an always-ask group on or off
+  oversire approvals set keep-going on|off             turn Keep going on or off
+  oversire approvals set answer-after now|2m|5m|10m    set the delay of Keep going
+  oversire approvals set reply "<text>"                set the reply of Keep going
+  oversire approvals set stop-after 1|3|5|none         set the replies in a row of Keep going
+  oversire approvals recent [--since today|24h] [--limit N] [--json]
+                                                       list the latest automatic decisions
   oversire update                                      install the latest release now
   oversire version                                     show the version

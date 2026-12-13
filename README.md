@@ -304,6 +304,15 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire limits [--refresh] [--json]` | Show the agent accounts of the group: the level (`▲ Warn`, `◆ High`, `■ Reached`, `ok`, `unknown`), the harness, the plan, the short id, the machines, "acknowledged", and one line for each window with the use, the reset time and "full in ~N". `--refresh` reads each machine now (time limit 40 s). `--json` prints the page. Exit 1 on a member that is not home (it prints "mini is home"), 3 when no daemon answers. |
 | `oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]` | Acknowledge the level of an account until its window resets or goes higher. ACCOUNT is the full id, its last 4 or more characters, or the secret `scope/agent/KEY`. No account: all accounts. With `--window`, only the level that shows now. `--undo` removes the acknowledges. An agent session (`CLAUDE_CODE_SESSION_ID`, or `--harness` and `--session`) acknowledges as the agent. Exit 2 when ACCOUNT matches two accounts. |
 | `oversire limits levels [--warn N] [--high N]` | Show or set Warn at (1 to 98) and High at (2 to 99), in percent, for the whole group. Warn at is below High at, else exit 2. The change applies at once. |
+| `oversire approvals show [--local] [--json]` | Show the auto-approve rules, the always-ask groups and the Keep going settings, each with its value and its revision. `--local` reads the copy on this machine and needs no daemon. Exit 3 when no daemon answers. |
+| `oversire approvals set auto on\|off` | Turn auto-approve on or off. It is off on a new install. The change goes to home and reaches each daemon in 30 s. |
+| `oversire approvals set rule worktree-bash\|worktree-edits\|tests-builds\|all-bash on\|off` | Turn one preset rule on or off. |
+| `oversire approvals set ask push\|deploy\|merge\|delete-work\|system\|secrets on\|off` | Turn one always-ask group on or off. A group that is on always waits for the user. |
+| `oversire approvals set keep-going on\|off` | Turn Keep going on or off. |
+| `oversire approvals set answer-after now\|2m\|5m\|10m` | Set the delay before Keep going sends its reply. |
+| `oversire approvals set reply "<text>"` | Set the reply of Keep going: one line of 1 to 500 characters. |
+| `oversire approvals set stop-after 1\|3\|5\|none` | Set the number of Keep going replies in a row. `none`: no limit. |
+| `oversire approvals recent [--since today\|24h] [--limit N] [--json]` | List the counts of automatic decisions and the latest rows (`approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped`), newest first. N is 1 to 50. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
@@ -629,6 +638,22 @@ The rows:
 | `settings.changed` | The levels change (`section: limits`, `keys`, `from`). | the human |
 
 The ack and levels rows have `via`: `cli` for loopback, else `app@<machine>`, or the `via` of the body.
+
+### Approvals
+
+Auto-approve answers a tool permission prompt for the user when a preset rule matches and no always-ask group matches. Keep going answers a simple go on question at the end of a turn. The contract is `approvals.json`.
+
+The home daemon keeps the settings in `<config>/approvals.json` (0600). Each other daemon copies them from home every 30 s into the same file, with the group credential. A daemon that cannot reach home keeps its last copy. The hook command reads only this file, with no network. A missing file gives the defaults: auto-approve off. `<config>/approvals-sessions.json` holds the session ids with Keep going off.
+
+A PUT must send the revision that it read. Home raises the revision and sets `updatedAt` and `updatedBy`. An old revision gets 409 with the current settings. A change writes one `settings.changed` row (`section: approvals`, `keys`, `from`).
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/approvals/settings` | Member; a member daemon forwards it to home | Answers `ApprovalSettings`. |
+| `PUT /v1/approvals/settings[?by=cli]` | Member; forwarded to home | Body `ApprovalSettings`. Answers the new value. 409 `{error, current}` for an old revision, 400 for a value that is not allowed. |
+| `GET /v1/approvals/activity?since=&limit=` | Member; forwarded to home | Answers `ApprovalActivity`: the counts of `approval.allowed` by rule, the Keep going replies, and the latest rows of the four kinds (`limit` up to 50, newest first). `since` is an RFC 3339 time, default 24 h ago. |
+
+The daemon has the feature `approvals`.
 
 ### Mirror feed
 
