@@ -681,3 +681,47 @@ func TestOnEventGetsOnlyLiveEvents(t *testing.T) {
 		t.Fatal("the tap got no live event")
 	}
 }
+
+// accountHost gives each visor session the account acc.
+type accountHost struct {
+	Host
+	acc agentvisor.Account
+}
+
+func (h accountHost) Session(ctx context.Context, id string) (agentvisor.Session, error) {
+	vs, err := h.Host.Session(ctx, id)
+	if err == nil {
+		a := h.acc
+		vs.Account = &a
+	}
+	return vs, err
+}
+
+func TestSessionAccountUnknownSession(t *testing.T) {
+	t.Parallel()
+	f := setup(t, chat, Options{})
+	if id, ok := f.rt.SessionAccount(context.Background(), "s-0bad"); ok || id != "" {
+		t.Fatalf("got %q %v", id, ok)
+	}
+}
+
+func TestSessionAccountOfAToken(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		acc  agentvisor.Account
+		want string
+	}{
+		{agentvisor.Account{ID: "claude-0123456789abcdef0123", Login: agentwire.LoginToken}, "claude-0123456789abcdef0123"},
+		{agentvisor.Account{ID: "claude-0123456789abcdef0124", Login: agentwire.LoginAPIKey}, "claude-0123456789abcdef0124"},
+		{agentvisor.Account{ID: "claude-0123456789abcdef0125", Login: agentwire.LoginSubscription}, ""},
+		{agentvisor.Account{Login: agentwire.LoginToken}, ""},
+	} {
+		f := setupWith(t, chat, Options{}, func(v *agentvisor.Visor) Host { return accountHost{Host: v, acc: c.acc} })
+		ref := f.launch(t, "APP-1", runtime.Order{ID: "o1"})
+		f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+		id, ok := f.rt.SessionAccount(context.Background(), ref.ID)
+		if id != c.want || ok != (c.want != "") {
+			t.Fatalf("%s: got %q %v", c.acc.Login, id, ok)
+		}
+	}
+}

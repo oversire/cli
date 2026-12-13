@@ -1,0 +1,126 @@
+package agentaccount
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+// SessionBook is the session list of this machine (*sessions.Book).
+type SessionBook interface {
+	All() []wire.DaemonSession
+	SetAccount(id, account string) bool
+}
+
+// VisorSessions gives the own account of an oversire session: a token or an API key (*oversire.Runtime).
+// It is nil on Windows.
+type VisorSessions interface {
+	SessionAccount(ctx context.Context, id string) (string, bool)
+}
+
+// Linker gives each session of the session list its agent account.
+type Linker struct {
+	book     SessionBook
+	accounts *Book
+	visor    VisorSessions
+	log      *slog.Logger
+	kick     chan struct{}
+}
+
+func NewLinker(book SessionBook, accounts *Book, visor VisorSessions, log *slog.Logger) *Linker {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Linker{book: book, accounts: accounts, visor: visor, log: log, kick: make(chan struct{}, 1)}
+}
+
+// Link sets the account of each session with a harness when it changed. It gives the count of changes.
+// A session with no known account keeps its old link.
+func (l *Linker) Link(ctx context.Context) int {
+	n := 0
+	for _, s := range l.book.All() {
+		if s.Harness == "" {
+			continue
+		}
+		id, ok := l.account(ctx, s)
+		if ok && id != s.Account && l.book.SetAccount(s.ID, id) {
+			n++
+		}
+	}
+	if n > 0 {
+		l.log.Debug("agentaccount: linked sessions", "count", n)
+	}
+	return n
+}
+
+// account finds the account of one session.
+// oversire: its own token, else the visor login of the harness. orca and cli: the user's login.
+func (l *Linker) account(ctx context.Context, s wire.DaemonSession) (string, bool) {
+	switch s.Runtime {
+	case wire.RuntimeOversire:
+		if l.visor != nil {
+			if id, ok := l.visor.SessionAccount(ctx, s.ID); ok {
+				return id, true
+			}
+		}
+		return l.accounts.visorLoginAccount(s.Harness)
+	case wire.RuntimeOrca, wire.RuntimeCLI:
+		return l.accounts.LoginAccount(s.Harness, wire.OriginHomeUser)
+	}
+	return "", false
+}
+
+// Kick asks Run for one Link. It never blocks.
+func (l *Linker) Kick() {
+	select {
+	case l.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Run links at the start, after each Kick, after each change of the accounts, and every PollEvery.
+func (l *Linker) Run(ctx context.Context) error {
+	changed := l.accounts.Watch()
+	t := time.NewTicker(PollEvery)
+	defer t.Stop()
+	for {
+		l.Link(ctx)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-l.kick:
+		case <-changed:
+		case <-t.C:
+		}
+	}
+}
+
+// Watch gives a new channel with one signal after each change of the snapshot. Changed has one reader
+// (the outbox), so each other reader takes its own channel.
+func (b *Book) Watch() <-chan struct{} {
+	c := make(chan struct{}, 1)
+	b.mu.Lock()
+	b.watchers = append(b.watchers, c)
+	b.mu.Unlock()
+	return c
+}
+
+// visorLoginAccount gives the account of the visor login of a harness: its own home for a separate
+// harness, else the user's login. A harness that the visor does not list has none.
+func (b *Book) visorLoginAccount(harness string) (string, bool) {
+	b.mu.Lock()
+	home := ""
+	for _, l := range b.listed {
+		if l.Harness == harness {
+			home = l.Home
+			break
+		}
+	}
+	b.mu.Unlock()
+	if home == "" {
+		return "", false
+	}
+	return b.LoginAccount(harness, home)
+}

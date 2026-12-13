@@ -535,6 +535,30 @@ func (rt *Runtime) session(ref wire.SessionRef) (*session, error) {
 	return s, nil
 }
 
+// SessionAccount gives the agent account id of a session that runs on its own token or API key.
+// ok is false for no session, or for a session on the harness login: the book of the logins has it.
+func (rt *Runtime) SessionAccount(ctx context.Context, id string) (account string, ok bool) {
+	s, err := rt.session(wire.SessionRef{ID: id})
+	if err != nil {
+		return "", false
+	}
+	s.mu.Lock()
+	vid := s.vid
+	s.mu.Unlock()
+	if vid == "" {
+		return "", false
+	}
+	vs, err := rt.host.Session(ctx, vid)
+	if err != nil || vs.Account == nil || vs.Account.ID == "" {
+		return "", false
+	}
+	switch vs.Account.Login {
+	case agentwire.LoginToken, agentwire.LoginAPIKey:
+		return vs.Account.ID, true
+	}
+	return "", false
+}
+
 // Inspect gives the asks of the session, also the hidden ones of an overseen session, with its tokens and times.
 func (rt *Runtime) Inspect(_ context.Context, ref wire.SessionRef) (runtime.Inspection, error) {
 	s, err := rt.session(ref)

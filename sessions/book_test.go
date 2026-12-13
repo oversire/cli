@@ -546,3 +546,45 @@ func TestClaimLivesThroughARestart(t *testing.T) {
 		t.Fatalf("after load: %+v %v", s, ok)
 	}
 }
+
+func TestSetAccountOnlyExisting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	b, _ := newBook(path)
+	if b.SetAccount("nope", "claude-0123") {
+		t.Fatal("an unknown id gave true")
+	}
+	if _, ok := b.Get("nope"); ok || len(b.All()) != 0 {
+		t.Fatal("SetAccount made an entry")
+	}
+	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Save(true)
+	if !b.SetAccount("s", "claude-0123") {
+		t.Fatal("a known id gave false")
+	}
+	if got, _ := b.Get("s"); got.Account != "claude-0123" {
+		t.Fatalf("account %q", got.Account)
+	}
+	if err := b.Save(true); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"account":"claude-0123"`) {
+		t.Fatalf("the file has no account: %s", raw)
+	}
+	if b.SetAccount("s", "claude-0123") {
+		t.Fatal("the same account gave true")
+	}
+}
+
+func TestSetAccountSendsNoEvent(t *testing.T) {
+	b, l := newBook("")
+	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Flush(at(time.Minute))
+	calls := 0
+	b.OnSend(func(wire.DaemonSession, string, time.Time) { calls++ })
+	before := l.actions()
+	b.SetAccount("s", "claude-0123")
+	b.Flush(at(2 * time.Minute))
+	if calls != 0 || l.actions() != before {
+		t.Fatalf("calls %d, events %q, before %q", calls, l.actions(), before)
+	}
+}

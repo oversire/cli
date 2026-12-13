@@ -78,6 +78,7 @@ type Book struct {
 	levels   wire.AgentLimitLevels
 	home     map[string]wire.AgentLimitLevel      // the level of each id on the last home page
 	secrets  map[string][]wire.AgentAccountOrigin // the secret origins of each id on the last home page
+	watchers []chan struct{}                      // more change signals (Watch)
 }
 
 func NewBook(o BookOptions) *Book {
@@ -488,8 +489,10 @@ func (b *Book) signalLocked(before []wire.AgentAccount) {
 	if reflect.DeepEqual(before, b.reportLocked()) {
 		return
 	}
-	select {
-	case b.changed <- struct{}{}:
-	default:
+	for _, c := range append([]chan struct{}{b.changed}, b.watchers...) {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
 	}
 }

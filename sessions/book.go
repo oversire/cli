@@ -343,6 +343,20 @@ func (b *Book) Get(id string) (wire.DaemonSession, bool) {
 	return copySession(e.s), true
 }
 
+// SetAccount sets the agent account of an existing session. It makes no entry and sends no event:
+// the account is not a state change. It gives false for an unknown id or the same account.
+func (b *Book) SetAccount(id, account string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	if !ok || e.s.Account == account {
+		return false
+	}
+	e.s.Account = account
+	b.dirty = true
+	return true
+}
+
 // ByKey gives the live session of the runtime with the start key. An ended session frees its key.
 func (b *Book) ByKey(runtime, key string) (wire.DaemonSession, bool) {
 	b.mu.Lock()
