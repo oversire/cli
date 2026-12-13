@@ -1,0 +1,162 @@
+package agentaccount
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+const (
+	rowActor = "agent-limits"
+	rowVia   = "daemon"
+
+	// rejectedRef is the window ref of a refused call when the account gives no window.
+	rejectedRef = "rejected"
+)
+
+// The payloads of the limits.* kinds. Each holds only the fields of its own schema.
+type (
+	warnedPayload struct {
+		Account     string               `json:"account"`
+		Harness     string               `json:"harness"`
+		Plan        string               `json:"plan,omitempty"`
+		Window      string               `json:"window"`
+		Level       wire.AgentLimitLevel `json:"level"`
+		UsedPercent float64              `json:"usedPercent"`
+		ResetsAt    *time.Time           `json:"resetsAt,omitempty"`
+		FullAt      *time.Time           `json:"fullAt,omitempty"`
+	}
+	reachedPayload struct {
+		Account     string     `json:"account"`
+		Harness     string     `json:"harness"`
+		Plan        string     `json:"plan,omitempty"`
+		Window      string     `json:"window"`
+		UsedPercent *float64   `json:"usedPercent,omitempty"`
+		ResetsAt    *time.Time `json:"resetsAt,omitempty"`
+		Rejected    bool       `json:"rejected,omitempty"`
+	}
+	resetPayload struct {
+		Account  string               `json:"account"`
+		Harness  string               `json:"harness"`
+		Plan     string               `json:"plan,omitempty"`
+		Window   string               `json:"window"`
+		From     wire.AgentLimitLevel `json:"from"`
+		ResetsAt *time.Time           `json:"resetsAt,omitempty"`
+	}
+	ackPayload struct {
+		Account  string               `json:"account"`
+		Harness  string               `json:"harness,omitempty"`
+		Window   string               `json:"window"`
+		Level    wire.AgentLimitLevel `json:"level"`
+		ResetsAt *time.Time           `json:"resetsAt,omitempty"`
+		Action   string               `json:"action"`
+	}
+)
+
+const (
+	ackActionAdd  = "acknowledged"
+	ackActionUndo = "undone"
+)
+
+// eventID gives limits:<account>:<window>:<resetsAt Unix s or ->:<tail>.
+func eventID(account, window string, resetsAt *time.Time, tail string) string {
+	at := "-"
+	if resetsAt != nil {
+		at = strconv.FormatInt(resetsAt.Unix(), 10)
+	}
+	return "limits:" + account + ":" + window + ":" + at + ":" + tail
+}
+
+// shortAccount gives … and the last 4 characters of the id, or scope/agent/KEY for an account with only secret origins.
+func shortAccount(a wire.AgentAccount) string {
+	var secret *wire.AgentAccountOrigin
+	for i, o := range a.Origins {
+		if o.Kind != wire.OriginSecret {
+			secret = nil
+			break
+		}
+		if secret == nil {
+			secret = &a.Origins[i]
+		}
+	}
+	if secret != nil {
+		return secret.Scope + "/" + secret.Agent + "/" + secret.Key
+	}
+	id := []rune(a.ID)
+	if len(id) > 4 {
+		id = id[len(id)-4:]
+	}
+	return "…" + string(id)
+}
+
+// summary gives the text of a limits.* row. It holds no email, no token and no vendor account id.
+// level is the new level, or the level before the reset for limits.reset.
+func summary(kind string, a wire.AgentAccount, w wire.AgentLimitWindow, level wire.AgentLimitLevel) string {
+	name := title(a.Harness)
+	if kind != wire.KindLimitsAcknowledged && a.Plan != "" {
+		name += " " + title(a.Plan)
+	}
+	name += " " + shortAccount(a)
+	refused := a.Limits != nil && a.Limits.Rejected
+	switch kind {
+	case wire.KindLimitsReset:
+		return fmt.Sprintf("%s: %s window reset (was %s)", name, windowName(w), title(string(level)))
+	case wire.KindLimitsAcknowledged:
+		return fmt.Sprintf("%s acknowledged: %s, %s window", title(string(level)), name, windowName(w))
+	}
+	if w.Key == rejectedRef {
+		return fmt.Sprintf("%s: the vendor refused a call (%s)", name, title(string(level)))
+	}
+	s := fmt.Sprintf("%s: %s window at %d%% (%s)", name, windowName(w), int(w.UsedPercent), title(string(level)))
+	if kind == wire.KindLimitsReached && refused {
+		s += ", the vendor refused a call"
+	}
+	return s
+}
+
+// undoSummary gives the text of a limits.acknowledged row for an undo.
+func undoSummary(a wire.AgentAccount, k wire.AgentAccountAck) string {
+	return fmt.Sprintf("%s acknowledge removed: %s, %s window", title(string(k.Level)),
+		strings.TrimSpace(title(a.Harness)+" "+shortAccount(a)), windowName(refWindow(k.Window)))
+}
+
+func windowName(w wire.AgentLimitWindow) string {
+	name := map[string]string{"five_hour": "5 h"}[w.Key]
+	if name == "" {
+		name = strings.ReplaceAll(w.Key, "_", " ")
+	}
+	if w.Scope != "" {
+		name += " (" + w.Scope + ")"
+	}
+	return name
+}
+
+// refWindow gives the key and the scope of a window ref (key or key/scope).
+func refWindow(ref string) wire.AgentLimitWindow {
+	key, scope, _ := strings.Cut(ref, "/")
+	return wire.AgentLimitWindow{Key: key, Scope: scope}
+}
+
+func title(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// systemRow gives a row of the actor agent-limits. AddFor sets the home machine.
+func systemRow(id, kind, text string, p any, now time.Time) wire.EventDraft {
+	return wire.EventDraft{
+		ID: id, At: now.UTC(), Kind: kind, ActorType: wire.ActorSystem, Actor: rowActor, Via: rowVia,
+		Summary: text, Payload: payload(p),
+	}
+}
+
+func payload(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
