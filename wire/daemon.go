@@ -81,6 +81,7 @@ type DaemonSession struct {
 	View           SessionView   `json:"view,omitempty"`     // empty: chat for the oversire runtime, terminal for the others
 	Overseer       string        `json:"overseer,omitempty"` // LaunchRequest.Overseer of the start
 	Account        string        `json:"account,omitempty"`  // the AgentAccount id; empty: not known
+	Auto           *SessionAuto  `json:"auto,omitempty"`     // the auto-approve and Keep going counts; nil: no data
 	// EnvKeys are the env keys of the start, for the session.started row. Not in the contract: the book keeps it in memory.
 	EnvKeys []string `json:"-"`
 }
@@ -290,6 +291,8 @@ const (
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 	FeatureCloudAlerts      = "cloud-alerts"       // POST /v1/alerts/link and DaemonInfo.Alerts
 	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits
+	FeatureApprovals        = "approvals"          // the /v1/approvals routes and the check in the hook
+	FeatureKeepGoing        = "keep-going"         // KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going
 )
 
 // UpdateStatus is the last self-update check of a daemon.
@@ -449,6 +452,7 @@ type DaemonQuestion struct {
 	Source     QuestionSource       `json:"source"`
 	AskedAt    time.Time            `json:"askedAt"`
 	ExpiresAt  *time.Time           `json:"expiresAt,omitempty"`
+	KeepGoing  *KeepGoingPlan       `json:"keepGoing,omitempty"` // nil: Keep going is off or has no plan
 }
 
 // DaemonQuestionsPage is the answer of GET /v1/questions.

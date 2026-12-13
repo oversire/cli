@@ -304,6 +304,12 @@ func (p Paths) Allow() string   { return filepath.Join(p.Dir, "allow.json") }
 func (p Paths) Journal() string { return filepath.Join(p.Dir, "orders.json") }
 func (p Paths) Token() string   { return filepath.Join(p.Dir, "token") }
 
+// Approvals is the copy of the approval settings. The hook reads it with no network.
+func (p Paths) Approvals() string { return filepath.Join(p.Dir, "approvals.json") }
+
+// ApprovalSwitches holds the session ids with Keep going off.
+func (p Paths) ApprovalSwitches() string { return filepath.Join(p.Dir, "approvals-sessions.json") }
+
 // LoadConfig gives ok false when the config file is missing.
 func (p Paths) LoadConfig() (c Config, ok bool, err error) {
 	b, err := os.ReadFile(p.Config())

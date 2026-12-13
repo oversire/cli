@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -34,7 +35,7 @@ func NewSessionRows(w *Writer) *SessionRows {
 
 // OnSend takes a change of the book (sessions.Book.OnSend). It runs under the lock of the book.
 func (r *SessionRows) OnSend(s wire.DaemonSession, action string, at time.Time) {
-	if slices.Contains(s.Sources, string(wire.SessionSourceHook)) || action == "question" {
+	if slices.Contains(s.Sources, string(wire.SessionSourceHook)) || action == "question" || action == sessions.ActionAuto {
 		return
 	}
 	r.mu.Lock()

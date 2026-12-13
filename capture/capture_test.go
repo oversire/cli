@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -309,5 +310,21 @@ func TestSessionRowsWaitEndCause(t *testing.T) {
 	}
 	if strings.Join(turnEnd, " ") != "false true false false" {
 		t.Errorf("atTurnEnd %v", turnEnd)
+	}
+}
+
+func TestSessionRowsIgnoreAutoChange(t *testing.T) {
+	st, w := open(t)
+	t0 := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	s := wire.DaemonSession{ID: "s5", Key: "work:OVERSIRE-14", Harness: "codex", Runtime: "orca", Sources: []string{"orca"}, StartedAt: &t0, State: wire.PhaseWorking, StateSince: t0}
+	r := NewSessionRows(w)
+	// An auto change of an unknown session makes no session.started row.
+	r.OnSend(s, sessions.ActionAuto, t0)
+	r.OnSend(s, string(wire.PhaseWorking), t0)
+	r.OnSend(s, sessions.ActionAuto, t0.Add(time.Minute))
+	w.Flush(context.Background())
+	got := kinds(item(t, st, "OVERSIRE-14"))
+	if want := []string{wire.KindSessionStarted, wire.KindTurnStarted}; !slices.Equal(got, want) {
+		t.Fatalf("kinds %v, want %v", got, want)
 	}
 }

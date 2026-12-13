@@ -293,6 +293,8 @@ func (b *Book) send(s wire.DaemonSession, action string, now time.Time) {
 		id += "-q-" + s.Question
 	case "removed":
 		id += "-removed"
+	case ActionAuto:
+		id += fmt.Sprintf("-auto-%d", now.UnixMilli())
 	}
 	b.log.Append(s.Event(id, b.machine, action, now))
 }
@@ -354,6 +356,35 @@ func (b *Book) SetAccount(id, account string) bool {
 	}
 	e.s.Account = account
 	b.dirty = true
+	return true
+}
+
+// ActionAuto is the send action of UpdateAuto. It is not a state change, so the row writers ignore it.
+const ActionAuto = "auto"
+
+// UpdateAuto changes the auto counts of an existing session with f and sends the change.
+// A session with no counts starts with KeepGoing on. It gives false for an unknown id.
+func (b *Book) UpdateAuto(id string, f func(*wire.SessionAuto)) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	if !ok {
+		return false
+	}
+	auto := wire.SessionAuto{KeepGoing: true}
+	if e.s.Auto != nil {
+		auto = *e.s.Auto
+	}
+	was := auto
+	f(&auto)
+	if e.s.Auto != nil && was == auto {
+		return true
+	}
+	now := b.clock()
+	e.s.Auto, e.s.UpdatedAt = &auto, now
+	e.sent.Auto = e.s.Auto
+	b.dirty = true
+	b.send(e.s, ActionAuto, now)
 	return true
 }
 
@@ -528,5 +559,9 @@ func (b *Book) load() {
 func copySession(s wire.DaemonSession) wire.DaemonSession {
 	s.Sources = append([]string{}, s.Sources...)
 	s.EnvKeys = slices.Clone(s.EnvKeys)
+	if s.Auto != nil {
+		a := *s.Auto
+		s.Auto = &a
+	}
 	return s
 }

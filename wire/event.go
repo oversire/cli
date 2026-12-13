@@ -180,6 +180,14 @@ const (
 	KindSettingsChanged    = "settings.changed"
 )
 
+// The approval and Keep going kinds. Contract: approvals.json.
+const (
+	KindApprovalAllowed   = "approval.allowed"
+	KindApprovalHeld      = "approval.held"
+	KindKeepGoingAnswered = "keepgoing.answered"
+	KindKeepGoingSkipped  = "keepgoing.skipped"
+)
+
 // The cloud alert kinds. Contract: alerts.json.
 const (
 	KindAlertSent           = "alert.sent"

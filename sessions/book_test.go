@@ -588,3 +588,61 @@ func TestSetAccountSendsNoEvent(t *testing.T) {
 		t.Fatalf("calls %d, events %q, before %q", calls, l.actions(), before)
 	}
 }
+
+func TestUpdateAutoCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	b, l := newBook(path)
+	if b.UpdateAuto("nope", func(*wire.SessionAuto) { t.Fatal("f ran for an unknown id") }) {
+		t.Fatal("an unknown id gave true")
+	}
+	if len(b.All()) != 0 {
+		t.Fatal("UpdateAuto made an entry")
+	}
+	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Flush(at(time.Minute))
+	var actions []string
+	b.OnSend(func(_ wire.DaemonSession, action string, _ time.Time) { actions = append(actions, action) })
+	before := l.actions()
+	if !b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed++ }) {
+		t.Fatal("a known id gave false")
+	}
+	got, _ := b.Get("s")
+	if got.Auto == nil || !got.Auto.KeepGoing || got.Auto.Allowed != 1 {
+		t.Fatalf("auto %+v", got.Auto)
+	}
+	if len(actions) != 1 || actions[0] != ActionAuto || !strings.HasPrefix(l.actions(), before) || !strings.HasSuffix(l.actions(), ActionAuto) {
+		t.Fatalf("actions %v, events %q", actions, l.actions())
+	}
+	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.KeepGoing, a.Answered, a.InRow = false, 2, 1 })
+	got, _ = b.Get("s")
+	if *got.Auto != (wire.SessionAuto{KeepGoing: false, Allowed: 1, Answered: 2, InRow: 1}) {
+		t.Fatalf("auto %+v", got.Auto)
+	}
+	// A change that sets the same values sends nothing.
+	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed = 1 })
+	if len(actions) != 2 {
+		t.Fatalf("actions %v", actions)
+	}
+	if err := b.Save(true); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), `"auto"`) {
+		t.Fatalf("the file has no auto: %s", raw)
+	}
+}
+
+func TestCopySessionCopiesAuto(t *testing.T) {
+	b, _ := newBook("")
+	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.UpdateAuto("s", func(a *wire.SessionAuto) { a.Allowed = 3 })
+	got, _ := b.Get("s")
+	got.Auto.Allowed = 99
+	if again, _ := b.Get("s"); again.Auto.Allowed != 3 {
+		t.Fatalf("the caller changed the book: %+v", again.Auto)
+	}
+	all := b.All()
+	all[0].Auto.Allowed = 98
+	if again, _ := b.Get("s"); again.Auto.Allowed != 3 {
+		t.Fatalf("All shares Auto: %+v", again.Auto)
+	}
+}
