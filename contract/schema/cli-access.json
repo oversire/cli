@@ -393,6 +393,24 @@
     },
     {
       "cli": "excluded",
+      "id": "limits.ack",
+      "kind": "change",
+      "reason": "copy of `limits ack`"
+    },
+    {
+      "cli": "excluded",
+      "id": "limits.setLevels",
+      "kind": "settings",
+      "reason": "copy of `limits levels`"
+    },
+    {
+      "cli": "excluded",
+      "id": "limits.show",
+      "kind": "read",
+      "reason": "copy of `limits`"
+    },
+    {
+      "cli": "excluded",
       "id": "machine.installHooks",
       "kind": "settings",
       "reason": "copy of `hooks install`"
