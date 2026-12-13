@@ -89,7 +89,7 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
@@ -129,6 +129,17 @@ func TestServeFeatures(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || maps.Maps == nil {
 		t.Fatalf("test maps gave %d %+v", resp.StatusCode, maps)
+	}
+	// A daemon with no group is its own home.
+	resp, err = http.Get(base + "/v1/agent-accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts wire.AgentAccountsPage
+	json.NewDecoder(resp.Body).Decode(&accounts)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || accounts.Levels.WarnAt != 70 || accounts.Levels.HighAt != 90 {
+		t.Fatalf("agent accounts gave %d %+v", resp.StatusCode, accounts)
 	}
 	resp, err = http.Get(base + "/v1/verify/settings?repo=o/r")
 	if err != nil {

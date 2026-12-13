@@ -17,6 +17,7 @@ import (
 	vorca "github.com/trebi-ai/agent-visor/backend/orca"
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
+	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/runtime"
@@ -165,6 +166,17 @@ func (l *localSessions) Gate() *orca.PollGate { return l.gate }
 func (l *localSessions) OnOrcaPoll(f func()) { l.polled.Store(&f) }
 
 func (l *localSessions) Runtime() runtime.Runtime { return l.rt }
+
+// AccountLogins reads the harness logins of the visor for the agent accounts.
+func (l *localSessions) AccountLogins(user agentaccount.UserReader) agentaccount.MachineLogins {
+	return agentaccount.NewVisorLogins(l.visor, user, l.log)
+}
+
+// OnVisorEvent sets fn to get each live event of the visor. Set it before Boot.
+func (l *localSessions) OnVisorEvent(fn func(agentvisor.Event)) { l.rt.OnEvent(fn) }
+
+// SessionAccounts gives the own account of an oversire session.
+func (l *localSessions) SessionAccounts() agentaccount.VisorSessions { return l.rt }
 
 // Boot reads the sessions of the visor. Then the sinks end the sessions that the runtime does not know.
 func (l *localSessions) Boot(ctx context.Context, reps *reports) error {

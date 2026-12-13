@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 
+	agentvisor "github.com/trebi-ai/agent-visor"
+
+	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/runtime"
@@ -28,6 +31,11 @@ func (*localSessions) Close(context.Context)                {}
 func (*localSessions) useOrca(*orca.Orca)                   {}
 func (*localSessions) OnOrcaPoll(func())                    {}
 func (*localSessions) Gate() *orca.PollGate                 { return nil }
+
+// The agent accounts have no visor logins and no visor sessions on Windows.
+func (*localSessions) AccountLogins(agentaccount.Prober) agentaccount.MachineLogins { return nil }
+func (*localSessions) OnVisorEvent(func(agentvisor.Event))                          {}
+func (*localSessions) SessionAccounts() agentaccount.VisorSessions                  { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }
 

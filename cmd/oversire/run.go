@@ -151,7 +151,7 @@ func (c *cli) run(ctx context.Context) error {
 			}
 			return "on"
 		}
-		serve, err := c.serveTasks(ctx, cfg, token, reg, data, hubHealth, runner, reps, updates, agents, local)
+		serve, err := c.serveTasks(ctx, cfg, token, reg, data, hubHealth, runner, reps, updates, agents, agents, local)
 		if err != nil {
 			return err
 		}

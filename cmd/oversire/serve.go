@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
+	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/alerts"
@@ -59,7 +62,7 @@ const spoolInterval = 10 * time.Second
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, local *localSessions) ([]func(context.Context) error, error) {
+func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	rows, err := events.Open(filepath.Join(data, "events.db"), time.Now)
 	if err != nil {
@@ -84,9 +87,17 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	updates.WithEvents(capt)
 	watch := hooks.NewWatch(time.Now)
 	sessionRows := capture.NewSessionRows(capt)
+	// The agent accounts of this machine. The tap must be in before the Boot of the visor runtime.
+	logins := local.AccountLogins(probe)
+	if logins != nil {
+		local.OnVisorEvent(logins.Tap)
+	}
+	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: logins, Sessions: book, Log: c.log})
+	linker := agentaccount.NewLinker(book, accBook, local.SessionAccounts(), c.log)
 	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
 		watch.OnSession(s, action, at)
+		linker.Kick()
 	})
 
 	exe, ok := orca.FindCLI()
@@ -169,6 +180,37 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
 	secretHome.Log = c.log
+	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
+		Members: func() []string {
+			ms := store.Members()
+			if ms == nil {
+				return nil
+			}
+			names := make([]string, 0, len(ms))
+			for _, m := range ms {
+				names = append(names, m.Machine)
+			}
+			return names
+		}, Events: capt, Log: c.log})
+	if err != nil {
+		return nil, err
+	}
+	accSecrets := agentaccount.NewSecretReader(secretValues, probe, logins, cfg.Machine, filepath.Join(data, "agent-accounts", "probe"), time.Now)
+	accSecrets.Log = c.log
+	secretHome.OnChange = accSecrets.Kick
+	if _, _, self := store.HomeEndpoint(); self {
+		go func() {
+			if _, err := secretHome.Backfill(ctx); err != nil {
+				c.log.Warn("agent secrets: backfill", "err", err)
+			}
+		}()
+	}
+	accOutbox := agentaccount.NewOutbox(accBook, accLedger, store, nil, c.log)
+	// The user name of an ack or a levels change. It has no email.
+	userName, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.name"}, nil)
+	human := strings.TrimSpace(string(userName))
+	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, capt, nil, time.Now, func() string { return human })
+	accRoutes.Log = c.log
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
 	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
 	if err := bindings.Load(oplog); err != nil {
@@ -184,6 +226,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(storeRoutes)
 	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(eventRoutes)
+	syncer.WithHomeTaker(accLedger)
 	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -223,7 +266,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
@@ -245,6 +288,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(storeRoutes.Routes()...)
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
+	srv.Handle(accRoutes.Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
@@ -440,7 +484,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
-		outbox.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}
+		outbox.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
+		accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
+	if logins != nil {
+		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
+	}
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)
 	}

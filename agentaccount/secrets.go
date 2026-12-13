@@ -214,7 +214,11 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 	if ref.Login == wire.AgentLoginAPIKey {
 		return a, agentwire.ErrLimitsUnavailable
 	}
-	path, ok := r.bins.Binary(ctx, ref.Harness)
+	var path string
+	ok := false
+	if r.bins != nil {
+		path, ok = r.bins.Binary(ctx, ref.Harness)
+	}
 	if !ok {
 		return a, fmt.Errorf("Install %s on %s (home) to read this account.", ref.Harness, r.machine())
 	}
