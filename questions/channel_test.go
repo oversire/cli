@@ -749,3 +749,21 @@ func TestQuestionEventDefaultsToCLI(t *testing.T) {
 		t.Fatalf("event: %+v", ev)
 	}
 }
+
+func TestAllowedPermissionMakesNoQuestion(t *testing.T) {
+	r := newRig(t)
+	r.session(wire.PhaseWorking, "Bash", "")
+	ev := hookEvent(t, "PermissionRequest")
+	ev.Approval = &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}
+	r.ch.OnHook(ev)
+	if len(r.ch.Open()) != 0 {
+		t.Fatalf("open: %+v", r.ch.Open())
+	}
+	// A held call asks as before.
+	ev.Approval = &wire.HookApproval{Verdict: wire.VerdictHeld, Group: wire.GroupPush}
+	r.session(wire.PhaseWaiting, "Bash", "")
+	r.ch.OnHook(ev)
+	if len(r.ch.Open()) != 1 {
+		t.Fatalf("open: %+v", r.ch.Open())
+	}
+}

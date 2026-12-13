@@ -313,6 +313,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire approvals set reply "<text>"` | Set the reply of Keep going: one line of 1 to 500 characters. |
 | `oversire approvals set stop-after 1\|3\|5\|none` | Set the number of Keep going replies in a row. `none`: no limit. |
 | `oversire approvals recent [--since today\|24h] [--limit N] [--json]` | List the counts of automatic decisions and the latest rows (`approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped`), newest first. N is 1 to 50. |
+| `oversire approvals check [--cwd DIR] [--tool Bash\|Edit\|Write\|MultiEdit\|NotebookEdit] [--json] -- "<command or path>"` | Run the check of the hook on one tool call with the local settings, and print the verdict, the rule or group, and the reason. It makes no call and needs no daemon. `--cwd` defaults to this folder. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
@@ -654,6 +655,8 @@ A PUT must send the revision that it read. Home raises the revision and sets `up
 | `GET /v1/approvals/activity?since=&limit=` | Member; forwarded to home | Answers `ApprovalActivity`: the counts of `approval.allowed` by rule, the Keep going replies, and the latest rows of the four kinds (`limit` up to 50, newest first). `since` is an RFC 3339 time, default 24 h ago. |
 
 The daemon has the feature `approvals`.
+
+The hook command checks each Claude `PermissionRequest` before it answers. With auto-approve on, it reads the command with a shell parser. When an on rule matches and no on always-ask group matches, it prints the allow reply, and the daemon writes `approval.allowed`. A group that matches keeps the prompt, and the daemon writes `approval.held`. A line that the parser cannot read for sure (a parse error, `eval`, `source`, an unknown variable in `rm` or `git`) keeps the prompt. Codex keeps its reply. Use `oversire approvals check` to see a decision.
 
 ### Mirror feed
 

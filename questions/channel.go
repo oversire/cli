@@ -159,6 +159,10 @@ func (c *Channel) OnHook(ev hooks.Event) {
 		c.hooked[ev.Session] = p.TranscriptPath
 		c.mu.Unlock()
 	}
+	// A rule answered this prompt. No question opens.
+	if ev.Name == "PermissionRequest" && ev.Approval.Allowed() {
+		return
+	}
 	s, ok := c.book.Get(ev.Session)
 	if !ok {
 		return

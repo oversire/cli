@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
@@ -209,6 +210,9 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 	}
 	if verifyOn {
 		h.Gates = append(h.Gates, hooks.NamedGate{Name: "verify", Gate: verify.NewGate(os.Getenv)})
+	}
+	if c.paths.Dir != "" {
+		h.Approver = approve.NewApprover(c.paths, os.Getenv)
 	}
 	h.Run(ctx, args[0], c.in, c.out)
 	return nil

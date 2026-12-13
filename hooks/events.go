@@ -168,6 +168,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	if name == "PreToolUse" {
 		redirect = ev.Redirect
 	}
+	// A rule that allowed the call writes one row and opens no wait. A held call writes its row, then waits as usual.
+	if name == "PermissionRequest" && ev.Approval != nil {
+		row := approvalRow(mk, ev.Approval, p)
+		if ev.Approval.Allowed() {
+			return []wire.EventDraft{row}
+		}
+		out = append(out, row)
+	}
 	// A subagent call only counts its tools. A background subagent runs after its turn: its calls wait in the idle tally.
 	if p.AgentID != "" && name != "SubagentStop" {
 		if name == "PostToolUse" || redirect != "" {
@@ -180,7 +188,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 			}
 			t.count(p, redirect)
 		}
-		return nil
+		return out
 	}
 	switch name {
 	case "SessionStart":
@@ -289,6 +297,29 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		delete(r.by, session)
 	}
 	return out
+}
+
+// approvalRow makes the row of a check in the hook. mk is the row maker of the call.
+func approvalRow(mk func(string, wire.ActorType, string, map[string]any) wire.EventDraft, a *wire.HookApproval, p payload) wire.EventDraft {
+	pl := map[string]any{"tool": p.ToolName}
+	if a.Rule != "" {
+		pl["rule"] = a.Rule
+	}
+	if in := toolInputText(p.ToolInput); in != "" {
+		pl["input"] = in
+	}
+	if p.AgentType != "" {
+		pl["agentType"] = p.AgentType
+	}
+	if a.Allowed() {
+		summary := "Allowed by rule: " + a.Rule.Title()
+		if p.AgentID != "" {
+			summary += " (helper agent)"
+		}
+		return mk(wire.KindApprovalAllowed, wire.ActorSystem, summary, pl)
+	}
+	pl["group"] = a.Group
+	return mk(wire.KindApprovalHeld, wire.ActorSystem, "Asked you: "+a.Group.Title(), pl)
 }
 
 // add adds the counts of o.

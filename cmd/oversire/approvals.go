@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -29,6 +30,7 @@ const approvalsUsage = `usage:
   oversire approvals set reply "<text>"
   oversire approvals set stop-after 1|3|5|none
   oversire approvals recent [--since today|24h] [--limit N] [--json]
+  oversire approvals check [--cwd DIR] [--tool Bash|Edit|Write|MultiEdit|NotebookEdit] [--json] -- "<command or path>"
 The home daemon keeps the settings. Each other daemon copies them in 30 seconds.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 
@@ -42,6 +44,8 @@ const approvalsHelp = `  oversire approvals show [--local] [--json]           sh
   oversire approvals set stop-after 1|3|5|none         set the replies in a row of Keep going
   oversire approvals recent [--since today|24h] [--limit N] [--json]
                                                        list the latest automatic decisions
+  oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
+                                                       show what the rules decide for a tool call
 `
 
 func init() {
@@ -74,6 +78,8 @@ func (c *cli) approvals(ctx context.Context, args []string) error {
 		return c.approvalsSet(ctx, args[1:])
 	case "recent":
 		return c.approvalsRecent(ctx, args[1:])
+	case "check":
+		return c.approvalsCheck(args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown approvals command %q\n%s", args[0], approvalsUsage)}
 }
@@ -326,6 +332,56 @@ func (c *cli) approvalsRecent(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.At.In(loc).Format("Jan 2 15:04"), e.Kind, dash(e.Machine), e.Summary)
 	}
 	return tw.Flush()
+}
+
+// approvalsCheck runs the check of the hook on a command or a path, with the local settings. It makes no call.
+func (c *cli) approvalsCheck(args []string) error {
+	fs := flag.NewFlagSet("approvals check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	cwd := fs.String("cwd", "", "the folder of the session; default: this folder")
+	tool := fs.String("tool", "Bash", "Bash, Edit, Write, MultiEdit or NotebookEdit")
+	asJSON := fs.Bool("json", false, "print the decision as JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
+		return &exitError{2, errors.New(approvalsUsage)}
+	}
+	text := strings.Join(fs.Args(), " ")
+	var input map[string]string
+	switch *tool {
+	case "Bash":
+		input = map[string]string{"command": text}
+	case "Edit", "Write", "MultiEdit":
+		input = map[string]string{"file_path": text}
+	case "NotebookEdit":
+		input = map[string]string{"notebook_path": text}
+	default:
+		return &exitError{2, errors.New(approvalsUsage)}
+	}
+	if *cwd == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		*cwd = wd
+	}
+	s, err := approve.Load(c.paths.Approvals())
+	if err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(input)
+	home, _ := os.UserHomeDir()
+	d := approve.Decide(s, approve.Request{Tool: *tool, Input: raw, Cwd: *cwd}, approve.Env{Home: home, TmpDir: os.Getenv("TMPDIR"), ReadFile: os.ReadFile})
+	if *asJSON {
+		return c.printJSON(map[string]any{"verdict": d.Verdict, "rule": d.Rule, "group": d.Group, "reason": d.Reason})
+	}
+	switch d.Verdict {
+	case wire.VerdictAllowed:
+		fmt.Fprintf(c.out, "allowed: %s\n", d.Rule.Title())
+	case wire.VerdictHeld:
+		fmt.Fprintf(c.out, "held: %s (rule: %s)\n", d.Group.Title(), d.Rule.Title())
+	default:
+		fmt.Fprintf(c.out, "no decision: %s\n", d.Reason)
+	}
+	return nil
 }
 
 // approvalsErr gives exit 3 when no daemon answers, and a clear text for a daemon with no approvals.

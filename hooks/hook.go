@@ -35,6 +35,25 @@ type Replying interface{ Reply() []byte }
 
 func (Claude) Reply() []byte { return []byte("{}\n") }
 
+// Approving is a harness that takes an allow reply to a PermissionRequest.
+type Approving interface{ Allow() []byte }
+
+func (Claude) Allow() []byte {
+	return []byte(`{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` + "\n")
+}
+
+// ApprovalRequest is one tool call that waits for approval.
+type ApprovalRequest struct {
+	Session, Cwd, ToolName, AgentType string
+	ToolInput                         json.RawMessage
+	Getenv                            func(string) string
+}
+
+// Approver decides a tool call in the hook. It gives nil when it makes no decision.
+type Approver interface {
+	Approve(r ApprovalRequest) *wire.HookApproval
+}
+
 // Gate decides if a tool call is refused. ciredirect.Gate and verify.Gate implement it.
 type Gate interface {
 	Refuse(tool string, input json.RawMessage) (reason string, refused bool)
@@ -77,6 +96,8 @@ type Hook struct {
 	Visor Forwarder
 	// Gates refuse tool calls, in order. The first refusal wins. Empty: no refusal.
 	Gates []NamedGate
+	// Approver answers PermissionRequest calls of a harness that is Approving. nil: no answer.
+	Approver Approver
 }
 
 // NewHook uses the env of this process and the timeouts of the hook.
@@ -100,7 +121,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
 	valid := len(data) <= MaxPayload && json.Valid(data)
-	reply, redirect := h.reply(harness, data, valid)
+	reply, redirect, approval := h.reply(harness, data, valid)
 	_, _ = out.Write(reply)
 	if !valid {
 		return
@@ -117,16 +138,16 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	if env.OversireSession != "" {
 		return
 	}
-	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect}
+	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	if h.post(ctx, harness, call) {
 		return
 	}
 	h.spool(harness, call)
 }
 
-// reply gives the stdout of the hook: a deny for a refused PreToolUse call, else the normal reply of the harness.
-// redirect is the name of the gate that refused, or "".
-func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirect string) {
+// reply gives the stdout of the hook: a deny for a refused PreToolUse call, an allow for an approved PermissionRequest,
+// else the normal reply of the harness. redirect is the name of the gate that refused, or "".
+func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirect string, approval *wire.HookApproval) {
 	for _, hs := range Harnesses() {
 		if hs.Name() != harness {
 			continue
@@ -135,16 +156,43 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 			if p := readPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {
 					if reason, refused := g.Gate.Refuse(p.ToolName, p.ToolInput); refused {
-						return d.Deny(reason), g.Name
+						return d.Deny(reason), g.Name, nil
 					}
 				}
 			}
 		}
+		if ap, ok := hs.(Approving); ok && valid && h.Approver != nil {
+			if approval = h.approve(readPayload(data)); approval != nil && approval.Verdict == wire.VerdictAllowed {
+				return ap.Allow(), "", approval
+			}
+		}
 		if r, ok := hs.(Replying); ok {
-			return r.Reply(), ""
+			return r.Reply(), "", approval
 		}
 	}
-	return nil, ""
+	return nil, "", nil
+}
+
+// approve asks the Approver about a PermissionRequest. A panic gives no decision.
+func (h *Hook) approve(p payload) (approval *wire.HookApproval) {
+	if p.HookEventName != "PermissionRequest" {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			approval = nil
+		}
+	}()
+	env := h.Env()
+	cwd := p.Cwd
+	if cwd == "" {
+		cwd = env.WorktreePath
+	}
+	if cwd == "" {
+		cwd = env.Pwd
+	}
+	return h.Approver.Approve(ApprovalRequest{Session: BookID(env, p.SessionID), Cwd: cwd, ToolName: p.ToolName,
+		AgentType: p.AgentType, ToolInput: p.ToolInput, Getenv: h.Getenv})
 }
 
 func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) bool {

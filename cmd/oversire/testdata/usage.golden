@@ -179,5 +179,7 @@ Usage:
   oversire approvals set stop-after 1|3|5|none         set the replies in a row of Keep going
   oversire approvals recent [--since today|24h] [--limit N] [--json]
                                                        list the latest automatic decisions
+  oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
+                                                       show what the rules decide for a tool call
   oversire update                                      install the latest release now
   oversire version                                     show the version

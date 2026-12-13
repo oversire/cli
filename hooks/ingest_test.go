@@ -124,7 +124,7 @@ func TestIngestPermissionNotification(t *testing.T) {
 	note := readPayload(read(t, "payloads/claude/Notification-permission.json"))
 	patch := func() sessions.Patch {
 		p, _ := Claude{}.Map(event(t, "claude", "Notification-permission", wire.HookEnv{}))
-		g.track(&p, "Notification", note)
+		g.track(&p, "Notification", note, false)
 		return p
 	}
 	if p := patch(); p.State == nil {

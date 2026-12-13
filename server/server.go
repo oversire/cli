@@ -57,6 +57,8 @@ type HookCall struct {
 	Redirected bool `json:"redirected,omitempty"`
 	// Redirect names the gate that refused ("ci" or "verify"). A line with only Redirected is a CI refusal.
 	Redirect string `json:"redirect,omitempty"`
+	// Approval is what the check of a PermissionRequest decided. nil: no decision.
+	Approval *wire.HookApproval `json:"approval,omitempty"`
 }
 
 type addrSource interface {

@@ -159,3 +159,75 @@ func TestWaitEndedHasACause(t *testing.T) {
 		t.Fatalf("causes %v", causes)
 	}
 }
+
+func permissionCall(t *testing.T, a *wire.HookApproval) server.HookCall {
+	t.Helper()
+	return server.HookCall{Payload: read(t, "payloads/claude/PermissionRequest.json"), Approval: a}
+}
+
+func TestAllowedRowHasAgentType(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	r := &rows{}
+	g.WithEvents(r)
+	call := server.HookCall{Payload: read(t, "payloads/claude/PermissionRequest-subagent.json"), Approval: &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}}
+	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+		t.Fatal(err)
+	}
+	var pl map[string]any
+	if len(r.got) != 1 {
+		t.Fatalf("rows %+v", r.got)
+	}
+	_ = json.Unmarshal(r.got[0].Payload, &pl)
+	if pl["agentType"] != "Explore" || !strings.HasSuffix(r.got[0].Summary, "(helper agent)") {
+		t.Errorf("row %+v %v", r.got[0], pl)
+	}
+}
+
+func TestAllowedWritesApprovalRow(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	r := &rows{}
+	g.WithEvents(r)
+	if err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash})); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.got) != 1 {
+		t.Fatalf("rows %+v", r.got)
+	}
+	d := r.got[0]
+	var pl map[string]any
+	_ = json.Unmarshal(d.Payload, &pl)
+	if d.Kind != "approval.allowed" || d.ActorType != wire.ActorSystem || d.Summary != "Allowed by rule: Bash commands in worktree groups" ||
+		pl["rule"] != "worktreeBash" || pl["tool"] != "Bash" || pl["input"] != "rm -rf build" {
+		t.Errorf("row %+v %v", d, pl)
+	}
+	if !strings.HasSuffix(d.ID, ":approval.allowed") {
+		t.Errorf("id %s", d.ID)
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cat.Problems(d); len(p) > 0 {
+		t.Errorf("catalog: %v", p)
+	}
+}
+
+func TestHeldWritesRowAndWait(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	r := &rows{}
+	g.WithEvents(r)
+	if err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktreeBash, Group: wire.GroupDeleteWork})); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, d := range r.got {
+		kinds = append(kinds, d.Kind)
+	}
+	if strings.Join(kinds, " ") != "approval.held wait.started" || r.got[0].Summary != "Asked you: Delete work" {
+		t.Fatalf("rows %v %q", kinds, r.got[0].Summary)
+	}
+	cat, _ := wire.LoadEventCatalog()
+	if p := cat.Problems(r.got[0]); len(p) > 0 {
+		t.Errorf("catalog: %v", p)
+	}
+}

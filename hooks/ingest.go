@@ -108,16 +108,17 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 	if redirect == "" && call.Redirected {
 		redirect = "ci" // a spool line from before the gate names
 	}
-	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect}
+	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
 	patch, ok := h.Map(ev)
 	if !ok {
 		// PreCompact, SubagentStop and the tools of a subagent change no session, but they make rows.
 		if g.rec != nil && patch.ID != "" {
 			g.rec.record(ev, p, patch.ID, "")
 		}
+		g.countAllowed(ev, patch.ID)
 		return nil
 	}
-	g.track(&patch, ev.Name, p)
+	g.track(&patch, ev.Name, p, ev.Approval.Allowed())
 	if ev.Name == "Stop" {
 		if patch.LastMessage == nil && p.TranscriptPath != "" && g.lastMessage != nil {
 			if msg, ok := g.lastMessage(harness, p.TranscriptPath); ok {
@@ -130,6 +131,7 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 		}
 	}
 	g.book.Apply(patch)
+	g.countAllowed(ev, patch.ID)
 	ev.Session = patch.ID
 	if g.rec != nil {
 		var reason wire.SessionReason
@@ -147,8 +149,15 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 	return nil
 }
 
+// countAllowed adds one to the allowed count of the session for a call that a rule allowed.
+func (g *Ingest) countAllowed(ev Event, id string) {
+	if ev.Name == "PermissionRequest" && ev.Approval.Allowed() && id != "" {
+		g.book.UpdateAuto(id, func(a *wire.SessionAuto) { a.Allowed++ })
+	}
+}
+
 // track keeps the transcript of each session, and drops a permission Notification that follows a PermissionRequest.
-func (g *Ingest) track(patch *sessions.Patch, name string, p payload) {
+func (g *Ingest) track(patch *sessions.Patch, name string, p payload, allowed bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	id := patch.ID
@@ -162,7 +171,8 @@ func (g *Ingest) track(patch *sessions.Patch, name string, p payload) {
 	}
 	switch name {
 	case "PermissionRequest":
-		g.asked[id] = true
+		// An allowed call gets no Notification, and the next tool call clears the flag.
+		g.asked[id] = !allowed
 	case "Notification":
 		if g.asked[id] {
 			patch.State, patch.Reason, patch.Tool, patch.ToolInput = nil, nil, nil, nil

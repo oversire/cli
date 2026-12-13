@@ -59,6 +59,10 @@ func (m eventMap) patch(ev Event) (sessions.Patch, bool) {
 		return out, false
 	}
 	question := slices.Contains(m.questions, p.ToolName)
+	// A call that a rule allowed changes nothing: the session keeps working.
+	if name == "PermissionRequest" && ev.Approval != nil && ev.Approval.Verdict == wire.VerdictAllowed {
+		return out, p.AgentID == ""
+	}
 	// A subagent event changes the session only when it waits for the user.
 	if p.AgentID != "" && !(name == "PermissionRequest" || name == "PreToolUse" && question) {
 		return out, false
@@ -116,6 +120,17 @@ func (m eventMap) patch(ev Event) (sessions.Patch, bool) {
 	return out, true
 }
 
+// BookID gives the session book id of a hook call: the Orca pane, else "cli:" and the harness session id, else "".
+func BookID(env wire.HookEnv, sessionID string) string {
+	switch {
+	case env.PaneKey != "":
+		return env.PaneKey
+	case sessionID != "":
+		return "cli:" + sessionID
+	}
+	return ""
+}
+
 // identity gives the session fields. An Orca pane is the session id; else the harness session id is.
 func (m eventMap) identity(ev Event, p payload) (sessions.Patch, bool) {
 	out := sessions.Patch{Source: sessions.SourceHook, At: ev.At, Harness: ptr(m.harness)}
@@ -126,8 +141,9 @@ func (m eventMap) identity(ev Event, p payload) (sessions.Patch, bool) {
 	if cwd == "" {
 		cwd = ev.Env.Pwd
 	}
+	out.ID = BookID(ev.Env, p.SessionID)
 	if e := ev.Env; e.PaneKey != "" {
-		out.ID, out.Runtime = e.PaneKey, ptr(wire.RuntimeOrca)
+		out.Runtime = ptr(wire.RuntimeOrca)
 		if e.WorktreeID != "" {
 			out.Workspace = ptr(e.WorktreeID)
 		}
@@ -141,7 +157,7 @@ func (m eventMap) identity(ev Event, p payload) (sessions.Patch, bool) {
 		if p.SessionID == "" {
 			return out, false
 		}
-		out.ID, out.Runtime = "cli:"+p.SessionID, ptr(wire.RuntimeCLI)
+		out.Runtime = ptr(wire.RuntimeCLI)
 	}
 	if cwd != "" {
 		out.Cwd = ptr(cwd)

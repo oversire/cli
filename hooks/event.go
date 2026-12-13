@@ -21,6 +21,8 @@ type Event struct {
 	Redirected bool
 	// Redirect names the gate that refused. "ci" when only Redirected is set.
 	Redirect string
+	// Approval is the check of a PermissionRequest in the hook command. nil: no check.
+	Approval *wire.HookApproval
 }
 
 // QuestionSink gets each hook event after the book applied it (questions.Channel).
