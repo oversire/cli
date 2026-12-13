@@ -7,11 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -68,21 +72,26 @@ type homeFixture struct {
 	store  *Store
 	events *fakeEvents
 	log    *bytes.Buffer
+	index  string
 }
 
 func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := NewStore(NewKeychain(nil, "", filepath.Join(dir, "v"), noLook), filepath.Join(dir, "index.json"), nil)
+	index := filepath.Join(dir, "index.json")
+	st, err := NewStore(NewKeychain(nil, "", filepath.Join(dir, "v"), noLook), index, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ev := &fakeEvents{}
-	agents := fakeAgents{"agents/claude": `{"name":"claude","runsOn":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`}
+	agents := fakeAgents{
+		"agents/claude":   `{"name":"claude","runsOn":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agents/reviewer": `{"name":"reviewer","cli":"claude","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
+	}
 	h := NewHome(st, g, agents, ev, func() time.Time { return time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC) })
 	var buf bytes.Buffer
 	h.Log = slog.New(slog.NewTextHandler(&buf, nil))
-	return &homeFixture{home: h, store: st, events: ev, log: &buf}
+	return &homeFixture{home: h, store: st, events: ev, log: &buf, index: index}
 }
 
 // handler routes like the server: it sets the caller and dispatches the patterns.
@@ -189,7 +198,7 @@ func TestNotHomeIs409(t *testing.T) {
 
 func (f *homeFixture) set(t *testing.T, scope, agent, key, value string) {
 	t.Helper()
-	if _, err := f.store.Set(context.Background(), scope, agent, key, value); err != nil {
+	if _, err := f.store.Set(context.Background(), scope, agent, key, value, f.home.harnesses(agent, key)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -289,5 +298,98 @@ func noValue(t *testing.T, f *homeFixture, value string) {
 	}
 	if strings.Contains(f.log.String(), value) {
 		t.Fatalf("a log line holds the value: %s", f.log)
+	}
+}
+
+const oauthToken = "sk-ant-oat01-SECRET-OAUTH-VALUE"
+
+func TestSetKeepsTheTokenAccount(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	if w := f.do(app, "PUT", "/v1/agent-secrets/shared/reviewer/CLAUDE_CODE_OAUTH_TOKEN", `{"value":"`+oauthToken+`"}`); w.Code != 200 {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	data, err := os.ReadFile(f.index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), oauthToken) || strings.Contains(string(data), "SECRET") {
+		t.Fatalf("the index holds the value: %s", data)
+	}
+	var idx indexFile
+	if err := json.Unmarshal(data, &idx); err != nil || len(idx.Secrets) != 1 || idx.Secrets[0].Account == nil {
+		t.Fatalf("index = %s, %v", data, err)
+	}
+	a := idx.Secrets[0].Account
+	if !strings.HasPrefix(a.ID, "claude-") || a.Harness != "claude" || a.Login != wire.AgentLoginToken {
+		t.Fatalf("account = %+v", a)
+	}
+	if want, _ := agentwire.TokenAccount(agentwire.Claude, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauthToken}); a.ID != want.ID {
+		t.Fatalf("id = %s, want the agent-wire id %s", a.ID, want.ID)
+	}
+	w := f.do(app, "GET", "/v1/agent-secrets", "")
+	if strings.Contains(w.Body.String(), "account") || strings.Contains(w.Body.String(), a.ID) {
+		t.Fatalf("GET shows the account: %s", w.Body)
+	}
+	if got := f.store.Accounts(); len(got) != 1 || got[0].ID != a.ID || got[0].Key.Agent != "reviewer" || got[0].Login != wire.AgentLoginToken {
+		t.Fatalf("accounts = %+v", got)
+	}
+	noValue(t, f, oauthToken)
+}
+
+func TestSetNoLoginKey(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.set(t, "shared", "reviewer", "FOO", "some-value")
+	// A login key of another harness than the cli of the agent.
+	f.set(t, "shared", "reviewer", "OPENAI_API_KEY", "sk-openai-value")
+	if got := f.store.Accounts(); len(got) != 0 {
+		t.Fatalf("accounts = %+v", got)
+	}
+	data, _ := os.ReadFile(f.index)
+	if strings.Contains(string(data), "account") {
+		t.Fatalf("index = %s", data)
+	}
+}
+
+func TestHomeHarnessesOfAllAgents(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	for _, c := range []struct {
+		agent, key string
+		want       []string
+	}{
+		{wire.AllAgents, "ANTHROPIC_API_KEY", []string{"claude"}},
+		{wire.AllAgents, "OPENAI_API_KEY", []string{"codex"}},
+		{wire.AllAgents, "XAI_API_KEY", []string{"grok"}},
+		{wire.AllAgents, "GITHUB_TOKEN", nil},
+		{"reviewer", "CLAUDE_CODE_OAUTH_TOKEN", []string{"claude"}},
+		{"reviewer", "OPENAI_API_KEY", nil},
+		// A record with no cli, and no record, use the fixed order.
+		{"claude", "OPENAI_API_KEY", []string{"codex"}},
+		{"nobody", "ANTHROPIC_AUTH_TOKEN", []string{"claude"}},
+	} {
+		if got := f.home.harnesses(c.agent, c.key); !slices.Equal(got, c.want) {
+			t.Errorf("harnesses(%s, %s) = %v, want %v", c.agent, c.key, got, c.want)
+		}
+	}
+}
+
+func TestHomeOnChange(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	n := 0
+	f.home.OnChange = func() { n++ }
+	f.do(app, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"`+token+`"}`)
+	f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
+	if n != 2 {
+		t.Fatalf("OnChange after set and remove = %d", n)
+	}
+	// A remove of a key that is not there changes nothing.
+	f.do(app, "DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", "")
+	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}})
+	if n != 2 {
+		t.Fatalf("OnChange with no change = %d", n)
+	}
+	f.set(t, "shared", "claude", "A", "1")
+	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}})
+	if n != 3 {
+		t.Fatalf("OnChange after Forget = %d", n)
 	}
 }

@@ -76,7 +76,7 @@ type Book struct {
 	rows     map[string]*loginState // by Login.key
 	tokens   map[string]*sessionRow
 	levels   wire.AgentLimitLevels
-	home     map[string]wire.AgentLimitLevel     // the level of each id on the last home page
+	home     map[string]wire.AgentLimitLevel      // the level of each id on the last home page
 	secrets  map[string][]wire.AgentAccountOrigin // the secret origins of each id on the last home page
 }
 
@@ -340,25 +340,38 @@ func (b *Book) prune() {
 
 // dueLocked tells whether a login needs a read now.
 func (b *Book) dueLocked(r *loginState, now time.Time) bool {
-	if r == nil || r.readAt.IsZero() {
+	if r == nil {
+		return true
+	}
+	var home wire.AgentLimitLevel
+	if r.row != nil {
+		home = b.home[r.row.ID]
+	}
+	return due(r.row, r.readAt, home, now)
+}
+
+// due tells whether an account needs a read now: each PollEvery, each WarnEvery at Warn or higher (home is the
+// level on the last home page), and once after the reset of a window at Warn or higher.
+func due(row *wire.AgentAccount, readAt time.Time, home wire.AgentLimitLevel, now time.Time) bool {
+	if readAt.IsZero() {
 		return true
 	}
 	every := PollEvery
-	if r.row != nil && atWarn(cmp.Or(b.home[r.row.ID], r.row.Level)) {
+	if row != nil && atWarn(cmp.Or(home, row.Level)) {
 		every = WarnEvery
 	}
-	if !now.Before(r.readAt.Add(every)) {
+	if !now.Before(readAt.Add(every)) {
 		return true
 	}
-	if r.row == nil || r.row.Limits == nil {
+	if row == nil || row.Limits == nil {
 		return false
 	}
-	for _, w := range r.row.Limits.Windows {
+	for _, w := range row.Limits.Windows {
 		if w.ResetsAt == nil || !atWarn(w.Level) {
 			continue
 		}
 		at := w.ResetsAt.Add(afterReset)
-		if !now.Before(at) && r.readAt.Before(at) {
+		if !now.Before(at) && readAt.Before(at) {
 			return true
 		}
 	}

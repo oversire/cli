@@ -15,6 +15,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -52,6 +54,8 @@ type Events interface {
 // Home serves the secrets on the home daemon: the /v1/agent-secrets routes and the resolve of a launch on this machine.
 type Home struct {
 	Log *slog.Logger
+	// OnChange runs after a set, a remove or a Forget that changed the keys.
+	OnChange func()
 
 	store  *Store
 	group  Group
@@ -133,12 +137,13 @@ func (h *Home) set(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("The body must be {value} with 1 to %d characters.", wire.MaxEnvValue))
 		return
 	}
-	row, err := h.store.Set(r.Context(), scope, agent, key, in.Value)
+	row, err := h.store.Set(r.Context(), scope, agent, key, in.Value, h.harnesses(agent, key))
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	h.changed(r, scope, agent, key, "set")
+	h.notify()
 	server.WriteJSON(w, http.StatusOK, row)
 }
 
@@ -155,6 +160,7 @@ func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	if ok {
 		h.changed(r, scope, agent, key, "removed")
+		h.notify()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -281,6 +287,12 @@ func (h *Home) runsOn(agent string) ([]string, error) {
 
 // Forget removes the shared secrets of each agent that the home store deleted (store.OpLog.OnApply).
 func (h *Home) Forget(accepted []wire.StoreOp) {
+	changed := false
+	defer func() {
+		if changed {
+			h.notify()
+		}
+	}()
 	for _, op := range accepted {
 		if op.Collection != collection || op.Op != wire.StoreDelete {
 			continue
@@ -290,8 +302,66 @@ func (h *Home) Forget(accepted []wire.StoreOp) {
 			h.Log.Warn("agent secrets: forget", "agent", op.ID, "err", err)
 		}
 		if len(gone) > 0 {
+			changed = true
 			h.Log.Info("agent secrets: the agent is gone, its secrets too", "agent", op.ID, "keys", len(gone))
 		}
+	}
+}
+
+// loginHarnesses is the fixed order of the harnesses for a key of all agents: the first that knows the key wins.
+var loginHarnesses = []agentwire.Harness{agentwire.Claude, agentwire.Codex, agentwire.Gemini, agentwire.Copilot, agentwire.Grok, agentwire.Cursor, agentwire.Pi}
+
+// loginKey tells whether key is a login key of harness h. TokenAccount needs a value but uses it only for the id.
+func loginKey(h agentwire.Harness, key string) bool {
+	_, ok := agentwire.TokenAccount(h, map[string]string{key: "-"})
+	return ok
+}
+
+// harnesses gives the harnesses that know key as a login key: the cli of the agent record, else each of the fixed order.
+func (h *Home) harnesses(agent, key string) []string {
+	order := loginHarnesses
+	if cli := h.cli(agent); cli != "" {
+		order = []agentwire.Harness{agentwire.Harness(cli)}
+	}
+	var out []string
+	for _, hs := range order {
+		if loginKey(hs, key) {
+			out = append(out, string(hs))
+		}
+	}
+	return out
+}
+
+// cli reads the harness of an agent record. The agent * and a record that is missing or not valid have none.
+func (h *Home) cli(agent string) string {
+	if agent == wire.AllAgents || h.agents == nil {
+		return ""
+	}
+	rec, ok, err := h.agents.Record(collection, agent)
+	if err != nil || !ok {
+		return ""
+	}
+	var def struct {
+		CLI string `json:"cli"`
+	}
+	if json.Unmarshal(rec, &def) != nil {
+		return ""
+	}
+	return def.CLI
+}
+
+// Backfill gives a token account to each secret of an older index. Run it one time at the start of home.
+func (h *Home) Backfill(ctx context.Context) (int, error) {
+	n, err := h.store.Backfill(ctx, h.harnesses)
+	if n > 0 {
+		h.notify()
+	}
+	return n, err
+}
+
+func (h *Home) notify() {
+	if h.OnChange != nil {
+		h.OnChange()
 	}
 }
 
