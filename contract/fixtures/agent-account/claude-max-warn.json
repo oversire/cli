@@ -1,0 +1,53 @@
+{
+  "id": "claude-7c1e9a40b25d3f8e3f2a",
+  "harness": "claude",
+  "login": "subscription",
+  "plan": "max",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mbp",
+      "home": "user"
+    },
+    {
+      "kind": "login",
+      "machine": "mini",
+      "home": "user"
+    }
+  ],
+  "machines": [
+    "mbp",
+    "mini"
+  ],
+  "limits": {
+    "rejected": false,
+    "windows": [
+      {
+        "key": "five_hour",
+        "minutes": 300,
+        "usedPercent": 82,
+        "resetsAt": "2026-12-13T11:00:00Z",
+        "level": "warn",
+        "fullAt": "2026-12-13T10:28:00Z"
+      },
+      {
+        "key": "weekly",
+        "minutes": 10080,
+        "usedPercent": 64,
+        "resetsAt": "2026-12-17T08:00:00Z",
+        "level": "ok"
+      },
+      {
+        "key": "weekly",
+        "scope": "opus",
+        "minutes": 10080,
+        "usedPercent": 41,
+        "resetsAt": "2026-12-17T08:00:00Z",
+        "level": "ok"
+      }
+    ]
+  },
+  "level": "warn",
+  "readAt": "2026-12-13T09:48:00Z",
+  "source": "session"
+}

@@ -184,3 +184,17 @@ func TestDaemonSessionEvent(t *testing.T) {
 		t.Fatalf("%+v %s", ev.Summary, ev.Subject.Ref)
 	}
 }
+
+func TestDaemonSessionAccount(t *testing.T) {
+	f := fixtures(t, "daemon-session")
+	var with, without DaemonSession
+	if err := Decode(f["with-account.json"], &with); err != nil {
+		t.Fatal(err)
+	}
+	if err := Decode(f["cli-done.json"], &without); err != nil {
+		t.Fatal(err)
+	}
+	if with.Account != "claude-7c1e9a40b25d3f8e3f2a" || without.Account != "" {
+		t.Fatalf("account %q and %q", with.Account, without.Account)
+	}
+}

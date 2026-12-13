@@ -1,0 +1,23 @@
+{
+  "id": "codex-8e6c4a2f0d1b3c5e7a90",
+  "harness": "codex",
+  "login": "subscription",
+  "plan": "pro",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mini",
+      "home": "user"
+    }
+  ],
+  "machines": [
+    "mini"
+  ],
+  "level": "unknown",
+  "readAt": "2026-12-13T09:22:00Z",
+  "source": "probe",
+  "error": {
+    "code": "failed",
+    "message": "The codex app-server did not answer in 20 s."
+  }
+}

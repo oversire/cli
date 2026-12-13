@@ -190,6 +190,14 @@ const (
 	KindAlertChannelPaused  = "alert.channel_paused"
 )
 
+// The agent account limit kinds. Contract: agent-account.json.
+const (
+	KindLimitsWarned       = "limits.warned"
+	KindLimitsReached      = "limits.reached"
+	KindLimitsReset        = "limits.reset"
+	KindLimitsAcknowledged = "limits.acknowledged"
+)
+
 // The Verify kinds. Contract: verify-run.json.
 const (
 	KindVerifyRunEnded           = "verify.run.ended"

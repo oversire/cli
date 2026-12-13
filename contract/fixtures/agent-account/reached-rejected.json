@@ -1,0 +1,38 @@
+{
+  "id": "claude-19af0c3d5e7b2a4c6d80",
+  "harness": "claude",
+  "login": "subscription",
+  "plan": "max",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mini",
+      "home": "claude-work"
+    }
+  ],
+  "machines": [
+    "mini"
+  ],
+  "limits": {
+    "rejected": true,
+    "windows": [
+      {
+        "key": "five_hour",
+        "minutes": 300,
+        "usedPercent": 100,
+        "resetsAt": "2026-12-13T10:00:00Z",
+        "level": "reached"
+      },
+      {
+        "key": "weekly",
+        "minutes": 10080,
+        "usedPercent": 58,
+        "resetsAt": "2026-12-16T09:00:00Z",
+        "level": "ok"
+      }
+    ]
+  },
+  "level": "reached",
+  "readAt": "2026-12-13T09:31:00Z",
+  "source": "event"
+}

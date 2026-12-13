@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/agent-account.json",
+  "title": "OverSire agent accounts",
+  "description": "The plan limits of the agent accounts of the group. An agent account is one vendor login of a harness. Each daemon reads the accounts of its machine logins and live sessions, and sends them to home (POST /v1/agent-accounts/report, daemon credential). Home merges them by id, keeps the levels and the acknowledge records, and writes the limits.* events. The app and the CLI read GET /v1/agent-accounts on home (refresh=1 reads again first). Acknowledge: POST /v1/agent-accounts/ack. Levels: PUT /v1/agent-accounts/levels. Not account.json: that file holds the tracker and code host accounts.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": { "type": "string", "format": "date-time" },
+    "AgentAccountID": {
+      "description": "Opaque and stable. The agent-wire Account.ID: a hash of the vendor account id, never the email. A token or key: the agentwire.TokenAccount hash of the value (domain-separated SHA-256), made by home at set time and by visor at session start, so both give the same id.",
+      "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "AgentLogin": {
+      "description": "How the harness logs in. subscription: a plan login. api_key: a saved API key; it gets no limit numbers. token: a login token in the env. unknown: the harness does not tell. Open set: a reader keeps a value that it does not know.",
+      "enum": ["subscription", "api_key", "token", "unknown"]
+    },
+    "AgentLimitLevel": {
+      "description": "ok: below warnAt. warn: at warnAt or more. high: at highAt or more. reached: at 100%, or the vendor refused a call on a limit. unknown: no numbers. The order is unknown, ok, warn, high, reached.",
+      "enum": ["ok", "warn", "high", "reached", "unknown"]
+    },
+    "AgentAccountSource": {
+      "description": "session: a live session sent it. probe: the daemon asked the harness (the visor, or a short child process). event: a limits event of the harness, for example a refused call.",
+      "enum": ["session", "probe", "event"]
+    },
+    "AgentAccountOrigin": {
+      "description": "Where the login is. login: a harness login on one machine; only the daemon of that machine can read it. secret: an agent secret on home (daemon.json AgentSecretKey); home can read it.",
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["login", "secret"] },
+        "machine": { "description": "login: the machine of the login.", "$ref": "daemon.json#/$defs/MachineName" },
+        "home": { "description": "login: user (the user's own login of the harness on the machine, as Orca, CLI and shared visor sessions use it), or the name of a visor harness with its own login home.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "scope": { "$ref": "daemon.json#/$defs/AgentSecretKey/properties/scope" },
+        "agent": { "$ref": "daemon.json#/$defs/AgentSecretKey/properties/agent" },
+        "key": { "$ref": "daemon.json#/$defs/AgentSecretKey/properties/key" }
+      },
+      "required": ["kind"],
+      "oneOf": [
+        { "properties": { "kind": { "const": "login" } }, "required": ["machine", "home"] },
+        { "properties": { "kind": { "const": "secret" } }, "required": ["scope", "agent", "key"] }
+      ],
+      "additionalProperties": false
+    },
+    "AgentLimitWindowKey": {
+      "description": "The agent-wire window key, from the window length. Open set.",
+      "enum": ["five_hour", "daily", "weekly", "monthly", "custom"]
+    },
+    "WindowRef": {
+      "description": "One window of an account: the key, or key/scope when the window has a scope, for example weekly/opus.",
+      "type": "string", "pattern": "^[a-z_]+(/[^/:\\s]{1,64})?$"
+    },
+    "AgentLimitWindow": {
+      "description": "The use of one plan limit window.",
+      "type": "object",
+      "properties": {
+        "key": { "$ref": "#/$defs/AgentLimitWindowKey" },
+        "scope": { "description": "Narrows the window, for example opus or a Codex limit id.", "type": "string", "pattern": "^[^/:\\s]{1,64}$" },
+        "minutes": { "description": "The window length. 0: not known.", "type": "integer", "minimum": 0 },
+        "usedPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "below": { "description": "An upper bound: the use is below this percent, and usedPercent is 0.", "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "resetsAt": { "description": "Absent: not known.", "$ref": "#/$defs/Date" },
+        "level": { "description": "Home computes it with its levels.", "$ref": "#/$defs/AgentLimitLevel" },
+        "fullAt": { "description": "When the window is full at the current rate, from the use history of the window. Only at warn or higher, when home has enough history.", "$ref": "#/$defs/Date" }
+      },
+      "required": ["key", "minutes", "usedPercent", "level"],
+      "additionalProperties": false
+    },
+    "AgentLimits": {
+      "type": "object",
+      "properties": {
+        "rejected": { "description": "The vendor refused the last call on a limit.", "type": "boolean" },
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/AgentLimitWindow" } }
+      },
+      "required": ["rejected", "windows"],
+      "additionalProperties": false
+    },
+    "AgentAccountError": {
+      "description": "Why the account has no numbers. unsupported: the harness reads no limits. unavailable: this login gets no numbers (agent-wire ErrLimitsUnavailable, for example an api_key login). failed: the last read failed.",
+      "type": "object",
+      "properties": {
+        "code": { "enum": ["unsupported", "unavailable", "failed"] },
+        "message": { "description": "One line for the user. No secret, no email.", "type": "string", "maxLength": 500 }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    },
+    "AgentAccount": {
+      "description": "One agent account, as home merged it.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/AgentAccountID" },
+        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
+        "login": { "$ref": "#/$defs/AgentLogin" },
+        "plan": { "description": "The vendor plan name, for example max or plus. Absent: not known.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "origins": { "type": "array", "items": { "$ref": "#/$defs/AgentAccountOrigin" }, "minItems": 1 },
+        "machines": { "description": "The machines where a daemon saw the account: a login or a session.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "uniqueItems": true },
+        "limits": { "description": "Absent: no numbers yet.", "$ref": "#/$defs/AgentLimits" },
+        "level": { "description": "The worst level of the windows. reached when limits.rejected.", "$ref": "#/$defs/AgentLimitLevel" },
+        "readAt": { "description": "The last read, good or not.", "$ref": "#/$defs/Date" },
+        "source": { "$ref": "#/$defs/AgentAccountSource" },
+        "error": { "$ref": "#/$defs/AgentAccountError" }
+      },
+      "required": ["id", "harness", "login", "origins", "machines", "level", "readAt", "source"],
+      "additionalProperties": false
+    },
+    "AgentAccountAck": {
+      "description": "One acknowledge record on home. It holds until the window resets (a new resetsAt), or until the window goes to a higher level.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "#/$defs/AgentAccountID" },
+        "window": { "$ref": "#/$defs/WindowRef" },
+        "level": { "enum": ["warn", "high", "reached"] },
+        "resetsAt": { "description": "The resetsAt of the window at the acknowledge. Absent: the window gave none.", "$ref": "#/$defs/Date" },
+        "by": { "description": "Who acknowledged: a human name with no email (git user.name, else the machine name), or the agent harness/session.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "at": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["account", "window", "level", "by", "at"],
+      "additionalProperties": false
+    },
+    "AgentAccountAckRequest": {
+      "description": "The body of POST /v1/agent-accounts/ack on home. No account: all accounts (Acknowledge all). No window: each window of the account at warn or higher. level: the level that the caller showed; home does not acknowledge a window that is above it now. undo: remove the matching records.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "#/$defs/AgentAccountID" },
+        "window": { "$ref": "#/$defs/WindowRef" },
+        "level": { "enum": ["warn", "high", "reached"] },
+        "undo": { "type": "boolean" },
+        "via": { "description": "The program, for example cli or app@mbp.", "type": "string", "minLength": 1 },
+        "agent": { "description": "The agent that acknowledges, for example claude/<session id>, from --harness and --session or the session env. With it, the limits.acknowledged row has the actor type agent.", "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "additionalProperties": false
+    },
+    "AgentAccountAckResult": {
+      "description": "The answer of POST /v1/agent-accounts/ack: the records that the call added, or removed with undo.",
+      "type": "object",
+      "properties": { "acks": { "type": "array", "items": { "$ref": "#/$defs/AgentAccountAck" } } },
+      "required": ["acks"],
+      "additionalProperties": false
+    },
+    "AgentLimitLevels": {
+      "description": "The level settings on home. The defaults: warnAt 70, highAt 90. warnAt is below highAt; home answers 400 when it is not. Also the body of PUT /v1/agent-accounts/levels; via only there.",
+      "type": "object",
+      "properties": {
+        "warnAt": { "type": "integer", "minimum": 1, "maximum": 98 },
+        "highAt": { "type": "integer", "minimum": 2, "maximum": 99 },
+        "via": { "type": "string", "minLength": 1 }
+      },
+      "required": ["warnAt", "highAt"],
+      "additionalProperties": false
+    },
+    "AgentAccountsPage": {
+      "description": "The answer of GET /v1/agent-accounts on home.",
+      "type": "object",
+      "properties": {
+        "accounts": { "type": "array", "items": { "$ref": "#/$defs/AgentAccount" } },
+        "acks": { "description": "The records that still hold.", "type": "array", "items": { "$ref": "#/$defs/AgentAccountAck" } },
+        "levels": { "$ref": "#/$defs/AgentLimitLevels" },
+        "home": { "description": "The machine that merged the list.", "$ref": "daemon.json#/$defs/MachineName" }
+      },
+      "required": ["accounts", "acks", "levels"],
+      "additionalProperties": false
+    },
+    "AgentAccountReport": {
+      "description": "The body of POST /v1/agent-accounts/report on home (internal, daemon credential). The accounts that one daemon read. Home computes level and fullAt again.",
+      "type": "object",
+      "properties": {
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "accounts": { "type": "array", "items": { "$ref": "#/$defs/AgentAccount" }, "maxItems": 100 },
+        "at": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["machine", "accounts", "at"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "grok-0f1e2d3c4b5a69788796",
+  "harness": "grok",
+  "login": "api_key",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mba",
+      "home": "user"
+    }
+  ],
+  "machines": [
+    "mba"
+  ],
+  "level": "unknown",
+  "readAt": "2026-12-13T09:20:00Z",
+  "source": "probe",
+  "error": {
+    "code": "unavailable",
+    "message": "An API key login gets no limit numbers."
+  }
+}

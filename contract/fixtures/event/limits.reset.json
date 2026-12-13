@@ -1,0 +1,20 @@
+{
+  "seq": 2120,
+  "id": "limits:claude-19af0c3d5e7b2a4c6d80:five_hour:1797156000:reset",
+  "at": "2026-12-13T10:01:00Z",
+  "seenAt": "2026-12-13T10:01:00Z",
+  "kind": "limits.reset",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "agent-limits",
+  "via": "daemon",
+  "summary": "Claude Max …6d80: 5 h window reset (was Reached)",
+  "payload": {
+    "account": "claude-19af0c3d5e7b2a4c6d80",
+    "harness": "claude",
+    "plan": "max",
+    "window": "five_hour",
+    "from": "reached",
+    "resetsAt": "2026-12-13T10:00:00Z"
+  }
+}

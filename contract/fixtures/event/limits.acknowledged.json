@@ -1,0 +1,20 @@
+{
+  "seq": 2105,
+  "id": "limits:claude-7c1e9a40b25d3f8e3f2a:five_hour:1797159600:warn:ack:1797155520000",
+  "at": "2026-12-13T09:52:00Z",
+  "seenAt": "2026-12-13T09:52:01Z",
+  "kind": "limits.acknowledged",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "Sam Lee",
+  "via": "app@mbp",
+  "summary": "Warn acknowledged: Claude …3f2a, 5 h window",
+  "payload": {
+    "account": "claude-7c1e9a40b25d3f8e3f2a",
+    "harness": "claude",
+    "window": "five_hour",
+    "level": "warn",
+    "resetsAt": "2026-12-13T11:00:00Z",
+    "action": "acknowledged"
+  }
+}

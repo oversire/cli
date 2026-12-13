@@ -1,0 +1,22 @@
+{
+  "seq": 2101,
+  "id": "limits:claude-7c1e9a40b25d3f8e3f2a:five_hour:1797159600:warn",
+  "at": "2026-12-13T09:48:00Z",
+  "seenAt": "2026-12-13T09:48:00Z",
+  "kind": "limits.warned",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "agent-limits",
+  "via": "daemon",
+  "summary": "Claude Max …3f2a: 5 h window at 82% (Warn)",
+  "payload": {
+    "account": "claude-7c1e9a40b25d3f8e3f2a",
+    "harness": "claude",
+    "plan": "max",
+    "window": "five_hour",
+    "level": "warn",
+    "usedPercent": 82,
+    "resetsAt": "2026-12-13T11:00:00Z",
+    "fullAt": "2026-12-13T10:28:00Z"
+  }
+}

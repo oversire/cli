@@ -1,0 +1,92 @@
+{
+  "machine": "mbp",
+  "accounts": [
+    {
+      "id": "claude-7c1e9a40b25d3f8e3f2a",
+      "harness": "claude",
+      "login": "subscription",
+      "plan": "max",
+      "origins": [
+        {
+          "kind": "login",
+          "machine": "mbp",
+          "home": "user"
+        }
+      ],
+      "machines": [
+        "mbp"
+      ],
+      "limits": {
+        "rejected": false,
+        "windows": [
+          {
+            "key": "five_hour",
+            "minutes": 300,
+            "usedPercent": 82,
+            "resetsAt": "2026-12-13T11:00:00Z",
+            "level": "warn",
+            "fullAt": "2026-12-13T10:28:00Z"
+          },
+          {
+            "key": "weekly",
+            "minutes": 10080,
+            "usedPercent": 64,
+            "resetsAt": "2026-12-17T08:00:00Z",
+            "level": "ok"
+          },
+          {
+            "key": "weekly",
+            "scope": "opus",
+            "minutes": 10080,
+            "usedPercent": 41,
+            "resetsAt": "2026-12-17T08:00:00Z",
+            "level": "ok"
+          }
+        ]
+      },
+      "level": "warn",
+      "readAt": "2026-12-13T09:48:00Z",
+      "source": "session"
+    },
+    {
+      "id": "codex-4b8d0e6f1a2c9e7d5b31",
+      "harness": "codex",
+      "login": "subscription",
+      "plan": "plus",
+      "origins": [
+        {
+          "kind": "login",
+          "machine": "mbp",
+          "home": "user"
+        }
+      ],
+      "machines": [
+        "mbp"
+      ],
+      "limits": {
+        "rejected": false,
+        "windows": [
+          {
+            "key": "five_hour",
+            "minutes": 300,
+            "usedPercent": 23,
+            "resetsAt": "2026-12-13T12:30:00Z",
+            "level": "ok"
+          },
+          {
+            "key": "weekly",
+            "minutes": 10080,
+            "usedPercent": 93,
+            "resetsAt": "2026-12-15T00:00:00Z",
+            "level": "high",
+            "fullAt": "2026-12-13T21:10:00Z"
+          }
+        ]
+      },
+      "level": "high",
+      "readAt": "2026-12-13T09:45:00Z",
+      "source": "probe"
+    }
+  ],
+  "at": "2026-12-13T09:48:00Z"
+}

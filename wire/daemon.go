@@ -80,6 +80,7 @@ type DaemonSession struct {
 	Profile        string        `json:"profile,omitempty"`  // LaunchRequest.Profile: the OverSire agent name
 	View           SessionView   `json:"view,omitempty"`     // empty: chat for the oversire runtime, terminal for the others
 	Overseer       string        `json:"overseer,omitempty"` // LaunchRequest.Overseer of the start
+	Account        string        `json:"account,omitempty"`  // the AgentAccount id; empty: not known
 	// EnvKeys are the env keys of the start, for the session.started row. Not in the contract: the book keeps it in memory.
 	EnvKeys []string `json:"-"`
 }

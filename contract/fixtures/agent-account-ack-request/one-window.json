@@ -1,0 +1,6 @@
+{
+  "account": "claude-7c1e9a40b25d3f8e3f2a",
+  "window": "five_hour",
+  "level": "warn",
+  "via": "cli"
+}

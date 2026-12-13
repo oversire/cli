@@ -1,0 +1,8 @@
+{
+  "accounts": [],
+  "acks": [],
+  "levels": {
+    "warnAt": 70,
+    "highAt": 90
+  }
+}

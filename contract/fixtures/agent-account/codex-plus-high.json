@@ -1,0 +1,39 @@
+{
+  "id": "codex-4b8d0e6f1a2c9e7d5b31",
+  "harness": "codex",
+  "login": "subscription",
+  "plan": "plus",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mbp",
+      "home": "user"
+    }
+  ],
+  "machines": [
+    "mbp"
+  ],
+  "limits": {
+    "rejected": false,
+    "windows": [
+      {
+        "key": "five_hour",
+        "minutes": 300,
+        "usedPercent": 23,
+        "resetsAt": "2026-12-13T12:30:00Z",
+        "level": "ok"
+      },
+      {
+        "key": "weekly",
+        "minutes": 10080,
+        "usedPercent": 93,
+        "resetsAt": "2026-12-15T00:00:00Z",
+        "level": "high",
+        "fullAt": "2026-12-13T21:10:00Z"
+      }
+    ]
+  },
+  "level": "high",
+  "readAt": "2026-12-13T09:45:00Z",
+  "source": "probe"
+}

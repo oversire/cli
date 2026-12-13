@@ -3804,6 +3804,192 @@
           "status"
         ]
       }
+    },
+    {
+      "kind": "limits.warned",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the harness, the plan, the short account or the secret ref, the window, the percent and the level; never an email, a token or the vendor account id",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "warn",
+              "high"
+            ]
+          },
+          "usedPercent": {
+            "type": "number"
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fullAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "harness",
+          "window",
+          "level",
+          "usedPercent"
+        ]
+      }
+    },
+    {
+      "kind": "limits.reached",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the harness, the plan, the short account or the secret ref, the window, and \"the vendor refused a call\" when rejected",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "usedPercent": {
+            "type": "number"
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rejected": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "harness",
+          "window"
+        ]
+      }
+    },
+    {
+      "kind": "limits.reset",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the harness, the short account, the window and the level before the reset",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "from": {
+            "enum": [
+              "warn",
+              "high",
+              "reached"
+            ]
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The resetsAt of the window before the reset."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "harness",
+          "window",
+          "from"
+        ]
+      }
+    },
+    {
+      "kind": "limits.acknowledged",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the level, the harness, the short account and the window; \"removed\" for an undo",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "warn",
+              "high",
+              "reached"
+            ]
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "enum": [
+              "acknowledged",
+              "undone"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "window",
+          "level",
+          "action"
+        ]
+      }
     }
   ]
 }

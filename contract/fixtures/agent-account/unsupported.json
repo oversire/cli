@@ -1,0 +1,21 @@
+{
+  "id": "m-5a6b7c8d9e0f1a2b",
+  "harness": "gemini",
+  "login": "unknown",
+  "origins": [
+    {
+      "kind": "login",
+      "machine": "mbp",
+      "home": "user"
+    }
+  ],
+  "machines": [
+    "mbp"
+  ],
+  "level": "unknown",
+  "readAt": "2026-12-13T09:20:00Z",
+  "source": "probe",
+  "error": {
+    "code": "unsupported"
+  }
+}
