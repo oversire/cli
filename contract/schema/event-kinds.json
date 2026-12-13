@@ -281,6 +281,10 @@
           },
           "question": {
             "type": "string"
+          },
+          "atTurnEnd": {
+            "description": "The agent asks a question at the end of its turn, with no tool.",
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -314,6 +318,15 @@
           "waitedSec": {
             "type": "integer",
             "minimum": 0
+          },
+          "cause": {
+            "description": "What ended the wait. Absent on an old row.",
+            "enum": [
+              "answer",
+              "prompt",
+              "agent",
+              "sessionEnd"
+            ]
           }
         },
         "additionalProperties": false,
@@ -3574,6 +3587,221 @@
         "required": [
           "repo",
           "action"
+        ]
+      }
+    },
+    {
+      "kind": "alert.sent",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the request, the delay and the number of channels",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "wait": {
+            "type": "string"
+          },
+          "request": {
+            "enum": [
+              "permission",
+              "question",
+              "plan",
+              "turnQuestion"
+            ]
+          },
+          "delayMin": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "channels": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "wait",
+          "request",
+          "delayMin",
+          "channels"
+        ]
+      }
+    },
+    {
+      "kind": "alert.skipped",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the request and the reason",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "wait": {
+            "type": "string"
+          },
+          "request": {
+            "enum": [
+              "permission",
+              "question",
+              "plan",
+              "turnQuestion"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "answered",
+              "newPrompt",
+              "agentContinued",
+              "sessionEnded",
+              "sessionGone",
+              "alertsOff",
+              "requestOff",
+              "notPaid",
+              "noChannel",
+              "beforeOn",
+              "failed"
+            ]
+          },
+          "waitedSec": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "wait",
+          "request",
+          "reason"
+        ]
+      }
+    },
+    {
+      "kind": "alert.channel_added",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the kind and the name of the channel",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "kind",
+          "name"
+        ]
+      }
+    },
+    {
+      "kind": "alert.channel_removed",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the kind and the name of the channel",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "kind",
+          "name"
+        ]
+      }
+    },
+    {
+      "kind": "alert.channel_tested",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the kind of the channel and the result",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "alert.channel_paused",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the channel and the HTTP status that paused it",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "channel",
+          "kind",
+          "status"
         ]
       }
     }

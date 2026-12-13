@@ -1,0 +1,17 @@
+{
+  "seq": 522,
+  "id": "cloud-alert:channel:ch_2b8c40:paused:1796815200000",
+  "at": "2026-12-09T11:20:00Z",
+  "seenAt": "2026-12-09T11:21:00Z",
+  "kind": "alert.channel_paused",
+  "actorType": "system",
+  "actor": "cloud-alerts",
+  "via": "cloud",
+  "summary": "Alert channel Old server paused: Discord gave 404",
+  "payload": {
+    "channel": "ch_2b8c40",
+    "kind": "discord",
+    "status": 404,
+    "name": "Old server"
+  }
+}

@@ -62,9 +62,20 @@ The app owns `~/.config/oversire/` (`config.json`, `store/`). The CLI uses only 
    echo ABCD-1234 | oversire hub pair - --hub https://<your hub>
    ```
 
-The default name is the host name. A code for a client (the Mac app) does not pair a runner.
+The default name is the host name. A code for a client (the Mac app) does not pair a runner. A reporter code pairs the daemon for cloud alerts (see below) and adds no role.
 `hub pair` restarts the service when it is installed. It keeps the other fields of `config.json`, so a second `hub pair` needs no `--hub`. The environment variable `OVERSIRE_HUB` also gives the hub URL.
 The hub role name stays `runner`.
+
+### Cloud alerts (reporter)
+
+With cloud alerts (paid, see `alerts.json` of the contract), the home daemon reports the open waits of the group to the hub. The hub keeps a timer for each wait and sends one alert when a wait stays open longer than the delay.
+
+- The credential: the home daemon uses the token of a paired daemon (runner or reporter). Else the app gives it a reporter code through `POST /v1/alerts/link` (internal, member access). The body is `AlertsLink` `{hub, code, name}`, the answer `DaemonAlerts`. A member that is not home gets 409 (`not home: <home>`). A code that the hub refuses gives 502. A daemon that has a credential already answers with its state and does not use the code. `oversire hub pair <reporter code>` also works: it keeps the roles and the machine name, stores the token and gives it to the running daemon. It restarts the service only when no daemon answers.
+- The report: `POST <hub>/v1/alerts/report` with a full snapshot of the open waits (`WaitReport`), on each change (2 s after a burst of rows) and each `everySec` of the answer (60 s with alerts on, 600 s with alerts off). A failed report retries after 30 s, then twice as long each time, at most 5 min. A 401 or 403 stops the reports until a new credential comes.
+- The open waits come from the `wait.started`, `wait.ended` and `session.ended` rows of the events table (the last 24 h after a restart). Before each report, the daemon lists the sessions of each machine with open waits (`GET /v1/sessions` on a member). A wait of a session that is gone ends with `gone`. A machine that does not answer keeps its waits, and the report marks it `reachable: false`.
+- Privacy: by default the report holds only ids, the request kind, the repo, the project, the item, the machine, the session, the start time and a `/go/item/<key>` link of the home daemon. The request text (at most 300 characters) goes only when the setting "Put the request text in the alert" is on. With alerts off, the report holds no waits.
+- The answer gives the settings and the outcomes. The daemon writes one row for each outcome: `alert.sent`, `alert.skipped` or `alert.channel_paused` (actor `cloud-alerts`, via `cloud`), and acknowledges them in the next report. `<data>/alerts.json` keeps the last settings and the outcome cursor.
+- `GET /v1/whoami` has the feature `cloud-alerts` and `alerts` (`DaemonAlerts`): `unpaired`, `reporting`, `off`, `silent`, `refused` or `notHome`. `oversire status` shows it.
 
 The device token goes into the login Keychain as the service `oversire.daemon` (macOS) or the Secret Service through `secret-tool` (Linux).
 When no keychain is available, and on Windows for now, the token goes into the file `token` (mode 0600) in the config folder.
@@ -148,7 +159,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire daemon install [--keep-awake]` | Install and start the service. |
 | `oversire daemon uninstall` | Stop and remove the service. |
 | `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service, the runtimes and the health of each source. `oversire status` is the short form. |
-| `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code. |
+| `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code, or with a reporter code for cloud alerts. A reporter code adds no role. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
 | `oversire digest --harness claude --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |
 | `oversire hooks install [--harness claude,codex]` | Add or update the OverSire agent hooks. Other hooks stay. |

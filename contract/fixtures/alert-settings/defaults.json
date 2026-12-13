@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "delayMin": 10,
+  "requests": [
+    "permission",
+    "question",
+    "plan"
+  ],
+  "includeText": false
+}

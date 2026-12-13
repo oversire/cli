@@ -1,0 +1,22 @@
+{
+  "seq": 540,
+  "id": "hook:5f1c2a:stop:1796913000000:wait.started",
+  "at": "2026-12-10T14:30:00Z",
+  "seenAt": "2026-12-10T14:30:01Z",
+  "kind": "wait.started",
+  "item": "OVERSIRE-835",
+  "parentItem": "OVERSIRE-833",
+  "project": "oversire",
+  "machine": "mini",
+  "session": "work:OVERSIRE-835",
+  "corr": "hook:5f1c2a:stop:1796913000000:wait.started",
+  "actorType": "agent",
+  "actor": "claude/opus-5-5",
+  "onBehalf": "flarco@gmail.com",
+  "via": "hook",
+  "summary": "Waits for question",
+  "payload": {
+    "reason": "question",
+    "atTurnEnd": true
+  }
+}

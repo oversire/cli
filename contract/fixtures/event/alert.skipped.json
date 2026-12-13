@@ -1,0 +1,24 @@
+{
+  "seq": 521,
+  "id": "cloud-alert:hook:5f1c2a:pretooluse:1796900000000:wait.started:skipped",
+  "at": "2026-12-10T10:57:20Z",
+  "seenAt": "2026-12-10T14:16:00Z",
+  "kind": "alert.skipped",
+  "item": "OVERSIRE-834",
+  "parentItem": "OVERSIRE-833",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:OVERSIRE-834",
+  "corr": "hook:5f1c2a:pretooluse:1796900000000:wait.started",
+  "actorType": "system",
+  "actor": "cloud-alerts",
+  "via": "cloud",
+  "summary": "No alert: plan answered after 4 min",
+  "payload": {
+    "wait": "hook:5f1c2a:pretooluse:1796900000000:wait.started",
+    "request": "plan",
+    "reason": "answered",
+    "waitedSec": 240
+  }
+}

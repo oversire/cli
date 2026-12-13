@@ -25,6 +25,7 @@ var readActions = map[string]bool{
 	"work.context": true,
 	"vendor.list":  true, "vendor.skill": true,
 	"ci.log": true, "ci.jobs": true, "ci.workflows": true, "ci.refresh": true,
+	"alerts.show": true, "alerts.history": true,
 }
 
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

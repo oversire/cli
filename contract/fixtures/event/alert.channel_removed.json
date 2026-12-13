@@ -1,0 +1,17 @@
+{
+  "seq": 530,
+  "id": "app:mbp:-:alert:1796990400000",
+  "at": "2026-12-11T12:00:00Z",
+  "seenAt": "2026-12-11T12:00:01Z",
+  "kind": "alert.channel_removed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Discord alert channel Old server removed",
+  "payload": {
+    "channel": "ch_2b8c40",
+    "kind": "discord",
+    "name": "Old server"
+  }
+}

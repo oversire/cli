@@ -40,6 +40,7 @@ type serveStatus struct {
 	Group     string             `json:"group"`
 	Home      string             `json:"home"`
 	Update    *wire.UpdateStatus `json:"update,omitempty"`
+	Alerts    *wire.DaemonAlerts `json:"alerts,omitempty"`
 }
 
 // getLocal reads a GET route of the running daemon into out. It gives false when the daemon does not answer.
@@ -62,7 +63,7 @@ func readServe(ctx context.Context, cfg config.Config) serveStatus {
 	if !cfg.Has(config.RoleServe) || !getLocal(ctx, cfg, "/v1/whoami", &d) {
 		return serveStatus{}
 	}
-	return serveStatus{Loopback: d.Listen.Loopback, Tailscale: d.Listen.Tailscale, Group: d.Group, Home: d.Home, Update: d.Update}
+	return serveStatus{Loopback: d.Listen.Loopback, Tailscale: d.Listen.Tailscale, Group: d.Group, Home: d.Home, Update: d.Update, Alerts: d.Alerts}
 }
 
 // healthStatus comes from GET /v1/health. It is nil when the daemon does not answer.
@@ -141,6 +142,16 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	if r.Serve.Group != "" {
 		fmt.Fprintf(c.out, "group:     %s (home %s)\n", r.Serve.Group, r.Serve.Home)
+	}
+	if a := r.Serve.Alerts; a != nil {
+		line := a.State
+		if a.LastReportAt != nil {
+			line += " (last report " + time.Since(*a.LastReportAt).Round(time.Second).String() + " ago)"
+		}
+		if a.Error != "" {
+			line += ": " + a.Error
+		}
+		fmt.Fprintf(c.out, "alerts:    %s\n", line)
 	}
 	if u := r.Serve.Update; u != nil {
 		line := "latest " + u.Latest

@@ -10,7 +10,7 @@
       "description": "The account segment of the webhook URLs: /hooks/github/<route> and /hooks/plane/<route>.<workspace>.",
       "type": "string", "pattern": "^[0-9a-f]{16}$"
     },
-    "DeviceRole": { "description": "A client shows the state. A runner does work orders. A device has one role only.", "enum": ["client", "runner"] },
+    "DeviceRole": { "description": "A client shows the state. A runner does work orders. A reporter is the home daemon. It only reports waits for cloud alerts (alerts.json). A device has one role only.", "enum": ["client", "runner", "reporter"] },
     "OverSireAccount": {
       "description": "One OverSire Cloud account. One user for each account.",
       "type": "object",

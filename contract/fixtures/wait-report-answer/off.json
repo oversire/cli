@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "enabled": false,
+    "requests": [
+      "permission",
+      "question",
+      "plan"
+    ],
+    "includeText": false
+  },
+  "everySec": 300,
+  "outcomes": [],
+  "cursor": 42
+}

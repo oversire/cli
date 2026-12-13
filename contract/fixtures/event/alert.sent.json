@@ -1,0 +1,25 @@
+{
+  "seq": 520,
+  "id": "cloud-alert:hook:5f1c2a:pretooluse:1796911512000:wait.started:sent",
+  "at": "2026-12-10T14:15:14Z",
+  "seenAt": "2026-12-10T14:16:00Z",
+  "kind": "alert.sent",
+  "item": "OVERSIRE-835",
+  "parentItem": "OVERSIRE-833",
+  "project": "oversire",
+  "repo": "oversire/oversire",
+  "machine": "mini",
+  "session": "work:OVERSIRE-835",
+  "corr": "hook:5f1c2a:pretooluse:1796911512000:wait.started",
+  "actorType": "system",
+  "actor": "cloud-alerts",
+  "via": "cloud",
+  "summary": "Alert sent: question, after 10 min, to 1 channel",
+  "payload": {
+    "wait": "hook:5f1c2a:pretooluse:1796911512000:wait.started",
+    "request": "question",
+    "delayMin": 10,
+    "channels": 1,
+    "retries": 1
+  }
+}

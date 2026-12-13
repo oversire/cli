@@ -93,20 +93,23 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		return d
 	}
 	var out []wire.EventDraft
-	endWait := func(actor wire.ActorType) {
+	endWait := func(actor wire.ActorType, cause wire.WaitEnd) {
 		if s.wait == nil {
 			return
 		}
-		d := mk(wire.KindWaitEnded, actor, "Wait ended: "+s.wait.reason, map[string]any{"reason": s.wait.reason, "waitedSec": secs(at.Sub(s.wait.at))})
+		d := mk(wire.KindWaitEnded, actor, "Wait ended: "+s.wait.reason, map[string]any{"reason": s.wait.reason, "waitedSec": secs(at.Sub(s.wait.at)), "cause": cause})
 		d.Corr = s.wait.id
 		out = append(out, d)
 		s.wait = nil
 	}
-	startWait := func(why, tool, question string) {
+	startWait := func(why, tool, question string, atTurnEnd bool) {
 		if s.wait != nil {
 			return
 		}
 		pl := map[string]any{"reason": why}
+		if atTurnEnd {
+			pl["atTurnEnd"] = true
+		}
 		if tool != "" {
 			pl["tool"] = tool
 		}
@@ -200,7 +203,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		out = append(out, mk(wire.KindSessionStarted, wire.ActorAgent, summary, pl))
 	case "UserPromptSubmit":
-		endWait(wire.ActorHuman)
+		endWait(wire.ActorHuman, wire.EndPrompt)
 		// A new prompt while a turn is open: the user stopped that turn.
 		endTurn(true)
 		s.turns++
@@ -223,14 +226,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		switch {
 		case reason == wire.ReasonQuestion:
-			startWait("question", p.ToolName, firstQuestion(p.ToolInput))
+			startWait("question", p.ToolName, firstQuestion(p.ToolInput), false)
 		case p.ToolName == "ExitPlanMode":
-			startWait("plan", p.ToolName, "")
+			startWait("plan", p.ToolName, "", false)
 		default:
-			endWait(wire.ActorHuman)
+			endWait(wire.ActorHuman, wire.EndAnswer)
 		}
 	case "PostToolUse":
-		endWait(wire.ActorHuman)
+		endWait(wire.ActorHuman, wire.EndAnswer)
 		if s.turn != nil {
 			s.turn.count(p, "")
 		}
@@ -239,13 +242,13 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		if reason == wire.ReasonQuestion {
 			why = "question"
 		}
-		startWait(why, p.ToolName, toolInputText(p.ToolInput))
+		startWait(why, p.ToolName, toolInputText(p.ToolInput), false)
 	case "Notification":
 		switch p.NotificationType {
 		case "permission_prompt":
-			startWait("permission", "", "")
+			startWait("permission", "", "", false)
 		case "idle_prompt", "elicitation_dialog":
-			startWait("input", "", "")
+			startWait("input", "", "", false)
 		}
 	case "PreCompact":
 		trigger, actor := "auto", wire.ActorAgent
@@ -262,14 +265,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		out = append(out, mk(wire.KindSubagentEnded, wire.ActorAgent, summary, pl))
 	case "Stop", "StopFailure", "Interrupt":
-		endWait(wire.ActorAgent)
+		endWait(wire.ActorAgent, wire.EndAgent)
 		endTurn(reason == wire.ReasonInterrupted)
 		// A turn that ends with a question waits for the answer. A plain end waits for the idle_prompt notification.
 		if reason == wire.ReasonQuestion {
-			startWait("question", "", "")
+			startWait("question", "", "", true)
 		}
 	case "SessionEnd":
-		endWait(wire.ActorSystem)
+		endWait(wire.ActorSystem, wire.EndSessionEnd)
 		if s.turn == nil && s.idle != nil {
 			s.turn = &turnTrack{n: s.turns, at: at, files: map[string]bool{}}
 		}

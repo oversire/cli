@@ -125,11 +125,17 @@ func (c *cli) run(ctx context.Context) error {
 	allowList := allow.File{Path: c.paths.Allow()}
 	journal := hub.OpenJournal(c.paths.Journal())
 	runner := orders.NewRunner(reg, allowList, journal, time.Now)
-	if cfg.Has(config.RoleRunner) && cfg.Paired() {
-		token, err := c.secrets.Get(ctx, cfg.Device)
-		if err != nil {
-			return &exitError{2, err}
+	// The hub token serves the runner and the cloud alert reports.
+	var token string
+	if cfg.Paired() {
+		if token, err = c.secrets.Get(ctx, cfg.Device); err != nil {
+			if cfg.Has(config.RoleRunner) {
+				return &exitError{2, err}
+			}
+			c.log.Warn("alerts: no hub token", "err", err)
 		}
+	}
+	if cfg.Has(config.RoleRunner) && cfg.Paired() {
 		state := config.NewStateFile(c.paths.State(), config.State{Device: cfg.Device, Hub: cfg.Hub, Version: version})
 		client = hub.NewClient(cfg.Hub, token, version, reg, allowList, journal, state)
 		client.Log = c.log
@@ -145,7 +151,7 @@ func (c *cli) run(ctx context.Context) error {
 			}
 			return "on"
 		}
-		serve, err := c.serveTasks(ctx, cfg, reg, data, hubHealth, runner, reps, updates, agents, local)
+		serve, err := c.serveTasks(ctx, cfg, token, reg, data, hubHealth, runner, reps, updates, agents, local)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,9 @@
+{
+  "id": "ch_7f3a91",
+  "kind": "discord",
+  "name": "Agents",
+  "target": "https://discord.com/api/webhooks/1316000000000000000/****",
+  "state": "active",
+  "lastSentAt": "2026-12-10T14:15:14Z",
+  "createdAt": "2026-12-08T09:01:00Z"
+}

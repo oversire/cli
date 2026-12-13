@@ -15,6 +15,7 @@ import (
 
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/ask"
@@ -27,6 +28,7 @@ import (
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/membercall"
@@ -56,8 +58,8 @@ import (
 const spoolInterval = 10 * time.Second
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
-// runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
-func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Registry, data string, hub func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, local *localSessions) ([]func(context.Context) error, error) {
+// hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
+func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	rows, err := events.Open(filepath.Join(data, "events.db"), time.Now)
 	if err != nil {
@@ -198,12 +200,32 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	}, time.Now)
 	ciIndex.Log = c.log
 	outbox := events.NewOutbox(rows, store, nil, c.log)
+	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
+
+	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
+	alertBook := alerts.NewBook(time.Now)
+	if err := alertBook.Load(ctx, rows, time.Now().Add(-24*time.Hour)); err != nil {
+		c.log.Warn("alerts: read the open waits", "err", err)
+	}
+	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
+		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
+		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now})
+	rows.Subscribe(func(e []wire.Event) {
+		if alertBook.Apply(e) {
+			alertReporter.Kick()
+		}
+	})
+	if cfg.Paired() && hubToken != "" {
+		alertReporter.SetHub(&alerts.HTTPHub{Base: cfg.Hub, Token: hubToken}, cfg.Device)
+	}
 
 	info := func() wire.DaemonInfo {
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts}
+		alertState := alertReporter.Status()
+		d.Alerts = &alertState
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
@@ -216,7 +238,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 		c.log.Info("events: read the spool", "rows", n)
 	}
 	srv.Health = func() server.HealthSources {
-		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hub()}
+		return server.HealthSources{Hooks: hookHealth(installer.Status()), Orca: watcher.Health(), Hub: hubHealth()}
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
@@ -224,6 +246,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
+	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
 	leases.OnChange = func(l wire.Lease) { srv.Notify(false, map[string]any{"type": "lease", "lease": l}) }
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
@@ -245,7 +268,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	opener := link.NewOpener(srv, link.NewBook(time.Now), tailnet, store, capt, time.Now)
 	opener.Log = c.log
 	srv.Handle(opener.Routes()...)
-	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 	srv.Web = web.Get
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
 	ciClient := &http.Client{Timeout: 330 * time.Second}
@@ -418,7 +440,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, reg *runtime.Re
 	}
 	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
-		outbox.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}
+		outbox.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) }}
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)
 	}

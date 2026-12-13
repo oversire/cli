@@ -16,6 +16,7 @@
   "summary": "Waited 25 min for you",
   "payload": {
     "reason": "question",
-    "waitedSec": 1500
+    "waitedSec": 1500,
+    "cause": "answer"
   }
 }

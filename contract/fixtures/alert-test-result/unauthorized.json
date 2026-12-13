@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "status": 401,
+  "message": "Discord refused the URL. Make the webhook again and copy the new URL."
+}

@@ -5,7 +5,7 @@ Usage:
   oversire daemon install [--keep-awake]               start the daemon as a service at login
   oversire daemon uninstall                            remove the service
   oversire daemon status [--json]                      show the state (short form: oversire status)
-  oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub as a runner
+  oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub (a runner or a reporter code)
   oversire hub pair - [--hub URL] [--name NAME]        read the code from stdin
   oversire hooks install [--harness claude,codex]      add or update the OverSire agent hooks
   oversire hooks remove [--harness claude,codex]       remove only the OverSire agent hooks

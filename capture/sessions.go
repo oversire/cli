@@ -86,19 +86,23 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 		d.ID, d.At = ID("session", s.ID, strconv.FormatInt(started.UnixMilli(), 10), "started"), started
 		out = append(out, d)
 	}
-	endWait := func(actor wire.ActorType) {
+	endWait := func(actor wire.ActorType, cause wire.WaitEnd) {
 		if t.waitID == "" {
 			return
 		}
-		d := mk(wire.KindWaitEnded, actor, "Wait ended: "+t.waitReason, map[string]any{"reason": t.waitReason, "waitedSec": secs(at.Sub(t.waitAt))})
+		d := mk(wire.KindWaitEnded, actor, "Wait ended: "+t.waitReason, map[string]any{"reason": t.waitReason, "waitedSec": secs(at.Sub(t.waitAt)), "cause": cause})
 		d.Corr, t.waitID = t.waitID, ""
 		out = append(out, d)
 	}
-	startWait := func(reason string) {
+	startWait := func(reason string, atTurnEnd bool) {
 		if t.waitID != "" {
 			return
 		}
-		d := mk(wire.KindWaitStarted, wire.ActorAgent, "Waits for "+reason, map[string]any{"reason": reason})
+		pl := map[string]any{"reason": reason}
+		if atTurnEnd {
+			pl["atTurnEnd"] = true
+		}
+		d := mk(wire.KindWaitStarted, wire.ActorAgent, "Waits for "+reason, pl)
 		d.Corr = d.ID
 		t.waitID, t.waitReason, t.waitAt = d.ID, reason, at
 		out = append(out, d)
@@ -120,7 +124,7 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 	}
 	switch wire.SessionPhase(action) {
 	case wire.PhaseWorking:
-		endWait(wire.ActorHuman)
+		endWait(wire.ActorHuman, wire.EndAnswer)
 		if t.turnID == "" {
 			t.turns++
 			d := mk(wire.KindTurnStarted, wire.ActorAgent, "Turn "+strconv.Itoa(t.turns)+" started", map[string]any{"turn": t.turns, "steer": t.turns > 1})
@@ -131,21 +135,21 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 	case wire.PhaseWaiting:
 		switch s.Reason {
 		case wire.ReasonQuestion:
-			startWait("question")
+			startWait("question", false)
 		case wire.ReasonPermission:
-			startWait("permission")
+			startWait("permission", false)
 		default:
-			startWait("input")
+			startWait("input", false)
 		}
 	case wire.PhaseDone, wire.PhaseFailed:
-		endWait(wire.ActorAgent)
+		endWait(wire.ActorAgent, wire.EndAgent)
 		endTurn(s.Reason == wire.ReasonInterrupted)
 		if s.Reason == wire.ReasonQuestion {
-			startWait("question")
+			startWait("question", true)
 		}
 	}
 	if action == "removed" {
-		endWait(wire.ActorSystem)
+		endWait(wire.ActorSystem, wire.EndSessionEnd)
 		endTurn(false)
 		out = append(out, mk(wire.KindSessionEnded, wire.ActorSystem, "Session ended", map[string]any{"turns": t.turns}))
 		delete(r.by, s.ID)

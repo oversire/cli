@@ -1,0 +1,13 @@
+package wire
+
+import "testing"
+
+func TestWaitReportFixtures(t *testing.T) { roundTrip[WaitReport](t, "wait-report") }
+
+func TestWaitReportAnswerFixtures(t *testing.T) { roundTrip[WaitReportAnswer](t, "wait-report-answer") }
+
+func TestAlertOutcomeFixtures(t *testing.T) { roundTrip[AlertOutcome](t, "alert-outcome") }
+
+func TestAlertsLinkFixture(t *testing.T) { roundTrip[AlertsLink](t, "alerts-link") }
+
+func TestPairResultFixtures(t *testing.T) { roundTrip[PairResult](t, "pair-result") }

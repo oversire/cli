@@ -1,0 +1,14 @@
+{
+  "seq": 42,
+  "at": "2026-12-10T14:15:14Z",
+  "kind": "sent",
+  "wait": "hook:5f1c2a:pretooluse:1796911512000:wait.started",
+  "request": "question",
+  "machine": "mini",
+  "session": "work:OVERSIRE-835",
+  "repo": "oversire/oversire",
+  "item": "OVERSIRE-835",
+  "waitedSec": 602,
+  "delayMin": 10,
+  "channels": 1
+}

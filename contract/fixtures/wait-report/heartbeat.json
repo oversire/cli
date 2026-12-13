@@ -1,0 +1,19 @@
+{
+  "machine": "mbp",
+  "at": "2026-12-10T14:21:00Z",
+  "waits": [],
+  "ended": [],
+  "machines": [
+    {
+      "machine": "mbp",
+      "checkedAt": "2026-12-10T14:21:00Z",
+      "reachable": true
+    },
+    {
+      "machine": "mini",
+      "checkedAt": "2026-12-10T14:16:00Z",
+      "reachable": false
+    }
+  ],
+  "ack": 42
+}

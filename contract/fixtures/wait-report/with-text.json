@@ -1,0 +1,42 @@
+{
+  "machine": "mbp",
+  "at": "2026-12-10T14:31:00Z",
+  "waits": [
+    {
+      "id": "hook:5f1c2a:stop:1796913000000:wait.started",
+      "session": "work:OVERSIRE-835",
+      "machine": "mini",
+      "request": "turnQuestion",
+      "startedAt": "2026-12-10T14:30:00Z",
+      "repo": "oversire/oversire",
+      "project": "oversire",
+      "item": "OVERSIRE-835",
+      "agent": "main",
+      "text": "Keep version 1 in account.json, or move it to 2?"
+    }
+  ],
+  "ended": [
+    {
+      "id": "hook:5f1c2a:pretooluse:1796911512000:wait.started",
+      "end": "answer",
+      "at": "2026-12-10T14:22:40Z"
+    },
+    {
+      "id": "hook:8d0b3e:permissionrequest:1796912100000:wait.started",
+      "end": "agent",
+      "at": "2026-12-10T14:25:00Z"
+    }
+  ],
+  "machines": [
+    {
+      "machine": "mbp",
+      "checkedAt": "2026-12-10T14:31:00Z",
+      "reachable": true
+    },
+    {
+      "machine": "mini",
+      "checkedAt": "2026-12-10T14:30:58Z",
+      "reachable": true
+    }
+  ]
+}

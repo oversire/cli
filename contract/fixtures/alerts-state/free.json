@@ -1,0 +1,28 @@
+{
+  "access": "plan",
+  "plan": "free",
+  "settings": {
+    "enabled": false,
+    "delayMin": 10,
+    "requests": [
+      "permission",
+      "question",
+      "plan"
+    ],
+    "includeText": false
+  },
+  "kinds": [
+    {
+      "kind": "discord",
+      "title": "Discord",
+      "available": true,
+      "help": "In Discord, open **Server Settings › Integrations › Webhooks**, make a webhook and copy its URL."
+    },
+    {
+      "kind": "slack",
+      "title": "Slack",
+      "available": false
+    }
+  ],
+  "channels": []
+}

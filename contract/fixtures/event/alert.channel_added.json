@@ -1,0 +1,17 @@
+{
+  "seq": 501,
+  "id": "app:mbp:-:alert:1796720460000",
+  "at": "2026-12-08T09:01:00Z",
+  "seenAt": "2026-12-08T09:01:01Z",
+  "kind": "alert.channel_added",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Discord alert channel Agents added",
+  "payload": {
+    "channel": "ch_7f3a91",
+    "kind": "discord",
+    "name": "Agents"
+  }
+}

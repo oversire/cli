@@ -101,3 +101,61 @@ func TestRecordedClaudeSession(t *testing.T) {
 		t.Fatalf("end %v", end)
 	}
 }
+
+func TestTurnEndQuestionHasAtTurnEnd(t *testing.T) {
+	r := &rows{}
+	rec := newRecorder(r)
+	at := time.Unix(2000, 0)
+	rec.record(Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, payload{Prompt: "go"}, "s1", "")
+	rec.record(Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, payload{}, "s1", wire.ReasonQuestion)
+	rec.record(Event{Harness: "claude", Name: "PreToolUse", At: at.Add(2 * time.Minute)}, payload{ToolName: "ExitPlanMode"}, "s2", "")
+	var flags []any
+	for _, d := range r.got {
+		if d.Kind == wire.KindWaitStarted {
+			var p map[string]any
+			_ = json.Unmarshal(d.Payload, &p)
+			flags = append(flags, p["atTurnEnd"])
+		}
+	}
+	if len(flags) != 2 || flags[0] != true || flags[1] != nil {
+		t.Fatalf("atTurnEnd %v", flags)
+	}
+}
+
+func TestWaitEndedHasACause(t *testing.T) {
+	r := &rows{}
+	rec := newRecorder(r)
+	at := time.Unix(3000, 0)
+	step := func(name string, p payload, reason wire.SessionReason) {
+		at = at.Add(time.Minute)
+		rec.record(Event{Harness: "claude", Name: name, At: at}, p, "s1", reason)
+	}
+	step("Notification", payload{NotificationType: "permission_prompt"}, "")
+	step("UserPromptSubmit", payload{Prompt: "go"}, "")
+	step("Notification", payload{NotificationType: "permission_prompt"}, "")
+	step("PostToolUse", payload{ToolName: "Bash"}, "")
+	step("Notification", payload{NotificationType: "permission_prompt"}, "")
+	step("Stop", payload{}, "")
+	step("Notification", payload{NotificationType: "permission_prompt"}, "")
+	step("SessionEnd", payload{}, "")
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var causes []string
+	for _, d := range r.got {
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Errorf("%s: %v", d.ID, p)
+		}
+		if d.Kind == wire.KindWaitEnded {
+			var p struct {
+				Cause string `json:"cause"`
+			}
+			_ = json.Unmarshal(d.Payload, &p)
+			causes = append(causes, p.Cause)
+		}
+	}
+	if strings.Join(causes, " ") != "prompt answer agent sessionEnd" {
+		t.Fatalf("causes %v", causes)
+	}
+}

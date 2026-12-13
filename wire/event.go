@@ -180,6 +180,16 @@ const (
 	KindSettingsChanged    = "settings.changed"
 )
 
+// The cloud alert kinds. Contract: alerts.json.
+const (
+	KindAlertSent           = "alert.sent"
+	KindAlertSkipped        = "alert.skipped"
+	KindAlertChannelAdded   = "alert.channel_added"
+	KindAlertChannelRemoved = "alert.channel_removed"
+	KindAlertChannelTested  = "alert.channel_tested"
+	KindAlertChannelPaused  = "alert.channel_paused"
+)
+
 // The Verify kinds. Contract: verify-run.json.
 const (
 	KindVerifyRunEnded           = "verify.run.ended"

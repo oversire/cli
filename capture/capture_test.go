@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +267,47 @@ func TestClaimRowFollowsTheCatalog(t *testing.T) {
 	}
 	if p := cat.Problems(e.EventDraft); len(p) > 0 {
 		t.Errorf("problems %v", p)
+	}
+}
+
+func TestSessionRowsWaitEndCause(t *testing.T) {
+	st, w := open(t)
+	r := NewSessionRows(w)
+	t0 := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	s := wire.DaemonSession{ID: "s4", Key: "work:OVERSIRE-14", Harness: "codex", Runtime: "orca", Sources: []string{"orca"}, StartedAt: &t0}
+	step := func(min int, phase wire.SessionPhase, reason wire.SessionReason, action string) {
+		s.State, s.Reason, s.StateSince = phase, reason, t0.Add(time.Duration(min)*time.Minute)
+		r.OnSend(s, cmp.Or(action, string(phase)), s.StateSince)
+	}
+	step(0, wire.PhaseWorking, "", "")
+	step(1, wire.PhaseWaiting, wire.ReasonPermission, "")
+	step(2, wire.PhaseWorking, "", "")
+	step(3, wire.PhaseDone, wire.ReasonQuestion, "")
+	step(4, wire.PhaseWorking, "", "")
+	step(5, wire.PhaseWaiting, wire.ReasonPermission, "")
+	step(6, wire.PhaseDone, "", "")
+	step(7, wire.PhaseWaiting, wire.ReasonQuestion, "")
+	step(8, wire.PhaseWaiting, wire.ReasonQuestion, "removed")
+	w.Flush(context.Background())
+
+	var causes, turnEnd []string
+	for _, e := range item(t, st, "OVERSIRE-14") {
+		var p struct {
+			Cause     string `json:"cause"`
+			AtTurnEnd bool   `json:"atTurnEnd"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		switch e.Kind {
+		case wire.KindWaitEnded:
+			causes = append(causes, p.Cause)
+		case wire.KindWaitStarted:
+			turnEnd = append(turnEnd, strconv.FormatBool(p.AtTurnEnd))
+		}
+	}
+	if strings.Join(causes, " ") != "answer answer agent sessionEnd" {
+		t.Errorf("causes %v", causes)
+	}
+	if strings.Join(turnEnd, " ") != "false true false false" {
+		t.Errorf("atTurnEnd %v", turnEnd)
 	}
 }

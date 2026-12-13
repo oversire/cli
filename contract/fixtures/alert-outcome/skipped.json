@@ -1,0 +1,13 @@
+{
+  "seq": 43,
+  "at": "2026-12-10T10:57:20Z",
+  "kind": "skipped",
+  "wait": "hook:5f1c2a:pretooluse:1796900000000:wait.started",
+  "request": "plan",
+  "machine": "mini",
+  "session": "work:OVERSIRE-834",
+  "repo": "oversire/cli",
+  "item": "OVERSIRE-834",
+  "reason": "answered",
+  "waitedSec": 240
+}

@@ -1,0 +1,35 @@
+{
+  "machine": "mbp",
+  "version": "0.12.0",
+  "contract": 2,
+  "roles": [
+    "serve"
+  ],
+  "runtimes": [
+    "orca",
+    "oversire"
+  ],
+  "harnesses": [
+    {
+      "name": "claude",
+      "hooks": "installed"
+    }
+  ],
+  "group": "9f3c1a2b7d4e5f60",
+  "home": "mbp",
+  "device": "4C5D6E7F8091A2B3",
+  "features": [
+    "launch-env",
+    "agent-secrets",
+    "cloud-alerts"
+  ],
+  "listen": {
+    "loopback": "127.0.0.1:7690",
+    "tailscale": "100.97.81.25:7690"
+  },
+  "alerts": {
+    "state": "reporting",
+    "device": "4C5D6E7F8091A2B3",
+    "lastReportAt": "2026-12-10T14:20:00Z"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "delayMin": 5,
+  "requests": [
+    "permission",
+    "question",
+    "plan",
+    "turnQuestion"
+  ],
+  "includeText": true,
+  "onAt": "2026-12-08T09:00:00Z"
+}

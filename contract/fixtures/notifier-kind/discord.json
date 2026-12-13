@@ -1,0 +1,6 @@
+{
+  "kind": "discord",
+  "title": "Discord",
+  "available": true,
+  "help": "In Discord, open **Server Settings › Integrations › Webhooks**, make a webhook and copy its URL."
+}

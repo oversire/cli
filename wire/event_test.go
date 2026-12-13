@@ -20,7 +20,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true}
+	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true, "wait.started-turn-end.json": true}
 	seen := map[string]bool{}
 	for name, data := range fixtures(t, "event") {
 		var e Event
@@ -48,7 +48,8 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindRunbookStepStarted,
 		KindRunbookStepEnded, KindAutomationRan, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
-		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindSettingsChanged} {
+		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindSettingsChanged,
+		KindAlertSent, KindAlertSkipped, KindAlertChannelAdded, KindAlertChannelRemoved, KindAlertChannelTested, KindAlertChannelPaused} {
 		if _, ok := cat[k]; !ok {
 			t.Errorf("constant %s is not in the catalog", k)
 		}
