@@ -76,6 +76,7 @@ With cloud alerts (paid, see `alerts.json` of the contract), the home daemon rep
 - Privacy: by default the report holds only ids, the request kind, the repo, the project, the item, the machine, the session, the start time and a `/go/item/<key>` link of the home daemon. The request text (at most 300 characters) goes only when the setting "Put the request text in the alert" is on. With alerts off, the report holds no waits.
 - The answer gives the settings and the outcomes. The daemon writes one row for each outcome: `alert.sent`, `alert.skipped` or `alert.channel_paused` (actor `cloud-alerts`, via `cloud`), and acknowledges them in the next report. `<data>/alerts.json` keeps the last settings and the outcome cursor.
 - `GET /v1/whoami` has the feature `cloud-alerts` and `alerts` (`DaemonAlerts`): `unpaired`, `reporting`, `off`, `silent`, `refused` or `notHome`. `oversire status` shows it.
+- The settings and the channels: `oversire alerts show|set|channel|history` (see the command table). The app on this Mac runs them. A webhook URL comes only on stdin, never in an argument.
 
 The device token goes into the login Keychain as the service `oversire.daemon` (macOS) or the Secret Service through `secret-tool` (Linux).
 When no keychain is available, and on Windows for now, the token goes into the file `token` (mode 0600) in the config folder.
@@ -294,6 +295,12 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
 | `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
 | `oversire cloud status [--json]` | Show the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, credits, runners and work orders. It does not call the cloud. |
+| `oversire alerts show [--json]` | Show the cloud alerts: the status line, the plan, the settings, the reporter and the channels with masked URLs. The app on this Mac calls the cloud. Cloud alerts are in the paid plans. |
+| `oversire alerts set [--on\|--off] [--after MIN] [--for permission,question,plan,turnQuestion] [--text on\|off]` | Change the cloud alert settings. Give only the fields to change. MIN is 1 to 1440. `--text on` puts the question text or the command in the alert. A human runs it. The app refuses it when an agent calls. |
+| `oversire alerts channel add --kind discord --name NAME` | Add an alert channel. The webhook URL comes on stdin (`pbpaste \| oversire alerts channel add --kind discord --name NAME`). A terminal gets one line with no echo. A URL in an argument is a usage error (exit 2). A human runs it. |
+| `oversire alerts channel test <id> \| --kind discord` | Send a test message to a channel, or with `--kind` to the webhook URL on stdin before the add. The cloud does not keep that URL. A human runs it. |
+| `oversire alerts channel remove <id>` | Remove an alert channel. The cloud deletes its sealed URL. A human runs it. |
+| `oversire alerts history [--days N] [--json]` | List the alerts of the last N days (1 to 7, default 7), newest first, with the reason for each alert that did not go out. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
