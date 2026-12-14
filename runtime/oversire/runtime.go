@@ -95,6 +95,7 @@ type Host interface {
 	RemoveWorkdir(ctx context.Context, id string, force bool) error
 	Attach(ctx context.Context, id string, o agentvisor.AttachOptions) (*agentvisor.AttachStream, error)
 	Handover(ctx context.Context, id string, to agentvisor.Kind) error
+	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, error)
 }
 
 type Options struct {
@@ -125,6 +126,7 @@ type Runtime struct {
 	digests func(harness string) (digest.Reader, error)
 	// onEvent gets each live event of the visor.
 	onEvent atomic.Pointer[func(agentvisor.Event)]
+	usage   atomic.Pointer[UsageSink]
 
 	mu       sync.Mutex
 	sessions map[string]*session // by OverSire id
@@ -557,6 +559,28 @@ func (rt *Runtime) SessionAccount(ctx context.Context, id string) (account strin
 		return vs.Account.ID, true
 	}
 	return "", false
+}
+
+// WithUsage sets the sink for the usage of each turn. Set it before Boot.
+func (rt *Runtime) WithUsage(s UsageSink) *Runtime {
+	rt.usage.Store(&s)
+	return rt
+}
+
+// SessionUsage gives the token totals of a session from the visor. ok is false for no session or no answer.
+func (rt *Runtime) SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, bool) {
+	s, err := rt.session(wire.SessionRef{ID: id})
+	if err != nil {
+		return agentvisor.SessionUsage{}, false
+	}
+	s.mu.Lock()
+	vid := s.vid
+	s.mu.Unlock()
+	if vid == "" {
+		return agentvisor.SessionUsage{}, false
+	}
+	u, err := rt.host.SessionUsage(ctx, vid)
+	return u, err == nil
 }
 
 // Inspect gives the asks of the session, also the hidden ones of an overseen session, with its tokens and times.

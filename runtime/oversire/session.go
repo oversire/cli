@@ -67,6 +67,10 @@ type session struct {
 	rounds   int
 	// tokens counts Result.Usage of each turn.
 	tokens int64
+	// seq is the visor seq of the last event. msgs holds the last count of each model call since the last result.
+	seq    uint64
+	msgs   []agentwire.Usage
+	msgIdx map[string]int
 	// escalated shows the open asks to the user, also when the session is overseen.
 	escalated bool
 
@@ -218,6 +222,7 @@ func (s *session) apply(e agentvisor.Event) {
 	if e.VendorID != "" {
 		s.vendorID = e.VendorID
 	}
+	s.seq = e.Seq
 	if s.info.State.Ended() {
 		return
 	}
@@ -306,6 +311,10 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 			break
 		}
 		s.ask(ev.Permission, at)
+	case agentwire.EventUsage:
+		if ev.Usage != nil && ev.Usage.MessageID != "" {
+			s.keepMessage(*ev.Usage)
+		}
 	case agentwire.EventResult:
 		text := s.last
 		if text == "" && ev.Result != nil {
@@ -315,11 +324,17 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 		s.info.Error = ""
 		if ev.Result != nil {
 			// EventUsage of Codex has the total of the thread, so only the usage of the turn counts.
-			s.tokens += ev.Result.Usage.Input + ev.Result.Usage.Output
+			u := ev.Result.Usage
+			s.tokens += u.Input + u.Output + u.CacheRead + u.CacheCreation
 			if ev.Result.IsError {
 				s.info.Error = ev.Result.Text
 			}
+			if sink := s.rt.usage.Load(); sink != nil {
+				(*sink).VisorUsage(VisorTurn{Session: s.id, Harness: s.info.Agent, HarnessSession: s.vendorID, Model: s.req.Model,
+					Seq: s.seq, At: at.UTC(), Usage: u, Models: ev.Result.Models, Messages: slices.Clone(s.msgs)})
+			}
 		}
+		s.msgs, s.msgIdx = nil, nil
 		// The visor closes the open requests at the end of a turn.
 		s.dropRequests()
 		s.last = ""
@@ -336,6 +351,19 @@ func (s *session) handle(ev agentwire.Event, at time.Time) {
 			s.exitErr = cmp.Or(s.lastErr, ev.Error)
 		}
 	}
+}
+
+// keepMessage keeps the newest count of a model call. Call it with s.mu held.
+func (s *session) keepMessage(u agentwire.Usage) {
+	if i, ok := s.msgIdx[u.MessageID]; ok {
+		s.msgs[i] = u
+		return
+	}
+	if s.msgIdx == nil {
+		s.msgIdx = map[string]int{}
+	}
+	s.msgIdx[u.MessageID] = len(s.msgs)
+	s.msgs = append(s.msgs, u)
 }
 
 // wake ends the replay of the session: it arms the expiry timers and reports the session.

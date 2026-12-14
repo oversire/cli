@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/oversire/cli/digest"
@@ -13,10 +14,13 @@ import (
 // fillBudget is the longest time that Fill waits for a transcript read.
 const fillBudget = 2 * time.Second
 
-// Fill adds tokens to a turn.ended, subagent.ended or session.ended draft of a Claude session.
-// It reads the transcript first. A late or failed read leaves the draft as it is.
+// Fill adds tokens to a turn.ended, subagent.ended or session.ended draft. A Claude session gives its
+// counts from the transcript. A session of the oversire runtime also gives them from its visor rows.
+// A late or failed read leaves the draft as it is.
 func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession) {
-	if s.HarnessSession == "" || s.Harness != digest.Claude {
+	claude := s.Harness == digest.Claude
+	visor := s.Runtime == wire.RuntimeOversire
+	if s.HarnessSession == "" || !claude && !visor {
 		return
 	}
 	pl := map[string]json.RawMessage{}
@@ -41,11 +45,30 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 	default:
 		return
 	}
-	if !c.syncWithin(ctx, s.HarnessSession, final) {
-		return
+	fromVisor := !claude
+	if claude {
+		ok, missing := c.syncWithin(ctx, s.HarnessSession, final)
+		if fromVisor = visor && missing; !ok && !fromVisor {
+			return
+		}
 	}
-	sum, _, err := c.o.Store.UsageSum(ctx, f)
-	if err != nil || sum.IsZero() {
+	var sum wire.TokenCounts
+	var have bool
+	if fromVisor {
+		c.flushVisor(ctx)
+		if d.Kind == wire.KindSessionEnded && c.o.Visor != nil {
+			if u, ok := c.o.Visor.SessionUsage(ctx, s.ID); ok {
+				sum, have = visorTotal(u.Total), true
+			}
+		}
+	}
+	if !have {
+		var err error
+		if sum, _, err = c.o.Store.UsageSum(ctx, f); err != nil {
+			return
+		}
+	}
+	if sum.IsZero() {
 		return
 	}
 	pl["tokens"], _ = json.Marshal(sum)
@@ -59,7 +82,8 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 	}
 }
 
-func (c *Capture) syncWithin(ctx context.Context, session, final string) bool {
+// syncWithin reads the transcript of a session. missing tells that the session has no transcript.
+func (c *Capture) syncWithin(ctx context.Context, session, final string) (ok, missing bool) {
 	done := make(chan error, 1)
 	c.inflight.Add(1)
 	go func() {
@@ -71,10 +95,10 @@ func (c *Capture) syncWithin(ctx context.Context, session, final string) bool {
 		if err != nil {
 			c.o.Log.Debug("usage: sync before an event", "err", err)
 		}
-		return err == nil
+		return err == nil, errors.Is(err, digest.ErrNoSession)
 	case <-c.o.After(fillBudget):
-		return false
+		return false, false
 	case <-ctx.Done():
-		return false
+		return false, false
 	}
 }

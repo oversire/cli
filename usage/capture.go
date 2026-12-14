@@ -18,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -41,6 +42,7 @@ type RowStore interface {
 
 type SessionLookup interface {
 	ByHarness(harnessSession string) (wire.DaemonSession, bool)
+	Get(id string) (wire.DaemonSession, bool)
 }
 
 type LedgerIndex interface {
@@ -61,7 +63,9 @@ type CaptureOptions struct {
 	Ledger   LedgerIndex
 	Places   ItemPlaces
 	Logins   LoginLookup
-	Machine  string
+	// Visor gives the totals of an oversire session. It can be nil.
+	Visor   VisorUsageReader
+	Machine string
 	// Projects is ~/.claude/projects.
 	Projects string
 	// StatePath is <data>/usage-state.json.
@@ -92,6 +96,12 @@ type Capture struct {
 	// inflight counts the Sync calls that Fill started and did not wait for.
 	inflight sync.WaitGroup
 
+	// vmu serializes the visor flushes. qmu guards visorQ.
+	vmu       sync.Mutex
+	qmu       sync.Mutex
+	visorQ    []oversire.VisorTurn
+	visorWake chan struct{}
+
 	mu     sync.Mutex
 	state  captureState
 	loaded bool
@@ -111,7 +121,8 @@ func NewCapture(o CaptureOptions) *Capture {
 		o.Log = slog.Default()
 	}
 	return &Capture{o: o, reader: digest.NewClaudeReader(o.Projects), kick: make(chan struct{}, 1),
-		metas: map[string]SubagentMeta{}}
+		visorWake: make(chan struct{}, 1),
+		metas:     map[string]SubagentMeta{}}
 }
 
 // Kick asks Run for a scan now. It never blocks.
@@ -146,6 +157,9 @@ func (c *Capture) Run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 		case <-c.kick:
+		case <-c.visorWake:
+			c.flushVisor(ctx)
+			continue
 		}
 		if err := c.scan(ctx, false); err != nil && ctx.Err() == nil {
 			c.o.Log.Warn("usage: scan the transcripts", "err", err)
@@ -258,15 +272,21 @@ func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, ba
 	if err != nil {
 		return fmt.Errorf("read %s: %w", f.Path, err)
 	}
-	rows := c.rows(f, msgs, idx, backfill)
-	for i := 0; i < len(rows); i += appendChunk {
-		if _, err := c.o.Store.AppendUsage(ctx, rows[i:min(i+appendChunk, len(rows))]); err != nil {
-			return fmt.Errorf("write usage of %s: %w", f.Path, err)
-		}
+	if err := c.appendRows(ctx, c.rows(f, msgs, idx, backfill)); err != nil {
+		return fmt.Errorf("write usage of %s: %w", f.Path, err)
 	}
 	c.state.Files[f.Path] = fileState{Offset: st.Offset + used, Size: f.Size, ModTime: f.ModTime}
 	c.dirty = true
 	c.saveLocked(false)
+	return nil
+}
+
+func (c *Capture) appendRows(ctx context.Context, rows []wire.TokenUsage) error {
+	for i := 0; i < len(rows); i += appendChunk {
+		if _, err := c.o.Store.AppendUsage(ctx, rows[i:min(i+appendChunk, len(rows))]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/runtime/oversire"
+	"github.com/oversire/cli/usage"
 )
 
 // orcaPoll is the tick of the orca backend of the visor. The gate starts a read only when one is due.
@@ -177,6 +178,12 @@ func (l *localSessions) OnVisorEvent(fn func(agentvisor.Event)) { l.rt.OnEvent(f
 
 // SessionAccounts gives the own account of an oversire session.
 func (l *localSessions) SessionAccounts() agentaccount.VisorSessions { return l.rt }
+
+// OnUsage sets the sink for the usage of each finished turn. Set it before Boot.
+func (l *localSessions) OnUsage(s oversire.UsageSink) { l.rt.WithUsage(s) }
+
+// SessionUsage gives the token totals of an oversire session.
+func (l *localSessions) SessionUsage() usage.VisorUsageReader { return l.rt }
 
 // Boot reads the sessions of the visor. Then the sinks end the sessions that the runtime does not know.
 func (l *localSessions) Boot(ctx context.Context, reps *reports) error {

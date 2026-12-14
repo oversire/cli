@@ -83,6 +83,7 @@ func (m *memStore) UsageModel(_ context.Context, f events.UsageSumFilter) (strin
 type fakeBook map[string]wire.DaemonSession
 
 func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }
+func (b fakeBook) Get(id string) (wire.DaemonSession, bool)       { s, ok := b[id]; return s, ok }
 
 type fakeLedger map[string][]ticket.SessionRecord
 

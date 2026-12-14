@@ -23,6 +23,42 @@ const counted = `while read -r line; do
   esac
 done`
 
+// cached has all token kinds in the usage of the result.
+const cached = `while read -r line; do
+  case "$line" in
+    *'"type":"user"'*) echo '{"type":"assistant","text":"ok"}'; echo '{"type":"result","subtype":"success","usage":{"input":10,"output":5,"cache_read":900,"cache_creation":100}}';;
+  esac
+done`
+
+// metered sends usage frames before the result: three counts of one call, a second call, and a count with no id.
+const metered = `while read -r line; do
+  case "$line" in
+    *'"type":"user"'*)
+      echo '{"type":"usage","input":1,"output":1,"message_id":"m1"}'
+      echo '{"type":"usage","input":2,"output":2,"message_id":"m1"}'
+      echo '{"type":"usage","input":3,"output":3,"message_id":"m1"}'
+      echo '{"type":"usage","input":7,"output":8,"cache_creation":20,"message_id":"m2","parent_tool_use_id":"tool_9"}'
+      echo '{"type":"usage","input":99,"output":99}'
+      echo '{"type":"assistant","text":"ok"}'
+      echo '{"type":"result","subtype":"success","usage":{"input":10,"output":11},"models":[{"model":"m-a","input":6,"output":4},{"model":"m-b","input":4,"output":7}]}';;
+  esac
+done`
+
+type turnSink chan VisorTurn
+
+func (c turnSink) VisorUsage(t VisorTurn) { c <- t }
+
+func (c turnSink) next(t *testing.T) VisorTurn {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("no usage turn")
+		return VisorTurn{}
+	}
+}
+
 func (f fixture) overseen(t *testing.T, name string) wire.SessionRef {
 	t.Helper()
 	ref, err := f.rt.Start(context.Background(), runtime.Order{ID: "o-" + name}, wire.LaunchRequest{Repo: f.repo, Name: name, Agent: "fake", Prompt: "go", Overseer: "claude-1"})
@@ -102,6 +138,45 @@ func TestResultUsageAddsTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return f.inspect(t, ref).Tokens == 30 })
+}
+
+func TestResultUsageCountsCache(t *testing.T) {
+	t.Parallel()
+	f := setup(t, cached, Options{})
+	ref := f.launch(t, "APP-24", runtime.Order{ID: "o1"})
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	waitFor(t, func() bool { return f.inspect(t, ref).Tokens == 1015 })
+}
+
+func TestRuntimeSendsVisorTurn(t *testing.T) {
+	t.Parallel()
+	f := setup(t, metered, Options{})
+	sink := make(turnSink, 4)
+	f.rt.WithUsage(sink)
+	ref := f.launch(t, "APP-24", runtime.Order{ID: "o1"})
+	first := sink.next(t)
+	if first.Session != ref.ID || first.Harness != "fake" || first.Seq == 0 || first.At.IsZero() {
+		t.Fatalf("turn %+v", first)
+	}
+	if first.Usage.Input != 10 || len(first.Models) != 2 || first.Models[1].Model != "m-b" {
+		t.Fatalf("usage %+v models %+v", first.Usage, first.Models)
+	}
+	m := first.Messages
+	if len(m) != 2 || m[0].MessageID != "m1" || m[0].Input != 3 || m[1].MessageID != "m2" || m[1].CacheCreation != 20 || m[1].ParentToolUseID != "tool_9" {
+		t.Fatalf("messages %+v", m)
+	}
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	if err := f.rt.Send(context.Background(), wire.SendPayload{Session: ref, Text: "more"}); err != nil {
+		t.Fatal(err)
+	}
+	second := sink.next(t)
+	if second.Seq <= first.Seq || len(second.Messages) != 2 || second.Messages[0].Input != 3 {
+		t.Fatalf("the second turn starts with no old messages: %+v", second)
+	}
+	u, ok := f.rt.SessionUsage(context.Background(), ref.ID)
+	if !ok || u.Total.Input != 20 || u.Seq < second.Seq {
+		t.Fatalf("visor usage %+v %v", u, ok)
+	}
 }
 
 func TestInspectGivesTheLastTurnAndAnUnknownSessionIsNotFound(t *testing.T) {

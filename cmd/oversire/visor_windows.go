@@ -11,6 +11,8 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
+	"github.com/oversire/cli/runtime/oversire"
+	"github.com/oversire/cli/usage"
 )
 
 // agent-visor does not run on Windows. The daemon there has no oversire runtime.
@@ -36,6 +38,9 @@ func (*localSessions) Gate() *orca.PollGate                 { return nil }
 func (*localSessions) AccountLogins(agentaccount.Prober) agentaccount.MachineLogins { return nil }
 func (*localSessions) OnVisorEvent(func(agentvisor.Event))                          {}
 func (*localSessions) SessionAccounts() agentaccount.VisorSessions                  { return nil }
+
+func (*localSessions) OnUsage(oversire.UsageSink)           {}
+func (*localSessions) SessionUsage() usage.VisorUsageReader { return nil }
 
 func idleRuntime() runtime.Runtime { return nil }
 
