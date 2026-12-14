@@ -122,6 +122,12 @@ func (r *Routes) WithHome(h UsageHome) *Routes {
 	return r
 }
 
+// WithCoster sets the coster that prices the answer of GET /v1/usage?cost=1. Set it on home.
+func (r *Routes) WithCoster(c UsageCoster) *Routes {
+	r.coster = c
+	return r
+}
+
 // WithAccountLinks sets the map from an observed account to a defined account.
 func (r *Routes) WithAccountLinks(l AccountLinks) *Routes {
 	r.accounts = l
@@ -146,7 +152,7 @@ func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.store.Usage(req.Context(), q, r.accounts, nil)
+	page, err := r.store.Usage(req.Context(), q, r.accounts, r.coster)
 	switch {
 	case errors.Is(err, ErrBadUsageQuery):
 		server.WriteError(w, http.StatusBadRequest, err.Error())

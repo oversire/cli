@@ -263,7 +263,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic add <epic> KEY... [--project P]` | Put items in the epic. An item in another epic moves. Without `--project`, the project of the keys is used. |
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
 | `oversire epic auto-close [on\|off] [--project P]` | Show or set Epic auto-close for a project. On: the app sets an epic to done when all its items are done. Only the Mac that runs the automations does it. Off: the epic stays open. |
-| `oversire epic usage <epic> [--by item\|phase\|agent\|model\|day] [--since D] [--until D] [--json]` | Show the tokens of an epic: the epic work and all its items. `<epic>` is a tracker key or an `EPIC-` key. Default `--by item`. See "Usage totals". |
+| `oversire epic usage <epic> [--by item\|phase\|agent\|model\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an epic: the epic work and all its items. `<epic>` is a tracker key or an `EPIC-` key. Default `--by item`. See "Usage totals". |
 | `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items and the entries with their start condition. The app on this Mac runs it. |
 | `oversire queue add KEY [--runbook ID]` | Put an item in the queue lane of its project. |
 | `oversire queue rm KEY` | Take an item out of the queue. |
@@ -314,8 +314,18 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire agent account limits [ACCOUNT] [--refresh] [--json]` | Show the agent accounts of the group: the level (`▲ Warn`, `◆ High`, `■ Reached`, `ok`, `unknown`), the harness, the plan, the short id, the machines, "acknowledged", and one line for each window with the use, the reset time and "full in ~N". `--refresh` reads each machine now (time limit 40 s). `--json` prints the page. ACCOUNT filters the list: a defined account shows its linked accounts. Exit 1 on a member that is not home (it prints "mini is home"), 3 when no daemon answers. |
 | `oversire agent account limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]` | Acknowledge the level of an account until its window resets or goes higher. ACCOUNT is the full id, its last 4 or more characters, or the secret `scope/agent/KEY`. No account: all accounts. With `--window`, only the level that shows now. `--undo` removes the acknowledges. An agent session (`CLAUDE_CODE_SESSION_ID`, or `--harness` and `--session`) acknowledges as the agent. Exit 2 when ACCOUNT matches two accounts. |
 | `oversire agent account limits levels [--warn N] [--high N]` | Show or set Warn at (1 to 98) and High at (2 to 99), in percent, for the whole group. Warn at is below High at, else exit 2. The change applies at once. |
-| `oversire agent usage [NAME] [--item KEY \| --epic KEY \| --project P] [--by agent\|phase\|model\|item\|day\|session] [--since D] [--until D] [--json]` | Show the tokens of all agents, or of the agent NAME. Default `--by agent`, and `phase` with NAME. See "Usage totals". |
-| `oversire agent account usage [ACCOUNT] [--item KEY \| --epic KEY \| --project P] [--by account\|agent\|model\|phase\|day] [--since D] [--until D] [--json]` | Show the tokens of all agent accounts, or of one. ACCOUNT is a defined account (`claude:personal`), an observed account (the full id, its last 4 or more characters, or the secret `scope/agent/KEY`) or `unknown`. Default `--by account`, and `agent` with ACCOUNT. |
+| `oversire agent usage [NAME] [--item KEY \| --epic KEY \| --project P] [--by agent\|phase\|model\|item\|day\|session] [--since D] [--until D] [--cost] [--json]` | Show the tokens of all agents, or of the agent NAME. Default `--by agent`, and `phase` with NAME. See "Usage totals". |
+| `oversire agent account usage [ACCOUNT] [--item KEY \| --epic KEY \| --project P] [--by account\|agent\|model\|phase\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of all agent accounts, or of one. ACCOUNT is a defined account (`claude:personal`), an observed account (the full id, its last 4 or more characters, or the secret `scope/agent/KEY`) or `unknown`. Default `--by account`, and `agent` with ACCOUNT. |
+| `oversire agent account price ACCOUNT [--subscription FEE [--period monthly\|yearly] [--renews DAY\|MM-DD] [--weigh CARD] \| --card CARD [--discount PCT] \| --none] [--json]` | Show or set the price of an account. No flag shows the pricing, the period, the tokens, the list value and the cost. For a subscription it also shows the math: list value, fee, factor and the item with the most work. `--subscription` keeps the period, the renew day and the weigh card that the account has, unless a flag changes them. `--renews` is a day (1 to 31) for a monthly fee and `MM-DD` for a yearly fee. `--discount` is for `--card` only. An agent session may run it. |
+| `oversire agent prices ls [--json]` | Show two tables, the accounts (pricing, period, tokens, list value, estimated cost, and the fee divided by the list value) and the rate cards (models, dates, discount, accounts), then a line for each model with tokens in the last 30 days and no price on any card. |
+| `oversire agent prices show CARD [--at DATE] [--json]` | Show the row with the latest date of each model of a card, or the rows in force on `--at`, and the list of dates. |
+| `oversire agent prices set CARD MODEL [--input N] [--output N] [--write-5m N] [--write-1h N] [--cache-read N] [--from DATE] [--note TEXT]` | Change one row, or add one. Each N is USD for each 1M tokens. Without `--from`, it changes the row with the latest date of the model; a new model goes to the latest date of the card (today for an empty card). With `--from`, it uses the row of that date, or adds one. A new row needs all five prices (exit 2). It tries once more after a 409. An agent session may run it. |
+| `oversire agent prices rm CARD MODEL [--from DATE]` | Remove all rows of a model, or the row of one date. Exit 1 when no row matches. |
+| `oversire agent prices import CARD FILE\|-` | Replace the rows of a card with a `RateCard` JSON file (`-` reads stdin). It checks the card first (exit 1). The `id` in the file is absent or CARD (exit 2). A card that does not exist is made. |
+| `oversire agent prices export CARD` | Print the card as JSON, with no `updatedBy`. `export` then `import` gives the same card. |
+| `oversire agent prices card add CARD --name TEXT [--provider P] [--discount PCT] [--copy CARD2]` | Make a card, empty or a copy of CARD2. Exit 1 when the card exists. |
+| `oversire agent prices card set CARD [--name TEXT] [--provider P] [--discount PCT\|none] [--base MODEL]` | Change the fields of a card. |
+| `oversire agent prices card rm CARD` | Remove a card that no account uses (exit 1 and the account names otherwise). `anthropic-api` goes back to the built-in rows. A person only. |
 | `oversire agent secret ls [--agent A\|--account ID] [--json]` | List the secrets on the home daemon: agent or account, scope, key and set time. It never shows a value. `--account ID` lists the secrets of a defined account. |
 | `oversire agent secret set KEY (--agent A [--scope S]\|--account ID)` | Set a secret. The value comes on stdin, never in an argument. A terminal gets one line with no echo. The scope is `shared` (default) or the scope of one machine. The agent `*` is the env of all agents. `--account ID` sets a secret of a defined account (`/v1/agent-secrets/account/<id>/<KEY>`). A person only. |
 | `oversire agent secret rm KEY (--agent A [--scope S]\|--account ID)` | Remove a secret. A person only. |
@@ -350,7 +360,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
 | `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
-| `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
+| `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
 | `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
@@ -638,10 +648,26 @@ The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `u
 | `since`, `until` | RFC 3339 or `YYYY-MM-DD`. A date is the start of the day in `tz`, and a date in `until` includes that day. Default: the last 30 days. |
 | `tz` | An IANA zone for `day` and for the dates. Default: the zone of home. |
 | `limit` | 1 to 1000 groups. Default 200. `more` tells that groups were cut. |
+| `cost` | `1` adds `cost` to `total` and to each group (see "Prices"). Another value except `0` gives 400. |
 
 The account of a row is `account`, else the defined account that is linked to `observedAccount`, else `observedAccount`, else `unknown`. `epic=KEY` selects the epic item, its items by the last `epic.item_added` and `epic.item_removed` rows, its `item_links` children and the rows with `parent_item` = KEY. Groups are sorted by total tokens, and by day with `day`. 400: a bad dimension, more than two dimensions, a bad date, zone or limit, or `tree` without `item`.
 
-The commands print one row for each group with the columns `INPUT`, `CACHE WRITE` (5m and 1h), `CACHE READ`, `OUTPUT`, `TOTAL` and `MSGS`, and a total line. Numbers use `K`, `M` and `B`. `--since` takes `30d`, `7d`, `24h`, `2w`, `today`, a date or an RFC 3339 time. `--json` prints the page as the daemon gave it. A group with no agent shows `(no agent)`, with no account `unknown`, and with no project `Other`. `--cost` answers that prices are not set yet. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
+The commands print one row for each group with the columns `INPUT`, `CACHE WRITE` (5m and 1h), `CACHE READ`, `OUTPUT`, `TOTAL` and `MSGS`, and a total line. `--cost` adds `LIST` and `EST. COST` after `TOTAL`: the value at list price and the estimated cost in USD. A value with `≈` is not final (a subscription before the end of its period). A group with tokens that no card prices shows `+ N not priced` in `EST. COST`. A home with no prices prints a hint on stderr, and the table has no cost columns. Numbers use `K`, `M` and `B`. `--since` takes `30d`, `7d`, `24h`, `2w`, `today`, a date or an RFC 3339 time. `--json` prints the page as the daemon gave it. A group with no agent shows `(no agent)`, with no account `unknown`, and with no project `Other`. `--cost` answers that prices are not set yet. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
+
+### Prices
+
+Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `wire/prices.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.
+
+| Route | Access | Meaning |
+| --- | --- | --- |
+| `GET /v1/prices` | Member | `PricesPage`: the cards, the accounts with their cost in the period, the price of each agent and the models with no price. |
+| `GET /v1/prices/cards/{card}[?at=YYYY-MM-DD]` | Member | `RateCardView`. With `at`, `inForce` holds the row of that day for each model. 400 for a bad day, 404 for no card. |
+| `PUT /v1/prices/cards/{card}[?via=import]` | Member, no daemon | Body `RateCard`. The `id` in the body is absent or equal to the path (400 else). 400 for a bad card, 409 when `updatedAt` is older than the stored card. An agent may write it. `via=import` writes the action `imported`. |
+| `DELETE /v1/prices/cards/{card}` | Member, no agent | 204. 409 and the account names when an account uses the card. |
+| `GET /v1/agent-accounts/{id}/price` | Member | `AccountPriceView`: the pricing, the period, the tokens, the cost, and for a subscription `factor`, `weighedUsd` and `example`. 404 for an account that is not defined. |
+| `PUT /v1/agent-accounts/{id}/price` | Member, no daemon | Body `AccountPricing`. The `account` in the body is absent or equal to the path. 400 for a bad pricing or an unknown card, 409 when stale. An agent may write it. |
+
+`GET /v1/usage?cost=1` adds `cost` (`UsageCost`) to the total and to each group. A subscription spreads its fee over the work of its period by list value, so its cost is `provisional` until the period ends.
 
 ### Leases
 

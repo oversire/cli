@@ -255,7 +255,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runner.WithEnv(secretEnv)
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(storeRoutes)
-	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger)
+	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook)
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
@@ -297,7 +297,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage, wire.FeatureAgentDefs}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
@@ -322,6 +322,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(accRoutes.Routes()...)
 	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
+	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
 	srv.Handle(accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback })).Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)

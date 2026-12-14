@@ -32,7 +32,7 @@ const epicUsage = `usage:
   oversire epic plan --project P
   oversire epic plan <epic> [--project P]
   oversire epic auto-close [on|off] [--project P]
-  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--json]
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
 Each command takes --json, --harness H and --session ID. <epic> is the short ID, the id, the key or the title of the epic.
 Without --project, the search covers all projects.
 The state is planned, active, paused, done or canceled. The value none removes a date or the lead.
@@ -870,7 +870,7 @@ const epicHelp = `  oversire epic list [--project P]                     list th
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
   oversire epic auto-close [on|off] [--project P]      show or set: close an epic when all its items are done
-  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--json]
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an epic and its items
 `
 

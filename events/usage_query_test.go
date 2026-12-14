@@ -471,3 +471,35 @@ func TestAccountHoursFollowsLinks(t *testing.T) {
 		t.Errorf("items = %+v", items)
 	}
 }
+
+func TestUsageCostParam(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	for v, want := range map[string]bool{"": false, "0": false, "1": true, "true": true} {
+		q, err := ParseUsageQuery(url.Values{"cost": {v}}, now, time.UTC)
+		if err != nil || q.Cost != want {
+			t.Errorf("cost=%q: %v %v", v, q.Cost, err)
+		}
+	}
+	if _, err := ParseUsageQuery(url.Values{"cost": {"yes"}}, now, time.UTC); !errors.Is(err, ErrBadUsageQuery) {
+		t.Errorf("cost=yes: %v", err)
+	}
+}
+
+func TestUsageRouteCost(t *testing.T) {
+	s := open(t)
+	seed(t, s, qrow("a", t0, 7, 0, nil))
+	mux := http.NewServeMux()
+	fc := &fakeCoster{}
+	for _, r := range NewRoutes(s, nil, nil).WithHome(fakeHome{self: true}).WithCoster(fc).Routes() {
+		mux.HandleFunc(r.Pattern, r.Handle)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	q := "since=2026-01-01&until=2027-01-01"
+	if _, p := getUsage(t, srv.URL, q); p.Total.Cost != nil || fc.calls != 0 {
+		t.Fatalf("no cost param: %+v %d", p.Total.Cost, fc.calls)
+	}
+	if _, p := getUsage(t, srv.URL, q+"&cost=1"); p.Total.Cost == nil || p.Total.Cost.USD != 100 || fc.calls != 1 {
+		t.Fatalf("cost=1: %+v %d", p.Total.Cost, fc.calls)
+	}
+}

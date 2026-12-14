@@ -28,6 +28,7 @@ type Routes struct {
 	log      *slog.Logger
 	home     UsageHome
 	accounts AccountLinks
+	coster   UsageCoster
 }
 
 // NewRoutes makes the routes. notify sends a frame to the WebSocket clients (server.Server.Notify).

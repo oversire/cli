@@ -61,6 +61,13 @@ func ParseUsageQuery(v url.Values, now time.Time, homeZone *time.Location) (wire
 	default:
 		return q, badUsage("tree %q is not 1 or 0", t)
 	}
+	switch c := v.Get("cost"); c {
+	case "", "0", "false":
+	case "1", "true":
+		q.Cost = true
+	default:
+		return q, badUsage("cost %q is not 1 or 0", c)
+	}
 	loc := homeZone
 	if loc == nil {
 		loc = time.UTC

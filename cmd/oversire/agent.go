@@ -40,7 +40,7 @@ func addAgentCmd(a agentCmd) {
 }
 
 // The orders of the agent commands: ls 10 to test 14, usage 20, account ls 30 to account import 35, account price 40 (OVERSIRE-901),
-// account limits 41 to 43, account usage 50, prices 60 (OVERSIRE-901), secret ls 70 to secret rm 72.
+// account limits 41 to 43, account usage 50, prices ls 60 to prices card rm 68 (OVERSIRE-901), secret ls 70 to secret rm 72.
 func init() {
 	addFamily(family{name: "agent", order: 334, usageFn: agentUsageLines, run: (*cli).agent})
 }

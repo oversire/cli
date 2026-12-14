@@ -25,19 +25,19 @@ import (
 
 const (
 	agentUsageLine = `  oversire agent usage [NAME] [--item KEY | --epic KEY | --project P] [--by agent|phase|model|item|day|session]
-                       [--since D] [--until D] [--json]       show the tokens of an agent, or of all agents
+                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent, or of all agents
 `
 	agentAccountUsageLine = `  oversire agent account usage [ACCOUNT] [--item KEY | --epic KEY | --project P] [--by account|agent|model|phase|day]
-                       [--since D] [--until D] [--json]       show the tokens of an agent account, or of all
+                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent account, or of all
 `
-	itemUsageLine = `  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--json]
+	itemUsageLine = `  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an item by phase
 `
-	epicUsageLine = `  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--json]
+	epicUsageLine = `  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an epic and its items
 `
 	usageFlagsHelp = `--since is 30d, 7d, 24h, 2w, today, a date or an RFC 3339 time (default 30d). --until is a date or a time. A date is in your zone.
-A group with no agent shows (no agent), with no account unknown, and with no project Other. --cost needs prices, which are not set yet.
+A group with no agent shows (no agent), with no account unknown, and with no project Other. --cost adds the list value and the estimated cost (USD). A value with ≈ is not final.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 )
 
@@ -236,9 +236,6 @@ func (c *cli) usageReport(ctx context.Context, u usageCmd, args []string) error 
 		}
 		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
 	}
-	if *cost {
-		return errors.New("Prices are not set yet. Run the command without --cost.")
-	}
 	var scope usageScope
 	if u.scopeFlags {
 		n := 0
@@ -312,6 +309,9 @@ func (c *cli) usageReport(ctx context.Context, u usageCmd, args []string) error 
 	if tz := c.usageZone(); tz != "" {
 		q.Set("tz", tz)
 	}
+	if *cost {
+		q.Set("cost", "1")
+	}
 	var raw json.RawMessage
 	if err := d.call(ctx, http.MethodGet, "/v1/usage?"+q.Encode(), nil, &raw); err != nil {
 		return usageErr(err)
@@ -324,7 +324,10 @@ func (c *cli) usageReport(ctx context.Context, u usageCmd, args []string) error 
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
-	printUsage(c.out, page)
+	printUsage(c.out, page, *cost)
+	if *cost && page.Total.Cost == nil {
+		fmt.Fprintln(c.stderr(), "The home daemon does not price usage. Update it: oversire update")
+	}
 	return nil
 }
 
@@ -420,11 +423,12 @@ func usageLabel(dim, v string) string {
 	return "-"
 }
 
-func printUsage(w io.Writer, p wire.TokenUsagePage) {
+func printUsage(w io.Writer, p wire.TokenUsagePage, withCost bool) {
 	if len(p.Groups) == 0 && p.Total.Messages == 0 {
 		fmt.Fprintln(w, "No token usage in this range.")
 		return
 	}
+	withCost = withCost && p.Total.Cost != nil
 	var heads []string
 	for _, d := range p.By {
 		if d == "session" {
@@ -434,11 +438,23 @@ func printUsage(w io.Writer, p wire.TokenUsagePage) {
 		}
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	row := func(keys []string, t wire.TokenCounts, msgs int64) {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", strings.Join(keys, "\t"), tokens(t.Input), tokens(t.CacheWrite5m+t.CacheWrite1h),
-			tokens(t.CacheRead), tokens(t.Output), tokens(t.Total()), msgs)
+	row := func(keys []string, t wire.TokenCounts, cost *wire.UsageCost, msgs int64) {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s", strings.Join(keys, "\t"), tokens(t.Input), tokens(t.CacheWrite5m+t.CacheWrite1h),
+			tokens(t.CacheRead), tokens(t.Output), tokens(t.Total()))
+		if withCost {
+			list, est := "-", "-"
+			if cost != nil {
+				list, est = costCells(*cost)
+			}
+			fmt.Fprintf(tw, "\t%s\t%s", list, est)
+		}
+		fmt.Fprintf(tw, "\t%d\n", msgs)
 	}
-	fmt.Fprintf(tw, "%s\tINPUT\tCACHE WRITE\tCACHE READ\tOUTPUT\tTOTAL\tMSGS\n", strings.Join(heads, "\t"))
+	costHeads := ""
+	if withCost {
+		costHeads = "\tLIST\tEST. COST"
+	}
+	fmt.Fprintf(tw, "%s\tINPUT\tCACHE WRITE\tCACHE READ\tOUTPUT\tTOTAL%s\tMSGS\n", strings.Join(heads, "\t"), costHeads)
 	for _, g := range p.Groups {
 		var keys []string
 		for _, d := range p.By {
@@ -452,12 +468,12 @@ func printUsage(w io.Writer, p wire.TokenUsagePage) {
 				keys = append(keys, usageLabel(d, g.Key[d]))
 			}
 		}
-		row(keys, g.Tokens, g.Messages)
+		row(keys, g.Tokens, g.Cost, g.Messages)
 	}
 	if len(p.By) > 0 {
 		keys := make([]string, len(heads))
 		keys[0] = "Total"
-		row(keys, p.Total.Tokens, p.Total.Messages)
+		row(keys, p.Total.Tokens, p.Total.Cost, p.Total.Messages)
 	}
 	tw.Flush()
 	if p.More {

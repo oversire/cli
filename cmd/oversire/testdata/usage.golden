@@ -33,7 +33,7 @@ Usage:
   oversire epic close <epic> [--project P]             set an epic to done
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
-  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--json]
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an epic and its items
   oversire project north-star --project P [--set TEXT] show or set the north star of a project
   oversire project statuses|labels|people [P] [--project P]
@@ -68,7 +68,7 @@ Usage:
   oversire item parent <KEY> <PARENT|none>             set or remove the parent
   oversire item link <KEY> <URL> [--title T]           add a web link
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
-  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--json]
+  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an item by phase
   oversire intake create --project P --title T [--body-file F|-] [--priority X]
                                                        make an intake item and print its key
@@ -181,7 +181,7 @@ Usage:
   oversire agent rm NAME                               remove an agent (a person only)
   oversire agent test NAME [--json]                    run one short turn with the env of the account of an agent
   oversire agent usage [NAME] [--item KEY | --epic KEY | --project P] [--by agent|phase|model|item|day|session]
-                       [--since D] [--until D] [--json]       show the tokens of an agent, or of all agents
+                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent, or of all agents
   oversire agent account ls [--json]                   list the defined accounts, their secrets and their agents
   oversire agent account show ID [--json]              show an account and the env that a session gets
   oversire agent account set ID [--provider P] [--login subscription|oauth|api_key] [--secret-key KEY] [--base-url URL]
@@ -200,7 +200,7 @@ Usage:
   oversire agent account limits levels [--warn N] [--high N]
                                                        show or set Warn at and High at, in percent
   oversire agent account usage [ACCOUNT] [--item KEY | --epic KEY | --project P] [--by account|agent|model|phase|day]
-                       [--since D] [--until D] [--json]       show the tokens of an agent account, or of all
+                       [--since D] [--until D] [--cost] [--json]       show the tokens of an agent account, or of all
   oversire agent secret ls [--agent A|--account ID] [--json]
                                                        list the secrets (keys only, never a value)
   oversire agent secret set KEY (--agent A [--scope S]|--account ID)

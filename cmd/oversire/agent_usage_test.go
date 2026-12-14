@@ -109,9 +109,6 @@ func TestAgentUsageRefusals(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	if _, err := run("agent", "usage", "--cost"); err == nil || exitCode(err) != -1 || !strings.Contains(err.Error(), "not set yet") {
-		t.Errorf("cost: %v", err)
-	}
 }
 
 func TestAgentUsageSince(t *testing.T) {
@@ -319,4 +316,16 @@ func TestAgentCmdRegistry(t *testing.T) {
 			f()
 		}()
 	}
+}
+
+func TestItemEpicTokensCost(t *testing.T) {
+	_, d, run := newUsageCLI(t, wire.TokenUsagePage{})
+	if _, err := run("item", "usage", "OVERSIRE-859", "--cost"); err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, d.last(t), "item=OVERSIRE-859&by=phase&cost=1&tz=Europe/Berlin")
+	if _, err := run("epic", "usage", "OVERSIRE-844", "--cost"); err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, d.last(t), "epic=OVERSIRE-844&by=item&cost=1&tz=Europe/Berlin")
 }
