@@ -598,6 +598,36 @@
       "kind": "outward"
     },
     {
+      "cli": "excluded",
+      "id": "prices.card",
+      "kind": "read",
+      "reason": "copy of `agent prices show`"
+    },
+    {
+      "cli": "excluded",
+      "id": "prices.list",
+      "kind": "read",
+      "reason": "copy of `agent prices ls`"
+    },
+    {
+      "cli": "excluded",
+      "id": "prices.removeCard",
+      "kind": "settings",
+      "reason": "copy of `agent prices rm`"
+    },
+    {
+      "cli": "excluded",
+      "id": "prices.saveCard",
+      "kind": "settings",
+      "reason": "copy of `agent prices set`"
+    },
+    {
+      "cli": "excluded",
+      "id": "prices.setAccount",
+      "kind": "settings",
+      "reason": "copy of `agent account price`"
+    },
+    {
       "cli": "allowed",
       "id": "project.addLabel",
       "kind": "change"
