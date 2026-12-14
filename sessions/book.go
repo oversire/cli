@@ -400,6 +400,25 @@ func (b *Book) ByKey(runtime, key string) (wire.DaemonSession, bool) {
 	return wire.DaemonSession{}, false
 }
 
+// ByHarness gives the session with that harness session id, the newest UpdatedAt first. It includes an ended session that the book keeps.
+func (b *Book) ByHarness(harnessSession string) (wire.DaemonSession, bool) {
+	if harnessSession == "" {
+		return wire.DaemonSession{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var best *entry
+	for _, e := range b.byID {
+		if e.s.HarnessSession == harnessSession && (best == nil || e.s.UpdatedAt.After(best.s.UpdatedAt)) {
+			best = e
+		}
+	}
+	if best == nil {
+		return wire.DaemonSession{}, false
+	}
+	return copySession(best.s), true
+}
+
 // Unkey frees the start key of the session with the id or terminal ref. A stopped session can close late.
 func (b *Book) Unkey(ref string) {
 	b.mu.Lock()

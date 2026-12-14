@@ -53,6 +53,7 @@ import (
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
+	"github.com/oversire/cli/usage"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
@@ -118,6 +119,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	screen := orca.NewScreen(orcaCLI)
 	userHome, _ := os.UserHomeDir()
 	files := questions.NewFiles(filepath.Join(userHome, ".claude", "projects"), screen)
+	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows, Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
+		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), StatePath: filepath.Join(data, "usage-state.json"),
+		Backfill: 30 * 24 * time.Hour, Log: c.log})
 	apStore := approve.NewStore(c.paths.Approvals(), time.Now)
 	asks := questions.NewChannel(book, screen, files, hints, time.Now).WithEvents(capt)
 	kg := keepgoing.NewDriver(apStore, asks, book, capt, approve.NewSwitches(c.paths.ApprovalSwitches()), time.Now)
@@ -495,6 +499,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
+	}
+	// A daemon with a home override (a test or a second daemon) does not read the transcripts of the user.
+	if c.home != "" && config.Home() == "" {
+		tasks = append(tasks, usageCapture.Run)
 	}
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)

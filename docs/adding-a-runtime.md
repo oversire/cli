@@ -82,7 +82,11 @@ Each session of the runtime gives event rows (see `oversire/docs/events.md`). Th
 - A runtime with its own event stream (as the hooks of a harness) can write richer rows. Give the session the source `hook`, so that the book rows stop for it. Write `turn.started` and `turn.ended` with the same `corr`, and `wait.started` and `wait.ended` with the same `corr`. Fold tool calls into the counts of `turn.ended`. Do not write one row for each tool call.
 - A new kind goes into `oversire/Contract/schema/event-kinds.json` first. `scripts/event-kinds-check.sh` fails on a kind that is not in the catalog.
 
-## 8. Test
+## 8. Usage
+
+The daemon writes one usage row for each model message. A runtime whose harness writes transcripts needs a reader in `usage/` (Claude has `usage/claude.go`). A runtime with no transcript sends usage rows from its own event stream.
+
+## 9. Test
 
 - Record the output of the runtime CLI into `runtime/<name>/testdata/`, as `runtime/orca/testdata/` does. The tests replay it through a fake runner.
 - `runtime/routes_test.go` runs the routes against a small fake runtime. Add a case for each new part.

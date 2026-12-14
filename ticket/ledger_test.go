@@ -108,3 +108,18 @@ func TestLedgerCurrent(t *testing.T) {
 		t.Fatalf("no session: %q", k)
 	}
 }
+
+func TestLedgerBySession(t *testing.T) {
+	l := NewLedger(t.TempDir())
+	t0 := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
+	l.Add(SessionRecord{Key: "B-2", Harness: "claude", Session: "s1", Role: "plan", At: t0.Add(time.Hour)})
+	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s1", Role: "new", At: t0})
+	l.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "s2", Role: "work", At: t0})
+	got, err := l.BySession()
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	if s1 := got["s1"]; len(s1) != 2 || s1[0].Key != "A-1" || s1[1].Key != "B-2" {
+		t.Fatal(s1)
+	}
+}

@@ -646,3 +646,20 @@ func TestCopySessionCopiesAuto(t *testing.T) {
 		t.Fatalf("All shares Auto: %+v", again.Auto)
 	}
 }
+
+func TestBookByHarness(t *testing.T) {
+	b, _ := newBook("")
+	st := wire.PhaseWorking
+	b.Apply(Patch{ID: "old", Source: SourceHook, At: at(0), HarnessSession: ptr("h1"), State: &st})
+	b.Apply(Patch{ID: "new", Source: SourceHook, At: at(time.Minute), HarnessSession: ptr("h1"), State: &st})
+	b.Apply(Patch{ID: "other", Source: SourceHook, At: at(time.Hour), HarnessSession: ptr("h2"), State: &st})
+	if s, ok := b.ByHarness("h1"); !ok || s.ID != "new" {
+		t.Fatal(s.ID, ok)
+	}
+	if _, ok := b.ByHarness("h3"); ok {
+		t.Fatal("unknown session found")
+	}
+	if _, ok := b.ByHarness(""); ok {
+		t.Fatal("empty id found")
+	}
+}

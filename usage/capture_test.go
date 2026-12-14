@@ -1,0 +1,390 @@
+package usage
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+)
+
+var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+type memStore struct {
+	mu   sync.Mutex
+	rows map[string]wire.TokenUsage
+	n    int
+}
+
+func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rows == nil {
+		m.rows = map[string]wire.TokenUsage{}
+	}
+	var out []wire.TokenUsage
+	for _, r := range rows {
+		r, err := events.NormalizeUsage(r)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := m.rows[r.ID]; !ok {
+			m.rows[r.ID] = r
+			out = append(out, r)
+		}
+	}
+	m.n++
+	return out, nil
+}
+
+type fakeBook map[string]wire.DaemonSession
+
+func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }
+
+type fakeLedger map[string][]ticket.SessionRecord
+
+func (l fakeLedger) BySession() (map[string][]ticket.SessionRecord, error) { return l, nil }
+
+type fakePlaces struct{ calls []events.Hint }
+
+func (p *fakePlaces) Item(h events.Hint) string {
+	p.calls = append(p.calls, h)
+	r := events.NewResolver(nil, nil)
+	return r.Item(h)
+}
+
+type fakeLogins map[string]string
+
+func (l fakeLogins) LoginAccount(harness, home string) (string, bool) {
+	id, ok := l[harness+"/"+home]
+	return id, ok
+}
+
+type rig struct {
+	t        *testing.T
+	root     string
+	store    *memStore
+	book     fakeBook
+	ledger   fakeLedger
+	places   *fakePlaces
+	logins   fakeLogins
+	clock    time.Time
+	statePth string
+}
+
+func newRig(t *testing.T) *rig {
+	dir := t.TempDir()
+	return &rig{t: t, root: filepath.Join(dir, "projects"), store: &memStore{}, book: fakeBook{}, ledger: fakeLedger{},
+		places: &fakePlaces{}, logins: fakeLogins{}, clock: now, statePth: filepath.Join(dir, "usage-state.json")}
+}
+
+func (r *rig) capture() *Capture {
+	return NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Ledger: r.ledger, Places: r.places, Logins: r.logins,
+		Machine: "mini", Projects: r.root, StatePath: r.statePth, Backfill: 30 * 24 * time.Hour, Clock: func() time.Time { return r.clock }})
+}
+
+func line(session, id string, out int, at time.Time, cwd string) string {
+	b, _ := json.Marshal(map[string]any{"type": "assistant", "sessionId": session, "cwd": cwd, "gitBranch": "main",
+		"timestamp": at.Format(time.RFC3339Nano),
+		"message":   map[string]any{"id": id, "model": "claude-opus-4-7", "usage": map[string]any{"input_tokens": 1, "output_tokens": out}}})
+	return string(b) + "\n"
+}
+
+// write appends lines to a transcript and sets its mtime.
+func (r *rig) write(rel string, mtime time.Time, lines ...string) string {
+	p := filepath.Join(r.root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, l := range lines {
+		f.WriteString(l)
+	}
+	f.Close()
+	os.Chtimes(p, mtime, mtime)
+	return p
+}
+
+func (r *rig) scan(c *Capture, backfill bool) {
+	r.t.Helper()
+	if err := c.scan(context.Background(), backfill); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *rig) row(id string) wire.TokenUsage {
+	r.t.Helper()
+	u, ok := r.store.rows["claude:"+id]
+	if !ok {
+		r.t.Fatalf("no row %s in %d rows", id, len(r.store.rows))
+	}
+	return u
+}
+
+const sess = "s-1"
+
+func TestCaptureItemOrder(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	r.ledger[sess] = []ticket.SessionRecord{
+		{Key: "L-1", Session: sess, Role: "plan", At: at.Add(-time.Minute)},
+		{Key: "L-2", Session: sess, Role: "work", At: at.Add(time.Minute)},
+	}
+	r.book[sess] = wire.DaemonSession{Key: "work:B-3", Runtime: "orca", Profile: "main", Cwd: "/x/.wt/W-4/cli"}
+	p := r.write("-p/"+sess+".jsonl", now.Add(-time.Hour),
+		line(sess, "m1", 5, at, "/x/.wt/C-5/cli"),
+		line(sess, "m2", 5, at.Add(2*time.Minute), "/x/.wt/C-5/cli"))
+	c := r.capture()
+	r.scan(c, false)
+	if u := r.row("m1"); u.Item != "L-1" || u.Role != "plan" {
+		t.Fatalf("the ledger record at the message time: %+v", u)
+	}
+	if u := r.row("m2"); u.Item != "L-2" || u.Role != "work" {
+		t.Fatalf("the newer ledger record: %+v", u)
+	}
+
+	// The ledger has no record before the message: the book key wins over the cwd.
+	r2 := newRig(t)
+	r2.ledger[sess] = []ticket.SessionRecord{{Key: "L-9", Session: sess, Role: "work", At: at.Add(time.Hour)}}
+	r2.book[sess] = wire.DaemonSession{Key: "work:B-3", Cwd: "/x/.wt/W-4/cli"}
+	r2.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x/.wt/C-5/cli"))
+	r2.scan(r2.capture(), false)
+	if u := r2.row("m1"); u.Item != "B-3" || u.Role != "work" {
+		t.Fatalf("the book key: %+v", u)
+	}
+
+	// No book session: the cwd gives the item.
+	r3 := newRig(t)
+	r3.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x/.wt/C-5/cli"))
+	r3.scan(r3.capture(), false)
+	if u := r3.row("m1"); u.Item != "C-5" || u.Project != "c" {
+		t.Fatalf("the cwd: %+v", u)
+	}
+	_ = p
+}
+
+func TestCaptureTaskKeyWinsOverLedger(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	r.ledger[sess] = []ticket.SessionRecord{{Key: "L-1", Session: sess, Role: "work", At: at.Add(-time.Minute)}}
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x"))
+	sub := "-p/" + sess + "/subagents/agent-a1"
+	r.write(sub+".jsonl", now.Add(-time.Hour), line(sess, "sm1", 7, at, "/x"))
+	r.write(sub+".meta.json", now.Add(-time.Hour), `{"agentType":"general-purpose","description":"Implement T-77 the parser"}`)
+	r.scan(r.capture(), false)
+	u := r.row("sm1")
+	if u.Item != "T-77" || u.Subagent != "a1" || u.SubagentType != "general-purpose" || u.Phase != wire.UsageWork || u.Role != "work" {
+		t.Fatalf("%+v", u)
+	}
+	m := r.row("m1")
+	if m.Item != "L-1" || m.Subagent != "" || m.Phase != wire.UsageOrchestration {
+		t.Fatalf("a work session with a work subagent is orchestration: %+v", m)
+	}
+}
+
+func TestCaptureBatchPlanGivesNoLedgerItem(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	r.ledger[sess] = []ticket.SessionRecord{
+		{Key: "A-1", Session: sess, Role: "plan", At: at.Add(-time.Minute)},
+		{Key: "A-2", Session: sess, Role: "plan", At: at.Add(-time.Minute + 5*time.Millisecond)},
+	}
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x"))
+	r.scan(r.capture(), false)
+	if u := r.row("m1"); u.Item != "" {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestCaptureAccount(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	r.logins["claude/user"] = "acct-login"
+	r.book["s-book"] = wire.DaemonSession{Account: "acct-book", Runtime: "oversire", Profile: "main"}
+	r.write("-p/s-book.jsonl", now.Add(-time.Hour), line("s-book", "b1", 5, at, "/x"))
+	r.write("-p/s-free.jsonl", now.Add(-time.Hour), line("s-free", "f1", 5, at, "/x"))
+	r.scan(r.capture(), false)
+	if u := r.row("b1"); u.ObservedAccount != "acct-book" || u.Account != "" || u.Runtime != "oversire" || u.Agent != "main" {
+		t.Fatalf("%+v", u)
+	}
+	if u := r.row("f1"); u.ObservedAccount != "acct-login" {
+		t.Fatalf("a live read uses the login: %+v", u)
+	}
+
+	r2 := newRig(t)
+	r2.logins["claude/user"] = "acct-login"
+	r2.write("-p/s-free.jsonl", now.Add(-time.Hour), line("s-free", "f1", 5, at, "/x"))
+	r2.scan(r2.capture(), true)
+	if u := r2.row("f1"); u.ObservedAccount != "" {
+		t.Fatalf("a backfill read has no account: %+v", u)
+	}
+}
+
+func TestCaptureIdempotent(t *testing.T) {
+	r := newRig(t)
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Hour), "/x"))
+	r.scan(r.capture(), false)
+	os.Remove(r.statePth)
+	r.scan(r.capture(), false)
+	if len(r.store.rows) != 1 {
+		t.Fatal(len(r.store.rows))
+	}
+}
+
+func TestCaptureResumesFromState(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Minute)
+	p := r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"), line(sess, "m2", 5, at, "/x"))
+	r.scan(r.capture(), false)
+	if len(r.store.rows) != 1 {
+		t.Fatalf("the last message is held: %d rows", len(r.store.rows))
+	}
+	r.write("-p/"+sess+".jsonl", at.Add(time.Minute), line(sess, "m3", 5, at, "/x"))
+	r.store.n = 0
+	r.scan(r.capture(), false)
+	if len(r.store.rows) != 2 {
+		t.Fatalf("m2 is complete and m3 is held: %d rows", len(r.store.rows))
+	}
+	st, _ := os.Stat(p)
+	var s captureState
+	b, _ := os.ReadFile(r.statePth)
+	json.Unmarshal(b, &s)
+	if got := s.Files[p]; got.Size != st.Size() || got.Offset >= got.Size || got.Offset == 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCaptureBackfillSkipsOld(t *testing.T) {
+	r := newRig(t)
+	old := now.Add(-40 * 24 * time.Hour)
+	r.write("-p/old.jsonl", old, line("old", "o1", 5, old, "/x"))
+	r.write("-p/new.jsonl", now.Add(-time.Hour), line("new", "n1", 5, now.Add(-time.Hour), "/x"))
+	c := r.capture()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- c.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b, _ := os.ReadFile(r.statePth)
+		var s captureState
+		json.Unmarshal(b, &s)
+		if !s.Backfilled.IsZero() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no backfill mark")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if len(r.store.rows) != 1 {
+		t.Fatalf("%d rows", len(r.store.rows))
+	}
+	if _, ok := r.store.rows["claude:o1"]; ok {
+		t.Fatal("an old file gives rows")
+	}
+	n := r.store.n
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	go func() { done <- c.Run(ctx2) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel2()
+	<-done
+	if r.store.n != n {
+		t.Fatal("a second backfill ran")
+	}
+}
+
+func TestCaptureFinalAfterQuiet(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Minute)
+	r.clock = now
+	r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"))
+	c := r.capture()
+	r.scan(c, false)
+	if len(r.store.rows) != 0 {
+		t.Fatal("the last message is held")
+	}
+	r.clock = now.Add(5 * time.Minute)
+	r.scan(c, false)
+	if len(r.store.rows) != 0 {
+		t.Fatal("still not quiet")
+	}
+	r.clock = now.Add(11 * time.Minute)
+	r.scan(c, false)
+	if len(r.store.rows) != 1 {
+		t.Fatalf("%d rows", len(r.store.rows))
+	}
+}
+
+func TestCaptureNoItem(t *testing.T) {
+	r := newRig(t)
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Hour), "/Users/me/misc"))
+	r.scan(r.capture(), false)
+	u := r.row("m1")
+	if u.Item != "" || u.Project != "" || u.Repo != "/Users/me/misc" || u.Phase != wire.UsageOther {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestCaptureReplacedFile(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	p := r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"), line(sess, "m2", 5, at, "/x"), line(sess, "m3", 5, at, "/x"))
+	c := r.capture()
+	r.scan(c, false)
+	os.Remove(p)
+	r.write("-p/"+sess+".jsonl", at.Add(time.Minute), line(sess, "m1", 5, at, "/x"), line(sess, "m9", 5, at, "/x"))
+	r.clock = now.Add(time.Hour)
+	r.scan(c, false)
+	if len(r.store.rows) != 4 {
+		t.Fatalf("%d rows", len(r.store.rows))
+	}
+	r.row("m9")
+}
+
+func TestCaptureSync(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Minute)
+	r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"))
+	r.write("-p/"+sess+"/subagents/agent-a1.jsonl", at, line(sess, "s1", 5, at, "/x"))
+	c := r.capture()
+	if err := c.Sync(context.Background(), sess, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.store.rows) != 1 {
+		t.Fatalf("only the main file is final: %d rows", len(r.store.rows))
+	}
+	r.row("m1")
+	if err := c.Sync(context.Background(), sess, "*"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.store.rows) != 2 {
+		t.Fatalf("%d rows", len(r.store.rows))
+	}
+	if err := c.Sync(context.Background(), "no-such", "*"); err == nil {
+		t.Fatal("no error for a missing session")
+	}
+}
+
+func TestRepoOf(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, ".wt", "K-1", "cli", "sub")
+	os.MkdirAll(cwd, 0o755)
+	os.MkdirAll(filepath.Join(root, ".wt", "K-1", "cli", ".git"), 0o755)
+	if got, want := repoOf(cwd), filepath.Join(root, ".wt", "K-1", "cli"); got != want {
+		t.Fatal(got, want)
+	}
+	if got := repoOf("/plain/dir"); got != "/plain/dir" {
+		t.Fatal(got)
+	}
+}

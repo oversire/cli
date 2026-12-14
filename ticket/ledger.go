@@ -118,6 +118,30 @@ func (l *Ledger) Items(session string) ([]string, error) {
 	return out, nil
 }
 
+// BySession gives the records of all tickets by harness session, oldest first, with Key set.
+// A bad file is skipped.
+func (l *Ledger) BySession() (map[string][]SessionRecord, error) {
+	names, err := filepath.Glob(filepath.Join(l.dir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]SessionRecord{}
+	for _, n := range names {
+		f, err := l.read(strings.TrimSuffix(filepath.Base(n), ".json"))
+		if err != nil {
+			continue
+		}
+		for _, s := range f.Sessions {
+			s.Key = f.Key
+			out[s.Session] = append(out[s.Session], s)
+		}
+	}
+	for _, rs := range out {
+		sort.SliceStable(rs, func(i, j int) bool { return rs[i].At.Before(rs[j].At) })
+	}
+	return out, nil
+}
+
 // Current gives the ticket that a session works on: the newest open record with role work, else the newest open record.
 // It gives "" when the session has no open record.
 func (l *Ledger) Current(session string) (string, error) {

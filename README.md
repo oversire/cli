@@ -602,6 +602,10 @@ The git watcher reads the repos of the runtimes and the checkouts in the folder 
 
 A row gets its item from the session key, then the `.wt/<key>/` path, then the branch, then the `Item:` trailer of a commit. The actor of a human row is the `git config --global user.email` of the machine. The queue rows (`queue.picked`, `queue.held`) come from the app.
 
+### Usage capture
+
+The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `usage`, OVERSIRE-877) and writes one usage row for each model message to the `usage` table of `events.db`. It reads main sessions and subagents, for Orca, `oversire` and hand-started sessions alike. A message id gives one row: the last line of the id holds the final counts. The reader holds back the last message of a file until the file is quiet for 10 min, or until `Capture.Sync` reads it. Each row gets its item from the task of the subagent, the ticket ledger (`<config>/tickets`), the session key and the cwd, in that order. It gets the phase (`plan`, `specCheck`, `work`, `review`, `orchestration`, `other`) from the table in `usage/phase.go`. The first start reads the files of the last 30 days. The offsets are in `<data>/usage-state.json`. To read again, stop the daemon, delete that file and start it: the store drops the repeats. A daemon with `OVERSIRE_DAEMON_HOME` does not read the transcripts.
+
 ### Leases
 
 The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. One app of the group holds the lease `automations` and runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
