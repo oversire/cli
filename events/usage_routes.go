@@ -146,7 +146,7 @@ func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	page, err := r.store.Usage(req.Context(), q, r.accounts)
+	page, err := r.store.Usage(req.Context(), q, r.accounts, nil)
 	switch {
 	case errors.Is(err, ErrBadUsageQuery):
 		server.WriteError(w, http.StatusBadRequest, err.Error())

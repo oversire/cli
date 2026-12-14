@@ -1,0 +1,299 @@
+package prices
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/wire"
+)
+
+const maxUnpricedModels = 20
+
+// PeriodUsage gives the cells of one defined account in a period (*events.Store).
+type PeriodUsage interface {
+	AccountHours(ctx context.Context, account string, links events.AccountLinks, since, until time.Time) ([]events.UsageCell, error)
+}
+
+type factorKey struct {
+	account string
+	since   int64
+}
+
+type factorVal struct {
+	factor, weighed, list float64
+}
+
+// Engine prices cells for one point in time. Make one for each request: it keeps the factors that it reads.
+type Engine struct {
+	cards   map[string]*Card
+	pricing map[string]wire.AccountPricing
+	usage   PeriodUsage
+	links   events.AccountLinks
+	zone    *time.Location
+	now     time.Time
+
+	mu      sync.Mutex
+	factors map[factorKey]factorVal
+}
+
+// NewEngine makes an engine. The built-in card is there unless a record has its id. A card or a pricing that fails its check
+// is skipped and logged: old bad data must not stop a route.
+func NewEngine(cards []wire.RateCard, pricing []wire.AccountPricing, usage PeriodUsage, links events.AccountLinks, zone *time.Location, now time.Time) (*Engine, error) {
+	if zone == nil {
+		zone = time.UTC
+	}
+	e := &Engine{cards: map[string]*Card{}, pricing: map[string]wire.AccountPricing{}, usage: usage, links: links, zone: zone, now: now,
+		factors: map[factorKey]factorVal{}}
+	if !slices.ContainsFunc(cards, func(c wire.RateCard) bool { return c.ID == wire.BuiltInCard }) {
+		cards = append([]wire.RateCard{AnthropicAPI}, cards...)
+	}
+	for _, rc := range cards {
+		c, err := NewCard(rc)
+		if err != nil {
+			slog.Warn("prices: skip a rate card", "card", rc.ID, "err", err)
+			continue
+		}
+		e.cards[rc.ID] = c
+	}
+	for _, p := range pricing {
+		if err := p.Check(); err != nil {
+			slog.Warn("prices: skip a pricing", "account", p.Account, "err", err)
+			continue
+		}
+		e.pricing[p.Account] = p
+	}
+	return e, nil
+}
+
+func (e *Engine) weighCard(p wire.AccountPricing) *Card {
+	if p.WeighCard == "" {
+		return e.cards[wire.BuiltInCard]
+	}
+	return e.cards[p.WeighCard]
+}
+
+type tally struct {
+	parts       CostParts
+	list        float64
+	provisional bool
+	unTokens    int64
+	unModels    map[string]bool
+}
+
+func (t *tally) add(o tally) {
+	t.parts.Add(o.parts)
+	t.list += o.list
+	t.provisional = t.provisional || o.provisional
+	t.unTokens += o.unTokens
+	for m := range o.unModels {
+		if t.unModels == nil {
+			t.unModels = map[string]bool{}
+		}
+		t.unModels[m] = true
+	}
+}
+
+// round6 rounds half away from zero to 6 decimals. It gives no negative zero.
+func round6(v float64) float64 {
+	r := math.Round(v*1e6) / 1e6
+	if r == 0 {
+		return 0
+	}
+	return r
+}
+
+func (t tally) cost() wire.UsageCost {
+	c := wire.UsageCost{USD: round6(t.parts.Sum()), ListUSD: round6(t.list), Provisional: t.provisional, UnpricedTokens: t.unTokens,
+		ByKind: &wire.CostKinds{Input: round6(t.parts.Input), Output: round6(t.parts.Output), CacheRead: round6(t.parts.CacheRead),
+			CacheWrite5m: round6(t.parts.CacheWrite5m), CacheWrite1h: round6(t.parts.CacheWrite1h)}}
+	for m := range t.unModels {
+		c.UnpricedModels = append(c.UnpricedModels, m)
+	}
+	slices.Sort(c.UnpricedModels)
+	if len(c.UnpricedModels) > maxUnpricedModels {
+		c.UnpricedModels = c.UnpricedModels[:maxUnpricedModels]
+	}
+	return c
+}
+
+func unpriced(t wire.TokenCounts, model string) tally {
+	out := tally{unTokens: t.Total()}
+	if model != "" {
+		out.unModels = map[string]bool{model: true}
+	}
+	return out
+}
+
+// Cost prices the cells. It gives the cost of all cells and of each group (a cell with Group -1 is in the total only).
+// Each money value has 6 decimals: round half away from zero, once for each sum.
+func (e *Engine) Cost(ctx context.Context, cells []events.UsageCell, groups int) (total wire.UsageCost, byGroup []wire.UsageCost, err error) {
+	var all tally
+	parts := make([]tally, groups)
+	for _, c := range cells {
+		t, err := e.cell(ctx, c)
+		if err != nil {
+			return wire.UsageCost{}, nil, err
+		}
+		all.add(t)
+		if c.Group >= 0 && c.Group < groups {
+			parts[c.Group].add(t)
+		}
+	}
+	byGroup = make([]wire.UsageCost, groups)
+	for i, t := range parts {
+		byGroup[i] = t.cost()
+	}
+	return all.cost(), byGroup, nil
+}
+
+func (e *Engine) cell(ctx context.Context, c events.UsageCell) (tally, error) {
+	p, ok := e.pricing[c.Account]
+	if c.Account == "" || !ok {
+		return unpriced(c.Tokens, ""), nil
+	}
+	day := c.Hour.In(e.zone)
+	switch p.Kind {
+	case wire.PricingCard:
+		card := e.cards[p.Card]
+		if card == nil {
+			return unpriced(c.Tokens, c.Model), nil
+		}
+		list, ok := card.List(c.Model, day, c.Tokens)
+		if !ok {
+			return unpriced(c.Tokens, c.Model), nil
+		}
+		return tally{parts: list.Scale(discount(card.card.DiscountPct) * discount(p.DiscountPct)), list: list.Sum()}, nil
+	case wire.PricingSubscription:
+		card := e.weighCard(p)
+		if card == nil {
+			return unpriced(c.Tokens, c.Model), nil
+		}
+		f, err := e.factor(ctx, c.Account, p, c.Hour)
+		if err != nil {
+			return tally{}, err
+		}
+		weighed, listed := card.weighParts(c.Model, day, c.Tokens)
+		t := tally{parts: weighed.Scale(f.factor)}
+		_, until := Period(p, c.Hour, e.zone)
+		t.provisional = until.After(e.now)
+		if listed {
+			t.list = weighed.Sum()
+		} else {
+			t.unModels = map[string]bool{c.Model: true}
+		}
+		return t, nil
+	}
+	return unpriced(c.Tokens, ""), nil
+}
+
+func discount(pct *float64) float64 {
+	if pct == nil {
+		return 1
+	}
+	return 1 - *pct/100
+}
+
+// Factor gives the factor of the subscription period that holds at: the fee divided by the weighed value of all rows of
+// the account in that period. weighedUsd and listUsd are the weighed value and the list value of those rows. An account
+// with no subscription gives zeros. A period with no rows gives factor 0.
+func (e *Engine) Factor(ctx context.Context, account string, at time.Time) (factor, weighedUsd, listUsd float64, since, until time.Time, err error) {
+	p, ok := e.pricing[account]
+	if !ok || p.Kind != wire.PricingSubscription {
+		return 0, 0, 0, time.Time{}, time.Time{}, nil
+	}
+	f, err := e.factor(ctx, account, p, at)
+	since, until = Period(p, at, e.zone)
+	return f.factor, f.weighed, f.list, since, until, err
+}
+
+func (e *Engine) factor(ctx context.Context, account string, p wire.AccountPricing, at time.Time) (factorVal, error) {
+	since, until := Period(p, at, e.zone)
+	key := factorKey{account, since.UnixMilli()}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if f, ok := e.factors[key]; ok {
+		return f, nil
+	}
+	var f factorVal
+	card := e.weighCard(p)
+	if card != nil && e.usage != nil {
+		cells, err := e.usage.AccountHours(ctx, account, e.links, since, until)
+		if err != nil {
+			return f, err
+		}
+		for _, c := range cells {
+			w, listed := card.weighParts(c.Model, c.Hour.In(e.zone), c.Tokens)
+			f.weighed += w.Sum()
+			if listed {
+				f.list += w.Sum()
+			}
+		}
+	}
+	if f.weighed > 0 && p.Fee != nil {
+		f.factor = *p.Fee / f.weighed
+	}
+	e.factors[key] = f
+	return f, nil
+}
+
+var modelAliases = []string{"opus", "sonnet", "haiku", "fable"}
+
+// AgentPrice gives the price of an agent: the pricing of its account and the row of its model on day. The model of an
+// alias (opus, sonnet, haiku, fable) comes from the models of the account, else from the row of the card with the latest
+// validFrom among the models that start with claude-<alias>-. The factor is not set: it needs the usage.
+func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time.Time) wire.AgentPriceView {
+	v := wire.AgentPriceView{Agent: a.Name, Account: a.Account, Kind: wire.PricingNone}
+	p, ok := e.pricing[a.Account]
+	if a.Account == "" || !ok {
+		return v
+	}
+	var card *Card
+	switch p.Kind {
+	case wire.PricingCard:
+		v.Kind, v.Card, v.DiscountPct, card = p.Kind, p.Card, p.DiscountPct, e.cards[p.Card]
+	case wire.PricingSubscription:
+		v.Kind, v.Fee, card = p.Kind, p.Fee, e.weighCard(p)
+		v.Period = p.Period
+		if v.Period == "" {
+			v.Period = wire.PeriodMonthly
+		}
+	default:
+		return v
+	}
+	if a.Model == "" {
+		return v
+	}
+	day = day.In(e.zone)
+	v.Model = a.Model
+	if alias := wire.NormalModel(a.Model); slices.Contains(modelAliases, alias) {
+		switch {
+		case def != nil && def.Models[alias] != "":
+			v.Model = def.Models[alias]
+		case card != nil:
+			if r, ok := card.latest("claude-"+alias+"-", day); ok {
+				v.Model = r.Model
+			}
+		}
+	}
+	if card != nil {
+		if r, ok := card.Row(v.Model, day); ok {
+			v.Row = &r
+		}
+	}
+	return v
+}
+
+// listed tells whether any card has a row for the model.
+func (e *Engine) listed(model string, day time.Time) bool {
+	for _, c := range e.cards {
+		if _, ok := c.Row(model, day.In(e.zone)); ok {
+			return true
+		}
+	}
+	return false
+}

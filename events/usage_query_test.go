@@ -33,7 +33,7 @@ func seed(t *testing.T, s *Store, rows ...wire.TokenUsage) {
 
 func usageOf(t *testing.T, s *Store, q wire.UsageQuery) wire.TokenUsagePage {
 	t.Helper()
-	p, err := s.Usage(context.Background(), q, nil)
+	p, err := s.Usage(context.Background(), q, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestUsageQueryRefuses(t *testing.T) {
 		vals, _ := url.ParseQuery(v)
 		q, err := ParseUsageQuery(vals, now, time.UTC)
 		if err == nil {
-			_, err = s.Usage(context.Background(), q, nil)
+			_, err = s.Usage(context.Background(), q, nil, nil)
 		}
 		if !errors.Is(err, ErrBadUsageQuery) {
 			t.Errorf("%s: %v", v, err)
@@ -176,7 +176,7 @@ func TestUsageQueryAccount(t *testing.T) {
 	seed(t, s, qrow("a", t0, 1, 0, func(r *wire.TokenUsage) { r.Account, r.ObservedAccount = "claude:btd", "claude-x" }),
 		qrow("b", t0, 2, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-y" }), qrow("c", t0, 4, 0, nil),
 		qrow("d", t0, 8, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-z" }))
-	p, err := s.Usage(context.Background(), wire.UsageQuery{By: []string{"account"}}, fakeLinks{"claude-z": "claude:linked"})
+	p, err := s.Usage(context.Background(), wire.UsageQuery{By: []string{"account"}}, fakeLinks{"claude-z": "claude:linked"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,11 +184,11 @@ func TestUsageQueryAccount(t *testing.T) {
 	if len(g) != 4 || g["claude:btd"] != 1 || g["claude-y"] != 2 || g["unknown"] != 4 || g["claude:linked"] != 8 {
 		t.Fatalf("%v", g)
 	}
-	p, _ = s.Usage(context.Background(), wire.UsageQuery{Account: "unknown"}, nil)
+	p, _ = s.Usage(context.Background(), wire.UsageQuery{Account: "unknown"}, nil, nil)
 	if p.Total.Tokens.Total() != 4 {
 		t.Fatalf("%+v", p.Total)
 	}
-	p, _ = s.Usage(context.Background(), wire.UsageQuery{Account: "claude:linked"}, fakeLinks{"claude-z": "claude:linked"})
+	p, _ = s.Usage(context.Background(), wire.UsageQuery{Account: "claude:linked"}, fakeLinks{"claude-z": "claude:linked"}, nil)
 	if p.Total.Tokens.Total() != 8 {
 		t.Fatalf("%+v", p.Total)
 	}
@@ -349,5 +349,125 @@ func TestUsageRouteForwardsToHome(t *testing.T) {
 	}
 	if code, _ := getUsage(t, usageServer(t, member, fakeHome{self: true}, "").URL, "by=a,b,c"); code != http.StatusBadRequest {
 		t.Fatalf("bad query gave %d", code)
+	}
+}
+
+type fakeCoster struct {
+	calls  int
+	cells  []UsageCell
+	groups int
+}
+
+func (f *fakeCoster) Cost(_ context.Context, cells []UsageCell, groups int) (wire.UsageCost, []wire.UsageCost, error) {
+	f.calls++
+	f.cells, f.groups = cells, groups
+	by := make([]wire.UsageCost, groups)
+	for i := range by {
+		by[i].USD = float64(i + 1)
+	}
+	return wire.UsageCost{USD: 100}, by, nil
+}
+
+func TestUsageWithCost(t *testing.T) {
+	s := open(t)
+	acct := func(a, observed, model string) func(*wire.TokenUsage) {
+		return func(r *wire.TokenUsage) { r.Account, r.ObservedAccount, r.Model = a, observed, model }
+	}
+	h2 := t0.Add(2 * time.Hour)
+	seed(t, s,
+		qrow("a", t0, 10, 0, func(r *wire.TokenUsage) { acct("claude:btd", "", "claude-opus-5-5")(r); r.Item = "OVERSIRE-1" }),
+		qrow("b", t0.Add(time.Minute), 5, 0, func(r *wire.TokenUsage) {
+			acct("claude:btd", "", "claude-opus-5-5")(r)
+			r.Item = "OVERSIRE-1"
+			r.Session = "s2"
+		}),
+		qrow("c", t0, 1, 0, func(r *wire.TokenUsage) { acct("", "claude-z", "claude-sonnet-5-5")(r); r.Item = "OVERSIRE-1" }),
+		qrow("d", h2, 7, 0, func(r *wire.TokenUsage) { acct("", "", "claude-sonnet-5-5")(r); r.Item = "OVERSIRE-2" }))
+	c := &fakeCoster{}
+	q := wire.UsageQuery{By: []string{"item"}, Cost: true}
+	p, err := s.Usage(context.Background(), q, fakeLinks{"claude-z": "claude:linked"}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.calls != 1 || c.groups != 2 || p.Total.Cost == nil || p.Total.Cost.USD != 100 || len(p.Groups) != 2 {
+		t.Fatalf("calls %d groups %d page %+v", c.calls, c.groups, p)
+	}
+	for i, g := range p.Groups {
+		if g.Cost == nil || g.Cost.USD != float64(i+1) {
+			t.Errorf("group %d cost = %+v", i, g.Cost)
+		}
+	}
+	type key struct {
+		group          int
+		account, model string
+	}
+	got := map[key]wire.TokenCounts{}
+	for _, cell := range c.cells {
+		got[key{cell.Group, cell.Account, cell.Model}] = cell.Tokens
+	}
+	// OVERSIRE-1 has 16 tokens, so it is group 0. The two sessions of btd fold into one cell.
+	want := map[key]int64{{0, "claude:btd", "claude-opus-5-5"}: 15, {0, "claude:linked", "claude-sonnet-5-5"}: 1, {1, "", "claude-sonnet-5-5"}: 7}
+	if len(got) != len(want) {
+		t.Fatalf("cells = %+v", c.cells)
+	}
+	for k, n := range want {
+		if got[k].Input != n {
+			t.Errorf("cell %+v = %+v, want %d", k, got[k], n)
+		}
+	}
+	for _, cell := range c.cells {
+		if cell.Hour.IsZero() || cell.Hour.After(h2) {
+			t.Errorf("hour = %v", cell.Hour)
+		}
+	}
+	// A limit cuts a group: its cells go to the total only.
+	q.Limit = 1
+	c2 := &fakeCoster{}
+	if p, err = s.Usage(context.Background(), q, nil, c2); err != nil || len(p.Groups) != 1 || c2.groups != 1 {
+		t.Fatalf("%v %+v", err, p)
+	}
+	cut := 0
+	for _, cell := range c2.cells {
+		if cell.Group == -1 {
+			cut++
+		}
+	}
+	if cut != 1 || len(c2.cells) != 3 {
+		t.Errorf("cells = %+v", c2.cells)
+	}
+	// With q.Cost false, or with no coster, the answer has no cost.
+	for name, run := range map[string]func() (wire.TokenUsagePage, error){
+		"off": func() (wire.TokenUsagePage, error) {
+			return s.Usage(context.Background(), wire.UsageQuery{By: []string{"item"}}, nil, c)
+		},
+		"nil coster": func() (wire.TokenUsagePage, error) { return s.Usage(context.Background(), q, nil, nil) },
+	} {
+		calls := c.calls
+		p, err := run()
+		if err != nil || p.Total.Cost != nil || c.calls != calls {
+			t.Errorf("%s: %v %+v", name, err, p.Total)
+		}
+	}
+}
+
+func TestAccountHoursFollowsLinks(t *testing.T) {
+	s := open(t)
+	seed(t, s,
+		qrow("a", t0, 1, 0, func(r *wire.TokenUsage) { r.Account = "claude:personal" }),
+		qrow("b", t0, 2, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-x"; r.Item = "OVERSIRE-1" }),
+		qrow("c", t0, 4, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-y" }),
+		qrow("d", t0, 8, 0, func(r *wire.TokenUsage) { r.Account = "claude:btd"; r.ObservedAccount = "claude-x" }),
+		qrow("e", t0.Add(48*time.Hour), 16, 0, func(r *wire.TokenUsage) { r.Account = "claude:personal" }))
+	links := fakeLinks{"claude-x": "claude:personal"}
+	cells, err := s.AccountHours(context.Background(), "claude:personal", links, t0.Add(-time.Hour), t0.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cells) != 1 || cells[0].Tokens.Input != 3 || cells[0].Account != "claude:personal" || cells[0].Item != "" {
+		t.Fatalf("cells = %+v", cells)
+	}
+	items, _ := s.AccountItemHours(context.Background(), "claude:personal", links, t0.Add(-time.Hour), t0.Add(24*time.Hour))
+	if len(items) != 2 {
+		t.Errorf("items = %+v", items)
 	}
 }

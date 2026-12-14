@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -133,8 +134,30 @@ type usageAgg struct {
 	order, sortDay string
 }
 
-// Usage gives the token totals of the rows that match q, in groups by q.By.
-func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks) (wire.TokenUsagePage, error) {
+// UsageCell is the tokens of one account, model, item and time bucket of one group of an answer. Group is the index of the
+// group in the answer, or -1 for a cell of the total only. Account is the defined account, else the account that the
+// observed one links to, else "". Hour is the start of the 15-minute bucket. Item is set only by AccountItemHours.
+type UsageCell struct {
+	Group   int
+	Account string
+	Model   string
+	Item    string
+	Hour    time.Time
+	Tokens  wire.TokenCounts
+}
+
+type cellKey struct {
+	gid, account, model string
+	bucket              int64
+}
+
+// UsageCoster prices the cells of an answer: the total, and each group by its index (the length of byGroup is groups).
+type UsageCoster interface {
+	Cost(ctx context.Context, cells []UsageCell, groups int) (total wire.UsageCost, byGroup []wire.UsageCost, err error)
+}
+
+// Usage gives the token totals of the rows that match q, in groups by q.By. With q.Cost and a cost, it also sets the cost.
+func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	page := wire.TokenUsagePage{By: []string{}, Groups: []wire.TokenUsageGroup{}}
 	if len(q.By) > maxUsageDims {
 		return page, badUsage("at most %d dimensions", maxUsageDims)
@@ -193,7 +216,8 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 			return page, err
 		}
 	}
-	needAccount := dims["account"] || q.Account != ""
+	withCost := q.Cost && cost != nil
+	needAccount := dims["account"] || q.Account != "" || withCost
 	needEpic := dims["epic"] || q.Epic != ""
 	cols := []usageCol{
 		{"COALESCE(agent, '')", dims["agent"] || q.Agent != ""},
@@ -208,7 +232,7 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 		{"session", true},
 		{"COALESCE(subagent, '')", true},
 		{"model", true},
-		{"at / " + strconv.Itoa(bucketMillis), dims["day"]},
+		{"at / " + strconv.Itoa(bucketMillis), dims["day"] || withCost},
 	}
 	var sel, group []string
 	for _, c := range cols {
@@ -275,6 +299,7 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 
 	groups := map[string]*usageAgg{}
 	keys := map[string]map[string]string{}
+	cells := map[cellKey]*UsageCell{}
 	for rows.Next() {
 		var agent, account, observed, item, parent, project, phase, harness, machine, session, subagent, model string
 		var bucket, n, first, last int64
@@ -341,6 +366,15 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 			id = append(id, key[d], key["subagent"])
 		}
 		gid := strings.Join(id, "\x00")
+		if withCost {
+			ck := cellKey{gid, definedAccount(account, observed, links), model, bucket}
+			c := cells[ck]
+			if c == nil {
+				c = &UsageCell{Account: ck.account, Model: model, Hour: time.UnixMilli(bucket * bucketMillis).UTC()}
+				cells[ck] = c
+			}
+			c.Tokens.Add(t)
+		}
 		g := groups[gid]
 		if g == nil {
 			g = &usageAgg{models: map[string]bool{}, agents: map[string]bool{}, first: first, last: last}
@@ -393,7 +427,42 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 	if len(page.Groups) > limit {
 		page.Groups, page.More = page.Groups[:limit], true
 	}
+	if withCost {
+		if err := setCost(ctx, &page, q.By, cells, cost); err != nil {
+			return page, err
+		}
+	}
 	return page, nil
+}
+
+// setCost prices the cells. A cell of a group that the limit cut goes to the total only.
+func setCost(ctx context.Context, page *wire.TokenUsagePage, by []string, cells map[cellKey]*UsageCell, cost UsageCoster) error {
+	index := make(map[string]int, len(page.Groups))
+	for i, g := range page.Groups {
+		index[groupLabel(by, g)] = i
+	}
+	list := make([]UsageCell, 0, len(cells))
+	for ck, c := range cells {
+		c.Group = -1
+		if i, ok := index[ck.gid]; ok && len(by) > 0 {
+			c.Group = i
+		}
+		list = append(list, *c)
+	}
+	slices.SortFunc(list, func(a, b UsageCell) int {
+		return cmp.Or(a.Group-b.Group, strings.Compare(a.Account, b.Account), strings.Compare(a.Model, b.Model), a.Hour.Compare(b.Hour))
+	})
+	total, byGroup, err := cost.Cost(ctx, list, len(page.Groups))
+	if err != nil {
+		return err
+	}
+	page.Total.Cost = &total
+	for i := range page.Groups {
+		if i < len(byGroup) {
+			page.Groups[i].Cost = &byGroup[i]
+		}
+	}
+	return nil
 }
 
 func cmpInt(a, b int64) int {
@@ -421,6 +490,19 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// definedAccount gives the defined account of a row, else the account that the observed one links to, else "".
+func definedAccount(account, observed string, links AccountLinks) string {
+	if account != "" {
+		return account
+	}
+	if links != nil && observed != "" {
+		if d, ok := links.Defined(observed); ok {
+			return d
+		}
+	}
+	return ""
 }
 
 // resolveAccount gives the account of a row: the defined account, else the linked one, else the observed one, else unknown.

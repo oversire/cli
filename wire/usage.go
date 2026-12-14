@@ -129,7 +129,7 @@ type UsageQuery struct {
 	By                                                                  []string
 	Agent, Account, Item, Epic, Project, Model, Phase, Harness, Machine string
 	Session, Scope, Day, TZ                                             string
-	Tree                                                                bool
+	Tree, Cost                                                          bool
 	Since, Until                                                        time.Time
 	Limit                                                               int
 }

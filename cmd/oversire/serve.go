@@ -42,6 +42,7 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/review"
@@ -235,6 +236,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	accLedger.SetDefined(accDefs)
 	accSecrets.WithDefs(accDefs)
 	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
+	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows, accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
 	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
 	if err := bindings.Load(oplog); err != nil {
@@ -244,6 +246,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	oplog.OnApply(func(ops []wire.StoreOp) {
 		secretHome.Forget(ops)
 		bindings.Apply(ops)
+		if _, _, self := store.HomeEndpoint(); self {
+			pricesBook.Forget(ops)
+		}
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
