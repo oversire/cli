@@ -1,0 +1,344 @@
+package agents
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	agentwire "github.com/trebi-ai/agent-wire"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/wire"
+)
+
+// The errors of Put and Remove. Each has the HTTP status of its route.
+var (
+	ErrInvalid  = errors.New("invalid")   // 400
+	ErrNotFound = errors.New("not found") // 404
+	ErrStale    = errors.New("stale")     // 409
+)
+
+type refusal struct {
+	kind error
+	text string
+}
+
+func (e refusal) Error() string { return e.text }
+func (e refusal) Unwrap() error { return e.kind }
+
+func invalid(format string, a ...any) error {
+	return refusal{ErrInvalid, fmt.Sprintf(format, a...)}
+}
+
+// Records is the home store (*store.OpLog).
+type Records interface {
+	Record(collection, id string) (json.RawMessage, bool, error)
+	Records(collection string) (map[string]json.RawMessage, error)
+	Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error)
+	NextHLC(collection, id, device string) (string, error)
+}
+
+// AccountRecords reads the defined accounts (*agentaccount.Defs).
+type AccountRecords interface {
+	Account(id string) (wire.AgentAccountDef, bool, error)
+}
+
+// Events takes the event rows (*capture.Writer).
+type Events interface {
+	AddFor(s wire.DaemonSession, d wire.EventDraft)
+}
+
+// Sessions lists the sessions of this machine (*sessions.Book).
+type Sessions interface {
+	All() []wire.DaemonSession
+}
+
+// Catalog reads and writes the shared agents of the home store.
+type Catalog struct {
+	store    Records
+	accounts AccountRecords
+	events   Events
+	device   func() string
+	clock    func() time.Time
+
+	sessions Sessions
+	mu       sync.Mutex // one read and write at a time
+}
+
+// NewCatalog makes the catalog. device gives the device id of this daemon, the writer of the store ops.
+func NewCatalog(store Records, accounts AccountRecords, events Events, device func() string, clock func() time.Time) *Catalog {
+	if clock == nil {
+		clock = time.Now
+	}
+	return &Catalog{store: store, accounts: accounts, events: events, device: device, clock: clock}
+}
+
+// WithSessions sets the sessions that fill AgentView.UsedBy.
+func (c *Catalog) WithSessions(s Sessions) *Catalog {
+	c.sessions = s
+	return c
+}
+
+// List gives each agent by name. The record * (the env of all agents) is not an agent.
+func (c *Catalog) List() ([]wire.AgentView, error) {
+	recs, err := c.store.Records(wire.CollectionAgents)
+	if err != nil {
+		return nil, err
+	}
+	out := []wire.AgentView{}
+	used := c.used()
+	for _, id := range slices.Sorted(mapKeys(recs)) {
+		var d wire.AgentDef
+		if id == wire.AllAgents || json.Unmarshal(recs[id], &d) != nil {
+			continue
+		}
+		out = append(out, c.view(d, used))
+	}
+	return out, nil
+}
+
+// Get gives one agent.
+func (c *Catalog) Get(name string) (wire.AgentView, error) {
+	d, ok, err := c.read(name)
+	if err != nil {
+		return wire.AgentView{}, err
+	}
+	if !ok {
+		return wire.AgentView{}, refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+	}
+	return c.view(d, c.used()), nil
+}
+
+func (c *Catalog) read(name string) (wire.AgentDef, bool, error) {
+	rec, ok, err := c.store.Record(wire.CollectionAgents, name)
+	if err != nil || !ok || name == wire.AllAgents {
+		return wire.AgentDef{}, false, err
+	}
+	var d wire.AgentDef
+	if err := json.Unmarshal(rec, &d); err != nil {
+		return wire.AgentDef{}, false, fmt.Errorf("The record of the agent %s is not valid.", name)
+	}
+	return d, true, nil
+}
+
+// used gives the start keys of the live sessions of each agent name.
+func (c *Catalog) used() map[string][]string {
+	out := map[string][]string{}
+	if c.sessions == nil {
+		return out
+	}
+	for _, s := range c.sessions.All() {
+		if s.Profile != "" {
+			out[s.Profile] = append(out[s.Profile], cmp.Or(s.Key, s.ID))
+		}
+	}
+	return out
+}
+
+func (c *Catalog) view(d wire.AgentDef, used map[string][]string) wire.AgentView {
+	v := wire.AgentView{Def: d, Command: d.StartCommand(), UsedBy: []string{}}
+	if d.Env == nil {
+		v.Def.Env = []wire.AgentEnvVar{}
+	}
+	if keys := used[d.Name]; len(keys) > 0 {
+		slices.Sort(keys)
+		v.UsedBy = slices.Compact(keys)
+	}
+	if d.Account != "" {
+		if a, ok, _ := c.accounts.Account(d.Account); ok {
+			v.AccountLabel = a.DisplayLabel()
+		}
+	}
+	return v
+}
+
+// Put checks and saves an agent. A body that changes nothing writes nothing. The caller sets no stamp: Put sets it.
+func (c *Catalog) Put(d wire.AgentDef, by server.Who) (wire.AgentView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.check(&d); err != nil {
+		return wire.AgentView{}, err
+	}
+	old, had, err := c.read(d.Name)
+	if err != nil {
+		return wire.AgentView{}, err
+	}
+	if had && !d.UpdatedAt.IsZero() && d.UpdatedAt.Before(old.UpdatedAt) {
+		return wire.AgentView{}, refusal{ErrStale, fmt.Sprintf("The agent %s changed after you read it. Read it again.", d.Name)}
+	}
+	fields := wire.ChangedFields(old, d)
+	if had && len(fields) == 0 {
+		return c.view(old, c.used()), nil
+	}
+	now := c.clock().UTC()
+	d.UpdatedAt, d.UpdatedBy = now, cmp.Or(by.Name, by.Machine)
+	if err := c.write(d.Name, &d, now); err != nil {
+		return wire.AgentView{}, err
+	}
+	action, summary := "saved", "Agent "+d.Name+" saved (shared)"
+	if !had {
+		action, summary = "created", "Agent "+d.Name+" created (shared)"
+	}
+	pl := map[string]any{"agent": d.Name, "scope": "shared", "action": action}
+	if len(fields) > 0 {
+		pl["fields"] = fields
+	}
+	if d.Account != "" {
+		pl["account"] = d.Account
+	}
+	c.add(by, wire.EventDraft{ID: "daemon:agent:" + d.Name + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		Kind: wire.KindAgentChanged, Summary: summary, Payload: mustJSON(pl)})
+	return c.view(d, c.used()), nil
+}
+
+// Remove deletes an agent. The home store then drops its secrets (agentsecret.Home.Forget).
+func (c *Catalog) Remove(name string, by server.Who) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok, err := c.read(name); err != nil || !ok {
+		if err == nil {
+			err = refusal{ErrNotFound, fmt.Sprintf("No agent %s.", name)}
+		}
+		return err
+	}
+	now := c.clock().UTC()
+	if err := c.write(name, nil, now); err != nil {
+		return err
+	}
+	c.add(by, wire.EventDraft{ID: "daemon:agent:" + name + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
+		Kind: wire.KindAgentRemoved, Summary: "Agent " + name + " removed (shared)",
+		Payload: mustJSON(map[string]any{"agent": name, "scope": "shared"})})
+	return nil
+}
+
+// write puts the record d, or deletes the record when d is nil. A write that loses by the clock is an error.
+func (c *Catalog) write(name string, d *wire.AgentDef, now time.Time) error {
+	device := c.device()
+	hlc, err := c.store.NextHLC(wire.CollectionAgents, name, device)
+	if err != nil {
+		return err
+	}
+	op := wire.StoreOp{Schema: wire.StoreSchema, Collection: wire.CollectionAgents, ID: name, Op: wire.StoreDelete, HLC: hlc, Device: device}
+	if d != nil {
+		if d.Env == nil {
+			d.Env = []wire.AgentEnvVar{}
+		}
+		op.Op = wire.StorePut
+		if op.Record, err = json.Marshal(d); err != nil {
+			return err
+		}
+	}
+	if err := store.CheckOp(op); err != nil {
+		return invalid("%s", strings.TrimPrefix(err.Error(), "op.record"))
+	}
+	res, err := c.store.Apply([]wire.StoreOp{op})
+	switch {
+	case err != nil:
+		return err
+	case len(res.Accepted) == 0:
+		return refusal{ErrStale, fmt.Sprintf("The agent %s changed at the same time. Try again.", name)}
+	}
+	return nil
+}
+
+func (c *Catalog) add(by server.Who, d wire.EventDraft) {
+	if c.events == nil {
+		return
+	}
+	d.ActorType, d.Actor, d.Via = by.Type, by.Name, by.Via
+	c.events.AddFor(wire.DaemonSession{}, d)
+}
+
+// check normalizes d and refuses it with one clear text.
+func (c *Catalog) check(d *wire.AgentDef) error {
+	switch {
+	case d.Name == "" || utf8.RuneCountInString(d.Name) > 200 || strings.ContainsFunc(d.Name, func(r rune) bool { return r == '/' || unicode.IsControl(r) }):
+		return invalid("The agent name has 1 to 200 characters, with no slash.")
+	case d.Name == wire.AllAgents:
+		return invalid("The name * is for the env of all agents. Use another name.")
+	}
+	if d.CLI != "" && !knownHarness(d.CLI) {
+		return invalid("The cli %s is not a known harness.", d.CLI)
+	}
+	harness := cmp.Or(d.CLI, d.Name)
+	if d.Mode != "" {
+		if _, ok := wire.ModeFlags(harness, d.Mode); !ok {
+			return invalid("The harness %s has no mode %s.", harness, d.Mode)
+		}
+	}
+	for _, f := range []struct {
+		name  string
+		value string
+		max   int
+	}{{"model", d.Model, 200}, {"effort", d.Effort, 40}, {"command", d.Command, 2000}} {
+		if utf8.RuneCountInString(f.value) > f.max {
+			return invalid("The %s has at most %d characters.", f.name, f.max)
+		}
+	}
+	if p := wire.FlagProblems(d.Flags); len(p) > 0 {
+		return invalid("%s", p[0])
+	}
+	if len(d.RunsOn) > 50 || slices.Contains(d.RunsOn, "") {
+		return invalid("Runs on has at most 50 machine names, none empty.")
+	}
+	if len(d.Env) > wire.MaxEnvVars {
+		return invalid("An agent has at most %d env rows.", wire.MaxEnvVars)
+	}
+	if p := wire.EnvProblems(d.Env, "agent"); len(p) > 0 {
+		return invalid("%s", p[0])
+	}
+	if d.Account == "" {
+		return nil
+	}
+	if !wire.ValidAccountID(d.Account) {
+		return invalid("The account %s is not an id like claude:btd.", d.Account)
+	}
+	a, ok, err := c.accounts.Account(d.Account)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return invalid("The account %s does not exist.", d.Account)
+	case d.CLI != a.Harness:
+		return invalid("The account %s is for %s. Set the cli of the agent to %s.", d.Account, a.Harness, a.Harness)
+	}
+	set := map[string]bool{}
+	for _, r := range a.Preview() {
+		set[r.Key] = true
+	}
+	for _, v := range d.Env {
+		if set[v.Key] {
+			return invalid("The account %s sets %s already. Remove the env row.", d.Account, v.Key)
+		}
+	}
+	return nil
+}
+
+func knownHarness(s string) bool {
+	h := agentwire.Harness(s)
+	return h != agentwire.Fake && slices.Contains(agentwire.Harnesses(), h)
+}
+
+func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
