@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
@@ -183,7 +184,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	// The agent secrets live on home. A daemon that is not home answers 409 and resolves through home.
+	ciClient := &http.Client{Timeout: 330 * time.Second}
+	ciFwd := ci.NewForward(store, ciClient)
+	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
 	secretValues, err := agentsecret.NewStore(agentsecret.NewKeychain(proc.Local{}, goos, filepath.Join(data, "agent-secrets"), exec.LookPath),
 		filepath.Join(data, "agent-secrets.json"), time.Now)
 	if err != nil {
@@ -191,6 +194,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	secretHome := agentsecret.NewHome(secretValues, store, oplog, capt, time.Now)
 	secretHome.Log = c.log
+	secretHome.WithForward(ciFwd)
 	accLedger, err := agentaccount.OpenLedger(agentaccount.LedgerOptions{Path: filepath.Join(data, "agent-accounts.json"), Machine: cfg.Machine,
 		Members: func() []string {
 			ms := store.Members()
@@ -222,6 +226,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	human := strings.TrimSpace(string(userName))
 	accRoutes := agentaccount.NewRoutes(accBook, accLedger, accSecrets, store, capt, nil, time.Now, func() string { return human })
 	accRoutes.Log = c.log
+	accRoutes.WithForward(ciFwd)
+	// The writer of the store ops of this daemon is its own device.
+	device := func() string { return cmp.Or(store.SelfDevice(), store.Self().Machine) }
+	selfMachine := func() string { return store.Self().Machine }
+	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accRoutes, selfMachine)
+	accLedger.SetDefined(accDefs)
+	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book)
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
 	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
 	if err := bindings.Load(oplog); err != nil {
@@ -235,7 +246,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runner.WithEnv(agentsecret.NewEnv(store, secretHome, nil))
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(storeRoutes)
-	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store)
+	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger)
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
@@ -277,7 +288,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage, wire.FeatureAgentDefs}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
@@ -300,6 +311,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
 	srv.Handle(accRoutes.Routes()...)
+	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
+	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
@@ -326,8 +339,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(opener.Routes()...)
 	srv.Web = web.Get
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
-	ciClient := &http.Client{Timeout: 330 * time.Second}
-	ciFwd := ci.NewForward(store, ciClient)
 	srv.Handle(approve.NewRoutes(apStore, rows, capt, ciFwd, func() string { return store.Self().Machine }, time.Now).Routes()...)
 	findings, err := finding.OpenStore(filepath.Join(data, "findings.db"), time.Now)
 	if err != nil {

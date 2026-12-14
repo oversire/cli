@@ -668,6 +668,27 @@ The rows:
 
 The ack and levels rows have `via`: `cli` for loopback, else `app@<machine>`, or the `via` of the body.
 
+### Agent definitions and defined accounts
+
+The home store keeps the agent definitions (collection `agents`, id is the name) and the defined accounts (collection `agent-accounts`, id `<harness>:<name>`). A defined account has no price field yet. An agent points to one account of its own harness. The old local agent list moves to the store. Last write wins by HLC. A put with no change writes no op and no event.
+
+A member forwards each route to home. A caller with the `X-OverSire-Agent` header is an AI agent: it may set all fields. Only a person may remove an agent or an account (403 for an agent), set or delete a secret, and run import. A secret value never shows in a reply, a log, an event, an error or `argv`.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/agents` | Member | Answers the agents with `usedBy` (sessions on home with that profile). |
+| `GET /v1/agents/{name}` | Member | One agent. 404 when it is not there. |
+| `PUT /v1/agents/{name}` | Member | Body `AgentDef`. 400 for a bad name, cli, mode, flags, env or account. 409 when `rev` is stale. |
+| `DELETE /v1/agents/{name}` | Member, no agent | Removes the agent. |
+| `GET /v1/agent-accounts/{id}` | Member | One defined account with its agents and linked observed accounts. |
+| `PUT /v1/agent-accounts/{id}` | Member | Body `AgentAccountDef`. The `zai` and `openrouter` providers fill the base URL. 400 for a bad field, 409 for a stale `rev`. |
+| `DELETE /v1/agent-accounts/{id}` | Member, no agent | 409 `in use` and the agent names when an agent uses it. Drops the secrets of the account. |
+| `POST /v1/agent-accounts/{id}/check` | Member | Body `{"machine":"..."}` (optional). Reads the limits with the account env and secrets in the child env. An api_key login starts no child. |
+
+`GET /v1/agent-accounts` also answers `defined`, and each observed account has `defined` when a defined account links to it.
+
+Rows: `agent.changed`, `agent.removed`, `account.changed`, `account.removed` and `account.secret_set` (`action: set | deleted`). The actor is the human, or the agent `harness/session`. A row never holds a secret, a value or a URL query. A secret with scope `account` needs an existing account and a secret key of its login.
+
 ### Approvals
 
 Auto-approve answers a tool permission prompt for the user when a preset rule matches and no always-ask group matches. Keep going answers a simple go on question at the end of a turn. The contract is `approvals.json`.
