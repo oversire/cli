@@ -323,7 +323,7 @@ func (c *Catalog) check(d *wire.AgentDef) error {
 	}
 	for _, v := range d.Env {
 		if set[v.Key] {
-			return invalid("The account %s sets %s already. Remove the env row.", d.Account, v.Key)
+			return invalid("The account %s sets %s already. Remove the env row: oversire agent set %s --unset-env %s", d.Account, v.Key, d.Name, v.Key)
 		}
 	}
 	return nil
