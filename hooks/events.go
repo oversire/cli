@@ -211,7 +211,11 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		out = append(out, mk(wire.KindSessionStarted, wire.ActorAgent, summary, pl))
 	case "UserPromptSubmit":
-		endWait(wire.ActorHuman, wire.EndPrompt)
+		if ev.Own {
+			endWait(wire.ActorSystem, wire.EndPrompt)
+		} else {
+			endWait(wire.ActorHuman, wire.EndPrompt)
+		}
 		// A new prompt while a turn is open: the user stopped that turn.
 		endTurn(true)
 		s.turns++
@@ -224,6 +228,10 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		text := []rune(strings.TrimSpace(p.Prompt))
 		if len(text) > maxPromptText {
 			text = append(text[:maxPromptText-1], '…')
+		}
+		if ev.Own {
+			out = append(out, start)
+			break
 		}
 		prompt := mk(wire.KindPromptSubmitted, wire.ActorHuman, string(text), map[string]any{"turn": t.n, "steer": steer, "text": string(text)})
 		prompt.Private, prompt.Corr = true, start.ID

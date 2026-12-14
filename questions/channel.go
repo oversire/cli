@@ -96,6 +96,31 @@ type Channel struct {
 	locks  map[string]*sync.Mutex
 	kicks  chan string
 	events EventAdder
+	obs    Observer
+	plans  Plans
+}
+
+// Observer sees each question that opens and each question that closes (keepgoing.Driver).
+type Observer interface {
+	Opened(s wire.DaemonSession, q wire.DaemonQuestion)
+	Closed(s wire.DaemonSession, q wire.DaemonQuestion)
+}
+
+// Plans gives the Keep going plan of a question.
+type Plans interface {
+	Plan(id string) *wire.KeepGoingPlan
+}
+
+// WithObserver tells o of each question that opens or closes.
+func (c *Channel) WithObserver(o Observer) *Channel {
+	c.obs = o
+	return c
+}
+
+// WithPlans adds the Keep going plan to each open question.
+func (c *Channel) WithPlans(p Plans) *Channel {
+	c.plans = p
+	return c
 }
 
 // EventAdder takes the event rows (capture.Writer).
@@ -122,18 +147,41 @@ func NewChannel(book *sessions.Book, screen Screen, tr Transcripts, log sessions
 // Open gives the open questions, oldest first.
 func (c *Channel) Open() []wire.DaemonQuestion {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	out := make([]wire.DaemonQuestion, 0, len(c.open))
 	for _, r := range c.open {
 		out = append(out, r.q)
 	}
+	c.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].AskedAt.Equal(out[j].AskedAt) {
 			return out[i].AskedAt.Before(out[j].AskedAt)
 		}
 		return out[i].ID < out[j].ID
 	})
+	if c.plans != nil {
+		for i := range out {
+			out[i].KeepGoing = c.plans.Plan(out[i].ID)
+		}
+	}
 	return out
+}
+
+// Lookup gives the open question with the id and its session.
+func (c *Channel) Lookup(id string) (wire.DaemonQuestion, wire.DaemonSession, bool) {
+	rec, _ := c.lookup(id)
+	if rec == nil {
+		return wire.DaemonQuestion{}, wire.DaemonSession{}, false
+	}
+	return rec.q, rec.s, true
+}
+
+// Touch tells the clients that the question of a session changed. They read GET /v1/questions again.
+func (c *Channel) Touch(session string) {
+	s, ok := c.book.Get(session)
+	if !ok {
+		s = wire.DaemonSession{ID: session}
+	}
+	c.event(s, "", c.clock())
 }
 
 // hookPayload holds the fields of a Claude hook payload that the channel reads.
@@ -498,6 +546,9 @@ func (c *Channel) set(s wire.DaemonSession, q *wire.DaemonQuestion, key string) 
 		c.closed[cur.q.ID] = cur
 		c.mu.Unlock()
 		c.event(cur.s, "", now)
+		if c.obs != nil {
+			c.obs.Closed(cur.s, cur.q)
+		}
 		return
 	}
 	if cur != nil && reflect.DeepEqual(cur.q, *q) {
@@ -513,6 +564,15 @@ func (c *Channel) set(s wire.DaemonSession, q *wire.DaemonQuestion, key string) 
 	delete(c.closed, q.ID)
 	c.mu.Unlock()
 	c.event(s, q.ID, now)
+	if c.obs == nil {
+		return
+	}
+	if cur != nil && cur.q.ID != q.ID {
+		c.obs.Closed(cur.s, cur.q)
+	}
+	if cur == nil || cur.q.ID != q.ID {
+		c.obs.Opened(s, *q)
+	}
 }
 
 // event tells the clients that the open set changed. They read GET /v1/questions.
@@ -641,6 +701,15 @@ func (c *Channel) Given(ctx context.Context, id string) (*wire.QuestionAnswer, e
 // Answer types the answer into the terminal. One answer at a time for each session.
 // The result is sent, alreadyAnswered or gone. A stopped answer gives an AnswerError result with form_changed or form_open.
 func (c *Channel) Answer(ctx context.Context, id string, a wire.QuestionAnswer) (wire.DaemonAnswerResult, error) {
+	return c.answer(ctx, id, a, true)
+}
+
+// AnswerSystem is Answer for the daemon itself. It writes no question.answered row.
+func (c *Channel) AnswerSystem(ctx context.Context, id string, a wire.QuestionAnswer) (wire.DaemonAnswerResult, error) {
+	return c.answer(ctx, id, a, false)
+}
+
+func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, human bool) (wire.DaemonAnswerResult, error) {
 	rec, res := c.lookup(id)
 	if rec == nil {
 		return res, nil
@@ -687,7 +756,9 @@ func (c *Channel) Answer(ctx context.Context, id string, a wire.QuestionAnswer) 
 		a.ID = id
 		c.given[id] = a
 		c.mu.Unlock()
-		c.answered(rec.s, q, now)
+		if human {
+			c.answered(rec.s, q, now)
+		}
 	}
 	if res.Result == wire.AnswerSent || res.Result == wire.AnswerAlreadyAnswered {
 		if cur := c.current(rec.s.ID); cur != nil && cur.q.ID == id {

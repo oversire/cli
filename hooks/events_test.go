@@ -231,3 +231,53 @@ func TestHeldWritesRowAndWait(t *testing.T) {
 		t.Errorf("catalog: %v", p)
 	}
 }
+
+func TestKeepGoingPromptEndsWaitAsSystem(t *testing.T) {
+	r := &rows{}
+	rec := newRecorder(r)
+	at := time.Unix(4000, 0)
+	rec.record(Event{Harness: "claude", Name: "UserPromptSubmit", At: at}, payload{Prompt: "go"}, "s1", "")
+	rec.record(Event{Harness: "claude", Name: "Stop", At: at.Add(time.Minute)}, payload{}, "s1", wire.ReasonQuestion)
+	r.got = nil
+	rec.record(Event{Harness: "claude", Name: "UserPromptSubmit", At: at.Add(3 * time.Minute), Own: true}, payload{Prompt: "Yes, continue."}, "s1", "")
+	var kinds []string
+	for _, d := range r.got {
+		kinds = append(kinds, d.Kind)
+	}
+	if strings.Join(kinds, " ") != "wait.ended turn.started" {
+		t.Fatalf("kinds %v", kinds)
+	}
+	end := r.got[0]
+	var p struct {
+		Cause string `json:"cause"`
+	}
+	_ = json.Unmarshal(end.Payload, &p)
+	if end.ActorType != wire.ActorSystem || p.Cause != string(wire.EndPrompt) {
+		t.Fatalf("wait end %+v %s", end, end.Payload)
+	}
+}
+
+func TestIngestMarksTheOwnPrompt(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	sink := &recordSink{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { return now }).AlsoTo(sink).
+		WithPromptSource(func(_, prompt string) bool { return strings.TrimSpace(prompt) == "Add a health route." })
+	call := server.HookCall{Payload: read(t, "payloads/claude/UserPromptSubmit.json")}
+	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range r.got {
+		if d.Kind == wire.KindPromptSubmitted {
+			t.Fatalf("an own prompt writes no prompt row: %+v", d)
+		}
+	}
+	if len(sink.got) != 1 || !sink.got[0].Own {
+		t.Fatalf("sink %+v", sink.got)
+	}
+}
+
+type recordSink struct{ got []Event }
+
+func (s *recordSink) OnHook(ev Event) { s.got = append(s.got, ev) }

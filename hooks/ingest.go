@@ -24,6 +24,8 @@ type Hinter interface{ HintPane(pane string) }
 type Ingest struct {
 	book      *sessions.Book
 	questions QuestionSink
+	sinks     []QuestionSink
+	ownPrompt func(session, prompt string) bool
 	byName    map[string]Harness
 	clock     func() time.Time
 	hinter    Hinter
@@ -68,6 +70,19 @@ func (g *Ingest) WithEvents(a EventAdder) *Ingest {
 	if a != nil {
 		g.rec = newRecorder(a)
 	}
+	return g
+}
+
+// AlsoTo adds a sink that gets each hook event after the question sink.
+func (g *Ingest) AlsoTo(s QuestionSink) *Ingest {
+	g.sinks = append(g.sinks, s)
+	return g
+}
+
+// WithPromptSource sets the check for a prompt that the daemon typed. The recorder writes no prompt row for it.
+// It stays set when WithEvents runs again.
+func (g *Ingest) WithPromptSource(f func(session, prompt string) bool) *Ingest {
+	g.ownPrompt = f
 	return g
 }
 
@@ -133,6 +148,9 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 	g.book.Apply(patch)
 	g.countAllowed(ev, patch.ID)
 	ev.Session = patch.ID
+	if ev.Name == "UserPromptSubmit" && g.ownPrompt != nil {
+		ev.Own = g.ownPrompt(patch.ID, p.Prompt)
+	}
 	if g.rec != nil {
 		var reason wire.SessionReason
 		if patch.Reason != nil {
@@ -142,6 +160,9 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 	}
 	if g.questions != nil {
 		g.questions.OnHook(ev)
+	}
+	for _, s := range g.sinks {
+		s.OnHook(ev)
 	}
 	if env.PaneKey != "" && g.hinter != nil {
 		g.hinter.HintPane(env.PaneKey)

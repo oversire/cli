@@ -767,3 +767,99 @@ func TestAllowedPermissionMakesNoQuestion(t *testing.T) {
 		t.Fatalf("open: %+v", r.ch.Open())
 	}
 }
+
+type watcher struct {
+	mu     sync.Mutex
+	opened []string
+	closed []string
+}
+
+func (w *watcher) Opened(_ wire.DaemonSession, q wire.DaemonQuestion) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.opened = append(w.opened, q.ID)
+}
+
+func (w *watcher) Closed(_ wire.DaemonSession, q wire.DaemonQuestion) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = append(w.closed, q.ID)
+}
+
+type planFor map[string]*wire.KeepGoingPlan
+
+func (p planFor) Plan(id string) *wire.KeepGoingPlan { return p[id] }
+
+type rowLog struct{ rows []wire.EventDraft }
+
+func (l *rowLog) Add(_ string, d wire.EventDraft) { l.rows = append(l.rows, d) }
+
+func TestObserverSeesOpenAndClose(t *testing.T) {
+	r := newRig(t)
+	w := &watcher{}
+	r.ch.WithObserver(w)
+	r.session(wire.PhaseDone, "", "Added the line.\n\nDo you want a third line?")
+	q := r.open(t)
+	r.ch.Check(context.Background(), pane)
+	if !reflect.DeepEqual(w.opened, []string{q.ID}) || len(w.closed) != 0 {
+		t.Fatalf("opened %v closed %v: a check of the same question opens it once", w.opened, w.closed)
+	}
+	r.session(wire.PhaseWorking, "", "")
+	r.ch.Check(context.Background(), pane)
+	if !reflect.DeepEqual(w.closed, []string{q.ID}) {
+		t.Fatalf("closed %v", w.closed)
+	}
+}
+
+func TestOpenCarriesThePlan(t *testing.T) {
+	r := newRig(t)
+	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	q := r.open(t)
+	plan := &wire.KeepGoingPlan{State: wire.KeepGoingPlanned, Reply: "Yes, continue."}
+	r.ch.WithPlans(planFor{q.ID: plan})
+	got := r.ch.Open()
+	if len(got) != 1 || got[0].KeepGoing != plan {
+		t.Fatalf("open: %+v", got)
+	}
+	if again, _, ok := r.ch.Lookup(q.ID); !ok || again.ID != q.ID {
+		t.Error("Lookup finds the open question")
+	}
+	if _, _, ok := r.ch.Lookup("other"); ok {
+		t.Error("Lookup does not find an unknown question")
+	}
+}
+
+func TestAnswerSystemWritesNoHumanRow(t *testing.T) {
+	r := newRig(t)
+	rows := &rowLog{}
+	r.ch.WithEvents(rows)
+	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	q := r.open(t)
+	a := wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes, continue."}}}
+	res, err := r.ch.AnswerSystem(context.Background(), q.ID, a)
+	if err != nil || res.Result != wire.AnswerSent {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(rows.rows) != 0 || !reflect.DeepEqual(r.screen.sent(), []string{"Yes, continue."}) {
+		t.Fatalf("rows %+v sent %q", rows.rows, r.screen.sent())
+	}
+	h := newRig(t)
+	rows = &rowLog{}
+	h.ch.WithEvents(rows)
+	h.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	q = h.open(t)
+	a.ID = q.ID
+	if _, err := h.ch.Answer(context.Background(), q.ID, a); err != nil || len(rows.rows) != 1 || rows.rows[0].Kind != wire.KindQuestionAnswered {
+		t.Fatalf("a human answer writes its row: %+v %v", rows.rows, err)
+	}
+}
+
+func TestTouchAppendsEvent(t *testing.T) {
+	r := newRig(t)
+	r.session(wire.PhaseDone, "", "Added the line.\n\nShall I go on?")
+	before := r.log.count()
+	r.ch.Touch(pane)
+	if r.log.count() != before+1 {
+		t.Fatalf("events %d, was %d", r.log.count(), before)
+	}
+}

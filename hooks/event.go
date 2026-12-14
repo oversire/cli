@@ -23,6 +23,8 @@ type Event struct {
 	Redirect string
 	// Approval is the check of a PermissionRequest in the hook command. nil: no check.
 	Approval *wire.HookApproval
+	// Own is true for a UserPromptSubmit that the daemon typed itself (Keep going).
+	Own bool
 }
 
 // QuestionSink gets each hook event after the book applied it (questions.Channel).
