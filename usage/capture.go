@@ -443,7 +443,7 @@ var wtRoot = regexp.MustCompile(`^(.*/\.wt/[A-Za-z][A-Za-z0-9_]*-\d+)(?:/|$)`)
 
 // repoOf gives the git root of a cwd under .wt/<KEY>/, else the cwd.
 func repoOf(cwd string) string {
-	m := wtRoot.FindStringSubmatch(cwd)
+	m := wtRoot.FindStringSubmatch(filepath.ToSlash(cwd))
 	if m == nil {
 		return cwd
 	}

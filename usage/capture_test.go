@@ -422,7 +422,7 @@ func TestRepoOf(t *testing.T) {
 	if got, want := repoOf(cwd), filepath.Join(root, ".wt", "K-1", "cli"); got != want {
 		t.Fatal(got, want)
 	}
-	if got := repoOf("/plain/dir"); got != "/plain/dir" {
+	if got := repoOf(filepath.FromSlash("/plain/dir")); got != filepath.FromSlash("/plain/dir") {
 		t.Fatal(got)
 	}
 }
