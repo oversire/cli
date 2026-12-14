@@ -1,7 +1,10 @@
 package agents
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/oversire/cli/server"
@@ -32,6 +35,8 @@ func (c *Catalog) Routes(fwd Wrapper, self func() string) []server.Route {
 			Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(c.put(self)))},
 		{Pattern: "DELETE /v1/agents/{name}", Access: server.Member,
 			Handle: server.RefuseDaemonUnlessForwarded(noDaemon, server.HumanOnly("only a person removes an agent", home(c.remove(self))))},
+		// The test runs on the machine of the caller, so it is not forwarded.
+		{Pattern: "POST /v1/agents/{name}/test", Access: server.Member, Handle: server.RefuseDaemon(noDaemon, c.test(self))},
 	}
 }
 
@@ -85,6 +90,39 @@ func (c *Catalog) put(self func() string) http.HandlerFunc {
 			return
 		}
 		server.WriteJSON(w, http.StatusOK, v)
+	}
+}
+
+func (c *Catalog) test(self func() string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in wire.AgentTestRequest
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+		switch {
+		case err != nil || len(body) > maxBody:
+			server.WriteError(w, http.StatusBadRequest, "The body is not valid.")
+			return
+		case len(bytes.TrimSpace(body)) > 0:
+			if err := wire.Decode(body, &in); err != nil {
+				server.WriteError(w, http.StatusBadRequest, "bad json: "+err.Error())
+				return
+			}
+		}
+		me := self()
+		if in.Machine != "" && in.Machine != me {
+			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("This daemon is on %s, not on %s. Run the test on that machine.", me, in.Machine))
+			return
+		}
+		in.Machine = me
+		if c.starter == nil {
+			server.WriteError(w, http.StatusServiceUnavailable, "This daemon cannot start a session.")
+			return
+		}
+		res, err := c.Test(r.Context(), r.PathValue("name"), in, c.starter)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		server.WriteJSON(w, http.StatusOK, res)
 	}
 }
 

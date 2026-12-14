@@ -232,7 +232,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	selfMachine := func() string { return store.Self().Machine }
 	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accRoutes, selfMachine)
 	accLedger.SetDefined(accDefs)
-	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book)
+	accSecrets.WithDefs(accDefs)
+	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
 	bindings.Keep(filepath.Join(data, "worktree-bindings.json"))
 	if err := bindings.Load(oplog); err != nil {
@@ -243,7 +244,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		secretHome.Forget(ops)
 		bindings.Apply(ops)
 	})
-	runner.WithEnv(agentsecret.NewEnv(store, secretHome, nil))
+	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
+	secretEnv.Log = c.log
+	runner.WithEnv(secretEnv)
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(storeRoutes)
 	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger)

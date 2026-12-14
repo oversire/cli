@@ -72,6 +72,12 @@ type Catalog struct {
 
 	sessions Sessions
 	mu       sync.Mutex // one read and write at a time
+
+	starter  Starter
+	book     Follower
+	home     HomeFinder
+	kick     func()
+	testWait time.Duration
 }
 
 // NewCatalog makes the catalog. device gives the device id of this daemon, the writer of the store ops.
@@ -79,7 +85,7 @@ func NewCatalog(store Records, accounts AccountRecords, events Events, device fu
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Catalog{store: store, accounts: accounts, events: events, device: device, clock: clock}
+	return &Catalog{store: store, accounts: accounts, events: events, device: device, clock: clock, testWait: testWait}
 }
 
 // WithSessions sets the sessions that fill AgentView.UsedBy.

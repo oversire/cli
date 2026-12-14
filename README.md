@@ -523,11 +523,12 @@ The home daemon keeps the secret values in the Keychain (service `oversire.agent
 | `GET /v1/agent-secrets` | Member: an app of the group, or loopback | Answers `{secrets: [{scope, agent, key, setAt}]}`. It never gives a value. |
 | `PUT /v1/agent-secrets/{scope}/{agent}/{key}` | Member: an app of the group, or loopback | Body `{value}` with 1 to 8192 characters. Answers 200 with the index row. Writes `secret.set` with `action: "set"`. |
 | `DELETE /v1/agent-secrets/{scope}/{agent}/{key}` | Member: an app of the group, or loopback | Removes the value and answers 204. Writes `secret.set` with `action: "removed"` when the key was there. |
-| `POST /v1/agent-secrets/resolve` | Only a daemon credential of the group, over Tailscale | Body `{order?, machine, refs}`. `machine` must be the machine of the credential. Answers `{env}` with the values. Writes `secret.resolved` with the keys only. |
+| `POST /v1/agent-secrets/resolve` | Only a daemon credential of the group, over Tailscale | Body `{order?, machine, account?, refs}`. `machine` must be the machine of the credential. With `account`, `refs` can be empty. Answers `{env}` with the values. Writes `secret.resolved` with the keys only. |
 
 - The app percent-escapes each path segment. The agent can be `*` (`%2A`). A scope or an agent name has 1 to 200 characters, and no `/` or control character.
 - A daemon credential gets 403 on `GET`, `PUT` and `DELETE`. Loopback and app credentials get 403 on `resolve`: no app reads a value back.
 - `resolve` checks the `runsOn` list of the `agents` record of each shared agent. The agent `*` and a secret of one machine have no such check. A machine that is not on the list gets 403 `"claude cannot run on build-box. Its Runs on list is mbp, mba."`. A missing value gets 404 `"mini has no value for ANTHROPIC_AUTH_TOKEN of claude. Type it again in Settings › Agents."`.
+- With `account`, home reads the `agent-accounts` record and checks its `machines` list against `machine`: 403 `"claude:zai cannot run on mini. Its machines are mbp, mba."`. The answer has the plain env of the account (`StartEnv`) and the value of each secret key at scope `account`. A missing value gives 404 `"mini has no value for ANTHROPIC_AUTH_TOKEN of claude:zai. Set it with: oversire agent secret set ANTHROPIC_AUTH_TOKEN --account claude:zai"`. An unknown account gives 404. The account env wins over a ref of the same key. `secret.resolved` has `account`. A subscription account with no secret writes no row.
 - A daemon that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`, as the home store does.
 - When the home store deletes an `agents` record, home removes each `shared/<agent>/*` secret.
 
@@ -537,12 +538,14 @@ At a launch, the daemon checks the env keys. Then it gets the secret values: on 
 - `mba cannot reach mini (home). A secret needs a route to home.`
 - the 403 or 404 text of home, above.
 
+An order with `definedAccount` makes the same call, with `account`, even when it has no `envSecrets`. The env that the daemon builds has this order: `env` of the order, then the env of the account, which wins on the same key. The log names the key that the account replaced, never a value. A daemon with no route to home answers `This daemon has no route to the account claude:zai.`. Each start path gives the field: the keyed sessions, the queue, Work, the runbook steps (`AgentLaunch.Apply`), the review sessions and `oversire agent test`. The `orca` runtime with no visor refuses an order with `definedAccount`. The `oversire` runtime maps `mode`: `skip` is auto, `acceptEdits` is auto edit, `plan` keeps the harness mode and adds `--permission-mode plan` (claude only; another harness refuses `plan`), and `ask` or no mode is ask. An overseer worker stays auto.
+
 How the env gets to the agent:
 
 - `oversire` runtime: agent-visor sets the env of the agent process (not argv). `OVERSIRE_SESSION` comes last, so the order cannot change it. agent-visor keeps the start spec, with the env, in `<data>/visor/sessions/<id>/spec.json` (0600) to restart and resume the session.
 - `orca` runtime with the visor: the Orca backend writes the env into a 0700 start script that removes itself. The terminal gets only `sh <script>`, so no value is in argv or in the scrollback. The `orca` runtime with no visor refuses an order with an env.
 
-The session book keeps the env keys (not the values) of a session. `session.started` has `agent` (the OverSire agent name) and `envKeys`.
+The session book keeps the env keys (not the values) and the defined account of a session. `session.started` has `agent` (the OverSire agent name), `definedAccount` and `envKeys`. The link of a session to its observed account uses the secret of its defined account first.
 
 ### App calls
 
@@ -683,6 +686,7 @@ A member forwards each route to home. A caller with the `X-OverSire-Agent` heade
 | `GET /v1/agent-accounts/{id}` | Member | One defined account with its agents and linked observed accounts. |
 | `PUT /v1/agent-accounts/{id}` | Member | Body `AgentAccountDef`. The `zai` and `openrouter` providers fill the base URL. 400 for a bad field, 409 for a stale `rev`. |
 | `DELETE /v1/agent-accounts/{id}` | Member, no agent | 409 `in use` and the agent names when an agent uses it. Drops the secrets of the account. |
+| `POST /v1/agents/{name}/test` | Member, no daemon | Body `{machine?, prompt?}` (optional). Runs on this daemon, with no forward. A `machine` that is not this machine gives 400 `Run the test on that machine`. Reads the agent from home, makes a new folder, starts the session `test:<name>` on the `oversire` runtime (mode `plan` for a harness that has it, the account env, the agent env), waits up to 90 s for the end of the first turn, and stops the session. Answers an `AgentTestResult` with `ok`, `model`, `observed` and the first 200 characters of `text`. A start that fails, a failed session and a turn that does not end give `ok: false` and `error`, with status 200. 404 for an unknown agent, 400 for an agent with no `cli` or with a `runsOn` list that has no such machine. |
 | `POST /v1/agent-accounts/{id}/check` | Member | Body `{"machine":"..."}` (optional). Reads the limits with the account env and secrets in the child env. An api_key login starts no child. |
 
 `GET /v1/agent-accounts` also answers `defined`, and each observed account has `defined` when a defined account links to it.
