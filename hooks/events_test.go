@@ -281,3 +281,27 @@ func TestIngestMarksTheOwnPrompt(t *testing.T) {
 type recordSink struct{ got []Event }
 
 func (s *recordSink) OnHook(ev Event) { s.got = append(s.got, ev) }
+
+func TestSubagentStopRowHasAgentID(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r)
+	for _, body := range []string{
+		`{"session_id":"s1","cwd":"/x","hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"Explore"}`,
+		`{"session_id":"s1","cwd":"/x","hook_event_name":"SubagentStop","agent_id":"a2"}`,
+	} {
+		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, d := range r.got {
+		if d.Kind == wire.KindSubagentEnded {
+			got = append(got, string(d.Payload))
+		}
+	}
+	if len(got) != 2 || got[0] != `{"agentId":"a1","agentType":"Explore"}` || got[1] != `{"agentId":"a2"}` {
+		t.Fatalf("payloads %v", got)
+	}
+}

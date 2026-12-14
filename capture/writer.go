@@ -36,6 +36,11 @@ type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
+// TokenFiller adds the token counts to a draft of a session (usage.Capture).
+type TokenFiller interface {
+	Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession)
+}
+
 // Writer completes each draft and writes it to the store in batches. Add never blocks: a full queue drops the row.
 type Writer struct {
 	store    Store
@@ -45,15 +50,17 @@ type Writer struct {
 	human    string
 	log      *slog.Logger
 	queue    chan queued
+	tokens   TokenFiller
 
 	mu   sync.Mutex
 	last map[string]wire.DaemonSession // the last copy of each session: the book drops a session before its end row
 }
 
-// queued is a draft and the place hint of its session. The writer goroutine fills the item, off the locks of the callers.
+// queued is a draft, the place hint of its session and the session. The writer goroutine fills the item, off the locks of the callers.
 type queued struct {
 	d wire.EventDraft
 	h events.Hint
+	s wire.DaemonSession
 }
 
 // NewWriter makes a writer. human is the user of this machine (the git user.email), the actor of the human rows.
@@ -66,6 +73,12 @@ func NewWriter(store Store, places Places, sessions Sessions, machine, human str
 	}
 	return &Writer{store: store, places: places, sessions: sessions, machine: machine, human: human, log: log,
 		queue: make(chan queued, queueSize), last: map[string]wire.DaemonSession{}}
+}
+
+// WithTokens sets the filler of the token counts. Call it before Run.
+func (w *Writer) WithTokens(f TokenFiller) *Writer {
+	w.tokens = f
+	return w
 }
 
 // Human is the actor of the human rows.
@@ -129,7 +142,7 @@ func (w *Writer) AddFor(s wire.DaemonSession, d wire.EventDraft) {
 		}
 	}
 	select {
-	case w.queue <- queued{d, events.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}}:
+	case w.queue <- queued{d, events.Hint{SessionKey: cmp.Or(s.Key, d.Session), Path: s.Cwd, Branch: s.Branch}, s}:
 	default:
 		w.log.Warn("capture: the queue is full; a row is dropped", "kind", d.Kind)
 	}
@@ -179,6 +192,9 @@ func (w *Writer) flush(ctx context.Context, batch []queued) {
 			d := q.d
 			if w.places != nil {
 				w.places.Fill(ctx, &d.Item, &d.ParentItem, q.h)
+			}
+			if w.tokens != nil {
+				w.tokens.Fill(ctx, &d, q.s)
 			}
 			if _, err := events.Normalize(d); err != nil {
 				w.log.Warn("capture: a bad row", "kind", d.Kind, "err", err)

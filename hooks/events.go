@@ -273,11 +273,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		out = append(out, mk(wire.KindContextCompacted, actor, "Context compacted ("+trigger+")", map[string]any{"trigger": trigger}))
 	case "SubagentStop":
-		var pl map[string]any
+		pl := map[string]any{}
 		summary := "Subagent ended"
 		if p.AgentType != "" {
-			pl = map[string]any{"agentType": p.AgentType}
+			pl["agentType"] = p.AgentType
 			summary += ": " + p.AgentType
+		}
+		if p.AgentID != "" {
+			pl["agentId"] = p.AgentID
 		}
 		out = append(out, mk(wire.KindSubagentEnded, wire.ActorAgent, summary, pl))
 	case "Stop", "StopFailure", "Interrupt":

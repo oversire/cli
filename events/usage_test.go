@@ -304,3 +304,21 @@ func TestUsageSumWindow(t *testing.T) {
 		t.Fatal("no session")
 	}
 }
+
+func TestUsageModel(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	a, b := urow("claude:m1", t0), urow("claude:m2", t0.Add(time.Second))
+	b.Model, b.Subagent = "claude-haiku-5", "a1"
+	if _, err := s.AppendUsage(ctx, []wire.TokenUsage{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.UsageModel(ctx, UsageSumFilter{Session: "s1", Subagent: "a1"}); err != nil || m != "claude-haiku-5" {
+		t.Fatalf("subagent model %q, %v", m, err)
+	}
+	if m, _ := s.UsageModel(ctx, UsageSumFilter{Session: "s1"}); m != "claude-opus-5-5" {
+		t.Fatalf("main model %q", m)
+	}
+	if m, _ := s.UsageModel(ctx, UsageSumFilter{Session: "none", Subagent: "*"}); m != "" {
+		t.Fatalf("no row gives %q", m)
+	}
+}

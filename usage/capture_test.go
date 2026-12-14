@@ -43,6 +43,43 @@ func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wir
 	return out, nil
 }
 
+func (m *memStore) match(f events.UsageSumFilter) []wire.TokenUsage {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []wire.TokenUsage
+	for _, r := range m.rows {
+		switch {
+		case r.Session != f.Session:
+		case f.Subagent == "" && r.Subagent != "":
+		case f.Subagent != "" && f.Subagent != "*" && r.Subagent != f.Subagent:
+		case !f.Since.IsZero() && r.At.Before(f.Since):
+		case !f.Until.IsZero() && !r.At.Before(f.Until):
+		default:
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (m *memStore) UsageSum(_ context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error) {
+	var t wire.TokenCounts
+	rows := m.match(f)
+	for _, r := range rows {
+		t.Add(r.Tokens)
+	}
+	return t, len(rows), nil
+}
+
+func (m *memStore) UsageModel(_ context.Context, f events.UsageSumFilter) (string, error) {
+	var last wire.TokenUsage
+	for _, r := range m.match(f) {
+		if r.At.After(last.At) {
+			last = r
+		}
+	}
+	return last.Model, nil
+}
+
 type fakeBook map[string]wire.DaemonSession
 
 func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }

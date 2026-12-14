@@ -35,6 +35,8 @@ var taskKey = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*-\d+\b`)
 
 type RowStore interface {
 	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
+	UsageSum(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
+	UsageModel(ctx context.Context, f events.UsageSumFilter) (string, error)
 }
 
 type SessionLookup interface {
@@ -66,7 +68,9 @@ type CaptureOptions struct {
 	StatePath string
 	Backfill  time.Duration
 	Clock     func() time.Time
-	Log       *slog.Logger
+	// After is time.After. Tests replace it.
+	After func(time.Duration) <-chan time.Time
+	Log   *slog.Logger
 }
 
 type fileState struct {
@@ -85,6 +89,8 @@ type Capture struct {
 	o      CaptureOptions
 	reader *digest.ClaudeReader
 	kick   chan struct{}
+	// inflight counts the Sync calls that Fill started and did not wait for.
+	inflight sync.WaitGroup
 
 	mu     sync.Mutex
 	state  captureState
@@ -97,6 +103,9 @@ type Capture struct {
 func NewCapture(o CaptureOptions) *Capture {
 	if o.Clock == nil {
 		o.Clock = time.Now
+	}
+	if o.After == nil {
+		o.After = time.After
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()

@@ -173,11 +173,9 @@ type UsageSumFilter struct {
 	Since, Until      time.Time
 }
 
-// UsageSum gives the token sum and the message count of the rows that match f.
-func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCounts, int, error) {
-	var t wire.TokenCounts
+func (f UsageSumFilter) where() (string, []any, error) {
 	if f.Session == "" {
-		return t, 0, errors.New("usage sum: no session")
+		return "", nil, errors.New("usage sum: no session")
 	}
 	where, args := "session = ?", []any{f.Session}
 	switch f.Subagent {
@@ -196,11 +194,35 @@ func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCount
 		where += " AND at < ?"
 		args = append(args, f.Until.UnixMilli())
 	}
+	return where, args, nil
+}
+
+// UsageSum gives the token sum and the message count of the rows that match f.
+func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCounts, int, error) {
+	var t wire.TokenCounts
+	where, args, err := f.where()
+	if err != nil {
+		return t, 0, err
+	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
 		COALESCE(SUM(cache_write_5m), 0), COALESCE(SUM(cache_write_1h), 0), COALESCE(SUM(reasoning), 0) FROM usage WHERE `+where, args...).
 		Scan(&n, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m, &t.CacheWrite1h, &t.Reasoning)
 	return t, n, err
+}
+
+// UsageModel gives the model of the newest row that matches f, or "" when no row matches.
+func (s *Store) UsageModel(ctx context.Context, f UsageSumFilter) (string, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return "", err
+	}
+	var m string
+	err = s.db.QueryRowContext(ctx, "SELECT model FROM usage WHERE "+where+" ORDER BY at DESC, seq DESC LIMIT 1", args...).Scan(&m)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return m, err
 }
 
 // SubscribeUsage calls fn with the new usage rows after each append. fn must not block.

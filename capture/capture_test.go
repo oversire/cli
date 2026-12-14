@@ -328,3 +328,34 @@ func TestSessionRowsIgnoreAutoChange(t *testing.T) {
 		t.Fatalf("kinds %v, want %v", got, want)
 	}
 }
+
+type fakeFiller struct{ calls []wire.DaemonSession }
+
+func (f *fakeFiller) Fill(_ context.Context, d *wire.EventDraft, s wire.DaemonSession) {
+	f.calls = append(f.calls, s)
+	if d.Kind == wire.KindTurnEnded {
+		d.Payload = json.RawMessage(`{"turn":1,"tools":0,"tokens":{"input":1,"output":2,"cacheRead":3,"cacheWrite5m":4,"cacheWrite1h":5,"reasoning":0}}`)
+	}
+}
+
+func TestWriterFillsTokens(t *testing.T) {
+	st, w := open(t)
+	f := &fakeFiller{}
+	w.WithTokens(f)
+	s := wire.DaemonSession{ID: "s1", Key: "work:OVERSIRE-380", Harness: "claude", HarnessSession: "hs-1"}
+	w.AddFor(s, wire.EventDraft{ID: "t:1", Kind: wire.KindTurnEnded, ActorType: wire.ActorAgent, Via: "hook", Summary: "Turn 1 ended",
+		Payload: json.RawMessage(`{"turn":1,"tools":0}`)})
+	w.AddFor(s, wire.EventDraft{ID: "t:2", Kind: wire.KindTurnStarted, ActorType: wire.ActorAgent, Via: "hook", Summary: "Turn 2 started",
+		Payload: json.RawMessage(`{"turn":2}`)})
+	w.Flush(context.Background())
+	rows := item(t, st, "OVERSIRE-380")
+	if len(rows) != 2 || len(f.calls) != 2 || f.calls[0].HarnessSession != "hs-1" {
+		t.Fatalf("rows %d, calls %+v", len(rows), f.calls)
+	}
+	for _, e := range rows {
+		hasTokens := strings.Contains(string(e.Payload), `"tokens"`)
+		if hasTokens != (e.Kind == wire.KindTurnEnded) {
+			t.Errorf("%s payload %s", e.Kind, e.Payload)
+		}
+	}
+}
