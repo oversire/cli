@@ -26,6 +26,8 @@ func init() {
 	coverRoute("GET /v1/questions", "question ls")
 	coverRoute("POST /v1/questions/{id}/answer", "question answer")
 	coverRoute("GET /v1/questions/{id}/given", "question show")
+	coverRoute("POST /v1/questions/{id}/hold", "question hold")
+	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
 
 	coverAction("question.list", "question ls")
 	coverAction("question.answer", "question answer")
@@ -474,5 +476,81 @@ func TestSessionUnknownAndHelp(t *testing.T) {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
 			t.Errorf("%v: exit %d", args, exitCode(err))
 		}
+	}
+}
+
+func TestQuestionHold(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
+		"POST /v1/questions/q1/hold": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(wire.KeepGoingPlan{State: wire.KeepGoingHeld, Reason: wire.KeepReasonHeld})
+		},
+		"POST /v1/questions/q9/hold": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Keep going has no plan for this question."})
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"question", "hold", "q1"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.last() != "POST /v1/questions/q1/hold {}" || !strings.Contains(out.String(), "waits for you") {
+		t.Fatal(d.last(), out)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"question", "hold", "q1", "--json"}); err != nil || !strings.Contains(out.String(), `"state": "held"`) {
+		t.Fatal(err, out)
+	}
+	if err := c.dispatch(context.Background(), []string{"question", "hold", "q9"}); err == nil || !strings.Contains(err.Error(), "no plan") {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(context.Background(), []string{"question", "hold"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionKeepGoingOff(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{sessions: sampleSessions(), routes: map[string]func(http.ResponseWriter, *http.Request){
+		"PUT /v1/sessions/s2/keep-going": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(wire.SessionAuto{Allowed: 4, Answered: 2, InRow: 1})
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s2", "off"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.last() != `PUT /v1/sessions/s2/keep-going {"on":false}` || !strings.Contains(out.String(), "Keep going is off for s2.") || !strings.Contains(out.String(), "Answered: 2") {
+		t.Fatal(d.last(), out)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s2", "maybe"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "keep-going"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionKeepGoingShow(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	ss := sampleSessions()
+	ss[1].Auto = &wire.SessionAuto{KeepGoing: true, Allowed: 7, Answered: 3, InRow: 2}
+	d := &sesDaemon{sessions: ss}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s2"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "Keep going is on for s2.\nAllowed: 7\nAnswered: 3\nIn a row: 2\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", out, want)
+	}
+	for _, l := range d.log {
+		if strings.HasPrefix(l, "PUT") {
+			t.Fatal("show makes no change", l)
+		}
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s3"}); err != nil || !strings.Contains(out.String(), "Keep going is on for s3.") {
+		t.Fatal(err, out)
 	}
 }

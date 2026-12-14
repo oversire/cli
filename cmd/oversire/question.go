@@ -21,12 +21,14 @@ const questionUsage = `usage:
   oversire question answer <id> ("<text>" | --choice LABEL...) [--item I] [--note N] [--app] [--json]
   oversire question answer <id> ("<text>" | --choice LABEL...) --machine M --item I [--note N] [--json]
   oversire question dismiss <id>
+  oversire question hold <id> [--json]
 ls shows the open questions of the daemon on this machine. --all asks the app: all machines, also the answered questions.
 show prints the answer that the user gave to a question in the terminal.
 answer takes a text or one or more --choice labels for the one item of the question. A text that is an option label
 picks that option. --item names the item when the question has more than one item. --app answers through the app,
 also for a question of another machine. --machine M answers a question on machine M of the group and needs --item. Add --harness H and --session ID to name the agent that runs the command.
 dismiss hides an open question in OverSire. The agent still waits.
+hold stops Keep going for this one question. The question waits for you.
 The dismiss command and the --all and --app flags run in the app on this Mac.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
@@ -51,6 +53,8 @@ func (c *cli) question(ctx context.Context, args []string) error {
 		return c.questionAnswer(ctx, args[1:])
 	case "dismiss":
 		return c.questionDismiss(ctx, args[1:])
+	case "hold":
+		return c.questionHold(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown question command %q\n%s", args[0], questionUsage)}
 }
@@ -273,6 +277,32 @@ func (c *cli) questionDismiss(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, "question.dismiss", map[string]any{"id": pos[0]}, nil)
 }
 
+// questionHold stops Keep going for one question of this machine.
+func (c *cli) questionHold(ctx context.Context, args []string) error {
+	fs := sessionFlags("hold")
+	asJSON := fs.Bool("json", false, "print the raw plan as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return questionUsageErr(err)
+	}
+	if len(pos) != 1 {
+		return questionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	var plan wire.KeepGoingPlan
+	if err := s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(pos[0])+"/hold", struct{}{}, &plan); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(plan)
+	}
+	fmt.Fprintln(c.out, "Keep going stops for this question. It waits for you.")
+	return nil
+}
+
 // questionHelp is the part of the main usage text for question.
 const questionHelp = `  oversire question ls [--all] [--json]                list the open agent questions (--all: all machines, also the answered ones)
   oversire question show <id> [--json]                 show the answer that was given to a question
@@ -281,6 +311,7 @@ const questionHelp = `  oversire question ls [--all] [--json]                lis
   oversire question answer <id> ("<text>" | --choice LABEL...) --machine M --item I [--note N]
                                                        answer a question on another machine of the group
   oversire question dismiss <id>                       hide an open question in OverSire (the agent still waits)
+  oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
 `
 
 func init() {

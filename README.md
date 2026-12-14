@@ -381,11 +381,13 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session answer <id> --permission P --allow\|--deny` or `--question Q --item I ("<text>" \| --choice LABEL...) [--note N]` | Answer the open permission or question of a session of a direct order (`POST /v1/runner-sessions/{id}/permission` and `/answer`). |
 | `oversire session start KEY [--root DIR] [--agent A]`, `session send KEY "<text>"` | App actions `session.start` and `session.send`. They run only when a human runs the command. |
 | `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | App actions `session.reveal`, `session.history` and `session.tail`. The app calls `POST /v1/reveal` for `reveal`. |
+| `oversire session keep-going <id\|KEY> [on\|off] [--json]` | Turn Keep going on or off for one session (`PUT /v1/sessions/{id}/keep-going`). With no `on` or `off`, print the state and the counts (`GET /v1/sessions/{id}`). |
 | `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
 | `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks the app (`question.list`): all machines, also the answered ones. |
 | `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
 | `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
 | `oversire question dismiss <id>` | Hide an open question in OverSire (`question.dismiss`). The agent still waits. |
+| `oversire question hold <id> [--json]` | Stop Keep going for one question of this machine (`POST /v1/questions/{id}/hold`). The question waits for you. Exit 1 when the question has no plan that waits. |
 | `oversire visor ls\|session\|workdir\|project\|harness\|status` | Show and control the agent sessions of the `oversire` runtime. See "runtime:oversire". |
 | `oversire ticket skill [new\|epic\|plan\|work\|delegate\|ship\|done\|groom\|sweep\|spec]` | Print the body of the `oversire` agent skill. See "Ticket skill". |
 | `oversire ticket skill --install\|--refresh [--harness claude,codex]` | Install the skill file, or update the installed files. |
@@ -655,6 +657,19 @@ A PUT must send the revision that it read. Home raises the revision and sets `up
 | `GET /v1/approvals/activity?since=&limit=` | Member; forwarded to home | Answers `ApprovalActivity`: the counts of `approval.allowed` by rule, the Keep going replies, and the latest rows of the four kinds (`limit` up to 50, newest first). `since` is an RFC 3339 time, default 24 h ago. |
 
 The daemon has the feature `approvals`.
+
+### Keep going
+
+Keep going answers a plain go on question at the end of a turn, for example "Shall I run the full tests now?". The daemon reads the last sentence of the question. It needs a phrase such as "shall I" or "want me to", no " or ", no list of options and no question word at the start. The daemon plans the answer for "Answer after" seconds after the question. When the same question is still open, the daemon types the reply of the settings into the terminal. A session gets at most "Stop after" replies in a row. A prompt from a human resets the count.
+
+Keep going answers only a session that the daemon can type into: an Orca terminal on this machine. Another question gets the reason `notAnswerable`. A turn question gets the plan in `DaemonQuestion.keepGoing` and a session gets the counts in `DaemonSession.auto`.
+
+| Route | Access | What it does |
+|---|---|---|
+| `POST /v1/questions/{id}/hold` | Member | Stop Keep going for this question. Answers the `KeepGoingPlan` with the state `held`. 404: the question has no plan that waits. |
+| `PUT /v1/sessions/{id}/keep-going` | Member | Body `KeepGoingSwitch` `{on}`. Turns Keep going on or off for the session and answers its `SessionAuto`. 404: no such session. 400: a bad body. |
+
+The daemon has the feature `keep-going`. The reply that the daemon types writes no `prompt.submitted` row. It ends the wait as the system (`wait.ended`, cause `prompt`). Each answer writes `keepgoing.answered`. A question that Keep going does not answer writes `keepgoing.skipped` with the reason. A human answer, a question that is gone, and Keep going off write no row.
 
 The hook command checks each Claude `PermissionRequest` before it answers. With auto-approve on, it reads the command with a shell parser. When an on rule matches and no on always-ask group matches, it prints the allow reply, and the daemon writes `approval.allowed`. A group that matches keeps the prompt, and the daemon writes `approval.held`. A line that the parser cannot read for sure (a parse error, `eval`, `source`, an unknown variable in `rm` or `git`) keeps the prompt. Codex keeps its reply. Use `oversire approvals check` to see a decision.
 

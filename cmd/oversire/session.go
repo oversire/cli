@@ -39,12 +39,14 @@ const sessionUsage = `usage:
   oversire session history KEY [--json]
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
+  oversire session keep-going <id|KEY> [on|off] [--json]
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
 start, send, reveal, history, tail and result are app actions: the app on this Mac runs them. start and send run
 only when a human runs the command.
+keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 // sessionClient calls the session routes of the local daemon. A missing daemon gives exit code 3.
@@ -147,6 +149,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionApp(ctx, args[0], args[1:])
 	case "result":
 		return c.sessionResult(ctx, args[1:])
+	case "keep-going":
+		return c.sessionKeepGoing(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown session command %q\n%s", args[0], sessionUsage)}
 }
@@ -629,6 +633,45 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
 }
 
+// sessionKeepGoing turns Keep going on or off for a session, or prints its state.
+func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
+	fs := sessionFlags("keep-going")
+	asJSON := fs.Bool("json", false, "print the raw counts as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) < 1 || len(pos) > 2 || (len(pos) == 2 && pos[1] != "on" && pos[1] != "off") {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	auto := wire.SessionAuto{KeepGoing: true}
+	if x.Auto != nil {
+		auto = *x.Auto
+	}
+	if len(pos) == 2 {
+		if err := s.call(ctx, http.MethodPut, "/v1/sessions/"+url.PathEscape(x.ID)+"/keep-going", wire.KeepGoingSwitch{On: pos[1] == "on"}, &auto); err != nil {
+			return err
+		}
+	}
+	if *asJSON {
+		return c.printJSON(auto)
+	}
+	state := "off"
+	if auto.KeepGoing {
+		state = "on"
+	}
+	fmt.Fprintf(c.out, "Keep going is %s for %s.\nAllowed: %d\nAnswered: %d\nIn a row: %d\n", state, x.ID, auto.Allowed, auto.Answered, auto.InRow)
+	return nil
+}
+
 func init() {
 	addFamily(family{name: "session", order: 300, usage: sessionHelp, run: (*cli).session})
 }
@@ -653,4 +696,6 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session tail KEY [--lines N]                read the last lines of the agent terminal of an item
   oversire session result approve|ask|hold|blocked|snooze KEY
                                                        act on the end-of-turn result of the session of an item
+  oversire session keep-going <id|KEY> [on|off] [--json]
+                                                       turn Keep going on or off for a session, or show its counts
 `
