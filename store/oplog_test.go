@@ -280,7 +280,7 @@ func TestRecordFixturesPass(t *testing.T) {
 		"area-catalog": "area-catalog", "area-candidates": "area-candidates", "changed-paths": "changed-paths", "pin": "pins", "note": "notes",
 		"snooze": "snoozes", "queue-lane": "queue-lanes", "agent-link": "agent-links", "ignored-failure": "ignored-failures",
 		"queue-trigger": "queue-triggers", "ai-output": "ai-outputs", "agent-def": "agents", "agent-account-def": "agent-accounts",
-		"worktree-binding": "worktree-bindings",
+		"worktree-binding": "worktree-bindings", "rate-card": "rate-cards", "account-pricing": "agent-prices",
 	}
 	for kind, collection := range kinds {
 		paths, _ := filepath.Glob(filepath.Join("..", "contract", "fixtures", kind, "*.json"))
@@ -421,6 +421,69 @@ func TestShapeAgentAccounts(t *testing.T) {
 		"no env":           func(m map[string]any) { delete(m, "env") },
 	} {
 		if err := agentPut(t, "agent-accounts", account(edit)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestShapeRateCards(t *testing.T) {
+	row := func(edit func(map[string]any)) map[string]any {
+		m := map[string]any{"model": "glm-5.3", "validFrom": "2026-11-01", "input": 0.125, "output": 2.2, "write5m": 0, "write1h": 0, "cacheRead": 0.11}
+		if edit != nil {
+			edit(m)
+		}
+		return m
+	}
+	card := func(rows ...map[string]any) string {
+		b, _ := json.Marshal(map[string]any{"id": "zai", "name": "Z.ai", "discountPct": 10, "rows": rows, "updatedAt": "2026-12-14T12:00:00Z"})
+		return string(b)
+	}
+	if err := agentPut(t, "rate-cards", card(row(nil))); err != nil {
+		t.Fatal(err)
+	}
+	for name, rec := range map[string]string{
+		"unknown field":    strings.Replace(card(row(nil)), `"name"`, `"fee":1,"name"`, 1),
+		"negative price":   card(row(func(m map[string]any) { m["input"] = -1 })),
+		"7 decimals":       card(row(func(m map[string]any) { m["input"] = 0.1234567 })),
+		"price over limit": card(row(func(m map[string]any) { m["output"] = 10001 })),
+		"bad day":          card(row(func(m map[string]any) { m["validFrom"] = "2026-13-01" })),
+		"no model":         card(row(func(m map[string]any) { m["model"] = "" })),
+		"row field":        card(row(func(m map[string]any) { m["extra"] = 1 })),
+		"bad id":           strings.Replace(card(row(nil)), `"zai"`, `"Z ai"`, 1),
+		"discount over":    strings.Replace(card(row(nil)), `"discountPct":10`, `"discountPct":101`, 1),
+	} {
+		if err := agentPut(t, "rate-cards", rec); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestShapeAgentPrices(t *testing.T) {
+	price := func(edit func(map[string]any)) string {
+		m := map[string]any{"account": "claude:personal", "kind": "subscription", "fee": 200, "period": "monthly", "renewDay": 3,
+			"weighCard": "anthropic-api", "updatedAt": "2026-12-14T12:00:00Z"}
+		edit(m)
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	if err := agentPut(t, "agent-prices", price(func(m map[string]any) { m["fee"] = 20.125 })); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"unknown field":  func(m map[string]any) { m["currency"] = "EUR" },
+		"bad kind":       func(m map[string]any) { m["kind"] = "free" },
+		"zero fee":       func(m map[string]any) { m["fee"] = 0 },
+		"negative fee":   func(m map[string]any) { m["fee"] = -5 },
+		"7 decimals":     func(m map[string]any) { m["fee"] = 1.0000001 },
+		"bad period":     func(m map[string]any) { m["period"] = "weekly" },
+		"renew day 32":   func(m map[string]any) { m["renewDay"] = 32 },
+		"renew month 13": func(m map[string]any) { m["renewMonth"] = 13 },
+		"fraction day":   func(m map[string]any) { m["renewDay"] = 1.5 },
+		"bad account":    func(m map[string]any) { m["account"] = "claude" },
+		"bad card id":    func(m map[string]any) { m["card"] = "Z.ai" },
+		"discount 101":   func(m map[string]any) { m["discountPct"] = 101 },
+	} {
+		if err := agentPut(t, "agent-prices", price(edit)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

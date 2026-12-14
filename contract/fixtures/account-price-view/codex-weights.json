@@ -1,0 +1,43 @@
+{
+  "account": "codex:personal",
+  "label": "Codex · Personal",
+  "pricing": {
+    "account": "codex:personal",
+    "kind": "subscription",
+    "fee": 20,
+    "period": "monthly",
+    "renewDay": 3,
+    "weighCard": "anthropic-api",
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "updatedBy": "mbp"
+  },
+  "period": {
+    "since": "2026-12-03T03:00:00Z",
+    "until": "2027-01-03T03:00:00Z",
+    "ended": false
+  },
+  "tokens": 399300000,
+  "cost": {
+    "usd": 20,
+    "listUsd": 0,
+    "provisional": true,
+    "unpricedTokens": 0,
+    "unpricedModels": [
+      "gpt-5.5-codex"
+    ],
+    "byKind": {
+      "input": 2.222222,
+      "output": 3.763441,
+      "cacheRead": 14.014337,
+      "cacheWrite5m": 0,
+      "cacheWrite1h": 0
+    }
+  },
+  "factor": 0.179211,
+  "weighedUsd": 111.6,
+  "example": {
+    "item": "OVERSIRE-871",
+    "listUsd": 0,
+    "usd": 2.4
+  }
+}

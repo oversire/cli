@@ -187,6 +187,7 @@ const (
 	KindAccountChanged   = "account.changed"
 	KindAccountRemoved   = "account.removed"
 	KindAccountSecretSet = "account.secret_set"
+	KindPriceChanged     = "price.changed"
 )
 
 // The approval and Keep going kinds. Contract: approvals.json.

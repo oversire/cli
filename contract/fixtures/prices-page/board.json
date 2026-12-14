@@ -1,0 +1,413 @@
+{
+  "at": "2026-12-14T15:00:00Z",
+  "tz": "America/Sao_Paulo",
+  "cards": [
+    {
+      "card": {
+        "id": "anthropic-api",
+        "name": "Anthropic API",
+        "provider": "anthropic",
+        "baseModel": "claude-sonnet-5-5",
+        "rows": [
+          {
+            "model": "claude-opus-5-5",
+            "validFrom": "2026-11-01",
+            "input": 4,
+            "output": 20,
+            "write5m": 5,
+            "write1h": 8,
+            "cacheRead": 0.2
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "validFrom": "2026-11-01",
+            "input": 2,
+            "output": 10,
+            "write5m": 2.5,
+            "write1h": 4,
+            "cacheRead": 0.1
+          },
+          {
+            "model": "claude-fable-5-2",
+            "validFrom": "2026-11-01",
+            "input": 8,
+            "output": 40,
+            "write5m": 10,
+            "write1h": 16,
+            "cacheRead": 0.2
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "validFrom": "2026-11-01",
+            "input": 0.1,
+            "output": 0.5,
+            "write5m": 0.125,
+            "write1h": 0.2,
+            "cacheRead": 0.01,
+            "note": "write 5m, write 1h and cache read not checked"
+          }
+        ],
+        "updatedAt": "2026-11-01T00:00:00Z"
+      },
+      "builtIn": true,
+      "edited": false,
+      "dates": [
+        "2026-11-01"
+      ],
+      "usedBy": [],
+      "weighFor": [
+        "claude:btd",
+        "claude:personal",
+        "codex:personal"
+      ]
+    },
+    {
+      "card": {
+        "id": "zai",
+        "name": "Z.ai",
+        "provider": "zai",
+        "discountPct": 10,
+        "rows": [
+          {
+            "model": "glm-5.3",
+            "validFrom": "2026-11-01",
+            "input": 0.6,
+            "output": 2.2,
+            "write5m": 0,
+            "write1h": 0,
+            "cacheRead": 0.11,
+            "note": "sample values"
+          },
+          {
+            "model": "glm-5.3-air",
+            "validFrom": "2026-11-01",
+            "input": 0.2,
+            "output": 1.1,
+            "write5m": 0,
+            "write1h": 0,
+            "cacheRead": 0.03,
+            "note": "sample values"
+          },
+          {
+            "model": "glm-5.3",
+            "validFrom": "2026-12-01",
+            "input": 0.5,
+            "output": 2,
+            "write5m": 0,
+            "write1h": 0,
+            "cacheRead": 0.1,
+            "note": "sample values"
+          },
+          {
+            "model": "glm-5.3-air",
+            "validFrom": "2026-12-01",
+            "input": 0.15,
+            "output": 0.9,
+            "write5m": 0,
+            "write1h": 0,
+            "cacheRead": 0.025,
+            "note": "sample values"
+          }
+        ],
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "builtIn": false,
+      "edited": false,
+      "dates": [
+        "2026-11-01",
+        "2026-12-01"
+      ],
+      "usedBy": [
+        "claude:zai",
+        "claude:zai-2"
+      ],
+      "weighFor": []
+    }
+  ],
+  "accounts": [
+    {
+      "account": "claude:personal",
+      "label": "Claude · Personal",
+      "pricing": {
+        "account": "claude:personal",
+        "kind": "subscription",
+        "fee": 200,
+        "period": "monthly",
+        "renewDay": 3,
+        "weighCard": "anthropic-api",
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-03T03:00:00Z",
+        "until": "2027-01-03T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 18200000000,
+      "cost": {
+        "usd": 200,
+        "listUsd": 6610,
+        "provisional": true,
+        "unpricedTokens": 0,
+        "byKind": {
+          "input": 8.2,
+          "output": 77.2,
+          "cacheRead": 82.6,
+          "cacheWrite5m": 19,
+          "cacheWrite1h": 13
+        }
+      },
+      "factor": 0.030257,
+      "weighedUsd": 6610,
+      "example": {
+        "item": "OVERSIRE-859",
+        "listUsd": 6.59,
+        "usd": 0.199395
+      }
+    },
+    {
+      "account": "claude:btd",
+      "label": "Claude · BTD",
+      "pricing": {
+        "account": "claude:btd",
+        "kind": "subscription",
+        "fee": 150,
+        "period": "monthly",
+        "renewDay": 3,
+        "weighCard": "anthropic-api",
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-03T03:00:00Z",
+        "until": "2027-01-03T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 9100000000,
+      "cost": {
+        "usd": 150,
+        "listUsd": 3300,
+        "provisional": true,
+        "unpricedTokens": 0,
+        "byKind": {
+          "input": 5.9,
+          "output": 58.9,
+          "cacheRead": 63,
+          "cacheWrite5m": 14.4,
+          "cacheWrite1h": 7.8
+        }
+      },
+      "factor": 0.045455,
+      "weighedUsd": 3300,
+      "example": {
+        "item": "BTD-212",
+        "listUsd": 4.1,
+        "usd": 0.186364
+      }
+    },
+    {
+      "account": "codex:personal",
+      "label": "Codex · Personal",
+      "pricing": {
+        "account": "codex:personal",
+        "kind": "subscription",
+        "fee": 20,
+        "period": "monthly",
+        "renewDay": 3,
+        "weighCard": "anthropic-api",
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-03T03:00:00Z",
+        "until": "2027-01-03T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 399300000,
+      "cost": {
+        "usd": 20,
+        "listUsd": 0,
+        "provisional": true,
+        "unpricedTokens": 0,
+        "unpricedModels": [
+          "gpt-5.5-codex"
+        ],
+        "byKind": {
+          "input": 2.222222,
+          "output": 3.763441,
+          "cacheRead": 14.014337,
+          "cacheWrite5m": 0,
+          "cacheWrite1h": 0
+        }
+      },
+      "factor": 0.179211,
+      "weighedUsd": 111.6,
+      "example": {
+        "item": "OVERSIRE-871",
+        "listUsd": 0,
+        "usd": 2.4
+      }
+    },
+    {
+      "account": "claude:zai",
+      "label": "Z.ai",
+      "pricing": {
+        "account": "claude:zai",
+        "kind": "card",
+        "card": "zai",
+        "discountPct": 20,
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-01T03:00:00Z",
+        "until": "2027-01-01T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 600000000,
+      "cost": {
+        "usd": 77.04,
+        "listUsd": 107,
+        "provisional": false,
+        "unpricedTokens": 0,
+        "byKind": {
+          "input": 8.555775,
+          "output": 7.643159,
+          "cacheRead": 60.841066,
+          "cacheWrite5m": 0,
+          "cacheWrite1h": 0
+        }
+      }
+    },
+    {
+      "account": "claude:zai-2",
+      "label": "Z.ai · 2",
+      "pricing": {
+        "account": "claude:zai-2",
+        "kind": "card",
+        "card": "zai",
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-01T03:00:00Z",
+        "until": "2027-01-01T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 0,
+      "cost": {
+        "usd": 0,
+        "listUsd": 0,
+        "provisional": false,
+        "unpricedTokens": 0
+      }
+    },
+    {
+      "account": "claude:ocral",
+      "label": "Claude · Ocral",
+      "pricing": {
+        "account": "claude:ocral",
+        "kind": "none",
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "period": {
+        "since": "2026-12-01T03:00:00Z",
+        "until": "2027-01-01T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 0,
+      "cost": {
+        "usd": 0,
+        "listUsd": 0,
+        "provisional": false,
+        "unpricedTokens": 0
+      }
+    }
+  ],
+  "agents": [
+    {
+      "agent": "claude-max",
+      "account": "claude:personal",
+      "kind": "subscription",
+      "model": "claude-opus-5-5",
+      "row": {
+        "model": "claude-opus-5-5",
+        "validFrom": "2026-11-01",
+        "input": 4,
+        "output": 20,
+        "write5m": 5,
+        "write1h": 8,
+        "cacheRead": 0.2
+      },
+      "fee": 200,
+      "period": "monthly",
+      "factor": 0.030257
+    },
+    {
+      "agent": "claude-btd",
+      "account": "claude:btd",
+      "kind": "subscription",
+      "model": "claude-sonnet-5-5",
+      "row": {
+        "model": "claude-sonnet-5-5",
+        "validFrom": "2026-11-01",
+        "input": 2,
+        "output": 10,
+        "write5m": 2.5,
+        "write1h": 4,
+        "cacheRead": 0.1
+      },
+      "fee": 150,
+      "period": "monthly",
+      "factor": 0.045455
+    },
+    {
+      "agent": "codex",
+      "account": "codex:personal",
+      "kind": "subscription",
+      "fee": 20,
+      "period": "monthly",
+      "factor": 0.179211
+    },
+    {
+      "agent": "glm",
+      "account": "claude:zai",
+      "kind": "card",
+      "card": "zai",
+      "model": "glm-5.3",
+      "row": {
+        "model": "glm-5.3",
+        "validFrom": "2026-12-01",
+        "input": 0.5,
+        "output": 2,
+        "write5m": 0,
+        "write1h": 0,
+        "cacheRead": 0.1,
+        "note": "sample values"
+      },
+      "discountPct": 20
+    },
+    {
+      "agent": "intake",
+      "kind": "none"
+    }
+  ],
+  "unpriced": [
+    {
+      "model": "gpt-5.5-codex",
+      "tokens": 399300000,
+      "accounts": [
+        "codex:personal"
+      ]
+    },
+    {
+      "model": "mystery-model-1",
+      "tokens": 412040,
+      "accounts": [
+        "claude:ocral"
+      ]
+    }
+  ]
+}

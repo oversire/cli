@@ -1,0 +1,40 @@
+{
+  "account": "claude:personal",
+  "label": "Claude · Personal",
+  "pricing": {
+    "account": "claude:personal",
+    "kind": "subscription",
+    "fee": 200,
+    "period": "monthly",
+    "renewDay": 3,
+    "weighCard": "anthropic-api",
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "updatedBy": "mbp"
+  },
+  "period": {
+    "since": "2026-12-03T03:00:00Z",
+    "until": "2027-01-03T03:00:00Z",
+    "ended": false
+  },
+  "tokens": 18200000000,
+  "cost": {
+    "usd": 200,
+    "listUsd": 6610,
+    "provisional": true,
+    "unpricedTokens": 0,
+    "byKind": {
+      "input": 8.2,
+      "output": 77.2,
+      "cacheRead": 82.6,
+      "cacheWrite5m": 19,
+      "cacheWrite1h": 13
+    }
+  },
+  "factor": 0.030257,
+  "weighedUsd": 6610,
+  "example": {
+    "item": "OVERSIRE-859",
+    "listUsd": 6.59,
+    "usd": 0.199395
+  }
+}

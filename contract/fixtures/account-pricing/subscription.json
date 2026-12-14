@@ -1,0 +1,10 @@
+{
+  "account": "claude:personal",
+  "kind": "subscription",
+  "fee": 200,
+  "period": "monthly",
+  "renewDay": 3,
+  "weighCard": "anthropic-api",
+  "updatedAt": "2026-12-14T12:00:00Z",
+  "updatedBy": "mbp"
+}

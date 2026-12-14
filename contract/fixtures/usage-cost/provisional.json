@@ -1,0 +1,13 @@
+{
+  "usd": 0.199395,
+  "listUsd": 6.59,
+  "provisional": true,
+  "unpricedTokens": 0,
+  "byKind": {
+    "input": 0.012462,
+    "output": 0.081513,
+    "cacheRead": 0.060102,
+    "cacheWrite5m": 0.037371,
+    "cacheWrite1h": 0.007947
+  }
+}

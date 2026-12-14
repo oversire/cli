@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/oversire/cli/wire"
@@ -73,6 +74,44 @@ func integer(lo, hi float64) shape {
 	}
 }
 
+// number checks a JSON number in [lo, hi] with at most 6 decimals.
+func number(lo, hi float64) shape {
+	return func(v any, path string) error {
+		n, ok := v.(json.Number)
+		if !ok {
+			return fail(path, "not a number")
+		}
+		f, err := n.Float64()
+		if err != nil || f < lo || f > hi || math.Abs(f*1e6-math.Round(f*1e6)) >= 0.01 {
+			return fail(path, fmt.Sprintf("not a number from %v to %v with at most 6 decimals", lo, hi))
+		}
+		return nil
+	}
+}
+
+// day checks a day, YYYY-MM-DD.
+func day(v any, path string) error {
+	s, ok := v.(string)
+	if !ok {
+		return fail(path, "not a string")
+	}
+	if t, err := time.Parse("2006-01-02", s); err != nil || t.Format("2006-01-02") != s {
+		return fail(path, "not a day, YYYY-MM-DD")
+	}
+	return nil
+}
+
+// modelID is a model id of 1 to 200 characters with no control character.
+func modelID(v any, path string) error {
+	if err := text(1, 200)(v, path); err != nil {
+		return err
+	}
+	if strings.IndexFunc(v.(string), func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return fail(path, "has a control character")
+	}
+	return nil
+}
+
 func oneOf(values ...string) shape {
 	return func(v any, path string) error {
 		if s, ok := v.(string); !ok || !slices.Contains(values, s) {
@@ -104,6 +143,11 @@ var (
 )
 
 var agentAccountID = pattern(regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$`), "not an account id (<harness>:<name>)")
+
+var cardID = pattern(regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`), "not a rate card id")
+
+var rateRow = object(fields{"model": modelID, "validFrom": day, "input": number(0, 10000), "output": number(0, 10000),
+	"write5m": number(0, 10000), "write1h": number(0, 10000), "cacheRead": number(0, 10000), "note?": text(1, 120)})
 
 var envRow = object(fields{"key": envKey, "value?": text(0, 8192), "secret": boolean})
 
@@ -390,6 +434,11 @@ var recordShapes = map[string]shape{
 		"login":    oneOf("subscription", "oauth", "api_key"), "secretKey?": envKey, "baseUrl?": baseURL, "region?": text(1, 64),
 		"models?": modelMap, "env": maxItems(32, envRow), "machines?": maxItems(50, nonEmpty), "importedFrom?": text(1, 200),
 		"updatedAt": date, "updatedBy?": text(1, 200)}),
+	"rate-cards": object(fields{"id": cardID, "name": text(1, 80), "provider?": text(1, 40), "discountPct?": number(0, 100),
+		"baseModel?": text(1, 200), "rows": maxItems(wire.MaxCardRows, rateRow), "updatedAt": date, "updatedBy?": text(1, 200)}),
+	"agent-prices": object(fields{"account": agentAccountID, "kind": oneOf("subscription", "card", "none"), "fee?": number(0.000001, wire.MaxFee),
+		"period?": oneOf("monthly", "yearly"), "renewDay?": integer(1, 31), "renewMonth?": integer(1, 12), "weighCard?": cardID,
+		"card?": cardID, "discountPct?": number(0, 100), "updatedAt": date, "updatedBy?": text(1, 200)}),
 	"worktree-bindings": object(fields{"key": itemKey, "machine": nonEmpty, "root": text(1, 1024), "group": groupDir,
 		"branch": text(0, 250), "parent?": itemKey, "mode": oneOf("own", "parent"),
 		"source": oneOf("create", "intake", "session", "auto", "link"), "updatedAt": date, "updatedBy?": text(1, 200)}),

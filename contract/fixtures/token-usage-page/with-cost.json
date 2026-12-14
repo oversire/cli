@@ -1,0 +1,166 @@
+{
+  "since": "2026-12-07T00:00:00Z",
+  "until": "2026-12-14T00:00:00Z",
+  "tz": "Europe/Paris",
+  "by": [
+    "account"
+  ],
+  "total": {
+    "tokens": {
+      "input": 8172340,
+      "output": 3746800,
+      "cacheRead": 766774100,
+      "cacheWrite5m": 9120400,
+      "cacheWrite1h": 2144000,
+      "reasoning": 1210000
+    },
+    "messages": 1520,
+    "cost": {
+      "usd": 28.091153,
+      "listUsd": 82.67381,
+      "provisional": true,
+      "unpricedTokens": 1532040,
+      "unpricedModels": [
+        "gpt-5.5-codex"
+      ],
+      "byKind": {
+        "input": 2.873387,
+        "output": 4.70686,
+        "cacheRead": 19.561526,
+        "cacheWrite5m": 0.689894,
+        "cacheWrite1h": 0.259486
+      }
+    }
+  },
+  "groups": [
+    {
+      "key": {
+        "account": "claude:personal"
+      },
+      "tokens": {
+        "input": 52300,
+        "output": 1204800,
+        "cacheRead": 310402100,
+        "cacheWrite5m": 9120400,
+        "cacheWrite1h": 2144000,
+        "reasoning": 310000
+      },
+      "messages": 610,
+      "first": "2026-12-07T08:12:40Z",
+      "last": "2026-12-13T21:03:11Z",
+      "models": [
+        "claude-sonnet-5-5"
+      ],
+      "agents": 14,
+      "cost": {
+        "usd": 2.256273,
+        "listUsd": 74.56981,
+        "provisional": true,
+        "unpricedTokens": 0,
+        "byKind": {
+          "input": 0.003165,
+          "output": 0.364539,
+          "cacheRead": 0.939189,
+          "cacheWrite5m": 0.689894,
+          "cacheWrite1h": 0.259486
+        }
+      }
+    },
+    {
+      "key": {
+        "account": "codex:personal"
+      },
+      "tokens": {
+        "input": 6200000,
+        "output": 2100000,
+        "cacheRead": 391000000,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 900000
+      },
+      "messages": 240,
+      "first": "2026-12-08T09:30:02Z",
+      "last": "2026-12-13T17:41:55Z",
+      "models": [
+        "gpt-5.5-codex"
+      ],
+      "agents": 6,
+      "cost": {
+        "usd": 20,
+        "listUsd": 0,
+        "provisional": true,
+        "unpricedTokens": 0,
+        "unpricedModels": [
+          "gpt-5.5-codex"
+        ],
+        "byKind": {
+          "input": 2.222222,
+          "output": 3.763441,
+          "cacheRead": 14.014337,
+          "cacheWrite5m": 0,
+          "cacheWrite1h": 0
+        }
+      }
+    },
+    {
+      "key": {
+        "account": "claude:zai"
+      },
+      "tokens": {
+        "input": 1800000,
+        "output": 402000,
+        "cacheRead": 64000000,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "messages": 420,
+      "first": "2026-12-09T10:00:00Z",
+      "last": "2026-12-13T19:20:30Z",
+      "models": [
+        "glm-5.3"
+      ],
+      "agents": 5,
+      "cost": {
+        "usd": 5.83488,
+        "listUsd": 8.104,
+        "provisional": false,
+        "unpricedTokens": 0,
+        "byKind": {
+          "input": 0.648,
+          "output": 0.57888,
+          "cacheRead": 4.608,
+          "cacheWrite5m": 0,
+          "cacheWrite1h": 0
+        }
+      }
+    },
+    {
+      "key": {
+        "account": ""
+      },
+      "tokens": {
+        "input": 120040,
+        "output": 40000,
+        "cacheRead": 1372000,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "messages": 250,
+      "first": "2026-12-07T11:25:10Z",
+      "last": "2026-12-12T16:02:09Z",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "agents": 3,
+      "cost": {
+        "usd": 0,
+        "listUsd": 0,
+        "provisional": false,
+        "unpricedTokens": 1532040
+      }
+    }
+  ],
+  "more": false
+}

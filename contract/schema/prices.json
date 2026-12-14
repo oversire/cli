@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/prices.json",
+  "title": "OverSire prices",
+  "description": "The prices of the agent accounts as the home daemon shows them. The records are in store.json: RateCard and RateRow (collection rate-cards) and AccountPricing (collection agent-prices). The home daemon calculates the cost in one place and never stores it. GET /v1/prices gives PricesPage. GET /v1/usage with cost=1 adds UsageCost (token-usage.json). The app reads these views, not the collections. USD only. Money has at most 6 decimals.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": { "type": "string", "format": "date-time" },
+    "Day": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "RateCardView": {
+      "description": "One rate card with what the home daemon knows about it. builtIn: the card is the built-in Anthropic API card (id anthropic-api), edited or not. edited: a store record replaces the built-in card. dates: the distinct validFrom days of the rows, in order. usedBy: the accounts with this card as their rate card. weighFor: the subscriptions that weigh their tokens with this card. inForce: only when the request has at: one row for each model, the row of that day.",
+      "type": "object",
+      "properties": {
+        "card": { "$ref": "store.json#/$defs/RateCard" },
+        "builtIn": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "dates": { "type": "array", "items": { "$ref": "#/$defs/Day" } },
+        "usedBy": { "type": "array", "items": { "$ref": "store.json#/$defs/AgentAccountDefID" } },
+        "weighFor": { "type": "array", "items": { "$ref": "store.json#/$defs/AgentAccountDefID" } },
+        "inForce": { "type": "array", "items": { "$ref": "store.json#/$defs/RateRow" } }
+      },
+      "required": ["card", "builtIn", "edited", "dates", "usedBy", "weighFor"],
+      "additionalProperties": false
+    },
+    "AccountPeriod": {
+      "description": "The period of an account now. A subscription: the period of its fee. A rate card: the calendar month in the time zone of home. ended: the period has ended at the time of the answer.",
+      "type": "object",
+      "properties": {
+        "since": { "$ref": "#/$defs/Date" },
+        "until": { "$ref": "#/$defs/Date" },
+        "ended": { "type": "boolean" }
+      },
+      "required": ["since", "until", "ended"],
+      "additionalProperties": false
+    },
+    "CostExample": {
+      "description": "The item with the largest list value of the account in the period, with its list value and its cost.",
+      "type": "object",
+      "properties": {
+        "item": { "type": "string", "minLength": 1 },
+        "listUsd": { "type": "number", "minimum": 0 },
+        "usd": { "type": "number", "minimum": 0 }
+      },
+      "required": ["item", "listUsd", "usd"],
+      "additionalProperties": false
+    },
+    "AccountPriceView": {
+      "description": "One defined account with its pricing, its tokens and its cost in the period. pricing has kind none when no record exists. factor and weighedUsd: only for a subscription. factor is fee divided by weighedUsd. weighedUsd is the sum of the weighed values of all rows of the account in the period. example: absent when the period has no item.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "pricing": { "$ref": "store.json#/$defs/AccountPricing" },
+        "period": { "$ref": "#/$defs/AccountPeriod" },
+        "tokens": { "description": "The total tokens of the period: input, output, cache read and cache write. Not reasoning.", "type": "integer", "minimum": 0 },
+        "cost": { "$ref": "token-usage.json#/$defs/UsageCost" },
+        "factor": { "type": "number", "minimum": 0 },
+        "weighedUsd": { "type": "number", "minimum": 0 },
+        "example": { "$ref": "#/$defs/CostExample" }
+      },
+      "required": ["account", "pricing", "period", "tokens", "cost"],
+      "additionalProperties": false
+    },
+    "AgentPriceView": {
+      "description": "The price of one agent: the pricing of its account plus the row of its model, today. row: on the rate card of the account (kind card) or on the weigh card (kind subscription). Absent: no model on the agent, or no row. discountPct: the discount of the account (kind card). fee, period and factor: kind subscription.",
+      "type": "object",
+      "properties": {
+        "agent": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "kind": { "enum": ["subscription", "card", "none"] },
+        "card": { "$ref": "store.json#/$defs/RateCardID" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "row": { "$ref": "store.json#/$defs/RateRow" },
+        "discountPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "fee": { "type": "number", "exclusiveMinimum": 0 },
+        "period": { "enum": ["monthly", "yearly"] },
+        "factor": { "type": "number", "minimum": 0 }
+      },
+      "required": ["agent", "kind"],
+      "additionalProperties": false
+    },
+    "UnpricedModel": {
+      "description": "A model with tokens in the last 30 days and no row on any card.",
+      "type": "object",
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "accounts": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["model", "tokens", "accounts"],
+      "additionalProperties": false
+    },
+    "PricesPage": {
+      "description": "The answer of GET /v1/prices. at: the time of the answer. tz: the time zone of home, for the days of the rows and for the period of a rate card account.",
+      "type": "object",
+      "properties": {
+        "at": { "$ref": "#/$defs/Date" },
+        "tz": { "type": "string", "minLength": 1 },
+        "cards": { "type": "array", "items": { "$ref": "#/$defs/RateCardView" } },
+        "accounts": { "type": "array", "items": { "$ref": "#/$defs/AccountPriceView" } },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/AgentPriceView" } },
+        "unpriced": { "type": "array", "items": { "$ref": "#/$defs/UnpricedModel" } }
+      },
+      "required": ["at", "tz", "cards", "accounts", "agents", "unpriced"],
+      "additionalProperties": false
+    }
+  }
+}

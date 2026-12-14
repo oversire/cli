@@ -1,0 +1,46 @@
+{
+  "id": "anthropic-api",
+  "name": "Anthropic API",
+  "provider": "anthropic",
+  "baseModel": "claude-sonnet-5-5",
+  "rows": [
+    {
+      "model": "claude-opus-5-5",
+      "validFrom": "2026-11-01",
+      "input": 4,
+      "output": 20,
+      "write5m": 5,
+      "write1h": 8,
+      "cacheRead": 0.2
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "validFrom": "2026-11-01",
+      "input": 2,
+      "output": 10,
+      "write5m": 2.5,
+      "write1h": 4,
+      "cacheRead": 0.1
+    },
+    {
+      "model": "claude-fable-5-2",
+      "validFrom": "2026-11-01",
+      "input": 8,
+      "output": 40,
+      "write5m": 10,
+      "write1h": 16,
+      "cacheRead": 0.2
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "validFrom": "2026-11-01",
+      "input": 0.1,
+      "output": 0.5,
+      "write5m": 0.125,
+      "write1h": 0.2,
+      "cacheRead": 0.01,
+      "note": "write 5m, write 1h and cache read not checked"
+    }
+  ],
+  "updatedAt": "2026-11-01T00:00:00Z"
+}

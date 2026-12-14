@@ -1,0 +1,11 @@
+{
+  "account": "codex:personal",
+  "kind": "subscription",
+  "fee": 240,
+  "period": "yearly",
+  "renewMonth": 3,
+  "renewDay": 15,
+  "weighCard": "anthropic-api",
+  "updatedAt": "2026-12-14T12:00:00Z",
+  "updatedBy": "mbp"
+}

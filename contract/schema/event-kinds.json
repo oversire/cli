@@ -4340,6 +4340,73 @@
           "reason"
         ]
       }
+    },
+    {
+      "kind": "price.changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent",
+        "system"
+      ],
+      "private": false,
+      "summary": "the card and the changed models, or the account and its pricing kind; never a fee or a rate",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "enum": [
+              "card",
+              "account"
+            ]
+          },
+          "card": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "created",
+              "saved",
+              "imported",
+              "removed",
+              "reset"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "subscription",
+              "card",
+              "none"
+            ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "enum": [
+              "account-removed"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "action"
+        ]
+      }
     }
   ]
 }

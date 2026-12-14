@@ -24,6 +24,33 @@
       "description": "What the session did. Open set: plan, specCheck, work, review, orchestration (the main session that drives subagents), other. A reader keeps a value that it does not know and shows it as other.",
       "type": "string", "minLength": 1
     },
+    "CostKinds": {
+      "description": "The parts of UsageCost.usd, for each token kind. USD.",
+      "type": "object",
+      "properties": {
+        "input": { "type": "number", "minimum": 0 },
+        "output": { "description": "Includes the reasoning tokens.", "type": "number", "minimum": 0 },
+        "cacheRead": { "type": "number", "minimum": 0 },
+        "cacheWrite5m": { "type": "number", "minimum": 0 },
+        "cacheWrite1h": { "type": "number", "minimum": 0 }
+      },
+      "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"],
+      "additionalProperties": false
+    },
+    "UsageCost": {
+      "description": "The estimated cost of a group of rows. USD, at most 6 decimals. Only the home daemon calculates it, when a reader asks with cost=1. A row never holds a cost. usd is an estimate: a subscription spreads its fee over the work of its period, and it is provisional until the period ends.",
+      "type": "object",
+      "properties": {
+        "usd": { "description": "The estimate.", "type": "number", "minimum": 0 },
+        "listUsd": { "description": "The value at list price of the priced tokens: the tokens that the weigh card or the rate card prices.", "type": "number", "minimum": 0 },
+        "provisional": { "description": "True when the period of a subscription in the group has not ended.", "type": "boolean" },
+        "unpricedTokens": { "description": "The tokens with no cost: an account with no pricing, or a model with no row on the rate card of the account.", "type": "integer", "minimum": 0 },
+        "unpricedModels": { "description": "The models with no row on the card, at most 20. A subscription still gives these models a cost, by fixed kind weights.", "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 20 },
+        "byKind": { "$ref": "#/$defs/CostKinds" }
+      },
+      "required": ["usd", "listUsd", "provisional", "unpricedTokens"],
+      "additionalProperties": false
+    },
     "TokenUsage": {
       "description": "The usage of one model message. For a harness with no message id: one model of one turn.",
       "type": "object",
@@ -83,7 +110,7 @@
       "additionalProperties": false
     },
     "TokenUsageGroup": {
-      "description": "The total of one group of rows. key has one entry for each dimension of the request (by). The prices ticket adds an optional cost object to total and to each group. A new optional field keeps the schema number.",
+      "description": "The total of one group of rows. key has one entry for each dimension of the request (by). The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
       "type": "object",
       "properties": {
         "key": { "description": "Dimension to value. The dimensions: agent, account, item, epic, project, model, phase, session, subagent, scope (main or subagent), harness, machine, day. A row with no value for a dimension has the empty string. The reader shows it as other, or as no agent or unknown.", "type": "object", "additionalProperties": { "type": "string" } },
@@ -95,7 +122,8 @@
         "agents": { "description": "The count of distinct sessions and subagents (session + subagent) in the group.", "type": "integer", "minimum": 0 },
         "subagentType": { "description": "Only with the dimension session.", "type": "string" },
         "subagentTask": { "description": "Only with the dimension session. It never goes to the cloud.", "type": "string", "maxLength": 200 },
-        "phase": { "description": "Only with the dimension session.", "$ref": "#/$defs/UsagePhase" }
+        "phase": { "description": "Only with the dimension session.", "$ref": "#/$defs/UsagePhase" },
+        "cost": { "description": "Only with cost=1 on a home with the feature prices.", "$ref": "#/$defs/UsageCost" }
       },
       "required": ["key", "tokens", "messages", "first", "last", "models"],
       "additionalProperties": false
@@ -104,13 +132,14 @@
       "type": "object",
       "properties": {
         "tokens": { "$ref": "#/$defs/TokenCounts" },
-        "messages": { "type": "integer", "minimum": 0 }
+        "messages": { "type": "integer", "minimum": 0 },
+        "cost": { "description": "Only with cost=1 on a home with the feature prices.", "$ref": "#/$defs/UsageCost" }
       },
       "required": ["tokens", "messages"],
       "additionalProperties": false
     },
     "TokenUsagePage": {
-      "description": "The answer of GET /v1/usage. The prices ticket adds an optional cost object to total and to each group. A new optional field keeps the schema number.",
+      "description": "The answer of GET /v1/usage. The optional cost object is on total and on each group, only with cost=1 on a home with the feature prices (prices.json). A new optional field keeps the schema number.",
       "type": "object",
       "properties": {
         "since": { "$ref": "#/$defs/Date" },

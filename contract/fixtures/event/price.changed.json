@@ -1,0 +1,21 @@
+{
+  "seq": 230,
+  "id": "price:card:zai:1797249720000",
+  "at": "2026-12-14T12:02:00Z",
+  "seenAt": "2026-12-14T12:02:00Z",
+  "kind": "price.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Card zai saved (glm-5.3, glm-5.3-air)",
+  "payload": {
+    "target": "card",
+    "card": "zai",
+    "action": "saved",
+    "models": [
+      "glm-5.3",
+      "glm-5.3-air"
+    ]
+  }
+}

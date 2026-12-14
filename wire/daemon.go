@@ -296,6 +296,7 @@ const (
 	FeatureKeepGoing        = "keep-going"         // KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going
 	FeatureUsage            = "usage"              // the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows
 	FeatureAgentDefs        = "agent-defs"         // AgentDef.Account, Mode and Flags, the collection agent-accounts, the /v1/agents and /v1/agent-accounts/{id} routes and LaunchRequest.DefinedAccount
+	FeaturePrices           = "prices"             // the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price and cost=1 on GET /v1/usage
 )
 
 // UpdateStatus is the last self-update check of a daemon.

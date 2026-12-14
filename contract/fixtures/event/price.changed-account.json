@@ -1,0 +1,22 @@
+{
+  "seq": 231,
+  "id": "price:account:claude:personal:1797206400000",
+  "at": "2026-12-14T00:00:00Z",
+  "seenAt": "2026-12-14T00:00:00Z",
+  "kind": "price.changed",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude-max",
+  "via": "cli@mbp",
+  "summary": "Account claude:personal priced as subscription",
+  "payload": {
+    "target": "account",
+    "account": "claude:personal",
+    "action": "saved",
+    "kind": "subscription",
+    "fields": [
+      "fee",
+      "renewDay"
+    ]
+  }
+}

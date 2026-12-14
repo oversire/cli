@@ -20,7 +20,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true, "wait.started-turn-end.json": true, "agent.changed-cli.json": true, "account.changed-imported.json": true, "secret.resolved-account.json": true, "session.started-defined-account.json": true}
+	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true, "wait.started-turn-end.json": true, "agent.changed-cli.json": true, "account.changed-imported.json": true, "secret.resolved-account.json": true, "session.started-defined-account.json": true, "price.changed-account.json": true, "price.changed-removed.json": true}
 	seen := map[string]bool{}
 	for name, data := range fixtures(t, "event") {
 		var e Event
@@ -50,7 +50,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
 		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindSettingsChanged,
 		KindAlertSent, KindAlertSkipped, KindAlertChannelAdded, KindAlertChannelRemoved, KindAlertChannelTested, KindAlertChannelPaused,
-		KindLimitsWarned, KindLimitsReached, KindLimitsReset, KindLimitsAcknowledged} {
+		KindLimitsWarned, KindLimitsReached, KindLimitsReset, KindLimitsAcknowledged, KindPriceChanged} {
 		if _, ok := cat[k]; !ok {
 			t.Errorf("constant %s is not in the catalog", k)
 		}

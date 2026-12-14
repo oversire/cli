@@ -1,0 +1,85 @@
+{
+  "card": {
+    "id": "zai",
+    "name": "Z.ai",
+    "provider": "zai",
+    "discountPct": 10,
+    "rows": [
+      {
+        "model": "glm-5.3",
+        "validFrom": "2026-11-01",
+        "input": 0.6,
+        "output": 2.2,
+        "write5m": 0,
+        "write1h": 0,
+        "cacheRead": 0.11,
+        "note": "sample values"
+      },
+      {
+        "model": "glm-5.3-air",
+        "validFrom": "2026-11-01",
+        "input": 0.2,
+        "output": 1.1,
+        "write5m": 0,
+        "write1h": 0,
+        "cacheRead": 0.03,
+        "note": "sample values"
+      },
+      {
+        "model": "glm-5.3",
+        "validFrom": "2026-12-01",
+        "input": 0.5,
+        "output": 2,
+        "write5m": 0,
+        "write1h": 0,
+        "cacheRead": 0.1,
+        "note": "sample values"
+      },
+      {
+        "model": "glm-5.3-air",
+        "validFrom": "2026-12-01",
+        "input": 0.15,
+        "output": 0.9,
+        "write5m": 0,
+        "write1h": 0,
+        "cacheRead": 0.025,
+        "note": "sample values"
+      }
+    ],
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "updatedBy": "mbp"
+  },
+  "builtIn": false,
+  "edited": false,
+  "dates": [
+    "2026-11-01",
+    "2026-12-01"
+  ],
+  "usedBy": [
+    "claude:zai",
+    "claude:zai-2"
+  ],
+  "weighFor": [],
+  "inForce": [
+    {
+      "model": "glm-5.3",
+      "validFrom": "2026-12-01",
+      "input": 0.5,
+      "output": 2,
+      "write5m": 0,
+      "write1h": 0,
+      "cacheRead": 0.1,
+      "note": "sample values"
+    },
+    {
+      "model": "glm-5.3-air",
+      "validFrom": "2026-12-01",
+      "input": 0.15,
+      "output": 0.9,
+      "write5m": 0,
+      "write1h": 0,
+      "cacheRead": 0.025,
+      "note": "sample values"
+    }
+  ]
+}

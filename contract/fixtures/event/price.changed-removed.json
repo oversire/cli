@@ -1,0 +1,18 @@
+{
+  "seq": 232,
+  "id": "price:account:claude:btd:1797250200000",
+  "at": "2026-12-14T12:10:00Z",
+  "seenAt": "2026-12-14T12:10:00Z",
+  "kind": "price.changed",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Pricing of account claude:btd removed",
+  "payload": {
+    "target": "account",
+    "account": "claude:btd",
+    "action": "removed",
+    "reason": "account-removed"
+  }
+}

@@ -102,12 +102,14 @@ type TokenUsageGroup struct {
 	SubagentType string            `json:"subagentType,omitempty"`
 	SubagentTask string            `json:"subagentTask,omitempty"`
 	Phase        UsagePhase        `json:"phase,omitempty"` // only with the dimension session
+	Cost         *UsageCost        `json:"cost,omitempty"`  // only with cost=1 on a home with the feature prices
 }
 
 // TokenUsageTotal is the total of the whole answer.
 type TokenUsageTotal struct {
 	Tokens   TokenCounts `json:"tokens"`
 	Messages int64       `json:"messages"`
+	Cost     *UsageCost  `json:"cost,omitempty"` // only with cost=1 on a home with the feature prices
 }
 
 // TokenUsagePage is the answer of GET /v1/usage.

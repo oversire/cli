@@ -319,6 +319,62 @@
       "required": ["id", "harness", "provider", "login", "env", "updatedAt"],
       "additionalProperties": false
     },
+    "RateCardID": {
+      "description": "The id of a rate card. anthropic-api is the built-in reference card.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+    },
+    "RateRow": {
+      "description": "One price row of a rate card: the price of one model from one day. USD for each 1M tokens, at most 6 decimals. A card refuses two rows with the same normal model and the same validFrom. A model that no row matches has no price on the card.",
+      "type": "object",
+      "properties": {
+        "model": { "description": "A model id. A usage model matches the row with an equal id, else the row with an equal normal form (lower case, no [..] suffix, no vendor prefix, no date or Bedrock suffix).", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+        "validFrom": { "description": "The first day of the row, YYYY-MM-DD. The row with the latest validFrom on or before the day of the tokens applies. Before the first validFrom of a model, its first row applies.", "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "input": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "output": { "description": "Includes the reasoning tokens.", "type": "number", "minimum": 0, "maximum": 10000 },
+        "write5m": { "description": "Cache write, 5 minute time to live.", "type": "number", "minimum": 0, "maximum": 10000 },
+        "write1h": { "description": "Cache write, 1 hour time to live.", "type": "number", "minimum": 0, "maximum": 10000 },
+        "cacheRead": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 120 }
+      },
+      "required": ["model", "validFrom", "input", "output", "write5m", "write1h", "cacheRead"],
+      "additionalProperties": false
+    },
+    "RateCard": {
+      "description": "Collection rate-cards. The id is id. The prices of the models for each 1M tokens, with a start day for each price. USD only. The id anthropic-api replaces the built-in reference card.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/RateCardID" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "provider": { "description": "An AgentProvider raw value. Open set.", "type": "string", "minLength": 1, "maxLength": 40 },
+        "discountPct": { "description": "A discount for all the models of the card.", "type": "number", "minimum": 0, "maximum": 100 },
+        "baseModel": { "description": "The model of the row whose input price is one weight unit for a model with no row (a subscription spread).", "type": "string", "minLength": 1, "maxLength": 200 },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/RateRow" }, "maxItems": 500 },
+        "updatedAt": { "$ref": "#/$defs/Date" },
+        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["id", "name", "rows", "updatedAt"],
+      "additionalProperties": false
+    },
+    "AccountPricing": {
+      "description": "Collection agent-prices. The id is account. How one defined account is priced. subscription needs fee. card needs card. none has no other field. The rules by kind are in the checks of each language, not here. A change applies to all past usage. USD only.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "#/$defs/AgentAccountDefID" },
+        "kind": { "enum": ["subscription", "card", "none"] },
+        "fee": { "description": "USD for each period. subscription only. At most 6 decimals.", "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+        "period": { "description": "subscription only. Absent: monthly.", "enum": ["monthly", "yearly"] },
+        "renewDay": { "description": "subscription only. A day later than the end of a month uses the last day. Absent: 1.", "type": "integer", "minimum": 1, "maximum": 31 },
+        "renewMonth": { "description": "yearly only. Absent: 1.", "type": "integer", "minimum": 1, "maximum": 12 },
+        "weighCard": { "description": "subscription only. The card that weighs the tokens. Absent: anthropic-api.", "$ref": "#/$defs/RateCardID" },
+        "card": { "description": "card only. The rate card of the account.", "$ref": "#/$defs/RateCardID" },
+        "discountPct": { "description": "card only. It multiplies with the discount of the card.", "type": "number", "minimum": 0, "maximum": 100 },
+        "updatedAt": { "$ref": "#/$defs/Date" },
+        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["account", "kind", "updatedAt"],
+      "additionalProperties": false
+    },
     "WorktreeBinding": {
       "description": "Collection worktree-bindings. The id is the item key. The fixed worktree folder of one item: the app writes it when it makes the item.",
       "type": "object",

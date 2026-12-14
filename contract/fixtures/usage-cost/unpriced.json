@@ -1,0 +1,10 @@
+{
+  "usd": 0,
+  "listUsd": 0,
+  "provisional": false,
+  "unpricedTokens": 1532040,
+  "unpricedModels": [
+    "gpt-5.5-codex",
+    "mystery-model-1"
+  ]
+}
