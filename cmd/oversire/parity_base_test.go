@@ -79,6 +79,8 @@ func init() {
 	internalRoutesFor("the app posts the result of a call", "POST /v1/app-calls/{id}/result")
 	internalRoutesFor("the app pushes its worktree bindings (`oversire item bind` sets one through the app)", "PUT /v1/worktree-bindings")
 	internalRoutesFor("the app sends the item links", "POST /v1/events/links")
+	internalRoutesFor("the outbox of a member daemon sends its usage rows to home", "POST /v1/usage/rows")
+	internalRoutesFor("a new home copies the usage rows of the old home", "GET /v1/usage/rows")
 	internalRoutesFor("handshake and upkeep of the group members", "GET /v1/group/requests/{id}", "POST /v1/group/requests", "POST /v1/group/join",
 		"POST /v1/group/offer", "POST /v1/group/poke", "POST /v1/group/rekey", "POST /v1/group/renew", "POST /v1/group/devices")
 	internalRoutesFor("the automation lease of the owner app", "POST /v1/leases/{name}", "DELETE /v1/leases/{name}", "GET /v1/leases/{name}")

@@ -42,9 +42,10 @@ type Store struct {
 
 	queue func() bool // true: new rows also go to the outbox
 
-	subMu   sync.Mutex
-	subs    map[int]func([]wire.Event)
-	nextSub int
+	subMu    sync.Mutex
+	subs     map[int]func([]wire.Event)
+	usageSub map[int]func([]wire.TokenUsage)
+	nextSub  int
 }
 
 // Open opens or makes the table at path.
@@ -72,12 +73,22 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		CREATE TABLE IF NOT EXISTS item_links (item TEXT PRIMARY KEY, parent TEXT, updated_at INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS item_links_parent ON item_links(parent);
 		CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY);
-		CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);`)
+		CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
+			seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
+			observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
+			phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
+			cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL);
+		CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+		CREATE INDEX IF NOT EXISTS usage_item ON usage(item, at);
+		CREATE INDEX IF NOT EXISTS usage_parent ON usage(parent_item, at);
+		CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);
+		CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("events: open %s: %w", path, err)
 	}
-	return &Store{db: db, clock: clock, subs: map[int]func([]wire.Event){}}, nil
+	return &Store{db: db, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){}}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

@@ -50,6 +50,7 @@ func NewOutbox(store *Store, home Home, client Doer, log *slog.Logger) *Outbox {
 	o := &Outbox{store: store, home: home, http: client, log: log, poke: make(chan struct{}, 1)}
 	store.QueueWhen(o.Member)
 	store.Subscribe(func([]wire.Event) { o.Poke() })
+	store.SubscribeUsage(func([]wire.TokenUsage) { o.Poke() })
 	return o
 }
 
@@ -89,7 +90,8 @@ func (o *Outbox) Run(ctx context.Context) error {
 	}
 }
 
-// Flush sends the pending rows until the outbox is empty. On the home it clears the outbox: the rows are home already.
+// Flush sends the pending event rows, then the pending usage rows, until both outboxes are empty.
+// On the home it clears them: the rows are home already. The count includes the usage rows.
 func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	base, token, self := o.home.HomeEndpoint()
 	if self {
@@ -98,13 +100,29 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	sent := 0
 	for {
 		rows, err := o.store.pending(ctx, outboxBatch)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
 			return sent, err
+		}
+		if len(rows) == 0 {
+			break
 		}
 		if err := o.post(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
 		if err := o.store.sent(ctx, rows); err != nil {
+			return sent, err
+		}
+		sent += len(rows)
+	}
+	for {
+		rows, last, err := o.store.pendingUsage(ctx, wire.MaxUsageAppend)
+		if err != nil || len(rows) == 0 {
+			return sent, err
+		}
+		if err := o.postUsage(ctx, base, token, rows); err != nil {
+			return sent, err
+		}
+		if err := o.store.sentUsage(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
@@ -116,11 +134,19 @@ func (o *Outbox) post(ctx context.Context, base, token string, rows []wire.Event
 	for i, r := range rows {
 		body.Events[i] = r.EventDraft
 	}
+	return o.send(ctx, base+"/v1/events", token, body)
+}
+
+func (o *Outbox) postUsage(ctx context.Context, base, token string, rows []wire.TokenUsage) error {
+	return o.send(ctx, base+"/v1/usage/rows", token, wire.TokenUsageAppend{Rows: rows})
+}
+
+func (o *Outbox) send(ctx context.Context, url, token string, body any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/events", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -167,7 +193,7 @@ func (s *Store) sent(ctx context.Context, rows []wire.Event) error {
 func (s *Store) clearOutbox(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox")
+	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox; DELETE FROM usage_outbox")
 	return err
 }
 
