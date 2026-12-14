@@ -38,7 +38,7 @@ type Input struct {
 // It prints as «values» with each verb and encodes as a JSON string with no value.
 type Values struct{ byScript map[string]map[string]string }
 
-func (v Values) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "«values»") }
+func (v Values) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, "«values»") }
 func (v Values) MarshalJSON() ([]byte, error) { return []byte(`"«values»"`), nil }
 
 // Get gives one value.
