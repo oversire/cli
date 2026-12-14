@@ -191,6 +191,8 @@ Usage:
   oversire agent account rm ID                         remove an account that no agent uses (a person only)
   oversire agent account check ID [--machine M] [--json]
                                                        read the limits of an account with its env and secrets
+  oversire agent account import [--from PATH]... [--dry-run] [--agents] [--name SCRIPT=ID]... [--agent-name SCRIPT=NAME]... [--json]
+                                                       read the wrapper scripts and make accounts; --dry-run shows the plan (a person imports)
   oversire agent account limits [ACCOUNT] [--refresh] [--json]
                                                        show the plan limits of the agent accounts of the group
   oversire agent account limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]

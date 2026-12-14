@@ -230,6 +230,23 @@ func TestDefsEvents(t *testing.T) {
 	}
 }
 
+func TestDefsImportedEvent(t *testing.T) {
+	f := newDefs(t)
+	def := oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
+	def.ImportedFrom = "claude-btd"
+	f.defs.Put(def, person)
+	f.now = t0.Add(time.Minute)
+	def.BaseURL = "https://proxy.example.com/api"
+	f.defs.Put(def, person)
+	rows := f.ledger.rows()
+	if len(rows) != 2 || rows[0].Summary != "Account claude:btd imported from claude-btd" || !strings.Contains(string(rows[0].Payload), `"action":"imported"`) {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if !strings.Contains(string(rows[1].Payload), `"action":"saved"`) {
+		t.Errorf("a later change of an imported account is a save: %s", rows[1].Payload)
+	}
+}
+
 func strs(v any) []string {
 	var out []string
 	l, _ := v.([]any)

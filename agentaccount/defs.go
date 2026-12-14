@@ -264,10 +264,13 @@ func (d *Defs) Put(def wire.AgentAccountDef, by server.Who) (wire.AgentAccountVi
 		}
 		action, summary := "saved", "Account "+def.ID+" saved"
 		pl := map[string]any{"account": def.ID, "harness": def.Harness, "provider": def.Provider}
-		if had {
+		switch {
+		case def.ImportedFrom != "" && old.ImportedFrom != def.ImportedFrom:
+			action, summary = "imported", "Account "+def.ID+" imported from "+def.ImportedFrom
+		case had:
 			summary += " (" + strings.Join(fields, ", ") + ")"
 			pl["fields"] = fields
-		} else {
+		default:
 			action, summary = "created", "Account "+def.ID+" created"
 		}
 		pl["action"] = action
