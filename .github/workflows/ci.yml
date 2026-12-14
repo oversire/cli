@@ -13,8 +13,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - { os: macos, hosted: macos-latest, runner: '["self-hosted","macOS","ARM64"]' }
+          - { os: linux, hosted: ubuntu-latest, runner: '["self-hosted","Linux","X64"]' }
+          - { os: windows, hosted: windows-latest, runner: '"windows-latest"' }
+    name: test (${{ matrix.os }})
+    # A pull request from a fork runs on a GitHub runner, never on our machines.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && matrix.hosted || fromJSON(matrix.runner) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +31,7 @@ jobs:
       - run: go test ./...
 
   contract:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64"]') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
