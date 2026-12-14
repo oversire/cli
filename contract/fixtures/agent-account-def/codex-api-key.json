@@ -1,0 +1,10 @@
+{
+  "id": "codex:gateway",
+  "harness": "codex",
+  "provider": "custom",
+  "login": "api_key",
+  "secretKey": "OPENAI_API_KEY",
+  "baseUrl": "http://llm-gateway.lan:4000/v1",
+  "env": [],
+  "updatedAt": "2026-12-14T12:00:00Z"
+}

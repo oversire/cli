@@ -1,0 +1,10 @@
+{
+  "agent": "glm",
+  "account": "claude:zai",
+  "machine": "mbp",
+  "ok": true,
+  "model": "glm-4.6",
+  "observed": "claude-9d2e4b17a6c05f31e8d2",
+  "text": "OK",
+  "ms": 1840
+}

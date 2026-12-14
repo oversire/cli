@@ -1,0 +1,24 @@
+{
+  "seq": 220,
+  "id": "daemon:agent:glm:1796040000000",
+  "at": "2026-12-14T12:00:00Z",
+  "seenAt": "2026-12-14T12:00:00Z",
+  "kind": "agent.changed",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude/opus-5-5",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Agent glm created (shared)",
+  "payload": {
+    "agent": "glm",
+    "scope": "shared",
+    "action": "created",
+    "fields": [
+      "cli",
+      "account",
+      "model"
+    ],
+    "account": "claude:zai"
+  }
+}

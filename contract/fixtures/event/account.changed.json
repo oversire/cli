@@ -1,0 +1,22 @@
+{
+  "seq": 222,
+  "id": "account:claude:zai:1796040120000",
+  "at": "2026-12-14T12:02:00Z",
+  "seenAt": "2026-12-14T12:02:00Z",
+  "kind": "account.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Account claude:zai saved (baseUrl, models)",
+  "payload": {
+    "account": "claude:zai",
+    "harness": "claude",
+    "provider": "zai",
+    "action": "saved",
+    "fields": [
+      "baseUrl",
+      "models"
+    ]
+  }
+}

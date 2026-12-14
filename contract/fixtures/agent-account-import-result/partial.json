@@ -1,0 +1,52 @@
+{
+  "plan": {
+    "scripts": [
+      {
+        "script": "claude-btd",
+        "path": "/Users/example/.local/bin/claude-btd",
+        "account": "claude:btd",
+        "provider": "anthropic",
+        "login": "oauth",
+        "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+        "envKeys": [],
+        "secretEnvKeys": [
+          "CLAUDE_CODE_OAUTH_TOKEN"
+        ],
+        "agent": "claude-btd",
+        "usedBy": [
+          "claude-btd"
+        ],
+        "exists": false
+      },
+      {
+        "script": "claude-ocral",
+        "path": "/Users/example/.local/bin/claude-ocral",
+        "account": "claude:ocral",
+        "provider": "anthropic",
+        "login": "oauth",
+        "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+        "envKeys": [],
+        "secretEnvKeys": [
+          "CLAUDE_CODE_OAUTH_TOKEN"
+        ],
+        "usedBy": [],
+        "exists": false
+      }
+    ]
+  },
+  "accounts": [
+    "claude:btd"
+  ],
+  "agents": [
+    "claude-btd"
+  ],
+  "secrets": [
+    "account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN"
+  ],
+  "failed": [
+    {
+      "script": "claude-ocral",
+      "error": "The script has no token."
+    }
+  ]
+}

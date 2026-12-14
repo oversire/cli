@@ -1,0 +1,16 @@
+{
+  "seq": 221,
+  "id": "daemon:agent:glm:rm:1796040060000",
+  "at": "2026-12-14T12:01:00Z",
+  "seenAt": "2026-12-14T12:01:00Z",
+  "kind": "agent.removed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Agent glm removed (shared)",
+  "payload": {
+    "agent": "glm",
+    "scope": "shared"
+  }
+}

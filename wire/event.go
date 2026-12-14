@@ -180,6 +180,15 @@ const (
 	KindSettingsChanged    = "settings.changed"
 )
 
+// The agent and account kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.
+const (
+	KindAgentChanged     = "agent.changed"
+	KindAgentRemoved     = "agent.removed"
+	KindAccountChanged   = "account.changed"
+	KindAccountRemoved   = "account.removed"
+	KindAccountSecretSet = "account.secret_set"
+)
+
 // The approval and Keep going kinds. Contract: approvals.json.
 const (
 	KindApprovalAllowed   = "approval.allowed"

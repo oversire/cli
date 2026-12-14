@@ -1,0 +1,9 @@
+{
+  "def": {
+    "name": "claude",
+    "cli": "claude",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z"
+  },
+  "command": "claude -n {name}"
+}

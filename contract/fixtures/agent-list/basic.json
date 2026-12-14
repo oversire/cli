@@ -1,0 +1,34 @@
+{
+  "agents": [
+    {
+      "def": {
+        "name": "claude",
+        "cli": "claude",
+        "account": "claude:personal",
+        "mode": "skip",
+        "env": [],
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "command": "claude -n {name} --dangerously-skip-permissions",
+      "accountLabel": "Claude · Personal",
+      "usedBy": [
+        "work:OVERSIRE-881"
+      ]
+    },
+    {
+      "def": {
+        "name": "glm",
+        "cli": "claude",
+        "account": "claude:zai",
+        "model": "glm-4.6",
+        "env": [],
+        "updatedAt": "2026-12-14T12:00:00Z",
+        "updatedBy": "mbp"
+      },
+      "command": "claude -n {name}",
+      "accountLabel": "Claude · Zai",
+      "usedBy": []
+    }
+  ]
+}

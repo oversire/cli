@@ -1,0 +1,29 @@
+{
+  "seq": 227,
+  "id": "hook:9a1b2c:start",
+  "at": "2026-12-14T12:07:00Z",
+  "seenAt": "2026-12-14T12:07:01Z",
+  "kind": "session.started",
+  "item": "OVERSIRE-881",
+  "project": "oversire",
+  "machine": "mbp",
+  "session": "work:OVERSIRE-881",
+  "actorType": "agent",
+  "actor": "claude/glm-4.6",
+  "onBehalf": "flarco@gmail.com",
+  "via": "hook",
+  "summary": "claude/glm-4.6 started in .wt/oversire-881",
+  "payload": {
+    "harness": "claude",
+    "model": "glm-4.6",
+    "runtime": "oversire",
+    "cwd": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-881",
+    "profile": "glm",
+    "agent": "glm",
+    "definedAccount": "claude:zai",
+    "envKeys": [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL"
+    ]
+  }
+}

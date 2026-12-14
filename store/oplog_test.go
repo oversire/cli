@@ -279,7 +279,7 @@ func TestRecordFixturesPass(t *testing.T) {
 		"suggestion": "suggestions", "memory-entry": "memory", "job": "jobs", "item-areas": "item-areas", "planner-settings": "planner-settings",
 		"area-catalog": "area-catalog", "area-candidates": "area-candidates", "changed-paths": "changed-paths", "pin": "pins", "note": "notes",
 		"snooze": "snoozes", "queue-lane": "queue-lanes", "agent-link": "agent-links", "ignored-failure": "ignored-failures",
-		"queue-trigger": "queue-triggers", "ai-output": "ai-outputs", "agent-def": "agents",
+		"queue-trigger": "queue-triggers", "ai-output": "ai-outputs", "agent-def": "agents", "agent-account-def": "agent-accounts",
 		"worktree-binding": "worktree-bindings",
 	}
 	for kind, collection := range kinds {
@@ -362,5 +362,66 @@ func TestApplyHeadIsTheLastSeq(t *testing.T) {
 	res = mustApply(t, l, put("a", 50))
 	if len(res.Accepted) != 0 || res.Head != 3 || l.Head() != 3 {
 		t.Fatalf("an old op: %+v, stored %d", res, l.Head())
+	}
+}
+
+func agentPut(t *testing.T, collection string, record string) error {
+	t.Helper()
+	op := wire.StoreOp{Schema: 2, Collection: collection, ID: "x", Op: wire.StorePut, Record: json.RawMessage(record), HLC: hlc(1, 0, "mac"), Device: "mac"}
+	return check(op, "op")
+}
+
+func TestShapeAgentsNewFields(t *testing.T) {
+	const base = `"name":"claude","env":[],"updatedAt":"2026-12-14T12:00:00Z"`
+	if err := agentPut(t, "agents", `{`+base+`,"account":"claude:btd","mode":"plan","flags":["--verbose","--add-dir ../docs"]}`); err != nil {
+		t.Fatal(err)
+	}
+	for name, extra := range map[string]string{
+		"bad mode":         `"mode":"yolo"`,
+		"account no colon": `"account":"claude"`,
+		"flag operator":    `"flags":["a;b"]`,
+		"empty flag":       `"flags":[""]`,
+		"21 flags":         `"flags":[` + strings.TrimSuffix(strings.Repeat(`"-v",`, 21), ",") + `]`,
+		"unknown field":    `"price":1`,
+	} {
+		if err := agentPut(t, "agents", `{`+base+`,`+extra+`}`); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestShapeAgentAccounts(t *testing.T) {
+	account := func(edit func(map[string]any)) string {
+		m := map[string]any{"id": "claude:btd", "harness": "claude", "provider": "anthropic", "login": "oauth", "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+			"env": []any{}, "updatedAt": "2026-12-14T12:00:00Z"}
+		edit(m)
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	good := account(func(m map[string]any) {
+		m["baseUrl"], m["models"], m["machines"] = "https://api.z.ai/api/anthropic", map[string]any{"opus": "m"}, []any{"mbp"}
+	})
+	if err := agentPut(t, "agent-accounts", good); err != nil {
+		t.Fatal(err)
+	}
+	secretRows := make([]any, 33)
+	for i := range secretRows {
+		secretRows[i] = map[string]any{"key": "A", "secret": true}
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"unknown field":    func(m map[string]any) { m["price"] = 1 },
+		"bad provider":     func(m map[string]any) { m["provider"] = "acme" },
+		"bad login":        func(m map[string]any) { m["login"] = "token" },
+		"no colon in id":   func(m map[string]any) { m["id"] = "claude" },
+		"http public host": func(m map[string]any) { m["baseUrl"] = "http://api.example.com" },
+		"bad model alias":  func(m map[string]any) { m["models"] = map[string]any{"tiny": "m"} },
+		"empty model":      func(m map[string]any) { m["models"] = map[string]any{"opus": ""} },
+		"33 env rows":      func(m map[string]any) { m["env"] = secretRows },
+		"bad secret key":   func(m map[string]any) { m["secretKey"] = "1X" },
+		"no env":           func(m map[string]any) { delete(m, "env") },
+	} {
+		if err := agentPut(t, "agent-accounts", account(edit)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

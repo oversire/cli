@@ -1,0 +1,99 @@
+{
+  "scripts": [
+    {
+      "script": "claude-btd",
+      "path": "/Users/example/.local/bin/claude-btd",
+      "account": "claude:btd",
+      "provider": "anthropic",
+      "login": "oauth",
+      "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+      "envKeys": [],
+      "secretEnvKeys": [
+        "CLAUDE_CODE_OAUTH_TOKEN"
+      ],
+      "agent": "claude-btd",
+      "usedBy": [
+        "claude-btd"
+      ],
+      "exists": false
+    },
+    {
+      "script": "claude-ocral",
+      "path": "/Users/example/.local/bin/claude-ocral",
+      "account": "claude:ocral",
+      "provider": "anthropic",
+      "login": "oauth",
+      "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+      "envKeys": [],
+      "secretEnvKeys": [
+        "CLAUDE_CODE_OAUTH_TOKEN"
+      ],
+      "usedBy": [],
+      "exists": false
+    },
+    {
+      "script": "claude-sling",
+      "path": "/Users/example/.local/bin/claude-sling",
+      "account": "claude:sling",
+      "provider": "anthropic",
+      "login": "oauth",
+      "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+      "envKeys": [],
+      "secretEnvKeys": [
+        "CLAUDE_CODE_OAUTH_TOKEN"
+      ],
+      "usedBy": [],
+      "exists": false
+    },
+    {
+      "script": "claudez",
+      "path": "/Users/example/.local/bin/claudez",
+      "account": "claude:zai",
+      "provider": "zai",
+      "login": "api_key",
+      "secretKey": "ANTHROPIC_AUTH_TOKEN",
+      "baseUrl": "https://api.z.ai/api/anthropic",
+      "models": {
+        "default": "glm-4.6",
+        "opus": "glm-4.6",
+        "sonnet": "glm-4.6",
+        "haiku": "glm-4.5-air"
+      },
+      "envKeys": [
+        "API_TIMEOUT_MS",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+      ],
+      "secretEnvKeys": [
+        "ANTHROPIC_AUTH_TOKEN"
+      ],
+      "agent": "glm",
+      "usedBy": [],
+      "exists": false
+    },
+    {
+      "script": "claudezf",
+      "path": "/Users/example/.local/bin/claudezf",
+      "account": "claude:zai",
+      "provider": "zai",
+      "login": "api_key",
+      "secretKey": "ANTHROPIC_AUTH_TOKEN",
+      "baseUrl": "https://api.z.ai/api/anthropic",
+      "models": {
+        "default": "glm-4.6",
+        "opus": "glm-4.6",
+        "sonnet": "glm-4.6",
+        "haiku": "glm-4.5-air"
+      },
+      "envKeys": [
+        "API_TIMEOUT_MS",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+      ],
+      "secretEnvKeys": [
+        "ANTHROPIC_AUTH_TOKEN"
+      ],
+      "usedBy": [],
+      "skipped": "Same file as claudez.",
+      "exists": false
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "def": {
+    "name": "claude",
+    "cli": "claude",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "mode": "skip"
+  },
+  "command": "claude -n {name} --dangerously-skip-permissions"
+}

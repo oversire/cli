@@ -1,0 +1,12 @@
+{
+  "repo": "/Users/ada/Projects/oversire-workspace",
+  "name": "OVERSIRE-881",
+  "agent": "claude",
+  "prompt": "work on OVERSIRE-881",
+  "command": "claude -n OVERSIRE-881 --dangerously-skip-permissions",
+  "model": "claude-opus-5-5",
+  "effort": "max",
+  "profile": "claude-max",
+  "definedAccount": "claude:personal",
+  "mode": "skip"
+}

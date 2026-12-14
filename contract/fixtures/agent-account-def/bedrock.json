@@ -1,0 +1,11 @@
+{
+  "id": "claude:bedrock",
+  "label": "Claude on Bedrock",
+  "harness": "claude",
+  "provider": "bedrock",
+  "login": "api_key",
+  "secretKey": "AWS_BEARER_TOKEN_BEDROCK",
+  "region": "us-east-1",
+  "env": [],
+  "updatedAt": "2026-12-14T12:00:00Z"
+}

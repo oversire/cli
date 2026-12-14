@@ -57,6 +57,8 @@
         "model": { "description": "The vendor model id, for example claude-opus-5-5. Missing: the CLI default. A terminal runtime adds it as a flag, unless command has the flag already.", "type": "string", "minLength": 1, "maxLength": 200 },
         "effort": { "description": "The reasoning effort. Open set: low, medium, high, max. Missing: the CLI default.", "type": "string", "minLength": 1, "maxLength": 40 },
         "profile": { "description": "The OverSire agent name, for example claude-max. Display only: agent stays the base CLI.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "definedAccount": { "description": "The defined account of the agent (store.json AgentAccountDef id). Home adds the env of the account at the start. A daemon without the feature agent-defs ignores it.", "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "mode": { "description": "The permission mode of the agent. The app has put its flags into command already; the daemon uses it for the session record.", "$ref": "store.json#/$defs/AgentMode" },
         "env": { "$ref": "#/$defs/LaunchEnv" },
         "envSecrets": { "$ref": "#/$defs/LaunchEnvSecrets" },
         "overseer": { "description": "The session id of the Claude session that oversees this agent. The daemon hides the asks of an overseen session until the overseer escalates.", "type": "string", "minLength": 1, "maxLength": 200 }

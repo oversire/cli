@@ -117,6 +117,7 @@ type AgentAccount struct {
 	ReadAt   time.Time            `json:"readAt"`
 	Source   AgentAccountSource   `json:"source"`
 	Error    *AgentAccountError   `json:"error,omitempty"`
+	Defined  string               `json:"defined,omitempty"` // the AgentAccountDef id that this account matches
 }
 
 // AgentAccountAck is one acknowledge record on home.
@@ -155,10 +156,11 @@ var DefaultAgentLimitLevels = AgentLimitLevels{WarnAt: 70, HighAt: 90}
 
 // AgentAccountsPage is the answer of GET /v1/agent-accounts on home.
 type AgentAccountsPage struct {
-	Accounts []AgentAccount    `json:"accounts"`
-	Acks     []AgentAccountAck `json:"acks"`
-	Levels   AgentLimitLevels  `json:"levels"`
-	Home     string            `json:"home,omitempty"`
+	Accounts []AgentAccount     `json:"accounts"`
+	Acks     []AgentAccountAck  `json:"acks"`
+	Levels   AgentLimitLevels   `json:"levels"`
+	Home     string             `json:"home,omitempty"`
+	Defined  []AgentAccountView `json:"defined,omitempty"` // empty: home has no feature agent-defs
 }
 
 // AgentAccountReport is the body of POST /v1/agent-accounts/report on home: the accounts that one daemon read.

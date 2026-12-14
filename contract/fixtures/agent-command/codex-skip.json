@@ -1,0 +1,10 @@
+{
+  "def": {
+    "name": "codex",
+    "cli": "codex",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "mode": "skip"
+  },
+  "command": "codex --dangerously-bypass-approvals-and-sandbox"
+}

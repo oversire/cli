@@ -1,0 +1,29 @@
+{
+  "account": "claude:zai",
+  "machine": "mbp",
+  "ok": true,
+  "observed": {
+    "id": "claude-9d2e4b17a6c05f31e8d2",
+    "harness": "claude",
+    "login": "api_key",
+    "origins": [
+      {
+        "kind": "secret",
+        "scope": "account",
+        "agent": "claude:zai",
+        "key": "ANTHROPIC_AUTH_TOKEN"
+      }
+    ],
+    "machines": [
+      "mbp"
+    ],
+    "level": "unknown",
+    "readAt": "2026-12-14T12:00:00Z",
+    "source": "probe",
+    "error": {
+      "code": "unavailable",
+      "message": "An API key login gets no limit numbers."
+    }
+  },
+  "at": "2026-12-14T12:00:00Z"
+}

@@ -1,0 +1,15 @@
+{
+  "seq": 224,
+  "id": "account:claude:zai:rm:1796040240000",
+  "at": "2026-12-14T12:04:00Z",
+  "seenAt": "2026-12-14T12:04:00Z",
+  "kind": "account.removed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Account claude:zai removed",
+  "payload": {
+    "account": "claude:zai"
+  }
+}

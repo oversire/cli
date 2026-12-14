@@ -1,0 +1,14 @@
+{
+  "def": {
+    "name": "claude-docs",
+    "cli": "claude",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "mode": "acceptEdits",
+    "flags": [
+      "--verbose",
+      "--add-dir ../docs"
+    ]
+  },
+  "command": "claude -n {name} --permission-mode acceptEdits --verbose --add-dir ../docs"
+}

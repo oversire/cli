@@ -1,0 +1,18 @@
+{
+  "seq": 223,
+  "id": "account:claude:btd:1796040180000",
+  "at": "2026-12-14T12:03:00Z",
+  "seenAt": "2026-12-14T12:03:00Z",
+  "kind": "account.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Account claude:btd imported from claude-btd",
+  "payload": {
+    "account": "claude:btd",
+    "harness": "claude",
+    "provider": "anthropic",
+    "action": "imported"
+  }
+}

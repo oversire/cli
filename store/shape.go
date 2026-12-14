@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/oversire/cli/wire"
 )
 
 // shape checks one JSON value (decoded with UseNumber) against a contract rule.
@@ -100,6 +102,49 @@ var (
 	itemKey      = pattern(regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`), "not an item key")
 	hlcPattern   = regexp.MustCompile(`^[0-9]{15}-[0-9]{6}-.+$`)
 )
+
+var agentAccountID = pattern(regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$`), "not an account id (<harness>:<name>)")
+
+var envRow = object(fields{"key": envKey, "value?": text(0, 8192), "secret": boolean})
+
+// agentFlag is a flag of an agent: 1 to 200 characters, no control character, no shell operator.
+func agentFlag(v any, path string) error {
+	if err := text(1, 200)(v, path); err != nil {
+		return err
+	}
+	if p := wire.FlagProblems([]string{v.(string)}); len(p) > 0 {
+		return fail(path, "has a control character or a shell operator")
+	}
+	return nil
+}
+
+// baseURL is an https URL, or an http URL to localhost or a .lan host.
+func baseURL(v any, path string) error {
+	if err := text(1, 500)(v, path); err != nil {
+		return err
+	}
+	if !wire.ValidBaseURL(v.(string)) {
+		return fail(path, "not an https URL, or an http URL to localhost or a .lan host")
+	}
+	return nil
+}
+
+// modelMap is a model alias to a model id.
+func modelMap(v any, path string) error {
+	o, ok := v.(map[string]any)
+	if !ok {
+		return fail(path, "not an object")
+	}
+	for k, x := range o {
+		if !slices.Contains(wire.ModelAliases, k) {
+			return fail(path+"."+k, "unknown model alias")
+		}
+		if err := text(1, 200)(x, path+"."+k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // groupDir is a group folder of 1 to 1024 characters with no .. part.
 func groupDir(v any, path string) error {
@@ -335,9 +380,15 @@ var recordShapes = map[string]shape{
 	"changed-paths": object(fields{"id": nonEmpty, "subject": subjectRef, "paths": maxItems(500, nonEmpty), "at": date}),
 	"ai-outputs": object(fields{"id": text(1, 600), "kind": aiOutputKind, "subject": text(1, 500), "hash": text(0, 200),
 		"body": mapOf(func(any, string) error { return nil }), "at": date}),
-	"agents": object(fields{"name": text(1, 200), "cli?": text(1, 64), "command?": text(1, 2000), "model?": text(1, 200),
-		"effort?": text(1, 40), "runsOn?": maxItems(50, nonEmpty),
-		"env":       maxItems(64, object(fields{"key": envKey, "value?": text(0, 8192), "secret": boolean})),
+	"agents": object(fields{"name": text(1, 200), "cli?": text(1, 64), "command?": text(1, 2000), "account?": agentAccountID,
+		"model?": text(1, 200), "effort?": text(1, 40), "mode?": oneOf("ask", "plan", "acceptEdits", "skip"),
+		"flags?": maxItems(20, agentFlag), "runsOn?": maxItems(50, nonEmpty),
+		"env":       maxItems(64, envRow),
+		"updatedAt": date, "updatedBy?": text(1, 200)}),
+	"agent-accounts": object(fields{"id": agentAccountID, "label?": text(1, 80), "harness": text(1, 32),
+		"provider": oneOf("anthropic", "bedrock", "vertex", "openrouter", "zai", "openai", "custom"),
+		"login":    oneOf("subscription", "oauth", "api_key"), "secretKey?": envKey, "baseUrl?": baseURL, "region?": text(1, 64),
+		"models?": modelMap, "env": maxItems(32, envRow), "machines?": maxItems(50, nonEmpty), "importedFrom?": text(1, 200),
 		"updatedAt": date, "updatedBy?": text(1, 200)}),
 	"worktree-bindings": object(fields{"key": itemKey, "machine": nonEmpty, "root": text(1, 1024), "group": groupDir,
 		"branch": text(0, 250), "parent?": itemKey, "mode": oneOf("own", "parent"),

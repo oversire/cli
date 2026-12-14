@@ -266,15 +266,57 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "cli": { "description": "The base CLI: an AgentBinder Harness raw value. Absent: a terminal-only agent.", "type": "string", "minLength": 1, "maxLength": 64 },
-        "command": { "description": "The start command template. Absent: the default of the CLI.", "type": "string", "minLength": 1, "maxLength": 2000 },
+        "command": { "description": "The start command template. Absent: the derived command (harness, mode, flags).", "type": "string", "minLength": 1, "maxLength": 2000 },
+        "account": { "description": "The AgentAccountDef id. Absent: the login of the Mac for the harness.", "$ref": "#/$defs/AgentAccountDefID" },
         "model": { "description": "Absent: Auto, the default of the CLI.", "type": "string", "minLength": 1, "maxLength": 200 },
         "effort": { "description": "Absent: Auto. Open set: low, medium, high, max.", "type": "string", "minLength": 1, "maxLength": 40 },
+        "mode": { "description": "The permission mode. Absent: the default of the harness.", "$ref": "#/$defs/AgentMode" },
+        "flags": { "description": "Extra flags for the derived command. A flag has no control character and no shell operator.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^(?!.*\\$\\()[^\\u0000-\\u001f\\u007f;|&`<>]+$" }, "maxItems": 20 },
         "runsOn": { "description": "The machine names that can start the agent. Absent: any machine.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 50 },
         "env": { "type": "array", "items": { "$ref": "#/$defs/AgentEnvVar" }, "maxItems": 64 },
         "updatedAt": { "$ref": "#/$defs/Date" },
         "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
       },
       "required": ["name", "env", "updatedAt"],
+      "additionalProperties": false
+    },
+    "AgentMode": {
+      "description": "The permission mode of an agent. ask: the harness asks. plan: plan mode. acceptEdits: file edits pass, other tools ask. skip: no permission prompt. A harness that has no flag for a mode refuses it (OverSireCore AgentCommand.modeFlags).",
+      "enum": ["ask", "plan", "acceptEdits", "skip"]
+    },
+    "AgentAccountDefID": {
+      "description": "<harness>:<name>, for example claude:btd. The part before the colon is the harness of the account. The colon keeps the id apart from an observed account id (agent-account.json AgentAccountID).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$"
+    },
+    "AgentProvider": {
+      "description": "Where the calls of the account go. One harness can use many providers.",
+      "enum": ["anthropic", "bedrock", "vertex", "openrouter", "zai", "openai", "custom"]
+    },
+    "AgentAccountLogin": {
+      "description": "How the harness logs in. subscription: the login of each Mac, no secret. oauth: a login token in secretKey (the observed login token). api_key: an API key in secretKey.",
+      "enum": ["subscription", "oauth", "api_key"]
+    },
+    "AgentAccountDef": {
+      "description": "Collection agent-accounts. One defined account of a harness, on home: how the harness logs in and where its calls go. The id is id. The secret value is never here: it is on the home daemon (scope account, agent = id, key = secretKey or the key of a secret env row). Many agents share one account (AgentDef.account).",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/AgentAccountDefID" },
+        "label": { "description": "Absent: the harness and the name, for example Claude · Btd.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "harness": { "description": "An AgentBinder Harness raw value. It equals the part of id before the colon.", "type": "string", "minLength": 1, "maxLength": 32 },
+        "provider": { "$ref": "#/$defs/AgentProvider" },
+        "login": { "$ref": "#/$defs/AgentAccountLogin" },
+        "secretKey": { "description": "The env key of the secret, for example CLAUDE_CODE_OAUTH_TOKEN. Required when login is not subscription. Absent for subscription.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
+        "baseUrl": { "description": "An https URL, or an http URL to a loopback or .lan host. No user, query or fragment.", "type": "string", "maxLength": 500, "pattern": "^(https://[^\\s?#@]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[A-Za-z0-9.-]+\\.lan)(:[0-9]+)?(/[^\\s?#@]*)?)$" },
+        "region": { "description": "The cloud region of bedrock and vertex.", "type": "string", "minLength": 1, "maxLength": 64 },
+        "models": { "description": "Model alias to model id. Absent: the models of the harness.", "type": "object", "propertyNames": { "enum": ["default", "opus", "sonnet", "haiku", "small"] }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 } },
+        "env": { "description": "Extra env of the harness process. A secret row has no value.", "type": "array", "items": { "$ref": "#/$defs/AgentEnvVar" }, "maxItems": 32 },
+        "machines": { "description": "The machines that can use the account. Absent: all machines of the group.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 50 },
+        "importedFrom": { "description": "The name of the wrapper script that the import read. Never the path.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "updatedAt": { "$ref": "#/$defs/Date" },
+        "updatedBy": { "description": "The machine of the last edit.", "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["id", "harness", "provider", "login", "env", "updatedAt"],
       "additionalProperties": false
     },
     "WorktreeBinding": {

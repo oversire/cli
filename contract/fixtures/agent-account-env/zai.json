@@ -1,0 +1,69 @@
+{
+  "def": {
+    "id": "claude:zai",
+    "harness": "claude",
+    "provider": "zai",
+    "login": "api_key",
+    "secretKey": "ANTHROPIC_AUTH_TOKEN",
+    "baseUrl": "https://api.z.ai/api/anthropic",
+    "models": {
+      "default": "glm-4.6",
+      "opus": "glm-4.6",
+      "sonnet": "glm-4.6",
+      "haiku": "glm-4.5-air"
+    },
+    "env": [
+      {
+        "key": "API_TIMEOUT_MS",
+        "value": "3000000",
+        "secret": false
+      }
+    ],
+    "importedFrom": "claudez",
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "updatedBy": "mbp"
+  },
+  "preview": [
+    {
+      "key": "ANTHROPIC_BASE_URL",
+      "value": "https://api.z.ai/api/anthropic",
+      "secret": false,
+      "from": "account"
+    },
+    {
+      "key": "ANTHROPIC_MODEL",
+      "value": "glm-4.6",
+      "secret": false,
+      "from": "models"
+    },
+    {
+      "key": "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "value": "glm-4.6",
+      "secret": false,
+      "from": "models"
+    },
+    {
+      "key": "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "value": "glm-4.6",
+      "secret": false,
+      "from": "models"
+    },
+    {
+      "key": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "value": "glm-4.5-air",
+      "secret": false,
+      "from": "models"
+    },
+    {
+      "key": "ANTHROPIC_AUTH_TOKEN",
+      "secret": true,
+      "from": "login"
+    },
+    {
+      "key": "API_TIMEOUT_MS",
+      "value": "3000000",
+      "secret": false,
+      "from": "account"
+    }
+  ]
+}

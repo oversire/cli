@@ -1,0 +1,32 @@
+{
+  "def": {
+    "id": "claude:bedrock",
+    "label": "Claude on Bedrock",
+    "harness": "claude",
+    "provider": "bedrock",
+    "login": "api_key",
+    "secretKey": "AWS_BEARER_TOKEN_BEDROCK",
+    "region": "us-east-1",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z"
+  },
+  "preview": [
+    {
+      "key": "CLAUDE_CODE_USE_BEDROCK",
+      "value": "1",
+      "secret": false,
+      "from": "provider"
+    },
+    {
+      "key": "AWS_REGION",
+      "value": "us-east-1",
+      "secret": false,
+      "from": "provider"
+    },
+    {
+      "key": "AWS_BEARER_TOKEN_BEDROCK",
+      "secret": true,
+      "from": "login"
+    }
+  ]
+}

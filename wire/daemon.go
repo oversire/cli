@@ -74,14 +74,15 @@ type DaemonSession struct {
 	StartedAt      *time.Time    `json:"startedAt,omitempty"` // when the daemon first saw the session; a restart keeps it
 	UpdatedAt      time.Time     `json:"updatedAt"`
 	Sources        []string      `json:"sources"`
-	Key            string        `json:"key,omitempty"`      // the start key of the order that made the session
-	Model          string        `json:"model,omitempty"`    // LaunchRequest.Model of the start
-	Effort         string        `json:"effort,omitempty"`   // LaunchRequest.Effort of the start
-	Profile        string        `json:"profile,omitempty"`  // LaunchRequest.Profile: the OverSire agent name
-	View           SessionView   `json:"view,omitempty"`     // empty: chat for the oversire runtime, terminal for the others
-	Overseer       string        `json:"overseer,omitempty"` // LaunchRequest.Overseer of the start
-	Account        string        `json:"account,omitempty"`  // the AgentAccount id; empty: not known
-	Auto           *SessionAuto  `json:"auto,omitempty"`     // the auto-approve and Keep going counts; nil: no data
+	Key            string        `json:"key,omitempty"`            // the start key of the order that made the session
+	Model          string        `json:"model,omitempty"`          // LaunchRequest.Model of the start
+	Effort         string        `json:"effort,omitempty"`         // LaunchRequest.Effort of the start
+	Profile        string        `json:"profile,omitempty"`        // LaunchRequest.Profile: the OverSire agent name
+	View           SessionView   `json:"view,omitempty"`           // empty: chat for the oversire runtime, terminal for the others
+	Overseer       string        `json:"overseer,omitempty"`       // LaunchRequest.Overseer of the start
+	Account        string        `json:"account,omitempty"`        // the AgentAccount id; empty: not known
+	DefinedAccount string        `json:"definedAccount,omitempty"` // LaunchRequest.DefinedAccount of the start
+	Auto           *SessionAuto  `json:"auto,omitempty"`           // the auto-approve and Keep going counts; nil: no data
 	// EnvKeys are the env keys of the start, for the session.started row. Not in the contract: the book keeps it in memory.
 	EnvKeys []string `json:"-"`
 }
@@ -294,6 +295,7 @@ const (
 	FeatureApprovals        = "approvals"          // the /v1/approvals routes and the check in the hook
 	FeatureKeepGoing        = "keep-going"         // KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going
 	FeatureUsage            = "usage"              // the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows
+	FeatureAgentDefs        = "agent-defs"         // AgentDef.Account, Mode and Flags, the collection agent-accounts, the /v1/agents and /v1/agent-accounts/{id} routes and LaunchRequest.DefinedAccount
 )
 
 // UpdateStatus is the last self-update check of a daemon.

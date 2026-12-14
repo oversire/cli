@@ -51,9 +51,25 @@ type AgentLaunch struct {
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
 	Profile string `json:"profile"`
+	// DefinedAccount and Mode go into LaunchRequest as they are.
+	DefinedAccount string `json:"definedAccount,omitempty"`
+	Mode           string `json:"mode,omitempty"`
 	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
 	Env        map[string]string         `json:"env,omitempty"`
 	EnvSecrets map[string]AgentSecretRef `json:"envSecrets,omitempty"`
+}
+
+// Apply copies the fields of the agent into the launch request.
+func (a AgentLaunch) Apply(r *LaunchRequest) {
+	r.Agent = a.CLI
+	r.Command = a.Command
+	r.Model = a.Model
+	r.Effort = a.Effort
+	r.Profile = a.Profile
+	r.DefinedAccount = a.DefinedAccount
+	r.Mode = a.Mode
+	r.Env = a.Env
+	r.EnvSecrets = a.EnvSecrets
 }
 
 // RunbookStart is the body of POST /v1/runbook-runs.

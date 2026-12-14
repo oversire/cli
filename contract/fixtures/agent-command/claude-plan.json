@@ -1,0 +1,10 @@
+{
+  "def": {
+    "name": "intake",
+    "cli": "claude",
+    "env": [],
+    "updatedAt": "2026-12-14T12:00:00Z",
+    "mode": "plan"
+  },
+  "command": "claude -n {name} --permission-mode plan"
+}

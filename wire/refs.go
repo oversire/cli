@@ -47,6 +47,9 @@ type LaunchRequest struct {
 	Model       string   `json:"model,omitempty"`   // the vendor model id; empty: the CLI default
 	Effort      string   `json:"effort,omitempty"`  // low, medium, high, max; empty: the CLI default
 	Profile     string   `json:"profile,omitempty"` // the OverSire agent name, display only; Agent stays the base CLI
+	// DefinedAccount is the AgentAccountDef id of the agent. Home adds the env of the account at the start. Mode is the permission mode.
+	DefinedAccount string `json:"definedAccount,omitempty"`
+	Mode           string `json:"mode,omitempty"`
 	// Env is the plain env of the agent process. EnvSecrets names the secrets on home; the order never holds their values.
 	Env        map[string]string         `json:"env,omitempty"`
 	EnvSecrets map[string]AgentSecretRef `json:"envSecrets,omitempty"`

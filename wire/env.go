@@ -121,6 +121,7 @@ type AgentSecretList struct {
 type AgentSecretResolve struct {
 	Order   string                    `json:"order,omitempty"`
 	Machine string                    `json:"machine"`
+	Account string                    `json:"account,omitempty"` // the AgentAccountDef id: home adds the env of the account
 	Refs    map[string]AgentSecretRef `json:"refs"`
 }
 

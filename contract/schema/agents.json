@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/agents.json",
+  "title": "OverSire agents",
+  "description": "The agents of OverSire as the daemon and the CLI show them. An agent (store.json AgentDef) is a defined account (store.json AgentAccountDef) plus a model, an effort, a mode and flags. Home holds the records. GET /v1/agents gives AgentList, GET /v1/agents/{name} gives AgentView. These routes also answer the commands oversire agent ls, show and test. Not GET /v1/agents/{harness}/models (daemon.json AgentModels).",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "AgentView": {
+      "description": "One agent with its derived command and its users. command: the saved template, else the derived command (harness, -n {name}, the mode flags, flags). accountLabel: the label of the account. usedBy: the keys of the live sessions that run the agent.",
+      "type": "object",
+      "properties": {
+        "def": { "$ref": "store.json#/$defs/AgentDef" },
+        "command": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "accountLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "usedBy": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 } }
+      },
+      "required": ["def", "command", "usedBy"],
+      "additionalProperties": false
+    },
+    "AgentList": {
+      "description": "The answer of GET /v1/agents.",
+      "type": "object",
+      "properties": { "agents": { "type": "array", "items": { "$ref": "#/$defs/AgentView" } } },
+      "required": ["agents"],
+      "additionalProperties": false
+    },
+    "AgentTestRequest": {
+      "description": "The body of POST /v1/agents/{name}/test. machine: the machine that runs the test. Absent: the machine of the daemon that answers. prompt: Absent: a short fixed prompt.",
+      "type": "object",
+      "properties": {
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      },
+      "additionalProperties": false
+    },
+    "AgentTestResult": {
+      "description": "The answer of the agent test: one short turn with the account env, the model and the effort of the agent. observed: the account that the harness reported. text: the first 500 characters of the answer. ms: the time of the turn.",
+      "type": "object",
+      "properties": {
+        "agent": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "ok": { "type": "boolean" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "observed": { "$ref": "agent-account.json#/$defs/AgentAccountID" },
+        "text": { "type": "string", "maxLength": 500 },
+        "ms": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["agent", "machine", "ok", "ms"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,146 @@
+package wire
+
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The agents of OverSire. Contract: contract/schema/store.json (AgentDef) and agents.json.
+
+// CollectionAgents is the home store collection of the shared agents. The id is the agent name.
+const CollectionAgents = "agents"
+
+const (
+	MaxAgentFlags = 20
+	MaxAgentFlag  = 200
+)
+
+// AgentMode is the permission mode of an agent. Open set.
+type AgentMode string
+
+const (
+	ModeAsk         AgentMode = "ask"
+	ModePlan        AgentMode = "plan"
+	ModeAcceptEdits AgentMode = "acceptEdits"
+	ModeSkip        AgentMode = "skip"
+)
+
+// AgentEnvVar is one env row of an agent or an account. A secret row has no value: the value is on the home daemon.
+type AgentEnvVar struct {
+	Key    string  `json:"key"`
+	Value  *string `json:"value,omitempty"`
+	Secret bool    `json:"secret"`
+}
+
+// AgentDef is a shared agent in the home store. The id is the name. The name "*" holds the env for all agents.
+type AgentDef struct {
+	Name      string        `json:"name"`
+	CLI       string        `json:"cli,omitempty"`     // a Harness raw value; empty: terminal only
+	Command   string        `json:"command,omitempty"` // empty: the derived command
+	Account   string        `json:"account,omitempty"` // an AgentAccountDef id; empty: the login of the Mac
+	Model     string        `json:"model,omitempty"`
+	Effort    string        `json:"effort,omitempty"`
+	Mode      AgentMode     `json:"mode,omitempty"`
+	Flags     []string      `json:"flags,omitempty"`
+	RunsOn    []string      `json:"runsOn,omitempty"`
+	Env       []AgentEnvVar `json:"env"`
+	UpdatedAt time.Time     `json:"updatedAt"`
+	UpdatedBy string        `json:"updatedBy,omitempty"`
+}
+
+// ModeFlags gives the flags of a mode. false: the harness has no such mode, or OverSire does not know the harness.
+func ModeFlags(harness string, m AgentMode) ([]string, bool) {
+	flags, ok := map[string]map[AgentMode][]string{
+		"claude": {
+			ModeAsk:         {"--permission-mode", "manual"},
+			ModePlan:        {"--permission-mode", "plan"},
+			ModeAcceptEdits: {"--permission-mode", "acceptEdits"},
+			ModeSkip:        {"--dangerously-skip-permissions"},
+		},
+		"codex": {
+			ModeAsk:  {"--ask-for-approval", "on-request"},
+			ModeSkip: {"--dangerously-bypass-approvals-and-sandbox"},
+		},
+	}[harness][m]
+	return flags, ok
+}
+
+// StartCommand gives the saved command, else the derived one: the harness, "-n {name}" for claude, the flags of the mode,
+// then the flags of the agent. A mode that the harness does not have adds no flag.
+func (d AgentDef) StartCommand() string {
+	if d.Command != "" {
+		return d.Command
+	}
+	harness := d.CLI
+	if harness == "" {
+		harness = d.Name
+	}
+	parts := []string{harness}
+	if harness == "claude" {
+		parts = append(parts, "-n", "{name}")
+	}
+	if flags, ok := ModeFlags(harness, d.Mode); ok {
+		parts = append(parts, flags...)
+	}
+	return strings.Join(append(parts, d.Flags...), " ")
+}
+
+// FlagProblems gives the problems of the flags, one line each. A flag has no control character and no shell operator.
+func FlagProblems(flags []string) []string {
+	var out []string
+	if len(flags) > MaxAgentFlags {
+		out = append(out, "An agent has at most 20 flags.")
+	}
+	for _, f := range flags {
+		switch {
+		case f == "" || utf8.RuneCountInString(f) > MaxAgentFlag:
+			out = append(out, "A flag has 1 to 200 characters.")
+		case strings.IndexFunc(f, unicode.IsControl) >= 0:
+			out = append(out, "The flag "+f+" has a control character.")
+		default:
+			for _, op := range shellOperators {
+				if strings.Contains(f, op) {
+					out = append(out, "The flag "+f+" has the shell operator "+op+".")
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+var shellOperators = []string{";", "|", "&", "`", "$(", ">", "<", "\n"}
+
+// AgentView is one agent with its start command and its users.
+type AgentView struct {
+	Def          AgentDef `json:"def"`
+	Command      string   `json:"command"` // the saved command, else the derived command
+	AccountLabel string   `json:"accountLabel,omitempty"`
+	UsedBy       []string `json:"usedBy"` // the start keys of the live sessions
+}
+
+// AgentList is the answer of GET /v1/agents.
+type AgentList struct {
+	Agents []AgentView `json:"agents"`
+}
+
+// AgentTestRequest is the body of POST /v1/agents/{name}/test.
+type AgentTestRequest struct {
+	Machine string `json:"machine,omitempty"`
+	Prompt  string `json:"prompt,omitempty"`
+}
+
+// AgentTestResult is the answer of the agent test: one short turn with the account env.
+type AgentTestResult struct {
+	Agent    string `json:"agent"`
+	Account  string `json:"account,omitempty"`
+	Machine  string `json:"machine"`
+	OK       bool   `json:"ok"`
+	Model    string `json:"model,omitempty"`
+	Observed string `json:"observed,omitempty"` // the AgentAccount id that the harness reported
+	Text     string `json:"text,omitempty"`
+	MS       int    `json:"ms"`
+	Error    string `json:"error,omitempty"`
+}

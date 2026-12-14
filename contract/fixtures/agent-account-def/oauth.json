@@ -1,0 +1,13 @@
+{
+  "id": "claude:btd",
+  "label": "Claude BTD",
+  "harness": "claude",
+  "provider": "anthropic",
+  "login": "oauth",
+  "secretKey": "CLAUDE_CODE_OAUTH_TOKEN",
+  "env": [],
+  "machines": ["mbp", "mini"],
+  "importedFrom": "claude-btd",
+  "updatedAt": "2026-12-14T12:00:00Z",
+  "updatedBy": "mbp"
+}

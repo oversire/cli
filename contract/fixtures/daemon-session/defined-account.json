@@ -1,0 +1,21 @@
+{
+  "id": "s-4f2a9c10",
+  "machine": "mbp",
+  "runtime": "oversire",
+  "harness": "claude",
+  "cwd": "/Users/dev/code/oversire/.wt/oversire-881",
+  "repo": "oversire/oversire",
+  "branch": "oversire-881",
+  "state": "working",
+  "prompt": "Work on the accounts contract.",
+  "stateSince": "2026-12-14T12:00:00Z",
+  "updatedAt": "2026-12-14T12:01:00Z",
+  "sources": [
+    "wire"
+  ],
+  "key": "work:OVERSIRE-881",
+  "model": "glm-4.6",
+  "profile": "glm",
+  "account": "claude-9d2e4b17a6c05f31e8d2",
+  "definedAccount": "claude:zai"
+}

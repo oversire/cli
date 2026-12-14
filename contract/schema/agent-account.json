@@ -97,7 +97,8 @@
         "level": { "description": "The worst level of the windows. reached when limits.rejected.", "$ref": "#/$defs/AgentLimitLevel" },
         "readAt": { "description": "The last read, good or not.", "$ref": "#/$defs/Date" },
         "source": { "$ref": "#/$defs/AgentAccountSource" },
-        "error": { "$ref": "#/$defs/AgentAccountError" }
+        "error": { "$ref": "#/$defs/AgentAccountError" },
+        "defined": { "description": "The id of the defined account (store.json AgentAccountDef) that this account matches. Absent: no definition links to it.", "$ref": "store.json#/$defs/AgentAccountDefID" }
       },
       "required": ["id", "harness", "login", "origins", "machines", "level", "readAt", "source"],
       "additionalProperties": false
@@ -154,9 +155,117 @@
         "accounts": { "type": "array", "items": { "$ref": "#/$defs/AgentAccount" } },
         "acks": { "description": "The records that still hold.", "type": "array", "items": { "$ref": "#/$defs/AgentAccountAck" } },
         "levels": { "$ref": "#/$defs/AgentLimitLevels" },
-        "home": { "description": "The machine that merged the list.", "$ref": "daemon.json#/$defs/MachineName" }
+        "home": { "description": "The machine that merged the list.", "$ref": "daemon.json#/$defs/MachineName" },
+        "defined": { "description": "The defined accounts, with the agents, the secret keys and the env preview. Absent: home has no feature agent-defs.", "type": "array", "items": { "$ref": "#/$defs/AgentAccountView" } }
       },
       "required": ["accounts", "acks", "levels"],
+      "additionalProperties": false
+    },
+    "AgentEnvPreview": {
+      "description": "One env row that the daemon sets for a session of the account. A secret row has no value. from: account (the base URL and the env rows), provider (the switch and the region of bedrock and vertex), models (the model map), login (the secret key).",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
+        "value": { "description": "Absent for a secret.", "type": "string", "maxLength": 8192 },
+        "secret": { "type": "boolean" },
+        "from": { "enum": ["account", "provider", "models", "login"] }
+      },
+      "required": ["key", "secret", "from"],
+      "additionalProperties": false
+    },
+    "AgentAccountView": {
+      "description": "One defined account with what home knows about it. secrets holds the keys of the account secrets, never the values. observed holds the ids of the observed accounts (limits) that link to it.",
+      "type": "object",
+      "properties": {
+        "def": { "$ref": "store.json#/$defs/AgentAccountDef" },
+        "agents": { "description": "The names of the agents that use the account.", "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
+        "secrets": { "type": "array", "items": { "$ref": "daemon.json#/$defs/AgentSecretKey" } },
+        "observed": { "type": "array", "items": { "$ref": "#/$defs/AgentAccountID" } },
+        "env": { "type": "array", "items": { "$ref": "#/$defs/AgentEnvPreview" } }
+      },
+      "required": ["def", "agents", "secrets", "observed", "env"],
+      "additionalProperties": false
+    },
+    "AgentAccountCheckRequest": {
+      "description": "The body of POST /v1/agent-accounts/{id}/check. machine: the machine that reads the account. Absent: the machine of the daemon that answers.",
+      "type": "object",
+      "properties": { "machine": { "$ref": "daemon.json#/$defs/MachineName" } },
+      "additionalProperties": false
+    },
+    "AgentAccountCheck": {
+      "description": "The answer of the check: the daemon starts the harness with the env of the account and reads the account. ok: the harness gave an account. error says why not.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "ok": { "type": "boolean" },
+        "observed": { "$ref": "#/$defs/AgentAccount" },
+        "error": { "$ref": "#/$defs/AgentAccountError" },
+        "at": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["account", "machine", "ok", "at"],
+      "additionalProperties": false
+    },
+    "AgentAccountImportRequest": {
+      "description": "The body of POST /v1/agent-accounts/import. from: script names or files. Absent: the wrapper scripts in the bin folder of the user. dryRun: only the plan. agents: also make an agent for each script. names: script name to the account id. agentNames: script name to the agent name. A request that is not a dry run needs a person.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 1024 }, "maxItems": 100 },
+        "dryRun": { "type": "boolean" },
+        "agents": { "type": "boolean" },
+        "names": { "type": "object", "additionalProperties": { "$ref": "store.json#/$defs/AgentAccountDefID" } },
+        "agentNames": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 } }
+      },
+      "required": ["dryRun"],
+      "additionalProperties": false
+    },
+    "ImportScript": {
+      "description": "One wrapper script and what the import makes of it. It holds no value: only the env keys.",
+      "type": "object",
+      "properties": {
+        "script": { "description": "The script name.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "provider": { "$ref": "store.json#/$defs/AgentProvider" },
+        "login": { "$ref": "store.json#/$defs/AgentAccountLogin" },
+        "secretKey": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },
+        "baseUrl": { "type": "string", "maxLength": 500 },
+        "models": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 } },
+        "envKeys": { "description": "The plain env keys.", "type": "array", "items": { "type": "string", "maxLength": 200 } },
+        "secretEnvKeys": { "description": "The keys that go to the secret store.", "type": "array", "items": { "type": "string", "maxLength": 200 } },
+        "agent": { "description": "The agent that the import makes. Absent: none.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "usedBy": { "description": "The names of the commands or agents that call the script.", "type": "array", "items": { "type": "string", "maxLength": 200 } },
+        "skipped": { "description": "Why the import skips the script, for example the same secret as another script.", "type": "string", "maxLength": 500 },
+        "exists": { "description": "true: the account exists already.", "type": "boolean" }
+      },
+      "required": ["script", "path", "account", "provider", "login", "envKeys", "secretEnvKeys", "usedBy", "exists"],
+      "additionalProperties": false
+    },
+    "AgentAccountImportPlan": {
+      "type": "object",
+      "properties": { "scripts": { "type": "array", "items": { "$ref": "#/$defs/ImportScript" } } },
+      "required": ["scripts"],
+      "additionalProperties": false
+    },
+    "AgentAccountImportResult": {
+      "description": "The answer of POST /v1/agent-accounts/import. secrets: the refs scope/agent/KEY that the import set, never the values.",
+      "type": "object",
+      "properties": {
+        "plan": { "$ref": "#/$defs/AgentAccountImportPlan" },
+        "accounts": { "type": "array", "items": { "$ref": "store.json#/$defs/AgentAccountDefID" } },
+        "agents": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
+        "secrets": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "script": { "type": "string", "minLength": 1, "maxLength": 200 }, "error": { "type": "string", "maxLength": 500 } },
+            "required": ["script", "error"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["plan", "accounts", "agents", "secrets", "failed"],
       "additionalProperties": false
     },
     "AgentAccountReport": {

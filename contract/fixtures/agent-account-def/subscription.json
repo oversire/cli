@@ -1,0 +1,9 @@
+{
+  "id": "claude:personal",
+  "harness": "claude",
+  "provider": "anthropic",
+  "login": "subscription",
+  "env": [],
+  "updatedAt": "2026-12-14T12:00:00Z",
+  "updatedBy": "mbp"
+}

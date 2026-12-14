@@ -1,0 +1,10 @@
+{
+  "account": "claude:btd",
+  "machine": "mini",
+  "ok": false,
+  "error": {
+    "code": "failed",
+    "message": "The harness refused the token."
+  },
+  "at": "2026-12-14T12:00:00Z"
+}

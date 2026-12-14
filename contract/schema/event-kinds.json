@@ -43,6 +43,9 @@
           "agent": {
             "type": "string"
           },
+          "definedAccount": {
+            "type": "string"
+          },
           "envKeys": {
             "type": "array",
             "items": {
@@ -3013,7 +3016,8 @@
       "kind": "agent.changed",
       "domain": "human",
       "actorTypes": [
-        "human"
+        "human",
+        "agent"
       ],
       "private": false,
       "summary": "the agent and the change",
@@ -3031,16 +3035,151 @@
           },
           "action": {
             "enum": [
+              "created",
               "saved",
               "removed",
               "moved"
             ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "account": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
         "required": [
           "agent",
           "scope",
+          "action"
+        ]
+      }
+    },
+    {
+      "kind": "agent.removed",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the agent",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "shared",
+              "local"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "scope"
+        ]
+      }
+    },
+    {
+      "kind": "account.changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the account and the change; never a secret or a URL with a token",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "created",
+              "saved",
+              "imported"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "harness",
+          "provider",
+          "action"
+        ]
+      }
+    },
+    {
+      "kind": "account.removed",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the account",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account"
+        ]
+      }
+    },
+    {
+      "kind": "account.secret_set",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the account and the key, never the value",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "set",
+              "removed"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "key",
           "action"
         ]
       }
@@ -3242,6 +3381,9 @@
             "type": "string"
           },
           "order": {
+            "type": "string"
+          },
+          "account": {
             "type": "string"
           }
         },
