@@ -16,6 +16,7 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -26,7 +27,8 @@ import (
 type daemonClient struct {
 	base    string
 	http    *http.Client
-	maxBody int64 // the largest answer; 0 is 1 MiB
+	maxBody int64  // the largest answer; 0 is 1 MiB
+	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
 }
 
 // daemonError is a failed daemon call. Status 0: the daemon did not answer.
@@ -69,6 +71,9 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if d.agent != "" {
+		req.Header.Set(server.AgentHeader, d.agent)
+	}
 	resp, err := d.http.Do(req)
 	if err != nil {
 		return &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(d.base, "http://"))}

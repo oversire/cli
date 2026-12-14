@@ -19,9 +19,9 @@ import (
 func init() {
 	internalRoutesFor("the daemons send their agent account rows to home", "POST /v1/agent-accounts/report")
 	internalRoutesFor("home asks a member to read its agent accounts for a refresh", "POST /v1/agent-accounts/read")
-	coverRoute("GET /v1/agent-accounts", "limits")
-	coverRoute("POST /v1/agent-accounts/ack", "limits ack")
-	coverRoute("PUT /v1/agent-accounts/levels", "limits levels")
+	coverRoute("GET /v1/agent-accounts", "agent account limits")
+	coverRoute("POST /v1/agent-accounts/ack", "agent account limits ack")
+	coverRoute("PUT /v1/agent-accounts/levels", "agent account limits levels")
 }
 
 // limitsDaemon serves the agent account routes from a fixture page and keeps the calls.
@@ -299,7 +299,7 @@ func TestLimitsNoDaemon(t *testing.T) {
 
 func TestLimitsUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	for _, args := range [][]string{{"x"}, {"--bad"}, {"ack", "a", "b"}, {"levels", "x"}} {
+	for _, args := range [][]string{{"a", "b"}, {"--bad"}, {"ack", "a", "b"}, {"levels", "x"}} {
 		if err := c.limits(context.Background(), args); exitCode(err) != 2 {
 			t.Fatalf("%v: %v", args, err)
 		}

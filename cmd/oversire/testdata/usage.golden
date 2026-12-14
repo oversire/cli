@@ -172,14 +172,39 @@ Usage:
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
+  oversire agent ls [--json]                           list the agents and their accounts
+  oversire agent show NAME [--json]                    show an agent, its command and the keys of its env
+  oversire agent set NAME [--harness H] [--account ID|--no-account] [--model M] [--effort E] [--mode ask|plan|acceptEdits|skip]
+                          [--flag F]... [--no-flags] [--command T|--no-command] [--runs-on M,M|--any-machine]
+                          [--env KEY=VALUE]... [--env-secret KEY]... [--unset-env KEY]...
+                                                       make an agent or change it; only the given flags change
+  oversire agent rm NAME                               remove an agent (a person only)
+  oversire agent test NAME [--json]                    run one short turn with the env of the account of an agent
   oversire agent usage [NAME] [--item KEY | --epic KEY | --project P] [--by agent|phase|model|item|day|session]
                        [--since D] [--until D] [--json]       show the tokens of an agent, or of all agents
+  oversire agent account ls [--json]                   list the defined accounts, their secrets and their agents
+  oversire agent account show ID [--json]              show an account and the env that a session gets
+  oversire agent account set ID [--provider P] [--login subscription|oauth|api_key] [--secret-key KEY] [--base-url URL]
+                                [--region R] [--model ALIAS=MODEL]... [--env KEY=VALUE]... [--env-secret KEY]...
+                                [--unset-env KEY]... [--machines M,M|--all-machines] [--label TEXT]
+                                                       make an account or change it; only the given flags change
+  oversire agent account rm ID                         remove an account that no agent uses (a person only)
+  oversire agent account check ID [--machine M] [--json]
+                                                       read the limits of an account with its env and secrets
+  oversire agent account limits [ACCOUNT] [--refresh] [--json]
+                                                       show the plan limits of the agent accounts of the group
+  oversire agent account limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
+                                                       acknowledge the level of an account; no account: all
+  oversire agent account limits levels [--warn N] [--high N]
+                                                       show or set Warn at and High at, in percent
   oversire agent account usage [ACCOUNT] [--item KEY | --epic KEY | --project P] [--by account|agent|model|phase|day]
                        [--since D] [--until D] [--json]       show the tokens of an agent account, or of all
-  oversire limits [--refresh] [--json]                 show the plan limits of the agent accounts of the group
-  oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
-                                                       acknowledge the level of an account; no account: all
-  oversire limits levels [--warn N] [--high N]         show or set Warn at and High at, in percent
+  oversire agent secret ls [--agent A|--account ID] [--json]
+                                                       list the secrets (keys only, never a value)
+  oversire agent secret set KEY (--agent A [--scope S]|--account ID)
+                                                       set a secret; the value comes on stdin (a person only)
+  oversire agent secret rm KEY (--agent A [--scope S]|--account ID)
+                                                       remove a secret (a person only)
   oversire approvals show [--local] [--json]           show the auto-approve and Keep going settings
   oversire approvals set auto on|off                   turn auto-approve on or off
   oversire approvals set rule NAME on|off              turn a preset rule on or off

@@ -21,24 +21,24 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const limitsHelp = `  oversire limits [--refresh] [--json]                 show the plan limits of the agent accounts of the group
-  oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
-                                                       acknowledge the level of an account; no account: all
-  oversire limits levels [--warn N] [--high N]         show or set Warn at and High at, in percent
-`
-
 const limitsUsage = `usage:
-  oversire limits [--refresh] [--json]
-  oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
-  oversire limits levels [--warn N] [--high N]
-ACCOUNT is the full id, its last 4 or more characters, or the secret scope/agent/KEY.
+  oversire agent account limits [ACCOUNT] [--refresh] [--json]
+  oversire agent account limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
+  oversire agent account limits levels [--warn N] [--high N]
+ACCOUNT is a defined account (claude:btd or btd), a full id, its last 4 or more characters, or the secret scope/agent/KEY.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 
 // limitsRefreshWait is the HTTP time limit of a list with --refresh: home asks each machine of the group.
 const limitsRefreshWait = 40 * time.Second
 
 func init() {
-	addFamily(family{name: "limits", order: 367, usage: limitsHelp, run: (*cli).limits})
+	addFamily(family{name: "limits", order: 367, run: (*cli).limitsOld})
+}
+
+// limitsOld runs the old name oversire limits. It names the new command, then runs it.
+func (c *cli) limitsOld(ctx context.Context, args []string) error {
+	fmt.Fprintln(c.stderr(), "oversire limits is an old name. Use: oversire agent account limits")
+	return c.agent(ctx, append([]string{"account", "limits"}, args...))
 }
 
 // limits shows the agent accounts of the group, or runs ack or levels.
@@ -55,10 +55,10 @@ func (c *cli) limits(ctx context.Context, args []string) error {
 	fs.SetOutput(io.Discard)
 	refresh := fs.Bool("refresh", false, "read each machine of the group now")
 	asJSON := fs.Bool("json", false, "print the page as JSON")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		return &exitError{2, errors.New(limitsUsage)}
 	}
-	d, err := c.daemonClient()
+	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
@@ -71,13 +71,23 @@ func (c *cli) limits(ctx context.Context, args []string) error {
 	if err := d.call(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return limitsErr(err)
 	}
-	if *asJSON {
+	if fs.NArg() == 0 && *asJSON {
 		_, err := c.out.Write(append(bytes.TrimSpace(raw), '\n'))
 		return err
 	}
 	var page wire.AgentAccountsPage
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
+	}
+	if fs.NArg() == 1 {
+		found, err := observedAccounts(page, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		page.Accounts = found
+		if *asJSON {
+			return json.NewEncoder(c.out).Encode(page)
+		}
 	}
 	c.limitsPrinter().page(page)
 	return nil
@@ -112,34 +122,37 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 	case *harness != "":
 		return &exitError{2, errors.New("The flag --harness needs --session.")}
 	}
-	d, err := c.daemonClient()
+	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
+	targets := []wire.AgentAccount{{}}
 	if query != "" {
 		var page wire.AgentAccountsPage
 		if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {
 			return limitsErr(err)
 		}
-		a, err := findAccount(page.Accounts, query)
-		if err != nil {
+		if targets, err = observedAccounts(page, query); err != nil {
 			return err
 		}
-		req.Account = a.ID
+	}
+	n := 0
+	for _, a := range targets {
+		r := req
+		r.Account = a.ID
 		if w, ok := windowOf(a, *window); ok && !*undo {
 			// Acknowledge only the level that the user saw, not a higher level that comes later.
 			if w.Level.Rank() < wire.AgentLevelWarn.Rank() {
-				fmt.Fprintln(c.out, "Nothing to acknowledge.")
-				return nil
+				continue
 			}
-			req.Level = w.Level
+			r.Level = w.Level
 		}
+		var res wire.AgentAccountAckResult
+		if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/ack", r, &res); err != nil {
+			return limitsErr(err)
+		}
+		n += len(res.Acks)
 	}
-	var res wire.AgentAccountAckResult
-	if err := d.call(ctx, http.MethodPost, "/v1/agent-accounts/ack", req, &res); err != nil {
-		return limitsErr(err)
-	}
-	n := len(res.Acks)
 	switch {
 	case *undo:
 		fmt.Fprintf(c.out, "Removed %d acknowledge%s.\n", n, plural(n))
@@ -161,7 +174,7 @@ func (c *cli) limitsLevels(ctx context.Context, args []string) error {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	d, err := c.daemonClient()
+	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
@@ -198,6 +211,44 @@ func limitsErr(err error) error {
 		return errors.New("The daemon does not keep agent accounts. Update it: oversire update")
 	}
 	return err
+}
+
+// observedAccounts finds the observed accounts that q names. q is an observed account (see findAccount), or a defined account:
+// the full id or the name after the colon. A defined account gives the observed accounts that link to it.
+func observedAccounts(page wire.AgentAccountsPage, q string) ([]wire.AgentAccount, error) {
+	if i := slices.IndexFunc(page.Accounts, func(a wire.AgentAccount) bool { return a.ID == q }); i >= 0 {
+		return page.Accounts[i : i+1], nil
+	}
+	var defs []wire.AgentAccountView
+	for _, v := range page.Defined {
+		if _, name, _ := strings.Cut(v.Def.ID, ":"); v.Def.ID == q || name == q {
+			defs = append(defs, v)
+		}
+	}
+	switch {
+	case len(defs) > 1:
+		ids := make([]string, len(defs))
+		for i, v := range defs {
+			ids[i] = v.Def.ID
+		}
+		return nil, &exitError{2, fmt.Errorf("%s matches more than one account: %s. Give the full id.", q, strings.Join(ids, ", "))}
+	case len(defs) == 1:
+		var out []wire.AgentAccount
+		for _, a := range page.Accounts {
+			if slices.Contains(defs[0].Observed, a.ID) {
+				out = append(out, a)
+			}
+		}
+		if len(out) == 0 {
+			return nil, fmt.Errorf("The account %s has no limits yet. Run: oversire agent account check %s", defs[0].Def.ID, defs[0].Def.ID)
+		}
+		return out, nil
+	}
+	a, err := findAccount(page.Accounts, q)
+	if err != nil {
+		return nil, err
+	}
+	return []wire.AgentAccount{a}, nil
 }
 
 // findAccount finds one account by its full id, the end of its id (with or without …), or a secret scope/agent/KEY.

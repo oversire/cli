@@ -14,9 +14,9 @@ import (
 )
 
 func init() {
-	coverRoute("GET /v1/agent-secrets", "secrets ls")
-	coverRoute("PUT /v1/agent-secrets/{scope}/{agent}/{key}", "secrets set")
-	coverRoute("DELETE /v1/agent-secrets/{scope}/{agent}/{key}", "secrets rm")
+	coverRoute("GET /v1/agent-secrets", "agent secret ls")
+	coverRoute("PUT /v1/agent-secrets/{scope}/{agent}/{key}", "agent secret set")
+	coverRoute("DELETE /v1/agent-secrets/{scope}/{agent}/{key}", "agent secret rm")
 }
 
 // secretsDaemon serves the secret routes and keeps what it gets.
@@ -57,7 +57,7 @@ func TestSecretsSetReadsStdin(t *testing.T) {
 	c, out, _ := testCLI(t, value+"\n")
 	d := &secretsDaemon{}
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"set", "TOKEN", "--agent", "claude"}); err != nil {
+	if err := c.agent(context.Background(), []string{"secret", "set", "TOKEN", "--agent", "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.calls) != 1 || d.calls[0] != "PUT /v1/agent-secrets/shared/claude/TOKEN" || d.bodies[0] != value {
@@ -70,7 +70,7 @@ func TestSecretsSetReadsStdin(t *testing.T) {
 	c2, _, _ := testCLI(t, "")
 	d2 := &secretsDaemon{}
 	fakeDaemon(t, c2, d2)
-	err := c2.agentSecrets(context.Background(), []string{"set", "TOKEN", value, "--agent", "claude"})
+	err := c2.agent(context.Background(), []string{"secret", "set", "TOKEN", value, "--agent", "claude"})
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != 2 || strings.Contains(err.Error(), value) || len(d2.calls) != 0 {
 		t.Fatalf("argv value: %v calls %v", err, d2.calls)
@@ -93,7 +93,7 @@ func TestSecretsSetRefusals(t *testing.T) {
 			c, _, _ := testCLI(t, tc.stdin)
 			d := &secretsDaemon{}
 			fakeDaemon(t, c, d)
-			err := c.agentSecrets(context.Background(), tc.args)
+			err := c.agent(context.Background(), append([]string{"secret"}, tc.args...))
 			var ee *exitError
 			if !errors.As(err, &ee) || ee.code != 2 || len(d.calls) != 0 {
 				t.Fatalf("err %v calls %v", err, d.calls)
@@ -106,7 +106,7 @@ func TestSecretsSetScopeAndStar(t *testing.T) {
 	c, _, _ := testCLI(t, "v")
 	d := &secretsDaemon{}
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"set", "--agent", "*", "--scope", "mbp", "TOKEN"}); err != nil {
+	if err := c.agent(context.Background(), []string{"secret", "set", "--agent", "*", "--scope", "mbp", "TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
 	if d.calls[0] != "PUT /v1/agent-secrets/mbp/%2A/TOKEN" || d.bodies[0] != "v" {
@@ -117,7 +117,7 @@ func TestSecretsSetScopeAndStar(t *testing.T) {
 func TestSecretsSetKeepsDaemonRefusal(t *testing.T) {
 	c, _, _ := testCLI(t, "topsecret\n")
 	fakeDaemon(t, c, &secretsDaemon{status: http.StatusConflict})
-	err := c.agentSecrets(context.Background(), []string{"set", "TOKEN", "--agent", "claude"})
+	err := c.agent(context.Background(), []string{"secret", "set", "TOKEN", "--agent", "claude"})
 	if err == nil || err.Error() != "mini is home." {
 		t.Fatalf("err %v", err)
 	}
@@ -131,7 +131,7 @@ func TestSecretsLsNoValues(t *testing.T) {
 	}}
 	c, out, _ := testCLI(t, "")
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"ls", "--agent", "claude"}); err != nil {
+	if err := c.agent(context.Background(), []string{"secret", "ls", "--agent", "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
@@ -142,7 +142,7 @@ func TestSecretsLsNoValues(t *testing.T) {
 
 	c, out, _ = testCLI(t, "")
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"ls", "--json"}); err != nil {
+	if err := c.agent(context.Background(), []string{"secret", "ls", "--json"}); err != nil {
 		t.Fatal(err)
 	}
 	var list wire.AgentSecretList
@@ -152,7 +152,7 @@ func TestSecretsLsNoValues(t *testing.T) {
 
 	c, out, _ = testCLI(t, "")
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"ls", "--agent", "none", "--json"}); err != nil || strings.TrimSpace(out.String()) != `{"secrets":[]}` {
+	if err := c.agent(context.Background(), []string{"secret", "ls", "--agent", "none", "--json"}); err != nil || strings.TrimSpace(out.String()) != `{"secrets":[]}` {
 		t.Fatalf("empty json %q err %v", out.String(), err)
 	}
 }
@@ -161,13 +161,13 @@ func TestSecretsRm(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := &secretsDaemon{}
 	fakeDaemon(t, c, d)
-	if err := c.agentSecrets(context.Background(), []string{"rm", "TOKEN", "--agent", "claude", "--scope", "shared"}); err != nil {
+	if err := c.agent(context.Background(), []string{"secret", "rm", "TOKEN", "--agent", "claude", "--scope", "shared"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.calls) != 1 || d.calls[0] != "DELETE /v1/agent-secrets/shared/claude/TOKEN" || !strings.Contains(out.String(), "is removed") {
 		t.Fatalf("calls %v out %q", d.calls, out.String())
 	}
-	err := c.agentSecrets(context.Background(), []string{"rm", "TOKEN"})
+	err := c.agent(context.Background(), []string{"secret", "rm", "TOKEN"})
 	var ee *exitError
 	if !errors.As(err, &ee) || ee.code != 2 || len(d.calls) != 1 {
 		t.Fatalf("no agent: %v", err)
@@ -178,7 +178,7 @@ func TestSecretsUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	for _, args := range [][]string{nil, {"x"}, {"ls", "extra"}} {
 		var ee *exitError
-		if err := c.agentSecrets(context.Background(), args); !errors.As(err, &ee) || ee.code != 2 {
+		if err := c.agent(context.Background(), append([]string{"secret"}, args...)); !errors.As(err, &ee) || ee.code != 2 {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}

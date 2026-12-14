@@ -20,27 +20,44 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const secretsUsage = `usage:
-  oversire secrets ls [--agent A] [--json]
-  oversire secrets set KEY --agent A [--scope S]    (the value comes on stdin)
-  oversire secrets rm KEY --agent A [--scope S]
-A scope is "shared" (the default) or the scope of one machine. The agent "*" is the env of all agents.
-The home daemon keeps the values. A command never prints a value.`
+const secretLsLine = `  oversire agent secret ls [--agent A|--account ID] [--json]
+                                                       list the secrets (keys only, never a value)
+`
+const secretSetLine = `  oversire agent secret set KEY (--agent A [--scope S]|--account ID)
+                                                       set a secret; the value comes on stdin (a person only)
+`
+const secretRmLine = `  oversire agent secret rm KEY (--agent A [--scope S]|--account ID)
+                                                       remove a secret (a person only)
+`
 
-// agentSecrets sets, lists and removes the agent secrets on the home daemon.
-func (c *cli) agentSecrets(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return &exitError{2, errors.New(secretsUsage)}
+const secretsUsage = `usage:
+` + secretLsLine + secretSetLine + secretRmLine + `A scope is "shared" (the default) or the scope of one machine. The agent "*" is the env of all agents.
+--account ID is a defined account: the full id (claude:btd) or the name after the colon. The home daemon keeps the values.
+A command never prints a value.`
+
+func init() {
+	addAgentCmd(agentCmd{path: "secret ls", order: 70, usage: secretLsLine, run: (*cli).secretsLs})
+	addAgentCmd(agentCmd{path: "secret set", order: 71, usage: secretSetLine, human: true, run: (*cli).secretsSet})
+	addAgentCmd(agentCmd{path: "secret rm", order: 72, usage: secretRmLine, human: true, run: (*cli).secretsRm})
+	addFamily(family{name: "secrets", order: 335, run: (*cli).secretsOld})
+}
+
+// secretsOld runs the old name oversire secrets. It names the new command, then runs it.
+func (c *cli) secretsOld(ctx context.Context, args []string) error {
+	fmt.Fprintln(c.stderr(), "oversire secrets is an old name. Use: oversire agent secret")
+	return c.agent(ctx, append([]string{"secret"}, args...))
+}
+
+// secretTarget reads --agent, --scope and --account. It gives the scope and the agent or the account id of the route.
+func (c *cli) secretTarget(ctx context.Context, d daemonClient, agent, scope, account string, set map[string]bool) (string, string, error) {
+	switch {
+	case account != "" && (set["agent"] || set["scope"]):
+		return "", "", &exitError{2, errors.New("Give --account alone, or --agent with --scope.\n" + secretsUsage)}
+	case account != "":
+		id, err := c.resolveAccount(ctx, d, account, false)
+		return wire.AgentSecretAccount, id, agentErr(err)
 	}
-	switch args[0] {
-	case "ls":
-		return c.secretsLs(ctx, args[1:])
-	case "set":
-		return c.secretsSet(ctx, args[1:])
-	case "rm":
-		return c.secretsRm(ctx, args[1:])
-	}
-	return &exitError{2, errors.New(secretsUsage)}
+	return scope, agent, nil
 }
 
 // secretsKey parses the flags of a command with a KEY, which stands before or after the flags.
@@ -62,7 +79,7 @@ func secretsKey(fs *flag.FlagSet, args []string) (key string, err error) {
 // secretsPath is the route of one secret. It needs a valid KEY and a non-empty scope and agent.
 func secretsPath(scope, agent, key string) (string, error) {
 	if scope == "" || agent == "" {
-		return "", &exitError{2, errors.New("The flag --agent needs a name, and --scope needs a value.\n" + secretsUsage)}
+		return "", &exitError{2, errors.New("The flag --agent or --account needs a name, and --scope needs a value.\n" + secretsUsage)}
 	}
 	if err := wire.CheckEnvKey(key); err != nil {
 		return "", &exitError{2, err}
@@ -74,6 +91,7 @@ func (c *cli) secretsLs(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("secrets ls", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	agent := fs.String("agent", "", "show only the keys of this agent")
+	account := fs.String("account", "", "show only the keys of this defined account")
 	asJSON := fs.Bool("json", false, "print the raw answer as JSON")
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
@@ -81,9 +99,19 @@ func (c *cli) secretsLs(ctx context.Context, args []string) error {
 	if fs.NArg() > 0 {
 		return &exitError{2, errors.New(secretsUsage)}
 	}
-	d, err := c.daemonClient()
+	set := changedFlags(fs)
+	if set["agent"] && set["account"] {
+		return &exitError{2, errors.New("Give only one of --agent and --account.")}
+	}
+	d, err := c.agentClient()
 	if err != nil {
 		return err
+	}
+	scope := ""
+	if *account != "" {
+		if scope, *agent, err = c.secretTarget(ctx, d, "", "", *account, nil); err != nil {
+			return err
+		}
 	}
 	var list wire.AgentSecretList
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-secrets", nil, &list); err != nil {
@@ -91,7 +119,7 @@ func (c *cli) secretsLs(ctx context.Context, args []string) error {
 	}
 	rows := []wire.AgentSecretKey{}
 	for _, s := range list.Secrets {
-		if *agent == "" || s.Agent == *agent {
+		if (*agent == "" || s.Agent == *agent) && (scope == "" || s.Scope == scope) {
 			rows = append(rows, s)
 		}
 	}
@@ -119,11 +147,20 @@ func (c *cli) secretsSet(ctx context.Context, args []string) error {
 	fs.SetOutput(c.out)
 	agent := fs.String("agent", "", "the agent name, or * for all agents")
 	scope := fs.String("scope", wire.AgentSecretShared, "shared, or the scope of one machine")
+	account := fs.String("account", "", "the defined account")
 	key, err := secretsKey(fs, args)
 	if err != nil {
 		return err
 	}
-	path, err := secretsPath(*scope, *agent, key)
+	d, err := c.agentClient()
+	if err != nil {
+		return err
+	}
+	sc, who, err := c.secretTarget(ctx, d, *agent, *scope, *account, changedFlags(fs))
+	if err != nil {
+		return err
+	}
+	path, err := secretsPath(sc, who, key)
 	if err != nil {
 		return err
 	}
@@ -131,14 +168,10 @@ func (c *cli) secretsSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
-	if err != nil {
-		return err
-	}
 	if err := d.call(ctx, http.MethodPut, path, wire.AgentSecretSet{Value: value}, nil); err != nil {
-		return err
+		return agentErr(err)
 	}
-	fmt.Fprintf(c.out, "Secret %s of %s is set (scope %s).\n", key, *agent, *scope)
+	fmt.Fprintln(c.out, secretText("is set", key, sc, who))
 	return nil
 }
 
@@ -175,31 +208,34 @@ func (c *cli) secretsRm(ctx context.Context, args []string) error {
 	fs.SetOutput(c.out)
 	agent := fs.String("agent", "", "the agent name, or * for all agents")
 	scope := fs.String("scope", wire.AgentSecretShared, "shared, or the scope of one machine")
+	account := fs.String("account", "", "the defined account")
 	key, err := secretsKey(fs, args)
 	if err != nil {
 		return err
 	}
-	path, err := secretsPath(*scope, *agent, key)
+	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	sc, who, err := c.secretTarget(ctx, d, *agent, *scope, *account, changedFlags(fs))
+	if err != nil {
+		return err
+	}
+	path, err := secretsPath(sc, who, key)
 	if err != nil {
 		return err
 	}
 	if err := d.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
-		return err
+		return agentErr(err)
 	}
-	fmt.Fprintf(c.out, "Secret %s of %s is removed (scope %s).\n", key, *agent, *scope)
+	fmt.Fprintln(c.out, secretText("is removed", key, sc, who))
 	return nil
 }
 
-// secretsHelp is the part of the main usage text for secrets.
-const secretsHelp = `  oversire secrets ls [--agent A] [--json]             list the agent secrets (keys only, never a value)
-  oversire secrets set KEY --agent A [--scope S]       set a secret; the value comes on stdin
-  oversire secrets rm KEY --agent A [--scope S]        remove a secret
-`
-
-func init() {
-	addFamily(family{name: "secrets", order: 335, usage: secretsHelp, run: (*cli).agentSecrets})
+// secretText says what happened to a secret. It never holds a value.
+func secretText(what, key, scope, who string) string {
+	if scope == wire.AgentSecretAccount {
+		return fmt.Sprintf("Secret %s of account %s %s.", key, who, what)
+	}
+	return fmt.Sprintf("Secret %s of %s %s (scope %s).", key, who, what, scope)
 }
