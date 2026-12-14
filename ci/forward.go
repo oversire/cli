@@ -13,7 +13,7 @@ import (
 )
 
 // ForwardedHeader marks a request that a member daemon sent to home.
-const ForwardedHeader = "X-OverSire-Forwarded"
+const ForwardedHeader = server.ForwardedHeader
 
 // HomeFinder is the group (group.Store). The mirror home is the home of the group also when the group has a cloud.
 type HomeFinder interface {
@@ -62,6 +62,12 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 	out.URL.RawQuery = req.URL.RawQuery
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set(ForwardedHeader, "1")
+	if agent := req.Header.Get(server.AgentHeader); agent != "" {
+		out.Header.Set(server.AgentHeader, agent)
+	}
+	if c, _ := server.CallerFrom(req.Context()); c.Loopback {
+		out.Header.Set(server.ViaHeader, "cli@"+f.g.Self().Machine)
+	}
 	resp, err := f.client.Do(out)
 	if err != nil {
 		var dns *net.DNSError

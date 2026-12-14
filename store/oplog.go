@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -181,6 +182,27 @@ func (l *OpLog) Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
 		fn(res.Accepted)
 	}
 	return res, err
+}
+
+// CheckOp applies the rules of the contract and of the store to one op that the daemon makes.
+func CheckOp(op wire.StoreOp) error { return check(op, "op") }
+
+// NextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
+func (l *OpLog) NextHLC(collection, id, device string) (string, error) {
+	var cur string
+	err := l.db.QueryRow("SELECT hlc FROM records WHERE collection = ? AND id = ?", collection, id).Scan(&cur)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	ms, counter := l.clock().UnixMilli(), 0
+	if hlcPattern.MatchString(cur) {
+		cms, err1 := strconv.ParseInt(cur[:15], 10, 64)
+		cc, err2 := strconv.Atoi(cur[16:22])
+		if err1 == nil && err2 == nil && cms >= ms {
+			ms, counter = cms, cc+1
+		}
+	}
+	return fmt.Sprintf("%015d-%06d-%s", ms, counter, device), nil
 }
 
 // Record gives the record of collection and id. ok is false for a missing record and for a tombstone.

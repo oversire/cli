@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/oversire/cli/server"
 )
 
 type seen struct {
@@ -136,5 +138,45 @@ func TestForwardPostBody(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 204 || got != `{"repo":"o/r"}` || ctype != "application/json" {
 		t.Fatalf("%d %q %q", resp.StatusCode, got, ctype)
+	}
+}
+
+func TestForwardCopiesAgentHeader(t *testing.T) {
+	var s seen
+	hs := httptest.NewServer(s.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })))
+	t.Cleanup(hs.Close)
+	f := NewForward(homeIs{machine: "mba", home: "mbp", base: hs.URL, token: "tok"}, &http.Client{Timeout: 5 * time.Second})
+	for _, c := range []struct {
+		name     string
+		caller   server.Caller
+		agent    string
+		wantVia  string
+		wantName string
+	}{
+		{"cli of an agent", server.Caller{Loopback: true}, "claude/s1", "cli@mba", "claude/s1"},
+		{"cli of a person", server.Caller{Loopback: true}, "", "cli@mba", ""},
+		{"app", server.Caller{DeviceID: "d", Kind: "app", Machine: "mbp"}, "", "", ""},
+	} {
+		s.reqs = nil
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			f.Wrap(func(http.ResponseWriter, *http.Request) { t.Error("the member answered") })(w, r.WithContext(server.WithCaller(r.Context(), c.caller)))
+		}))
+		req, _ := http.NewRequest("PUT", srv.URL+"/v1/agents/x", strings.NewReader("{}"))
+		if c.agent != "" {
+			req.Header.Set(server.AgentHeader, c.agent)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		srv.Close()
+		if len(s.reqs) != 1 {
+			t.Fatalf("%s: %d requests", c.name, len(s.reqs))
+		}
+		h := s.reqs[0].Header
+		if h.Get(server.AgentHeader) != c.wantName || h.Get(server.ViaHeader) != c.wantVia {
+			t.Errorf("%s: agent %q via %q", c.name, h.Get(server.AgentHeader), h.Get(server.ViaHeader))
+		}
 	}
 }

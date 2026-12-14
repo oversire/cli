@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/oversire/cli/wire"
 )
@@ -118,4 +119,86 @@ func RefuseDaemon(msg string, next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// The headers that carry who calls across a forward from a member daemon to home.
+const (
+	// AgentHeader marks a call of an AI agent. The CLI sets it from the env of the agent session; the value names the agent.
+	AgentHeader = "X-OverSire-Agent"
+	// ViaHeader is cli@<machine> on a request that a member forwards for its own CLI.
+	ViaHeader = "X-OverSire-Via"
+	// ForwardedHeader marks a request that a member daemon sent to home.
+	ForwardedHeader = "X-OverSire-Forwarded"
+)
+
+// HumanOnly answers 403 with msg when the request has the agent header. Else it calls next.
+func HumanOnly(msg string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(AgentHeader) != "" {
+			WriteError(w, http.StatusForbidden, msg)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// ForwardedVia gives the cli@<machine> text of a request that a member forwarded for its CLI. Else it gives "".
+// The machine must be the machine of the daemon credential.
+func ForwardedVia(r *http.Request) string {
+	c, _ := CallerFrom(r.Context())
+	if !c.IsDaemon() || c.Machine == "" || r.Header.Get(ForwardedHeader) == "" {
+		return ""
+	}
+	if v := r.Header.Get(ViaHeader); v == "cli@"+c.Machine {
+		return v
+	}
+	return ""
+}
+
+// RefuseDaemonUnlessForwarded is RefuseDaemon, but a daemon passes when it forwards the call of its own CLI (ForwardedVia).
+func RefuseDaemonUnlessForwarded(msg string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c, _ := CallerFrom(r.Context()); c.IsDaemon() && ForwardedVia(r) == "" {
+			WriteError(w, http.StatusForbidden, msg)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// maxAgentName is the longest agent name that Who keeps.
+const maxAgentName = 200
+
+// Who is the caller of a write, for an event row.
+type Who struct {
+	Type    wire.ActorType
+	Name    string // the name of an agent; empty for a person: the writer of the rows names the user
+	Via     string // cli, cli@<machine> or app@<machine>
+	Machine string // the machine of the caller
+}
+
+// WhoCalls tells who made the request. self is the machine of this daemon.
+// A request with the agent header is an agent. This is a declaration of the caller, not a proof.
+func WhoCalls(r *http.Request, self string) Who {
+	c, _ := CallerFrom(r.Context())
+	w := Who{Type: wire.ActorHuman, Machine: c.Machine}
+	if w.Machine == "" {
+		w.Machine = c.Name
+	}
+	switch via := ForwardedVia(r); {
+	case via != "":
+		w.Via = via
+	case c.Loopback:
+		w.Via = "cli"
+	}
+	if c.Loopback || w.Machine == "" {
+		w.Machine = self
+	}
+	if w.Via == "" {
+		w.Via = "app@" + w.Machine
+	}
+	if v := strings.TrimSpace(r.Header.Get(AgentHeader)); v != "" {
+		w.Type, w.Name = wire.ActorAgent, wire.ClipWithEllipsis(v, maxAgentName)
+	}
+	return w
 }

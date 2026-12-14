@@ -223,7 +223,7 @@ func (d AgentAccountDef) Problems() []string {
 	if len(d.Env) > MaxAccountEnv {
 		out = append(out, "An account has at most 32 env rows.")
 	}
-	out = append(out, envProblems(d.Env)...)
+	out = append(out, EnvProblems(d.Env, "account")...)
 	set := map[string]bool{}
 	for _, r := range d.derivedRows() {
 		set[r.Key] = true
@@ -244,8 +244,8 @@ func (d AgentAccountDef) Check() error {
 	return nil
 }
 
-// envProblems gives the errors of env rows in row order. It follows AgentEnv.errors of the app.
-func envProblems(env []AgentEnvVar) []string {
+// EnvProblems gives the errors of env rows in row order. owner is "account" or "agent". It follows AgentEnv.errors of the app.
+func EnvProblems(env []AgentEnvVar, owner string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, v := range env {
@@ -257,7 +257,7 @@ func envProblems(env []AgentEnvVar) []string {
 			out = append(out, fmt.Sprintf("The env key %s is reserved.", v.Key))
 		}
 		if seen[v.Key] {
-			out = append(out, fmt.Sprintf("%s is in this account two times. Remove one.", v.Key))
+			out = append(out, fmt.Sprintf("%s is in this %s two times. Remove one.", v.Key, owner))
 		}
 		seen[v.Key] = true
 		if v.Secret {

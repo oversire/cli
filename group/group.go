@@ -713,6 +713,13 @@ func (s *Store) tokenLocked(d wire.GroupDevice, key []byte) string {
 	return tokenPrefix + body + "." + base64.RawURLEncoding.EncodeToString(sign(key, body))
 }
 
+// SelfDevice gives the device id of the daemon credential of this machine. It is empty before the group exists.
+func (s *Store) SelfDevice() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selfDeviceLocked()
+}
+
 func (s *Store) selfDeviceLocked() string {
 	if s.g == nil {
 		return ""

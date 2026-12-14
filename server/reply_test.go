@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/wire"
 )
 
 func TestWriteJSON(t *testing.T) {
@@ -143,6 +145,79 @@ func TestRefuseDaemon(t *testing.T) {
 		}
 		if !c.want && (rec.Code != 403 || !strings.Contains(rec.Body.String(), "no daemon")) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestHumanOnlyRefusesAgentHeader(t *testing.T) {
+	ran := 0
+	h := HumanOnly("only a person", func(w http.ResponseWriter, _ *http.Request) { ran++ })
+	req := httptest.NewRequest("DELETE", "/", nil)
+	req.Header.Set(AgentHeader, "claude/s1")
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	if rec.Code != 403 || ran != 0 || rec.Body.String() != "{\"error\":\"only a person\"}\n" {
+		t.Fatalf("%d %q ran %d", rec.Code, rec.Body.String(), ran)
+	}
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest("DELETE", "/", nil))
+	if ran != 1 {
+		t.Fatalf("the handler did not run: %d", rec.Code)
+	}
+}
+
+func TestRefuseDaemonUnlessForwarded(t *testing.T) {
+	daemon := Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	for _, c := range []struct {
+		name   string
+		caller Caller
+		header map[string]string
+		pass   bool
+	}{
+		{"daemon, no header", daemon, nil, false},
+		{"daemon, forwarded, no via", daemon, map[string]string{ForwardedHeader: "1"}, false},
+		{"daemon, via of another machine", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}, false},
+		{"daemon, via without forward", daemon, map[string]string{ViaHeader: "cli@mba"}, false},
+		{"daemon, via of an app", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "app@mba"}, false},
+		{"daemon, its own machine", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, true},
+		{"app", Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mbp"}, nil, true},
+		{"loopback", Caller{Loopback: true}, nil, true},
+	} {
+		ran := false
+		h := RefuseDaemonUnlessForwarded("no", func(http.ResponseWriter, *http.Request) { ran = true })
+		req := httptest.NewRequest("PUT", "/", nil)
+		for k, v := range c.header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h(rec, req.WithContext(WithCaller(req.Context(), c.caller)))
+		if ran != c.pass || (!c.pass && rec.Code != 403) {
+			t.Errorf("%s: ran %v, code %d", c.name, ran, rec.Code)
+		}
+	}
+}
+
+func TestWhoCalls(t *testing.T) {
+	daemon := Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	for _, c := range []struct {
+		name   string
+		caller Caller
+		header map[string]string
+		want   Who
+	}{
+		{"cli", Caller{Loopback: true}, nil, Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}},
+		{"cli of an agent", Caller{Loopback: true}, map[string]string{AgentHeader: "claude/s1"},
+			Who{Type: wire.ActorAgent, Name: "claude/s1", Via: "cli", Machine: "mbp"}},
+		{"app", Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mini"}, nil, Who{Type: wire.ActorHuman, Via: "app@mini", Machine: "mini"}},
+		{"forwarded cli", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, Who{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}},
+		{"forwarded with a false via", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}, Who{Type: wire.ActorHuman, Via: "app@mba", Machine: "mba"}},
+	} {
+		req := httptest.NewRequest("PUT", "/", nil)
+		for k, v := range c.header {
+			req.Header.Set(k, v)
+		}
+		if got := WhoCalls(req.WithContext(WithCaller(req.Context(), c.caller)), "mbp"); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}
 }
