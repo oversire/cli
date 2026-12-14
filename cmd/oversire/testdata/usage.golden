@@ -212,6 +212,9 @@ Usage:
                                                        set a secret; the value comes on stdin (a person only)
   oversire agent secret rm KEY (--agent A [--scope S]|--account ID)
                                                        remove a secret (a person only)
+  oversire cloud login [--url URL] [--open]            connect this Mac to the cloud; the pairing code comes on stdin (person only)
+  oversire cloud logout                                delete the device token of this Mac (person only)
+  oversire cloud on|off                                turn the live updates on or off (person only)
   oversire approvals show [--local] [--json]           show the auto-approve and Keep going settings
   oversire approvals set auto on|off                   turn auto-approve on or off
   oversire approvals set rule NAME on|off              turn a preset rule on or off
@@ -224,5 +227,6 @@ Usage:
                                                        list the latest automatic decisions
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
                                                        show what the rules decide for a tool call
+  oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
   oversire update                                      install the latest release now
   oversire version                                     show the version

@@ -58,7 +58,7 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 
 // appDaemon runs a real server with the app-call relay on a free loopback port, points the config of c at it,
 // and connects a fake app on /v1/connect.
-func appDaemon(t *testing.T, c *cli) *fakeApp {
+func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	t.Helper()
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("OVERSIRE_SESSION", "")
@@ -81,7 +81,7 @@ func appDaemon(t *testing.T, c *cli) *fakeApp {
 	srv.Log = c.log
 	relay := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, 2*time.Second)
 	relay.Log = c.log
-	srv.Handle(relay.Routes()...)
+	srv.Handle(append(relay.Routes(), extra...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()

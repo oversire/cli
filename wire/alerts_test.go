@@ -11,3 +11,5 @@ func TestAlertOutcomeFixtures(t *testing.T) { roundTrip[AlertOutcome](t, "alert-
 func TestAlertsLinkFixture(t *testing.T) { roundTrip[AlertsLink](t, "alerts-link") }
 
 func TestPairResultFixtures(t *testing.T) { roundTrip[PairResult](t, "pair-result") }
+
+func TestCloudLoginResultFixtures(t *testing.T) { roundTrip[CloudLoginResult](t, "cloud-login-result") }

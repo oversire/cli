@@ -38,6 +38,17 @@
       "required": ["token", "deviceId", "role", "account", "hookRoute"],
       "additionalProperties": false
     },
+    "CloudLoginResult": {
+      "description": "What a login of this Mac to OverSire Cloud gives (app call cloud.login). It holds no token. The role is absent when an old relay has no whoami.",
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "minLength": 1 },
+        "device": { "type": "string" },
+        "role": { "$ref": "#/$defs/DeviceRole" }
+      },
+      "required": ["url", "device"],
+      "additionalProperties": false
+    },
     "WhoAmI": {
       "description": "The answer to GET /v1/whoami. An old relay sends only deviceId. An old device token has a null account until the single-tenant migration.",
       "type": "object",

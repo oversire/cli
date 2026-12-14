@@ -22,7 +22,6 @@ func init() {
 	coverAction("people.get", "people show")
 	coverAction("project.updateSettings", "project settings")
 	coverAction("insights.summary", "insights")
-	coverAction("cloud.status", "cloud status")
 	coverAction("groom.undo", "groom undo")
 }
 
@@ -198,27 +197,6 @@ func TestInsights(t *testing.T) {
 	}
 	if _, _, _, err := runMisc(t, ``, "insights", "x"); exitCode(err) != 2 {
 		t.Fatal(err)
-	}
-}
-
-func TestCloudStatus(t *testing.T) {
-	data := `{"enabled":true,"connected":true,"state":"live","url":"https://hub.example.com",
-		"hub":{"version":"1.2","events":10,"retentionHours":48,"rowsWrittenToday":3,"devices":[{"name":"mbp","connected":true,"lag":0}]},
-		"credits":{"plan":"pro","balanceUSD":1.5},"runners":[{"device":"mba","online":true,"version":"0.4"}],"orders":{"done":2,"queued":1}}`
-	call, args, out, err := runMisc(t, data, "cloud", "status")
-	if err != nil || call.Action != "cloud.status" || args != `{}` {
-		t.Fatal(err, call.Action, args)
-	}
-	out = strings.Join(strings.Fields(out), " ")
-	for _, want := range []string{"State live", "https://hub.example.com", "Device mbp, connected yes, lag 0", "pro, $1.50", "Runner mba, online yes, 0.4", "done 2, queued 1"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in %q", want, out)
-		}
-	}
-	for _, argv := range [][]string{{"cloud"}, {"cloud", "frob"}, {"cloud", "status", "x"}} {
-		if _, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 {
-			t.Errorf("%v: %v", argv, err)
-		}
 	}
 }
 

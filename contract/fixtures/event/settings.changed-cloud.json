@@ -1,0 +1,13 @@
+{
+  "seq": 229,
+  "id": "app:mbp:-:settings:1796040540000",
+  "at": "2026-12-14T12:09:00Z",
+  "seenAt": "2026-12-14T12:09:00Z",
+  "kind": "settings.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli@mbp",
+  "summary": "Cloud settings changed from mbp",
+  "payload": { "section": "cloud", "keys": ["enabled"], "from": "mbp" }
+}

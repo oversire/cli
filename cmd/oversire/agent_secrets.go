@@ -175,11 +175,18 @@ func (c *cli) secretsSet(ctx context.Context, args []string) error {
 	return nil
 }
 
+// stdinIsTerminal tells that a person types on stdin.
+func (c *cli) stdinIsTerminal() bool {
+	f, ok := c.in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
 // secretValue reads the value from stdin. A terminal gets one line with no echo.
 // It drops one new line at the end. An error never holds the value.
 func (c *cli) secretValue(key string) (string, error) {
 	var value string
-	if f, ok := c.in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+	if c.stdinIsTerminal() {
+		f := c.in.(*os.File)
 		fmt.Fprintf(c.stderr(), "Value of %s (no echo): ", key)
 		b, err := term.ReadPassword(int(f.Fd()))
 		fmt.Fprintln(c.stderr())

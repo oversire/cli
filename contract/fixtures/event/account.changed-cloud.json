@@ -1,0 +1,20 @@
+{
+  "seq": 228,
+  "id": "app:mbp:-:account:1796040480000",
+  "at": "2026-12-14T12:08:00Z",
+  "seenAt": "2026-12-14T12:08:00Z",
+  "kind": "account.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Cloud account cloud:oversire-cloud.example.workers.dev logged in",
+  "payload": {
+    "scope": "cloud",
+    "account": "cloud:oversire-cloud.example.workers.dev",
+    "provider": "cloud",
+    "action": "loggedIn",
+    "secret": true,
+    "device": "0A1B2C3D4E5F6071"
+  }
+}

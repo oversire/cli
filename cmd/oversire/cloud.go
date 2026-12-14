@@ -6,33 +6,159 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/oversire/cli/wire"
 )
 
 const cloudUsage = `usage:
   oversire cloud status [--json]
-It shows the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, credits, runners and work orders.
-It does not call the cloud. The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+  oversire cloud login [--url URL] [--open] [--json]
+  oversire cloud logout [--json]
+  oversire cloud on [--json]
+  oversire cloud off [--json]
+status shows the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, credits, runners and work orders.
+It does not call the cloud. The app on this Mac runs each command.
+login connects this Mac to the cloud. The pairing code, or a device token, comes on stdin, never in the command line. A terminal gets a prompt with no echo.
+The cloud console makes the pairing code: sign in at <URL>/console. --open opens the console in the browser. With no --url, login uses the URL that the app holds.
+logout deletes the device token of this Mac. The webhooks and the other Macs stay. on and off turn the live updates on or off.
+Only a person runs login, logout, on and off, on the Mac that holds the token. An agent cannot run them.
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// cloud runs `oversire cloud status`.
+// openBrowser opens a URL in the browser of the person. Tests swap it.
+var openBrowser = func(ctx context.Context, url string) error {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	return exec.CommandContext(ctx, name, url).Run()
+}
+
+// cloud runs `oversire cloud status|login|logout|on|off`.
 func (c *cli) cloud(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(cloudUsage)}
 	}
-	if args[0] != "status" {
-		return &exitError{2, fmt.Errorf("unknown cloud command %q\n%s", args[0], cloudUsage)}
+	switch args[0] {
+	case "status":
+		f := newAppFlags("cloud status")
+		pos, err := f.parse(args[1:])
+		if err != nil {
+			return f.usage(cloudUsage, err)
+		}
+		if len(pos) > 0 {
+			return f.usage(cloudUsage, nil)
+		}
+		return c.runApp(ctx, f, "cloud.status", map[string]any{}, c.printCloudStatus)
+	case "login":
+		return c.cloudLogin(ctx, args[1:])
+	case "logout":
+		return c.cloudPerson(ctx, "logout", "cloud.logout", nil, args[1:])
+	case "on", "off":
+		return c.cloudPerson(ctx, args[0], "cloud.setEnabled", map[string]any{"on": args[0] == "on"}, args[1:])
 	}
-	f := newAppFlags("cloud status")
-	pos, err := f.parse(args[1:])
+	return &exitError{2, fmt.Errorf("unknown cloud command %q\n%s", args[0], cloudUsage)}
+}
+
+func msgAgentCloud(word string) string {
+	return "An agent cannot run oversire cloud " + word + ". Ask the user to run it."
+}
+
+// cloudPerson runs a cloud change that has no input. The app asks no confirm: it refuses an agent call itself.
+func (c *cli) cloudPerson(ctx context.Context, word, action string, call map[string]any, args []string) error {
+	f := newAppFlags("cloud " + word)
+	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(cloudUsage, err)
 	}
 	if len(pos) > 0 {
 		return f.usage(cloudUsage, nil)
 	}
-	return c.runApp(ctx, f, "cloud.status", map[string]any{}, c.printCloudStatus)
+	if f.agent() != "" {
+		return &exitError{1, errors.New(msgAgentCloud(word))}
+	}
+	if call == nil {
+		call = map[string]any{}
+	}
+	return c.runApp(ctx, f, action, call, nil)
+}
+
+// cloudLogin reads the pairing code from stdin. The code never goes in the command line, a log or the output.
+func (c *cli) cloudLogin(ctx context.Context, args []string) error {
+	f := newAppFlags("cloud login")
+	url := f.fs.String("url", "", "the URL of the cloud")
+	open := f.fs.Bool("open", false, "open the console in the browser")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(cloudUsage, err)
+	}
+	if len(pos) > 0 {
+		return &exitError{2, errors.New("Do not put the pairing code in the command line. Give it on stdin.")}
+	}
+	if f.agent() != "" {
+		return &exitError{1, errors.New(msgAgentCloud("login"))}
+	}
+	base := strings.TrimRight(strings.TrimSpace(*url), "/")
+	if base == "" {
+		if base, err = c.cloudURL(ctx, f); err != nil {
+			return err
+		}
+	}
+	console := base + "/console"
+	if *open {
+		if err := openBrowser(ctx, console); err != nil {
+			fmt.Fprintf(c.stderr(), "The browser did not open. Open %s yourself.\n", console)
+		}
+	}
+	if c.stdinIsTerminal() {
+		fmt.Fprintf(c.stderr(), "Sign in at %s, make a pairing code, and type it here.\n", console)
+	}
+	code, err := c.secretValue("the pairing code")
+	if err != nil {
+		return err
+	}
+	call := map[string]any{"credential": code}
+	if *url != "" {
+		call["url"] = base
+	}
+	res, err := c.callApp(ctx, f, "cloud.login", call)
+	if err != nil {
+		if isTimeout(err) {
+			return &exitError{1, errors.New("The app did not answer in time. It can still end the login. Run oversire cloud status.")}
+		}
+		return err
+	}
+	return c.showApp(f, res, nil)
+}
+
+// cloudURL gives the cloud URL that the app holds. The app has no default URL, and a logout clears it.
+func (c *cli) cloudURL(ctx context.Context, f *appFlags) (string, error) {
+	res, err := c.callApp(ctx, f, "cloud.status", map[string]any{})
+	if err != nil {
+		return "", err
+	}
+	if res.Status != wire.AppCallOK {
+		return "", &exitError{1, errors.New(res.Summary)}
+	}
+	var d struct{ URL string }
+	if err := json.Unmarshal(res.Data, &d); err != nil || d.URL == "" {
+		return "", &exitError{2, errors.New("Give --url. This Mac holds no cloud URL.")}
+	}
+	return strings.TrimRight(d.URL, "/"), nil
+}
+
+// isTimeout tells that a call ended on its time limit.
+func isTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	ne, ok := errors.AsType[net.Error](err)
+	return ok && ne.Timeout()
 }
 
 // printCloudStatus prints the facts of cloud.status. --json has all of them.
@@ -96,6 +222,9 @@ func (c *cli) printCloudStatus(data json.RawMessage) error {
 }
 
 const cloudHelp = `  oversire cloud status [--json]                       show the OverSire Cloud state that the app holds
+  oversire cloud login [--url URL] [--open]            connect this Mac to the cloud; the pairing code comes on stdin (person only)
+  oversire cloud logout                                delete the device token of this Mac (person only)
+  oversire cloud on|off                                turn the live updates on or off (person only)
 `
 
 func init() {

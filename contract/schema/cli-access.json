@@ -198,6 +198,21 @@
       "kind": "read"
     },
     {
+      "cli": "humanOnly",
+      "id": "cloud.login",
+      "kind": "settings"
+    },
+    {
+      "cli": "humanOnly",
+      "id": "cloud.logout",
+      "kind": "settings"
+    },
+    {
+      "cli": "humanOnly",
+      "id": "cloud.setEnabled",
+      "kind": "settings"
+    },
+    {
       "cli": "allowed",
       "id": "cloud.status",
       "kind": "read"
