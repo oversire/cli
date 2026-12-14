@@ -194,6 +194,7 @@ const (
 	KeepReasonNotGoOn       KeepGoingReason = "notGoOn"
 	KeepReasonChoice        KeepGoingReason = "choice"
 	KeepReasonOptions       KeepGoingReason = "options"
+	KeepReasonInquiry       KeepGoingReason = "inquiry"
 	KeepReasonNotAnswerable KeepGoingReason = "notAnswerable"
 	KeepReasonHeld          KeepGoingReason = "held"
 	KeepReasonLimit         KeepGoingReason = "limit"

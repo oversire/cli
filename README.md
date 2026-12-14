@@ -664,6 +664,8 @@ Keep going answers a plain go on question at the end of a turn, for example "Sha
 
 Keep going answers only a session that the daemon can type into: an Orca terminal on this machine. Another question gets the reason `notAnswerable`. A turn question gets the plan in `DaemonQuestion.keepGoing` and a session gets the counts in `DaemonSession.auto`.
 
+Keep going also does not answer when the last prompt of the user in the turn was a question (reason `inquiry`). A request such as "Can you fix X?" is a task, not a question.
+
 | Route | Access | What it does |
 |---|---|---|
 | `POST /v1/questions/{id}/hold` | Member | Stop Keep going for this question. Answers the `KeepGoingPlan` with the state `held`. 404: the question has no plan that waits. |

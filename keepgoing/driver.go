@@ -76,10 +76,11 @@ type Driver struct {
 	// Every is the time between two checks of the plans.
 	Every time.Duration
 
-	mu    sync.Mutex
-	plans map[string]*plan  // by question id
-	inRow map[string]int    // answers in a row, by session
-	sent  map[string]string // the reply of the daemon that is not seen as a prompt yet, by session
+	mu      sync.Mutex
+	plans   map[string]*plan  // by question id
+	inRow   map[string]int    // answers in a row, by session
+	sent    map[string]string // the reply of the daemon that is not seen as a prompt yet, by session
+	inquiry map[string]bool   // the last human prompt was a question, by session
 }
 
 func NewDriver(s Settings, q Questions, b Sessions, ev EventAdder, sw *approve.Switches, clock func() time.Time) *Driver {
@@ -87,7 +88,7 @@ func NewDriver(s Settings, q Questions, b Sessions, ev EventAdder, sw *approve.S
 		clock = time.Now
 	}
 	return &Driver{settings: s, questions: q, sessions: b, events: ev, switches: sw, clock: clock, Every: time.Second,
-		plans: map[string]*plan{}, inRow: map[string]int{}, sent: map[string]string{}}
+		plans: map[string]*plan{}, inRow: map[string]int{}, sent: map[string]string{}, inquiry: map[string]bool{}}
 }
 
 // on tells if Keep going is on for the session: the global setting and the switch of the session.
@@ -114,6 +115,17 @@ func (d *Driver) setCount(session string, n int) {
 	d.inRow[session] = n
 	d.mu.Unlock()
 	d.sessions.UpdateAuto(session, func(a *wire.SessionAuto) { a.InRow = n })
+}
+
+// asksBack tells if the last human prompt of the session was a question. It uses the hook, then the book.
+func (d *Driver) asksBack(s wire.DaemonSession) bool {
+	d.mu.Lock()
+	v, ok := d.inquiry[s.ID]
+	d.mu.Unlock()
+	if ok {
+		return v
+	}
+	return Inquiry(s.Prompt)
 }
 
 // Opened plans the answer of a question that opened. A question of another kind is not a go on question.
@@ -144,6 +156,8 @@ func (d *Driver) Opened(s wire.DaemonSession, q wire.DaemonQuestion) {
 		skip = wire.KeepReasonNotAnswerable
 	case !ok:
 		skip = reason
+	case d.asksBack(s):
+		skip = wire.KeepReasonInquiry
 	case k.Limit > 0 && n >= k.Limit:
 		skip = wire.KeepReasonLimit
 	}
@@ -342,12 +356,14 @@ func (d *Driver) OnHook(ev hooks.Event) {
 			Prompt string `json:"prompt"`
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
+		asks := Inquiry(p.Prompt)
 		d.mu.Lock()
 		want, own := d.sent[ev.Session]
 		own = own && want == strings.TrimSpace(p.Prompt)
 		if own {
 			delete(d.sent, ev.Session)
 		}
+		d.inquiry[ev.Session] = !own && asks
 		d.mu.Unlock()
 		if !own && d.count(ev.Session) > 0 {
 			d.setCount(ev.Session, 0)
@@ -356,6 +372,7 @@ func (d *Driver) OnHook(ev hooks.Event) {
 		d.mu.Lock()
 		delete(d.inRow, ev.Session)
 		delete(d.sent, ev.Session)
+		delete(d.inquiry, ev.Session)
 		for q, p := range d.plans {
 			if p.session == ev.Session {
 				delete(d.plans, q)
@@ -370,6 +387,7 @@ var skipWords = map[wire.KeepGoingReason]string{
 	wire.KeepReasonNotGoOn:       "not a go on question",
 	wire.KeepReasonChoice:        "a choice",
 	wire.KeepReasonOptions:       "options",
+	wire.KeepReasonInquiry:       "a reply to your question",
 	wire.KeepReasonNotAnswerable: "cannot send",
 	wire.KeepReasonHeld:          "held by you",
 	wire.KeepReasonLimit:         "limit reached",

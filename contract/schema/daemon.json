@@ -398,7 +398,7 @@
         "reply": { "description": "The text that the daemon sends.", "type": "string" },
         "inRow": { "description": "The replies in a row before this question.", "type": "integer", "minimum": 0 },
         "limit": { "description": "The limit of replies in a row. 0: no limit.", "type": "integer", "minimum": 0 },
-        "reason": { "description": "Why Keep going does not answer. Open set: notGoOn, choice, options, notAnswerable, held, limit, failed. A reader keeps a value that it does not know.", "type": "string", "minLength": 1 }
+        "reason": { "description": "Why Keep going does not answer. Open set: notGoOn, choice, options, inquiry, notAnswerable, held, limit, failed. inquiry: the last prompt of the user was a question, so the offer at the end is a new proposal. A reader keeps a value that it does not know.", "type": "string", "minLength": 1 }
       },
       "required": ["state"],
       "additionalProperties": false

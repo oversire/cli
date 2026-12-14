@@ -128,6 +128,12 @@ func (r *rig) ask(q wire.DaemonQuestion) {
 	r.d.Opened(wire.DaemonSession{ID: q.Session}, q)
 }
 
+// askIn opens a question with the given session record, as the channel does.
+func (r *rig) askIn(s wire.DaemonSession, q wire.DaemonQuestion) {
+	r.q.open[q.ID] = q
+	r.d.Opened(s, q)
+}
+
 func (r *rig) at(sec int) { r.now = asked.Add(time.Duration(sec) * time.Second) }
 
 func (r *rig) payload(t *testing.T, i int) map[string]any {
@@ -422,8 +428,100 @@ func TestSessionEndForgets(t *testing.T) {
 	r.d.inRow["s1"] = 2
 	r.d.sent["s1"] = "x"
 	r.d.mu.Unlock()
+	r.d.OnHook(prompt("s1", "Why does it fail?"))
 	r.d.OnHook(hooks.Event{Name: "SessionEnd", Session: "s1"})
 	if r.sw.Off("s1") || r.d.count("s1") != 0 || r.d.FromKeepGoing("s1", "x") {
 		t.Fatal("the session is forgotten")
+	}
+	r.askIn(wire.DaemonSession{ID: "s1"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestInquiryPromptSkips(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "could it just use my authed account?"))
+	r.ask(goOnQuestion("turn:s1:1"))
+	p := r.d.Plan("turn:s1:1")
+	if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonInquiry {
+		t.Fatalf("plan %+v", p)
+	}
+	if r.rows.kinds() != wire.KindKeepGoingSkipped || r.payload(t, 0)["reason"] != "inquiry" ||
+		r.rows.got[0].Summary != "Keep going did not answer: a reply to your question" {
+		t.Fatalf("rows %+v", r.rows.got)
+	}
+	r.at(300)
+	r.d.Due(context.Background())
+	if len(r.q.answers) != 0 {
+		t.Fatalf("answers %+v", r.q.answers)
+	}
+}
+
+func TestTaskPromptPlans(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "Can you fix the failing test?"))
+	r.ask(goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestNextPromptClearsInquiry(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "Why does the build fail?"))
+	r.ask(goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonInquiry {
+		t.Fatalf("plan %+v", p)
+	}
+	r.d.OnHook(prompt("s1", "Yes, do it."))
+	r.ask(goOnQuestion("turn:s1:2"))
+	if p := r.d.Plan("turn:s1:2"); p == nil || p.State != wire.KeepGoingPlanned {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestOwnReplyIsNotInquiry(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "Fix the failing test."))
+	r.ask(goOnQuestion("turn:s1:1"))
+	r.at(120)
+	r.d.Due(context.Background())
+	if len(r.q.answers) != 1 {
+		t.Fatalf("answers %+v", r.q.answers)
+	}
+	r.d.OnHook(prompt("s1", "Yes, continue."))
+	r.ask(goOnQuestion("turn:s1:2"))
+	p := r.d.Plan("turn:s1:2")
+	if p == nil || p.State != wire.KeepGoingPlanned || p.InRow != 1 {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestInquiryFromTheBook(t *testing.T) {
+	r := newRig(t)
+	r.askIn(wire.DaemonSession{ID: "s1", Prompt: "Does it work offline?"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonInquiry {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestHookPromptWinsOverTheBook(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "Fix it."))
+	r.askIn(wire.DaemonSession{ID: "s1", Prompt: "Why?"}, goOnQuestion("turn:s1:1"))
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.State != wire.KeepGoingPlanned {
+		t.Fatalf("plan %+v", p)
+	}
+}
+
+func TestNotGoOnBeforeInquiry(t *testing.T) {
+	r := newRig(t)
+	r.d.OnHook(prompt("s1", "Why does the build fail?"))
+	q := goOnQuestion("turn:s1:1")
+	q.Items[0].Text = "Do you want SQLite or JSON?"
+	r.ask(q)
+	if p := r.d.Plan("turn:s1:1"); p == nil || p.Reason != wire.KeepReasonChoice {
+		t.Fatalf("plan %+v", p)
 	}
 }
