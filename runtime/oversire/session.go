@@ -161,12 +161,12 @@ func (s *session) spec() agentvisor.StartSpec {
 		LabelRuntime: ID, LabelSession: s.id, labelOrder: s.info.Order, labelRepo: s.info.Repo, labelBranch: s.info.Branch,
 		labelKey: s.key(), labelRunner: s.info.Runner,
 	}
-	mode := agentwire.PermissionAsk
+	mode, extraArgs := s.permission()
 	promptKind := ""
 	var raw map[string]any
 	if s.overseer != "" {
 		// Mode auto: the library allows each request, so the worker does not stop at each edit.
-		labels[labelOverseer], mode, promptKind = s.overseer, agentwire.PermissionAuto, string(wire.OriginOverseer)
+		labels[labelOverseer], mode, extraArgs, promptKind = s.overseer, agentwire.PermissionAuto, nil, string(wire.OriginOverseer)
 		// The git data of a worktree is outside the folder, so the Codex sandbox workspace-write refuses a commit.
 		raw = map[string]any{"sandbox": "danger-full-access"}
 	}
@@ -180,11 +180,27 @@ func (s *session) spec() agentvisor.StartSpec {
 		Workdir: s.workdir, WorkingDir: s.dir, Instructions: s.instructions(), Prompt: s.req.Prompt,
 		PromptKind:  promptKind,
 		Permissions: agentvisor.Permissions{Mode: mode},
+		ExtraArgs:   extraArgs,
 		Labels:      labels,
 		Env:         s.env(),
 		Restart:     agentvisor.RestartPolicy{Mode: agentvisor.RestartResume, Prompt: restartPrompt},
 		Raw:         raw,
 	}
+}
+
+// permission maps LaunchRequest.Mode. agent-wire has no plan mode, so plan keeps the mode of the harness and adds the flag.
+// An unknown mode is ask.
+func (s *session) permission() (agentwire.PermissionMode, []string) {
+	switch wire.AgentMode(s.req.Mode) {
+	case wire.ModeSkip:
+		return agentwire.PermissionAuto, nil
+	case wire.ModeAcceptEdits:
+		return agentwire.PermissionAutoEdit, nil
+	case wire.ModePlan:
+		flags, _ := wire.ModeFlags(s.req.Agent, wire.ModePlan)
+		return agentwire.PermissionInherit, flags
+	}
+	return agentwire.PermissionAsk, nil
 }
 
 // env is the env of the launch, then OVERSIRE_SESSION. The hook command drops the calls of a session with it,

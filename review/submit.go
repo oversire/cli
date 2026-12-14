@@ -289,8 +289,8 @@ func (e *Engine) launch(ctx context.Context, kind wire.ReviewKind, key, dir stri
 	if kind == wire.ReviewPlan {
 		start = "plan:" + key
 	}
-	req := wire.LaunchRequest{Repo: dir, InPlace: true, Name: key, Agent: l.CLI, Command: l.Command, Model: l.Model, Effort: l.Effort, Profile: l.Profile,
-		Title: fmt.Sprintf("%s · review %d", key, n), Key: start, Prompt: text, Env: l.Env, EnvSecrets: l.EnvSecrets}
+	req := wire.LaunchRequest{Repo: dir, InPlace: true, Name: key, Title: fmt.Sprintf("%s · review %d", key, n), Key: start, Prompt: text}
+	l.Apply(&req)
 	o := runtime.Order{ID: "review-" + strings.ToLower(key) + "-" + wire.RandomHex(4), ExpiresAt: e.d.Clock().Add(launchTTL)}
 	st, err := e.d.Launcher.Launch(ctx, rt, o, req)
 	if err != nil {

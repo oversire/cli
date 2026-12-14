@@ -942,3 +942,24 @@ func TestStepCarriesTheAgentEnv(t *testing.T) {
 		t.Fatalf("a reserved key: %v", err)
 	}
 }
+
+func TestStepLaunchCarriesAccount(t *testing.T) {
+	g := newRig(t, "")
+	agents := map[string]wire.AgentLaunch{"claude": {CLI: "claude", Profile: "glm", DefinedAccount: "claude:zai", Mode: "plan", Model: "glm-5.3"}}
+	b := wire.Runbook{ID: "one", Name: "One", Steps: []wire.RunbookStep{{ID: "implement", Name: "Implement", Agent: "claude", Prompt: prompt("Do {key}.")}}}
+	if _, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: b, Agents: agents}); err != nil {
+		t.Fatal(err)
+	}
+	g.e.wg.Wait()
+	req := g.l.last()
+	if req.DefinedAccount != "claude:zai" || req.Mode != "plan" || req.Model != "glm-5.3" || req.Profile != "glm" || !strings.HasPrefix(req.Key, "runbook:") {
+		t.Fatalf("request %+v", req)
+	}
+	bad := map[string]wire.AgentLaunch{"claude": {CLI: "claude", Profile: "claude", DefinedAccount: "zai"}}
+	other := item
+	other.Key = "OVERSIRE-9"
+	var e *Error
+	if _, err := g.e.Start(context.Background(), wire.RunbookStart{Item: other, Repo: "/r/app", Runbook: b, Agents: bad}); !errors.As(err, &e) || e.Kind != server.Invalid {
+		t.Fatalf("a bad account id: %v", err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -36,6 +37,8 @@ type Doer interface {
 // Env fills the secret env of a launch. On home it reads the store in process. Else it calls
 // POST /v1/agent-secrets/resolve on home with the group credential of this daemon. The values stay in memory.
 type Env struct {
+	Log *slog.Logger
+
 	group Roster
 	local Resolver
 	http  Doer
@@ -46,20 +49,24 @@ func NewEnv(group Roster, local Resolver, client Doer) *Env {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Env{group: group, local: local, http: client}
+	return &Env{Log: slog.Default(), group: group, local: local, http: client}
 }
 
-// Fill checks the env keys and puts the values of r.EnvSecrets into a copy of r.Env. order names the start in the
-// secret.resolved event. The result has no EnvSecrets.
+// Fill checks the env keys and puts the values of r.EnvSecrets into a copy of r.Env. With r.DefinedAccount, it also puts
+// the env of the account into the copy. The account wins over the env of the agent on the same key: the log names the key.
+// order names the start in the secret.resolved event. The result has no EnvSecrets.
 func (e *Env) Fill(ctx context.Context, order string, r wire.LaunchRequest) (wire.LaunchRequest, error) {
 	if err := r.CheckEnv(); err != nil {
 		return r, err
 	}
-	if len(r.EnvSecrets) == 0 {
+	if len(r.EnvSecrets) == 0 && r.DefinedAccount == "" {
 		return r, nil
 	}
 	me := e.group.Self().Machine
-	in := wire.AgentSecretResolve{Order: order, Machine: me, Refs: r.EnvSecrets}
+	in := wire.AgentSecretResolve{Order: order, Machine: me, Account: r.DefinedAccount, Refs: r.EnvSecrets}
+	if in.Refs == nil {
+		in.Refs = map[string]wire.AgentSecretRef{}
+	}
 	var v wire.AgentSecretValues
 	var err error
 	g, ok := e.group.Snapshot()
@@ -82,12 +89,20 @@ func (e *Env) Fill(ctx context.Context, order string, r wire.LaunchRequest) (wir
 	if env == nil {
 		env = map[string]string{}
 	}
+	var shadowed []string
+	for _, k := range slices.Sorted(maps.Keys(v.Env)) {
+		if _, plain := r.Env[k]; plain && r.DefinedAccount != "" {
+			shadowed = append(shadowed, k)
+		}
+		env[k] = v.Env[k]
+	}
+	if len(shadowed) > 0 {
+		e.Log.Info("the account env wins over the agent env", "account", r.DefinedAccount, "agent", r.AgentName(), "keys", shadowed)
+	}
 	for _, k := range slices.Sorted(maps.Keys(r.EnvSecrets)) {
-		val, ok := v.Env[k]
-		if !ok {
+		if _, ok := v.Env[k]; !ok {
 			return r, &Error{http.StatusNotFound, fmt.Sprintf("%s has no value for %s of %s. Type it again in Settings › Agents.", g.Home, k, r.EnvSecrets[k].Agent)}
 		}
-		env[k] = val
 	}
 	r.Env, r.EnvSecrets = env, nil
 	return r, nil
@@ -96,8 +111,11 @@ func (e *Env) Fill(ctx context.Context, order string, r wire.LaunchRequest) (wir
 // remote calls home. A home that does not answer is offline; a network with no path to home cannot reach it.
 func (e *Env) remote(ctx context.Context, home, agent string, in wire.AgentSecretResolve) (wire.AgentSecretValues, error) {
 	var none wire.AgentSecretValues
-	first := slices.Sorted(maps.Keys(in.Refs))[0]
-	offline := &Error{http.StatusServiceUnavailable, fmt.Sprintf("%s (home) is offline. %s needs the secret %s.", home, agent, first)}
+	need := "the account " + in.Account
+	if len(in.Refs) > 0 {
+		need = "the secret " + slices.Sorted(maps.Keys(in.Refs))[0]
+	}
+	offline := &Error{http.StatusServiceUnavailable, fmt.Sprintf("%s (home) is offline. %s needs %s.", home, agent, need)}
 	noRoute := &Error{http.StatusBadGateway, fmt.Sprintf("%s cannot reach %s (home). A secret needs a route to home.", in.Machine, home)}
 	base, token, self := e.group.HomeEndpoint()
 	if self || base == "" || token == "" {
@@ -135,6 +153,8 @@ func (e *Env) remote(ctx context.Context, home, agent string, in wire.AgentSecre
 			}
 		case resp.StatusCode == http.StatusUnauthorized:
 			return none, noRoute
+		case resp.StatusCode == http.StatusBadRequest && in.Account != "":
+			return none, &Error{http.StatusBadGateway, fmt.Sprintf("%s (home) does not know the account %s. Update the OverSire daemon on %s.", home, in.Account, home)}
 		}
 		return none, &Error{http.StatusBadGateway, fmt.Sprintf("%s (home) refused the secrets of %s: %d %s", home, agent, resp.StatusCode, b.Error)}
 	}

@@ -161,3 +161,74 @@ func TestDirectLogsNoSecretValue(t *testing.T) {
 		t.Fatalf("log = %s", buf.String())
 	}
 }
+
+// echoEnv fills nothing and keeps the request.
+type echoEnv struct{}
+
+func (echoEnv) Fill(_ context.Context, _ string, r wire.LaunchRequest) (wire.LaunchRequest, error) {
+	return r, r.CheckEnv()
+}
+
+func accountOrder(id string) wire.WorkOrder {
+	o := order(id, "claude", now.Add(time.Hour))
+	p := o.Payload.(wire.LaunchRequest)
+	p.DefinedAccount = "claude:zai"
+	o.Payload = p
+	return o
+}
+
+func TestStartWithAccountFillsEnv(t *testing.T) {
+	var got wire.AgentSecretResolve
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(wire.AgentSecretValues{Env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_AUTH_TOKEN": secretValue}})
+	}))
+	t.Cleanup(home.Close)
+	r, rts, book := envRig(agentsecret.NewEnv(roster{home.URL}, nil, nil))
+	res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{})
+	if res.State != wire.ResultDone {
+		t.Fatalf("result = %+v", res.Result)
+	}
+	if got.Account != "claude:zai" || len(got.Refs) != 0 || got.Machine != "mba" {
+		t.Fatalf("resolve body = %+v", got)
+	}
+	launch := rts.calls[0].Payload.(wire.LaunchRequest)
+	if launch.Env["ANTHROPIC_AUTH_TOKEN"] != secretValue || launch.Env["ANTHROPIC_BASE_URL"] == "" || launch.DefinedAccount != "claude:zai" {
+		t.Fatalf("launch = %+v", launch)
+	}
+	if s, ok := book.Get("s-1"); !ok || s.DefinedAccount != "claude:zai" {
+		t.Fatalf("book = %+v %v", s, ok)
+	}
+	if b, _ := json.Marshal(res); strings.Contains(string(b), "VALUE") {
+		t.Fatalf("the result holds the value: %s", b)
+	}
+}
+
+func TestStartKeepsDefinedAccount(t *testing.T) {
+	r, _, book := envRig(echoEnv{})
+	if res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{}); res.State != wire.ResultDone {
+		t.Fatalf("result = %+v", res.Result)
+	}
+	if s, ok := book.Get("s-1"); !ok || s.DefinedAccount != "claude:zai" || s.Key != "" {
+		t.Fatalf("book = %+v %v", s, ok)
+	}
+	r, _, book = envRig(echoEnv{})
+	o := order("wo-2", "claude", now.Add(time.Hour))
+	p := o.Payload.(wire.LaunchRequest)
+	p.Mode = "plan"
+	o.Payload = p
+	if res, _ := r.Run(trusted(), o, Hooks{}); res.State != wire.ResultDone {
+		t.Fatalf("result = %+v", res.Result)
+	}
+	if _, ok := book.Get("s-1"); !ok {
+		t.Fatal("a start with a mode makes no book entry")
+	}
+}
+
+func TestStartAccountWithoutEnvRoute(t *testing.T) {
+	r, rts, _ := envRig(nil)
+	res, _ := r.Run(trusted(), accountOrder("wo-1"), Hooks{})
+	if res.State != wire.ResultFailed || res.Result.Error != "This daemon has no route to the account claude:zai." || rts.count() != 0 {
+		t.Fatalf("result = %+v", res.Result)
+	}
+}

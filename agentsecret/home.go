@@ -237,8 +237,11 @@ func (h *Home) resolve(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = wire.LaunchRequest{EnvSecrets: in.Refs}.CheckEnv()
 	}
-	if err != nil || len(in.Refs) == 0 || in.Machine == "" {
-		server.WriteError(w, http.StatusBadRequest, "The body must be {machine, refs} with valid env keys.")
+	if err == nil && in.Account != "" && !wire.ValidAccountID(in.Account) {
+		err = fmt.Errorf("The account id %q is not <harness>:<name>.", in.Account)
+	}
+	if err != nil || len(in.Refs) == 0 && in.Account == "" || in.Machine == "" {
+		server.WriteError(w, http.StatusBadRequest, "The body must be {machine, refs} with valid env keys and a valid account.")
 		return
 	}
 	if in.Machine != c.Machine {
@@ -257,14 +260,38 @@ func (h *Home) resolve(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, v)
 }
 
-// Resolve checks the Runs on list of each shared agent against in.Machine and gives the values.
-// The env for all agents and a secret of one Mac have no Runs on check. It writes secret.resolved with the keys only.
+// Resolve gives the values for in.Machine. With in.Account it first gives the env of the account: the plain rows and the
+// secrets. The account wins over a ref of the same key. It checks the machines list of the account and the Runs on list
+// of each shared agent against in.Machine. The env for all agents and a secret of one Mac have no Runs on check.
+// It writes secret.resolved with the keys only.
 func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.AgentSecretValues, error) {
 	home := h.group.Self().Machine
-	keys := slices.Sorted(maps.Keys(in.Refs))
+	out := wire.AgentSecretValues{Env: map[string]string{}}
+	var accountKeys []string
+	if in.Account != "" {
+		env, keys, err := h.accountEnv(ctx, in.Account, in.Machine)
+		if err != nil {
+			return wire.AgentSecretValues{}, err
+		}
+		out.Env, accountKeys = env, keys
+	}
+	refs := map[string]wire.AgentSecretRef{}
+	var shadowed []string
+	for k, ref := range in.Refs {
+		if _, ok := out.Env[k]; ok {
+			shadowed = append(shadowed, k)
+			continue
+		}
+		refs[k] = ref
+	}
+	if len(shadowed) > 0 {
+		slices.Sort(shadowed)
+		h.Log.Info("the account env wins over the agent secrets", "account", in.Account, "keys", shadowed)
+	}
+	keys := slices.Sorted(maps.Keys(refs))
 	agent := wire.AllAgents
 	for _, k := range keys {
-		ref := in.Refs[k]
+		ref := refs[k]
 		if ref.Agent != wire.AllAgents && agent == wire.AllAgents {
 			agent = ref.Agent
 		}
@@ -280,9 +307,8 @@ func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.Ag
 				fmt.Sprintf("%s cannot run on %s. Its Runs on list is %s.", ref.Agent, in.Machine, strings.Join(runsOn, ", "))}
 		}
 	}
-	out := wire.AgentSecretValues{Env: map[string]string{}}
 	for _, k := range keys {
-		ref := in.Refs[k]
+		ref := refs[k]
 		v, ok := h.store.Value(ctx, ref.Scope, ref.Agent, k)
 		if !ok {
 			name := ref.Agent
@@ -294,20 +320,59 @@ func (h *Home) Resolve(ctx context.Context, in wire.AgentSecretResolve) (wire.Ag
 		}
 		out.Env[k] = v
 	}
+	all := slices.Sorted(slices.Values(append(accountKeys, keys...)))
+	if len(all) == 0 {
+		return out, nil
+	}
+	h.resolved(in, agent, all, len(keys) > 0)
+	return out, nil
+}
+
+// resolved writes secret.resolved. withAgent is false when only the account gave secrets.
+func (h *Home) resolved(in wire.AgentSecretResolve, agent string, keys []string, withAgent bool) {
 	now := h.clock()
 	noun := "secrets"
 	if len(keys) == 1 {
 		noun = "secret"
 	}
-	pl := map[string]any{"agent": agent, "keys": keys, "machine": in.Machine}
+	pl := map[string]any{"keys": keys, "machine": in.Machine}
+	var owners []string
+	if withAgent || in.Account == "" {
+		pl["agent"] = agent
+		owners = append(owners, agent)
+	}
+	if in.Account != "" {
+		pl["account"] = in.Account
+		owners = append(owners, "account "+in.Account)
+	}
 	if in.Order != "" {
 		pl["order"] = in.Order
 	}
 	h.add(wire.DaemonSession{Key: in.Order}, wire.EventDraft{ID: "secret:resolve:" + cmp.Or(in.Order, in.Machine) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
 		At: now, Kind: "secret.resolved", ActorType: wire.ActorSystem, Actor: "agent-secrets", Via: "daemon",
-		Summary: fmt.Sprintf("%s got %d %s of %s", in.Machine, len(keys), noun, agent), Payload: mustJSON(pl)})
-	h.Log.Info("agent secrets resolved", "machine", in.Machine, "order", in.Order, "keys", keys)
-	return out, nil
+		Summary: fmt.Sprintf("%s got %d %s of %s", in.Machine, len(keys), noun, strings.Join(owners, " and ")), Payload: mustJSON(pl)})
+	h.Log.Info("agent secrets resolved", "machine", in.Machine, "order", in.Order, "account", in.Account, "keys", keys)
+}
+
+// accountEnv gives the env of a defined account for machine: the plain rows and the values of its secrets, with the secret keys.
+func (h *Home) accountEnv(ctx context.Context, id, machine string) (env map[string]string, secretKeys []string, err error) {
+	def, ok := h.accountDef(id)
+	if !ok {
+		return nil, nil, &Error{http.StatusNotFound, fmt.Sprintf("No account %s.", id)}
+	}
+	if !def.UsableOn(machine) {
+		return nil, nil, &Error{http.StatusForbidden, fmt.Sprintf("%s cannot run on %s. Its machines are %s.", id, machine, strings.Join(def.Machines, ", "))}
+	}
+	env, keys := def.StartEnv()
+	for _, k := range keys {
+		v, ok := h.store.Value(ctx, wire.AgentSecretAccount, id, k)
+		if !ok {
+			return nil, nil, &Error{http.StatusNotFound, fmt.Sprintf("%s has no value for %s of %s. Set it with: oversire agent secret set %s --account %s",
+				h.group.Self().Machine, k, id, k, id)}
+		}
+		env[k] = v
+	}
+	return env, keys, nil
 }
 
 // runsOn reads the Runs on list of a shared agent. A missing agent has none.

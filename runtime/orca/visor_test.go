@@ -140,3 +140,12 @@ func TestLaunchWithEnvNeedsTheVisor(t *testing.T) {
 		t.Fatalf("err %v, calls %q", err, r.calls)
 	}
 }
+
+func TestLaunchNoVisorRefusesAccount(t *testing.T) {
+	o, r := setup()
+	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", DefinedAccount: "claude:zai"})
+	want := "This Orca driver has no visor, so it cannot start an agent with the account claude:zai."
+	if err == nil || err.Error() != want || len(r.calls) != 0 {
+		t.Fatalf("err %v, calls %q", err, r.calls)
+	}
+}

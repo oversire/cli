@@ -80,6 +80,9 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 		if s.Profile != "" {
 			pl["profile"], pl["agent"] = s.Profile, s.Profile
 		}
+		if s.DefinedAccount != "" {
+			pl["definedAccount"] = s.DefinedAccount
+		}
 		if len(s.EnvKeys) > 0 {
 			pl["envKeys"] = s.EnvKeys
 		}

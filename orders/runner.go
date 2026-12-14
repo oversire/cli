@@ -182,7 +182,8 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 	if !ok {
 		return r.runtimes.Do(ctx, o)
 	}
-	tagged := p.Model != "" || p.Effort != "" || p.Profile != "" || len(p.Env) > 0 || len(p.EnvSecrets) > 0 || p.Overseer != ""
+	tagged := p.Model != "" || p.Effort != "" || p.Profile != "" || len(p.Env) > 0 || len(p.EnvSecrets) > 0 || p.Overseer != "" ||
+		p.DefinedAccount != "" || p.Mode != ""
 	keyed := r.keys != nil && (p.Key != "" || tagged)
 	if keyed && p.Key != "" {
 		if !startKey.MatchString(p.Key) || len(p.Key) > 200 {
@@ -213,7 +214,7 @@ func (r *Runner) start(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRe
 	// The session ref names the terminal when its id is not the session id.
 	patch := sessions.Patch{ID: out.PaneKey, Runtime: &o.Runtime, Workspace: &out.Session.Workspace.ID,
 		Key: nonEmpty(p.Key), Model: nonEmpty(p.Model), Effort: nonEmpty(p.Effort), Profile: nonEmpty(p.Profile),
-		Overseer: nonEmpty(p.Overseer)}
+		Overseer: nonEmpty(p.Overseer), DefinedAccount: nonEmpty(p.DefinedAccount)}
 	if keys := p.EnvKeys(); len(keys) > 0 {
 		patch.EnvKeys = &keys
 	}
@@ -271,9 +272,12 @@ func (r *Runner) Claim(ctx context.Context, c ClaimRequest) (sessions.Claim, err
 
 // fill checks the env keys and gets the secret values. The values stay in the order in memory.
 func (r *Runner) fill(ctx context.Context, order string, p wire.LaunchRequest) (wire.LaunchRequest, error) {
-	if len(p.EnvSecrets) == 0 || r.env == nil {
+	if len(p.EnvSecrets) == 0 && p.DefinedAccount == "" || r.env == nil {
 		if err := p.CheckEnv(); err != nil {
 			return p, err
+		}
+		if p.DefinedAccount != "" {
+			return p, fmt.Errorf("This daemon has no route to the account %s.", p.DefinedAccount)
 		}
 		if len(p.EnvSecrets) > 0 {
 			return p, errors.New("This daemon has no route to the agent secrets.")

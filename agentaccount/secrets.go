@@ -25,6 +25,11 @@ type Secrets interface {
 	Value(ctx context.Context, scope, agent, key string) (string, bool)
 }
 
+// AccountDefs reads the defined accounts (*Defs).
+type AccountDefs interface {
+	Account(id string) (wire.AgentAccountDef, bool, error)
+}
+
 // Prober reads an account with the env of a launch (*agentwire.Runtime).
 type Prober interface {
 	Account(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error)
@@ -61,6 +66,7 @@ type SecretReader struct {
 	secrets   Secrets
 	prober    Prober
 	bins      binaries
+	defs      AccountDefs
 	machine   func() string
 	probeHome string
 	clock     func() time.Time
@@ -86,6 +92,12 @@ func NewSecretReader(s Secrets, p Prober, logins binaries, machine func() string
 		environ: environ, scrub: newScrubber(environ), kick: make(chan struct{}, 1),
 		byID: map[string]*secretState{}, levels: wire.DefaultAgentLimitLevels, home: map[string]wire.AgentLimitLevel{},
 	}
+}
+
+// WithDefs makes the reads of a secret of a defined account use the whole env of that account.
+func (r *SecretReader) WithDefs(d AccountDefs) *SecretReader {
+	r.defs = d
+	return r
 }
 
 // Rows gives one row for each token account that has a read: the secret origins and no machines.
@@ -233,7 +245,14 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 			return a, errors.New("cannot make the probe folder")
 		}
 	}
-	got, err := r.prober.Account(ctx, a.Harness, agentwire.ModelQuery{Binary: path, Home: r.probeHome, Env: map[string]string{k.Key: value}})
+	env, values := map[string]string{k.Key: value}, []string{k.Key + "=" + value}
+	if def, ok := r.defined(k); ok {
+		var err error
+		if env, values, err = r.accountEnv(ctx, def); err != nil {
+			return a, err
+		}
+	}
+	got, err := r.prober.Account(ctx, a.Harness, agentwire.ModelQuery{Binary: path, Home: r.probeHome, Env: env})
 	switch {
 	case err == nil:
 	case errors.Is(err, agentwire.ErrUnsupported):
@@ -241,7 +260,7 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 	case errors.Is(err, agentwire.ErrLimitsUnavailable):
 		err = agentwire.ErrLimitsUnavailable
 	default:
-		err = errors.New(newScrubber(append(r.environ, k.Key+"="+value)).line(err.Error()))
+		err = errors.New(newScrubber(append(slices.Clone(r.environ), values...)).line(err.Error()))
 	}
 	if err != nil {
 		return a, err
@@ -277,16 +296,9 @@ func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 // An API key login has no numbers and starts no child. The error holds no value. A nil row means that the account has no id.
 func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError) {
 	now := r.clock()
-	plain, keys := def.StartEnv()
-	env := plain
-	values := make([]string, 0, len(keys))
-	for _, k := range keys {
-		v, ok := r.secrets.Value(ctx, wire.AgentSecretAccount, def.ID, k)
-		if !ok {
-			return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: fmt.Sprintf("%s has no value for %s of %s.", r.machine(), k, def.ID)}
-		}
-		env[k] = v
-		values = append(values, k+"="+v)
+	env, values, err := r.accountEnv(ctx, def)
+	if err != nil {
+		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: err.Error()}
 	}
 	scrub := newScrubber(append(slices.Clone(r.environ), values...))
 	a := agentwire.Account{Harness: agentwire.Harness(def.Harness), Login: agentwire.LoginToken}
@@ -345,6 +357,30 @@ func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wi
 		err = agentwire.ErrLimitsUnavailable
 	}
 	return row(a, err)
+}
+
+// defined gives the defined account of an account secret. ok is false for another scope or with no source.
+func (r *SecretReader) defined(k wire.AgentSecretKey) (wire.AgentAccountDef, bool) {
+	if k.Scope != wire.AgentSecretAccount || r.defs == nil {
+		return wire.AgentAccountDef{}, false
+	}
+	def, ok, err := r.defs.Account(k.Agent)
+	return def, ok && err == nil
+}
+
+// accountEnv gives the env of a defined account for a child: the plain rows and the values of its secrets.
+// values has the key=value text of each secret, for the scrubber. The error holds no value.
+func (r *SecretReader) accountEnv(ctx context.Context, def wire.AgentAccountDef) (env map[string]string, values []string, err error) {
+	env, keys := def.StartEnv()
+	for _, k := range keys {
+		v, ok := r.secrets.Value(ctx, wire.AgentSecretAccount, def.ID, k)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k, def.ID)
+		}
+		env[k] = v
+		values = append(values, k+"="+v)
+	}
+	return env, values, nil
 }
 
 func (r *SecretReader) levelsNow() wire.AgentLimitLevels {

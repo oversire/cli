@@ -657,8 +657,9 @@ func (e *Engine) request(r *wire.RunbookRun, step string, round int) wire.Launch
 	if e.Groups != nil {
 		group = e.Groups(r.Item.Key)
 	}
-	return wire.LaunchRequest{Repo: r.Repo, Item: &item, Agent: a.CLI, Command: a.Command, Model: a.Model, Effort: a.Effort, Profile: a.Profile,
-		Title: title, Key: stepKey(r.ID, step, round), Prompt: render(r, *st, round, group), Env: a.Env, EnvSecrets: a.EnvSecrets}
+	req := wire.LaunchRequest{Repo: r.Repo, Item: &item, Title: title, Key: stepKey(r.ID, step, round), Prompt: render(r, *st, round, group)}
+	a.Apply(&req)
+	return req
 }
 
 // changed saves the run and tells the change.

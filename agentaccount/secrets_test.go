@@ -291,3 +291,38 @@ func TestSecretAndSessionJoin(t *testing.T) {
 		t.Fatal("the ledger file holds the value")
 	}
 }
+
+type srDefs map[string]wire.AgentAccountDef
+
+func (d srDefs) Account(id string) (wire.AgentAccountDef, bool, error) {
+	a, ok := d[id]
+	return a, ok, nil
+}
+
+func TestSecretReaderAccountScope(t *testing.T) {
+	sec := oauthSecret("claude:btd")
+	sec.Key.Scope = wire.AgentSecretAccount
+	f := newSecretReader(t, visorClaude(), sec)
+	f.WithDefs(srDefs{"claude:btd": zaiDef()})
+	f.Tick(context.Background())
+	if f.prober.count() != 1 {
+		t.Fatalf("probes = %d", f.prober.count())
+	}
+	env := f.prober.calls[0].query.Env
+	if len(env) != 3 || env["CLAUDE_CODE_OAUTH_TOKEN"] != srValue || env["ANTHROPIC_BASE_URL"] != "https://proxy.example.com/api" ||
+		env["ANTHROPIC_DEFAULT_OPUS_MODEL"] != "m-1" {
+		t.Fatalf("env keys = %d", len(env))
+	}
+	if rows := f.Rows(); len(rows) != 1 || rows[0].Error != nil || rows[0].ID != srID {
+		t.Fatalf("rows = %+v", rows)
+	}
+	f.noSecretValue(t)
+
+	// A secret of another scope keeps the token only.
+	g := newSecretReader(t, visorClaude(), oauthSecret("reviewer"))
+	g.WithDefs(srDefs{"claude:btd": zaiDef()})
+	g.Tick(context.Background())
+	if env := g.prober.calls[0].query.Env; len(env) != 1 {
+		t.Fatalf("env keys = %d", len(env))
+	}
+}

@@ -360,6 +360,9 @@ func (rt *Runtime) Start(ctx context.Context, o runtime.Order, r wire.LaunchRequ
 	if !rt.knows(agentwire.Harness(r.Agent)) {
 		return none, fmt.Errorf("The oversire runtime does not know the agent %q.", r.Agent)
 	}
+	if _, ok := wire.ModeFlags(r.Agent, wire.ModePlan); wire.AgentMode(r.Mode) == wire.ModePlan && !ok {
+		return none, fmt.Errorf("The oversire runtime has no plan mode for the agent %s.", r.Agent)
+	}
 	repo := filepath.Clean(r.Repo)
 	branch := r.Branch
 	if branch == "" {

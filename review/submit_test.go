@@ -244,3 +244,22 @@ func TestFixPrompt(t *testing.T) {
 		t.Fatalf("a fix keeps the approval: %+v", a)
 	}
 }
+
+func TestFixLaunchCarriesAccount(t *testing.T) {
+	t.Parallel()
+	_, r, g := codeRig(t)
+	ctx := context.Background()
+	r.book.put(session("s1", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	list(t, r)
+	r.book.mu.Lock()
+	r.book.sessions = nil
+	r.book.mu.Unlock()
+	r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "One."})
+	l := &wire.AgentLaunch{CLI: "claude", Profile: "glm", DefinedAccount: "claude:zai", Mode: "plan"}
+	if _, err := r.Submit(ctx, "APP-1", wire.SubmitReview{Verdict: wire.VerdictRequestChanges, Launch: l}); err != nil {
+		t.Fatal(err)
+	}
+	if req := r.launch.reqs[0]; req.DefinedAccount != "claude:zai" || req.Mode != "plan" || req.Profile != "glm" {
+		t.Fatalf("%+v", req)
+	}
+}

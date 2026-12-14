@@ -3,6 +3,8 @@ package agentaccount
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -56,8 +58,14 @@ func (l *Linker) Link(ctx context.Context) int {
 }
 
 // account finds the account of one session.
+// A session with a defined account that has a secret gets the account of that secret first.
 // oversire: its own token, else the visor login of the harness. orca and cli: the user's login.
 func (l *Linker) account(ctx context.Context, s wire.DaemonSession) (string, bool) {
+	if s.DefinedAccount != "" {
+		if id, ok := l.accounts.secretAccount(s.DefinedAccount); ok {
+			return id, true
+		}
+	}
 	switch s.Runtime {
 	case wire.RuntimeOversire:
 		if l.visor != nil {
@@ -105,6 +113,20 @@ func (b *Book) Watch() <-chan struct{} {
 	b.watchers = append(b.watchers, c)
 	b.mu.Unlock()
 	return c
+}
+
+// secretAccount gives the observed account whose secret origin is a secret of the defined account.
+func (b *Book) secretAccount(defined string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, id := range slices.Sorted(maps.Keys(b.secrets)) {
+		for _, o := range b.secrets[id] {
+			if o.Scope == wire.AgentSecretAccount && o.Agent == defined {
+				return id, true
+			}
+		}
+	}
+	return "", false
 }
 
 // visorLoginAccount gives the account of the visor login of a harness: its own home for a separate

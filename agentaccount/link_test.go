@@ -203,3 +203,17 @@ func waitCalls(t *testing.T, sb *fakeSessionBook, want ...string) {
 		t.Fatalf("calls %v, want %v", got, want)
 	}
 }
+
+func TestLinkerPrefersDefinedAccount(t *testing.T) {
+	s := session("s-01", wire.RuntimeOversire, "claude")
+	s.DefinedAccount = "claude:btd"
+	other := session("s-02", wire.RuntimeOversire, "claude")
+	other.DefinedAccount = "claude:zai"
+	l, sb := linkFixture(t, []wire.DaemonSession{s, other}, fakeVisorSessions{})
+	l.accounts.UsePage(wire.AgentAccountsPage{Accounts: []wire.AgentAccount{{ID: tokenID, Origins: []wire.AgentAccountOrigin{
+		{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:btd", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
+	}}}, Levels: wire.DefaultAgentLimitLevels})
+	l.Link(context.Background())
+	// The account with a secret links to its token. An account with no secret keeps the login of the harness.
+	wantCalls(t, sb, "s-01="+tokenID, "s-02="+claudeID)
+}

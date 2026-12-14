@@ -725,3 +725,54 @@ func TestSessionAccountOfAToken(t *testing.T) {
 		}
 	}
 }
+
+func specOf(r wire.LaunchRequest) agentvisor.StartSpec {
+	return (&session{id: "s-1", req: r}).spec()
+}
+
+func TestSpecModeSkipIsAuto(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[string]agentwire.PermissionMode{
+		"skip": agentwire.PermissionAuto, "acceptEdits": agentwire.PermissionAutoEdit, "ask": agentwire.PermissionAsk, "": agentwire.PermissionAsk, "other": agentwire.PermissionAsk,
+	} {
+		sp := specOf(wire.LaunchRequest{Agent: "claude", Mode: mode})
+		if sp.Permissions.Mode != want || len(sp.ExtraArgs) != 0 {
+			t.Errorf("mode %q: spec mode %q, extra %v", mode, sp.Permissions.Mode, sp.ExtraArgs)
+		}
+	}
+	// An overseer worker stays in auto mode.
+	s := &session{id: "s-1", req: wire.LaunchRequest{Agent: "claude", Mode: "plan"}, overseer: "ov"}
+	if sp := s.spec(); sp.Permissions.Mode != agentwire.PermissionAuto || len(sp.ExtraArgs) != 0 {
+		t.Errorf("overseer: spec mode %q, extra %v", sp.Permissions.Mode, sp.ExtraArgs)
+	}
+}
+
+func TestSpecModePlanIsInheritWithFlag(t *testing.T) {
+	t.Parallel()
+	sp := specOf(wire.LaunchRequest{Agent: "claude", Mode: "plan"})
+	if sp.Permissions.Mode != agentwire.PermissionInherit || !slices.Equal(sp.ExtraArgs, []string{"--permission-mode", "plan"}) {
+		t.Fatalf("spec mode %q, extra %v", sp.Permissions.Mode, sp.ExtraArgs)
+	}
+	f := setup(t, chat, Options{Fake: true})
+	_, err := f.rt.Start(context.Background(), runtime.Order{ID: "o"}, wire.LaunchRequest{Repo: f.repo, Name: "A-1", Agent: "codex", Mode: "plan", Prompt: "go"})
+	if err == nil || !strings.Contains(err.Error(), "no plan mode for the agent codex") {
+		t.Fatalf("codex plan: %v", err)
+	}
+}
+
+func TestSpecEnvHasAccountEnv(t *testing.T) {
+	t.Parallel()
+	const secret = "zai-SECRET-KEY-VALUE"
+	sp := specOf(wire.LaunchRequest{Agent: "claude", Prompt: "go", Mode: "plan", Env: map[string]string{
+		"ANTHROPIC_AUTH_TOKEN": secret, "ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic"}})
+	if sp.Env["ANTHROPIC_AUTH_TOKEN"] != secret || sp.Env["ANTHROPIC_BASE_URL"] == "" || sp.Env["OVERSIRE_SESSION"] != "s-1" {
+		t.Fatalf("env keys %d", len(sp.Env))
+	}
+	argv := strings.Join(append(append([]string{}, sp.Command...), sp.ExtraArgs...), " ") + sp.Prompt + sp.Instructions + sp.Title
+	for k, v := range sp.Labels {
+		argv += k + v
+	}
+	if strings.Contains(argv, secret) {
+		t.Fatal("the secret is outside the env of the spec")
+	}
+}

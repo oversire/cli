@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,6 +90,7 @@ func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 		"agents/claude":             `{"name":"claude","runsOn":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
 		"agents/reviewer":           `{"name":"reviewer","cli":"claude","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
 		"agent-accounts/claude:btd": `{"id":"claude:btd","harness":"claude","provider":"anthropic","login":"oauth","secretKey":"CLAUDE_CODE_OAUTH_TOKEN","env":[{"key":"EXTRA_TOKEN","secret":true}],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agent-accounts/claude:zai": `{"id":"claude:zai","harness":"claude","provider":"zai","login":"api_key","secretKey":"ANTHROPIC_AUTH_TOKEN","baseUrl":"https://api.z.ai/api/anthropic","models":{"default":"glm-5.3"},"machines":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
 		"agent-accounts/codex:key":  `{"id":"codex:key","harness":"codex","provider":"openai","login":"api_key","secretKey":"OPENAI_API_KEY","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
 	}
 	h := NewHome(st, g, agents, ev, func() time.Time { return time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC) })
@@ -535,5 +538,90 @@ func TestHarnessesOfAccountScope(t *testing.T) {
 		if got := f.home.harnesses("account", c.agent, c.key); !slices.Equal(got, c.want) {
 			t.Errorf("harnesses(account, %s, %s) = %v, want %v", c.agent, c.key, got, c.want)
 		}
+	}
+}
+
+const zaiKey = "zai-SECRET-KEY-VALUE"
+
+func TestResolveAccountEvent(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.set(t, "account", "claude:zai", "ANTHROPIC_AUTH_TOKEN", zaiKey)
+	body := `{"order":"o1","machine":"mba","account":"claude:zai","refs":{}}`
+	w := f.do(mbaD, "POST", "/v1/agent-secrets/resolve", body)
+	if w.Code != 200 {
+		t.Fatalf("resolve = %d %s", w.Code, w.Body)
+	}
+	var v wire.AgentSecretValues
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic", "ANTHROPIC_MODEL": "glm-5.3", "ANTHROPIC_AUTH_TOKEN": zaiKey}
+	if !maps.Equal(v.Env, want) {
+		t.Fatalf("env keys = %v", slices.Sorted(maps.Keys(v.Env)))
+	}
+	var rows []wire.EventDraft
+	for _, r := range f.events.rows {
+		if r.Kind == "secret.resolved" {
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("events = %+v", f.events.rows)
+	}
+	var pl map[string]any
+	_ = json.Unmarshal(rows[0].Payload, &pl)
+	if pl["account"] != "claude:zai" || pl["machine"] != "mba" || pl["order"] != "o1" || fmt.Sprint(pl["keys"]) != "[ANTHROPIC_AUTH_TOKEN]" || len(pl) != 4 {
+		t.Fatalf("payload = %s", rows[0].Payload)
+	}
+	noValue(t, f, zaiKey)
+}
+
+func TestResolveAccountWithoutSecretWritesNoEvent(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.home.agents = fakeAgents{"agent-accounts/claude:mine": `{"id":"claude:mine","harness":"claude","provider":"anthropic","login":"subscription","baseUrl":"https://proxy.example.com","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`}
+	v, err := f.home.Resolve(context.Background(), wire.AgentSecretResolve{Machine: "mba", Account: "claude:mine", Refs: map[string]wire.AgentSecretRef{}})
+	if err != nil || v.Env["ANTHROPIC_BASE_URL"] != "https://proxy.example.com" || len(f.events.rows) != 0 {
+		t.Fatalf("env = %v, err = %v, events = %+v", v.Env, err, f.events.rows)
+	}
+}
+
+func TestResolveAccountRefusals(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	cases := []struct {
+		name, body string
+		caller     server.Caller
+		code       int
+		text       string
+	}{
+		{"machine", `{"machine":"build-box","account":"claude:zai","refs":{}}`, boxD, 403, "claude:zai cannot run on build-box. Its machines are mbp, mba."},
+		{"no value", `{"machine":"mba","account":"claude:zai","refs":{}}`, mbaD, 404,
+			"mini has no value for ANTHROPIC_AUTH_TOKEN of claude:zai. Set it with: oversire agent secret set ANTHROPIC_AUTH_TOKEN --account claude:zai"},
+		{"no account", `{"machine":"mba","account":"claude:gone","refs":{}}`, mbaD, 404, "No account claude:gone."},
+		{"bad id", `{"machine":"mba","account":"zai","refs":{}}`, mbaD, 400, "valid account"},
+		{"no refs, no account", `{"machine":"mba","refs":{}}`, mbaD, 400, "valid env keys"},
+	}
+	for _, c := range cases {
+		w := f.do(c.caller, "POST", "/v1/agent-secrets/resolve", c.body)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.text) {
+			t.Errorf("%s = %d %s", c.name, w.Code, w.Body)
+		}
+	}
+	if len(f.events.rows) != 0 {
+		t.Errorf("events = %+v", f.events.rows)
+	}
+}
+
+func TestResolveAccountWinsOverARef(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.set(t, "account", "claude:zai", "ANTHROPIC_AUTH_TOKEN", zaiKey)
+	f.set(t, "shared", "claude", "ANTHROPIC_AUTH_TOKEN", token)
+	f.set(t, "shared", "claude", "OTHER", "o")
+	refs := map[string]wire.AgentSecretRef{"ANTHROPIC_AUTH_TOKEN": claudeRef["ANTHROPIC_AUTH_TOKEN"], "OTHER": {Agent: "claude", Scope: "shared"}}
+	v, err := f.home.Resolve(context.Background(), wire.AgentSecretResolve{Machine: "mba", Account: "claude:zai", Refs: refs})
+	if err != nil || v.Env["ANTHROPIC_AUTH_TOKEN"] != zaiKey || v.Env["OTHER"] != "o" {
+		t.Fatalf("keys = %v, err = %v", slices.Sorted(maps.Keys(v.Env)), err)
+	}
+	if !strings.Contains(f.log.String(), "ANTHROPIC_AUTH_TOKEN") || strings.Contains(f.log.String(), token) || strings.Contains(f.log.String(), zaiKey) {
+		t.Fatalf("log = %s", f.log)
 	}
 }

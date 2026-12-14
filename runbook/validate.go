@@ -97,6 +97,9 @@ func validateStart(s wire.RunbookStart) []Problem {
 		if err := (wire.LaunchRequest{Env: a.Env, EnvSecrets: a.EnvSecrets}).CheckEnv(); err != nil {
 			out = append(out, Problem{Text: fmt.Sprintf("The agent %s: %v", name, err)})
 		}
+		if a.DefinedAccount != "" && !wire.ValidAccountID(a.DefinedAccount) {
+			out = append(out, Problem{Text: fmt.Sprintf("The agent %s: the account %q is not <harness>:<name>.", name, a.DefinedAccount)})
+		}
 	}
 	for _, st := range s.Runbook.Steps {
 		if _, ok := s.Agents[st.Agent]; !ok {

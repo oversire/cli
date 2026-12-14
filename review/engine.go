@@ -511,7 +511,7 @@ func (e *Engine) fill(s *wire.ReviewSummary, r *record, ses wire.DaemonSession, 
 
 // remember keeps the session and its agent in r, for a new session after it ends. It tells if r changed.
 func (e *Engine) remember(r *record, s wire.DaemonSession) bool {
-	a := &agentMemo{Runtime: s.Runtime, Launch: wire.AgentLaunch{CLI: s.Harness, Model: s.Model, Effort: s.Effort, Profile: s.Profile}}
+	a := &agentMemo{Runtime: s.Runtime, Launch: wire.AgentLaunch{CLI: s.Harness, Model: s.Model, Effort: s.Effort, Profile: s.Profile, DefinedAccount: s.DefinedAccount}}
 	if s.Harness == "" || r.Session == s.ID && r.Agent != nil && reflect.DeepEqual(*r.Agent, *a) {
 		return false
 	}

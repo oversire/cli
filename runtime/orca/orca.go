@@ -191,6 +191,9 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest
 	if o.host != nil {
 		return o.launchInVisor(ctx, r, name, title, command)
 	}
+	if r.DefinedAccount != "" {
+		return none, fmt.Errorf("This Orca driver has no visor, so it cannot start an agent with the account %s.", r.DefinedAccount)
+	}
 	if len(r.Env) > 0 {
 		return none, errors.New("This Orca driver has no visor, so it cannot set the env of an agent.")
 	}
