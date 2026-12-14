@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	collection = "agents"
-	maxBody    = 64 << 10
-	maxName    = 200
+	collection  = "agents"
+	accountColl = wire.CollectionAgentAccounts
+	maxBody     = 64 << 10
+	maxName     = 200
 )
 
 // Error is a refusal with the HTTP status of the resolve route. Text names the machine and the key, never a value.
@@ -51,6 +52,11 @@ type Events interface {
 	AddFor(s wire.DaemonSession, d wire.EventDraft)
 }
 
+// Wrapper runs a handler on home (ci.Forward).
+type Wrapper interface {
+	Wrap(http.HandlerFunc) http.HandlerFunc
+}
+
 // Home serves the secrets on the home daemon: the /v1/agent-secrets routes and the resolve of a launch on this machine.
 type Home struct {
 	Log *slog.Logger
@@ -62,6 +68,7 @@ type Home struct {
 	agents Agents
 	events Events
 	clock  func() time.Time
+	fwd    Wrapper
 }
 
 func NewHome(store *Store, group Group, agents Agents, events Events, clock func() time.Time) *Home {
@@ -71,12 +78,30 @@ func NewHome(store *Store, group Group, agents Agents, events Events, clock func
 	return &Home{Log: slog.Default(), store: store, group: group, agents: agents, events: events, clock: clock}
 }
 
-// Routes gives the secret routes. A daemon that is not home answers 409 with the home name.
+// WithForward makes a member forward the routes of the keys to home. Without it, a member answers 409 with the home name.
+func (h *Home) WithForward(f Wrapper) *Home {
+	h.fwd = f
+	return h
+}
+
+// Routes gives the secret routes. A daemon that is not home forwards the routes of the keys, else it answers 409 with the home name.
+// Only a person sets or removes a secret. A member forwards the call of its own CLI, and home accepts it.
 func (h *Home) Routes() []server.Route {
+	onHome := func(next http.HandlerFunc) http.HandlerFunc {
+		if h.fwd != nil {
+			return h.fwd.Wrap(h.home(next))
+		}
+		return h.home(next)
+	}
+	const noDaemon = "only an app or the CLI sets the secrets"
+	const noAgent = "only a person sets or removes a secret"
+	write := func(next http.HandlerFunc) http.HandlerFunc {
+		return server.RefuseDaemonUnlessForwarded(noDaemon, server.HumanOnly(noAgent, onHome(next)))
+	}
 	return []server.Route{
-		{Pattern: "GET /v1/agent-secrets", Access: server.Member, Handle: h.home(server.RefuseDaemon("only an app sets the secrets", h.list))},
-		{Pattern: "PUT /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: h.home(server.RefuseDaemon("only an app sets the secrets", h.set))},
-		{Pattern: "DELETE /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: h.home(server.RefuseDaemon("only an app sets the secrets", h.remove))},
+		{Pattern: "GET /v1/agent-secrets", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, onHome(h.list))},
+		{Pattern: "PUT /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: write(h.set)},
+		{Pattern: "DELETE /v1/agent-secrets/{scope}/{agent}/{key}", Access: server.Member, Handle: write(h.remove)},
 		{Pattern: "POST /v1/agent-secrets/resolve", Access: server.Member, Handle: h.home(h.resolve)},
 	}
 }
@@ -137,7 +162,13 @@ func (h *Home) set(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("The body must be {value} with 1 to %d characters.", wire.MaxEnvValue))
 		return
 	}
-	row, err := h.store.Set(r.Context(), scope, agent, key, in.Value, h.harnesses(agent, key))
+	if scope == wire.AgentSecretAccount {
+		if err := h.checkAccountKey(agent, key); err != nil {
+			server.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	row, err := h.store.Set(r.Context(), scope, agent, key, in.Value, h.harnesses(scope, agent, key))
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -165,20 +196,32 @@ func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changed writes secret.set. via is the app and its machine.
+// changed writes secret.set, or account.secret_set for a secret of an account.
+// via is the app and its machine, or the CLI of a member that home got a forward from.
 func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 	machine := h.group.Self().Machine
 	if c, ok := server.CallerFrom(r.Context()); ok && c.Machine != "" {
 		machine = c.Machine
 	}
-	now := h.clock()
-	summary := "Secret " + key + " of " + agent + " set"
-	if action == "removed" {
-		summary = "Secret " + key + " of " + agent + " removed"
+	via := server.ForwardedVia(r)
+	if via == "" {
+		via = "app@" + machine
 	}
-	h.add(wire.DaemonSession{}, wire.EventDraft{ID: "secret:" + account(scope, agent, key) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
-		At: now, Kind: "secret.set", ActorType: wire.ActorHuman, Via: "app@" + machine, Summary: summary,
-		Payload: mustJSON(map[string]string{"agent": agent, "scope": scope, "key": key, "action": action})})
+	now := h.clock()
+	verb := "set"
+	if action == "removed" {
+		verb = "removed"
+	}
+	d := wire.EventDraft{ID: "secret:" + account(scope, agent, key) + ":" + strconv.FormatInt(now.UnixMilli(), 10),
+		At: now, Kind: "secret.set", ActorType: wire.ActorHuman, Via: via,
+		Summary: "Secret " + key + " of " + agent + " " + verb,
+		Payload: mustJSON(map[string]string{"agent": agent, "scope": scope, "key": key, "action": action})}
+	if scope == wire.AgentSecretAccount {
+		d.Kind = wire.KindAccountSecretSet
+		d.Summary = "Secret " + key + " of account " + agent + " " + verb
+		d.Payload = mustJSON(map[string]string{"account": agent, "key": key, "action": action})
+	}
+	h.add(wire.DaemonSession{}, d)
 }
 
 // resolve answers the values to a daemon of the group over Tailscale, for its own machine. It refuses loopback
@@ -285,7 +328,7 @@ func (h *Home) runsOn(agent string) ([]string, error) {
 	return def.RunsOn, nil
 }
 
-// Forget removes the shared secrets of each agent that the home store deleted (store.OpLog.OnApply).
+// Forget removes the secrets of each agent and each account that the home store deleted (store.OpLog.OnApply).
 func (h *Home) Forget(accepted []wire.StoreOp) {
 	changed := false
 	defer func() {
@@ -294,16 +337,22 @@ func (h *Home) Forget(accepted []wire.StoreOp) {
 		}
 	}()
 	for _, op := range accepted {
-		if op.Collection != collection || op.Op != wire.StoreDelete {
+		scope := wire.AgentSecretShared
+		switch {
+		case op.Op != wire.StoreDelete:
+			continue
+		case op.Collection == accountColl:
+			scope = wire.AgentSecretAccount
+		case op.Collection != collection:
 			continue
 		}
-		gone, err := h.store.DropAgent(context.Background(), wire.AgentSecretShared, op.ID)
+		gone, err := h.store.DropAgent(context.Background(), scope, op.ID)
 		if err != nil {
-			h.Log.Warn("agent secrets: forget", "agent", op.ID, "err", err)
+			h.Log.Warn("agent secrets: forget", "scope", scope, "name", op.ID, "err", err)
 		}
 		if len(gone) > 0 {
 			changed = true
-			h.Log.Info("agent secrets: the agent is gone, its secrets too", "agent", op.ID, "keys", len(gone))
+			h.Log.Info("agent secrets: the owner is gone, its secrets too", "scope", scope, "name", op.ID, "keys", len(gone))
 		}
 	}
 }
@@ -317,11 +366,15 @@ func loginKey(h agentwire.Harness, key string) bool {
 	return ok
 }
 
-// harnesses gives the harnesses that know key as a login key: the cli of the agent record, else each of the fixed order.
-func (h *Home) harnesses(agent, key string) []string {
+// harnesses gives the harnesses that know key as a login key. For an account it is the harness of the account.
+// For an agent it is the cli of the agent record, else each of the fixed order.
+func (h *Home) harnesses(scope, agent, key string) []string {
 	order := loginHarnesses
-	if cli := h.cli(agent); cli != "" {
+	switch cli := h.cli(scope, agent); {
+	case cli != "":
 		order = []agentwire.Harness{agentwire.Harness(cli)}
+	case scope == wire.AgentSecretAccount:
+		return nil
 	}
 	var out []string
 	for _, hs := range order {
@@ -332,8 +385,43 @@ func (h *Home) harnesses(agent, key string) []string {
 	return out
 }
 
-// cli reads the harness of an agent record. The agent * and a record that is missing or not valid have none.
-func (h *Home) cli(agent string) string {
+// checkAccountKey refuses a secret of an account that does not exist, or whose env has no such secret.
+func (h *Home) checkAccountKey(id, key string) error {
+	if !wire.ValidAccountID(id) {
+		return fmt.Errorf("The account id %q is not <harness>:<name>.", id)
+	}
+	def, ok := h.accountDef(id)
+	if !ok {
+		return fmt.Errorf("No account %s. Make it first.", id)
+	}
+	if _, keys := def.StartEnv(); !slices.Contains(keys, key) {
+		return fmt.Errorf("The account %s has no secret %s. Its secret keys are: %s.", id, key, strings.Join(keys, ", "))
+	}
+	return nil
+}
+
+func (h *Home) accountDef(id string) (wire.AgentAccountDef, bool) {
+	if h.agents == nil {
+		return wire.AgentAccountDef{}, false
+	}
+	rec, ok, err := h.agents.Record(accountColl, id)
+	var def wire.AgentAccountDef
+	if err != nil || !ok || json.Unmarshal(rec, &def) != nil {
+		return wire.AgentAccountDef{}, false
+	}
+	return def, true
+}
+
+// cli reads the harness of an agent record, or of an account record (its id has it before the colon).
+// The agent * and a record that is missing or not valid have none.
+func (h *Home) cli(scope, agent string) string {
+	if scope == wire.AgentSecretAccount {
+		if def, ok := h.accountDef(agent); ok {
+			return def.Harness
+		}
+		harness, _, _ := strings.Cut(agent, ":")
+		return harness
+	}
 	if agent == wire.AllAgents || h.agents == nil {
 		return ""
 	}

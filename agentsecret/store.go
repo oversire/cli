@@ -168,7 +168,7 @@ func (s *Store) Set(ctx context.Context, scope, agent, key, value string, harnes
 
 // Backfill gives a token account to each row of an older index that has none. It reads the value from the vault
 // once, and only for a key that harnesses knows. A vault error skips the row. It gives the count of new accounts.
-func (s *Store) Backfill(ctx context.Context, harnesses func(agent, key string) []string) (int, error) {
+func (s *Store) Backfill(ctx context.Context, harnesses func(scope, agent, key string) []string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -176,7 +176,7 @@ func (s *Store) Backfill(ctx context.Context, harnesses func(agent, key string) 
 		if k.Account != nil {
 			continue
 		}
-		hs := harnesses(k.Agent, k.Key)
+		hs := harnesses(k.Scope, k.Agent, k.Key)
 		if len(hs) == 0 {
 			continue
 		}

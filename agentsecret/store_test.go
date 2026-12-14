@@ -166,7 +166,7 @@ func oldIndex(t *testing.T) (dir string, v *countVault) {
 }
 
 // fixedOrder is Home.harnesses with no agent records.
-func fixedOrder(_, key string) []string {
+func fixedOrder(_, _, key string) []string {
 	var out []string
 	for _, h := range loginHarnesses {
 		if loginKey(h, key) {

@@ -85,8 +85,10 @@ func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	}
 	ev := &fakeEvents{}
 	agents := fakeAgents{
-		"agents/claude":   `{"name":"claude","runsOn":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
-		"agents/reviewer": `{"name":"reviewer","cli":"claude","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agents/claude":             `{"name":"claude","runsOn":["mbp","mba"],"env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agents/reviewer":           `{"name":"reviewer","cli":"claude","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agent-accounts/claude:btd": `{"id":"claude:btd","harness":"claude","provider":"anthropic","login":"oauth","secretKey":"CLAUDE_CODE_OAUTH_TOKEN","env":[{"key":"EXTRA_TOKEN","secret":true}],"updatedAt":"2026-11-02T10:00:00Z"}`,
+		"agent-accounts/codex:key":  `{"id":"codex:key","harness":"codex","provider":"openai","login":"api_key","secretKey":"OPENAI_API_KEY","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`,
 	}
 	h := NewHome(st, g, agents, ev, func() time.Time { return time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC) })
 	var buf bytes.Buffer
@@ -198,7 +200,7 @@ func TestNotHomeIs409(t *testing.T) {
 
 func (f *homeFixture) set(t *testing.T, scope, agent, key, value string) {
 	t.Helper()
-	if _, err := f.store.Set(context.Background(), scope, agent, key, value, f.home.harnesses(agent, key)); err != nil {
+	if _, err := f.store.Set(context.Background(), scope, agent, key, value, f.home.harnesses(scope, agent, key)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -366,7 +368,7 @@ func TestHomeHarnessesOfAllAgents(t *testing.T) {
 		{"claude", "OPENAI_API_KEY", []string{"codex"}},
 		{"nobody", "ANTHROPIC_AUTH_TOKEN", []string{"claude"}},
 	} {
-		if got := f.home.harnesses(c.agent, c.key); !slices.Equal(got, c.want) {
+		if got := f.home.harnesses("shared", c.agent, c.key); !slices.Equal(got, c.want) {
 			t.Errorf("harnesses(%s, %s) = %v, want %v", c.agent, c.key, got, c.want)
 		}
 	}
@@ -391,5 +393,147 @@ func TestHomeOnChange(t *testing.T) {
 	f.home.Forget([]wire.StoreOp{{Collection: "agents", ID: "claude", Op: wire.StoreDelete}})
 	if n != 3 {
 		t.Fatalf("OnChange after Forget = %d", n)
+	}
+}
+
+const accountKey = "/v1/agent-secrets/account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN"
+
+func TestSetAccountSecretWritesAccountSecretSet(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	w := f.do(app, "PUT", accountKey, `{"value":"`+token+`"}`)
+	if w.Code != 200 || strings.Contains(w.Body.String(), token) {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if len(f.events.rows) != 1 {
+		t.Fatalf("rows = %+v", f.events.rows)
+	}
+	r := f.events.rows[0]
+	if r.Kind != wire.KindAccountSecretSet || r.ActorType != wire.ActorHuman || r.Via != "app@mbp" || strings.Contains(string(r.Payload), token) ||
+		!strings.HasPrefix(r.ID, "secret:account/claude:btd/CLAUDE_CODE_OAUTH_TOKEN:") {
+		t.Fatalf("row = %+v %s", r, r.Payload)
+	}
+	var pl map[string]string
+	_ = json.Unmarshal(r.Payload, &pl)
+	if pl["account"] != "claude:btd" || pl["key"] != "CLAUDE_CODE_OAUTH_TOKEN" || pl["action"] != "set" || len(pl) != 3 {
+		t.Fatalf("payload = %s", r.Payload)
+	}
+	if got := f.store.Accounts(); len(got) != 1 || got[0].Harness != "claude" {
+		t.Fatalf("accounts = %+v", got)
+	}
+	if w := f.do(app, "DELETE", accountKey, ""); w.Code != 204 {
+		t.Fatalf("delete = %d %s", w.Code, w.Body)
+	}
+	if k := f.events.kinds(); !slices.Equal(k, []string{"account.secret_set", "account.secret_set"}) {
+		t.Fatalf("kinds = %v", k)
+	}
+	// The other scopes keep secret.set.
+	f.do(app, "PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN", `{"value":"v"}`)
+	if k := f.events.kinds(); k[2] != "secret.set" {
+		t.Fatalf("kinds = %v", k)
+	}
+}
+
+func TestSetAccountSecretChecksTheAccount(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	for name, path := range map[string]string{
+		"no account":    "/v1/agent-secrets/account/claude:none/CLAUDE_CODE_OAUTH_TOKEN",
+		"not an id":     "/v1/agent-secrets/account/claude/CLAUDE_CODE_OAUTH_TOKEN",
+		"not its key":   "/v1/agent-secrets/account/claude:btd/OTHER",
+		"another login": "/v1/agent-secrets/account/codex:key/CLAUDE_CODE_OAUTH_TOKEN",
+	} {
+		if w := f.do(app, "PUT", path, `{"value":"x"}`); w.Code != 400 {
+			t.Errorf("%s = %d %s", name, w.Code, w.Body)
+		}
+	}
+	// A secret env row of the account is a secret key too.
+	if w := f.do(app, "PUT", "/v1/agent-secrets/account/claude:btd/EXTRA_TOKEN", `{"value":"x"}`); w.Code != 200 {
+		t.Errorf("env row = %d %s", w.Code, w.Body)
+	}
+	if len(f.events.rows) != 1 {
+		t.Errorf("rows = %d", len(f.events.rows))
+	}
+}
+
+func TestSetSecretHumanOnly(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.set(t, "shared", "claude", "ANTHROPIC_AUTH_TOKEN", "v")
+	for _, c := range []struct{ method, path string }{
+		{"PUT", accountKey}, {"PUT", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN"}, {"DELETE", "/v1/agent-secrets/shared/claude/ANTHROPIC_AUTH_TOKEN"},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"value":"x"}`))
+		r.Header.Set(server.AgentHeader, "claude/s1")
+		f.handler(loopback).ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Errorf("%s %s = %d %s", c.method, c.path, w.Code, w.Body)
+		}
+	}
+	if len(f.store.List()) != 1 {
+		t.Fatalf("the keys changed: %+v", f.store.List())
+	}
+}
+
+func TestSetSecretForwardedFromAMember(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	do := func(header map[string]string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("PUT", accountKey, strings.NewReader(`{"value":"x"}`))
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		f.handler(mbaD).ServeHTTP(w, r)
+		return w
+	}
+	if w := do(nil); w.Code != 403 {
+		t.Fatalf("direct daemon = %d", w.Code)
+	}
+	if w := do(map[string]string{server.ForwardedHeader: "1", server.ViaHeader: "cli@build-box"}); w.Code != 403 {
+		t.Fatalf("via of another machine = %d", w.Code)
+	}
+	if w := do(map[string]string{server.ForwardedHeader: "1", server.ViaHeader: "cli@mba"}); w.Code != 200 {
+		t.Fatalf("forwarded = %d %s", w.Code, w.Body)
+	}
+	if r := f.events.rows; len(r) != 1 || r[0].Via != "cli@mba" {
+		t.Fatalf("rows = %+v", r)
+	}
+	if w := do(map[string]string{server.ForwardedHeader: "1", server.ViaHeader: "cli@mba", server.AgentHeader: "claude/s1"}); w.Code != 403 {
+		t.Fatalf("forwarded agent = %d", w.Code)
+	}
+}
+
+func TestForgetAccount(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	f.set(t, "account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN", "v")
+	f.set(t, "account", "claude:other", "CLAUDE_CODE_OAUTH_TOKEN", "v")
+	f.set(t, "shared", "claude:btd", "K", "v")
+	f.home.Forget([]wire.StoreOp{{Collection: "agent-accounts", ID: "claude:btd", Op: wire.StoreDelete}})
+	got := f.store.List()
+	if len(got) != 2 || got[0].Agent != "claude:other" || got[1].Scope != "shared" {
+		t.Fatalf("keys = %+v", got)
+	}
+	// A put does not forget.
+	f.home.Forget([]wire.StoreOp{{Collection: "agent-accounts", ID: "claude:other", Op: wire.StorePut}})
+	if len(f.store.List()) != 2 {
+		t.Fatal("a put dropped a secret")
+	}
+}
+
+func TestHarnessesOfAccountScope(t *testing.T) {
+	f := newHome(t, groupOf("mini", "mini"))
+	for _, c := range []struct {
+		agent, key string
+		want       []string
+	}{
+		{"claude:btd", "CLAUDE_CODE_OAUTH_TOKEN", []string{"claude"}},
+		{"codex:key", "OPENAI_API_KEY", []string{"codex"}},
+		// The record names the harness: another harness login key gives none.
+		{"codex:key", "CLAUDE_CODE_OAUTH_TOKEN", nil},
+		// No record: the harness before the colon.
+		{"claude:gone", "ANTHROPIC_AUTH_TOKEN", []string{"claude"}},
+		{"nocolon", "ANTHROPIC_AUTH_TOKEN", nil},
+	} {
+		if got := f.home.harnesses("account", c.agent, c.key); !slices.Equal(got, c.want) {
+			t.Errorf("harnesses(account, %s, %s) = %v, want %v", c.agent, c.key, got, c.want)
+		}
 	}
 }
