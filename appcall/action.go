@@ -24,6 +24,7 @@ var readActions = map[string]bool{
 	"runbook.get": true, "runbook.list": true, "runbook.status": true, "runbook.validate": true,
 	"work.context": true,
 	"vendor.list":  true, "vendor.skill": true,
+	"vendorAccount.list": true, "vendorAccount.check": true,
 	"ci.log": true, "ci.jobs": true, "ci.workflows": true, "ci.refresh": true,
 	"alerts.show": true, "alerts.history": true,
 }
@@ -69,6 +70,8 @@ func (a Action) checkHint() string {
 		return "a read command of the vendor CLI, with oversire vendor run"
 	case a.Name == "vendor.install" || a.Name == "vendor.remove":
 		return "oversire vendor ls"
+	case a.Name == "vendorAccount.add" || a.Name == "vendorAccount.remove":
+		return "oversire vendor account ls"
 	case a.Name == "epic.create":
 		return "oversire epic list" + project
 	case safeWord.MatchString(args.Key):

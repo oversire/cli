@@ -144,6 +144,38 @@
       "required": ["provider", "vendor", "binary", "accounts", "projects"],
       "additionalProperties": false
     },
+    "VendorAccountRow": {
+      "description": "One row of the data of vendorAccount.list (an array) and the data of vendorAccount.check and vendorAccount.add. id is <provider>:<id>. values holds the fields that are not secret. secret is set, missing or gh (the gh login). state is ok, failed, checking or notChecked. No field holds a token.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "minLength": 1 },
+        "displayName": { "type": "string", "minLength": 1 },
+        "layer": { "description": "tracker, codeHost or ci. Empty when the provider is not registered.", "type": "string" },
+        "values": { "type": "object", "additionalProperties": { "type": "string" } },
+        "auth": { "description": "token, cli:<name>, localApp or cloudApp.", "type": "array", "items": { "type": "string" } },
+        "secret": { "type": "string", "enum": ["set", "missing", "gh"] },
+        "state": { "type": "string", "enum": ["ok", "failed", "checking", "notChecked"] },
+        "user": { "description": "The person that the last check found.", "type": "string" },
+        "error": { "description": "The reason of a failed check.", "type": "string" },
+        "projects": { "type": "array", "items": { "type": "string" } },
+        "live": { "description": "The live feed state of an account that has one: live, connecting, retrying, stopped or off.", "type": "string" }
+      },
+      "required": ["id", "provider", "displayName", "layer", "values", "auth", "secret", "state", "projects"],
+      "additionalProperties": false
+    },
+    "VendorAccountAddArgs": {
+      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. The app serves vendorAccount.add only from a person on the Mac of the tokens, never from a member call or an agent. replace changes an account that exists.",
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "values": { "type": "object", "additionalProperties": { "type": "string" } },
+        "token": { "type": "string", "minLength": 1, "writeOnly": true },
+        "replace": { "type": "boolean" }
+      },
+      "required": ["provider", "values", "token"],
+      "additionalProperties": false
+    },
     "VendorSkillArgs": {
       "description": "The args of the app call vendor.skill. vendor is a provider id: plane, bigtimer or github. The app serves vendor.skill only from the local CLI, never from a member call. It is a read and writes no event.",
       "type": "object",

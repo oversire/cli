@@ -1,0 +1,13 @@
+{
+  "id": "bigtimer:bt.example.com:8443",
+  "provider": "bigtimer",
+  "displayName": "Big Timer",
+  "layer": "tracker",
+  "values": { "server": "https://bt.example.com:8443" },
+  "auth": ["token"],
+  "secret": "missing",
+  "state": "failed",
+  "error": "The token is not valid or is too old.",
+  "projects": [],
+  "live": "off"
+}

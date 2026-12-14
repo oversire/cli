@@ -18,6 +18,10 @@ const vendorUsage = `usage:
   oversire vendor skill <vendor> [--json]
   oversire vendor install <vendor> [--json]
   oversire vendor remove <vendor> [--json]
+  oversire vendor account ls [--json]
+  oversire vendor account add PROVIDER [--workspace W] [--host URL] [--server URL] [--field KEY=VALUE]... [--replace] [--json]   (the token comes on stdin)
+  oversire vendor account check ACCOUNT [--json]
+  oversire vendor account rm ACCOUNT [--json]
 The app on this Mac runs the vendor CLI of the account (plane-cli, big-timer-cli or gh) with the token of its Keychain.
 --project picks the tracker account of the project. --account is <provider>:<id> or <id>, for example github:oversire.
 vendor ls shows the version, the source (oversire or path) and the state (ok, old, missing) of each vendor CLI.
@@ -47,6 +51,8 @@ func (c *cli) vendor(ctx context.Context, args []string) error {
 		return c.vendorSkill(ctx, args[1:])
 	case "install", "remove":
 		return c.vendorChange(ctx, "vendor."+args[0], args[1:])
+	case "account":
+		return c.vendorAccount(ctx, args[1:])
 	}
 	return &exitError{2, errors.New(vendorUsage)}
 }
@@ -218,6 +224,11 @@ const vendorHelp = `  oversire vendor ls [--json]                          list 
   oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
   oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
   oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI
+  oversire vendor account ls [--json]                  list the Plane, Big Timer and GitHub accounts with the last check and the projects
+  oversire vendor account add PROVIDER [--workspace W] [--host URL] [--server URL] [--field KEY=VALUE]... [--replace]
+                                                       test the token on stdin and save a Plane or Big Timer account (person only)
+  oversire vendor account check ACCOUNT                test the token of an account
+  oversire vendor account rm ACCOUNT                   remove a Plane or Big Timer account and its token (person only)
 `
 
 func init() {

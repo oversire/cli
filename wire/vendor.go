@@ -37,6 +37,32 @@ type VendorCLIRow struct {
 	Job        string   `json:"job,omitempty"`
 }
 
+// VendorAccountRow is one row of the data of vendorAccount.list (app-call.json VendorAccountRow).
+// It holds no token.
+type VendorAccountRow struct {
+	ID          string            `json:"id"`
+	Provider    string            `json:"provider"`
+	DisplayName string            `json:"displayName"`
+	Layer       string            `json:"layer"`
+	Values      map[string]string `json:"values"`
+	Auth        []string          `json:"auth"`
+	Secret      string            `json:"secret"`
+	State       string            `json:"state"`
+	User        string            `json:"user,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	Projects    []string          `json:"projects"`
+	Live        string            `json:"live,omitempty"`
+}
+
+// VendorAccountAddArgs is the args of the app call vendorAccount.add (app-call.json VendorAccountAddArgs).
+// Token is a secret: it goes on stdin of the command and never in a log.
+type VendorAccountAddArgs struct {
+	Provider string            `json:"provider"`
+	Values   map[string]string `json:"values"`
+	Token    string            `json:"token"`
+	Replace  bool              `json:"replace,omitempty"`
+}
+
 // VendorActionArgs is the args of the app calls vendor.install and vendor.remove (app-call.json VendorActionArgs).
 type VendorActionArgs struct {
 	Vendor string `json:"vendor"`

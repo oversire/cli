@@ -1,0 +1,22 @@
+{
+  "seq": 226,
+  "id": "app:mbp:-:account:1796040360000",
+  "at": "2026-12-14T12:06:00Z",
+  "seenAt": "2026-12-14T12:06:00Z",
+  "kind": "account.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Vendor account plane:acme created",
+  "payload": {
+    "scope": "vendor",
+    "account": "plane:acme",
+    "provider": "plane",
+    "action": "created",
+    "fields": [
+      "workspace"
+    ],
+    "secret": true
+  }
+}

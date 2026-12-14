@@ -995,6 +995,26 @@
       "kind": "read"
     },
     {
+      "cli": "humanOnly",
+      "id": "vendorAccount.add",
+      "kind": "settings"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendorAccount.check",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "vendorAccount.list",
+      "kind": "read"
+    },
+    {
+      "cli": "humanOnly",
+      "id": "vendorAccount.remove",
+      "kind": "settings"
+    },
+    {
       "cli": "allowed",
       "id": "work.context",
       "kind": "read"

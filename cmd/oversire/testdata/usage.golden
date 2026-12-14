@@ -94,6 +94,11 @@ Usage:
   oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
   oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
   oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI
+  oversire vendor account ls [--json]                  list the Plane, Big Timer and GitHub accounts with the last check and the projects
+  oversire vendor account add PROVIDER [--workspace W] [--host URL] [--server URL] [--field KEY=VALUE]... [--replace]
+                                                       test the token on stdin and save a Plane or Big Timer account (person only)
+  oversire vendor account check ACCOUNT                test the token of an account
+  oversire vendor account rm ACCOUNT                   remove a Plane or Big Timer account and its token (person only)
   oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
                                                        hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)

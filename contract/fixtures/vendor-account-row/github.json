@@ -1,0 +1,11 @@
+{
+  "id": "github:oversire",
+  "provider": "github",
+  "displayName": "GitHub",
+  "layer": "codeHost",
+  "values": { "owner": "oversire", "repos": "oversire/oversire" },
+  "auth": ["cli:gh"],
+  "secret": "gh",
+  "state": "notChecked",
+  "projects": []
+}

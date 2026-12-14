@@ -1,0 +1,12 @@
+{
+  "id": "plane:ocral",
+  "provider": "plane",
+  "displayName": "Plane",
+  "layer": "tracker",
+  "values": { "workspace": "ocral" },
+  "auth": ["token"],
+  "secret": "set",
+  "state": "ok",
+  "user": "Ada",
+  "projects": ["OVERSIRE", "SLING"]
+}

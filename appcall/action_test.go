@@ -49,6 +49,24 @@ func TestVendorListIsRead(t *testing.T) {
 	}
 }
 
+func TestVendorAccountReadsAreRead(t *testing.T) {
+	for _, name := range []string{"vendorAccount.list", "vendorAccount.check"} {
+		if (Action{Name: name}).Changes() {
+			t.Fatal(name + " changes data")
+		}
+	}
+	for _, name := range []string{"vendorAccount.add", "vendorAccount.remove"} {
+		a := Action{Name: name, Args: json.RawMessage(`{"provider":"plane","token":"sekret"}`)}
+		if !a.Changes() {
+			t.Fatal(name + " is a read")
+		}
+		got := a.TimeoutMessage("The app")
+		if !strings.HasSuffix(got, "with: oversire vendor account ls.") || strings.Contains(got, "sekret") {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestVendorRunTimeoutMessage(t *testing.T) {
 	got := Action{Name: "vendor.run", Args: json.RawMessage(`{"project":"OVERSIRE","args":["wi","list"]}`)}.TimeoutMessage("The app")
 	if !strings.Contains(got, "a read command of the vendor CLI, with oversire vendor run.") || strings.Contains(got, "oversire item list") {

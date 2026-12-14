@@ -1,0 +1,17 @@
+{
+  "seq": 227,
+  "id": "app:mbp:-:account-rm:1796040420000",
+  "at": "2026-12-14T12:07:00Z",
+  "seenAt": "2026-12-14T12:07:00Z",
+  "kind": "account.removed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Vendor account plane:acme removed",
+  "payload": {
+    "scope": "vendor",
+    "account": "plane:acme",
+    "provider": "plane"
+  }
+}

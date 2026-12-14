@@ -3095,10 +3095,17 @@
         "agent"
       ],
       "private": false,
-      "summary": "the account and the change; never a secret or a URL with a token",
+      "summary": "the scope, the account and the change; never a secret or a URL with a token",
       "payload": {
         "type": "object",
         "properties": {
+          "scope": {
+            "enum": [
+              "agent",
+              "vendor",
+              "cloud"
+            ]
+          },
           "account": {
             "type": "string"
           },
@@ -3112,7 +3119,8 @@
             "enum": [
               "created",
               "saved",
-              "imported"
+              "imported",
+              "loggedIn"
             ]
           },
           "fields": {
@@ -3120,12 +3128,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
         "required": [
           "account",
-          "harness",
           "provider",
           "action"
         ]
@@ -3138,11 +3151,24 @@
         "human"
       ],
       "private": false,
-      "summary": "the account",
+      "summary": "the scope and the account",
       "payload": {
         "type": "object",
         "properties": {
+          "scope": {
+            "enum": [
+              "agent",
+              "vendor",
+              "cloud"
+            ]
+          },
           "account": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "device": {
             "type": "string"
           }
         },
