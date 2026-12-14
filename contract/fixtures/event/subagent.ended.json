@@ -26,6 +26,13 @@
       "cacheWrite5m": 5120,
       "cacheWrite1h": 0,
       "reasoning": 0
+    },
+    "time": {
+      "model": 41208,
+      "machine": 0,
+      "remote": 0,
+      "you": 0,
+      "tool": 37115
     }
   }
 }

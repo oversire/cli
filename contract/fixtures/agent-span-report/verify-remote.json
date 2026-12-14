@@ -1,0 +1,11 @@
+{
+  "harness": "claude",
+  "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+  "start": "2026-12-13T21:12:40.153Z",
+  "end": "2026-12-13T21:15:02.786Z",
+  "kind": "remote",
+  "sub": "verify",
+  "name": "oversire verify -- swift test",
+  "host": "mba",
+  "subagent": "a4f1c9e27b03d856"
+}

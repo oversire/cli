@@ -1,0 +1,23 @@
+{
+  "id": "hook:7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37:perm:toolu_01Vf3kQ8mN2pR7sT4wX9yZbC",
+  "start": "2026-12-13T19:31:08.214Z",
+  "end": "2026-12-13T19:31:21.347Z",
+  "machine": "mini",
+  "harness": "claude",
+  "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+  "kind": "you",
+  "sub": "approval",
+  "name": "Bash",
+  "source": "hook",
+  "model": "claude-opus-5-5",
+  "turn": 1,
+  "parent": "claude:toolu_01Vf3kQ8mN2pR7sT4wX9yZbC",
+  "phase": "orchestration",
+  "runtime": "orca",
+  "agent": "builder",
+  "item": "OVERSIRE-862",
+  "parentItem": "OVERSIRE-860",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "tie": "session"
+}

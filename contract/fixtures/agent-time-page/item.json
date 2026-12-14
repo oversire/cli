@@ -1,0 +1,237 @@
+{
+  "key": "OVERSIRE-862",
+  "total": {
+    "model": 2254,
+    "machine": 146328,
+    "remote": 116486,
+    "you": 39695,
+    "tool": 127
+  },
+  "activeMs": 304890,
+  "idleMs": 31019,
+  "openMs": 335909,
+  "first": "2026-12-13T19:31:05.874Z",
+  "last": "2026-12-13T19:36:41.783Z",
+  "approxMs": 26562,
+  "phases": [
+    {
+      "phase": "orchestration",
+      "time": {
+        "model": 2254,
+        "machine": 146328,
+        "remote": 0,
+        "you": 39695,
+        "tool": 0
+      }
+    },
+    {
+      "phase": "work",
+      "time": {
+        "model": 0,
+        "machine": 0,
+        "remote": 116486,
+        "you": 0,
+        "tool": 127
+      }
+    }
+  ],
+  "items": [
+    {
+      "item": "OVERSIRE-862",
+      "time": {
+        "model": 2254,
+        "machine": 146328,
+        "remote": 116486,
+        "you": 39695,
+        "tool": 127
+      },
+      "activeMs": 304890,
+      "openMs": 335909,
+      "first": "2026-12-13T19:31:05.874Z",
+      "last": "2026-12-13T19:36:41.783Z",
+      "tie": "session"
+    }
+  ],
+  "agents": [
+    {
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "model": "claude-opus-5-5",
+      "item": "OVERSIRE-862",
+      "phase": "orchestration",
+      "time": {
+        "model": 2254,
+        "machine": 146328,
+        "remote": 0,
+        "you": 39695,
+        "tool": 0
+      },
+      "first": "2026-12-13T19:31:05.874Z",
+      "last": "2026-12-13T19:36:41.783Z",
+      "spans": 5
+    },
+    {
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "subagent": "a4f1c9e27b03d856",
+      "subagentType": "general-purpose",
+      "model": "claude-sonnet-5-5",
+      "item": "OVERSIRE-862",
+      "phase": "work",
+      "time": {
+        "model": 0,
+        "machine": 0,
+        "remote": 116486,
+        "you": 0,
+        "tool": 127
+      },
+      "first": "2026-12-13T19:33:51.262Z",
+      "last": "2026-12-13T19:35:58.903Z",
+      "spans": 2
+    }
+  ],
+  "machine": [
+    {
+      "sub": "test",
+      "ms": 146328
+    }
+  ],
+  "remote": [
+    {
+      "sub": "ci",
+      "ms": 116486
+    }
+  ],
+  "longest": [
+    {
+      "id": "cmd:7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37:ci-wait:19:34:02.417",
+      "start": "2026-12-13T19:34:02.417Z",
+      "end": "2026-12-13T19:35:58.903Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "kind": "remote",
+      "sub": "ci",
+      "name": "oversire ci wait",
+      "source": "daemon",
+      "subagent": "a4f1c9e27b03d856",
+      "subagentType": "general-purpose",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "parent": "claude:toolu_01Cw5xY6zA7bC8dE9fG2hJ3K",
+      "phase": "work",
+      "runtime": "orca",
+      "agent": "builder",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "repo": "oversire/cli",
+      "tie": "task"
+    },
+    {
+      "id": "hook:7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37:perm:toolu_01Px2qR3sT4uV5wX6yZ7aB8C",
+      "start": "2026-12-13T19:36:15.221Z",
+      "end": "2026-12-13T19:36:41.783Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "kind": "you",
+      "sub": "approval",
+      "name": "Bash",
+      "approx": true,
+      "source": "hook",
+      "model": "claude-opus-5-5",
+      "turn": 1,
+      "phase": "orchestration",
+      "runtime": "orca",
+      "agent": "builder",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "repo": "oversire/cli",
+      "tie": "session"
+    },
+    {
+      "id": "hook:7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37:perm:toolu_01Vf3kQ8mN2pR7sT4wX9yZbC",
+      "start": "2026-12-13T19:31:08.214Z",
+      "end": "2026-12-13T19:31:21.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "kind": "you",
+      "sub": "approval",
+      "name": "Bash",
+      "source": "hook",
+      "model": "claude-opus-5-5",
+      "turn": 1,
+      "parent": "claude:toolu_01Vf3kQ8mN2pR7sT4wX9yZbC",
+      "phase": "orchestration",
+      "runtime": "orca",
+      "agent": "builder",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "repo": "oversire/cli",
+      "tie": "session"
+    },
+    {
+      "id": "claude:msg_01HrX7c2Lq9VdK4mPz8sTn3W",
+      "start": "2026-12-13T19:31:05.874Z",
+      "end": "2026-12-13T19:31:08.128Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-5-5",
+      "turn": 1,
+      "outputTokens": 412,
+      "phase": "orchestration",
+      "runtime": "orca",
+      "agent": "builder",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "repo": "oversire/cli",
+      "tie": "session"
+    },
+    {
+      "id": "claude:toolu_01Rd4sE5tF6uG7vH8wJ9xK2L",
+      "start": "2026-12-13T19:33:51.262Z",
+      "end": "2026-12-13T19:33:51.389Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "7c2e9a41-5d3b-4f80-a6c1-2e8d4b9f0a37",
+      "kind": "tool",
+      "sub": "read",
+      "name": "Read",
+      "source": "transcript",
+      "subagent": "a4f1c9e27b03d856",
+      "subagentType": "general-purpose",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "runtime": "orca",
+      "agent": "builder",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "repo": "oversire/cli",
+      "tie": "task"
+    }
+  ],
+  "waits": {
+    "approvals": {
+      "count": 2,
+      "totalMs": 39695,
+      "medianMs": 19847,
+      "longestMs": 26562,
+      "longestName": "Bash"
+    },
+    "questions": {
+      "count": 0,
+      "totalMs": 0,
+      "medianMs": 0,
+      "longestMs": 0
+    }
+  }
+}

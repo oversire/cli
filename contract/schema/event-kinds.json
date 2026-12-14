@@ -96,6 +96,19 @@
             },
             "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "reasoning"],
             "additionalProperties": false
+          },
+          "time": {
+            "description": "Milliseconds of agent time for each kind; the same scope as tokens. The five counted kinds of agent-span.json AgentTimeSplit.",
+            "type": "object",
+            "properties": {
+              "model": { "type": "integer", "minimum": 0 },
+              "machine": { "type": "integer", "minimum": 0 },
+              "remote": { "type": "integer", "minimum": 0 },
+              "you": { "type": "integer", "minimum": 0 },
+              "tool": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["model", "machine", "remote", "you", "tool"],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -254,6 +267,19 @@
               "reasoning": { "type": "integer", "minimum": 0 }
             },
             "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "reasoning"],
+            "additionalProperties": false
+          },
+          "time": {
+            "description": "Milliseconds of agent time for each kind; the same scope as tokens. The five counted kinds of agent-span.json AgentTimeSplit.",
+            "type": "object",
+            "properties": {
+              "model": { "type": "integer", "minimum": 0 },
+              "machine": { "type": "integer", "minimum": 0 },
+              "remote": { "type": "integer", "minimum": 0 },
+              "you": { "type": "integer", "minimum": 0 },
+              "tool": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["model", "machine", "remote", "you", "tool"],
             "additionalProperties": false
           }
         },
@@ -427,6 +453,19 @@
               "reasoning": { "type": "integer", "minimum": 0 }
             },
             "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "reasoning"],
+            "additionalProperties": false
+          },
+          "time": {
+            "description": "Milliseconds of agent time for each kind; the same scope as tokens. The five counted kinds of agent-span.json AgentTimeSplit.",
+            "type": "object",
+            "properties": {
+              "model": { "type": "integer", "minimum": 0 },
+              "machine": { "type": "integer", "minimum": 0 },
+              "remote": { "type": "integer", "minimum": 0 },
+              "you": { "type": "integer", "minimum": 0 },
+              "tool": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["model", "machine", "remote", "you", "tool"],
             "additionalProperties": false
           }
         },

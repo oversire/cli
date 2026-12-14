@@ -1,0 +1,266 @@
+{
+  "key": "OVERSIRE-860",
+  "total": {
+    "model": 20000,
+    "machine": 30000,
+    "remote": 0,
+    "you": 30000,
+    "tool": 20000
+  },
+  "activeMs": 80000,
+  "idleMs": 10000,
+  "openMs": 90000,
+  "first": "2026-12-13T21:04:12.347Z",
+  "last": "2026-12-13T21:05:42.347Z",
+  "phases": [
+    {
+      "phase": "work",
+      "time": {
+        "model": 20000,
+        "machine": 30000,
+        "remote": 0,
+        "you": 30000,
+        "tool": 20000
+      }
+    }
+  ],
+  "items": [
+    {
+      "item": "OVERSIRE-861",
+      "time": {
+        "model": 10000,
+        "machine": 30000,
+        "remote": 0,
+        "you": 0,
+        "tool": 20000
+      },
+      "activeMs": 60000,
+      "openMs": 90000,
+      "first": "2026-12-13T21:04:12.347Z",
+      "last": "2026-12-13T21:05:42.347Z",
+      "tie": "worktree",
+      "wallMs": 50000,
+      "aloneMs": 40000
+    },
+    {
+      "item": "OVERSIRE-862",
+      "time": {
+        "model": 10000,
+        "machine": 0,
+        "remote": 0,
+        "you": 30000,
+        "tool": 0
+      },
+      "activeMs": 40000,
+      "openMs": 40000,
+      "first": "2026-12-13T21:04:32.347Z",
+      "last": "2026-12-13T21:05:12.347Z",
+      "tie": "task",
+      "wallMs": 30000,
+      "aloneMs": 20000
+    }
+  ],
+  "agents": [
+    {
+      "session": "3e8a1c5f-7b2d-4e90-8f6a-1c3e5b7d9f02",
+      "model": "claude-sonnet-5-5",
+      "item": "OVERSIRE-861",
+      "phase": "work",
+      "time": {
+        "model": 10000,
+        "machine": 30000,
+        "remote": 0,
+        "you": 0,
+        "tool": 20000
+      },
+      "first": "2026-12-13T21:04:12.347Z",
+      "last": "2026-12-13T21:05:42.347Z",
+      "spans": 3
+    },
+    {
+      "session": "9d1f3b5e-2a4c-4f86-b0d2-4e6a8c0e2b47",
+      "model": "claude-sonnet-5-5",
+      "item": "OVERSIRE-862",
+      "phase": "work",
+      "time": {
+        "model": 10000,
+        "machine": 0,
+        "remote": 0,
+        "you": 30000,
+        "tool": 0
+      },
+      "first": "2026-12-13T21:04:32.347Z",
+      "last": "2026-12-13T21:05:12.347Z",
+      "spans": 2
+    }
+  ],
+  "machine": [
+    {
+      "sub": "build",
+      "ms": 30000
+    }
+  ],
+  "remote": [],
+  "longest": [
+    {
+      "id": "claude:toolu_01Eb2cD3eF4gH5jK6lM7nP8Q",
+      "start": "2026-12-13T21:04:22.347Z",
+      "end": "2026-12-13T21:04:52.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "3e8a1c5f-7b2d-4e90-8f6a-1c3e5b7d9f02",
+      "kind": "machine",
+      "sub": "build",
+      "name": "swift build",
+      "source": "transcript",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "item": "OVERSIRE-861",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "tie": "worktree"
+    },
+    {
+      "id": "hook:9d1f3b5e-2a4c-4f86-b0d2-4e6a8c0e2b47:perm:toolu_01Ed4eF5gH6jK7lM8nP9qR2S",
+      "start": "2026-12-13T21:04:32.347Z",
+      "end": "2026-12-13T21:05:02.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "9d1f3b5e-2a4c-4f86-b0d2-4e6a8c0e2b47",
+      "kind": "you",
+      "sub": "approval",
+      "name": "Bash",
+      "source": "hook",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "tie": "task"
+    },
+    {
+      "id": "claude:toolu_01Ec3dE4fG5hJ6kL7mN8pQ9R",
+      "start": "2026-12-13T21:05:22.347Z",
+      "end": "2026-12-13T21:05:42.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "3e8a1c5f-7b2d-4e90-8f6a-1c3e5b7d9f02",
+      "kind": "tool",
+      "sub": "edit",
+      "name": "Edit",
+      "source": "transcript",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "item": "OVERSIRE-861",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:msg_01Ea1bC2dE3fG4hJ5kL6mN7P",
+      "start": "2026-12-13T21:04:12.347Z",
+      "end": "2026-12-13T21:04:22.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "3e8a1c5f-7b2d-4e90-8f6a-1c3e5b7d9f02",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "item": "OVERSIRE-861",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:msg_01Ee5fG6hJ7kL8mN9pQ2rS3T",
+      "start": "2026-12-13T21:05:02.347Z",
+      "end": "2026-12-13T21:05:12.347Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "9d1f3b5e-2a4c-4f86-b0d2-4e6a8c0e2b47",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-sonnet-5-5",
+      "turn": 1,
+      "phase": "work",
+      "item": "OVERSIRE-862",
+      "parentItem": "OVERSIRE-860",
+      "project": "oversire",
+      "tie": "task"
+    }
+  ],
+  "waits": {
+    "approvals": {
+      "count": 1,
+      "totalMs": 30000,
+      "medianMs": 30000,
+      "longestMs": 30000,
+      "longestName": "Bash"
+    },
+    "questions": {
+      "count": 0,
+      "totalMs": 0,
+      "medianMs": 0,
+      "longestMs": 0
+    }
+  },
+  "wall": {
+    "wallMs": 80000,
+    "agentMs": 100000,
+    "parallel": 1.25,
+    "blockedMs": 10000,
+    "idleMs": 10000,
+    "time": {
+      "model": 20000,
+      "machine": 20000,
+      "remote": 0,
+      "you": 20000,
+      "tool": 20000
+    },
+    "atWork": [
+      {
+        "start": "2026-12-13T21:04:12.347Z",
+        "end": "2026-12-13T21:04:32.347Z",
+        "agents": 1,
+        "blocked": false
+      },
+      {
+        "start": "2026-12-13T21:04:32.347Z",
+        "end": "2026-12-13T21:04:52.347Z",
+        "agents": 2,
+        "blocked": false
+      },
+      {
+        "start": "2026-12-13T21:04:52.347Z",
+        "end": "2026-12-13T21:05:02.347Z",
+        "agents": 1,
+        "blocked": true
+      },
+      {
+        "start": "2026-12-13T21:05:02.347Z",
+        "end": "2026-12-13T21:05:12.347Z",
+        "agents": 1,
+        "blocked": false
+      },
+      {
+        "start": "2026-12-13T21:05:12.347Z",
+        "end": "2026-12-13T21:05:22.347Z",
+        "agents": 0,
+        "blocked": false
+      },
+      {
+        "start": "2026-12-13T21:05:22.347Z",
+        "end": "2026-12-13T21:05:42.347Z",
+        "agents": 1,
+        "blocked": false
+      }
+    ]
+  }
+}
