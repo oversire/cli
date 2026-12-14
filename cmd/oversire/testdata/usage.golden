@@ -33,6 +33,8 @@ Usage:
   oversire epic close <epic> [--project P]             set an epic to done
   oversire epic add <epic> KEY... [--project P]        put items in an epic
   oversire epic remove KEY... [--project P]            take items out of their epic
+  oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--json]
+                                                       show the tokens of an epic and its items
   oversire project north-star --project P [--set TEXT] show or set the north star of a project
   oversire project statuses|labels|people [P] [--project P]
                                                        list the statuses, labels or tracker members of a project
@@ -66,6 +68,8 @@ Usage:
   oversire item parent <KEY> <PARENT|none>             set or remove the parent
   oversire item link <KEY> <URL> [--title T]           add a web link
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
+  oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--json]
+                                                       show the tokens of an item by phase
   oversire intake create --project P --title T [--body-file F|-] [--priority X]
                                                        make an intake item and print its key
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]
@@ -168,6 +172,10 @@ Usage:
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
+  oversire agent usage [NAME] [--item KEY | --epic KEY | --project P] [--by agent|phase|model|item|day|session]
+                       [--since D] [--until D] [--json]       show the tokens of an agent, or of all agents
+  oversire agent account usage [ACCOUNT] [--item KEY | --epic KEY | --project P] [--by account|agent|model|phase|day]
+                       [--since D] [--until D] [--json]       show the tokens of an agent account, or of all
   oversire limits [--refresh] [--json]                 show the plan limits of the agent accounts of the group
   oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]
                                                        acknowledge the level of an account; no account: all

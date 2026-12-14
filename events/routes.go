@@ -23,9 +23,11 @@ const (
 // Routes serves the events table: POST /v1/events, POST /v1/events/links, GET /v1/items/{key}/events, GET /v1/events/rows.
 // Each new row also goes to the WebSocket clients as the frame {type: event}.
 type Routes struct {
-	store  *Store
-	client Doer
-	log    *slog.Logger
+	store    *Store
+	client   Doer
+	log      *slog.Logger
+	home     UsageHome
+	accounts AccountLinks
 }
 
 // NewRoutes makes the routes. notify sends a frame to the WebSocket clients (server.Server.Notify).

@@ -3,10 +3,14 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -15,6 +19,7 @@ import (
 // usageRoutes serves the usage rows between the daemons: POST /v1/usage/rows and GET /v1/usage/rows.
 func (r *Routes) usageRoutes() []server.Route {
 	return []server.Route{
+		{Pattern: "GET /v1/usage", Access: server.Member, Handle: r.usage},
 		{Pattern: "POST /v1/usage/rows", Access: server.Member, Handle: r.appendUsage},
 		{Pattern: "GET /v1/usage/rows", Access: server.Member, Handle: r.usageRows},
 	}
@@ -100,4 +105,88 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 		}
 		after = page.Next
 	}
+}
+
+// usageForwardedHeader marks a usage request that a member sent to home (the header of ci.ForwardedHeader).
+const usageForwardedHeader = "X-OverSire-Forwarded"
+
+// UsageHome tells where home is (group.Store). self is true on home, with no group, and with a cloud home.
+type UsageHome interface {
+	HomeEndpoint() (base, token string, self bool)
+	Info() (id, home string)
+}
+
+// WithHome sets the home for GET /v1/usage. A member that is not home forwards the request.
+func (r *Routes) WithHome(h UsageHome) *Routes {
+	r.home = h
+	return r
+}
+
+// WithAccountLinks sets the map from an observed account to a defined account.
+func (r *Routes) WithAccountLinks(l AccountLinks) *Routes {
+	r.accounts = l
+	return r
+}
+
+func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
+	if r.home != nil {
+		if base, token, self := r.home.HomeEndpoint(); !self {
+			_, home := r.home.Info()
+			if req.Header.Get(usageForwardedHeader) != "" {
+				server.WriteJSON(w, http.StatusConflict, map[string]string{"error": home + " is home", "home": home})
+				return
+			}
+			r.forwardUsage(w, req, base, token, home)
+			return
+		}
+	}
+	now := r.store.clock()
+	q, err := ParseUsageQuery(req.URL.Query(), now, time.Local)
+	if err != nil {
+		server.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	page, err := r.store.Usage(req.Context(), q, r.accounts)
+	switch {
+	case errors.Is(err, ErrBadUsageQuery):
+		server.WriteError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		server.WriteError(w, http.StatusInternalServerError, err.Error())
+	default:
+		server.WriteJSON(w, http.StatusOK, page)
+	}
+}
+
+func (r *Routes) forwardUsage(w http.ResponseWriter, req *http.Request, base, token, home string) {
+	noRoute := fmt.Sprintf("This machine cannot reach %s (home).", home)
+	out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, base+req.URL.Path, nil)
+	if err != nil {
+		server.WriteError(w, http.StatusBadGateway, noRoute)
+		return
+	}
+	out.URL.RawQuery = req.URL.RawQuery
+	out.Header.Set("Authorization", "Bearer "+token)
+	out.Header.Set(usageForwardedHeader, "1")
+	resp, err := r.client.Do(out)
+	if err != nil {
+		var dns *net.DNSError
+		switch {
+		case req.Context().Err() != nil:
+		case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.As(err, &dns):
+			server.WriteError(w, http.StatusBadGateway, noRoute)
+		default:
+			server.WriteError(w, http.StatusServiceUnavailable, home+" (home) is offline.")
+		}
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		server.WriteError(w, http.StatusBadGateway, noRoute)
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }

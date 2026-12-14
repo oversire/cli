@@ -277,11 +277,12 @@ func TestUsageKeepsGolden(t *testing.T) {
 
 func TestFamilyUsageNamesTheFamily(t *testing.T) {
 	for name, f := range families {
-		if f.usage == "" {
+		usage := f.usageLines()
+		if usage == "" {
 			continue
 		}
 		ok := false
-		for _, line := range strings.Split(f.usage, "\n") {
+		for _, line := range strings.Split(usage, "\n") {
 			if strings.HasPrefix(line, "  oversire "+name+" ") || line == "  oversire "+name {
 				ok = true
 			}
@@ -289,7 +290,7 @@ func TestFamilyUsageNamesTheFamily(t *testing.T) {
 		if !ok {
 			t.Errorf("the usage of the family %s has no line for %q", name, "oversire "+name)
 		}
-		if !strings.HasSuffix(f.usage, "\n") {
+		if !strings.HasSuffix(usage, "\n") {
 			t.Errorf("the usage of the family %s does not end with a new line", name)
 		}
 	}

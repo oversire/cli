@@ -266,6 +266,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic add <epic> KEY... [--project P]` | Put items in the epic. An item in another epic moves. Without `--project`, the project of the keys is used. |
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
 | `oversire epic auto-close [on\|off] [--project P]` | Show or set Epic auto-close for a project. On: the app sets an epic to done when all its items are done. Only the Mac that runs the automations does it. Off: the epic stays open. |
+| `oversire epic usage <epic> [--by item\|phase\|agent\|model\|day] [--since D] [--until D] [--json]` | Show the tokens of an epic: the epic work and all its items. `<epic>` is a tracker key or an `EPIC-` key. Default `--by item`. See "Usage totals". |
 | `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items and the entries with their start condition. The app on this Mac runs it. |
 | `oversire queue add KEY [--runbook ID]` | Put an item in the queue lane of its project. |
 | `oversire queue rm KEY` | Take an item out of the queue. |
@@ -304,6 +305,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire limits [--refresh] [--json]` | Show the agent accounts of the group: the level (`▲ Warn`, `◆ High`, `■ Reached`, `ok`, `unknown`), the harness, the plan, the short id, the machines, "acknowledged", and one line for each window with the use, the reset time and "full in ~N". `--refresh` reads each machine now (time limit 40 s). `--json` prints the page. Exit 1 on a member that is not home (it prints "mini is home"), 3 when no daemon answers. |
 | `oversire limits ack [ACCOUNT] [--window W] [--undo] [--harness H] [--session ID]` | Acknowledge the level of an account until its window resets or goes higher. ACCOUNT is the full id, its last 4 or more characters, or the secret `scope/agent/KEY`. No account: all accounts. With `--window`, only the level that shows now. `--undo` removes the acknowledges. An agent session (`CLAUDE_CODE_SESSION_ID`, or `--harness` and `--session`) acknowledges as the agent. Exit 2 when ACCOUNT matches two accounts. |
 | `oversire limits levels [--warn N] [--high N]` | Show or set Warn at (1 to 98) and High at (2 to 99), in percent, for the whole group. Warn at is below High at, else exit 2. The change applies at once. |
+| `oversire agent usage [NAME] [--item KEY \| --epic KEY \| --project P] [--by agent\|phase\|model\|item\|day\|session] [--since D] [--until D] [--json]` | Show the tokens of all agents, or of the agent NAME. Default `--by agent`, and `phase` with NAME. See "Usage totals". |
+| `oversire agent account usage [ACCOUNT] [--item KEY \| --epic KEY \| --project P] [--by account\|agent\|model\|phase\|day] [--since D] [--until D] [--json]` | Show the tokens of all agent accounts, or of one. ACCOUNT is a defined account (`claude:personal`), an observed account (the full id, its last 4 or more characters, or the secret `scope/agent/KEY`) or `unknown`. Default `--by account`, and `agent` with ACCOUNT. |
 | `oversire approvals show [--local] [--json]` | Show the auto-approve rules, the always-ask groups and the Keep going settings, each with its value and its revision. `--local` reads the copy on this machine and needs no daemon. Exit 3 when no daemon answers. |
 | `oversire approvals set auto on\|off` | Turn auto-approve on or off. It is off on a new install. The change goes to home and reaches each daemon in 30 s. |
 | `oversire approvals set rule worktree-bash\|worktree-edits\|tests-builds\|all-bash on\|off` | Turn one preset rule on or off. |
@@ -335,6 +338,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
 | `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
+| `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
 | `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
@@ -605,6 +609,24 @@ A row gets its item from the session key, then the `.wt/<key>/` path, then the b
 ### Usage capture
 
 The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `usage`, OVERSIRE-877) and writes one usage row for each model message to the `usage` table of `events.db`. It reads main sessions and subagents, for Orca, `oversire` and hand-started sessions alike. A message id gives one row: the last line of the id holds the final counts. The reader holds back the last message of a file until the file is quiet for 10 min, or until `Capture.Sync` reads it. Each row gets its item from the task of the subagent, the ticket ledger (`<config>/tickets`), the session key and the cwd, in that order. It gets the phase (`plan`, `specCheck`, `work`, `review`, `orchestration`, `other`) from the table in `usage/phase.go`. The first start reads the files of the last 30 days. The offsets are in `<data>/usage-state.json`. To read again, stop the daemon, delete that file and start it: the store drops the repeats. A daemon with `OVERSIRE_DAEMON_HOME` does not read the transcripts.
+
+### Usage totals
+
+`GET /v1/usage` gives the token totals of the usage rows (`wire.TokenUsagePage`, `token-usage.json`). Home answers from its rows. A member that is not home sends the request to home with the group token and the header `X-OverSire-Forwarded`: 503 when home is offline, 502 when it has no route to home, 409 when a forwarded request reaches a member. With no group, or with a cloud home, the daemon answers from its own rows. Access: member (loopback, an app or a daemon of the group). The feature is `usage`.
+
+| Parameter | Value |
+| --- | --- |
+| `by` | 0 to 2 dimensions, comma separated: `agent`, `account`, `item`, `epic`, `project`, `model`, `phase`, `day`, `session`, `subagent`, `harness`, `machine`, `scope`. No `by` gives only `total`. |
+| `agent`, `account`, `item`, `epic`, `project`, `model`, `phase`, `harness`, `machine`, `session`, `scope` | A filter on one value. `agent=-` and `project=-` select the rows with none. `account=unknown` selects the rows with no account. `scope` is `main` or `subagent`. |
+| `tree` | `1`: `item` also selects the sub-items. |
+| `day` | `YYYY-MM-DD`, one day in `tz`. |
+| `since`, `until` | RFC 3339 or `YYYY-MM-DD`. A date is the start of the day in `tz`, and a date in `until` includes that day. Default: the last 30 days. |
+| `tz` | An IANA zone for `day` and for the dates. Default: the zone of home. |
+| `limit` | 1 to 1000 groups. Default 200. `more` tells that groups were cut. |
+
+The account of a row is `account`, else the defined account that is linked to `observedAccount`, else `observedAccount`, else `unknown`. `epic=KEY` selects the epic item, its items by the last `epic.item_added` and `epic.item_removed` rows, its `item_links` children and the rows with `parent_item` = KEY. Groups are sorted by total tokens, and by day with `day`. 400: a bad dimension, more than two dimensions, a bad date, zone or limit, or `tree` without `item`.
+
+The commands print one row for each group with the columns `INPUT`, `CACHE WRITE` (5m and 1h), `CACHE READ`, `OUTPUT`, `TOTAL` and `MSGS`, and a total line. Numbers use `K`, `M` and `B`. `--since` takes `30d`, `7d`, `24h`, `2w`, `today`, a date or an RFC 3339 time. `--json` prints the page as the daemon gave it. A group with no agent shows `(no agent)`, with no account `unknown`, and with no project `Other`. `--cost` answers that prices are not set yet. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 
 ### Leases
 

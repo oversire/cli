@@ -45,13 +45,23 @@ const usageTail = `  oversire version                                     show t
 // family is one group of commands. Each family has its own file, and it calls addFamily in init().
 // A new family needs no change in main.go. The orders of the families that exist: daemon 10 to testmap 240, update 900.
 // New families (OVERSIRE-652) take the reserved orders: session 300, question 305, runbook 310, events 315, runtime 320,
-// workspace 325, worktree 330, secrets 335, queue 340, plan 345, pr 350, machine 355, insights 360, cloud 365, alerts 366, limits 367, approvals 368, groom 370.
+// workspace 325, worktree 330, agent 334, secrets 335, queue 340, plan 345, pr 350, machine 355, insights 360, cloud 365, alerts 366, limits 367, approvals 368, groom 370.
 type family struct {
 	name  string // the first word of the commands
 	order int    // the place of its usage lines in the usage text
 	usage string // the usage lines, as in usageHead, with a new line at the end
+	// usageFn builds the usage lines when usage is empty. A family whose commands register in other files uses it.
+	usageFn func() string
 	// run does the command. Nil: main() runs the command before dispatch (digest, ticket, visor).
 	run func(c *cli, ctx context.Context, args []string) error
+}
+
+// usageLines gives the usage lines of the family.
+func (f family) usageLines() string {
+	if f.usageFn != nil {
+		return f.usageFn()
+	}
+	return f.usage
 }
 
 var families = map[string]family{}
@@ -79,7 +89,7 @@ func usageText() string {
 	var b strings.Builder
 	b.WriteString(usageHead)
 	for _, f := range list {
-		b.WriteString(f.usage)
+		b.WriteString(f.usageLines())
 	}
 	b.WriteString(usageTail)
 	return b.String()

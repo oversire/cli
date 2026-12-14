@@ -126,7 +126,7 @@ type TokenUsagePage struct {
 type UsageQuery struct {
 	By                                                                  []string
 	Agent, Account, Item, Epic, Project, Model, Phase, Harness, Machine string
-	Session, Day, TZ                                                    string
+	Session, Scope, Day, TZ                                             string
 	Tree                                                                bool
 	Since, Until                                                        time.Time
 	Limit                                                               int

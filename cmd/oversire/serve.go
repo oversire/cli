@@ -122,6 +122,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows, Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), StatePath: filepath.Join(data, "usage-state.json"),
 		Backfill: 30 * 24 * time.Hour, Log: c.log})
+	capt.WithTokens(usageCapture)
 	apStore := approve.NewStore(c.paths.Approvals(), time.Now)
 	asks := questions.NewChannel(book, screen, files, hints, time.Now).WithEvents(capt)
 	kg := keepgoing.NewDriver(apStore, asks, book, capt, approve.NewSwitches(c.paths.ApprovalSwitches()), time.Now)
@@ -233,7 +234,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runner.WithEnv(agentsecret.NewEnv(store, secretHome, nil))
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(storeRoutes)
-	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log)
+	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store)
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
@@ -275,7 +276,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
