@@ -51,6 +51,7 @@ func NewOutbox(store *Store, home Home, client Doer, log *slog.Logger) *Outbox {
 	store.QueueWhen(o.Member)
 	store.Subscribe(func([]wire.Event) { o.Poke() })
 	store.SubscribeUsage(func([]wire.TokenUsage) { o.Poke() })
+	store.SubscribeSpans(func([]wire.AgentSpan) { o.Poke() })
 	return o
 }
 
@@ -90,8 +91,8 @@ func (o *Outbox) Run(ctx context.Context) error {
 	}
 }
 
-// Flush sends the pending event rows, then the pending usage rows, until both outboxes are empty.
-// On the home it clears them: the rows are home already. The count includes the usage rows.
+// Flush sends the pending event rows, then the usage rows, then the span rows, until the outboxes are empty.
+// On the home it clears them: the rows are home already. The count includes the usage rows and the span rows.
 func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	base, token, self := o.home.HomeEndpoint()
 	if self {
@@ -116,13 +117,29 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	}
 	for {
 		rows, last, err := o.store.pendingUsage(ctx, wire.MaxUsageAppend)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
 			return sent, err
+		}
+		if len(rows) == 0 {
+			break
 		}
 		if err := o.postUsage(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
 		if err := o.store.sentUsage(ctx, last); err != nil {
+			return sent, err
+		}
+		sent += len(rows)
+	}
+	for {
+		rows, last, err := o.store.pendingSpans(ctx, wire.MaxSpanAppend)
+		if err != nil || len(rows) == 0 {
+			return sent, err
+		}
+		if err := o.send(ctx, base+"/v1/spans/rows", token, wire.AgentSpanAppend{Rows: rows}); err != nil {
+			return sent, err
+		}
+		if err := o.store.sentSpans(ctx, last); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
@@ -193,7 +210,7 @@ func (s *Store) sent(ctx context.Context, rows []wire.Event) error {
 func (s *Store) clearOutbox(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox; DELETE FROM usage_outbox")
+	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox; DELETE FROM usage_outbox; DELETE FROM spans_outbox")
 	return err
 }
 

@@ -10,7 +10,7 @@ import (
 const Keep = 90 * 24 * time.Hour
 
 // Prune clears the payload, and the summary of a private row, on rows older than Keep. The row stays.
-// It also clears subagent_task of the usage rows older than Keep. The counts stay.
+// It also clears subagent_task of the usage rows and name of the span rows older than Keep. The counts, times, kinds and ties stay.
 func (s *Store) Prune(ctx context.Context, now time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -21,6 +21,9 @@ func (s *Store) Prune(ctx context.Context, now time.Time) (int, error) {
 	}
 	n, _ := res.RowsAffected()
 	if _, err := s.db.ExecContext(ctx, "UPDATE usage SET subagent_task = NULL WHERE at < ? AND subagent_task IS NOT NULL", now.Add(-Keep).UnixMilli()); err != nil {
+		return int(n), err
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE spans SET name = NULL WHERE end_ms < ? AND name IS NOT NULL", now.Add(-Keep).UnixMilli()); err != nil {
 		return int(n), err
 	}
 	return int(n), nil

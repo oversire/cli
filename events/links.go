@@ -36,6 +36,9 @@ func (s *Store) SetLinks(ctx context.Context, links []wire.ItemLink) (int, error
 		if _, err := tx.ExecContext(ctx, "UPDATE usage SET parent_item = ? WHERE item = ? AND parent_item IS NOT ?", null(parent), item, null(parent)); err != nil {
 			return 0, err
 		}
+		if _, err := tx.ExecContext(ctx, "UPDATE spans SET parent_item = ? WHERE item = ? AND parent_item IS NOT ?", null(parent), item, null(parent)); err != nil {
+			return 0, err
+		}
 	}
 	return changed, tx.Commit()
 }

@@ -53,7 +53,8 @@ func (r *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/items/{key}/events", Access: server.Member, Handle: r.item},
 		{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: r.rows},
 	}
-	return append(routes, r.usageRoutes()...)
+	routes = append(routes, r.usageRoutes()...)
+	return append(routes, r.spanRoutes()...)
 }
 
 func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
@@ -129,7 +130,7 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 }
 
 // TakeHome copies all rows of the old home at base (GET /v1/events/rows until more is false). It implements group.HomeTaker.
-// It copies the usage rows after the event rows. The copied rows do not go to the outbox.
+// It copies the usage rows, then the span rows, after the event rows. The copied rows do not go to the outbox.
 // When the old home does not answer, offline is true and the move goes on.
 func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	records, offline, err = r.takeEvents(ctx, base, token)
@@ -137,6 +138,11 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 		return records, offline, err
 	}
 	n, err := r.takeUsage(ctx, base, token)
+	records += n
+	if err != nil {
+		return records, false, err
+	}
+	n, err = r.takeSpans(ctx, base, token)
 	return records + n, false, err
 }
 

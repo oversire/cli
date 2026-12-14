@@ -45,6 +45,7 @@ type Store struct {
 	subMu    sync.Mutex
 	subs     map[int]func([]wire.Event)
 	usageSub map[int]func([]wire.TokenUsage)
+	spanSub  map[int]func([]wire.AgentSpan)
 	nextSub  int
 }
 
@@ -83,12 +84,22 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS usage_item ON usage(item, at);
 		CREATE INDEX IF NOT EXISTS usage_parent ON usage(parent_item, at);
 		CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);
-		CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);`)
+		CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS spans (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, start_ms INTEGER NOT NULL,
+			end_ms INTEGER NOT NULL, seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, session TEXT NOT NULL,
+			subagent TEXT, subagent_type TEXT, model TEXT, kind TEXT NOT NULL, sub TEXT, name TEXT, host TEXT,
+			approx INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, turn INTEGER, parent TEXT, waits_on TEXT, output_tokens INTEGER,
+			phase TEXT, runtime TEXT, agent TEXT, item TEXT, parent_item TEXT, project TEXT, repo TEXT, tie TEXT);
+		CREATE INDEX IF NOT EXISTS spans_item ON spans(item, start_ms);
+		CREATE INDEX IF NOT EXISTS spans_parent ON spans(parent_item, start_ms);
+		CREATE INDEX IF NOT EXISTS spans_session ON spans(session, subagent, start_ms);
+		CREATE TABLE IF NOT EXISTS spans_outbox (seq INTEGER PRIMARY KEY);`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("events: open %s: %w", path, err)
 	}
-	return &Store{db: db, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){}}, nil
+	return &Store{db: db, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){},
+		spanSub: map[int]func([]wire.AgentSpan){}}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
