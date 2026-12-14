@@ -1,0 +1,26 @@
+{
+  "id": "claude:msg_011ChxwL3D3Htv7PvrgjJHvs",
+  "at": "2026-12-13T14:02:31Z",
+  "machine": "mini",
+  "harness": "claude",
+  "model": "claude-opus-5-5",
+  "session": "5f1c2a77-3b0e-4d6a-9c1d-0a7e51b4c2f8",
+  "phase": "orchestration",
+  "tokens": {
+    "input": 6,
+    "output": 1422,
+    "cacheRead": 98310,
+    "cacheWrite5m": 0,
+    "cacheWrite1h": 2144,
+    "reasoning": 310
+  },
+  "runtime": "orca",
+  "agent": "builder",
+  "account": "claude:btd",
+  "observedAccount": "a3f9c1d27be04e58",
+  "role": "work",
+  "item": "OVERSIRE-874",
+  "parentItem": "OVERSIRE-860",
+  "project": "oversire",
+  "repo": "oversire/cli"
+}

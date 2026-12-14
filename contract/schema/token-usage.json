@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/token-usage.json",
+  "title": "OverSire token usage",
+  "description": "The token use of the agent sessions. Each daemon reads the transcripts and the usage of the sessions of its machine, and makes one TokenUsage row for each model message. A member daemon sends its new rows to home (POST /v1/usage/rows, TokenUsageAppend). Home keeps all rows and answers GET /v1/usage (TokenUsagePage). A row is not an event row: it stays in the group. No row and no subagentTask goes to the cloud. Not billing.json: that file holds the cloud AI credits.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": { "type": "string", "format": "date-time" },
+    "TokenCounts": {
+      "description": "The six token kinds. reasoning is a part of output: a reader must not add it to a total. The total is input + output + cacheRead + cacheWrite5m + cacheWrite1h.",
+      "type": "object",
+      "properties": {
+        "input": { "type": "integer", "minimum": 0 },
+        "output": { "type": "integer", "minimum": 0 },
+        "cacheRead": { "type": "integer", "minimum": 0 },
+        "cacheWrite5m": { "type": "integer", "minimum": 0 },
+        "cacheWrite1h": { "type": "integer", "minimum": 0 },
+        "reasoning": { "description": "A part of output.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h", "reasoning"],
+      "additionalProperties": false
+    },
+    "UsagePhase": {
+      "description": "What the session did. Open set: plan, specCheck, work, review, orchestration (the main session that drives subagents), other. A reader keeps a value that it does not know and shows it as other.",
+      "type": "string", "minLength": 1
+    },
+    "TokenUsage": {
+      "description": "The usage of one model message. For a harness with no message id: one model of one turn.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. A repeat id is not a new row.", "type": "string", "minLength": 1 },
+        "at": { "description": "The time of the message.", "$ref": "#/$defs/Date" },
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
+        "phase": { "$ref": "#/$defs/UsagePhase" },
+        "tokens": { "$ref": "#/$defs/TokenCounts" },
+        "runtime": { "description": "cli, orca or oversire. Open set.", "type": "string", "minLength": 1 },
+        "agent": { "description": "The OverSire agent name. Absent: no agent.", "type": "string", "minLength": 1 },
+        "account": { "description": "The defined account id: <harness>:<id>, for example claude:btd or codex:personal. Absent: not linked.", "type": "string", "minLength": 1 },
+        "observedAccount": { "description": "The AgentAccount id of the limits ledger (agent-account.json).", "$ref": "agent-account.json#/$defs/AgentAccountID" },
+        "subagent": { "description": "The agent id of the transcript. For a visor row: the ParentToolUseID.", "type": "string", "minLength": 1 },
+        "subagentType": { "type": "string", "minLength": 1 },
+        "subagentTask": { "description": "The description of the subagent. At most 200 code points. It stays in the group.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "role": { "description": "The session role: new, plan, work, review, refine, enhance or fix. Open set.", "type": "string", "minLength": 1 },
+        "item": { "type": "string", "minLength": 1 },
+        "parentItem": { "type": "string", "minLength": 1 },
+        "project": { "type": "string", "minLength": 1 },
+        "repo": { "type": "string", "minLength": 1 }
+      },
+      "required": ["id", "at", "machine", "harness", "model", "session", "phase", "tokens"],
+      "additionalProperties": false
+    },
+    "TokenUsageAppend": {
+      "description": "The body of POST /v1/usage/rows.",
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/TokenUsage" }, "maxItems": 500 }
+      },
+      "required": ["rows"],
+      "additionalProperties": false
+    },
+    "TokenUsageAppendResult": {
+      "description": "The answer of POST /v1/usage/rows. accepted counts the new rows; a repeat id is not new.",
+      "type": "object",
+      "properties": {
+        "accepted": { "type": "integer", "minimum": 0 },
+        "head": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["accepted", "head"],
+      "additionalProperties": false
+    },
+    "TokenUsageRowsPage": {
+      "description": "The answer of GET /v1/usage/rows: the rows for a new home, in order.",
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/TokenUsage" } },
+        "next": { "description": "The after value of the next page.", "type": "integer", "minimum": 0 },
+        "more": { "type": "boolean" }
+      },
+      "required": ["rows", "next", "more"],
+      "additionalProperties": false
+    },
+    "TokenUsageGroup": {
+      "description": "The total of one group of rows. key has one entry for each dimension of the request (by). The prices ticket adds an optional cost object to total and to each group. A new optional field keeps the schema number.",
+      "type": "object",
+      "properties": {
+        "key": { "description": "Dimension to value. The dimensions: agent, account, item, epic, project, model, phase, session, subagent, scope (main or subagent), harness, machine, day. A row with no value for a dimension has the empty string. The reader shows it as other, or as no agent or unknown.", "type": "object", "additionalProperties": { "type": "string" } },
+        "tokens": { "$ref": "#/$defs/TokenCounts" },
+        "messages": { "type": "integer", "minimum": 0 },
+        "first": { "$ref": "#/$defs/Date" },
+        "last": { "$ref": "#/$defs/Date" },
+        "models": { "type": "array", "items": { "type": "string" } },
+        "agents": { "description": "The count of distinct sessions and subagents (session + subagent) in the group.", "type": "integer", "minimum": 0 },
+        "subagentType": { "description": "Only with the dimension session.", "type": "string" },
+        "subagentTask": { "description": "Only with the dimension session. It never goes to the cloud.", "type": "string", "maxLength": 200 },
+        "phase": { "description": "Only with the dimension session.", "$ref": "#/$defs/UsagePhase" }
+      },
+      "required": ["key", "tokens", "messages", "first", "last", "models"],
+      "additionalProperties": false
+    },
+    "TokenUsageTotal": {
+      "type": "object",
+      "properties": {
+        "tokens": { "$ref": "#/$defs/TokenCounts" },
+        "messages": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["tokens", "messages"],
+      "additionalProperties": false
+    },
+    "TokenUsagePage": {
+      "description": "The answer of GET /v1/usage. The prices ticket adds an optional cost object to total and to each group. A new optional field keeps the schema number.",
+      "type": "object",
+      "properties": {
+        "since": { "$ref": "#/$defs/Date" },
+        "until": { "$ref": "#/$defs/Date" },
+        "tz": { "description": "The time zone of the day dimension, for example Europe/Paris.", "type": "string", "minLength": 1 },
+        "by": { "type": "array", "items": { "type": "string" } },
+        "total": { "$ref": "#/$defs/TokenUsageTotal" },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/TokenUsageGroup" } },
+        "more": { "type": "boolean" }
+      },
+      "required": ["since", "until", "tz", "by", "total", "groups", "more"],
+      "additionalProperties": false
+    }
+  }
+}

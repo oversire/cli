@@ -1,0 +1,82 @@
+{
+  "since": "2026-12-07T00:00:00Z",
+  "until": "2026-12-14T00:00:00Z",
+  "tz": "Europe/Paris",
+  "by": [
+    "phase"
+  ],
+  "total": {
+    "tokens": {
+      "input": 41218,
+      "output": 10032,
+      "cacheRead": 423221,
+      "cacheWrite5m": 5120,
+      "cacheWrite1h": 2144,
+      "reasoning": 2410
+    },
+    "messages": 4
+  },
+  "groups": [
+    {
+      "key": {
+        "phase": "work"
+      },
+      "tokens": {
+        "input": 12,
+        "output": 3380,
+        "cacheRead": 204511,
+        "cacheWrite5m": 5120,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "messages": 1,
+      "first": "2026-12-13T14:05:09Z",
+      "last": "2026-12-13T14:05:09Z",
+      "models": [
+        "claude-sonnet-5-5"
+      ],
+      "agents": 1
+    },
+    {
+      "key": {
+        "phase": "review"
+      },
+      "tokens": {
+        "input": 41200,
+        "output": 5230,
+        "cacheRead": 120400,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 2100
+      },
+      "messages": 1,
+      "first": "2026-12-13T16:40:02Z",
+      "last": "2026-12-13T16:40:02Z",
+      "models": [
+        "gpt-5.5-codex"
+      ],
+      "agents": 1
+    },
+    {
+      "key": {
+        "phase": "orchestration"
+      },
+      "tokens": {
+        "input": 6,
+        "output": 1422,
+        "cacheRead": 98310,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 2144,
+        "reasoning": 310
+      },
+      "messages": 2,
+      "first": "2026-12-13T14:02:31Z",
+      "last": "2026-12-13T14:09:44Z",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "agents": 1
+    }
+  ],
+  "more": false
+}

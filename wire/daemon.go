@@ -293,6 +293,7 @@ const (
 	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits
 	FeatureApprovals        = "approvals"          // the /v1/approvals routes and the check in the hook
 	FeatureKeepGoing        = "keep-going"         // KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going
+	FeatureUsage            = "usage"              // the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows
 )
 
 // UpdateStatus is the last self-update check of a daemon.

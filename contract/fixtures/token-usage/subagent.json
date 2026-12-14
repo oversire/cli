@@ -1,0 +1,28 @@
+{
+  "id": "claude:msg_01UoVq8Z2mKXr5aNf3tYb9Pd",
+  "at": "2026-12-13T14:05:09Z",
+  "machine": "mini",
+  "harness": "claude",
+  "model": "claude-sonnet-5-5",
+  "session": "5f1c2a77-3b0e-4d6a-9c1d-0a7e51b4c2f8",
+  "phase": "work",
+  "tokens": {
+    "input": 12,
+    "output": 3380,
+    "cacheRead": 204511,
+    "cacheWrite5m": 5120,
+    "cacheWrite1h": 0,
+    "reasoning": 0
+  },
+  "runtime": "orca",
+  "agent": "builder",
+  "observedAccount": "a3f9c1d27be04e58",
+  "subagent": "a91c4e07d2b35f68",
+  "subagentType": "general-purpose",
+  "subagentTask": "Implement OVERSIRE-859 hook approver",
+  "role": "work",
+  "item": "OVERSIRE-859",
+  "parentItem": "OVERSIRE-850",
+  "project": "oversire",
+  "repo": "oversire/cli"
+}

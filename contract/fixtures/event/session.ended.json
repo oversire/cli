@@ -17,6 +17,14 @@
   "payload": {
     "reason": "exit",
     "turns": 17,
-    "durationSec": 12010
+    "durationSec": 12010,
+    "tokens": {
+      "input": 118,
+      "output": 41250,
+      "cacheRead": 3920400,
+      "cacheWrite5m": 21400,
+      "cacheWrite1h": 36100,
+      "reasoning": 6200
+    }
   }
 }

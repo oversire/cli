@@ -16,6 +16,16 @@
   "summary": "Subagent Explore ended",
   "payload": {
     "agentType": "Explore",
-    "durationSec": 95
+    "agentId": "a91c4e07d2b35f68",
+    "model": "claude-haiku-5",
+    "durationSec": 95,
+    "tokens": {
+      "input": 14,
+      "output": 3380,
+      "cacheRead": 204511,
+      "cacheWrite5m": 5120,
+      "cacheWrite1h": 0,
+      "reasoning": 0
+    }
   }
 }

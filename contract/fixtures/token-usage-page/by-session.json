@@ -1,0 +1,69 @@
+{
+  "since": "2026-12-13T00:00:00Z",
+  "until": "2026-12-14T00:00:00Z",
+  "tz": "UTC",
+  "by": [
+    "session",
+    "subagent"
+  ],
+  "total": {
+    "tokens": {
+      "input": 18,
+      "output": 4802,
+      "cacheRead": 302821,
+      "cacheWrite5m": 5120,
+      "cacheWrite1h": 2144,
+      "reasoning": 310
+    },
+    "messages": 2
+  },
+  "groups": [
+    {
+      "key": {
+        "session": "5f1c2a77-3b0e-4d6a-9c1d-0a7e51b4c2f8",
+        "subagent": ""
+      },
+      "tokens": {
+        "input": 6,
+        "output": 1422,
+        "cacheRead": 98310,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 2144,
+        "reasoning": 310
+      },
+      "messages": 1,
+      "first": "2026-12-13T14:02:31Z",
+      "last": "2026-12-13T14:02:31Z",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "agents": 1,
+      "phase": "orchestration"
+    },
+    {
+      "key": {
+        "session": "5f1c2a77-3b0e-4d6a-9c1d-0a7e51b4c2f8",
+        "subagent": "a91c4e07d2b35f68"
+      },
+      "tokens": {
+        "input": 12,
+        "output": 3380,
+        "cacheRead": 204511,
+        "cacheWrite5m": 5120,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "messages": 1,
+      "first": "2026-12-13T14:05:09Z",
+      "last": "2026-12-13T14:05:09Z",
+      "models": [
+        "claude-sonnet-5-5"
+      ],
+      "agents": 1,
+      "subagentType": "general-purpose",
+      "subagentTask": "Implement OVERSIRE-859 hook approver",
+      "phase": "work"
+    }
+  ],
+  "more": false
+}

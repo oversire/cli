@@ -28,6 +28,14 @@
     "verifyBypasses": 1,
     "hookBypasses": 2,
     "interrupted": false,
-    "durationSec": 410
+    "durationSec": 410,
+    "tokens": {
+      "input": 9,
+      "output": 2210,
+      "cacheRead": 184300,
+      "cacheWrite5m": 0,
+      "cacheWrite1h": 3120,
+      "reasoning": 480
+    }
   }
 }

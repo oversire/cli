@@ -1,0 +1,21 @@
+{
+  "since": "2026-12-07T00:00:00Z",
+  "until": "2026-12-14T00:00:00Z",
+  "tz": "UTC",
+  "by": [
+    "agent"
+  ],
+  "total": {
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite5m": 0,
+      "cacheWrite1h": 0,
+      "reasoning": 0
+    },
+    "messages": 0
+  },
+  "groups": [],
+  "more": false
+}
