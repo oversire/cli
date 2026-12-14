@@ -1,0 +1,265 @@
+package agentaccount
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/wire"
+)
+
+type fakeKeys []wire.AgentSecretKey
+
+func (f fakeKeys) List() []wire.AgentSecretKey { return f }
+
+type defsFixture struct {
+	t      *testing.T
+	oplog  *store.OpLog
+	defs   *Defs
+	ledger *testLedger
+	keys   fakeKeys
+	now    time.Time
+}
+
+var person = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mini"}
+
+func newDefs(t *testing.T) *defsFixture {
+	t.Helper()
+	f := &defsFixture{t: t, now: t0, ledger: newTestLedger(t)}
+	l, err := store.Open(filepath.Join(t.TempDir(), "store.db"), func() time.Time { return f.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	f.oplog = l
+	f.defs = NewDefs(l, &f.keys, f.ledger.Ledger, f.ledger.ev, func() string { return "dev-home" }, func() time.Time { return f.now })
+	f.defs.WithChecks(nil, nil, func() string { return self })
+	f.ledger.SetDefined(f.defs)
+	return f
+}
+
+func (k *fakeKeys) set(scope, agent, key string) {
+	*k = append(*k, wire.AgentSecretKey{Scope: scope, Agent: agent, Key: key, SetAt: t0})
+}
+
+func oauthDef(id, key string) wire.AgentAccountDef {
+	return wire.AgentAccountDef{ID: id, Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginOAuth, SecretKey: key}
+}
+
+// putAgent writes an agent record like the app does.
+func (f *defsFixture) putAgent(name, account string) {
+	f.t.Helper()
+	rec, _ := json.Marshal(wire.AgentDef{Name: name, CLI: "claude", Account: account, Env: []wire.AgentEnvVar{}, UpdatedAt: t0})
+	res, err := f.oplog.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "agents", ID: name, Op: wire.StorePut, Record: rec,
+		HLC: "000001796040000000-000000-app", Device: "app"}})
+	if err != nil || len(res.Accepted) != 1 {
+		f.t.Fatalf("put agent: %v %+v", err, res)
+	}
+}
+
+func TestDefsPutPreset(t *testing.T) {
+	f := newDefs(t)
+	def := wire.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN"}
+	v, err := f.defs.Put(def, person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Def.BaseURL != "https://api.z.ai/api/anthropic" || v.Def.UpdatedAt != t0 || v.Def.Env == nil {
+		t.Fatalf("def = %+v", v.Def)
+	}
+	var row wire.AgentEnvPreview
+	for _, r := range v.Env {
+		if r.Key == "ANTHROPIC_BASE_URL" {
+			row = r
+		}
+	}
+	if row.Value == nil || *row.Value != v.Def.BaseURL {
+		t.Fatalf("env = %+v", v.Env)
+	}
+	// A base URL of the user wins over the preset.
+	def.ID, def.BaseURL = "claude:proxy", "https://proxy.example.com/v1"
+	if v, err := f.defs.Put(def, person); err != nil || v.Def.BaseURL != "https://proxy.example.com/v1" {
+		t.Fatalf("%+v %v", v.Def, err)
+	}
+}
+
+func TestDefsPutValidates(t *testing.T) {
+	f := newDefs(t)
+	for _, c := range []struct {
+		name string
+		def  wire.AgentAccountDef
+		want string
+	}{
+		{"id of another harness", wire.AgentAccountDef{ID: "codex:a", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, "harness must be codex"},
+		{"no colon", wire.AgentAccountDef{ID: "btd", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, "<harness>:<name>"},
+		{"unknown harness", wire.AgentAccountDef{ID: "nope:a", Harness: "nope", Provider: wire.ProviderCustom, Login: wire.AccountLoginSubscription}, "not known"},
+		{"secret on a subscription", wire.AgentAccountDef{ID: "claude:a", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription, SecretKey: "K"}, "no secret key"},
+		{"no secret key", oauthDef("claude:a", ""), "env key of the secret"},
+		{"url with a query", func() wire.AgentAccountDef {
+			d := oauthDef("claude:a", "CLAUDE_CODE_OAUTH_TOKEN")
+			d.BaseURL = "https://x.example.com/?k=v"
+			return d
+		}(), "base URL"},
+		{"env row of the account", func() wire.AgentAccountDef {
+			d := oauthDef("claude:a", "CLAUDE_CODE_OAUTH_TOKEN")
+			d.Env = []wire.AgentEnvVar{{Key: "CLAUDE_CODE_OAUTH_TOKEN", Secret: true}}
+			return d
+		}(), "sets CLAUDE_CODE_OAUTH_TOKEN already"},
+	} {
+		_, err := f.defs.Put(c.def, person)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if recs, _ := f.oplog.Records("agent-accounts"); len(recs) != 0 {
+		t.Errorf("records = %v", recs)
+	}
+}
+
+func TestDefsPutStale(t *testing.T) {
+	f := newDefs(t)
+	def := oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
+	f.defs.Put(def, person)
+	f.now = t0.Add(time.Hour)
+	def.Label = "B"
+	f.defs.Put(def, person)
+	def.Label, def.UpdatedAt = "C", t0
+	if _, err := f.defs.Put(def, person); !errors.Is(err, ErrStale) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDefsRemoveInUse(t *testing.T) {
+	f := newDefs(t)
+	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	f.putAgent("claude-btd", "claude:btd")
+	f.putAgent("other", "claude:btd")
+	err := f.defs.Remove("claude:btd", person)
+	if !errors.Is(err, ErrInUse) || !strings.Contains(err.Error(), "claude-btd, other") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok, _ := f.oplog.Record("agent-accounts", "claude:btd"); !ok {
+		t.Fatal("the account is gone")
+	}
+	if err := f.defs.Remove("claude:none", person); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+type secretGroup struct{}
+
+func (secretGroup) Snapshot() (wire.Group, bool) { return wire.Group{ID: "g", Home: self}, true }
+func (secretGroup) Self() wire.GroupMember       { return wire.GroupMember{Machine: self} }
+
+func TestDefsRemoveDropsSecrets(t *testing.T) {
+	f := newDefs(t)
+	dir := t.TempDir()
+	vault := agentsecret.NewKeychain(nil, "", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound })
+	secrets, err := agentsecret.NewStore(vault, filepath.Join(dir, "index.json"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := agentsecret.NewHome(secrets, secretGroup{}, f.oplog, nil, nil)
+	f.oplog.OnApply(home.Forget)
+	ctx := context.Background()
+	for _, k := range [][2]string{{"claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"}, {"claude:other", "CLAUDE_CODE_OAUTH_TOKEN"}} {
+		if _, err := secrets.Set(ctx, "account", k[0], k[1], "v", []string{"claude"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	if err := f.defs.Remove("claude:btd", person); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := secrets.Value(ctx, "account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"); ok {
+		t.Fatal("the secret of the removed account is still there")
+	}
+	if _, ok := secrets.Value(ctx, "account", "claude:other", "CLAUDE_CODE_OAUTH_TOKEN"); !ok {
+		t.Fatal("the secret of another account is gone")
+	}
+}
+
+func TestDefsEvents(t *testing.T) {
+	f := newDefs(t)
+	def := wire.AgentAccountDef{ID: "claude:zai", Harness: "claude", Provider: wire.ProviderZAI, Login: wire.AccountLoginAPIKey, SecretKey: "ANTHROPIC_AUTH_TOKEN",
+		BaseURL: "https://api.z.ai/api/anthropic", Models: map[string]string{"opus": "glm-4.6"}}
+	f.defs.Put(def, person)
+	f.now = t0.Add(time.Minute)
+	def.BaseURL, def.Models = "https://proxy.example.com/api", map[string]string{"opus": "glm-4.7"}
+	f.defs.Put(def, server.Who{Type: wire.ActorAgent, Name: "claude/s1", Via: "cli@mba", Machine: "mba"})
+	if _, err := f.defs.Put(def, person); err != nil { // no change: no row
+		t.Fatal(err)
+	}
+	f.now = t0.Add(2 * time.Minute)
+	if err := f.defs.Remove("claude:zai", person); err != nil {
+		t.Fatal(err)
+	}
+	rows := f.ledger.rows()
+	if len(rows) != 3 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	pl := func(i int) map[string]any {
+		var m map[string]any
+		_ = json.Unmarshal(rows[i].Payload, &m)
+		return m
+	}
+	if rows[0].Kind != "account.changed" || pl(0)["action"] != "created" || pl(0)["fields"] != nil || pl(0)["provider"] != "zai" ||
+		rows[0].ID != "account:claude:zai:"+itoa(t0.UnixMilli()) {
+		t.Errorf("created = %+v %s", rows[0], rows[0].Payload)
+	}
+	if rows[1].ActorType != wire.ActorAgent || rows[1].Actor != "claude/s1" || rows[1].Via != "cli@mba" || pl(1)["action"] != "saved" ||
+		!slices.Equal(strs(pl(1)["fields"]), []string{"baseUrl", "models"}) || rows[1].Summary != "Account claude:zai saved (baseUrl, models)" {
+		t.Errorf("saved = %+v %s", rows[1], rows[1].Payload)
+	}
+	if rows[2].Kind != "account.removed" || !strings.HasPrefix(rows[2].ID, "account:claude:zai:rm:") {
+		t.Errorf("removed = %+v", rows[2])
+	}
+	for _, r := range rows {
+		if strings.Contains(string(r.Payload)+r.Summary, "proxy.example.com") || strings.Contains(string(r.Payload)+r.Summary, "glm-4") {
+			t.Errorf("a row holds a value: %+v %s", r, r.Payload)
+		}
+	}
+}
+
+func strs(v any) []string {
+	var out []string
+	l, _ := v.([]any)
+	for _, x := range l {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func TestDefsListAndGet(t *testing.T) {
+	f := newDefs(t)
+	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	f.defs.Put(wire.AgentAccountDef{ID: "claude:personal", Harness: "claude", Provider: wire.ProviderAnthropic, Login: wire.AccountLoginSubscription}, person)
+	f.putAgent("claude-btd", "claude:btd")
+	f.keys.set("account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
+	f.keys.set("account", "claude:personal", "X")
+	f.keys.set("shared", "claude", "Y")
+	list, err := f.defs.List()
+	if err != nil || len(list) != 2 || list[0].Def.ID != "claude:btd" || list[1].Def.ID != "claude:personal" {
+		t.Fatalf("list = %+v %v", list, err)
+	}
+	btd := list[0]
+	if !slices.Equal(btd.Agents, []string{"claude-btd"}) || len(btd.Secrets) != 1 || btd.Secrets[0].Key != "CLAUDE_CODE_OAUTH_TOKEN" ||
+		len(btd.Env) != 1 || !btd.Env[0].Secret || btd.Env[0].Value != nil || btd.Observed == nil {
+		t.Fatalf("view = %+v", btd)
+	}
+	if v, err := f.defs.Get("claude:personal"); err != nil || v.Def.ID != "claude:personal" || len(v.Agents) != 0 {
+		t.Fatalf("get = %+v %v", v, err)
+	}
+	if _, err := f.defs.Get("claude:none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get missing: %v", err)
+	}
+}

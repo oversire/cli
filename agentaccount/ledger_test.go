@@ -435,3 +435,35 @@ func TestSecretsJoinTheMerge(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+func TestPageHasDefined(t *testing.T) {
+	f := newDefs(t)
+	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
+	f.keys.set("account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
+	tok := wire.AgentAccount{ID: "claude-tok", Harness: "claude", Login: wire.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: wire.AgentSourceProbe,
+		Origins: []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:btd", Key: "CLAUDE_CODE_OAUTH_TOKEN"}}}
+	f.ledger.SetSecrets([]wire.AgentAccount{tok})
+	f.ledger.merge("mini", loginRow("mini", t0, fiveHour(10, nil)))
+	p := f.ledger.Page()
+	if len(p.Defined) != 1 || p.Defined[0].Def.ID != "claude:btd" || len(p.Defined[0].Observed) != 1 || p.Defined[0].Observed[0] != "claude-tok" || len(p.Defined[0].Secrets) != 1 {
+		t.Fatalf("defined = %+v", p.Defined)
+	}
+	linked := map[string]string{}
+	for _, a := range p.Accounts {
+		linked[a.ID] = a.Defined
+	}
+	if len(linked) != 2 || linked["claude-tok"] != "claude:btd" || linked[acctID] != "" {
+		t.Fatalf("accounts = %v", linked)
+	}
+	// The usage routes read the same links.
+	if id, ok := f.ledger.Defined("claude-tok"); !ok || id != "claude:btd" {
+		t.Fatalf("Defined = %q %v", id, ok)
+	}
+	if _, ok := f.ledger.Defined(acctID); ok {
+		t.Fatal("a login with no defined account got a link")
+	}
+	// The page of a ledger with no source has no defined list.
+	if p := newTestLedger(t).Page(); p.Defined != nil {
+		t.Fatalf("defined = %+v", p.Defined)
+	}
+}

@@ -52,6 +52,7 @@ type Routes struct {
 	http    Doer
 	clock   func() time.Time
 	human   func() string
+	fwd     Wrapper
 }
 
 // NewRoutes takes a nil secrets until home reads the token secrets. human gives the user name of an ack or a
@@ -149,6 +150,20 @@ func (r *Routes) read(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), readLimit)
 	defer cancel()
 	server.WriteJSON(w, http.StatusOK, r.book.ReadNow(ctx))
+}
+
+// ReadMachine reads the accounts of one machine now: this machine in process, another one through its read route.
+func (r *Routes) ReadMachine(ctx context.Context, machine string) (wire.AgentAccountReport, error) {
+	if machine == r.group.Self().Machine {
+		ctx, cancel := context.WithTimeout(ctx, readLimit)
+		defer cancel()
+		return r.book.ReadNow(ctx), nil
+	}
+	base, token, ok := r.group.MemberEndpoint(machine)
+	if !ok {
+		return wire.AgentAccountReport{}, fmt.Errorf("agentaccount: no route to %s", machine)
+	}
+	return r.ask(ctx, machine, base, token)
 }
 
 // Refresh reads the accounts of home and of each other member now, and merges them. A member that does not

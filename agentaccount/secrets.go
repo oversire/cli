@@ -1,6 +1,7 @@
 package agentaccount
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -270,4 +271,84 @@ func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 		return
 	}
 	st.row, st.readAt = &row, now
+}
+
+// Probe reads a defined account with its env in the env of the child: the plain rows and the secret values of home.
+// An API key login has no numbers and starts no child. The error holds no value. A nil row means that the account has no id.
+func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError) {
+	now := r.clock()
+	plain, keys := def.StartEnv()
+	env := plain
+	values := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v, ok := r.secrets.Value(ctx, wire.AgentSecretAccount, def.ID, k)
+		if !ok {
+			return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: fmt.Sprintf("%s has no value for %s of %s.", r.machine(), k, def.ID)}
+		}
+		env[k] = v
+		values = append(values, k+"="+v)
+	}
+	scrub := newScrubber(append(slices.Clone(r.environ), values...))
+	a := agentwire.Account{Harness: agentwire.Harness(def.Harness), Login: agentwire.LoginToken}
+	if def.Login == wire.AccountLoginAPIKey {
+		a.Login = agentwire.LoginAPIKey
+	}
+	if t, ok := agentwire.TokenAccount(a.Harness, map[string]string{def.SecretKey: env[def.SecretKey]}); ok {
+		a.ID, a.Login = t.ID, t.Login
+	}
+	origin := []wire.AgentAccountOrigin{{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: def.ID, Key: def.SecretKey}}
+	row := func(got agentwire.Account, err error) (*wire.AgentAccount, *wire.AgentAccountError) {
+		out, ok := toRow(got, err, nil, origin, r.machine(), wire.AgentSourceProbe, r.levelsNow(), now, scrub)
+		switch {
+		case ok:
+			return &out, out.Error
+		case err == nil:
+			return nil, nil
+		}
+		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: scrub.line(err.Error())}
+	}
+	if def.Login == wire.AccountLoginAPIKey {
+		out, e := row(a, agentwire.ErrLimitsUnavailable)
+		if out != nil {
+			out.Error.Message = "An API key login gets no limit numbers."
+		}
+		return out, e
+	}
+	var path string
+	ok := false
+	if r.bins != nil {
+		path, ok = r.bins.Binary(ctx, def.Harness)
+	}
+	if !ok {
+		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: fmt.Sprintf("Install %s on %s (home) to read this account.", def.Harness, r.machine())}
+	}
+	if r.probeHome != "" {
+		if err := os.MkdirAll(r.probeHome, 0o700); err != nil {
+			return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: "cannot make the probe folder"}
+		}
+	}
+	got, err := r.prober.Account(ctx, a.Harness, agentwire.ModelQuery{Binary: path, Home: r.probeHome, Env: env})
+	if err == nil {
+		got.ID = cmp.Or(a.ID, got.ID)
+		if got.Harness == "" {
+			got.Harness = a.Harness
+		}
+		if got.Login == "" || got.Login == agentwire.LoginUnknown {
+			got.Login = a.Login
+		}
+		return row(got, nil)
+	}
+	switch {
+	case errors.Is(err, agentwire.ErrUnsupported):
+		err = agentwire.ErrUnsupported
+	case errors.Is(err, agentwire.ErrLimitsUnavailable):
+		err = agentwire.ErrLimitsUnavailable
+	}
+	return row(a, err)
+}
+
+func (r *SecretReader) levelsNow() wire.AgentLimitLevels {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.levels
 }

@@ -36,6 +36,12 @@ type LedgerOptions struct {
 	Log     *slog.Logger
 }
 
+// DefinedSource gives the defined accounts and the links to them (*Defs).
+type DefinedSource interface {
+	List() ([]wire.AgentAccountView, error)
+	Links() map[string]string
+}
+
 // Ledger is the list of the agent accounts on home: the merged rows, the levels, the acks and the use history.
 type Ledger struct {
 	path    string
@@ -45,6 +51,8 @@ type Ledger struct {
 	http    Doer
 	clock   func() time.Time
 	log     *slog.Logger
+
+	defined DefinedSource
 
 	mu       sync.Mutex
 	st       state
@@ -114,11 +122,47 @@ func (l *Ledger) SetSecrets(rows []wire.AgentAccount) {
 	}
 }
 
-// Page gives the accounts, the acks that still hold, the levels and the home.
+// SetDefined sets the source of the defined accounts. Call it before the first Page.
+func (l *Ledger) SetDefined(d DefinedSource) { l.defined = d }
+
+// Page gives the accounts, the acks that still hold, the levels, the home and the defined accounts.
 func (l *Ledger) Page() wire.AgentAccountsPage {
 	l.mu.Lock()
+	page := l.pageLocked()
+	l.mu.Unlock()
+	if l.defined == nil {
+		return page
+	}
+	views, err := l.defined.List()
+	if err != nil {
+		l.log.Warn("agentaccount: cannot read the defined accounts", "err", err)
+		return page
+	}
+	page.Defined = views
+	for i, a := range page.Accounts {
+		for _, v := range views {
+			if slices.Contains(v.Observed, a.ID) {
+				page.Accounts[i].Defined = v.Def.ID
+			}
+		}
+	}
+	return page
+}
+
+// Observed gives the merged accounts, with no link to a defined account.
+func (l *Ledger) Observed() []wire.AgentAccount {
+	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.pageLocked()
+	return slices.Clone(l.accounts)
+}
+
+// Defined gives the defined account that the observed account links to (events.AccountLinks).
+func (l *Ledger) Defined(observed string) (string, bool) {
+	if l.defined == nil {
+		return "", false
+	}
+	id, ok := l.defined.Links()[observed]
+	return id, ok
 }
 
 func (l *Ledger) pageLocked() wire.AgentAccountsPage {

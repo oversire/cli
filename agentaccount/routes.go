@@ -17,14 +17,24 @@ const (
 
 var windowRefRE = regexp.MustCompile(`^[a-z_]+(/[^/:\s]{1,64})?$`)
 
+// WithForward makes a member forward the user routes to home. Without it, a member answers 409 with the home name.
+func (r *Routes) WithForward(f Wrapper) *Routes {
+	r.fwd = f
+	return r
+}
+
 // userRoutes are the routes of the app and the CLI. Only home answers them.
 func (r *Routes) userRoutes() []server.Route {
+	home := r.home
+	if r.fwd != nil {
+		home = r.fwd.Wrap
+	}
 	return []server.Route{
-		{Pattern: "GET /v1/agent-accounts", Access: server.Member, Handle: r.home(r.list)},
+		{Pattern: "GET /v1/agent-accounts", Access: server.Member, Handle: home(r.list)},
 		{Pattern: "POST /v1/agent-accounts/ack", Access: server.Member,
-			Handle: server.RefuseDaemon("only an app or the CLI acknowledges", r.home(r.ack))},
+			Handle: server.RefuseDaemonUnlessForwarded("only an app or the CLI acknowledges", home(r.ack))},
 		{Pattern: "PUT /v1/agent-accounts/levels", Access: server.Member,
-			Handle: server.RefuseDaemon("only an app or the CLI changes the levels", r.home(r.levels))},
+			Handle: server.RefuseDaemonUnlessForwarded("only an app or the CLI changes the levels", home(r.levels))},
 	}
 }
 
@@ -101,6 +111,9 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 	machine := cmp.Or(c.Machine, c.Name)
 	if c.Loopback || machine == "" {
 		machine = r.group.Self().Machine
+	}
+	if via == "" {
+		via = server.ForwardedVia(req)
 	}
 	if via == "" {
 		via = "app@" + machine
