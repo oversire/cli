@@ -88,6 +88,32 @@ func TestAgentRoutes(t *testing.T) {
 	}
 }
 
+func TestAllAgentsEnvRoute(t *testing.T) {
+	f := newFixture(t)
+	srv := serve(t, f.catalog, nil, loopback)
+	if code, body := send(t, srv.URL, "PUT", "/v1/agents/%2A", `{"env":[{"key":"GIT_AUTHOR_NAME","value":"Ada"},{"key":"GH_TOKEN","secret":true}]}`); code != 200 {
+		t.Fatalf("put * = %d %s", code, body)
+	}
+	if code, body := send(t, srv.URL, "PUT", "/v1/agents/*", `{"cli":"claude","env":[]}`); code != 400 || !strings.Contains(body, "only env rows") {
+		t.Fatalf("put * with a cli = %d %s", code, body)
+	}
+	code, body := send(t, srv.URL, "GET", "/v1/agents/*", "")
+	var v wire.AgentView
+	if err := json.Unmarshal([]byte(body), &v); code != 200 || err != nil || len(v.Def.Env) != 2 || v.Def.UpdatedAt.IsZero() {
+		t.Fatalf("get * = %d %s", code, body)
+	}
+	_, body = send(t, srv.URL, "GET", "/v1/agents", "")
+	if strings.Contains(body, `"name":"*"`) {
+		t.Fatalf("the list has *: %s", body)
+	}
+	if code, _ := send(t, srv.URL, "DELETE", "/v1/agents/*", ""); code != 204 {
+		t.Fatalf("delete * = %d", code)
+	}
+	if code, _ := send(t, srv.URL, "GET", "/v1/agents/*", ""); code != 404 {
+		t.Fatalf("get * after delete = %d", code)
+	}
+}
+
 func TestAgentRoutesHumanOnly(t *testing.T) {
 	f := newFixture(t)
 	srv := serve(t, f.catalog, nil, loopback)

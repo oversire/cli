@@ -300,7 +300,8 @@ func TestCatalogListAndGet(t *testing.T) {
 	if _, err := f.catalog.Get("zz"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get: %v", err)
 	}
-	if _, err := f.catalog.Get("*"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("get *: %v", err)
+	// The app reads the env of all agents by its name.
+	if v, err := f.catalog.Get("*"); err != nil || v.Def.Name != "*" {
+		t.Fatalf("get * = %+v %v", v, err)
 	}
 }

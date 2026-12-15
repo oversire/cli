@@ -126,7 +126,7 @@ func (c *Catalog) Get(name string) (wire.AgentView, error) {
 
 func (c *Catalog) read(name string) (wire.AgentDef, bool, error) {
 	rec, ok, err := c.store.Record(wire.CollectionAgents, name)
-	if err != nil || !ok || name == wire.AllAgents {
+	if err != nil || !ok {
 		return wire.AgentDef{}, false, err
 	}
 	var d wire.AgentDef
@@ -190,10 +190,11 @@ func (c *Catalog) Put(d wire.AgentDef, by server.Who) (wire.AgentView, error) {
 	if err := c.write(d.Name, &d, now); err != nil {
 		return wire.AgentView{}, err
 	}
-	action, summary := "saved", "Agent "+d.Name+" saved (shared)"
+	action := "saved"
 	if !had {
-		action, summary = "created", "Agent "+d.Name+" created (shared)"
+		action = "created"
 	}
+	summary := label(d.Name) + " " + action + " (shared)"
 	pl := map[string]any{"agent": d.Name, "scope": "shared", "action": action}
 	if len(fields) > 0 {
 		pl["fields"] = fields
@@ -221,7 +222,7 @@ func (c *Catalog) Remove(name string, by server.Who) error {
 		return err
 	}
 	c.add(by, wire.EventDraft{ID: "daemon:agent:" + name + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
-		Kind: wire.KindAgentRemoved, Summary: "Agent " + name + " removed (shared)",
+		Kind: wire.KindAgentRemoved, Summary: label(name) + " removed (shared)",
 		Payload: mustJSON(map[string]any{"agent": name, "scope": "shared"})})
 	return nil
 }
@@ -270,7 +271,7 @@ func (c *Catalog) check(d *wire.AgentDef) error {
 	case d.Name == "" || utf8.RuneCountInString(d.Name) > 200 || strings.ContainsFunc(d.Name, func(r rune) bool { return r == '/' || unicode.IsControl(r) }):
 		return invalid("The agent name has 1 to 200 characters, with no slash.")
 	case d.Name == wire.AllAgents:
-		return invalid("The name * is for the env of all agents. Use another name.")
+		return checkAllEnv(d)
 	}
 	if d.CLI != "" && !knownHarness(d.CLI) {
 		return invalid("The cli %s is not a known harness.", d.CLI)
@@ -327,6 +328,28 @@ func (c *Catalog) check(d *wire.AgentDef) error {
 		}
 	}
 	return nil
+}
+
+// checkAllEnv checks the record * (the env of all agents): env rows only.
+func checkAllEnv(d *wire.AgentDef) error {
+	if d.CLI != "" || d.Command != "" || d.Account != "" || d.Model != "" || d.Effort != "" || d.Mode != "" || len(d.Flags) > 0 || len(d.RunsOn) > 0 {
+		return invalid("The env of all agents has only env rows.")
+	}
+	if len(d.Env) > wire.MaxEnvVars {
+		return invalid("The env of all agents has at most %d rows.", wire.MaxEnvVars)
+	}
+	if p := wire.EnvProblems(d.Env, "agent"); len(p) > 0 {
+		return invalid("%s", p[0])
+	}
+	return nil
+}
+
+// label names an agent in an event summary.
+func label(name string) string {
+	if name == wire.AllAgents {
+		return "The env for all agents"
+	}
+	return "Agent " + name
 }
 
 func knownHarness(s string) bool {

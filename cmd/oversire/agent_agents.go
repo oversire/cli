@@ -32,6 +32,7 @@ const (
 	agentTestLine = `  oversire agent test NAME [--json]                    run one short turn with the env of the account of an agent
 `
 	agentNote = `NAME is the name of an agent. ACCOUNT is the full id (claude:btd) or the name after the colon (btd).
+The agent * is the env of all agents: only --env, --env-secret and --unset-env apply to it.
 --flag adds a flag. --no-flags removes the flags first. --model "" clears a value. A secret value is set with: oversire agent secret set.
 `
 )
