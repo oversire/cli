@@ -70,6 +70,14 @@ Usage:
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an item by phase
+  oversire item time <KEY> [--tree] [--wall] [--spans] [--agent main|ID] [--since T] [--until T] [--json]
+                                                       show the agent time of an item: model, machine, remote, you, tools
+  oversire item time tie <KEY> --session S [--agent main|ID] [--since T] [--until T] [--json]
+                                                       tie the time of a session, or one agent of it, to an item by hand
+  oversire item time untie --session S [--agent main|ID] [--since T] [--until T] [--json]
+                                                       remove the manual tie; the inferred rules tie the time again
+  oversire item time untied [--project P] [--repo R] [--days N] [--limit N] [--json]
+                                                       list the sessions with the most untied agent time
   oversire intake create --project P --title T [--body-file F|-] [--priority X]
                                                        make an intake item and print its key
   oversire intake list [--project P] [--status pending|snoozed|all] [--detail] [--limit N]

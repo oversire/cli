@@ -31,6 +31,14 @@ Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
 )
 
 func (c *cli) itemTime(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "tie", "untie":
+			return c.itemTimeTie(ctx, args[1:], args[0] == "untie")
+		case "untied":
+			return c.itemTimeUntied(ctx, args[1:])
+		}
+	}
 	usage := "usage:\n" + itemTimeLine + "\n" + itemTimeFlags
 	fs := flag.NewFlagSet("item time", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

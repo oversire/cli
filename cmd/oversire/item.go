@@ -48,6 +48,9 @@ const itemUsage = `usage:
   oversire item context <KEY>
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
 ` + itemTimeLine + `
+` + itemTimeTieLine + `
+` + itemTimeUntieLine + `
+` + itemTimeUntiedLine + `
   oversire item favorite <KEY> [--off]
   oversire item read <KEY>
   oversire item epic <KEY> <EPIC|none>
@@ -953,6 +956,12 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
                                                        show the tokens of an item by phase
 ` + itemTimeLine + `
                                                        show the agent time of an item: model, machine, remote, you, tools
+` + itemTimeTieLine + `
+                                                       tie the time of a session, or one agent of it, to an item by hand
+` + itemTimeUntieLine + `
+                                                       remove the manual tie; the inferred rules tie the time again
+` + itemTimeUntiedLine + `
+                                                       list the sessions with the most untied agent time
   oversire item favorite <KEY> [--off]                 add the item to Favorites, or remove it
   oversire item read <KEY>                             clear the unread mark (a human only)
   oversire item epic <KEY> <EPIC|none>                 put the item in an epic, or take it out

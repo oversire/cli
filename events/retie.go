@@ -142,9 +142,30 @@ type tieChange struct {
 }
 
 func (s *Store) retieSession(ctx context.Context, d *retieData, session string, cut time.Time) (spanN, usageN int, err error) {
+	p, err := s.planSession(ctx, d, session, cut, nil)
+	if err != nil || p == nil || len(p.spanChanges)+len(p.usageChanges) == 0 {
+		return 0, 0, err
+	}
+	if err := s.writeTies(ctx, d, p.spanChanges, p.usageChanges); err != nil {
+		return 0, 0, err
+	}
+	return len(p.spanChanges), len(p.usageChanges), nil
+}
+
+// tiePlan holds the rows of one session and the tie changes that the rules give.
+type tiePlan struct {
+	spans        []wire.AgentSpan
+	usage        []usageTie
+	spanChanges  []tieChange
+	usageChanges []tieChange
+}
+
+// planSession applies the rules to the session, with the stored manual rows and then extra. It writes nothing.
+// It gives nil when the session has no span, or when its last span ended before cut.
+func (s *Store) planSession(ctx context.Context, d *retieData, session string, cut time.Time, extra []agenttie.Manual) (*tiePlan, error) {
 	spans, _, _, err := s.Spans(ctx, SpanFilter{Session: session})
 	if err != nil || len(spans) == 0 {
-		return 0, 0, err
+		return nil, err
 	}
 	var last time.Time
 	for _, sp := range spans {
@@ -153,18 +174,19 @@ func (s *Store) retieSession(ctx context.Context, d *retieData, session string, 
 		}
 	}
 	if last.Before(cut) {
-		return 0, 0, nil
+		return nil, nil
 	}
 	in := agenttie.Session{Spans: spans, Epics: d.epics, Homes: d.ep, Tasks: map[string]string{}}
 	if in.Actions, err = s.sessionActions(ctx, spans[0].Harness+" "+session); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	if in.Manual, err = s.sessionManual(ctx, session); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
+	in.Manual = append(in.Manual, extra...)
 	usage, err := s.sessionUsage(ctx, session)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	for _, u := range usage {
 		if u.subagent != "" && u.task != "" && in.Tasks[u.subagent] == "" {
@@ -179,7 +201,7 @@ func (s *Store) retieSession(ctx context.Context, d *retieData, session string, 
 	for _, c := range changes {
 		final[c.ID] = tieChange{c.ID, c.Item, c.Tie}
 	}
-	var uchanges []tieChange
+	p := &tiePlan{spans: spans, usage: usage}
 	for _, u := range usage {
 		if (u.item != "" && u.tie == "") || (u.tie.Fixed() && u.tie != wire.TieManual) {
 			continue
@@ -189,20 +211,14 @@ func (s *Store) retieSession(ctx context.Context, d *retieData, session string, 
 			to = holder(spans, final, u)
 		}
 		if to.item != u.item || to.tie != u.tie {
-			uchanges = append(uchanges, tieChange{u.id, to.item, to.tie})
+			p.usageChanges = append(p.usageChanges, tieChange{u.id, to.item, to.tie})
 		}
 	}
-	if len(changes) == 0 && len(uchanges) == 0 {
-		return 0, 0, nil
-	}
-	schanges := make([]tieChange, len(changes))
+	p.spanChanges = make([]tieChange, len(changes))
 	for i, c := range changes {
-		schanges[i] = tieChange{c.ID, c.Item, c.Tie}
+		p.spanChanges[i] = tieChange{c.ID, c.Item, c.Tie}
 	}
-	if err := s.writeTies(ctx, d, schanges, uchanges); err != nil {
-		return 0, 0, err
-	}
-	return len(changes), len(uchanges), nil
+	return p, nil
 }
 
 // holder gives the tie of the shortest counted span of the lane of u that holds its time, or no tie.
@@ -291,9 +307,11 @@ func (s *Store) sessionActions(ctx context.Context, actor string) ([]agenttie.Ac
 // manualPayload is the payload of item.time_tied and item.time_untied.
 type manualPayload struct {
 	Session string `json:"session"`
-	Agent   string `json:"agent"`
-	Since   string `json:"since"`
-	Until   string `json:"until"`
+	Agent   string `json:"agent,omitempty"`
+	Since   string `json:"since,omitempty"`
+	Until   string `json:"until,omitempty"`
+	Spans   int    `json:"spans"`
+	Usage   int    `json:"usage"`
 }
 
 // sessionManual gives the manual tie rows of the session in row order.

@@ -134,7 +134,7 @@ func (r *Routes) WithAccountLinks(l AccountLinks) *Routes {
 	return r
 }
 
-// sendHome sends a read of the home rows to home when this daemon is a member that is not home. It gives true when it answered.
+// sendHome sends a call on the home rows to home when this daemon is a member that is not home. It gives true when it answered.
 // A forwarded read that reaches a member gets 409.
 func (r *Routes) sendHome(w http.ResponseWriter, req *http.Request) bool {
 	if r.home == nil {
@@ -176,7 +176,11 @@ func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
 
 func (r *Routes) forwardHome(w http.ResponseWriter, req *http.Request, base, token, home string) {
 	noRoute := fmt.Sprintf("This machine cannot reach %s (home).", home)
-	out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, base+req.URL.Path, nil)
+	var body io.Reader
+	if req.ContentLength != 0 && req.Method != http.MethodGet {
+		body = http.MaxBytesReader(w, req.Body, maxBody)
+	}
+	out, err := http.NewRequestWithContext(req.Context(), req.Method, base+req.URL.Path, body)
 	if err != nil {
 		server.WriteError(w, http.StatusBadGateway, noRoute)
 		return
@@ -184,6 +188,15 @@ func (r *Routes) forwardHome(w http.ResponseWriter, req *http.Request, base, tok
 	out.URL.RawQuery = req.URL.RawQuery
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set(usageForwardedHeader, "1")
+	if ct := req.Header.Get("Content-Type"); ct != "" && body != nil {
+		out.Header.Set("Content-Type", ct)
+	}
+	if agent := req.Header.Get(server.AgentHeader); agent != "" {
+		out.Header.Set(server.AgentHeader, agent)
+	}
+	if c, _ := server.CallerFrom(req.Context()); c.Loopback && r.machine != "" {
+		out.Header.Set(server.ViaHeader, "cli@"+r.machine)
+	}
 	resp, err := r.client.Do(out)
 	if err != nil {
 		var dns *net.DNSError

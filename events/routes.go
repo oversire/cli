@@ -29,6 +29,8 @@ type Routes struct {
 	home     UsageHome
 	accounts AccountLinks
 	coster   UsageCoster
+	machine  string // this daemon, for server.WhoCalls
+	human    string // the user of this machine, the actor of a human tie row
 }
 
 // NewRoutes makes the routes. notify sends a frame to the WebSocket clients (server.Server.Notify).
@@ -55,7 +57,8 @@ func (r *Routes) Routes() []server.Route {
 	}
 	routes = append(routes, r.usageRoutes()...)
 	routes = append(routes, r.spanRoutes()...)
-	return append(routes, r.timeRoutes()...)
+	routes = append(routes, r.timeRoutes()...)
+	return append(routes, r.tieRoutes()...)
 }
 
 func (r *Routes) append(w http.ResponseWriter, req *http.Request) {

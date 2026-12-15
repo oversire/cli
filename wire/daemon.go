@@ -298,6 +298,7 @@ const (
 	FeatureAgentDefs        = "agent-defs"         // AgentDef.Account, Mode and Flags, the collection agent-accounts, the /v1/agents and /v1/agent-accounts/{id} routes and LaunchRequest.DefinedAccount
 	FeaturePrices           = "prices"             // the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price and cost=1 on GET /v1/usage
 	FeatureAgentTime        = "agent-time"         // the agent span routes: GET /v1/items/{key}/time and /spans
+	FeatureAgentTimeTie     = "agent-time-tie"     // POST /v1/spans/ties and GET /v1/spans/untied
 )
 
 // UpdateStatus is the last self-update check of a daemon.

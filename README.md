@@ -366,6 +366,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
 | `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
 | `oversire item time <KEY> [--tree] [--wall] [--spans] [--agent main\|ID] [--since T] [--until T] [--json]` | Show the agent time of an item: model, machine, remote, you and tools, the phases, the agents, the waits on you, the commands and the longest spans. `--tree` adds the sub-items (or the items of an epic) with one row for each item. `--wall` adds the wall time. `--spans` lists the spans. See "Agent time". |
+| `oversire item time tie <KEY> --session S [--agent main\|ID] [--since T] [--until T] [--json]` | Agent time: tie time by hand. Tie the time of a session, or of one agent of it, to an item. `--session` takes the id or its first 8 or more characters. With no bound, the window is the full session. See "Manual ties". |
+| `oversire item time untie --session S [--agent main\|ID] [--since T] [--until T] [--json]` | Agent time: remove a manual tie. The inferred rules tie the time again. |
+| `oversire item time untied [--project P] [--repo R] [--days N] [--limit N] [--json]` | Agent time: list the sessions with the most untied time, the largest first. |
 | `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
@@ -698,6 +701,15 @@ The `tie` of a span or a usage row tells how the daemon found its item (OVERSIRE
 - `carry`: the nearest tied span of the same agent, when the gap is less than 30 min. A subagent with no tied span carries from the main session.
 
 The rules run again 5 s after new spans, new usage rows, agent item rows or manual tie rows of a session (at most 1 min after the first). A new version of the rules runs once over all stored sessions; `<data>/retie.json` keeps the version. A home move also ends with a full pass. A usage row takes the item and the tie of the span with the same id, else of the shortest span of its agent that holds its time. Exact and manual ties never change. The pass skips a session whose last span ended more than 90 days ago, because the retention removed its clues. A member keeps the ties of its capture, and the pass sends no row to the outbox.
+
+#### Manual ties
+
+Two routes tie the time by hand and list the untied time (OVERSIRE-930). They go to home as the time routes do. A member sends the body and the header `X-OverSire-Agent` too. Access: member. The feature is `agent-time-tie`.
+
+| Route | Answer |
+| --- | --- |
+| `POST /v1/spans/ties` | Body `wire.AgentSpanTieRequest` (at most 4 KB). `item` is required unless `untie`; an untie takes no item. `session` is the harness session id, or a unique prefix of 8 or more characters. `agent` is empty (all agents), `main` or a subagent id. `since` and `until` are optional, and `since` must be before `until`. Home writes `item.time_tied` or `item.time_untied` (id `tie:<session>:<at ms>`, the actor of the call) and ties the session again. Answer `wire.AgentSpanTieResult`: the full session id and the count of the spans and the usage rows that changed and are now manual (for an untie: that were manual). The item of an untie is the manual item that it removed. 400 for a bad body, a short or shared prefix, or a session that ended more than 90 days ago. 404 for a session or an agent with no span. |
+| `GET /v1/spans/untied?project=&repo=&days=&limit=` | `wire.AgentUntiedPage`: the sessions with the most untied time since `days` (default 30, 1 to 365), the largest first, at most `limit` (default 20, at most 200). A span with no item and no parent item is untied. Each lane is flat with all its spans, so a tied span inside an untied span takes its time. `activeMs` counts all sessions that agree, also the ones after the limit. `project` keeps a session with tied spans of the project, or with a repo that has tied spans of it. `repo` keeps the untied spans of that repo. 400 for a bad value. |
 
 The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
