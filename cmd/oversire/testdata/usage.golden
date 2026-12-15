@@ -17,6 +17,10 @@ Usage:
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
   oversire join <host> <code>|-                        join the group of the member at host
+  oversire client pair <host> [-] [--name M] [--port N]
+                                                       pair this CLI with the daemon at host (a machine with no daemon)
+  oversire client status [--json]                      show the paired daemon, the device and the link
+  oversire client unpair                               revoke the device of this CLI and forget the link
   oversire orca pair | unpair | status [--json]        pair the live Orca view (the link goes on stdin)
   oversire digest --harness claude --session <id or file> [--markers]
                   [--source S] [--earlier N] [--full N] [--max-chars N]

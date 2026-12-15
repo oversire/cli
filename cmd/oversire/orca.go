@@ -80,5 +80,5 @@ const orcaHelp = `  oversire orca pair | unpair | status [--json]        pair th
 `
 
 func init() {
-	addFamily(family{name: "orca", order: 60, usage: orcaHelp, run: (*cli).orca})
+	addFamily(family{name: "orca", order: 60, usage: orcaHelp, run: (*cli).orca, local: true})
 }

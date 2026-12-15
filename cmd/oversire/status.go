@@ -31,6 +31,13 @@ type statusReport struct {
 	Runtimes  []string       `json:"runtimes"`
 	Serve     serveStatus    `json:"serve"`
 	Health    *healthStatus  `json:"health,omitempty"`
+	Client    *statusClient  `json:"client,omitempty"`
+}
+
+// statusClient is the client link of this CLI (see client.go).
+type statusClient struct {
+	Target string `json:"target"`
+	Device string `json:"device"`
 }
 
 // serveStatus comes from GET /v1/whoami of the running daemon. It is empty when the daemon does not answer.
@@ -107,6 +114,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if st.Connected && st.Device == cfg.Device && (r.Service.Running || !r.Service.Installed) {
 		r.Connected, r.Since = true, st.Since
 	}
+	if l, ok, _ := c.loadClientLink(); ok {
+		r.Client = &statusClient{Target: l.Target, Device: l.Device}
+	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(r, "", "  ")
 		fmt.Fprintln(c.out, string(b))
@@ -142,6 +152,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	if r.Serve.Group != "" {
 		fmt.Fprintf(c.out, "group:     %s (home %s)\n", r.Serve.Group, r.Serve.Home)
+	}
+	if r.Client != nil {
+		fmt.Fprintf(c.out, "client:    %s (device %s)\n", r.Client.Target, r.Client.Device)
 	}
 	if a := r.Serve.Alerts; a != nil {
 		line := a.State
@@ -224,8 +237,8 @@ const daemonHelp = `  oversire daemon run                                  run t
 `
 
 func init() {
-	addFamily(family{name: "daemon", order: 10, usage: daemonHelp, run: (*cli).daemon})
-	addFamily(family{name: "status", order: 15, run: (*cli).status})
+	addFamily(family{name: "daemon", order: 10, usage: daemonHelp, run: (*cli).daemon, local: true})
+	addFamily(family{name: "status", order: 15, run: (*cli).status, local: true})
 }
 
 // daemon runs the daemon commands.

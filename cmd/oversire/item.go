@@ -185,6 +185,9 @@ func (it *itemFlags) worktreeArgs(c *cli, a map[string]any) error {
 	if w != "" {
 		a["worktree"] = w
 		if filepath.IsAbs(w) {
+			if err := c.refuseFolder(); err != nil {
+				return err
+			}
 			a["machine"] = c.machine()
 		}
 	}

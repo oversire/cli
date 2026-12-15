@@ -54,6 +54,8 @@ type family struct {
 	usageFn func() string
 	// run does the command. Nil: main() runs the command before dispatch (digest, ticket, visor).
 	run func(c *cli, ctx context.Context, args []string) error
+	// local: the commands act on this machine, so they use the local daemon also in client mode.
+	local bool
 }
 
 // usageLines gives the usage lines of the family.
@@ -129,6 +131,10 @@ type cli struct {
 	level   *slog.LevelVar
 	cmds    *proc.Logged // the runner of the daemon commands; it writes a line for each one
 	secrets *secret.Store
+	// clientStore keeps the credential of client mode; nil makes the real one (see clientSecrets).
+	clientStore *secret.Store
+	// local: the command uses the local daemon also when this CLI is paired as a client.
+	local   bool
 	service *service.Manager
 	migrate func(context.Context) (migrate.Report, error)
 	exe     string
@@ -213,6 +219,7 @@ func main() {
 func (c *cli) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
 	if f, ok := families[cmd]; ok && f.run != nil {
+		c.local = c.local || f.local
 		return f.run(c, ctx, rest)
 	}
 	switch {
@@ -244,7 +251,7 @@ func exit(err error) {
 
 func digestCLI() *cli {
 	home, _ := os.UserHomeDir()
-	return &cli{out: os.Stdout, home: home}
+	return &cli{out: os.Stdout, home: home, local: true}
 }
 
 func newCLI() (*cli, error) {

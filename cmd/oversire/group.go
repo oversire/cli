@@ -19,7 +19,7 @@ import (
 )
 
 const groupUsage = `Usage:
-  oversire group show [--json]               show the machines and apps of the group
+  oversire group show [--json]               show the machines and the devices of the group
   oversire group invite                      make a join code for a new machine
   oversire join <host> <code>|-              join the group of the member at host
   oversire group requests                    list the open join requests
@@ -27,7 +27,7 @@ const groupUsage = `Usage:
   oversire group deny <id>                   deny a join request
   oversire group request-code                make a code that a member uses to add this machine
   oversire group admit <machine> <code>      add the machine that shows code
-  oversire group remove <machine|deviceId>   remove a machine or an app
+  oversire group remove <machine|deviceId>   remove a machine, an app or a CLI
   oversire group home <machine>              move home to a member
   oversire group rotate                      make a new group secret
   oversire group peers [--json]              list the daemons that answer on the tailnet
@@ -182,7 +182,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		return &exitError{2, err}
 	}
 	var g wire.Group
-	if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &g); err != nil {
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -203,14 +203,19 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		}
 		fmt.Fprintf(c.out, "  %s  %s%s%s\n", m.Machine, group.Endpoint(m.Host, m.Port), mark, seen)
 	}
-	apps := 0
-	for _, dev := range g.Devices {
-		if dev.Kind == wire.DeviceApp {
-			if apps == 0 {
-				fmt.Fprintln(c.out, "apps:")
+	if len(g.Devices) > 0 {
+		fmt.Fprintln(c.out, "devices:")
+		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+		for _, dev := range g.Devices {
+			seen := "never"
+			if dev.LastSeen != nil {
+				seen = "seen " + dev.LastSeen.Local().Format(time.DateTime)
 			}
-			apps++
-			fmt.Fprintf(c.out, "  %s  %s\n", dev.DeviceID, dev.Name)
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,
+				dev.IssuedAt.Local().Format(time.DateTime), seen)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
 		}
 	}
 	if g.Cloud != nil {
@@ -222,7 +227,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 // groupRemove removes a member by machine name, else a device by id.
 func (c *cli) groupRemove(ctx context.Context, d daemonClient, target string) error {
 	var g wire.Group
-	if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &g); err != nil {
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
 	path := "/v1/group/devices/" + url.PathEscape(target)
@@ -281,5 +286,5 @@ const joinHelp = `  oversire join <host> <code>|-                        join th
 
 func init() {
 	addFamily(family{name: "group", order: 40, usage: groupHelp, run: (*cli).group})
-	addFamily(family{name: "join", order: 50, usage: joinHelp, run: (*cli).join})
+	addFamily(family{name: "join", order: 50, usage: joinHelp, run: (*cli).join, local: true})
 }

@@ -133,11 +133,14 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	} else {
 		call["account"] = *account
 	}
-	wd, err := c.workdir()
-	if err != nil {
-		return err
+	// The app on the paired daemon cannot use a folder of this machine.
+	if c.clientTarget() == "" {
+		wd, err := c.workdir()
+		if err != nil {
+			return err
+		}
+		call["cwd"] = wd
 	}
-	call["cwd"] = wd
 
 	res, err := c.callApp(ctx, f, "vendor.run", call)
 	if err != nil {

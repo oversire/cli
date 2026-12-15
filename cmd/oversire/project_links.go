@@ -108,6 +108,9 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 		case "none":
 			set1["root"] = ""
 		default:
+			if err := c.refuseFolder(); err != nil {
+				return err
+			}
 			abs, err := filepath.Abs(expandHome(strings.TrimSpace(root)))
 			if err != nil {
 				return f.usage(projectUsage, err)

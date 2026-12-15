@@ -15,7 +15,8 @@ const spanReportWait = time.Second
 // the daemon gives the span the agent of the shell span that holds it. A failure changes nothing.
 func (c *cli) reportSpan(ctx context.Context, kind wire.SpanKind, sub, name, host string, start, end time.Time) {
 	session := c.env("CLAUDE_CODE_SESSION_ID")
-	if session == "" {
+	// In client mode the session is on this machine, not on the paired daemon.
+	if session == "" || c.clientTarget() != "" {
 		return
 	}
 	d, err := c.daemonClient()

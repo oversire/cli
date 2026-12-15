@@ -255,6 +255,9 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if *session == "" {
 		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID.")}
 	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
 	key := strings.ToUpper(pos[0])
 	wd, err := c.workdir()
 	if err != nil {

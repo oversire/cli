@@ -172,6 +172,9 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	if c.env("OVERSIRE_VERIFY") == "off" {
 		return c.verifyDirect(ctx, argv)
 	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
 	dir := c.wd
 	if dir == "" {
 		var err error

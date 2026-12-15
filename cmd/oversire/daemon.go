@@ -23,12 +23,18 @@ import (
 	"github.com/oversire/cli/worker"
 )
 
-// daemonClient calls the loopback API of the local daemon.
+// daemonClient calls the loopback API of the local daemon, or the paired daemon of a CLI in client mode.
 type daemonClient struct {
 	base    string
 	http    *http.Client
 	maxBody int64  // the largest answer; 0 is 1 MiB
 	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
+	// Client mode only: the credential, the paired daemon, the host of the pair and the other bases of the daemon.
+	token  string
+	target string
+	host   string
+	alts   []string
+	moved  func(base string) // an alt answered; nil does nothing
 }
 
 // daemonError is a failed daemon call. Status 0: the daemon did not answer.
@@ -47,7 +53,18 @@ func (e *daemonError) Unwrap() error {
 	return nil
 }
 
+// daemonClient gives the paired daemon when this CLI has a client link (see client.go), else the local daemon.
+// A local family and OVERSIRE_CLIENT=off always use the local daemon.
 func (c *cli) daemonClient() (daemonClient, error) {
+	if c.clientOn() {
+		link, token, ok, err := c.clientLink()
+		if err != nil {
+			return daemonClient{}, err
+		}
+		if ok {
+			return c.remoteClient(link, token), nil
+		}
+	}
 	cfg, _, err := c.paths.LoadConfig()
 	if err != nil {
 		return daemonClient{}, err
@@ -56,27 +73,84 @@ func (c *cli) daemonClient() (daemonClient, error) {
 	return daemonClient{base: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), http: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
-// call sends body as JSON and decodes the answer into out.
-func (d daemonClient) call(ctx context.Context, method, path string, body, out any) error {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		rd = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, d.base+path, rd)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
+// clientTransport dials a paired daemon with a short timeout, so that the next base gets its turn.
+var clientTransport = func() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	return t
+}()
+
+// authorize adds the agent and the credential of the CLI to req.
+func (d daemonClient) authorize(req *http.Request) {
 	if d.agent != "" {
 		req.Header.Set(server.AgentHeader, d.agent)
 	}
-	resp, err := d.http.Do(req)
+	if d.token != "" {
+		req.Header.Set("Authorization", "Bearer "+d.token)
+	}
+}
+
+// noAnswer is the error when the daemon does not answer.
+func (d daemonClient) noAnswer() *daemonError {
+	if d.target != "" {
+		return &daemonError{Msg: fmt.Sprintf("%s does not answer at %s. Make sure that Tailscale is on and the daemon runs on %s. Run: oversire client status",
+			d.target, strings.TrimPrefix(d.base, "http://"), d.target)}
+	}
+	return &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(d.base, "http://"))}
+}
+
+// dialFailed is true when the request did not reach the daemon, so another base can take it.
+func dialFailed(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// do sends the request to the base, then to each alt while the dial fails.
+func (d daemonClient) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	hc := d.http
+	if d.target != "" && hc.Transport == nil {
+		cp := *hc
+		cp.Transport = clientTransport
+		hc = &cp
+	}
+	var err error
+	for i, base := range append([]string{d.base}, d.alts...) {
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(body)
+		}
+		req, rerr := http.NewRequestWithContext(ctx, method, base+path, rd)
+		if rerr != nil {
+			return nil, rerr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		d.authorize(req)
+		var resp *http.Response
+		if resp, err = hc.Do(req); err == nil {
+			if i > 0 && d.moved != nil {
+				d.moved(base)
+			}
+			return resp, nil
+		}
+		if !dialFailed(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, err
+}
+
+// call sends body as JSON and decodes the answer into out.
+func (d daemonClient) call(ctx context.Context, method, path string, body, out any) error {
+	var b []byte
+	if body != nil {
+		var err error
+		if b, err = json.Marshal(body); err != nil {
+			return err
+		}
+	}
+	resp, err := d.do(ctx, method, path, b)
 	if err != nil {
-		return &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(d.base, "http://"))}
+		return d.noAnswer()
 	}
 	defer resp.Body.Close()
 	limit := int64(1 << 20)
@@ -88,10 +162,21 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 		var e struct {
 			Error string `json:"error"`
 		}
+		de := &daemonError{Status: resp.StatusCode}
 		if json.Unmarshal(data, &e) == nil && e.Error != "" {
-			return &daemonError{Status: resp.StatusCode, Msg: e.Error}
+			de.Msg = e.Error
+		} else {
+			de.Msg, de.Plain = fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), true
 		}
-		return &daemonError{Status: resp.StatusCode, Msg: fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), Plain: true}
+		if d.target != "" {
+			switch {
+			case resp.StatusCode == http.StatusUnauthorized:
+				de.Msg = fmt.Sprintf("%s does not accept the credential of this CLI. Pair again: oversire client unpair, then oversire client pair %s", d.target, d.host)
+			case resp.StatusCode == http.StatusNotFound && de.Plain:
+				de.Msg = fmt.Sprintf("%s does not run this command for a CLI client. Run it on %s.", d.target, d.target)
+			}
+		}
+		return de
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

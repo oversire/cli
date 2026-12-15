@@ -102,9 +102,10 @@ func (s sessionClient) ask(ctx context.Context, id string, a wire.SessionAsk) (w
 		return wire.SessionAskReply{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	s.d.authorize(req)
 	resp, err := (&http.Client{Timeout: a.Timeout() + 30*time.Second}).Do(req)
 	if err != nil {
-		return wire.SessionAskReply{}, &exitError{3, &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(s.d.base, "http://"))}}
+		return wire.SessionAskReply{}, &exitError{3, s.d.noAnswer()}
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -418,9 +419,13 @@ func (c *cli) sessionWatch(ctx context.Context, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+"/v1/sessions/"+url.PathEscape(x.ID)+"/stream", nil)
+	var opts *websocket.DialOptions
+	if s.d.token != "" {
+		opts = &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + s.d.token}}}
+	}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.d.base, "http")+"/v1/sessions/"+url.PathEscape(x.ID)+"/stream", opts)
 	if err != nil {
-		return &exitError{3, &daemonError{Msg: fmt.Sprintf("The daemon does not answer on %s. Start it with: oversire daemon install", strings.TrimPrefix(s.d.base, "http://"))}}
+		return &exitError{3, s.d.noAnswer()}
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)

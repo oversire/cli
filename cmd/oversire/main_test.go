@@ -36,11 +36,12 @@ func testCLI(t *testing.T, stdin string) (*cli, *bytes.Buffer, *noRun) {
 	out := &bytes.Buffer{}
 	return &cli{
 		paths: paths, in: strings.NewReader(stdin), out: out,
-		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		secrets: secret.New(run, "windows", secret.Daemon, paths.Token(), nil),
-		service: service.NewManager("linux", dir, 1000, "/bin/oversire", run),
-		exe:     "/bin/oversire",
-		getenv:  func(string) string { return "" },
+		log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		secrets:     secret.New(run, "windows", secret.Daemon, paths.Token(), nil),
+		clientStore: secret.New(run, "windows", secret.Client, filepath.Join(dir, "client.token"), nil),
+		service:     service.NewManager("linux", dir, 1000, "/bin/oversire", run),
+		exe:         "/bin/oversire",
+		getenv:      func(string) string { return "" },
 	}, out, run
 }
 

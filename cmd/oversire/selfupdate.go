@@ -112,5 +112,5 @@ const updateHelp = `  oversire update                                      insta
 `
 
 func init() {
-	addFamily(family{name: "update", order: 900, usage: updateHelp, run: func(c *cli, ctx context.Context, _ []string) error { return c.update(ctx) }})
+	addFamily(family{name: "update", order: 900, usage: updateHelp, run: func(c *cli, ctx context.Context, _ []string) error { return c.update(ctx) }, local: true})
 }

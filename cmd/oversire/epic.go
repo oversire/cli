@@ -463,6 +463,9 @@ func (d daemonClient) appCall(ctx context.Context, call wire.AppCall) (wire.AppC
 		case 0, http.StatusServiceUnavailable:
 			return res, &exitError{3, err}
 		case http.StatusNotFound:
+			if d.target != "" {
+				return res, &exitError{3, err}
+			}
 			return res, &exitError{3, errors.New("The daemon does not run app calls. Update it: oversire update")}
 		}
 	}

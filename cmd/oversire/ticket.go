@@ -55,7 +55,7 @@ const ticketUsage = `Usage:
 func ticketCLI() *cli {
 	home, _ := os.UserHomeDir()
 	wd, _ := os.Getwd()
-	c := &cli{out: os.Stdout, home: home, wd: wd}
+	c := &cli{out: os.Stdout, home: home, wd: wd, local: true}
 	if dir, err := config.Dir(); err == nil {
 		c.paths = config.Paths{Dir: dir}
 	}

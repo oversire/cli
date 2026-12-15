@@ -178,7 +178,7 @@ func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON b
 
 // hookCLI is the CLI of `oversire hook`. It makes no config folder and runs no migration, so that it stays fast.
 func hookCLI() *cli {
-	c := &cli{in: os.Stdin, out: os.Stdout}
+	c := &cli{in: os.Stdin, out: os.Stdout, local: true}
 	if dir, err := config.Dir(); err == nil {
 		c.paths = config.Paths{Dir: dir}
 	}
@@ -227,5 +227,5 @@ const hooksHelp = `  oversire hooks install [--harness claude,codex]      add or
 `
 
 func init() {
-	addFamily(family{name: "hooks", order: 30, usage: hooksHelp, run: (*cli).hooks})
+	addFamily(family{name: "hooks", order: 30, usage: hooksHelp, run: (*cli).hooks, local: true})
 }

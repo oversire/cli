@@ -170,7 +170,7 @@ const hubHelp = `  oversire hub pair <code> [--hub URL] [--name NAME]   pair wit
 `
 
 func init() {
-	addFamily(family{name: "hub", order: 20, usage: hubHelp, run: (*cli).hub})
+	addFamily(family{name: "hub", order: 20, usage: hubHelp, run: (*cli).hub, local: true})
 }
 
 // hub runs the hub commands.

@@ -164,6 +164,9 @@ func (c *cli) testmapExplain(ctx context.Context, args []string) error {
 	if err != nil || len(rest) == 0 {
 		return testmapUsageErr()
 	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
 	wd, err := c.workdir()
 	if err != nil {
 		return err

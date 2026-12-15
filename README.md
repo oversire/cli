@@ -19,7 +19,15 @@ The executable inside `OverSire.app` is also named `oversire`. It is not on PATH
 
 ## Install
 
-The OverSire app installs the CLI in Settings › Machines. To install it by hand, download the archive for your platform from the [releases](https://github.com/oversire/cli/releases) and check it against `checksums.txt`:
+The OverSire app installs the CLI in Settings › Machines. On macOS or Linux, one line installs the latest release in `~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/oversire/cli/main/install.sh | sh
+```
+
+The script finds the OS and the CPU, reads the latest tag, downloads the archive and `checksums.txt`, checks the sha256, and installs `oversire` with mode 0755. It needs no `sudo`. `OVERSIRE_VERSION` installs another version, `OVERSIRE_INSTALL_DIR` another folder. When the folder is not in `PATH`, it prints the line to add. Then pair the CLI with a daemon of your group (`oversire client pair <host>`, see [Client mode](#client-mode)), or start a daemon on this machine (`oversire daemon install`).
+
+To install it by hand, download the archive for your platform from the [releases](https://github.com/oversire/cli/releases) and check it against `checksums.txt`:
 
 ```bash
 tar -xzf oversire_<version>_darwin_arm64.tar.gz
@@ -80,6 +88,38 @@ With cloud alerts (paid, see `alerts.json` of the contract), the home daemon rep
 
 The device token goes into the login Keychain as the service `oversire.daemon` (macOS) or the Secret Service through `secret-tool` (Linux).
 When no keychain is available, and on Windows for now, the token goes into the file `token` (mode 0600) in the config folder.
+
+## Client mode
+
+A machine with no daemon (for example a second laptop) can send the commands of its CLI to a daemon of the group over Tailscale. The CLI pairs with that daemon as a device of kind `cli`. It needs no daemon and no service on its own machine.
+
+| Command | What it does |
+|---|---|
+| `oversire client pair <host> [-] [--name M] [--port N]` | Pair this CLI with the daemon at host. It sends a join request and prints the confirm code. Approve it on host: Settings › Machines, or `oversire group approve <id>`. The command waits up to 5 minutes. With `-`, it reads an invite code (`oversire group invite` on the host) from stdin, never from argv. `--name` is the name of this machine (default: the host name). `--port` is the port of the daemon (default 7690). |
+| `oversire client status [--json]` | Show the paired daemon, its addresses, the device, the group, and if the daemon answers and takes the credential. |
+| `oversire client unpair` | Revoke the device of this CLI (`POST /v1/group/leave`) and forget the link. When the daemon does not answer, the link goes, and the text tells how to revoke the device on the daemon. |
+
+The pair stops when a daemon answers on the loopback port of this machine (use `oversire group ask <host>`), when the CLI has a link already, or when the daemon at host has no feature `cli-clients` or no group. The link is `<config dir>/client.json` (mode 0600). The credential goes to the Keychain on macOS (service `oversire.client`), to the Secret Service on Linux, else to `<config dir>/client.token` (mode 0600).
+
+Which daemon a command calls:
+
+1. A local family, or `OVERSIRE_CLIENT=off` in the env: the daemon on loopback.
+2. Else, with a client link: the paired daemon, with `Authorization: Bearer <credential>`. The CLI dials the first address of the link. When the dial fails, it tries the next one, and puts the address that answers first. When the credential is older than 30 minutes, the CLI renews it (`POST /v1/group/renew`) and reads fresh addresses (`GET /v1/group?devices=all`).
+3. Else: the daemon on loopback.
+
+The local families act on this machine: `daemon`, `status`, `hub`, `hooks`, `orca`, `join`, `update`, `client`, and also `hook`, `ticket`, `digest` and `visor`. The agent hooks and the sessions of this machine thus do not show on the paired daemon.
+
+Commands that send a folder of this machine stop in client mode, with the text "This command uses a folder of this machine. <target> cannot read it. Run it on <target>.": `oversire verify -- <command>`, `testmap explain`, `review ready`, `worker start`, `item create|bind --worktree here|<absolute path>`, and `project links --root <folder>`. `vendor run` sends no working folder. The span report of a command does not go to the paired daemon.
+
+The errors of client mode:
+
+- No answer: "<target> does not answer at <address>. Make sure that Tailscale is on and the daemon runs on <target>. Run: oversire client status"
+- 401: "<target> does not accept the credential of this CLI. Pair again: oversire client unpair, then oversire client pair <host>"
+- A host-only route (a plain 404): "<target> does not run this command for a CLI client. Run it on <target>."
+
+To revoke a paired CLI on the daemon, use Settings › Machines, or `oversire group remove <device>`. `oversire group show` lists the devices with the time of their last call.
+
+`oversire status` shows the line `client: <target> (device <id>)` when the CLI has a link.
 
 ## Migration from oversire-runner
 
@@ -226,11 +266,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
 | `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
 | `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item. The app runs it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
-| `oversire group show [--json]` | Show the machines and the apps of the group. |
+| `oversire group show [--json]` | Show the machines and the devices of the group (daemons, apps and CLIs), with the time of the last call of each device. |
 | `oversire group invite` | Make an invite code for a new machine. |
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
 | `oversire group request-code`, `admit <machine> <code>` | Join the other way: the new machine shows a code, and a member admits it. |
-| `oversire group remove <machine or device>`, `home <machine>`, `rotate` | Remove a member or an app, move home, or make a new group secret. |
+| `oversire group remove <machine or device>`, `home <machine>`, `rotate` | Remove a member, an app or a CLI, move home, or make a new group secret. |
 | `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
 | `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
 | `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
@@ -240,6 +280,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire machine start M KEY --repo PATH [--agent A] [--json]` | Start an agent for the item KEY on M. PATH is the repo path on M. A human only. |
 | `oversire machine answer M QUESTION ("<text>" \| --choice LABEL...) --item I [--note N]` | Answer an agent question on M. Same as `question answer --machine M`. |
 | `oversire join <host> <code>` | Join the group of the member at host. `-` reads the code from stdin. |
+| `oversire client pair <host> [-] [--name M] [--port N]` | Pair this CLI, on a machine with no daemon, with the daemon at host. See "Client mode". |
+| `oversire client status [--json]` | Show the paired daemon and the link. |
+| `oversire client unpair` | Revoke the device of this CLI and forget the link. |
 | `oversire step done --run <id> --step <step> --verdict pass\|gaps\|done\|skipped\|blocked [--note <text>]` | End a runbook step. The agent of the step runs it. See "Runbooks". |
 | `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems. The app runs these. `check` exits with 1 when it finds problems. |
 | `oversire runbook create --file F\|-` | Make a runbook from a JSON file. |

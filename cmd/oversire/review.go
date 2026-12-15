@@ -90,6 +90,9 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 	if fs.NArg() > 0 || k != wire.ReviewCode && k != wire.ReviewPlan || (k == wire.ReviewPlan) != (*planFile != "") {
 		return &exitError{2, errors.New(reviewUsage)}
 	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
 	wd, err := c.workdir()
 	if err != nil {
 		return err

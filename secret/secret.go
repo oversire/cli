@@ -17,6 +17,7 @@ const (
 	Daemon = "oversire.daemon" // the hub device token
 	Group  = "oversire.group"  // the group secret
 	Orca   = "oversire.orca"   // the Orca pairing code
+	Client = "oversire.client" // the credential of a paired CLI with no daemon
 	Legacy = "oversire-runner" // the token of oversire-runner
 )
 
