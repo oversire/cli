@@ -2240,6 +2240,52 @@
       }
     },
     {
+      "kind": "item.time_tied",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the session and the item",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "session": { "type": "string" },
+          "agent": { "type": "string" },
+          "since": { "type": "string" },
+          "until": { "type": "string" },
+          "spans": { "type": "integer" },
+          "usage": { "type": "integer" }
+        },
+        "required": ["session", "spans", "usage"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "item.time_untied",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the session and the item",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "session": { "type": "string" },
+          "agent": { "type": "string" },
+          "since": { "type": "string" },
+          "until": { "type": "string" },
+          "spans": { "type": "integer" },
+          "usage": { "type": "integer" }
+        },
+        "required": ["session", "spans", "usage"],
+        "additionalProperties": false
+      }
+    },
+    {
       "kind": "intake.created",
       "domain": "tracker",
       "actorTypes": [

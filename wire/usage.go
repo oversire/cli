@@ -70,6 +70,7 @@ type TokenUsage struct {
 	ParentItem      string      `json:"parentItem,omitempty"`
 	Project         string      `json:"project,omitempty"`
 	Repo            string      `json:"repo,omitempty"`
+	Tie             SpanTie     `json:"tie,omitempty"`
 }
 
 // TokenUsageAppend is the body of POST /v1/usage/rows.

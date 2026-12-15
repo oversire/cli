@@ -19,7 +19,7 @@
       "type": "string", "minLength": 1
     },
     "AgentSpanTie": {
-      "description": "How the daemon found the item: task, prompt, ledger, session, worktree or parent. Open set.",
+      "description": "How the daemon found the item. Exact: task, prompt, ledger, session, worktree. Inferred: parent, epic, action, keys, created, orchestrator, carry. Manual: manual (a user tie). Inferred ties can change when new signals come. Exact and manual ties never change. Open set: a reader treats a value that it does not know as exact.",
       "type": "string", "minLength": 1
     },
     "AgentTimeSplit": {
@@ -126,6 +126,60 @@
         "more": { "type": "boolean" }
       },
       "required": ["spans", "next", "more"],
+      "additionalProperties": false
+    },
+    "AgentSpanTieRequest": {
+      "description": "The body of POST /v1/spans/ties: the user ties the spans and the usage rows of a session to an item, or unties them. A manual tie wins over each inferred tie and never changes an exact tie. item is required when untie is absent.",
+      "type": "object",
+      "properties": {
+        "item": { "$ref": "event.json#/$defs/Key" },
+        "session": { "description": "The harness session id, or a unique prefix of it.", "type": "string", "minLength": 8 },
+        "agent": { "description": "main (the main session) or a subagent id. Absent: all agents.", "type": "string", "minLength": 1 },
+        "since": { "description": "Absent: the first span of the session.", "$ref": "#/$defs/Date" },
+        "until": { "description": "Absent: the last span of the session. After since.", "$ref": "#/$defs/Date" },
+        "untie": { "description": "True: remove the manual tie of the window. Absent: false.", "type": "boolean" }
+      },
+      "required": ["session"],
+      "additionalProperties": false
+    },
+    "AgentSpanTieResult": {
+      "description": "The answer of POST /v1/spans/ties. spans and usage count the rows of the window that the request changed.",
+      "type": "object",
+      "properties": {
+        "item": { "description": "The item of the tie. For an untie: the item that the untie removed, when known.", "type": "string", "minLength": 1 },
+        "session": { "description": "The full harness session id.", "type": "string", "minLength": 1 },
+        "spans": { "type": "integer", "minimum": 0 },
+        "usage": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["session", "spans", "usage"],
+      "additionalProperties": false
+    },
+    "AgentUntiedSession": {
+      "description": "The untied time of one session: the spans with no item. A subagent span adds no time.",
+      "type": "object",
+      "properties": {
+        "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "machine": { "$ref": "daemon.json#/$defs/MachineName" },
+        "repo": { "type": "string", "minLength": 1 },
+        "agents": { "description": "The count of the agents with untied spans: the main session and each subagent.", "type": "integer", "minimum": 0 },
+        "spans": { "description": "The count of the untied spans.", "type": "integer", "minimum": 0 },
+        "first": { "$ref": "#/$defs/Date" },
+        "last": { "$ref": "#/$defs/Date" },
+        "activeMs": { "description": "The union of the untied spans of each agent, added over the agents.", "type": "integer", "minimum": 0 },
+        "time": { "$ref": "#/$defs/AgentTimeSplit" }
+      },
+      "required": ["session", "harness", "machine", "agents", "spans", "first", "last", "activeMs", "time"],
+      "additionalProperties": false
+    },
+    "AgentUntiedPage": {
+      "description": "The answer of GET /v1/spans/untied: the sessions with the most untied time, the largest first.",
+      "type": "object",
+      "properties": {
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/AgentUntiedSession" }, "maxItems": 200 },
+        "activeMs": { "description": "The untied time of all the sessions that agree with the query, also the sessions after the limit.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["sessions", "activeMs"],
       "additionalProperties": false
     },
     "AgentWaitStats": {

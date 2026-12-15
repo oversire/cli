@@ -1,0 +1,23 @@
+{
+  "seq": 263,
+  "id": "tie:9e4b2d61-0a7c-4f3e-8d15-c6b3a2f9e870:1797260400000",
+  "at": "2026-12-14T15:00:00Z",
+  "seenAt": "2026-12-14T15:00:00Z",
+  "kind": "item.time_tied",
+  "item": "OVERSIRE-901",
+  "parentItem": "OVERSIRE-900",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "fritz",
+  "via": "cli",
+  "summary": "session 9e4b2d61 to OVERSIRE-901",
+  "payload": {
+    "session": "9e4b2d61-0a7c-4f3e-8d15-c6b3a2f9e870",
+    "agent": "main",
+    "since": "2026-12-11T14:30:00.124Z",
+    "until": "2026-12-11T15:59:59.887Z",
+    "spans": 184,
+    "usage": 61
+  }
+}

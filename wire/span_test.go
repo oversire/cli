@@ -10,6 +10,25 @@ func TestSpanFixtures(t *testing.T) {
 	roundTrip[AgentSpanReport](t, "agent-span-report")
 	roundTrip[AgentSpanPage](t, "agent-span-page")
 	roundTrip[AgentTimePage](t, "agent-time-page")
+	roundTrip[AgentSpanTieRequest](t, "agent-span-tie-request")
+	roundTrip[AgentSpanTieResult](t, "agent-span-tie-result")
+	roundTrip[AgentUntiedPage](t, "agent-untied-page")
+}
+
+func TestSpanTieGroups(t *testing.T) {
+	for _, c := range []struct {
+		tie             SpanTie
+		inferred, fixed bool
+	}{
+		{TieTask, false, true}, {TiePrompt, false, true}, {TieLedger, false, true}, {TieSession, false, true}, {TieWorktree, false, true},
+		{TieParent, true, false}, {TieEpic, true, false}, {TieAction, true, false}, {TieKeys, true, false},
+		{TieCreated, true, false}, {TieOrchestrator, true, false}, {TieCarry, true, false},
+		{TieManual, false, true}, {"xyz", false, true}, {"", false, false},
+	} {
+		if c.tie.Inferred() != c.inferred || c.tie.Fixed() != c.fixed {
+			t.Errorf("%q: inferred %v fixed %v", c.tie, c.tie.Inferred(), c.tie.Fixed())
+		}
+	}
 }
 
 func TestAgentTimeSplitAdd(t *testing.T) {

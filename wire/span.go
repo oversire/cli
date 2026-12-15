@@ -29,17 +29,43 @@ const (
 	SpanDaemon     SpanSource = "daemon"
 )
 
-// SpanTie tells how the daemon found the item of a span. Open set.
+// SpanTie tells how the daemon found the item of a span or a usage row. Open set: an unknown value is exact.
 type SpanTie string
 
+// The exact ties.
 const (
 	TieTask     SpanTie = "task"
 	TiePrompt   SpanTie = "prompt"
 	TieLedger   SpanTie = "ledger"
 	TieSession  SpanTie = "session"
 	TieWorktree SpanTie = "worktree"
-	TieParent   SpanTie = "parent"
 )
+
+// The inferred ties. They can change when new signals come.
+const (
+	TieParent       SpanTie = "parent"
+	TieEpic         SpanTie = "epic"
+	TieAction       SpanTie = "action"
+	TieKeys         SpanTie = "keys"
+	TieCreated      SpanTie = "created"
+	TieOrchestrator SpanTie = "orchestrator"
+	TieCarry        SpanTie = "carry"
+)
+
+// TieManual is a tie by the user. It wins over each inferred tie and never changes.
+const TieManual SpanTie = "manual"
+
+// Inferred tells if a new signal can change the tie.
+func (t SpanTie) Inferred() bool {
+	switch t {
+	case TieParent, TieEpic, TieAction, TieKeys, TieCreated, TieOrchestrator, TieCarry:
+		return true
+	}
+	return false
+}
+
+// Fixed tells if the tie never changes: an exact tie, a manual tie or an unknown value.
+func (t SpanTie) Fixed() bool { return t != "" && !t.Inferred() }
 
 // AgentMain is the value of the agent filter for the main session.
 // The filter: "" = all agents, AgentMain = the main session, any other value = a subagent id.
@@ -142,6 +168,48 @@ type AgentSpanPage struct {
 	Spans []AgentSpan `json:"spans"`
 	Next  int64       `json:"next"`
 	More  bool        `json:"more"`
+}
+
+// AgentSpanTieRequest is the body of POST /v1/spans/ties. Item is required unless Untie.
+type AgentSpanTieRequest struct {
+	Item    string    `json:"item,omitempty"`
+	Session string    `json:"session"`         // the harness session id, or a unique prefix of 8 or more characters
+	Agent   string    `json:"agent,omitempty"` // AgentMain or a subagent id; "": all agents
+	Since   time.Time `json:"since,omitzero"`
+	Until   time.Time `json:"until,omitzero"`
+	Untie   bool      `json:"untie,omitempty"`
+}
+
+// AgentSpanTieResult is the answer of POST /v1/spans/ties: the count of the rows that changed.
+type AgentSpanTieResult struct {
+	Item    string `json:"item,omitempty"`
+	Session string `json:"session"` // the full harness session id
+	Spans   int    `json:"spans"`
+	Usage   int    `json:"usage"`
+}
+
+// AgentUntiedSession is the untied time of one session.
+type AgentUntiedSession struct {
+	Session  string         `json:"session"`
+	Harness  string         `json:"harness"`
+	Machine  string         `json:"machine"`
+	Repo     string         `json:"repo,omitempty"`
+	Agents   int            `json:"agents"`
+	Spans    int            `json:"spans"`
+	First    time.Time      `json:"first"`
+	Last     time.Time      `json:"last"`
+	ActiveMs int64          `json:"activeMs"`
+	Time     AgentTimeSplit `json:"time"`
+}
+
+// MaxUntiedSessions is the most sessions in one AgentUntiedPage.
+const MaxUntiedSessions = 200
+
+// AgentUntiedPage is the answer of GET /v1/spans/untied, the largest first.
+// ActiveMs counts all sessions that agree with the query, also the sessions after the limit.
+type AgentUntiedPage struct {
+	Sessions []AgentUntiedSession `json:"sessions"`
+	ActiveMs int64                `json:"activeMs"`
 }
 
 // AgentWaitStats holds the waits of one kind and one sub-kind.

@@ -1,0 +1,19 @@
+{
+  "seq": 264,
+  "id": "tie:9e4b2d61-0a7c-4f3e-8d15-c6b3a2f9e870:1797261000000",
+  "at": "2026-12-14T15:10:00Z",
+  "seenAt": "2026-12-14T15:10:01Z",
+  "kind": "item.time_untied",
+  "item": "OVERSIRE-901",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude 3b7e0d52-9f14-4a6c-8e21-7c5d0b4f9a36",
+  "via": "cli",
+  "summary": "session 9e4b2d61 from OVERSIRE-901",
+  "payload": {
+    "session": "9e4b2d61-0a7c-4f3e-8d15-c6b3a2f9e870",
+    "spans": 184,
+    "usage": 61
+  }
+}

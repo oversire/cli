@@ -1,0 +1,28 @@
+{
+  "sessions": [
+    {
+      "session": "5a8c3e19-7d2b-4f60-a1e4-9b0c6d2f8a51",
+      "harness": "claude",
+      "machine": "mbp",
+      "repo": "oversire/cli",
+      "agents": 3,
+      "spans": 1420,
+      "first": "2026-12-12T09:14:02.511Z",
+      "last": "2026-12-12T11:47:38.093Z",
+      "activeMs": 5310442,
+      "time": { "model": 3105220, "machine": 1402118, "remote": 512340, "you": 240764, "tool": 50000 }
+    },
+    {
+      "session": "c71f0b4d-2e9a-4c38-b6d5-1a3e7f9c0b82",
+      "harness": "codex",
+      "machine": "mini",
+      "agents": 1,
+      "spans": 212,
+      "first": "2026-12-13T17:20:45.208Z",
+      "last": "2026-12-13T17:58:12.734Z",
+      "activeMs": 1488120,
+      "time": { "model": 902110, "machine": 486010, "remote": 0, "you": 100000, "tool": 0 }
+    }
+  ],
+  "activeMs": 6798562
+}
