@@ -165,7 +165,7 @@ func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenU
 		counts = []agentwire.Usage{t.Usage}
 	}
 	recs := idx[t.HarnessSession]
-	item, rec := c.item(ClaudeMessage{At: t.At, Cwd: s.Cwd, Branch: s.Branch}, s, inBook, "", recs)
+	item, tie, rec := c.item(ClaudeMessage{At: t.At, Cwd: s.Cwd, Branch: s.Branch}, s, inBook, "", recs)
 	role := keyRole(s.Key)
 	if rec != nil {
 		role = rec.Role
@@ -179,7 +179,7 @@ func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenU
 		model := cmp.Or(u.Model, t.Model, s.Model, "unknown")
 		row := wire.TokenUsage{At: t.At, Machine: c.o.Machine, Harness: harness, Model: model, Session: t.HarnessSession, Tokens: tokens,
 			Runtime: wire.RuntimeOversire, Agent: s.Profile, ObservedAccount: s.Account, Subagent: u.ParentToolUseID, Role: role, Item: item,
-			Repo: repoOf(s.Cwd)}
+			Tie: tie, Repo: repoOf(s.Cwd)}
 		if harness == digest.Claude {
 			if u.MessageID == "" {
 				continue

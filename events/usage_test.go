@@ -322,3 +322,16 @@ func TestUsageModel(t *testing.T) {
 		t.Fatalf("no row gives %q", m)
 	}
 }
+
+func TestAppendUsageKeepsTheTie(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	u := urow("claude:m1", t0)
+	u.Item, u.Tie = "OVERSIRE-859", wire.TieTask
+	if _, err := s.AppendUsage(ctx, []wire.TokenUsage{u}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.UsageTail(ctx, 0, 0)
+	if err != nil || len(page.Rows) != 1 || page.Rows[0].Tie != wire.TieTask {
+		t.Fatalf("%+v %v", page, err)
+	}
+}

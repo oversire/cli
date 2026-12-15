@@ -80,6 +80,7 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS events_parent ON events(parent_item, at);
 		CREATE INDEX IF NOT EXISTS events_session ON events(session, at);
 		CREATE INDEX IF NOT EXISTS events_kind ON events(kind, at);
+		CREATE INDEX IF NOT EXISTS events_actor ON events(actor, at);
 		CREATE TABLE IF NOT EXISTS item_links (item TEXT PRIMARY KEY, parent TEXT, updated_at INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS item_links_parent ON item_links(parent);
 		CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY);
@@ -103,6 +104,9 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS spans_parent ON spans(parent_item, start_ms);
 		CREATE INDEX IF NOT EXISTS spans_session ON spans(session, subagent, start_ms);
 		CREATE TABLE IF NOT EXISTS spans_outbox (seq INTEGER PRIMARY KEY);`)
+	if err == nil {
+		err = addUsageColumns(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("events: open %s: %w", path, err)
@@ -117,6 +121,35 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 	read.SetMaxIdleConns(readConns)
 	return &Store{db: db, read: read, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){},
 		spanSub: map[int]func([]wire.AgentSpan){}}, nil
+}
+
+// addUsageColumns adds the columns that came after the first usage table.
+func addUsageColumns(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('usage')`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range [][2]string{{"tie", "TEXT"}} {
+		if !have[c[0]] {
+			if _, err := db.Exec(`ALTER TABLE usage ADD COLUMN ` + c[0] + ` ` + c[1]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return errors.Join(s.read.Close(), s.db.Close()) }

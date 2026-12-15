@@ -379,7 +379,7 @@ func (c *Capture) rows(f ClaudeFile, msgs []ClaudeMessage, idx ledgerIndex, back
 			u.ObservedAccount = login
 		}
 		var rec *ticket.SessionRecord
-		u.Item, rec = c.item(m, k.s, k.ok, meta.Description, idx[session])
+		u.Item, u.Tie, rec = c.item(m, k.s, k.ok, meta.Description, idx[session])
 		switch {
 		case rec != nil:
 			u.Role = rec.Role
@@ -491,10 +491,9 @@ func (c *Capture) loadTools() {
 }
 
 // item finds the item of a message with the rules of itemTie, with no prompt keys, no edit keys and no parent.
-// It also gives the ledger record that it used, for the role.
-func (c *Capture) item(m ClaudeMessage, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, *ticket.SessionRecord) {
-	k, _, rec := c.itemTie(tieInput{At: m.At, Cwd: m.Cwd, Branch: m.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
-	return k, rec
+// It also gives the tie and the ledger record that it used, for the role.
+func (c *Capture) item(m ClaudeMessage, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, wire.SpanTie, *ticket.SessionRecord) {
+	return c.itemTie(tieInput{At: m.At, Cwd: m.Cwd, Branch: m.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
 }
 
 // ledgerRecord gives the newest record that is not after at. A batch of records gives the newest of the batch.

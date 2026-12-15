@@ -609,3 +609,19 @@ func TestBackfillSpansOnce(t *testing.T) {
 		t.Fatal("a second run writes spans")
 	}
 }
+
+func TestCaptureUsageRowGetsTheTie(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, at, "/x"))
+	sub := "-p/" + sess + "/subagents/agent-a1"
+	r.write(sub+".jsonl", now.Add(-time.Hour), line(sess, "sm1", 7, at, "/x"))
+	r.write(sub+".meta.json", now.Add(-time.Hour), `{"agentType":"general-purpose","description":"Implement T-77 the parser"}`)
+	r.scan(r.capture(), false)
+	if u := r.row("sm1"); u.Item != "T-77" || u.Tie != wire.TieTask {
+		t.Fatalf("%+v", u)
+	}
+	if u := r.row("m1"); u.Item != "" || u.Tie != "" {
+		t.Fatalf("no clue gives no tie: %+v", u)
+	}
+}

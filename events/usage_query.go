@@ -596,3 +596,23 @@ func (e *epicIndex) of(item, parent string) string {
 	}
 	return ""
 }
+
+// EpicOf gives the epic of an item for the tie rules: the item when it is an epic, its last epic event, else the epic
+// of its parent. An item in no epic gives "".
+func (e *epicIndex) EpicOf(item string) string {
+	for range 4 {
+		if e.epics[item] {
+			return item
+		}
+		if epic, ok := e.state[item]; ok {
+			return epic
+		}
+		if item = e.links[item]; item == "" {
+			return ""
+		}
+	}
+	return ""
+}
+
+// ParentOf gives the parent of an item from item_links.
+func (e *epicIndex) ParentOf(item string) string { return e.links[item] }

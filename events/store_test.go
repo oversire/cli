@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -454,5 +455,35 @@ func TestBetweenReadsKindsInThePeriod(t *testing.T) {
 	}
 	if _, err := s.Between(ctx, nil, t0, t0.Add(time.Hour), 10); err == nil {
 		t.Fatal("empty kinds must fail")
+	}
+}
+
+func TestOpenAddsTheUsageTieColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
+		seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
+		observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
+		phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
+		cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL);
+		INSERT INTO usage (id, at, seen_at, machine, harness, model, session, phase, input, output, cache_read, cache_write_5m,
+		cache_write_1h, reasoning) VALUES ('claude:old', 1, 1, 'mbp', 'claude', 'm', 's1', 'work', 1, 1, 0, 0, 0, 0)`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s, err := Open(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := s.UsageTail(context.Background(), 0, 0)
+		s.Close()
+		if err != nil || len(page.Rows) != 1 || page.Rows[0].Tie != "" {
+			t.Fatalf("%+v %v", page, err)
+		}
 	}
 }

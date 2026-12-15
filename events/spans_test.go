@@ -377,3 +377,21 @@ func TestPruneClearsTheSpanName(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func TestTakeHomeRetiesAfterTheCopy(t *testing.T) {
+	ctx := context.Background()
+	old, next := open(t), open(t)
+	sp := srow("claude:t1", 0, time.Minute)
+	sp.Item = ""
+	old.AppendSpans(ctx, []wire.AgentSpan{sp})
+	old.Append(ctx, []wire.EventDraft{{ID: "t:1", At: t0.Add(time.Minute), Kind: "comment.created", Item: "OVERSIRE-900",
+		ActorType: wire.ActorAgent, Actor: "claude s1", Via: "cli", Summary: "comment"}})
+	srv := serveAs(t, old, daemonCaller)
+	if _, _, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _, _ := next.Spans(ctx, SpanFilter{Session: "s1"})
+	if len(got) != 1 || got[0].Item != "OVERSIRE-900" || got[0].Tie != wire.TieAction {
+		t.Fatalf("%+v", got)
+	}
+}

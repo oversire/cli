@@ -88,12 +88,12 @@ func (s *Store) insertUsage(ctx context.Context, rows []wire.TokenUsage, queue b
 		var seq int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO usage (id, at, seen_at, machine, harness, runtime, model, account, observed_account, agent,
 			session, subagent, subagent_type, subagent_task, role, phase, item, parent_item, project, repo, input, output, cache_read,
-			cache_write_5m, cache_write_1h, reasoning) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			cache_write_5m, cache_write_1h, reasoning, tie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO NOTHING RETURNING seq`,
 			r.ID, r.At.UnixMilli(), now.UnixMilli(), r.Machine, r.Harness, null(r.Runtime), r.Model, null(r.Account), null(r.ObservedAccount),
 			null(r.Agent), r.Session, null(r.Subagent), null(r.SubagentType), null(r.SubagentTask), null(r.Role), string(r.Phase),
 			null(r.Item), null(r.ParentItem), null(r.Project), null(r.Repo), t.Input, t.Output, t.CacheRead, t.CacheWrite5m, t.CacheWrite1h,
-			t.Reasoning).Scan(&seq)
+			t.Reasoning, null(string(r.Tie))).Scan(&seq)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -117,21 +117,21 @@ func (s *Store) insertUsage(ctx context.Context, rows []wire.TokenUsage, queue b
 }
 
 const usageColumns = `seq, id, at, machine, harness, runtime, model, account, observed_account, agent, session, subagent, subagent_type,
-	subagent_task, role, phase, item, parent_item, project, repo, input, output, cache_read, cache_write_5m, cache_write_1h, reasoning`
+	subagent_task, role, phase, item, parent_item, project, repo, input, output, cache_read, cache_write_5m, cache_write_1h, reasoning, tie`
 
 func scanUsage(r scanner) (seq int64, u wire.TokenUsage, err error) {
 	var at int64
-	var runtime, account, observed, agent, subagent, subType, subTask, role, item, parent, project, repo sql.NullString
+	var runtime, account, observed, agent, subagent, subType, subTask, role, item, parent, project, repo, tie sql.NullString
 	var phase string
 	t := &u.Tokens
 	err = r.Scan(&seq, &u.ID, &at, &u.Machine, &u.Harness, &runtime, &u.Model, &account, &observed, &agent, &u.Session, &subagent,
 		&subType, &subTask, &role, &phase, &item, &parent, &project, &repo, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m,
-		&t.CacheWrite1h, &t.Reasoning)
+		&t.CacheWrite1h, &t.Reasoning, &tie)
 	u.At = time.UnixMilli(at).UTC()
 	u.Phase = wire.UsagePhase(phase)
 	u.Runtime, u.Account, u.ObservedAccount, u.Agent = runtime.String, account.String, observed.String, agent.String
 	u.Subagent, u.SubagentType, u.SubagentTask, u.Role = subagent.String, subType.String, subTask.String, role.String
-	u.Item, u.ParentItem, u.Project, u.Repo = item.String, parent.String, project.String, repo.String
+	u.Item, u.ParentItem, u.Project, u.Repo, u.Tie = item.String, parent.String, project.String, repo.String, wire.SpanTie(tie.String)
 	return seq, u, err
 }
 

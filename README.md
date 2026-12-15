@@ -687,6 +687,18 @@ The daemon keeps one span row for each stretch of time of an agent in the `spans
 
 The row of a span is its item, else its parent item, else the row `""` (not tied). With `tree`, the row `""` holds only the untied spans of a session that overlap its window. The window of a session starts at the first start and stops at the last end of its spans on the tree. The agent rows of the session (actor `<harness> <session>`) on the tree extend the window. Home computes the page on each read. `oversire item time` prints the same numbers. A time with `≈` includes the run of the tool after an approval. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 
+The `tie` of a span or a usage row tells how the daemon found its item (OVERSIRE-928). The capture gives the exact ties: `task`, `prompt`, `ledger`, `session` and `worktree`. Then the home daemon ties the other spans of a session with these rules, in this order. The first rule that applies wins. Main session: `manual`, `action`, `created`, `orchestrator`, `carry`. Subagent: `manual`, `epic`, `keys`, `parent`, `action`, `created`, `orchestrator`, `carry`.
+
+- `manual`: the last `item.time_tied` row of the session that covers the agent and the start. An `item.time_untied` row removes it.
+- `epic`, `keys`: the task text of the subagent names one epic (`EPIC-<hex>`, or the last 6 or more hex digits of its id), or 2 or more keys with one common epic or parent.
+- `parent`: the item of the main-session span that waits on the subagent.
+- `action`: the agent item rows of the session (actor `<harness> <session>`) within 30 min of the span. More items give their common epic or parent, else the item with the most rows.
+- `created`: the next `item.created` or `epic.created` of the session, when no span of another item comes between. A batch in 5 min gives its common epic or parent.
+- `orchestrator`: the time from the first `epic.created` or `epic.item_added` row of the session to the last of those rows, or to its last span on the epic. It gives the epic of the nearest row.
+- `carry`: the nearest tied span of the same agent, when the gap is less than 30 min. A subagent with no tied span carries from the main session.
+
+The rules run again 5 s after new spans, new usage rows, agent item rows or manual tie rows of a session (at most 1 min after the first). A new version of the rules runs once over all stored sessions; `<data>/retie.json` keeps the version. A home move also ends with a full pass. A usage row takes the item and the tie of the span with the same id, else of the shortest span of its agent that holds its time. Exact and manual ties never change. The pass skips a session whose last span ended more than 90 days ago, because the retention removed its clues. A member keeps the ties of its capture, and the pass sends no row to the outbox.
+
 The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 
 - `transcript`: the Claude transcripts (model, tool, machine, remote, and the questions and plans of a tool).
