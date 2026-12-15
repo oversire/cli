@@ -438,6 +438,7 @@ func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
 func TestPageHasDefined(t *testing.T) {
 	f := newDefs(t)
+	v0 := f.ledger.UsageVersion()
 	f.defs.Put(oauthDef("claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"), person)
 	f.keys.set("account", "claude:btd", "CLAUDE_CODE_OAUTH_TOKEN")
 	tok := wire.AgentAccount{ID: "claude-tok", Harness: "claude", Login: wire.AgentLoginToken, Machines: []string{}, ReadAt: t0, Source: wire.AgentSourceProbe,
@@ -461,6 +462,9 @@ func TestPageHasDefined(t *testing.T) {
 	}
 	if _, ok := f.ledger.Defined(acctID); ok {
 		t.Fatal("a login with no defined account got a link")
+	}
+	if f.ledger.UsageVersion() == v0 {
+		t.Error("a new link keeps the usage version")
 	}
 	// The page of a ledger with no source has no defined list.
 	if p := newTestLedger(t).Page(); p.Defined != nil {

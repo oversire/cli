@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -170,6 +171,22 @@ func (b *Book) Cost(ctx context.Context, cells []events.UsageCell, groups int) (
 		return wire.UsageCost{}, nil, err
 	}
 	return e.Cost(ctx, cells, groups)
+}
+
+// UsageVersion gives a hash of the rate cards, the pricing of the accounts and the zone (events.UsageVersioner).
+// A change of one of them makes the kept usage answers old. A read error gives a new version each time.
+func (b *Book) UsageVersion() string {
+	h := fnv.New64a()
+	for _, coll := range []string{wire.CollectionRateCards, wire.CollectionAgentPrices} {
+		recs, err := b.log.Records(coll)
+		if err != nil {
+			return "err:" + strconv.FormatInt(b.clock().UnixNano(), 10)
+		}
+		for _, id := range slices.Sorted(maps.Keys(recs)) {
+			fmt.Fprintf(h, "%s\x00%s\x00%s\x00", coll, id, recs[id])
+		}
+	}
+	return b.zone().String() + ":" + strconv.FormatUint(h.Sum64(), 16)
 }
 
 // Page gives the cards, the accounts, the agents and the unpriced models.

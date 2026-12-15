@@ -164,7 +164,12 @@ type UsageCoster interface {
 }
 
 // Usage gives the token totals of the rows that match q, in groups by q.By. With q.Cost and a cost, it also sets the cost.
+// It keeps the last answers (see usageCache). Callers must not change the answer.
 func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
+	return s.cachedUsage(ctx, q, links, cost)
+}
+
+func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks, cost UsageCoster) (wire.TokenUsagePage, error) {
 	page := wire.TokenUsagePage{By: []string{}, Groups: []wire.TokenUsageGroup{}}
 	if len(q.By) > maxUsageDims {
 		return page, badUsage("at most %d dimensions", maxUsageDims)
@@ -298,7 +303,7 @@ func (s *Store) Usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 	if len(group) > 0 {
 		query += " GROUP BY " + strings.Join(group, ", ")
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.read.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, err
 	}
@@ -537,7 +542,7 @@ type epicIndex struct {
 
 func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	ep := &epicIndex{state: map[string]string{}, links: map[string]string{}, epics: map[string]bool{}}
-	rows, err := s.db.QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
+	rows, err := s.read.QueryContext(ctx, `SELECT item, COALESCE(parent_item, ''), kind FROM events
 		WHERE kind IN ('epic.item_added', 'epic.item_removed') AND item IS NOT NULL ORDER BY at, seq`)
 	if err != nil {
 		return nil, err
@@ -561,7 +566,7 @@ func (s *Store) loadEpics(ctx context.Context) (*epicIndex, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	links, err := s.db.QueryContext(ctx, "SELECT item, parent FROM item_links WHERE parent IS NOT NULL AND parent <> ''")
+	links, err := s.read.QueryContext(ctx, "SELECT item, parent FROM item_links WHERE parent IS NOT NULL AND parent <> ''")
 	if err != nil {
 		return nil, err
 	}

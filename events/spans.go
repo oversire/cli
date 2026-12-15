@@ -250,7 +250,7 @@ func (s *Store) Spans(ctx context.Context, f SpanFilter) ([]wire.AgentSpan, int6
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.read.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, f.After, false, err
 	}

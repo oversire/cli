@@ -30,7 +30,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 		SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m), SUM(cache_write_1h), SUM(reasoning) FROM usage
 		WHERE at >= ? AND at < ? AND (account = ? OR (COALESCE(account, '') = '' AND COALESCE(observed_account, '') <> ''))
 		GROUP BY 1, 2, 3, 4, 5`
-	rows, err := s.db.QueryContext(ctx, query, since.UnixMilli(), until.UnixMilli(), account)
+	rows, err := s.read.QueryContext(ctx, query, since.UnixMilli(), until.UnixMilli(), account)
 	if err != nil {
 		return nil, err
 	}

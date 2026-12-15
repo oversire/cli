@@ -652,6 +652,8 @@ The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `u
 
 `GET /v1/usage` gives the token totals of the usage rows (`wire.TokenUsagePage`, `token-usage.json`). Home answers from its rows. A member that is not home sends the request to home with the group token and the header `X-OverSire-Forwarded`: 503 when home is offline, 502 when it has no route to home, 409 when a forwarded request reaches a member. With no group, or with a cloud home, the daemon answers from its own rows. Access: member (loopback, an app or a daemon of the group). The feature is `usage`.
 
+The reads of the UI (usage, spans, time, event pages) use a pool of 8 query-only connections, so the 8 reads of the Usage tab run at the same time. The writes keep one connection. Home keeps the last 64 answers of `GET /v1/usage` for 10 min (OVERSIRE-925). A new usage row, a moved item link, a new epic row, a change of the rate cards or of the pricing, or a new link to a defined account makes them old. Two equal reads at the same time run the query one time.
+
 | Parameter | Value |
 | --- | --- |
 | `by` | 0 to 2 dimensions, comma separated: `agent`, `account`, `item`, `epic`, `project`, `model`, `phase`, `day`, `session`, `subagent`, `harness`, `machine`, `scope`. No `by` gives only `total`. |

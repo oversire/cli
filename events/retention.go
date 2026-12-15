@@ -23,6 +23,7 @@ func (s *Store) Prune(ctx context.Context, now time.Time) (int, error) {
 	if _, err := s.db.ExecContext(ctx, "UPDATE usage SET subagent_task = NULL WHERE at < ? AND subagent_task IS NOT NULL", now.Add(-Keep).UnixMilli()); err != nil {
 		return int(n), err
 	}
+	s.usageChanged()
 	if _, err := s.db.ExecContext(ctx, "UPDATE spans SET name = NULL WHERE end_ms < ? AND name IS NOT NULL", now.Add(-Keep).UnixMilli()); err != nil {
 		return int(n), err
 	}

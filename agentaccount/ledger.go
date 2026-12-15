@@ -3,10 +3,12 @@ package agentaccount
 import (
 	"cmp"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -163,6 +165,20 @@ func (l *Ledger) Defined(observed string) (string, bool) {
 	}
 	id, ok := l.defined.Links()[observed]
 	return id, ok
+}
+
+// UsageVersion gives a hash of the links to the defined accounts (events.UsageVersioner). A new link makes the kept
+// usage answers old.
+func (l *Ledger) UsageVersion() string {
+	if l.defined == nil {
+		return ""
+	}
+	links := l.defined.Links()
+	h := fnv.New64a()
+	for _, id := range slices.Sorted(maps.Keys(links)) {
+		fmt.Fprintf(h, "%s\x00%s\x00", id, links[id])
+	}
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 func (l *Ledger) pageLocked() wire.AgentAccountsPage {

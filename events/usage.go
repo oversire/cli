@@ -110,6 +110,9 @@ func (s *Store) insertUsage(ctx context.Context, rows []wire.TokenUsage, queue b
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if len(out) > 0 {
+		s.usageChanged()
+	}
 	return out, nil
 }
 
@@ -205,7 +208,7 @@ func (s *Store) UsageSum(ctx context.Context, f UsageSumFilter) (wire.TokenCount
 		return t, 0, err
 	}
 	var n int
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
+	err = s.read.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
 		COALESCE(SUM(cache_write_5m), 0), COALESCE(SUM(cache_write_1h), 0), COALESCE(SUM(reasoning), 0) FROM usage WHERE `+where, args...).
 		Scan(&n, &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite5m, &t.CacheWrite1h, &t.Reasoning)
 	return t, n, err
@@ -218,7 +221,7 @@ func (s *Store) UsageModel(ctx context.Context, f UsageSumFilter) (string, error
 		return "", err
 	}
 	var m string
-	err = s.db.QueryRowContext(ctx, "SELECT model FROM usage WHERE "+where+" ORDER BY at DESC, seq DESC LIMIT 1", args...).Scan(&m)
+	err = s.read.QueryRowContext(ctx, "SELECT model FROM usage WHERE "+where+" ORDER BY at DESC, seq DESC LIMIT 1", args...).Scan(&m)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

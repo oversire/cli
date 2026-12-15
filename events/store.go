@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -36,7 +38,8 @@ var (
 
 // Store is the events table in SQLite (<data>/events.db).
 type Store struct {
-	db    *sql.DB
+	db    *sql.DB // the writes, the heads and the outbox: one connection
+	read  *sql.DB // the reads of the UI: a pool of query-only connections
 	clock func() time.Time
 	mu    sync.Mutex // one write at a time, so that seq grows with the commit order
 
@@ -47,7 +50,13 @@ type Store struct {
 	usageSub map[int]func([]wire.TokenUsage)
 	spanSub  map[int]func([]wire.AgentSpan)
 	nextSub  int
+
+	usageGen   atomic.Uint64 // see usageChanged
+	usageCache usageCache
 }
+
+// readConns is the size of the read pool. The Usage tab sends 8 reads at the same time (9 for 7 days).
+const readConns = 8
 
 // Open opens or makes the table at path.
 func Open(path string, clock func() time.Time) (*Store, error) {
@@ -98,11 +107,19 @@ func Open(path string, clock func() time.Time) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("events: open %s: %w", path, err)
 	}
-	return &Store{db: db, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){},
+	// mmap: the connections share the pages of the file, and a read copies no page into its own cache.
+	read, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=mmap_size(1073741824)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	read.SetMaxOpenConns(readConns)
+	read.SetMaxIdleConns(readConns)
+	return &Store{db: db, read: read, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){},
 		spanSub: map[int]func([]wire.AgentSpan){}}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.read.Close(), s.db.Close()) }
 
 // Normalize checks a draft and fits it to the limits: the summary on one line of at most 200 code points,
 // and no payload over 4 KB. It does not check the kind against the catalog: the set is open.
@@ -221,6 +238,9 @@ func (s *Store) insert(ctx context.Context, drafts []wire.EventDraft, queue bool
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(out, func(e wire.Event) bool { return strings.HasPrefix(e.Kind, "epic.") }) {
+		s.usageChanged()
+	}
 	return out, nil
 }
 
@@ -279,7 +299,7 @@ func (s *Store) page(ctx context.Context, where string, args []any, kinds []stri
 		where += " AND (" + strings.Join(or, " OR ") + ")"
 	}
 	args = append(args, after, limit+1)
-	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE "+where+" AND seq > ? ORDER BY seq LIMIT ?", args...)
+	rows, err := s.read.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE "+where+" AND seq > ? ORDER BY seq LIMIT ?", args...)
 	if err != nil {
 		return wire.EventPage{}, err
 	}
@@ -300,8 +320,10 @@ func (s *Store) page(ctx context.Context, where string, args []any, kinds []stri
 	if err := rows.Err(); err != nil {
 		return p, err
 	}
-	rows.Close() // the store has one connection
-	p.Head, err = s.Head(ctx)
+	rows.Close()
+	var h sql.NullInt64
+	err = s.read.QueryRowContext(ctx, "SELECT MAX(seq) FROM events").Scan(&h)
+	p.Head = h.Int64
 	return p, err
 }
 
@@ -316,7 +338,7 @@ func (s *Store) Between(ctx context.Context, kinds []string, since, until time.T
 	}
 	args = append(args, since.UnixMilli(), until.UnixMilli(), limit)
 	q := "SELECT " + columns + " FROM events WHERE kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ") AND at >= ? AND at < ? ORDER BY at, seq LIMIT ?"
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.read.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

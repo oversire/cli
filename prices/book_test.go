@@ -427,3 +427,18 @@ func TestPageBoard(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestUsageVersionFollowsCards(t *testing.T) {
+	f := newBook(t)
+	v1 := f.book.UsageVersion()
+	if v1 != f.book.UsageVersion() {
+		t.Fatal("the version changes with no write")
+	}
+	if _, err := f.book.PutCard(context.Background(), zaiCard(t), "", person); err != nil {
+		t.Fatal(err)
+	}
+	if f.book.UsageVersion() == v1 {
+		t.Error("a new card keeps the version")
+	}
+	var _ events.UsageVersioner = f.book
+}
