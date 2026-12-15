@@ -412,6 +412,10 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 		return wire.AppCallResult{}, err
 	}
 	c.noteAppOpen(ctx, d)
+	if strings.HasPrefix(action, "item.") || strings.HasPrefix(action, "epic.") || strings.HasPrefix(action, "intake.") {
+		start := time.Now()
+		defer func() { c.reportSpan(ctx, wire.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
+	}
 	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
 

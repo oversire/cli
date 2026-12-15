@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type RowStore interface {
 	UsageSum(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
 	UsageModel(ctx context.Context, f events.UsageSumFilter) (string, error)
 	AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error)
+	Spans(ctx context.Context, f events.SpanFilter) ([]wire.AgentSpan, int64, bool, error)
 }
 
 type SessionLookup interface {
@@ -96,6 +98,8 @@ type captureState struct {
 	Files           map[string]fileState `json:"files"`
 	// VisorSeq is the seq of the last span read for each oversire session.
 	VisorSeq map[string]uint64 `json:"visorSeq,omitempty"`
+	// Held are the hook and command spans that wait for the tool span that holds them.
+	Held []heldSpan `json:"held,omitempty"`
 }
 
 // Capture reads the Claude Code transcripts of the machine and writes the usage rows.
@@ -111,6 +115,13 @@ type Capture struct {
 	qmu       sync.Mutex
 	visorQ    []oversire.VisorTurn
 	visorWake chan struct{}
+	// spanQ holds the spans of AddSpans until flushSpans (guarded by qmu).
+	spanQ    []wire.AgentSpan
+	spanWake chan struct{}
+	// hmu guards held and heldDirty. Take it after mu, never before.
+	hmu       sync.Mutex
+	held      []heldSpan
+	heldDirty bool
 
 	mu     sync.Mutex
 	state  captureState
@@ -133,8 +144,8 @@ func NewCapture(o CaptureOptions) *Capture {
 		o.Log = slog.Default()
 	}
 	return &Capture{o: o, reader: digest.NewClaudeReader(o.Projects), kick: make(chan struct{}, 1),
-		visorWake: make(chan struct{}, 1),
-		metas:     map[string]SubagentMeta{}}
+		visorWake: make(chan struct{}, 1), spanWake: make(chan struct{}, 1),
+		metas: map[string]SubagentMeta{}}
 }
 
 // Kick asks Run for a scan now. It never blocks.
@@ -179,10 +190,14 @@ func (c *Capture) Run(ctx context.Context) error {
 		case <-c.visorWake:
 			c.flushVisor(ctx)
 			continue
+		case <-c.spanWake:
+			c.flushSpans(ctx)
+			continue
 		}
 		if err := c.scan(ctx, false, false); err != nil && ctx.Err() == nil {
 			c.o.Log.Warn("usage: scan the transcripts", "err", err)
 		}
+		c.writeHeld(ctx)
 	}
 }
 
@@ -303,9 +318,11 @@ func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, ba
 	if err := c.appendRows(ctx, c.rows(f, res.Msgs, idx, backfill)); err != nil {
 		return fmt.Errorf("write usage of %s: %w", f.Path, err)
 	}
-	if err := c.appendSpans(ctx, c.spanRows(f, res.Spans, res.Carry, idx)); err != nil {
+	spans := c.spanRows(f, res.Spans, res.Carry, idx)
+	if err := c.appendSpans(ctx, spans); err != nil {
 		return fmt.Errorf("write spans of %s: %w", f.Path, err)
 	}
+	c.adoptHeld(ctx, closedTools(spans, res.Spans))
 	c.state.Files[f.Path] = fileState{Offset: st.Offset + res.Used, Size: f.Size, ModTime: f.ModTime, Spans: &res.Carry}
 	c.dirty = true
 	c.saveLocked(false)
@@ -566,6 +583,12 @@ func (c *Capture) load() {
 	}
 	c.loaded = true
 	c.state = captureState{Files: map[string]fileState{}}
+	// The spans that came before the load stay after the spans of the file.
+	defer func() {
+		c.hmu.Lock()
+		c.held = append(c.state.Held, c.held...)
+		c.hmu.Unlock()
+	}()
 	b, err := os.ReadFile(c.o.StatePath)
 	if err != nil {
 		return
@@ -587,6 +610,12 @@ func (c *Capture) prune() {
 }
 
 func (c *Capture) saveLocked(force bool) {
+	c.hmu.Lock()
+	if c.heldDirty {
+		c.dirty, c.heldDirty = true, false
+	}
+	c.state.Held = slices.Clone(c.held)
+	c.hmu.Unlock()
 	if !c.dirty || c.o.StatePath == "" {
 		return
 	}

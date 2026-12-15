@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/review"
@@ -159,7 +160,10 @@ func (c *cli) reviewReady(ctx context.Context, args []string) error {
 		}
 	}
 	var s wire.ReviewSummary
-	if err := d.call(ctx, "POST", path+"/ready", rd, &s); err != nil {
+	start := time.Now()
+	err = d.call(ctx, "POST", path+"/ready", rd, &s)
+	c.reportSpan(ctx, wire.SpanRemote, "review", "oversire review ready", "", start, time.Now())
+	if err != nil {
 		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusBadRequest && rd.Mode != "" &&
 			(strings.Contains(de.Msg, `unknown field "mode"`) || strings.Contains(de.Msg, `unknown field "prs"`)) {
 			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then run review ready again.")
@@ -401,7 +405,10 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 		}
 	}
 	var res wire.MergeResult
-	if err := d.call(ctx, "POST", "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res); err != nil {
+	start := time.Now()
+	err = d.call(ctx, "POST", "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res)
+	c.reportSpan(ctx, wire.SpanRemote, "review", "oversire review merge", "", start, time.Now())
+	if err != nil {
 		var de *daemonError
 		if errors.As(err, &de) && de.Status == http.StatusBadRequest && strings.Contains(de.Msg, `unknown field "caller"`) {
 			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then merge again.")

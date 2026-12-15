@@ -33,6 +33,7 @@ type fakeVerifyDaemon struct {
 	hold    chan struct{} // set: a log call waits for the request end
 	asked   chan struct{} // gets a value at each held log call
 	posted  wire.VerifyRequest
+	spans   *spanSink
 }
 
 func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
@@ -89,6 +90,9 @@ func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
 		f.left <- r.PathValue("id") + "/" + r.PathValue("waiter")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	if f.spans != nil {
+		mux.Handle("POST /v1/spans", f.spans)
+	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)

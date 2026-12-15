@@ -98,6 +98,18 @@ type Channel struct {
 	events EventAdder
 	obs    Observer
 	plans  Plans
+	decide Decider
+}
+
+// Decider takes the time of your answer to a permission prompt (hooks.Ingest).
+type Decider interface {
+	Decided(session string, at time.Time)
+}
+
+// WithDecisions tells d of each permission answer that the channel sends, from you or from the daemon.
+func (c *Channel) WithDecisions(d Decider) *Channel {
+	c.decide = d
+	return c
 }
 
 // Observer sees each question that opens and each question that closes (keepgoing.Driver).
@@ -758,6 +770,9 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 		c.mu.Unlock()
 		if human {
 			c.answered(rec.s, q, now)
+		}
+		if q.Via == wire.ViaPermission && c.decide != nil {
+			c.decide.Decided(rec.s.ID, now)
 		}
 	}
 	if res.Result == wire.AnswerSent || res.Result == wire.AnswerAlreadyAnswered {

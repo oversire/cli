@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/spankind"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
@@ -16,6 +17,11 @@ import (
 // EventAdder takes the event rows of the hook calls (capture.Writer).
 type EventAdder interface {
 	Add(session string, d wire.EventDraft)
+}
+
+// SpanAdder takes the "you" spans of the hook calls (usage.Capture). AddSpans must not block.
+type SpanAdder interface {
+	AddSpans(rows []wire.AgentSpan)
 }
 
 const maxPromptText = 2000
@@ -29,18 +35,29 @@ var (
 // recorder keeps the open turn and the open wait of each session in memory, and makes the rows of each hook call.
 // Tool calls make no row: they add to the counts of the open turn.
 type recorder struct {
-	add EventAdder
-	mu  sync.Mutex
-	by  map[string]*sessionTrack
+	add   EventAdder
+	spans SpanAdder
+	mu    sync.Mutex
+	by    map[string]*sessionTrack
 }
 
 type sessionTrack struct {
 	harness, model string
+	hs             string // the harness session id
 	started        time.Time
 	turns          int
 	turn           *turnTrack
 	idle           *turnTrack // counts of subagent calls with no open turn
 	wait           *waitTrack
+	// asks are the approvals that wait for you, the oldest first. A subagent approval opens no wait, so they are not in wait.
+	asks []askTrack
+}
+
+// askTrack is an open approval. agent "" is the main session.
+type askTrack struct {
+	agent, agentType string
+	at               time.Time
+	name             string
 }
 
 type turnTrack struct {
@@ -54,6 +71,7 @@ type turnTrack struct {
 type waitTrack struct {
 	id, reason string
 	at         time.Time
+	atTurnEnd  bool
 }
 
 func newRecorder(add EventAdder) *recorder {
@@ -63,14 +81,70 @@ func newRecorder(add EventAdder) *recorder {
 // record makes the rows of one hook call. reason is the session reason after the call (the book patch).
 func (r *recorder) record(ev Event, p payload, session string, reason wire.SessionReason) {
 	r.mu.Lock()
-	rows := r.rows(ev, p, session, reason)
+	rows, spans := r.rows(ev, p, session, reason)
 	r.mu.Unlock()
+	if len(spans) > 0 && r.spans != nil {
+		r.spans.AddSpans(spans)
+	}
 	for _, d := range rows {
 		r.add.Add(session, d)
 	}
 }
 
-func (r *recorder) rows(ev Event, p payload, session string, reason wire.SessionReason) []wire.EventDraft {
+// decided closes the oldest open approval of a session at the time of your answer. The span is exact.
+func (r *recorder) decided(session string, at time.Time) []wire.AgentSpan {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.by[session]
+	if s == nil || len(s.asks) == 0 {
+		return nil
+	}
+	a := s.asks[0]
+	s.asks = s.asks[1:]
+	return []wire.AgentSpan{s.span("approval", a.agent, a.agentType, a.name, a.at, at, false)}
+}
+
+// span makes a "you" span of the hooks. Its id is hook:<harness session>:<agent or main>:<start ms>:<sub>.
+func (s *sessionTrack) span(sub, agent, agentType, name string, start, end time.Time, approx bool) wire.AgentSpan {
+	if end.Before(start) {
+		end = start
+	}
+	return wire.AgentSpan{ID: "hook:" + s.hs + ":" + cmp.Or(agent, wire.AgentMain) + ":" + strconv.FormatInt(start.UnixMilli(), 10) + ":" + sub,
+		Start: start, End: end, Harness: s.harness, Session: s.hs, Kind: wire.SpanYou, Sub: sub, Name: name, Approx: approx,
+		Source: wire.SpanHook, Subagent: agent, SubagentType: agentType}
+}
+
+// closeAsks closes the approvals of agent ("*" is each agent); with one, only the oldest. The hook time comes after
+// the run of the tool, not at your decision, so the span is approximate.
+func (s *sessionTrack) closeAsks(agent string, one bool, at time.Time) []wire.AgentSpan {
+	var out []wire.AgentSpan
+	keep := s.asks[:0]
+	for _, a := range s.asks {
+		if (agent == "*" || a.agent == agent) && (!one || len(out) == 0) {
+			out = append(out, s.span("approval", a.agent, a.agentType, a.name, a.at, at, true))
+			continue
+		}
+		keep = append(keep, a)
+	}
+	s.asks = keep
+	return out
+}
+
+// askName is the tool name of an approval, or the command head of a shell call. It never holds the input.
+func askName(p payload) string {
+	if p.ToolName == "Bash" || p.ToolName == "command" {
+		var in struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(p.ToolInput, &in) == nil && strings.TrimSpace(in.Command) != "" {
+			_, _, head := spankind.CommandKind(in.Command)
+			return head
+		}
+	}
+	return p.ToolName
+}
+
+func (r *recorder) rows(ev Event, p payload, session string, reason wire.SessionReason) ([]wire.EventDraft, []wire.AgentSpan) {
 	s := r.by[session]
 	if s == nil {
 		s = &sessionTrack{harness: ev.Harness, started: ev.At}
@@ -79,6 +153,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	if p.Model != "" {
 		s.model = p.Model
 	}
+	s.hs = cmp.Or(p.SessionID, s.hs, session)
 	name := ev.Name
 	at := ev.At
 	mk := func(kind string, actor wire.ActorType, summary string, payload map[string]any) wire.EventDraft {
@@ -93,9 +168,14 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		return d
 	}
 	var out []wire.EventDraft
+	var spans []wire.AgentSpan
 	endWait := func(actor wire.ActorType, cause wire.WaitEnd) {
 		if s.wait == nil {
 			return
+		}
+		// A question at the end of a turn waits for you until the prompt or the answer: that is the decision.
+		if s.wait.atTurnEnd && (cause == wire.EndPrompt || cause == wire.EndAnswer) {
+			spans = append(spans, s.span("question", "", "", "", s.wait.at, at, false))
 		}
 		d := mk(wire.KindWaitEnded, actor, "Wait ended: "+s.wait.reason, map[string]any{"reason": s.wait.reason, "waitedSec": secs(at.Sub(s.wait.at)), "cause": cause})
 		d.Corr = s.wait.id
@@ -124,7 +204,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		d := mk(wire.KindWaitStarted, wire.ActorAgent, summary, pl)
 		d.Corr = d.ID
-		s.wait = &waitTrack{id: d.ID, reason: why, at: at}
+		s.wait = &waitTrack{id: d.ID, reason: why, at: at, atTurnEnd: atTurnEnd}
 		out = append(out, d)
 	}
 	endTurn := func(interrupted bool) {
@@ -172,9 +252,22 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 	if name == "PermissionRequest" && ev.Approval != nil {
 		row := approvalRow(mk, ev.Approval, p)
 		if ev.Approval.Allowed() {
-			return []wire.EventDraft{row}
+			// The rule decided at the reply of the hook: no wait on you.
+			return []wire.EventDraft{row}, nil
 		}
 		out = append(out, row)
+	}
+	switch name {
+	case "PermissionRequest":
+		s.asks = append(s.asks, askTrack{agent: p.AgentID, agentType: p.AgentType, at: at, name: askName(p)})
+	case "PreToolUse", "PostToolUse":
+		spans = append(spans, s.closeAsks(p.AgentID, true, at)...)
+	case "SubagentStop":
+		if p.AgentID != "" {
+			spans = append(spans, s.closeAsks(p.AgentID, false, at)...)
+		}
+	case "Stop", "StopFailure", "Interrupt", "UserPromptSubmit", "SessionEnd":
+		spans = append(spans, s.closeAsks("*", false, at)...)
 	}
 	// A subagent call only counts its tools. A background subagent runs after its turn: its calls wait in the idle tally.
 	if p.AgentID != "" && name != "SubagentStop" {
@@ -188,12 +281,12 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 			}
 			t.count(p, redirect)
 		}
-		return out
+		return out, spans
 	}
 	switch name {
 	case "SessionStart":
 		if p.Source == "compact" {
-			return nil
+			return nil, spans
 		}
 		pl := map[string]any{"harness": s.harness}
 		if s.model != "" {
@@ -307,7 +400,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		out = append(out, mk(wire.KindSessionEnded, actor, "Session ended", pl))
 		delete(r.by, session)
 	}
-	return out
+	return out, spans
 }
 
 // approvalRow makes the row of a check in the hook. mk is the row maker of the call.

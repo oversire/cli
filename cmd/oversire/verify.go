@@ -155,6 +155,7 @@ func (c *cli) verify(ctx context.Context, args []string) error {
 }
 
 func (c *cli) verifyRun(ctx context.Context, args []string) error {
+	begun := time.Now()
 	flags, argv := args, []string(nil)
 	for i, a := range args {
 		if a == "--" {
@@ -204,7 +205,7 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 	if a.Answer == wire.VerifyCached {
 		return c.verifyCached(a, *asJSON)
 	}
-	return c.verifyFollow(ctx, cl, a, !*asJSON)
+	return c.verifyFollow(ctx, cl, a, !*asJSON, begun)
 }
 
 func envMap(env []string) map[string]string {
@@ -230,8 +231,8 @@ func (c *cli) verifyCached(a wire.VerifyRunAnswer, asJSON bool) error {
 	return nil
 }
 
-// verifyFollow waits for the run. With stream, it prints the log while the run goes on.
-func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRunAnswer, stream bool) error {
+// verifyFollow waits for the run. With stream, it prints the log while the run goes on. begun is the start of the command.
+func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRunAnswer, stream bool, begun time.Time) error {
 	id := a.Run.ID
 	if stream && a.Run.Machine != "" && a.Run.Requester != "" && a.Run.Machine != a.Run.Requester {
 		fmt.Fprintf(c.stderr(), "Verify: runs on %s.\n", a.Run.Machine)
@@ -285,6 +286,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 	if err != nil {
 		return verifyBroken(err)
 	}
+	c.reportVerify(ctx, r, begun)
 	if !stream {
 		if err := c.ciJSON(wire.VerifyRunAnswer{Run: r, Answer: a.Answer, Waiter: a.Waiter}); err != nil {
 			return err
@@ -295,6 +297,27 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 		return &exitError{verifyExit(r), errSilent}
 	}
 	return c.verifyResult(r)
+}
+
+// reportVerify reports the wait of a run: on another machine a remote span until the end, else the local queue
+// when it is 1 s or more. A run that was queued before this command counts from the start of the command.
+func (c *cli) reportVerify(ctx context.Context, r wire.VerifyRun, begun time.Time) {
+	from := r.QueuedAt
+	if begun.After(from) {
+		from = begun
+	}
+	name := "oversire verify"
+	if r.Tool != "" {
+		name += " -- " + r.Tool
+	}
+	switch {
+	case r.Machine != "" && r.Machine != r.Requester:
+		if r.EndedAt != nil && r.EndedAt.After(from) {
+			c.reportSpan(ctx, wire.SpanRemote, "verify", name, r.Machine, from, *r.EndedAt)
+		}
+	case r.StartedAt != nil && r.StartedAt.Sub(from) >= time.Second:
+		c.reportSpan(ctx, wire.SpanMachine, "queue", name, "", from, *r.StartedAt)
+	}
 }
 
 func verifyExit(r wire.VerifyRun) int {

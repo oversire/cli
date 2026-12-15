@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,31 @@ func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire
 	}
 	m.nSpan += len(out)
 	return out, nil
+}
+
+// Spans gives the spans of a session, with the agent filter and the window of f, in start order.
+func (m *memStore) Spans(_ context.Context, f events.SpanFilter) ([]wire.AgentSpan, int64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []wire.AgentSpan
+	for _, sp := range m.spans {
+		switch {
+		case f.Session != "" && sp.Session != f.Session,
+			f.Agent == wire.AgentMain && sp.Subagent != "",
+			f.Agent != "" && f.Agent != wire.AgentMain && sp.Subagent != f.Agent,
+			!f.Since.IsZero() && !sp.End.After(f.Since),
+			!f.Until.IsZero() && !sp.Start.Before(f.Until):
+			continue
+		}
+		out = append(out, sp)
+	}
+	slices.SortFunc(out, func(a, b wire.AgentSpan) int {
+		if c := a.Start.Compare(b.Start); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out, 0, false, nil
 }
 
 func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {

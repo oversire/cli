@@ -134,7 +134,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if hasOrca {
 		go orcaCLI.RetireWorkers(ctx, filepath.Join(data, "workers.json"), c.log)
 	}
-	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).AlsoTo(kg).WithPromptSource(kg.FromKeepGoing)
+	ingest := hooks.NewIngest(book, asks).WithHinter(orcaHints{watcher, local.Gate()}).WithEvents(capt).WithWatch(watch).AlsoTo(kg).WithPromptSource(kg.FromKeepGoing).
+		WithSpans(usageCapture)
+	asks.WithDecisions(ingest)
 	installer := c.installer().WithWatch(watch).WithEvents(capt)
 	spool := hooks.SpoolPath(data)
 	if err := ingest.DrainSpool(spool); err != nil {
@@ -325,6 +327,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
 	srv.Handle(accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback })).Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
+	srv.Handle(usageCapture.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
 	leases.OnChange = func(l wire.Lease) { srv.Notify(false, map[string]any{"type": "lease", "lease": l}) }

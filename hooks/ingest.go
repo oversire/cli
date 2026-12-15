@@ -31,6 +31,7 @@ type Ingest struct {
 	hinter    Hinter
 	watch     *Watch
 	rec       *recorder
+	spans     SpanAdder
 	// lastMessage reads the last reply from a transcript when the Stop payload has none.
 	lastMessage func(harness, transcript string) (string, bool)
 
@@ -69,8 +70,28 @@ func (g *Ingest) WithEvents(a EventAdder) *Ingest {
 	g.rec = nil
 	if a != nil {
 		g.rec = newRecorder(a)
+		g.rec.spans = g.spans
 	}
 	return g
+}
+
+// WithSpans sends the "you" spans of the hook calls to a. It stays set when WithEvents runs again. nil turns it off.
+func (g *Ingest) WithSpans(a SpanAdder) *Ingest {
+	g.spans = a
+	if g.rec != nil {
+		g.rec.spans = a
+	}
+	return g
+}
+
+// Decided tells that you answered the oldest open approval of a book session at at, through the app or Keep going.
+func (g *Ingest) Decided(session string, at time.Time) {
+	if g.rec == nil || g.spans == nil {
+		return
+	}
+	if spans := g.rec.decided(session, at); len(spans) > 0 {
+		g.spans.AddSpans(spans)
+	}
 }
 
 // AlsoTo adds a sink that gets each hook event after the question sink.

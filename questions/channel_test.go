@@ -863,3 +863,48 @@ func TestTouchAppendsEvent(t *testing.T) {
 		t.Fatalf("events %d, was %d", r.log.count(), before)
 	}
 }
+
+type decisions struct{ got []string }
+
+func (d *decisions) Decided(session string, at time.Time) {
+	d.got = append(d.got, session+"@"+at.Format(time.RFC3339Nano))
+}
+
+func TestChannelAnswerTellsTheDecision(t *testing.T) {
+	r := newRig(t)
+	d := &decisions{}
+	r.ch.WithDecisions(d)
+	r.session(wire.PhaseWaiting, "Bash", "")
+	bash := screen(t, "permission-bash-2.1.308")
+	r.screen.show(false, bash)
+	q := r.open(t)
+	r.screen.show(false, bash, bash, cursorOn(bash, 2), screen(t, "turn-question-2.1.308"))
+	res, err := r.ch.AnswerSystem(context.Background(), q.ID, wire.QuestionAnswer{ID: q.ID, Items: []wire.QuestionAnswerItem{{ID: ItemPermission, Choices: []string{"Yes"}}}})
+	if err != nil || res.Result != wire.AnswerSent {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if want := pane + "@" + t0.Format(time.RFC3339Nano); len(d.got) != 1 || d.got[0] != want {
+		t.Fatalf("decisions %v, want %s", d.got, want)
+	}
+
+	// A form answer is no permission: the transcript span of the tool is the wait already.
+	f := newRig(t)
+	f.ch.WithDecisions(d)
+	d.got = nil
+	k := readKeys(t)
+	f.files.file = filepath.Join(screensDir, k.Transcript)
+	f.session(wire.PhaseWaiting, "AskUserQuestion", "")
+	f.screen.show(true, frame(t, 0))
+	fq := f.open(t)
+	var frames [][]string
+	for i := 0; i <= 10; i++ {
+		frames = append(frames, frame(t, i))
+	}
+	f.screen.show(true, frames...)
+	if res, err := f.ch.Answer(context.Background(), fq.ID, wire.QuestionAnswer{ID: fq.ID, Items: k.Answer}); err != nil || res.Result != wire.AnswerSent {
+		t.Fatalf("form: %+v %v", res, err)
+	}
+	if len(d.got) != 0 {
+		t.Fatalf("a form answer tells a decision: %v", d.got)
+	}
+}

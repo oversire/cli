@@ -827,6 +827,7 @@ func ciExit(r wire.CIRollup, ref string) error {
 
 func (w *ciWaiter) run(ctx context.Context) error {
 	started := time.Now()
+	defer func() { w.c.reportSpan(ctx, wire.SpanRemote, "ci", "oversire ci wait", "", started, time.Now()) }()
 	deadline := started.Add(w.timeout)
 	var since string
 	for {

@@ -685,6 +685,14 @@ The daemon keeps one span row for each stretch of time of an agent in the `spans
 
 The row of a span is its item, else its parent item, else the row `""` (not tied). Home computes the page on each read. `oversire item time` prints the same numbers. A time with `≈` includes the run of the tool after an approval. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 
+The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
+
+- `transcript`: the Claude transcripts (model, tool, machine, remote, and the questions and plans of a tool).
+- `hook`: the waits on you that the hooks see. An approval that a rule did not allow opens a `you`/`approval` span. It ends at your answer through the app or Keep going, at the refusal of the call, or at the start of the approved oversire command. Else it ends at the next hook call of the same agent and has `approx`. A question at the end of a turn gives a `you`/`question` span until the next prompt. An approval and a command span wait in `usage-state.json` (`held`) for the tool span that holds them, for at most one hour. Then they get the item of their session.
+- `daemon`: `POST /v1/spans` (internal, loopback only, body `wire.AgentSpanReport` of at most 4 KB, answer `202 {"accepted": 1}`, 400 for a missing field or an empty `name`). In a Claude shell (`CLAUDE_CODE_SESSION_ID`), these commands report their own wait: `oversire ci wait` (`remote`/`ci`), `oversire verify` (`remote`/`verify` with the host of a run on another machine, else `machine`/`queue` for a queue of 1 s or more), the tracker calls `oversire item|epic|intake ...` (`remote`/`tracker`) and `oversire review ready|merge` (`remote`/`review`). The span goes inside the shell span of the command. A failed report changes no exit code.
+
+`turn.ended`, `subagent.ended` and `session.ended` get a `time` block (`wire.AgentTimeSplit`, ms of each kind) when their spans have time: the main session in the window of the turn, one subagent, or all agents of the session.
+
 ### Prices
 
 Home keeps the rate cards (store collection `rate-cards`) and the pricing of each account (`agent-prices`), and it calculates the cost when a reader asks. It never stores a cost. The package is `prices`, the types are in `wire/prices.go`, the feature is `prices`. A member forwards each route to home, with the query. The built-in card `anthropic-api` is in the code; a record with the same id replaces it, and a delete of that record resets it. Each write sends a `price.changed` row (`target`: `card` or `account`). Money is USD, at most 6 decimals.

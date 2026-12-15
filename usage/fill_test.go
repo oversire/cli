@@ -129,3 +129,118 @@ func TestFillSkipsOtherHarness(t *testing.T) {
 		t.Fatalf("other kinds and sessions with no id pass: %s", other.Payload)
 	}
 }
+
+func timeOfDraft(t *testing.T, d wire.EventDraft) (wire.AgentTimeSplit, bool) {
+	t.Helper()
+	var pl struct {
+		Time *wire.AgentTimeSplit `json:"time"`
+	}
+	if err := json.Unmarshal(d.Payload, &pl); err != nil {
+		t.Fatalf("payload %s: %v", d.Payload, err)
+	}
+	if pl.Time == nil {
+		return wire.AgentTimeSplit{}, false
+	}
+	return *pl.Time, true
+}
+
+func span(id, agent string, kind wire.SpanKind, sub, parent string, from, to time.Duration) wire.AgentSpan {
+	return wire.AgentSpan{ID: id, Start: now.Add(from), End: now.Add(to), Machine: "mini", Harness: "claude", Session: sess, Kind: kind, Sub: sub,
+		Source: wire.SpanTranscript, Subagent: agent, Parent: parent}
+}
+
+func (r *rig) spans(rows ...wire.AgentSpan) {
+	r.t.Helper()
+	if _, err := r.store.AppendSpans(context.Background(), rows); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestFillAddsTimeToTurnEnded(t *testing.T) {
+	r := newRig(t)
+	s := time.Second
+	r.spans(span("claude:m1", "", wire.SpanModel, "response", "", -15*s, -13*s),
+		span("claude:b1", "", wire.SpanMachine, "other", "", -13*s, -3*s),
+		span("cmd:mini:s-1:1:ci", "", wire.SpanRemote, "ci", "claude:b1", -11*s, -5*s),
+		span("hook:s-1:main:1:approval", "", wire.SpanYou, "approval", "claude:b1", -13*s+100*time.Millisecond, -12*s+100*time.Millisecond),
+		// A subagent and the time before the turn do not count.
+		span("claude:x1", "a1", wire.SpanModel, "response", "", -10*s, -5*s),
+		span("claude:m0", "", wire.SpanModel, "response", "", -5*time.Minute, -4*time.Minute))
+	d := draft(wire.KindTurnEnded, now, `{"turn":2,"tools":1,"durationSec":20}`)
+	r.capture().Fill(context.Background(), &d, claudeSession)
+	got, ok := timeOfDraft(t, d)
+	if want := (wire.AgentTimeSplit{Model: 2000, Machine: 3000, Remote: 6000, You: 1000}); !ok || got != want {
+		t.Fatalf("time %+v, want %+v (%s)", got, want, d.Payload)
+	}
+}
+
+func TestFillTimeOfSubagentEnded(t *testing.T) {
+	r := newRig(t)
+	s := time.Second
+	r.spans(span("claude:a", "a1", wire.SpanModel, "response", "", -10*s, -6*s),
+		span("claude:b", "a1", wire.SpanTool, "read", "", -6*s, -5*s),
+		span("claude:c", "a2", wire.SpanModel, "response", "", -10*s, -1*s),
+		span("claude:w", "", wire.SpanSubagent, "", "", -10*s, -1*s))
+	d := draft(wire.KindSubagentEnded, now, `{"agentId":"a1"}`)
+	r.capture().Fill(context.Background(), &d, claudeSession)
+	if got, ok := timeOfDraft(t, d); !ok || got != (wire.AgentTimeSplit{Model: 4000, Tool: 1000}) {
+		t.Fatalf("time %+v %s", got, d.Payload)
+	}
+}
+
+func TestFillTimeOfSessionEndedAddsAllAgents(t *testing.T) {
+	r := newRig(t)
+	s := time.Second
+	r.spans(span("claude:a", "a1", wire.SpanModel, "response", "", -10*s, -6*s),
+		span("claude:c", "a2", wire.SpanModel, "response", "", -10*s, -6*s),
+		span("claude:m", "", wire.SpanModel, "response", "", -20*s, -10*s),
+		span("claude:w", "", wire.SpanSubagent, "", "", -10*s, -6*s))
+	d := draft(wire.KindSessionEnded, now, `{"turns":1}`)
+	r.capture().Fill(context.Background(), &d, claudeSession)
+	if got, ok := timeOfDraft(t, d); !ok || got != (wire.AgentTimeSplit{Model: 18000}) {
+		t.Fatalf("time %+v %s", got, d.Payload)
+	}
+}
+
+func TestFillTimeWithNoTokens(t *testing.T) {
+	r := newRig(t)
+	r.spans(span("claude:m", "", wire.SpanModel, "response", "", -20*time.Second, -10*time.Second))
+	d := draft(wire.KindSessionEnded, now, `{"turns":1}`)
+	r.capture().Fill(context.Background(), &d, claudeSession)
+	if got, ok := timeOfDraft(t, d); !ok || got.Model != 10000 {
+		t.Fatalf("time %+v %s", got, d.Payload)
+	}
+	if _, _, ok := tokensOf(t, d); ok {
+		t.Fatalf("no usage rows give no tokens: %s", d.Payload)
+	}
+
+	// A Codex session has no transcript read, but its hook spans give time.
+	codex := claudeSession
+	codex.Harness, codex.HarnessSession = "codex", "cx-1"
+	q := wire.AgentSpan{ID: "hook:cx-1:main:1:approval", Start: now.Add(-time.Minute), End: now.Add(-50 * time.Second), Harness: "codex",
+		Session: "cx-1", Kind: wire.SpanYou, Sub: "approval", Source: wire.SpanHook, Approx: true}
+	c := r.capture()
+	c.AddSpans([]wire.AgentSpan{q})
+	c.flushSpans(context.Background())
+	r.clock = now.Add(2 * time.Hour)
+	e := draft(wire.KindSessionEnded, now, `{"turns":1}`)
+	c.Fill(context.Background(), &e, codex)
+	if got, ok := timeOfDraft(t, e); !ok || got != (wire.AgentTimeSplit{You: 10000}) {
+		t.Fatalf("codex time %+v %s", got, e.Payload)
+	}
+}
+
+func TestFillNoSpansNoTime(t *testing.T) {
+	r := newRig(t)
+	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Minute), "/x"))
+	r.write("-p/"+sess+"/subagents/agent-a1.jsonl", now.Add(-time.Hour), line(sess, "s1", 7, now.Add(-time.Minute), "/x"))
+	c := r.capture()
+	d := draft(wire.KindSubagentEnded, now, `{"agentId":"a1"}`)
+	c.Fill(context.Background(), &d, claudeSession)
+	if _, has := timeOfDraft(t, d); has {
+		t.Fatalf("no span with time gives no time: %s", d.Payload)
+	}
+	if _, _, ok := tokensOf(t, d); !ok {
+		t.Fatalf("tokens stay: %s", d.Payload)
+	}
+}
