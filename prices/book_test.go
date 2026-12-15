@@ -451,7 +451,7 @@ func TestPageLoginRows(t *testing.T) {
 		t.Fatalf("accounts = %+v", page.Accounts)
 	}
 	login := page.Accounts[1]
-	if login.Account != "claude:login" || !login.MacLogin || login.Label != "Claude · login of the Macs" || login.Tokens != 2_000_500 {
+	if login.Account != "claude:login" || !login.MacLogin || login.Label != "Claude · Mac login" || login.Tokens != 2_000_500 {
 		t.Fatalf("login = %+v", login)
 	}
 	if login.ReferenceUSD == nil || login.ReferenceCard != wire.BuiltInCard || login.Cost.UnpricedTokens != 2_000_500 {

@@ -72,8 +72,8 @@ func LoginHarness(id string) (string, bool) {
 	return h, true
 }
 
-// LoginLabel gives the label of the Mac login row, for example "Claude · login of the Macs".
-func LoginLabel(harness string) string { return capitalize(harness) + " · login of the Macs" }
+// LoginLabel gives the label of the Mac login row, for example "Claude · Mac login".
+func LoginLabel(harness string) string { return capitalize(harness) + " · Mac login" }
 
 // AgentAccountDef is a defined account in the home store. The id is <harness>:<name>.
 type AgentAccountDef struct {

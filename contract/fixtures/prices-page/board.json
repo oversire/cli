@@ -327,7 +327,7 @@
     },
     {
       "account": "claude:login",
-      "label": "Claude · login of the Macs",
+      "label": "Claude · Mac login",
       "pricing": {
         "account": "claude:login",
         "kind": "none",

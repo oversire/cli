@@ -140,7 +140,7 @@ func TestLoginAccountID(t *testing.T) {
 			t.Errorf("%s is a login id", id)
 		}
 	}
-	if l := LoginLabel("claude"); l != "Claude · login of the Macs" {
+	if l := LoginLabel("claude"); l != "Claude · Mac login" {
 		t.Fatal(l)
 	}
 	d := AgentAccountDef{ID: "claude:login", Harness: "claude", Provider: ProviderAnthropic, Login: AccountLoginSubscription, Env: []AgentEnvVar{}}

@@ -1,6 +1,6 @@
 {
   "account": "codex:login",
-  "label": "Codex · login of the Macs",
+  "label": "Codex · Mac login",
   "pricing": {
     "account": "codex:login",
     "kind": "subscription",

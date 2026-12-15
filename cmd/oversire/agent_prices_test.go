@@ -200,7 +200,7 @@ func TestPricesLsLoginRow(t *testing.T) {
 	_, d, run := newPricesCLI(t)
 	since, until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	d.page = wire.PricesPage{Accounts: []wire.AccountPriceView{
-		{Account: "claude:login", Label: "Claude · login of the Macs", MacLogin: true, Pricing: wire.AccountPricing{Kind: wire.PricingNone},
+		{Account: "claude:login", Label: "Claude · Mac login", MacLogin: true, Pricing: wire.AccountPricing{Kind: wire.PricingNone},
 			Period: wire.AccountPeriod{Since: since, Until: until}, Tokens: 2_400_000_000, Cost: wire.UsageCost{UnpricedTokens: 2_400_000_000},
 			ReferenceUSD: f64(1843.2), ReferenceCard: wire.BuiltInCard},
 	}}
@@ -227,12 +227,12 @@ func TestAccountPriceLogin(t *testing.T) {
 	if _, err := run("account", "price", "login", "--none"); exitCode(err) != 2 || !strings.Contains(err.Error(), "claude:login") {
 		t.Errorf("bare login: %v", err)
 	}
-	d.view = wire.AccountPriceView{Label: "Codex · login of the Macs", MacLogin: true, Tokens: 1000, ReferenceUSD: f64(0.5), ReferenceCard: "openai"}
+	d.view = wire.AccountPriceView{Label: "Codex · Mac login", MacLogin: true, Tokens: 1000, ReferenceUSD: f64(0.5), ReferenceCard: "openai"}
 	out, err := run("account", "price", "codex:login")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Account codex:login (Codex · login of the Macs)", "$0.50 (card openai)", "not priced"} {
+	for _, want := range []string{"Account codex:login (Codex · Mac login)", "$0.50 (card openai)", "not priced"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
