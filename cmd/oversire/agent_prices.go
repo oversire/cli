@@ -22,9 +22,10 @@ import (
 const (
 	accountPriceLine = `  oversire agent account price ACCOUNT [--subscription FEE [--period monthly|yearly] [--renews DAY|MM-DD] [--weigh CARD]
                                        | --card CARD [--discount PCT] | --none] [--json]
-                                                       show or set the price of an account
+                                                       show or set the price of an account, or of the Mac login (claude:login)
 `
-	pricesLsLine = `  oversire agent prices ls [--json]                    list the accounts with their cost, the rate cards and the models with no price
+	pricesLsLine = `  oversire agent prices ls [--json]                    list the accounts and the Mac logins with their cost, the rate cards
+                                                       and the models with no price
 `
 	pricesShowLine = `  oversire agent prices show CARD [--at DATE] [--json] show the rows of a rate card
 `
@@ -46,6 +47,7 @@ const (
 	cardRmLine = `  oversire agent prices card rm CARD                   remove a card that no account uses (a person only)
 `
 	pricesNote = `ACCOUNT is the full id (claude:btd), or the name after the colon (btd) when one account has it.
+<harness>:login (claude:login) is the Mac login: the usage of the sessions with no account. Give its full id.
 --renews is a day (1 to 31) for a monthly fee, and MM-DD for a yearly fee. --discount none removes the discount of a card.
 All money is USD. A value with ≈ is not final. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 `
@@ -187,6 +189,12 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 	fmt.Fprintln(tw, "ACCOUNT\tPRICING\tPERIOD\tTOKENS\tLIST\tEST. COST\t%")
 	for _, a := range page.Accounts {
 		list, est := costCells(a.Cost)
+		if a.Pricing.Kind == wire.PricingNone && a.Tokens > 0 {
+			list, est = "-", "not priced"
+			if a.ReferenceUSD != nil {
+				list = usd(*a.ReferenceUSD)
+			}
+		}
 		pct := "-"
 		if a.Factor != nil {
 			pct = strconv.FormatFloat(*a.Factor*100, 'f', 1, 64) + "%"
@@ -194,7 +202,7 @@ func (c *cli) pricesLs(ctx context.Context, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Account, describePricing(a.Pricing), c.periodText(a.Period), tokens(a.Tokens), list, est, pct)
 	}
 	if len(page.Accounts) == 0 {
-		fmt.Fprintln(tw, "No defined accounts.")
+		fmt.Fprintln(tw, "No defined accounts and no usage with no account.")
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -930,6 +938,12 @@ func (c *cli) printAccountPrice(v wire.AccountPriceView) error {
 	row("period", c.periodText(v.Period)+" ("+state+")")
 	row("tokens", tokens(v.Tokens))
 	list, est := costCells(v.Cost)
+	if v.Pricing.Kind == wire.PricingNone && v.Tokens > 0 {
+		list, est = "-", "not priced"
+		if v.ReferenceUSD != nil {
+			list = usd(*v.ReferenceUSD) + " (card " + v.ReferenceCard + ")"
+		}
+	}
 	row("list value", list)
 	row("cost", strings.Replace(est, "≈", "≈ ", 1))
 	if err := tw.Flush(); err != nil {

@@ -57,6 +57,24 @@ var (
 // ValidAccountID reports whether s is <harness>:<name>.
 func ValidAccountID(s string) bool { return accountID.MatchString(s) }
 
+// LoginAccountName is the reserved name of the Mac login row of the prices: the usage with no defined account.
+const LoginAccountName = "login"
+
+// LoginAccountID gives the id of the Mac login row of a harness, for example claude:login.
+func LoginAccountID(harness string) string { return harness + ":" + LoginAccountName }
+
+// LoginHarness gives the harness of a Mac login id.
+func LoginHarness(id string) (string, bool) {
+	h, name, _ := strings.Cut(id, ":")
+	if name != LoginAccountName || !ValidAccountID(id) {
+		return "", false
+	}
+	return h, true
+}
+
+// LoginLabel gives the label of the Mac login row, for example "Claude · login of the Macs".
+func LoginLabel(harness string) string { return capitalize(harness) + " · login of the Macs" }
+
 // AgentAccountDef is a defined account in the home store. The id is <harness>:<name>.
 type AgentAccountDef struct {
 	ID           string            `json:"id"`
@@ -195,6 +213,9 @@ func (d AgentAccountDef) Problems() []string {
 		out = append(out, "The id is <harness>:<name>, for example claude:btd. The name has a-z, 0-9 and -.")
 	} else if h, _, _ := strings.Cut(d.ID, ":"); h != d.Harness {
 		out = append(out, fmt.Sprintf("The harness must be %s, the part of the id before the colon.", h))
+	}
+	if _, ok := LoginHarness(d.ID); ok {
+		out = append(out, "The name "+LoginAccountName+" is for the usage with no account. Use another name.")
 	}
 	if d.Label != "" && utf8.RuneCountInString(d.Label) > MaxAccountLabel {
 		out = append(out, "The label has 1 to 80 characters.")

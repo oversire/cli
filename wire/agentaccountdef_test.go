@@ -128,6 +128,27 @@ func TestAccountIDForm(t *testing.T) {
 	}
 }
 
+func TestLoginAccountID(t *testing.T) {
+	if id := LoginAccountID("claude"); id != "claude:login" || !ValidAccountID(id) {
+		t.Fatal(id)
+	}
+	if h, ok := LoginHarness("codex:login"); !ok || h != "codex" {
+		t.Fatal(h, ok)
+	}
+	for _, id := range []string{"claude:btd", "claude:login-2", "login", "Claude:login"} {
+		if _, ok := LoginHarness(id); ok {
+			t.Errorf("%s is a login id", id)
+		}
+	}
+	if l := LoginLabel("claude"); l != "Claude · login of the Macs" {
+		t.Fatal(l)
+	}
+	d := AgentAccountDef{ID: "claude:login", Harness: "claude", Provider: ProviderAnthropic, Login: AccountLoginSubscription, Env: []AgentEnvVar{}}
+	if p := d.Problems(); len(p) != 1 || !strings.Contains(p[0], "name login") {
+		t.Fatal(p)
+	}
+}
+
 func TestAccountDisplayLabel(t *testing.T) {
 	d := AgentAccountDef{ID: "claude:btd", Harness: "claude"}
 	if d.DisplayLabel() != "Claude · Btd" {

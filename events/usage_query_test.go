@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -406,7 +407,7 @@ func TestUsageWithCost(t *testing.T) {
 		got[key{cell.Group, cell.Account, cell.Model}] = cell.Tokens
 	}
 	// OVERSIRE-1 has 16 tokens, so it is group 0. The two sessions of btd fold into one cell.
-	want := map[key]int64{{0, "claude:btd", "claude-opus-5-5"}: 15, {0, "claude:linked", "claude-sonnet-5-5"}: 1, {1, "", "claude-sonnet-5-5"}: 7}
+	want := map[key]int64{{0, "claude:btd", "claude-opus-5-5"}: 15, {0, "claude:linked", "claude-sonnet-5-5"}: 1, {1, "claude:login", "claude-sonnet-5-5"}: 7}
 	if len(got) != len(want) {
 		t.Fatalf("cells = %+v", c.cells)
 	}
@@ -469,6 +470,42 @@ func TestAccountHoursFollowsLinks(t *testing.T) {
 	items, _ := s.AccountItemHours(context.Background(), "claude:personal", links, t0.Add(-time.Hour), t0.Add(24*time.Hour))
 	if len(items) != 2 {
 		t.Errorf("items = %+v", items)
+	}
+}
+
+func TestAccountHoursOfTheLogin(t *testing.T) {
+	s := open(t)
+	seed(t, s,
+		qrow("a", t0, 1, 0, func(r *wire.TokenUsage) { r.Account = "claude:personal" }),
+		qrow("b", t0, 2, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-x" }),
+		qrow("c", t0, 4, 0, func(r *wire.TokenUsage) { r.ObservedAccount = "claude-y"; r.Item = "OVERSIRE-1" }),
+		qrow("d", t0, 8, 0, nil),
+		qrow("e", t0, 16, 0, func(r *wire.TokenUsage) { r.Harness = "codex"; r.Model = "gpt-5.5-codex" }))
+	links := fakeLinks{"claude-x": "claude:personal"}
+	ctx := context.Background()
+	cells, err := s.AccountItemHours(ctx, "claude:login", links, t0.Add(-time.Hour), t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum int64
+	for _, c := range cells {
+		if c.Account != "claude:login" {
+			t.Errorf("cell account = %s", c.Account)
+		}
+		sum += c.Tokens.Input
+	}
+	if len(cells) != 2 || sum != 12 {
+		t.Fatalf("cells = %+v", cells)
+	}
+	if cx, _ := s.AccountHours(ctx, "codex:login", links, t0.Add(-time.Hour), t0.Add(time.Hour)); len(cx) != 1 || cx[0].Tokens.Input != 16 {
+		t.Errorf("codex = %+v", cx)
+	}
+	hs, err := s.LoginHarnesses(ctx, links, t0.Add(-time.Hour), t0.Add(time.Hour))
+	if err != nil || !slices.Equal(hs, []string{"claude", "codex"}) {
+		t.Errorf("harnesses = %v %v", hs, err)
+	}
+	if hs, _ := s.LoginHarnesses(ctx, links, t0.Add(time.Hour), t0.Add(2*time.Hour)); len(hs) != 0 {
+		t.Errorf("no usage: %v", hs)
 	}
 }
 

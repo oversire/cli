@@ -126,7 +126,7 @@ type CostExample struct {
 	USD     float64 `json:"usd"`
 }
 
-// AccountPriceView is one defined account with its pricing, its tokens and its cost in the period.
+// AccountPriceView is one defined account, or the Mac login of one harness, with its pricing, its tokens and its cost in the period.
 type AccountPriceView struct {
 	Account    string         `json:"account"`
 	Label      string         `json:"label,omitempty"`
@@ -137,6 +137,11 @@ type AccountPriceView struct {
 	Factor     *float64       `json:"factor,omitempty"`     // subscription: fee divided by WeighedUSD
 	WeighedUSD *float64       `json:"weighedUsd,omitempty"` // subscription
 	Example    *CostExample   `json:"example,omitempty"`
+	// MacLogin: the usage with no defined account of one harness. Account is <harness>:login.
+	MacLogin bool `json:"macLogin,omitempty"`
+	// ReferenceUSD: kind none only, the value of the tokens on ReferenceCard, the reference card of the provider.
+	ReferenceUSD  *float64 `json:"referenceUsd,omitempty"`
+	ReferenceCard string   `json:"referenceCard,omitempty"`
 }
 
 // AgentPriceView is the price of one agent: the pricing of its account plus the row of its model, today.

@@ -285,7 +285,7 @@
       "enum": ["ask", "plan", "acceptEdits", "skip"]
     },
     "AgentAccountDefID": {
-      "description": "<harness>:<name>, for example claude:btd. The part before the colon is the harness of the account. The colon keeps the id apart from an observed account id (agent-account.json AgentAccountID).",
+      "description": "<harness>:<name>, for example claude:btd. The part before the colon is the harness of the account. The colon keeps the id apart from an observed account id (agent-account.json AgentAccountID). The name login is reserved: <harness>:login is the Mac login row of the prices (prices.json AccountPriceView macLogin), the usage with no defined account. A defined account cannot have it.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}$"
     },

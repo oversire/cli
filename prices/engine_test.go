@@ -27,6 +27,17 @@ func (f *fakeUsage) AccountItemHours(ctx context.Context, account string, l even
 	return f.AccountHours(ctx, account, l, since, until)
 }
 
+func (f *fakeUsage) LoginHarnesses(_ context.Context, _ events.AccountLinks, since, until time.Time) ([]string, error) {
+	var out []string
+	for _, c := range f.cells {
+		if h, ok := wire.LoginHarness(c.Account); ok && !c.Hour.Before(since) && c.Hour.Before(until) && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func cell(account, model, item, at string, z *time.Location, t wire.TokenCounts) events.UsageCell {
 	return events.UsageCell{Group: -1, Account: account, Model: model, Item: item, Hour: day(at, z).UTC(), Tokens: t}
 }

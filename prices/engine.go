@@ -3,6 +3,7 @@ package prices
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -248,8 +249,11 @@ var modelAliases = []string{"opus", "sonnet", "haiku", "fable"}
 // validFrom among the models that start with claude-<alias>-. The factor is not set: it needs the usage.
 func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time.Time) wire.AgentPriceView {
 	v := wire.AgentPriceView{Agent: a.Name, Account: a.Account, Kind: wire.PricingNone}
-	p, ok := e.pricing[a.Account]
-	if a.Account == "" || !ok {
+	if v.Account == "" && a.CLI != "" {
+		v.Account = wire.LoginAccountID(a.CLI)
+	}
+	p, ok := e.pricing[v.Account]
+	if v.Account == "" || !ok {
 		return v
 	}
 	var card *Card
@@ -286,6 +290,36 @@ func (e *Engine) AgentPrice(a wire.AgentDef, def *wire.AgentAccountDef, day time
 		}
 	}
 	return v
+}
+
+// Reference gives the value of the cells on the reference card of the provider, and the id of that card: the built-in card
+// for anthropic, else the first card of the provider by id, else the built-in card. nil: no cell has a row on it.
+func (e *Engine) Reference(provider wire.AgentProvider, cells []events.UsageCell) (*float64, string) {
+	card := e.cards[wire.BuiltInCard]
+	if provider != "" && provider != wire.ProviderAnthropic {
+		for _, id := range slices.Sorted(maps.Keys(e.cards)) {
+			if c := e.cards[id]; id != wire.BuiltInCard && c.card.Provider == string(provider) {
+				card = c
+				break
+			}
+		}
+	}
+	if card == nil {
+		return nil, ""
+	}
+	var sum CostParts
+	listed := false
+	for _, c := range cells {
+		if p, ok := card.List(c.Model, c.Hour.In(e.zone), c.Tokens); ok {
+			sum.Add(p)
+			listed = true
+		}
+	}
+	if !listed {
+		return nil, ""
+	}
+	v := round6(sum.Sum())
+	return &v, card.card.ID
 }
 
 // listed tells whether any card has a row for the model.

@@ -66,6 +66,8 @@ func (c *cli) resolveAccount(ctx context.Context, d daemonClient, q string, crea
 		return q, nil
 	case strings.Contains(q, ":"):
 		return "", &exitError{2, fmt.Errorf("The account id is <harness>:<name>, for example claude:btd, not %q.", q)}
+	case q == wire.LoginAccountName:
+		return "", &exitError{2, fmt.Errorf("login is the Mac login of a harness. Give the full id, for example claude:login.")}
 	}
 	var page wire.AgentAccountsPage
 	if err := d.call(ctx, http.MethodGet, "/v1/agent-accounts", nil, &page); err != nil {

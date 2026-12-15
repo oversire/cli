@@ -45,7 +45,7 @@
       "additionalProperties": false
     },
     "AccountPriceView": {
-      "description": "One defined account with its pricing, its tokens and its cost in the period. pricing has kind none when no record exists. factor and weighedUsd: only for a subscription. factor is fee divided by weighedUsd. weighedUsd is the sum of the weighed values of all rows of the account in the period. example: absent when the period has no item.",
+      "description": "One defined account, or the Mac login of one harness, with its pricing, its tokens and its cost in the period. pricing has kind none when no record exists. factor and weighedUsd: only for a subscription. factor is fee divided by weighedUsd. weighedUsd is the sum of the weighed values of all rows of the account in the period. example: absent when the period has no item. macLogin: the row is the usage with no defined account of one harness; the account is <harness>:login. referenceUsd and referenceCard: kind none only, when the tokens have a price on the reference card of the provider (the built-in card for anthropic, else the first card of the provider, else the built-in card).",
       "type": "object",
       "properties": {
         "account": { "$ref": "store.json#/$defs/AgentAccountDefID" },
@@ -56,13 +56,16 @@
         "cost": { "$ref": "token-usage.json#/$defs/UsageCost" },
         "factor": { "type": "number", "minimum": 0 },
         "weighedUsd": { "type": "number", "minimum": 0 },
-        "example": { "$ref": "#/$defs/CostExample" }
+        "example": { "$ref": "#/$defs/CostExample" },
+        "macLogin": { "type": "boolean" },
+        "referenceUsd": { "type": "number", "minimum": 0 },
+        "referenceCard": { "$ref": "store.json#/$defs/RateCardID" }
       },
       "required": ["account", "pricing", "period", "tokens", "cost"],
       "additionalProperties": false
     },
     "AgentPriceView": {
-      "description": "The price of one agent: the pricing of its account plus the row of its model, today. row: on the rate card of the account (kind card) or on the weigh card (kind subscription). Absent: no model on the agent, or no row. discountPct: the discount of the account (kind card). fee, period and factor: kind subscription.",
+      "description": "The price of one agent: the pricing of its account plus the row of its model, today. An agent with no account and a harness has the account <harness>:login, the Mac login row. row: on the rate card of the account (kind card) or on the weigh card (kind subscription). Absent: no model on the agent, or no row. discountPct: the discount of the account (kind card). fee, period and factor: kind subscription.",
       "type": "object",
       "properties": {
         "agent": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -91,7 +94,7 @@
       "additionalProperties": false
     },
     "PricesPage": {
-      "description": "The answer of GET /v1/prices. at: the time of the answer. tz: the time zone of home, for the days of the rows and for the period of a rate card account.",
+      "description": "The answer of GET /v1/prices. at: the time of the answer. tz: the time zone of home, for the days of the rows and for the period of a rate card account. accounts: the defined accounts, then one macLogin row for each harness with usage and no defined account in the last 31 days, or with a login pricing of kind subscription or card. A login row with no tokens in its period and no price is not in the list.",
       "type": "object",
       "properties": {
         "at": { "$ref": "#/$defs/Date" },

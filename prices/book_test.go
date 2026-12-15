@@ -428,6 +428,81 @@ func TestPageBoard(t *testing.T) {
 	}
 }
 
+func TestPageLoginRows(t *testing.T) {
+	f := newBook(t, "claude:personal")
+	ctx := context.Background()
+	z := f.zone
+	f.usage.cells = []events.UsageCell{
+		cell("claude:personal", "claude-opus-5-5", "X-1", "2026-12-10 10:00", z, out(1_000_000)),
+		cell("claude:login", "claude-opus-5-5", "X-2", "2026-12-10 10:00", z, out(2_000_000)),
+		cell("claude:login", "mystery-model-1", "", "2026-12-11 10:00", z, out(500)),
+		cell("codex:login", "gpt-5.5-codex", "", "2026-11-20 10:00", z, out(100)),
+	}
+	f.agents = fakeAgents{
+		{Def: wire.AgentDef{Name: "claude", CLI: "claude"}},
+		{Def: wire.AgentDef{Name: "max", CLI: "claude", Account: "claude:personal"}},
+	}
+	page, err := f.book.Page(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// codex has usage in the last 31 days, but none in its period and no price: no row.
+	if len(page.Accounts) != 2 {
+		t.Fatalf("accounts = %+v", page.Accounts)
+	}
+	login := page.Accounts[1]
+	if login.Account != "claude:login" || !login.MacLogin || login.Label != "Claude · login of the Macs" || login.Tokens != 2_000_500 {
+		t.Fatalf("login = %+v", login)
+	}
+	if login.ReferenceUSD == nil || login.ReferenceCard != wire.BuiltInCard || login.Cost.UnpricedTokens != 2_000_500 {
+		t.Errorf("reference = %v %q %+v", login.ReferenceUSD, login.ReferenceCard, login.Cost)
+	}
+	near(t, "reference", *login.ReferenceUSD, 2*20, 1e-6)
+	if page.Accounts[0].MacLogin || page.Accounts[0].ReferenceUSD == nil {
+		t.Errorf("personal = %+v", page.Accounts[0])
+	}
+	if len(page.Unpriced) != 1 || !slices.Equal(page.Unpriced[0].Accounts, []string{"claude:login"}) {
+		t.Errorf("unpriced = %+v", page.Unpriced)
+	}
+	if a := page.Agents[0]; a.Account != "claude:login" || a.Kind != wire.PricingNone {
+		t.Errorf("agent with no account = %+v", a)
+	}
+
+	fee, one := 100.0, 1
+	v, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "claude:login", Kind: wire.PricingSubscription, Fee: &fee, RenewDay: &one}, person)
+	if err != nil || !v.MacLogin || v.Factor == nil || v.Cost.USD != 100 || v.ReferenceUSD != nil {
+		t.Fatalf("put = %+v %v", v, err)
+	}
+	if ev := f.events.take(t); len(ev) != 1 || !strings.Contains(ev[0].Summary, "claude:login") {
+		t.Errorf("events = %+v", ev)
+	}
+	if _, err := f.book.PutPricing(ctx, wire.AccountPricing{Account: "codex:login", Kind: wire.PricingSubscription, Fee: &fee}, person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.book.Pricing(ctx, "claude:nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+	page, err = f.book.Page(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Accounts) != 3 || page.Accounts[2].Account != "codex:login" || page.Accounts[2].Tokens != 0 {
+		t.Fatalf("a priced login with no tokens shows: %+v", page.Accounts)
+	}
+	if a := page.Agents[0]; a.Kind != wire.PricingSubscription || a.Factor == nil || *a.Factor != *page.Accounts[1].Factor {
+		t.Errorf("agent with no account = %+v", a)
+	}
+	// The engine prices the login usage of Insights too.
+	e, err := f.book.Engine(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, _, err := e.Cost(ctx, []events.UsageCell{f.usage.cells[1]}, 0)
+	if err != nil || total.USD <= 0 || total.UnpricedTokens != 0 {
+		t.Errorf("cost = %+v %v", total, err)
+	}
+}
+
 func TestUsageVersionFollowsCards(t *testing.T) {
 	f := newBook(t)
 	v1 := f.book.UsageVersion()

@@ -58,11 +58,16 @@ type AgentSource interface {
 	List() ([]wire.AgentView, error)
 }
 
-// ItemUsage is the usage of the home rows (*events.Store). AccountItemHours gives the item of each cell.
+// ItemUsage is the usage of the home rows (*events.Store). AccountItemHours gives the item of each cell. LoginHarnesses
+// gives the harnesses with usage and no defined account.
 type ItemUsage interface {
 	PeriodUsage
 	AccountItemHours(ctx context.Context, account string, links events.AccountLinks, since, until time.Time) ([]events.UsageCell, error)
+	LoginHarnesses(ctx context.Context, links events.AccountLinks, since, until time.Time) ([]string, error)
 }
+
+// loginDays is how far back a harness with usage and no defined account gets a Mac login row.
+const loginDays = 31
 
 // Events takes the event rows (*capture.Writer).
 type Events interface {
@@ -189,7 +194,7 @@ func (b *Book) UsageVersion() string {
 	return b.zone().String() + ":" + strconv.FormatUint(h.Sum64(), 16)
 }
 
-// Page gives the cards, the accounts, the agents and the unpriced models.
+// Page gives the cards, the accounts, the Mac login rows, the agents and the unpriced models.
 func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 	e, cards, pricing, edited, err := b.engine()
 	if err != nil {
@@ -205,20 +210,31 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 	if err != nil {
 		return page, err
 	}
-	factors := map[string]float64{}
+	rows := make([]wire.AgentAccountDef, 0, len(defs))
 	defByID := map[string]wire.AgentAccountDef{}
-	unpriced := map[string]*wire.UnpricedModel{}
 	for _, d := range defs {
 		defByID[d.Def.ID] = d.Def
-		v, err := b.accountView(ctx, e, d.Def, pricing)
+		rows = append(rows, d.Def)
+	}
+	logins, err := b.loginRows(ctx, pricing, now)
+	if err != nil {
+		return page, err
+	}
+	factors := map[string]float64{}
+	unpriced := map[string]*wire.UnpricedModel{}
+	for _, def := range append(rows, logins...) {
+		v, err := b.accountView(ctx, e, def, pricing)
 		if err != nil {
 			return page, err
 		}
+		if v.MacLogin && v.Tokens == 0 && v.Pricing.Kind == wire.PricingNone {
+			continue
+		}
 		if v.Factor != nil {
-			factors[d.Def.ID] = *v.Factor
+			factors[def.ID] = *v.Factor
 		}
 		page.Accounts = append(page.Accounts, v)
-		cells, err := b.usage.AccountHours(ctx, d.Def.ID, b.links, now.AddDate(0, 0, -30), now)
+		cells, err := b.usage.AccountHours(ctx, def.ID, b.links, now.AddDate(0, 0, -30), now)
 		if err != nil {
 			return page, err
 		}
@@ -232,8 +248,8 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 				unpriced[c.Model] = u
 			}
 			u.Tokens += c.Tokens.Total()
-			if !slices.Contains(u.Accounts, d.Def.ID) {
-				u.Accounts = append(u.Accounts, d.Def.ID)
+			if !slices.Contains(u.Accounts, def.ID) {
+				u.Accounts = append(u.Accounts, def.ID)
 			}
 		}
 	}
@@ -259,6 +275,36 @@ func (b *Book) Page(ctx context.Context) (wire.PricesPage, error) {
 		page.Agents = append(page.Agents, v)
 	}
 	return page, nil
+}
+
+// loginRows gives a def for the Mac login of each harness with usage and no defined account in the last loginDays days,
+// or with a login pricing record. The defs are in the order of the harness.
+func (b *Book) loginRows(ctx context.Context, pricing map[string]wire.AccountPricing, now time.Time) ([]wire.AgentAccountDef, error) {
+	harnesses, err := b.usage.LoginHarnesses(ctx, b.links, now.AddDate(0, 0, -loginDays), now)
+	if err != nil {
+		return nil, err
+	}
+	for id := range pricing {
+		if h, ok := wire.LoginHarness(id); ok && !slices.Contains(harnesses, h) {
+			harnesses = append(harnesses, h)
+		}
+	}
+	slices.Sort(harnesses)
+	out := make([]wire.AgentAccountDef, 0, len(harnesses))
+	for _, h := range harnesses {
+		out = append(out, loginDef(h))
+	}
+	return out, nil
+}
+
+// loginDef is the def of the Mac login row of a harness. The provider picks the reference card.
+func loginDef(harness string) wire.AgentAccountDef {
+	provider := wire.ProviderAnthropic
+	switch harness {
+	case "codex":
+		provider = wire.ProviderOpenAI
+	}
+	return wire.AgentAccountDef{ID: wire.LoginAccountID(harness), Label: wire.LoginLabel(harness), Harness: harness, Provider: provider}
 }
 
 func (b *Book) cardView(e *Engine, c wire.RateCard, edited bool, pricing map[string]wire.AccountPricing, at *time.Time) wire.RateCardView {
@@ -305,6 +351,7 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def wire.AgentAccount
 	since, until := Period(p, now, b.zone())
 	v := wire.AccountPriceView{Account: def.ID, Label: def.DisplayLabel(), Pricing: p,
 		Period: wire.AccountPeriod{Since: since, Until: until, Ended: !now.Before(until)}}
+	_, v.MacLogin = wire.LoginHarness(def.ID)
 	cells, err := b.usage.AccountItemHours(ctx, def.ID, b.links, since, until)
 	if err != nil {
 		return v, err
@@ -329,6 +376,9 @@ func (b *Book) accountView(ctx context.Context, e *Engine, def wire.AgentAccount
 		return v, err
 	}
 	v.Cost = total
+	if p.Kind == wire.PricingNone {
+		v.ReferenceUSD, v.ReferenceCard = e.Reference(def.Provider, cells)
+	}
 	best := -1
 	for i, g := range groups {
 		if g.ListUSD <= 0 && g.USD <= 0 {
@@ -495,7 +545,11 @@ func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
 	return nil
 }
 
-func (b *Book) definedAccount(id string) (wire.AgentAccountDef, error) {
+// priceAccount gives the def of a defined account, or of the Mac login row of a harness.
+func (b *Book) priceAccount(id string) (wire.AgentAccountDef, error) {
+	if h, ok := wire.LoginHarness(id); ok {
+		return loginDef(h), nil
+	}
 	defs, err := b.accounts.List()
 	if err != nil {
 		return wire.AgentAccountDef{}, err
@@ -508,9 +562,9 @@ func (b *Book) definedAccount(id string) (wire.AgentAccountDef, error) {
 	return wire.AgentAccountDef{}, refusal{ErrNotFound, fmt.Sprintf("No account %s.", id)}
 }
 
-// Pricing gives the pricing of a defined account with its period, tokens and cost.
+// Pricing gives the pricing of a defined account, or of a Mac login row, with its period, tokens and cost.
 func (b *Book) Pricing(ctx context.Context, account string) (wire.AccountPriceView, error) {
-	def, err := b.definedAccount(account)
+	def, err := b.priceAccount(account)
 	if err != nil {
 		return wire.AccountPriceView{}, err
 	}
@@ -521,14 +575,14 @@ func (b *Book) Pricing(ctx context.Context, account string) (wire.AccountPriceVi
 	return b.accountView(ctx, e, def, pricing)
 }
 
-// PutPricing checks and saves the pricing of a defined account. A body that changes nothing writes nothing.
+// PutPricing checks and saves the pricing of a defined account, or of a Mac login row. A body that changes nothing writes nothing.
 func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.Who) (wire.AccountPriceView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := p.Check(); err != nil {
 		return wire.AccountPriceView{}, invalid("%s", err)
 	}
-	if _, err := b.definedAccount(p.Account); err != nil {
+	if _, err := b.priceAccount(p.Account); err != nil {
 		return wire.AccountPriceView{}, err
 	}
 	cards, _, err := b.cardRecords(true)

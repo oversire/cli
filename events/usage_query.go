@@ -143,7 +143,7 @@ type usageAgg struct {
 
 // UsageCell is the tokens of one account, model, item and time bucket of one group of an answer. Group is the index of the
 // group in the answer, or -1 for a cell of the total only. Account is the defined account, else the account that the
-// observed one links to, else "". Hour is the start of the 15-minute bucket. Item is set only by AccountItemHours.
+// observed one links to, else the Mac login id of the harness (<harness>:login). Hour is the start of the 15-minute bucket. Item is set only by AccountItemHours.
 type UsageCell struct {
 	Group   int
 	Account string
@@ -239,7 +239,7 @@ func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 		{"COALESCE(parent_item, '')", needEpic},
 		{"COALESCE(project, '')", dims["project"]},
 		{"phase", dims["phase"]},
-		{"harness", dims["harness"]},
+		{"harness", dims["harness"] || withCost},
 		{"machine", dims["machine"]},
 		{"session", true},
 		{"COALESCE(subagent, '')", true},
@@ -379,7 +379,11 @@ func (s *Store) usage(ctx context.Context, q wire.UsageQuery, links AccountLinks
 		}
 		gid := strings.Join(id, "\x00")
 		if withCost {
-			ck := cellKey{gid, definedAccount(account, observed, links), model, bucket}
+			acct := definedAccount(account, observed, links)
+			if acct == "" {
+				acct = wire.LoginAccountID(harness)
+			}
+			ck := cellKey{gid, acct, model, bucket}
 			c := cells[ck]
 			if c == nil {
 				c = &UsageCell{Account: ck.account, Model: model, Hour: time.UnixMilli(bucket * bucketMillis).UTC()}

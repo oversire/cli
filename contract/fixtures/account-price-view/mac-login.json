@@ -1,0 +1,31 @@
+{
+  "account": "codex:login",
+  "label": "Codex · login of the Macs",
+  "pricing": {
+    "account": "codex:login",
+    "kind": "subscription",
+    "fee": 20,
+    "period": "monthly",
+    "renewDay": 1,
+    "updatedAt": "2026-12-15T09:00:00Z",
+    "updatedBy": "mbp"
+  },
+  "period": {
+    "since": "2026-12-01T03:00:00Z",
+    "until": "2027-01-01T03:00:00Z",
+    "ended": false
+  },
+  "tokens": 120000000,
+  "cost": {
+    "usd": 20,
+    "listUsd": 0,
+    "provisional": true,
+    "unpricedTokens": 0,
+    "unpricedModels": [
+      "gpt-5.5-codex"
+    ]
+  },
+  "factor": 0.25,
+  "weighedUsd": 80,
+  "macLogin": true
+}

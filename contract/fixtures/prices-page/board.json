@@ -324,6 +324,30 @@
         "provisional": false,
         "unpricedTokens": 0
       }
+    },
+    {
+      "account": "claude:login",
+      "label": "Claude · login of the Macs",
+      "pricing": {
+        "account": "claude:login",
+        "kind": "none",
+        "updatedAt": "0001-01-01T00:00:00Z"
+      },
+      "period": {
+        "since": "2026-12-01T03:00:00Z",
+        "until": "2027-01-01T03:00:00Z",
+        "ended": false
+      },
+      "tokens": 2400000000,
+      "cost": {
+        "usd": 0,
+        "listUsd": 0,
+        "provisional": false,
+        "unpricedTokens": 2400000000
+      },
+      "macLogin": true,
+      "referenceUsd": 1843.2,
+      "referenceCard": "anthropic-api"
     }
   ],
   "agents": [
