@@ -3,6 +3,7 @@ package usage
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -14,7 +15,7 @@ func TestLoadMCPKinds(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte(`{"mcpServers":{"proj":{"type":"http","url":"https://p"},"local":{"command":"x"}}}`), 0o600)
 	cj := filepath.Join(dir, "claude.json")
 	os.WriteFile(cj, []byte(`{"mcpServers":{"top":{"type":"sse","url":"https://t"},"fs":{"type":"stdio","command":"fs"},"both":{"url":"https://b"}},
-		"projects":{"`+repo+`":{"mcpServers":{"both":{"command":"b"}}}}}`), 0o600)
+		"projects":{`+strconv.Quote(repo)+`:{"mcpServers":{"both":{"command":"b"}}}}}`), 0o600)
 	k := LoadMCPKinds(cj)
 	cases := []struct {
 		server, cwd string
