@@ -1,0 +1,19 @@
+{
+  "seq": 2388,
+  "id": "device:4F5A6B7C8D9E0F1A:revoked",
+  "at": "2026-12-15T11:30:00Z",
+  "seenAt": "2026-12-15T11:30:00Z",
+  "kind": "device.revoked",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "daemon",
+  "summary": "Revoked oversire CLI on mba",
+  "payload": {
+    "deviceId": "4F5A6B7C8D9E0F1A",
+    "name": "oversire CLI on mba",
+    "kind": "cli",
+    "machine": "mba",
+    "by": "remove"
+  }
+}

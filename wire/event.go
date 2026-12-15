@@ -177,6 +177,8 @@ const (
 	KindWorkerDone         = "worker.done"
 	KindLinkOpened         = "link.opened"
 	KindAppOpened          = "app.opened"
+	KindDevicePaired       = "device.paired"
+	KindDeviceRevoked      = "device.revoked"
 	KindSettingsChanged    = "settings.changed"
 )
 

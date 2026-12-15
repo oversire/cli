@@ -1,0 +1,48 @@
+{
+  "group": {
+    "id": "9f3c1a2b7d4e5f60",
+    "name": "My machines",
+    "home": "mbp",
+    "version": 9,
+    "members": [
+      {
+        "machine": "mbp",
+        "host": "mbp",
+        "addrs": [
+          "100.97.81.23"
+        ],
+        "port": 7690,
+        "roles": [
+          "serve",
+          "runner"
+        ],
+        "joinedAt": "2026-10-20T08:00:00Z",
+        "lastSeen": "2026-12-15T09:12:00Z"
+      }
+    ],
+    "devices": [
+      {
+        "deviceId": "0A1B2C3D4E5F6071",
+        "name": "oversire on mbp",
+        "kind": "daemon",
+        "machine": "mbp",
+        "issuedBy": "mbp",
+        "issuedAt": "2026-10-20T08:00:00Z"
+      },
+      {
+        "deviceId": "4F5A6B7C8D9E0F1A",
+        "name": "oversire CLI on mba",
+        "kind": "cli",
+        "machine": "mba",
+        "issuedBy": "mbp",
+        "issuedAt": "2026-12-15T09:12:00Z"
+      }
+    ],
+    "revoked": [],
+    "removed": []
+  },
+  "credential": {
+    "deviceId": "4F5A6B7C8D9E0F1A",
+    "token": "osd1.4F5A6B7C8D9E0F1A.Pq8wE3rT6yU1iO4pA7sD0fG2hJ5kL9zX"
+  }
+}

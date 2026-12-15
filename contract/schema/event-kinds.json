@@ -3388,12 +3388,102 @@
           },
           "waitMs": {
             "type": "integer"
+          },
+          "client": {
+            "description": "The machine of a paired CLI that sent the call.",
+            "type": "string"
           }
         },
         "additionalProperties": false,
         "required": [
           "trigger",
           "result"
+        ]
+      }
+    },
+    {
+      "kind": "device.paired",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "system"
+      ],
+      "private": false,
+      "summary": "the name and the machine of the device",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "daemon",
+              "app",
+              "cli"
+            ]
+          },
+          "machine": {
+            "type": "string"
+          },
+          "by": {
+            "enum": [
+              "code",
+              "approval"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deviceId",
+          "kind",
+          "machine"
+        ]
+      }
+    },
+    {
+      "kind": "device.revoked",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the name and the machine of the device",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "daemon",
+              "app",
+              "cli"
+            ]
+          },
+          "machine": {
+            "type": "string"
+          },
+          "by": {
+            "enum": [
+              "remove",
+              "leave"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deviceId",
+          "kind",
+          "machine"
         ]
       }
     },

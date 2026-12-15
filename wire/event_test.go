@@ -48,7 +48,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindRunbookStepStarted,
 		KindRunbookStepEnded, KindAutomationRan, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
-		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindSettingsChanged,
+		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindDevicePaired, KindDeviceRevoked, KindSettingsChanged,
 		KindAlertSent, KindAlertSkipped, KindAlertChannelAdded, KindAlertChannelRemoved, KindAlertChannelTested, KindAlertChannelPaused,
 		KindLimitsWarned, KindLimitsReached, KindLimitsReset, KindLimitsAcknowledged, KindPriceChanged} {
 		if _, ok := cat[k]; !ok {

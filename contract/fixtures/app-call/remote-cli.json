@@ -1,0 +1,8 @@
+{
+  "id": "c-7f3a95",
+  "action": "item.create",
+  "args": { "title": "Fix the login page" },
+  "agent": "claude s2",
+  "command": "item create",
+  "client": { "machine": "mba", "name": "oversire CLI on mba", "device": "4F5A6B7C8D9E0F1A" }
+}

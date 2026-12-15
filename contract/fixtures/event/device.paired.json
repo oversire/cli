@@ -1,0 +1,19 @@
+{
+  "seq": 2310,
+  "id": "device:4F5A6B7C8D9E0F1A:paired",
+  "at": "2026-12-15T09:12:00Z",
+  "seenAt": "2026-12-15T09:12:00Z",
+  "kind": "device.paired",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "daemon",
+  "summary": "Paired oversire CLI on mba",
+  "payload": {
+    "deviceId": "4F5A6B7C8D9E0F1A",
+    "name": "oversire CLI on mba",
+    "kind": "cli",
+    "machine": "mba",
+    "by": "approval"
+  }
+}

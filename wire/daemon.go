@@ -299,6 +299,7 @@ const (
 	FeaturePrices           = "prices"             // the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price and cost=1 on GET /v1/usage
 	FeatureAgentTime        = "agent-time"         // the agent span routes: GET /v1/items/{key}/time and /spans
 	FeatureAgentTimeTie     = "agent-time-tie"     // POST /v1/spans/ties and GET /v1/spans/untied
+	FeatureCLIClients       = "cli-clients"        // the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all
 )
 
 // UpdateStatus is the last self-update check of a daemon.
@@ -320,12 +321,14 @@ type DaemonListen struct {
 	Web       string `json:"web,omitempty"` // the base of the /go/ links
 }
 
-// DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon.
+// DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon,
+// DeviceCLI an oversire CLI with no daemon on its machine.
 type DeviceKind string
 
 const (
 	DeviceDaemon DeviceKind = "daemon"
 	DeviceApp    DeviceKind = "app"
+	DeviceCLI    DeviceKind = "cli"
 )
 
 // GroupMember is one machine (daemon) of the group.
@@ -340,7 +343,7 @@ type GroupMember struct {
 	Version  string     `json:"version,omitempty"` // the CLI version; each member writes its own entry
 }
 
-// GroupDevice is one credential holder: a daemon or an app.
+// GroupDevice is one credential holder: a daemon, an app or a CLI.
 type GroupDevice struct {
 	DeviceID string     `json:"deviceId"`
 	Name     string     `json:"name"`
@@ -348,6 +351,7 @@ type GroupDevice struct {
 	Machine  string     `json:"machine"`
 	IssuedBy string     `json:"issuedBy"`
 	IssuedAt time.Time  `json:"issuedAt"`
+	LastSeen *time.Time `json:"lastSeen,omitempty"` // the last call of the device to this daemon
 }
 
 type RemovedMember struct {

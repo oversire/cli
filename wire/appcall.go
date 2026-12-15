@@ -11,6 +11,8 @@ type AppCall struct {
 	Agent  string          `json:"agent,omitempty"`
 	// Command is the command words without the args, for example "item create". The app.opened row names it.
 	Command string `json:"command,omitempty"`
+	// Client is the paired CLI on another machine that sent the call. The daemon fills it from the credential.
+	Client *MemberCaller `json:"client,omitempty"`
 }
 
 type AppCallStatus string
