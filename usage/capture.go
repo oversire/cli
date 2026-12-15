@@ -19,6 +19,7 @@ import (
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/runtime/oversire"
+	"github.com/oversire/cli/spankind"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -38,6 +39,7 @@ type RowStore interface {
 	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
 	UsageSum(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
 	UsageModel(ctx context.Context, f events.UsageSumFilter) (string, error)
+	AppendSpans(ctx context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error)
 }
 
 type SessionLookup interface {
@@ -68,6 +70,8 @@ type CaptureOptions struct {
 	Machine string
 	// Projects is ~/.claude/projects.
 	Projects string
+	// ClaudeJSON is ~/.claude.json. It names the MCP servers that are remote.
+	ClaudeJSON string
 	// StatePath is <data>/usage-state.json.
 	StatePath string
 	Backfill  time.Duration
@@ -81,11 +85,15 @@ type fileState struct {
 	Offset  int64     `json:"offset"`
 	Size    int64     `json:"size"`
 	ModTime time.Time `json:"modTime"`
+	// Spans is the span state at Offset.
+	Spans *SpanCarry `json:"spans,omitempty"`
 }
 
 type captureState struct {
-	Backfilled time.Time            `json:"backfilled"`
-	Files      map[string]fileState `json:"files"`
+	Backfilled time.Time `json:"backfilled"`
+	// SpansBackfilled is the time of the one read from the start of each file, for the spans of old sessions.
+	SpansBackfilled time.Time            `json:"spansBackfilled,omitzero"`
+	Files           map[string]fileState `json:"files"`
 }
 
 // Capture reads the Claude Code transcripts of the machine and writes the usage rows.
@@ -108,6 +116,8 @@ type Capture struct {
 	saved  time.Time
 	dirty  bool
 	metas  map[string]SubagentMeta
+	// tools has the MCP servers of this scan.
+	tools spankind.Tools
 }
 
 func NewCapture(o CaptureOptions) *Capture {
@@ -138,13 +148,20 @@ func (c *Capture) Run(ctx context.Context) error {
 	c.mu.Lock()
 	c.load()
 	backfilled := !c.state.Backfilled.IsZero()
+	spansBackfilled := !c.state.SpansBackfilled.IsZero()
 	c.mu.Unlock()
-	if !backfilled {
-		if err := c.scan(ctx, true); err != nil {
+	if !backfilled || !spansBackfilled {
+		// A first backfill reads each file from the start. An older state reads each file again, for the spans.
+		// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
+		if err := c.scan(ctx, !backfilled, backfilled); err != nil {
 			return c.finish(ctx, err)
 		}
 		c.mu.Lock()
-		c.state.Backfilled = c.o.Clock().UTC()
+		now := c.o.Clock().UTC()
+		if !backfilled {
+			c.state.Backfilled = now
+		}
+		c.state.SpansBackfilled = now
 		c.dirty = true
 		c.saveLocked(true)
 		c.mu.Unlock()
@@ -161,7 +178,7 @@ func (c *Capture) Run(ctx context.Context) error {
 			c.flushVisor(ctx)
 			continue
 		}
-		if err := c.scan(ctx, false); err != nil && ctx.Err() == nil {
+		if err := c.scan(ctx, false, false); err != nil && ctx.Err() == nil {
 			c.o.Log.Warn("usage: scan the transcripts", "err", err)
 		}
 	}
@@ -192,6 +209,7 @@ func (c *Capture) Sync(ctx context.Context, harnessSession, final string) error 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()
+	c.loadTools()
 	idx := c.index()
 	var errs []error
 	for _, f := range files {
@@ -201,7 +219,7 @@ func (c *Capture) Sync(ctx context.Context, harnessSession, final string) error 
 		}
 		f.Size, f.ModTime = st.Size(), st.ModTime()
 		force := final == "*" || f.Agent == final
-		if err := c.process(ctx, f, idx, false, force); err != nil {
+		if err := c.process(ctx, f, idx, false, force, false); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -209,7 +227,8 @@ func (c *Capture) Sync(ctx context.Context, harnessSession, final string) error 
 	return errors.Join(errs...)
 }
 
-func (c *Capture) scan(ctx context.Context, backfill bool) error {
+// scan reads the changed files. With rescan it reads each file of the backfill window from the start.
+func (c *Capture) scan(ctx context.Context, backfill, rescan bool) error {
 	files, err := ClaudeFiles(c.o.Projects, c.o.Clock().Add(-cmp.Or(c.o.Backfill, 30*24*time.Hour)))
 	if err != nil {
 		return err
@@ -217,13 +236,14 @@ func (c *Capture) scan(ctx context.Context, backfill bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()
+	c.loadTools()
 	idx := c.index()
 	var errs []error
 	for _, f := range files {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := c.process(ctx, f, idx, backfill, false); err != nil {
+		if err := c.process(ctx, f, idx, backfill, false, rescan); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -246,14 +266,15 @@ func (c *Capture) index() ledgerIndex {
 	return m
 }
 
-func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, backfill, force bool) error {
+// process reads a file from the stored offset with the stored span state. With rescan it reads from the start.
+func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, backfill, force, rescan bool) error {
 	st := c.state.Files[f.Path]
-	if f.Size < st.Offset {
+	if rescan || f.Size < st.Offset {
 		st = fileState{}
 	}
 	quiet := c.o.Clock().Sub(f.ModTime) >= quietFor
 	held := st.Offset < st.Size
-	if f.Size == st.Size && f.ModTime.Equal(st.ModTime) && (!held || !(quiet || force)) {
+	if !rescan && f.Size == st.Size && f.ModTime.Equal(st.ModTime) && (!held || !(quiet || force)) {
 		return nil
 	}
 	final := quiet || force
@@ -268,14 +289,22 @@ func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, ba
 	if _, err := fh.Seek(st.Offset, io.SeekStart); err != nil {
 		return err
 	}
-	msgs, used, err := ReadClaude(io.LimitReader(fh, f.Size-st.Offset), final)
+	var carry SpanCarry
+	if st.Spans != nil {
+		carry = *st.Spans
+	}
+	carry.Subagent = f.Agent != ""
+	res, err := ReadClaudeAll(io.LimitReader(fh, f.Size-st.Offset), final, carry, c.tools)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", f.Path, err)
 	}
-	if err := c.appendRows(ctx, c.rows(f, msgs, idx, backfill)); err != nil {
+	if err := c.appendRows(ctx, c.rows(f, res.Msgs, idx, backfill)); err != nil {
 		return fmt.Errorf("write usage of %s: %w", f.Path, err)
 	}
-	c.state.Files[f.Path] = fileState{Offset: st.Offset + used, Size: f.Size, ModTime: f.ModTime}
+	if err := c.appendSpans(ctx, c.spanRows(f, res.Spans, res.Carry, idx)); err != nil {
+		return fmt.Errorf("write spans of %s: %w", f.Path, err)
+	}
+	c.state.Files[f.Path] = fileState{Offset: st.Offset + res.Used, Size: f.Size, ModTime: f.ModTime, Spans: &res.Carry}
 	c.dirty = true
 	c.saveLocked(false)
 	return nil
@@ -346,33 +375,107 @@ func (c *Capture) rows(f ClaudeFile, msgs []ClaudeMessage, idx ledgerIndex, back
 	return out
 }
 
-// item finds the item of a message: the task key, the ledger, the book session, the cwd.
+// spanRows makes the span rows of a file. carry is the span state after the read: it gives the prompt keys and
+// the edit keys. A subagent span with no other clue gets the item of the main session at its time.
+func (c *Capture) spanRows(f ClaudeFile, spans []ClaudeSpan, carry SpanCarry, idx ledgerIndex) []wire.AgentSpan {
+	if len(spans) == 0 {
+		return nil
+	}
+	var meta SubagentMeta
+	var main *SpanCarry
+	if f.Agent != "" {
+		meta = c.meta(f.Path)
+		main = c.state.Files[filepath.Dir(filepath.Dir(f.Path))+".jsonl"].Spans
+	}
+	delegates := f.Agent == "" && c.delegates(f)
+	var s wire.DaemonSession
+	var inBook bool
+	if c.o.Sessions != nil {
+		s, inBook = c.o.Sessions.ByHarness(f.Session)
+	}
+	recs := idx[f.Session]
+	var waits map[string]string
+	out := make([]wire.AgentSpan, 0, len(spans))
+	for _, sp := range spans {
+		in := tieInput{At: sp.Start, Cwd: sp.Cwd, Branch: sp.Branch, Task: meta.Description, Session: s, InBook: inBook,
+			Recs: recs, PromptKeys: carry.PromptKeys, EditKeys: carry.EditKeys}
+		if f.Agent != "" {
+			p := tieInput{At: sp.Start, Cwd: sp.Cwd, Branch: sp.Branch, Session: s, InBook: inBook, Recs: recs}
+			if main != nil {
+				p.Cwd, p.Branch, p.EditKeys = cmp.Or(main.Cwd, sp.Cwd), cmp.Or(main.Branch, sp.Branch), main.EditKeys
+			}
+			in.Parent, _, _ = c.itemTie(p)
+		}
+		item, tie, rec := c.itemTie(in)
+		r := wire.AgentSpan{ID: sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: digest.Claude, Session: f.Session,
+			Kind: sp.Kind, Sub: sp.Sub, Name: sp.Name, Source: wire.SpanTranscript, Subagent: f.Agent, Model: sp.Model, Turn: sp.Turn,
+			WaitsOn: sp.WaitsOn, OutputTokens: sp.OutputTokens, Item: item, Tie: tie, Repo: repoOf(sp.Cwd)}
+		if f.Agent != "" {
+			r.SubagentType = meta.AgentType
+		}
+		if sp.Kind == wire.SpanSubagent && r.WaitsOn == "" && sp.ToolUseID != "" {
+			if waits == nil {
+				waits = c.waits(f)
+			}
+			r.WaitsOn = waits[sp.ToolUseID]
+		}
+		var role string
+		switch {
+		case rec != nil:
+			role = rec.Role
+		case inBook:
+			role = keyRole(s.Key)
+		}
+		if inBook {
+			r.Runtime, r.Agent = s.Runtime, s.Profile
+		}
+		r.Phase = Classify(PhaseInput{Subagent: f.Agent != "", AgentType: meta.AgentType, Task: meta.Description, Role: role,
+			Delegates: delegates})
+		if _, err := events.NormalizeSpan(r); err != nil {
+			c.o.Log.Warn("usage: skip a span", "err", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// waits maps the tool call that started each subagent of a session to the subagent id.
+func (c *Capture) waits(f ClaudeFile) map[string]string {
+	dir := filepath.Join(strings.TrimSuffix(f.Path, ".jsonl"), "subagents")
+	if f.Agent != "" {
+		dir = filepath.Dir(f.Path)
+	}
+	subs, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
+	out := map[string]string{}
+	for _, p := range subs {
+		if m := c.meta(p); m.ToolUseID != "" {
+			out[m.ToolUseID] = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
+		}
+	}
+	return out
+}
+
+func (c *Capture) appendSpans(ctx context.Context, rows []wire.AgentSpan) error {
+	for i := 0; i < len(rows); i += wire.MaxSpanAppend {
+		if _, err := c.o.Store.AppendSpans(ctx, rows[i:min(i+wire.MaxSpanAppend, len(rows))]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadTools reads the MCP servers once for a scan.
+func (c *Capture) loadTools() {
+	k := LoadMCPKinds(c.o.ClaudeJSON)
+	c.tools = spankind.Tools{Remote: k.Remote}
+}
+
+// item finds the item of a message with the rules of itemTie, with no prompt keys, no edit keys and no parent.
 // It also gives the ledger record that it used, for the role.
 func (c *Capture) item(m ClaudeMessage, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, *ticket.SessionRecord) {
-	if keys := uniqueKeys(task); len(keys) == 1 {
-		return keys[0], ledgerRecord(recs, m.At)
-	}
-	rec := ledgerRecord(recs, m.At)
-	if rec != nil {
-		var distinct []string
-		for _, r := range recs {
-			if !r.At.After(m.At) && rec.At.Sub(r.At) <= batchWindow && !contains(distinct, r.Key) {
-				distinct = append(distinct, r.Key)
-			}
-		}
-		if len(distinct) == 1 {
-			return rec.Key, rec
-		}
-	}
-	if c.o.Places == nil {
-		return "", rec
-	}
-	if inBook {
-		if k := c.o.Places.Item(events.Hint{SessionKey: s.Key, Path: s.Cwd, Branch: s.Branch}); k != "" {
-			return k, rec
-		}
-	}
-	return c.o.Places.Item(events.Hint{Path: m.Cwd, Branch: m.Branch}), rec
+	k, _, rec := c.itemTie(tieInput{At: m.At, Cwd: m.Cwd, Branch: m.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
+	return k, rec
 }
 
 // ledgerRecord gives the newest record that is not after at. A batch of records gives the newest of the batch.

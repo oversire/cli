@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,9 +18,32 @@ import (
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
 type memStore struct {
-	mu   sync.Mutex
-	rows map[string]wire.TokenUsage
-	n    int
+	mu    sync.Mutex
+	rows  map[string]wire.TokenUsage
+	spans map[string]wire.AgentSpan
+	n     int
+	nSpan int
+}
+
+func (m *memStore) AppendSpans(_ context.Context, rows []wire.AgentSpan) ([]wire.AgentSpan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.spans == nil {
+		m.spans = map[string]wire.AgentSpan{}
+	}
+	var out []wire.AgentSpan
+	for _, r := range rows {
+		r, err := events.NormalizeSpan(r)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := m.spans[r.ID]; !ok {
+			m.spans[r.ID] = r
+			out = append(out, r)
+		}
+	}
+	m.nSpan += len(out)
+	return out, nil
 }
 
 func (m *memStore) AppendUsage(_ context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error) {
@@ -154,7 +178,7 @@ func (r *rig) write(rel string, mtime time.Time, lines ...string) string {
 
 func (r *rig) scan(c *Capture, backfill bool) {
 	r.t.Helper()
-	if err := c.scan(context.Background(), backfill); err != nil {
+	if err := c.scan(context.Background(), backfill, false); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -424,5 +448,138 @@ func TestRepoOf(t *testing.T) {
 	}
 	if got := repoOf(filepath.FromSlash("/plain/dir")); got != filepath.FromSlash("/plain/dir") {
 		t.Fatal(got)
+	}
+}
+
+func copyFixture(t *testing.T, r *rig, name, rel string, mtime time.Time) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "spans", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.write(rel, mtime, string(b))
+}
+
+func (r *rig) span(id string) wire.AgentSpan {
+	r.t.Helper()
+	s, ok := r.store.spans[id]
+	if !ok {
+		r.t.Fatalf("no span %s in %d spans", id, len(r.store.spans))
+	}
+	return s
+}
+
+func TestSyncWritesTheSpansOfTheSession(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Minute)
+	copyFixture(t, r, "background_agent.jsonl", "-p/"+sess+".jsonl", at)
+	copyFixture(t, r, "subagent.jsonl", "-p/"+sess+"/subagents/agent-a7.jsonl", at)
+	r.write("-p/"+sess+"/subagents/agent-a7.meta.json", at, `{"agentType":"general-purpose","description":"Review","toolUseId":"toolu_bg"}`)
+	plain := strings.NewReplacer("OVERSIRE-862", "the parser", "/w/.wt/oversire-862/", "/w/", "msg_s", "msg_t", "toolu_e1", "toolu_e2").
+		Replace(readFixture(t, "subagent.jsonl"))
+	r.write("-p/"+sess+"/subagents/agent-a8.jsonl", at, plain)
+	c := r.capture()
+	if err := c.Sync(context.Background(), sess, "*"); err != nil {
+		t.Fatal(err)
+	}
+	m := r.span("claude:msg_1")
+	if m.Machine != "mini" || m.Harness != "claude" || m.Session != sess || m.Source != wire.SpanTranscript || m.Kind != wire.SpanModel ||
+		m.Item != "OVERSIRE-862" || m.Tie != wire.TieWorktree || m.Turn != 1 {
+		t.Fatalf("%+v", m)
+	}
+	if w := r.span("claude:wait:n1"); w.Kind != wire.SpanSubagent || w.WaitsOn != "a7" {
+		t.Fatalf("the wait names the subagent: %+v", w)
+	}
+	if s := r.span("claude:msg_s1"); s.Subagent != "a7" || s.SubagentType != "general-purpose" || s.Item != "OVERSIRE-862" || s.Tie != wire.TiePrompt {
+		t.Fatalf("the first prompt ties the subagent: %+v", s)
+	}
+	if s := r.span("claude:toolu_e2"); s.Subagent != "a8" || s.Item != "OVERSIRE-862" || s.Tie != wire.TieParent {
+		t.Fatalf("no clue: the item of the main session: %+v", s)
+	}
+}
+
+func readFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "spans", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSpanRowsHoldNoText(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	const secret = "hunter2-s3cr3t"
+	text := strings.NewReplacer("run the tests", "use the token "+secret, "cd cli && go test ./...", "TOKEN="+secret+" curl -u x:"+secret+" https://a/"+secret).
+		Replace(readFixture(t, "model_tool.jsonl"))
+	r.write("-p/"+sess+".jsonl", at, text)
+	r.write("-p/"+sess+"/subagents/agent-a1.jsonl", at, strings.ReplaceAll(readFixture(t, "subagent.jsonl"), "Implement", secret))
+	r.scan(r.capture(), true)
+	if len(r.store.spans) < 4 {
+		t.Fatalf("%d spans", len(r.store.spans))
+	}
+	if s := r.span("claude:toolu_1"); s.Kind != wire.SpanRemote || s.Name != "curl" {
+		t.Fatalf("%+v", s)
+	}
+	b, _ := json.Marshal(r.store.spans)
+	if strings.Contains(string(b), secret) {
+		t.Fatalf("a span holds the text: %s", b)
+	}
+	state, _ := os.ReadFile(r.statePth)
+	if strings.Contains(string(state), secret) {
+		t.Fatalf("the state file holds the text: %s", state)
+	}
+}
+
+func TestBackfillSpansOnce(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	p := copyFixture(t, r, "model_tool.jsonl", "-p/"+sess+".jsonl", at)
+	r.scan(r.capture(), true)
+	rows := len(r.store.rows)
+	if rows == 0 || len(r.store.spans) == 0 {
+		t.Fatal(rows, len(r.store.spans))
+	}
+	// The state of a daemon before the spans: the usage backfill ran, and the file has no span state.
+	var s captureState
+	b, _ := os.ReadFile(r.statePth)
+	json.Unmarshal(b, &s)
+	fs := s.Files[p]
+	fs.Spans = nil
+	s.Files[p], s.Backfilled, s.SpansBackfilled = fs, now.Add(-time.Hour), time.Time{}
+	b, _ = json.Marshal(s)
+	os.WriteFile(r.statePth, b, 0o600)
+	r.store.spans = nil
+
+	c := r.capture()
+	run := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- c.Run(ctx) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var st captureState
+			b, _ := os.ReadFile(r.statePth)
+			json.Unmarshal(b, &st)
+			if !st.SpansBackfilled.IsZero() {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no spans backfill mark")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+		<-done
+	}
+	run()
+	if len(r.store.spans) != 3 || len(r.store.rows) != rows {
+		t.Fatalf("%d spans, %d rows (was %d)", len(r.store.spans), len(r.store.rows), rows)
+	}
+	n := r.store.nSpan
+	run()
+	if r.store.nSpan != n {
+		t.Fatal("a second run writes spans")
 	}
 }
