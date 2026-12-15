@@ -122,11 +122,166 @@ type fakeVisor struct {
 	total agentvisor.Usage
 	ok    bool
 	asked string
+	// spans are the closed spans of the session, in the order of Seq. afters has the after of each spans read.
+	spans  []agentvisor.Span
+	afters []uint64
 }
 
 func (f *fakeVisor) SessionUsage(_ context.Context, id string) (agentvisor.SessionUsage, bool) {
 	f.asked = id
 	return agentvisor.SessionUsage{Total: f.total}, f.ok
+}
+
+func (f *fakeVisor) SessionSpans(_ context.Context, id string, after uint64) (agentvisor.SessionSpans, bool) {
+	f.asked = id
+	f.afters = append(f.afters, after)
+	out := agentvisor.SessionSpans{Session: "v-" + id, Seq: after}
+	for _, s := range f.spans {
+		if s.Seq > after {
+			out.Spans = append(out.Spans, s)
+		}
+		out.Seq = max(out.Seq, s.Seq)
+	}
+	return out, f.ok
+}
+
+// spanRig has a capture with a fake visor and an oversire session in the book.
+func spanRig(t *testing.T, s wire.DaemonSession, spans ...agentvisor.Span) (*rig, *fakeVisor, *Capture) {
+	r := newRig(t)
+	r.book[paneID] = s
+	fv := &fakeVisor{ok: true, spans: spans}
+	return r, fv, r.visorCapture(fv)
+}
+
+func (r *rig) visorCapture(fv *fakeVisor) *Capture {
+	return NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Ledger: r.ledger, Places: r.places, Machine: "mini",
+		Projects: r.root, StatePath: r.statePth, Visor: fv, Clock: func() time.Time { return r.clock }})
+}
+
+// vspan is a closed visor span of the session v-pane-1 that starts d before now and lasts 10 seconds.
+func vspan(typ agentvisor.SpanType, key string, seq uint64, d time.Duration) agentvisor.Span {
+	start := now.Add(-d)
+	return agentvisor.Span{ID: "v-" + paneID + ":" + string(typ) + ":" + key, Type: typ, Start: start, End: start.Add(10 * time.Second),
+		Turn: 1, Status: agentvisor.SpanCompleted, Seq: seq}
+}
+
+func vtool(name, key string, seq uint64, d time.Duration) agentvisor.Span {
+	s := vspan(agentvisor.SpanTool, key, seq, d)
+	s.Tool, s.ToolID = name, key
+	return s
+}
+
+func vrequest(tool, kind, key string, seq uint64, d time.Duration) agentvisor.Span {
+	s := vspan(agentvisor.SpanRequest, key, seq, d)
+	s.Tool, s.RequestKind = tool, kind
+	return s
+}
+
+func codexSession() wire.DaemonSession {
+	return wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "codex", HarnessSession: codexHS, Profile: "main", Cwd: "/x"}
+}
+
+func spanOf(t *testing.T, r *rig, id string) wire.AgentSpan {
+	t.Helper()
+	sp, ok := r.store.spans["visor:v-"+paneID+":"+id]
+	if !ok {
+		t.Fatalf("no span %s: %+v", id, r.store.spans)
+	}
+	return sp
+}
+
+func TestVisorSpansCodexTurn(t *testing.T) {
+	r, _, c := spanRig(t, codexSession(), vspan(agentvisor.SpanModel, "4", 5, 3*time.Minute),
+		vtool("command", "call_1", 7, 2*time.Minute), vrequest("command", "exec", "req_1", 9, time.Minute))
+	r.flush(c, codexTurn(1))
+	if len(r.store.spans) != 3 {
+		t.Fatalf("spans %+v", r.store.spans)
+	}
+	m := spanOf(t, r, "model:4")
+	if m.Kind != wire.SpanModel || m.Sub != "response" || m.Model != "gpt-x" || m.Harness != "codex" || m.Session != codexHS ||
+		m.Source != wire.SpanDaemon || m.Machine != "mini" || m.Runtime != "oversire" || m.Agent != "main" || m.Turn != 1 ||
+		!m.End.Equal(m.Start.Add(10*time.Second)) {
+		t.Fatalf("model %+v", m)
+	}
+	if sh := spanOf(t, r, "tool:call_1"); sh.Kind != wire.SpanMachine || sh.Sub != "other" || sh.Name != "command" {
+		t.Fatalf("shell %+v", sh)
+	}
+	if y := spanOf(t, r, "request:req_1"); y.Kind != wire.SpanYou || y.Sub != "approval" || y.Approx || y.Name != "command" {
+		t.Fatalf("request %+v", y)
+	}
+}
+
+func TestVisorSpansCodexTools(t *testing.T) {
+	r, _, c := spanRig(t, codexSession(), vtool("web_search", "w", 1, 3*time.Minute), vtool("fileChange", "f", 2, 2*time.Minute),
+		vtool("mcp:fs/read", "m", 3, 2*time.Minute), vrequest("request_user_input", "other", "q", 4, time.Minute))
+	r.flush(c, codexTurn(1))
+	if w := spanOf(t, r, "tool:w"); w.Kind != wire.SpanRemote || w.Sub != "web" {
+		t.Fatalf("web %+v", w)
+	}
+	if f := spanOf(t, r, "tool:f"); f.Kind != wire.SpanTool || f.Sub != "edit" {
+		t.Fatalf("edit %+v", f)
+	}
+	if m := spanOf(t, r, "tool:m"); m.Kind != wire.SpanTool || m.Sub != "mcp" {
+		t.Fatalf("mcp %+v", m)
+	}
+	if q := spanOf(t, r, "request:q"); q.Kind != wire.SpanYou || q.Sub != "question" {
+		t.Fatalf("question %+v", q)
+	}
+}
+
+func TestVisorSpansSkipsClaudeWithTranscript(t *testing.T) {
+	r, fv, c := spanRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire", Harness: "claude"}, vspan(agentvisor.SpanModel, "1", 2, time.Minute))
+	r.write("-p/has.jsonl", now.Add(-time.Hour), line("has", "m1", 5, now.Add(-time.Minute), "/x"))
+	r.flush(c, claudeTurn("has"))
+	if len(r.store.spans) != 0 || len(fv.afters) != 0 {
+		t.Fatalf("a transcript gives no visor span: %+v reads %v", r.store.spans, fv.afters)
+	}
+	r.flush(c, claudeTurn("none"))
+	if sp := spanOf(t, r, "model:1"); sp.Harness != "claude" || sp.Session != "none" {
+		t.Fatalf("no transcript gives the visor spans: %+v", sp)
+	}
+}
+
+func TestVisorSpansIncremental(t *testing.T) {
+	r, fv, c := spanRig(t, codexSession(), vspan(agentvisor.SpanModel, "1", 3, 3*time.Minute))
+	r.flush(c, codexTurn(1), codexTurn(2))
+	if len(fv.afters) != 1 || fv.afters[0] != 0 {
+		t.Fatalf("one read for each session in a flush: %v", fv.afters)
+	}
+	fv.spans = append(fv.spans, vtool("command", "c", 6, time.Minute))
+	r.flush(c, codexTurn(3))
+	if fv.afters[1] != 3 || len(r.store.spans) != 2 || r.store.nSpan != 2 {
+		t.Fatalf("the second read starts after the stored seq: %v %d", fv.afters, r.store.nSpan)
+	}
+	again := r.visorCapture(fv)
+	r.flush(again, codexTurn(4))
+	if fv.afters[2] != 6 || r.store.nSpan != 2 {
+		t.Fatalf("a new capture keeps the seq: %v %d", fv.afters, r.store.nSpan)
+	}
+}
+
+func TestVisorSpansOldVisor(t *testing.T) {
+	r, fv, c := spanRig(t, codexSession(), vspan(agentvisor.SpanModel, "1", 3, time.Minute))
+	fv.ok = false
+	r.flush(c, codexTurn(1))
+	if len(r.store.spans) != 0 {
+		t.Fatalf("no answer gives no span: %+v", r.store.spans)
+	}
+	fv.ok = true
+	r.flush(c, codexTurn(2))
+	if fv.afters[1] != 0 || len(r.store.spans) != 1 {
+		t.Fatalf("no answer keeps the seq: %v %+v", fv.afters, r.store.spans)
+	}
+}
+
+func TestVisorSpansTie(t *testing.T) {
+	s := codexSession()
+	s.Key = "work:B-3"
+	r, _, c := spanRig(t, s, vspan(agentvisor.SpanModel, "1", 3, time.Minute))
+	r.flush(c, codexTurn(1))
+	if sp := spanOf(t, r, "model:1"); sp.Item != "B-3" || sp.Tie != wire.TieSession || sp.Phase != wire.UsageWork {
+		t.Fatalf("%+v", sp)
+	}
 }
 
 func TestFillVisorSession(t *testing.T) {

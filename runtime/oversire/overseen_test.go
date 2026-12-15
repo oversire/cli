@@ -177,6 +177,16 @@ func TestRuntimeSendsVisorTurn(t *testing.T) {
 	if !ok || u.Total.Input != 20 || u.Seq < second.Seq {
 		t.Fatalf("visor usage %+v %v", u, ok)
 	}
+	sp, ok := f.rt.SessionSpans(context.Background(), ref.ID, 0)
+	if !ok || sp.Seq < second.Seq {
+		t.Fatalf("visor spans %+v %v", sp, ok)
+	}
+	if later, ok := f.rt.SessionSpans(context.Background(), ref.ID, sp.Seq); !ok || len(later.Spans) != 0 {
+		t.Fatalf("no spans after the last seq: %+v %v", later, ok)
+	}
+	if _, ok := f.rt.SessionSpans(context.Background(), "s-nope", 0); ok {
+		t.Fatal("an unknown session gives spans")
+	}
 }
 
 func TestInspectGivesTheLastTurnAndAnUnknownSessionIsNotFound(t *testing.T) {

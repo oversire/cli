@@ -10,6 +10,7 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/digest"
+	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/runtime/oversire"
 	"github.com/oversire/cli/wire"
 )
@@ -17,9 +18,10 @@ import (
 // visorQueue is the most turns that wait for the next flush.
 const visorQueue = 1024
 
-// VisorUsageReader gives the token totals of an oversire session (*oversire.Runtime).
+// VisorUsageReader gives the token totals and the spans of an oversire session (*oversire.Runtime).
 type VisorUsageReader interface {
 	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, bool)
+	SessionSpans(ctx context.Context, id string, after uint64) (agentvisor.SessionSpans, bool)
 }
 
 // VisorUsage queues a finished turn of an oversire session. It never blocks.
@@ -59,6 +61,88 @@ func (c *Capture) flushVisor(ctx context.Context) {
 	if err := c.appendRows(ctx, rows); err != nil {
 		c.o.Log.Warn("usage: write the visor rows", "err", err)
 	}
+	read := map[string]bool{}
+	for _, t := range q {
+		if !read[t.Session] {
+			read[t.Session] = true
+			c.visorSpans(ctx, t, idx)
+		}
+	}
+}
+
+// visorSpans writes the spans of an oversire session that closed after the stored seq, then stores the new seq.
+// A Claude session with a transcript gets its spans from the transcript. A visor error keeps the seq.
+func (c *Capture) visorSpans(ctx context.Context, t oversire.VisorTurn, idx ledgerIndex) {
+	if c.o.Visor == nil || t.HarnessSession == "" {
+		return
+	}
+	var s wire.DaemonSession
+	var inBook bool
+	if c.o.Sessions != nil {
+		s, inBook = c.o.Sessions.Get(t.Session)
+	}
+	harness := cmp.Or(t.Harness, s.Harness)
+	if harness == digest.Claude {
+		if _, err := c.reader.Find(t.HarnessSession); !errors.Is(err, digest.ErrNoSession) {
+			return
+		}
+	}
+	c.mu.Lock()
+	c.load()
+	after, tools := c.state.VisorSeq[t.Session], c.tools
+	c.mu.Unlock()
+	got, ok := c.o.Visor.SessionSpans(ctx, t.Session, after)
+	if !ok {
+		return
+	}
+	recs := idx[t.HarnessSession]
+	role := keyRole(s.Key)
+	rows := make([]wire.AgentSpan, 0, len(got.Spans))
+	for _, sp := range got.Spans {
+		if sp.End.IsZero() {
+			continue
+		}
+		item, tie, rec := c.itemTie(tieInput{At: sp.Start, Cwd: s.Cwd, Branch: s.Branch, Session: s, InBook: inBook, Recs: recs})
+		r := wire.AgentSpan{ID: "visor:" + sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: harness,
+			Session: t.HarnessSession, Source: wire.SpanDaemon, Turn: sp.Turn, Runtime: wire.RuntimeOversire, Agent: s.Profile,
+			Item: item, Tie: tie, Repo: repoOf(s.Cwd)}
+		switch sp.Type {
+		case agentvisor.SpanModel:
+			r.Kind, r.Sub, r.Model = wire.SpanModel, "response", cmp.Or(t.Model, s.Model)
+		case agentvisor.SpanTool:
+			r.Kind, r.Sub, r.Name = tools.Tool(harness, s.Cwd, sp.Tool, nil)
+		case agentvisor.SpanRequest:
+			// The visor ends a request at its answer, so the end is exact.
+			r.Kind, r.Sub, r.Name = wire.SpanYou, "approval", sp.Tool
+			if k, sub, _ := tools.Tool(harness, s.Cwd, sp.Tool, nil); k == wire.SpanYou {
+				r.Sub = sub
+			}
+		default:
+			continue
+		}
+		rl := role
+		if rec != nil {
+			rl = rec.Role
+		}
+		r.Phase = Classify(PhaseInput{Role: rl})
+		if _, err := events.NormalizeSpan(r); err != nil {
+			c.o.Log.Warn("usage: skip a visor span", "err", err)
+			continue
+		}
+		rows = append(rows, r)
+	}
+	if err := c.appendSpans(ctx, rows); err != nil {
+		c.o.Log.Warn("usage: write the visor spans", "err", err)
+		return
+	}
+	c.mu.Lock()
+	if c.state.VisorSeq == nil {
+		c.state.VisorSeq = map[string]uint64{}
+	}
+	c.state.VisorSeq[t.Session] = got.Seq
+	c.dirty = true
+	c.saveLocked(true)
+	c.mu.Unlock()
 }
 
 func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenUsage {

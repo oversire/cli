@@ -94,6 +94,8 @@ type captureState struct {
 	// SpansBackfilled is the time of the one read from the start of each file, for the spans of old sessions.
 	SpansBackfilled time.Time            `json:"spansBackfilled,omitzero"`
 	Files           map[string]fileState `json:"files"`
+	// VisorSeq is the seq of the last span read for each oversire session.
+	VisorSeq map[string]uint64 `json:"visorSeq,omitempty"`
 }
 
 // Capture reads the Claude Code transcripts of the machine and writes the usage rows.

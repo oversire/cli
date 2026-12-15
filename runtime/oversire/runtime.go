@@ -96,6 +96,7 @@ type Host interface {
 	Attach(ctx context.Context, id string, o agentvisor.AttachOptions) (*agentvisor.AttachStream, error)
 	Handover(ctx context.Context, id string, to agentvisor.Kind) error
 	SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, error)
+	SessionSpans(ctx context.Context, id string, f agentvisor.SpanFilter) (agentvisor.SessionSpans, error)
 }
 
 type Options struct {
@@ -540,17 +541,22 @@ func (rt *Runtime) session(ref wire.SessionRef) (*session, error) {
 	return s, nil
 }
 
-// SessionAccount gives the agent account id of a session that runs on its own token or API key.
-// ok is false for no session, or for a session on the harness login: the book of the logins has it.
-func (rt *Runtime) SessionAccount(ctx context.Context, id string) (account string, ok bool) {
+// visorID gives the visor session of a runtime session. ok is false for no session or a session that did not start.
+func (rt *Runtime) visorID(id string) (string, bool) {
 	s, err := rt.session(wire.SessionRef{ID: id})
 	if err != nil {
 		return "", false
 	}
 	s.mu.Lock()
-	vid := s.vid
-	s.mu.Unlock()
-	if vid == "" {
+	defer s.mu.Unlock()
+	return s.vid, s.vid != ""
+}
+
+// SessionAccount gives the agent account id of a session that runs on its own token or API key.
+// ok is false for no session, or for a session on the harness login: the book of the logins has it.
+func (rt *Runtime) SessionAccount(ctx context.Context, id string) (account string, ok bool) {
+	vid, ok := rt.visorID(id)
+	if !ok {
 		return "", false
 	}
 	vs, err := rt.host.Session(ctx, vid)
@@ -572,18 +578,23 @@ func (rt *Runtime) WithUsage(s UsageSink) *Runtime {
 
 // SessionUsage gives the token totals of a session from the visor. ok is false for no session or no answer.
 func (rt *Runtime) SessionUsage(ctx context.Context, id string) (agentvisor.SessionUsage, bool) {
-	s, err := rt.session(wire.SessionRef{ID: id})
-	if err != nil {
-		return agentvisor.SessionUsage{}, false
-	}
-	s.mu.Lock()
-	vid := s.vid
-	s.mu.Unlock()
-	if vid == "" {
+	vid, ok := rt.visorID(id)
+	if !ok {
 		return agentvisor.SessionUsage{}, false
 	}
 	u, err := rt.host.SessionUsage(ctx, vid)
 	return u, err == nil
+}
+
+// SessionSpans gives the spans of a session from the visor that closed after the seq after.
+// ok is false for no session or no answer.
+func (rt *Runtime) SessionSpans(ctx context.Context, id string, after uint64) (agentvisor.SessionSpans, bool) {
+	vid, ok := rt.visorID(id)
+	if !ok {
+		return agentvisor.SessionSpans{}, false
+	}
+	sp, err := rt.host.SessionSpans(ctx, vid, agentvisor.SpanFilter{After: after})
+	return sp, err == nil
 }
 
 // Inspect gives the asks of the session, also the hidden ones of an overseen session, with its tokens and times.
