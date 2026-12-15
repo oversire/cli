@@ -109,7 +109,7 @@ Which daemon a command calls:
 
 The local families act on this machine: `daemon`, `status`, `hub`, `hooks`, `orca`, `join`, `update`, `client`, and also `hook`, `ticket`, `digest` and `visor`. The agent hooks and the sessions of this machine thus do not show on the paired daemon.
 
-Commands that send a folder of this machine stop in client mode, with the text "This command uses a folder of this machine. <target> cannot read it. Run it on <target>.": `oversire verify -- <command>`, `testmap explain`, `review ready`, `worker start`, `item create|bind --worktree here|<absolute path>`, and `project links --root <folder>`. `vendor run` sends no working folder. The span report of a command does not go to the paired daemon.
+`oversire verify -- <command>` runs the command directly on this machine in client mode, as with no daemon, and writes one line about it on stderr. Other commands that send a folder of this machine stop in client mode, with the text "This command uses a folder of this machine. <target> cannot read it. Run it on <target>.": `testmap explain`, `review ready`, `worker start`, `item create|bind --worktree here|<absolute path>`, and `project links --root <folder>`. `vendor run` sends no working folder. The span report of a command does not go to the paired daemon.
 
 The errors of client mode:
 

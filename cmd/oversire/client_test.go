@@ -397,7 +397,6 @@ func TestClientModeRefusesLocalFolderCommands(t *testing.T) {
 	pairByCode(t, c, ft)
 	c.wd = t.TempDir()
 	for _, args := range [][]string{
-		{"verify", "--", "true"},
 		{"testmap", "explain", "go", "test", "./..."},
 		{"review", "ready", "--key", "ACME-1"},
 		{"worker", "start", "ACME-1", "--harness", "codex", "--session", "s1"},
@@ -427,6 +426,30 @@ func appCallTarget(t *testing.T, got *[]wire.AppCall) *fakeTarget {
 		data, _ := json.Marshal(wire.VendorRunOutput{Vendor: "plane", Stdout: "hi\n"})
 		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: data})
 	}})
+}
+
+func TestClientModeRunsVerifyDirectly(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("no true on Windows")
+	}
+	ft := newFakeTarget(t)
+	c, _ := clientCLI(t, "")
+	pairByCode(t, c, ft)
+	c.wd = t.TempDir()
+	var errOut strings.Builder
+	c.errOut = &errOut
+	if err := runArgs(c, "verify", "--", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runArgs(c, "verify", "--", "false"); exitCode(err) != 1 {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "this CLI is a client of mbp; the command runs directly on this machine") {
+		t.Fatal(errOut.String())
+	}
+	if len(ft.calls()) != 0 {
+		t.Fatal(ft.calls())
+	}
 }
 
 func TestClientVendorRunSendsNoCwd(t *testing.T) {
