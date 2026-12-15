@@ -54,7 +54,8 @@ func (r *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/events/rows", Access: server.Member, Handle: r.rows},
 	}
 	routes = append(routes, r.usageRoutes()...)
-	return append(routes, r.spanRoutes()...)
+	routes = append(routes, r.spanRoutes()...)
+	return append(routes, r.timeRoutes()...)
 }
 
 func (r *Routes) append(w http.ResponseWriter, req *http.Request) {

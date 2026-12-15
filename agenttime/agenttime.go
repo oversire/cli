@@ -11,6 +11,7 @@ import (
 )
 
 // Segment is a piece of the time of one agent with one kind. Span is the id of the span that gives the kind.
+// Break marks a segment that Breaks cut.
 type Segment struct {
 	Start, End time.Time
 	Kind       wire.SpanKind
@@ -19,6 +20,7 @@ type Segment struct {
 	Item       string
 	Tie        wire.SpanTie
 	Approx     bool
+	Break      bool
 }
 
 // rank orders the counted kinds for the spans of the same depth: the higher rank wins.

@@ -47,6 +47,7 @@ const itemUsage = `usage:
   oversire item attach <KEY> <FILE> [--name N]
   oversire item context <KEY>
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
+` + itemTimeLine + `
   oversire item favorite <KEY> [--off]
   oversire item read <KEY>
   oversire item epic <KEY> <EPIC|none>
@@ -234,6 +235,8 @@ func (c *cli) item(ctx context.Context, args []string) error {
 		return c.itemShow(ctx, args[1:])
 	case "usage":
 		return c.itemTokens(ctx, args[1:])
+	case "time":
+		return c.itemTime(ctx, args[1:])
 	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "context", "favorite", "read", "epic", "close-sub-items":
 		return c.itemSub(ctx, args[0], args[1:])
 	}
@@ -948,6 +951,8 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item context <KEY>                          show all that OverSire knows about the item
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an item by phase
+` + itemTimeLine + `
+                                                       show the agent time of an item: model, machine, remote, you, tools
   oversire item favorite <KEY> [--off]                 add the item to Favorites, or remove it
   oversire item read <KEY>                             clear the unread mark (a human only)
   oversire item epic <KEY> <EPIC|none>                 put the item in an epic, or take it out

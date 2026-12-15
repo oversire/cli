@@ -107,7 +107,7 @@ func (r *Routes) takeUsage(ctx context.Context, base, token string) (int, error)
 	}
 }
 
-// usageForwardedHeader marks a usage request that a member sent to home (the header of ci.ForwardedHeader).
+// usageForwardedHeader marks a read that a member sent to home (the header of ci.ForwardedHeader).
 const usageForwardedHeader = "X-OverSire-Forwarded"
 
 // UsageHome tells where home is (group.Store). self is true on home, with no group, and with a cloud home.
@@ -134,17 +134,28 @@ func (r *Routes) WithAccountLinks(l AccountLinks) *Routes {
 	return r
 }
 
+// sendHome sends a read of the home rows to home when this daemon is a member that is not home. It gives true when it answered.
+// A forwarded read that reaches a member gets 409.
+func (r *Routes) sendHome(w http.ResponseWriter, req *http.Request) bool {
+	if r.home == nil {
+		return false
+	}
+	base, token, self := r.home.HomeEndpoint()
+	if self {
+		return false
+	}
+	_, home := r.home.Info()
+	if req.Header.Get(usageForwardedHeader) != "" {
+		server.WriteJSON(w, http.StatusConflict, map[string]string{"error": home + " is home", "home": home})
+		return true
+	}
+	r.forwardHome(w, req, base, token, home)
+	return true
+}
+
 func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
-	if r.home != nil {
-		if base, token, self := r.home.HomeEndpoint(); !self {
-			_, home := r.home.Info()
-			if req.Header.Get(usageForwardedHeader) != "" {
-				server.WriteJSON(w, http.StatusConflict, map[string]string{"error": home + " is home", "home": home})
-				return
-			}
-			r.forwardUsage(w, req, base, token, home)
-			return
-		}
+	if r.sendHome(w, req) {
+		return
 	}
 	now := r.store.clock()
 	q, err := ParseUsageQuery(req.URL.Query(), now, time.Local)
@@ -163,7 +174,7 @@ func (r *Routes) usage(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func (r *Routes) forwardUsage(w http.ResponseWriter, req *http.Request, base, token, home string) {
+func (r *Routes) forwardHome(w http.ResponseWriter, req *http.Request, base, token, home string) {
 	noRoute := fmt.Sprintf("This machine cannot reach %s (home).", home)
 	out, err := http.NewRequestWithContext(req.Context(), http.MethodGet, base+req.URL.Path, nil)
 	if err != nil {

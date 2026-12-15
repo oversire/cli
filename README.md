@@ -365,6 +365,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
 | `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
 | `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
+| `oversire item time <KEY> [--tree] [--wall] [--spans] [--agent main\|ID] [--since T] [--until T] [--json]` | Show the agent time of an item: model, machine, remote, you and tools, the phases, the agents, the waits on you, the commands and the longest spans. `--tree` adds the sub-items (or the items of an epic) with one row for each item. `--wall` adds the wall time. `--spans` lists the spans. See "Agent time". |
 | `oversire item favorite <KEY> [--off]` | Add the item to Favorites, or remove it with `--off`. |
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
@@ -665,6 +666,24 @@ The daemon reads the Claude Code transcripts in `~/.claude/projects` (package `u
 The account of a row is `account`, else the defined account that is linked to `observedAccount`, else `observedAccount`, else `unknown`. `epic=KEY` selects the epic item, its items by the last `epic.item_added` and `epic.item_removed` rows, its `item_links` children and the rows with `parent_item` = KEY. Groups are sorted by total tokens, and by day with `day`. 400: a bad dimension, more than two dimensions, a bad date, zone or limit, or `tree` without `item`.
 
 The commands print one row for each group with the columns `INPUT`, `CACHE WRITE` (5m and 1h), `CACHE READ`, `OUTPUT`, `TOTAL` and `MSGS`, and a total line. `--cost` adds `LIST` and `EST. COST` after `TOTAL`: the value at list price and the estimated cost in USD. A value with `≈` is not final (a subscription before the end of its period). A group with tokens that no card prices shows `+ N not priced` in `EST. COST`. A home with no prices prints a hint on stderr, and the table has no cost columns. Numbers use `K`, `M` and `B`. `--since` takes `30d`, `7d`, `24h`, `2w`, `today`, a date or an RFC 3339 time. `--json` prints the page as the daemon gave it. A group with no agent shows `(no agent)`, with no account `unknown`, and with no project `Other`. `--cost` answers that prices are not set yet. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
+
+### Agent time
+
+The daemon keeps one span row for each stretch of time of an agent in the `spans` table of `events.db` (`wire.AgentSpan`, `agent-span.json`). Two reads give the time of an item (OVERSIRE-919). They go to home as `GET /v1/usage` does: home answers from its rows, a member sends the read to home with the header `X-OverSire-Forwarded` (503, 502 or 409 as for usage). Access: member. The feature is `agent-time`.
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/items/{key}/time?tree=&wall=&agent=&since=&until=` | `wire.AgentTimePage`: the split of the five kinds (a wait on a subagent is not counted), the phases, one lane for each agent, the item rows, Machine by command, Remote by source, the waits on you and the ten longest spans that hold no other span. |
+| `GET /v1/items/{key}/spans?tree=&agent=&since=&until=&after=&limit=` | `wire.AgentSpanPage`: the spans one by one. A page holds the rows after the seq `after` (default limit 500, at most 1000) in start order. `next` is the `after` of the next page. |
+
+| Parameter | Value |
+| --- | --- |
+| `tree` | `1`: also the sub-items, the items of an epic (by the last `epic.item_added` and `epic.item_removed` rows and `item_links`), the rows with `parent_item` = key, and the spans with no item of the same sessions. |
+| `wall` | `1`: adds `wall`, and `wallMs` and `aloneMs` to each item row. Each millisecond counts once; when n agents are at work, each gets 1/n. |
+| `agent` | Empty: all agents. `main`: the main session. Another value: one subagent id. |
+| `since`, `until` | RFC 3339. The segments are clipped to `[since, until)`. |
+
+The row of a span is its item, else its parent item, else the row `""` (not tied). Home computes the page on each read. `oversire item time` prints the same numbers. A time with `≈` includes the run of the tool after an approval. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 
 ### Prices
 
