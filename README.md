@@ -680,12 +680,12 @@ The daemon keeps one span row for each stretch of time of an agent in the `spans
 
 | Parameter | Value |
 | --- | --- |
-| `tree` | `1`: also the sub-items, the items of an epic (by the last `epic.item_added` and `epic.item_removed` rows and `item_links`), the rows with `parent_item` = key, and the spans with no item of the same sessions. |
+| `tree` | `1`: also the sub-items, the items of an epic (by the last `epic.item_added` and `epic.item_removed` rows and `item_links`), the rows with `parent_item` = key, and the spans with no item of the same sessions inside the window of each session. |
 | `wall` | `1`: adds `wall`, and `wallMs` and `aloneMs` to each item row. Each millisecond counts once; when n agents are at work, each gets 1/n. |
 | `agent` | Empty: all agents. `main`: the main session. Another value: one subagent id. |
 | `since`, `until` | RFC 3339. The segments are clipped to `[since, until)`. |
 
-The row of a span is its item, else its parent item, else the row `""` (not tied). Home computes the page on each read. `oversire item time` prints the same numbers. A time with `≈` includes the run of the tool after an approval. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
+The row of a span is its item, else its parent item, else the row `""` (not tied). With `tree`, the row `""` holds only the untied spans of a session that overlap its window. The window of a session starts at the first start and stops at the last end of its spans on the tree. The agent rows of the session (actor `<harness> <session>`) on the tree extend the window. Home computes the page on each read. `oversire item time` prints the same numbers. A time with `≈` includes the run of the tool after an approval. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 
 The spans come from three sources (OVERSIRE-917, OVERSIRE-918):
 

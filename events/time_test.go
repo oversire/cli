@@ -100,9 +100,9 @@ func TestStoreTimeTreeNotTied(t *testing.T) {
 	s := open(t)
 	sub := tspan("claude:a", wire.SpanModel, 0, 10*time.Second, "s1", "", "OVERSIRE-2")
 	sub.ParentItem = "OVERSIRE-1"
-	onlyParent := tspan("claude:b", wire.SpanTool, 10*time.Second, 15*time.Second, "s1", "", "")
+	none := tspan("claude:c", wire.SpanModel, 10*time.Second, 12*time.Second, "s1", "", "")
+	onlyParent := tspan("claude:b", wire.SpanTool, 15*time.Second, 20*time.Second, "s1", "", "")
 	onlyParent.ParentItem = "OVERSIRE-1"
-	none := tspan("claude:c", wire.SpanModel, 20*time.Second, 22*time.Second, "s1", "", "")
 	other := tspan("claude:d", wire.SpanModel, 0, time.Minute, "s9", "", "")
 	addSpans(t, s, sub, onlyParent, none, other)
 
@@ -122,6 +122,52 @@ func TestStoreTimeTreeNotTied(t *testing.T) {
 	}
 	if p := timeOf(t, s, TimeQuery{Item: "OVERSIRE-1"}); len(p.Items) != 1 || p.Items[0].Item != "OVERSIRE-1" || p.Items[0].Time.Active() != 0 {
 		t.Fatalf("no tree: %+v", p.Items)
+	}
+}
+
+// notTied gives the active ms of the row "" of the tree of OVERSIRE-1.
+func notTied(t *testing.T, s *Store) int64 {
+	t.Helper()
+	for _, r := range timeOf(t, s, TimeQuery{Item: "OVERSIRE-1", Tree: true}).Items {
+		if r.Item == "" {
+			return r.Time.Active()
+		}
+	}
+	return 0
+}
+
+// member is a span of s1 on OVERSIRE-2, an item of OVERSIRE-1.
+func member(id string, from, to time.Duration) wire.AgentSpan {
+	sp := tspan(id, wire.SpanModel, from, to, "s1", "", "OVERSIRE-2")
+	sp.ParentItem = "OVERSIRE-1"
+	return sp
+}
+
+func TestStoreTimeTreeNotTiedOnlyInTheWindow(t *testing.T) {
+	s := open(t)
+	addSpans(t, s, member("claude:m1", time.Hour, time.Hour+20*time.Minute), member("claude:m2", time.Hour+40*time.Minute, 2*time.Hour),
+		tspan("claude:before", wire.SpanModel, 0, time.Minute, "s1", "", ""),
+		tspan("claude:in", wire.SpanModel, time.Hour+30*time.Minute, time.Hour+32*time.Minute, "s1", "", ""),
+		tspan("claude:after", wire.SpanModel, 5*time.Hour, 5*time.Hour+time.Minute, "s1", "", ""))
+	if got := notTied(t, s); got != (2 * time.Minute).Milliseconds() {
+		t.Fatalf("not tied %d ms", got)
+	}
+}
+
+func TestStoreTimeTreeNotTiedWindowFromActions(t *testing.T) {
+	s := open(t)
+	addSpans(t, s, member("claude:m1", time.Hour, 2*time.Hour),
+		tspan("claude:in", wire.SpanModel, 2*time.Hour+45*time.Minute, 2*time.Hour+47*time.Minute, "s1", "", ""),
+		tspan("claude:after", wire.SpanModel, 3*time.Hour+30*time.Minute, 3*time.Hour+31*time.Minute, "s1", "", ""))
+	created := draft("plane:1", "item.created", "OVERSIRE-2")
+	created.At, created.ParentItem, created.Actor = t0.Add(3*time.Hour), "OVERSIRE-1", "claude s1"
+	other := draft("plane:2", "item.updated", "OVERSIRE-2")
+	other.At, other.ParentItem, other.Actor = t0.Add(4*time.Hour), "OVERSIRE-1", "claude s9"
+	if _, err := s.Append(context.Background(), []wire.EventDraft{created, other}); err != nil {
+		t.Fatal(err)
+	}
+	if got := notTied(t, s); got != (2 * time.Minute).Milliseconds() {
+		t.Fatalf("not tied %d ms", got)
 	}
 }
 

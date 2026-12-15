@@ -25,7 +25,8 @@ const (
 var phaseOrder = []wire.UsagePhase{wire.UsageOrchestration, wire.UsagePlan, wire.UsageSpecCheck, wire.UsageWork, wire.UsageReview, wire.UsageOther}
 
 // TimeQuery is the query of GET /v1/items/{key}/time. Agent follows the agent filter of SpanFilter.
-// Tree adds the sub-items, the items of an epic, and the untied spans of their sessions. Wall adds the wall time. [Since, Until) clips the time; a zero bound is no bound.
+// Tree adds the sub-items, the items of an epic, and the untied spans of their sessions inside the window of each session.
+// Wall adds the wall time. [Since, Until) clips the time; a zero bound is no bound.
 type TimeQuery struct {
 	Item         string
 	Tree, Wall   bool
@@ -101,7 +102,7 @@ func (s *Store) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, erro
 	}
 	spans, _, _, err := s.Spans(ctx, SpanFilter{Items: keys, Tree: q.Tree, Agent: q.Agent, Since: q.Since, Until: q.Until})
 	if err == nil && q.Tree {
-		spans, err = s.untied(ctx, spans, q)
+		spans, err = s.untied(ctx, spans, keys, q)
 	}
 	if err != nil {
 		return wire.AgentTimePage{}, err
@@ -109,8 +110,13 @@ func (s *Store) Time(ctx context.Context, q TimeQuery) (wire.AgentTimePage, erro
 	return newTimeFold(spans, q.Since, q.Until).page(key, q.Tree, q.Wall), nil
 }
 
-// untied adds the spans with no item and no parent item of the sessions in spans. They make the row "" (not tied).
-func (s *Store) untied(ctx context.Context, spans []wire.AgentSpan, q TimeQuery) ([]wire.AgentSpan, error) {
+// untied adds the spans with no item and no parent item of the sessions in spans, when they overlap the window of their
+// session (see sessionWindows). They make the row "" (not tied).
+func (s *Store) untied(ctx context.Context, spans []wire.AgentSpan, keys []string, q TimeQuery) ([]wire.AgentSpan, error) {
+	windows, err := s.sessionWindows(ctx, spans, keys)
+	if err != nil {
+		return nil, err
+	}
 	ids := make(map[string]bool, len(spans))
 	var sessions []string
 	for _, sp := range spans {
@@ -120,17 +126,72 @@ func (s *Store) untied(ctx context.Context, spans []wire.AgentSpan, q TimeQuery)
 		}
 	}
 	for _, session := range sessions {
+		w := windows[session]
 		rows, _, _, err := s.Spans(ctx, SpanFilter{Session: session, Agent: q.Agent, Since: q.Since, Until: q.Until})
 		if err != nil {
 			return nil, err
 		}
 		for _, sp := range rows {
-			if sp.Item == "" && sp.ParentItem == "" && !ids[sp.ID] {
+			if sp.Item == "" && sp.ParentItem == "" && !ids[sp.ID] && !sp.Start.After(w[1]) && !sp.End.Before(w[0]) {
 				spans = append(spans, sp)
 			}
 		}
 	}
 	return spans, nil
+}
+
+// sessionWindows gives, for each session of spans, the time from the first start to the last end of its spans.
+// The agent rows of the session (actor "<harness> <session>") with item or parent_item in keys extend it.
+func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys []string) (map[string][2]time.Time, error) {
+	windows := map[string][2]time.Time{}
+	actors := map[string]string{}
+	for _, sp := range spans {
+		w, ok := windows[sp.Session]
+		if !ok || sp.Start.Before(w[0]) {
+			w[0] = sp.Start
+		}
+		if !ok || sp.End.After(w[1]) {
+			w[1] = sp.End
+		}
+		windows[sp.Session] = w
+		actors[sp.Harness+" "+sp.Session] = sp.Session
+	}
+	if len(actors) == 0 || len(keys) == 0 {
+		return windows, nil
+	}
+	args := make([]any, 0, len(actors)+2*len(keys))
+	for a := range actors {
+		args = append(args, a)
+	}
+	for range 2 {
+		for _, k := range keys {
+			args = append(args, k)
+		}
+	}
+	in := func(n int) string { return "(?" + strings.Repeat(", ?", n-1) + ")" }
+	rows, err := s.read.QueryContext(ctx, "SELECT actor, MIN(at), MAX(at) FROM events WHERE actor_type = 'agent' AND actor IN "+
+		in(len(actors))+" AND (item IN "+in(len(keys))+" OR parent_item IN "+in(len(keys))+") GROUP BY actor", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var actor string
+		var first, last int64
+		if err := rows.Scan(&actor, &first, &last); err != nil {
+			return nil, err
+		}
+		session := actors[actor]
+		w := windows[session]
+		if t := time.UnixMilli(first).UTC(); t.Before(w[0]) {
+			w[0] = t
+		}
+		if t := time.UnixMilli(last).UTC(); t.After(w[1]) {
+			w[1] = t
+		}
+		windows[session] = w
+	}
+	return windows, rows.Err()
 }
 
 // ItemSpans gives one page of the spans of the item in start order, with next and more. The default limit is 500.
