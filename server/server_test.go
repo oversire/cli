@@ -39,6 +39,8 @@ func (f fakeSessions) Get(id string) (wire.DaemonSession, bool) {
 type fakeVerifier struct {
 	callers map[string]Caller
 	revoked chan string
+	mu      sync.Mutex
+	seen    []string
 }
 
 func (f *fakeVerifier) Verify(token string) (Caller, bool) {
@@ -46,6 +48,11 @@ func (f *fakeVerifier) Verify(token string) (Caller, bool) {
 	return c, ok
 }
 func (f *fakeVerifier) Revoked() <-chan string { return f.revoked }
+func (f *fakeVerifier) DeviceSeen(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seen = append(f.seen, id)
+}
 
 type fakeHooks struct {
 	mu    sync.Mutex
@@ -74,7 +81,10 @@ type fixture struct {
 func newFixture(t *testing.T, withVerifier bool) *fixture {
 	t.Helper()
 	f := &fixture{log: eventlog.New(10), hooks: &fakeHooks{}}
-	f.v = &fakeVerifier{callers: map[string]Caller{"good": {DeviceID: "D1", Name: "mba app", Kind: "app", Machine: "mba"}}, revoked: make(chan string, 1)}
+	f.v = &fakeVerifier{callers: map[string]Caller{
+		"good": {DeviceID: "D1", Name: "mba app", Kind: "app", Machine: "mba"},
+		"cli":  {DeviceID: "D2", Name: "oversire CLI on mba", Kind: "cli", Machine: "mba"},
+	}, revoked: make(chan string, 1)}
 	var v Verifier
 	if withVerifier {
 		v = f.v
@@ -128,7 +138,7 @@ func TestRouteTable(t *testing.T) {
 	want := map[string]Access{
 		"GET /v1/whoami": Public, "GET /v1/health": Member, "GET /v1/connect": Member, "GET /v1/events": Member,
 		"POST /v1/ack": Member, "GET /v1/sessions": Member, "GET /v1/sessions/{id}": Member,
-		"POST /v1/hooks/{harness}": LoopbackOnly,
+		"POST /v1/hooks/{harness}": HostOnly,
 	}
 	if len(f.s.routes) != len(want) {
 		t.Fatalf("%d routes", len(f.s.routes))
@@ -138,24 +148,26 @@ func TestRouteTable(t *testing.T) {
 		if !ok || a != r.Access || r.Handle == nil {
 			t.Errorf("route %q access %d", r.Pattern, r.Access)
 		}
-		if r.Access != Member && r.Access != Public && r.Access != LoopbackOnly {
+		if r.Access != Member && r.Access != Public && r.Access != LoopbackOnly && r.Access != HostOnly {
 			t.Errorf("route %q has no access mode", r.Pattern)
 		}
-		if r.Access == LoopbackOnly {
+		if r.Access == HostOnly {
 			method, path, _ := strings.Cut(r.Pattern, " ")
 			path = strings.ReplaceAll(path, "{harness}", "claude")
-			if code, _ := call(t, method, f.net.URL+path, "{}", "Authorization", "Bearer good", "Content-Type", jsonCT); code != http.StatusNotFound {
-				t.Errorf("%s on Tailscale: %d", r.Pattern, code)
+			for _, tok := range []string{"good", "cli"} {
+				if code, _ := call(t, method, f.net.URL+path, "{}", "Authorization", "Bearer "+tok, "Content-Type", jsonCT); code != http.StatusNotFound {
+					t.Errorf("%s on Tailscale with %s: %d", r.Pattern, tok, code)
+				}
 			}
 		}
 	}
 	// Routes of other packages follow the same table.
 	f.s.Handle(Route{"GET /v1/questions", Member, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }},
-		Route{"POST /v1/group/approve", LoopbackOnly, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
+		Route{"POST /v1/group/approve", HostOnly, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
 	if code, _ := call(t, "GET", f.net.URL+"/v1/questions", "", "Authorization", "Bearer good"); code != 200 {
 		t.Fatal(code)
 	}
-	if code, _ := call(t, "POST", f.net.URL+"/v1/group/approve", "{}", "Authorization", "Bearer good", "Content-Type", jsonCT); code != 404 {
+	if code, _ := call(t, "POST", f.net.URL+"/v1/group/approve", "{}", "Authorization", "Bearer cli", "Content-Type", jsonCT); code != 404 {
 		t.Fatal(code)
 	}
 	if code, _ := call(t, "POST", f.loop.URL+"/v1/group/approve", "{}", "Content-Type", jsonCT); code != 200 {
@@ -163,6 +175,85 @@ func TestRouteTable(t *testing.T) {
 	}
 	if code, _ := call(t, "GET", f.loop.URL+"/v1/store/ops", ""); code != 404 {
 		t.Fatal("store ops before the store item:", code)
+	}
+}
+
+// loopbackRoute adds a LoopbackOnly route that answers with its caller.
+func (f *fixture) loopbackRoute() {
+	f.s.Handle(Route{"POST /v1/local", LoopbackOnly, func(w http.ResponseWriter, r *http.Request) {
+		c, _ := CallerFrom(r.Context())
+		WriteJSON(w, 200, map[string]any{"device": c.DeviceID, "loopback": c.Loopback, "local": c.Local()})
+	}})
+}
+
+func TestCLICredentialUsesLoopbackOnlyRoutes(t *testing.T) {
+	f := newFixture(t, true)
+	f.loopbackRoute()
+	code, b := call(t, "POST", f.net.URL+"/v1/local", "{}", "Authorization", "Bearer cli", "Content-Type", jsonCT)
+	if code != 200 || !strings.Contains(string(b), `"device":"D2"`) || !strings.Contains(string(b), `"loopback":false`) || !strings.Contains(string(b), `"local":true`) {
+		t.Fatalf("%d %s", code, b)
+	}
+	if code, b := call(t, "POST", f.loop.URL+"/v1/local", "{}", "Content-Type", jsonCT); code != 200 || !strings.Contains(string(b), `"loopback":true`) {
+		t.Fatalf("loopback: %d %s", code, b)
+	}
+	if code, _ := call(t, "POST", f.net.URL+"/v1/local", "{}", "Content-Type", jsonCT); code != 404 {
+		t.Fatal("no credential:", code)
+	}
+}
+
+func TestHostOnlyRoutesAre404OnTailnet(t *testing.T) {
+	f := newFixture(t, true)
+	f.s.Handle(Route{"POST /v1/host", HostOnly, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
+	for _, h := range [][]string{nil, {"Authorization", "Bearer cli"}, {"Authorization", "Bearer good"}, {"Authorization", "Bearer wrong"}} {
+		h = append(h, "Content-Type", jsonCT)
+		if code, _ := call(t, "POST", f.net.URL+"/v1/host", "{}", h...); code != 404 {
+			t.Errorf("%v: %d", h, code)
+		}
+	}
+	if code, _ := call(t, "POST", f.net.URL+"/v1/hooks/claude", "{}", "Authorization", "Bearer cli", "Content-Type", jsonCT); code != 404 {
+		t.Fatal("hook ingest:", code)
+	}
+	if code, _ := call(t, "POST", f.loop.URL+"/v1/host", "{}", "Content-Type", jsonCT); code != 200 {
+		t.Fatal("loopback:", code)
+	}
+}
+
+func TestAppCredentialGets404OnLoopbackOnlyRoutes(t *testing.T) {
+	f := newFixture(t, true)
+	f.loopbackRoute()
+	f.v.callers["daemon"] = Caller{DeviceID: "D3", Kind: "daemon", Machine: "mini"}
+	for _, tok := range []string{"good", "daemon"} {
+		if code, b := call(t, "POST", f.net.URL+"/v1/local", "{}", "Authorization", "Bearer "+tok, "Content-Type", jsonCT); code != 404 {
+			t.Errorf("%s: %d %s", tok, code, b)
+		}
+	}
+}
+
+func TestBadCredentialOnLoopbackOnlyRouteIs401(t *testing.T) {
+	f := newFixture(t, true)
+	f.loopbackRoute()
+	for _, h := range []string{"Bearer wrong", "Bearer ", "cli"} {
+		if code, _ := call(t, "POST", f.net.URL+"/v1/local", "{}", "Authorization", h, "Content-Type", jsonCT); code != 401 {
+			t.Errorf("%q: %d", h, code)
+		}
+	}
+	delete(f.v.callers, "cli") // revoked
+	if code, _ := call(t, "POST", f.net.URL+"/v1/local", "{}", "Authorization", "Bearer cli", "Content-Type", jsonCT); code != 401 {
+		t.Fatal("revoked:", code)
+	}
+}
+
+func TestTailnetCallMarksTheDeviceSeen(t *testing.T) {
+	f := newFixture(t, true)
+	f.loopbackRoute()
+	call(t, "GET", f.net.URL+"/v1/sessions", "", "Authorization", "Bearer good")
+	call(t, "POST", f.net.URL+"/v1/local", "{}", "Authorization", "Bearer cli", "Content-Type", jsonCT)
+	call(t, "GET", f.net.URL+"/v1/sessions", "", "Authorization", "Bearer wrong")
+	call(t, "GET", f.loop.URL+"/v1/sessions", "")
+	f.v.mu.Lock()
+	defer f.v.mu.Unlock()
+	if strings.Join(f.v.seen, ",") != "D1,D2" {
+		t.Fatalf("seen %v", f.v.seen)
 	}
 }
 

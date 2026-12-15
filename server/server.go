@@ -110,19 +110,19 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		Route{"POST /v1/ack", Member, s.ack},
 		Route{"GET /v1/sessions", Member, s.sessionList},
 		Route{"GET /v1/sessions/{id}", Member, s.session},
-		Route{"POST /v1/hooks/{harness}", LoopbackOnly, s.hook},
+		Route{"POST /v1/hooks/{harness}", HostOnly, s.hook},
 	)
 	return s
 }
 
-// Handle adds routes. A LoopbackOnly route is not on the Tailscale listener, so it gets 404 there.
+// Handle adds routes. A HostOnly route is not on the Tailscale listener, so it gets 404 there.
 func (s *Server) Handle(routes ...Route) {
 	s.mu.Lock()
 	s.routes = append(s.routes, routes...)
 	s.mu.Unlock()
 	for _, r := range routes {
 		s.loopMux.Handle(r.Pattern, s.onLoopback(r))
-		if r.Access != LoopbackOnly {
+		if r.Access != HostOnly {
 			s.netMux.Handle(r.Pattern, s.onTailnet(r))
 		}
 	}
@@ -417,8 +417,21 @@ func (s *Server) onLoopback(r Route) http.Handler {
 func (s *Server) onTailnet(r Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		c, ok := s.verify(req)
-		if !ok && r.Access == Member {
+		if ok {
+			s.verifier.DeviceSeen(c.DeviceID)
+		}
+		switch {
+		case r.Access == Member && !ok:
 			WriteError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case r.Access == LoopbackOnly && !ok && req.Header.Get("Authorization") == "":
+			http.NotFound(w, req)
+			return
+		case r.Access == LoopbackOnly && !ok:
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case r.Access == LoopbackOnly && !c.IsCLI():
+			http.NotFound(w, req)
 			return
 		}
 		if ok {

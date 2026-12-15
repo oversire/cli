@@ -104,7 +104,8 @@ func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
 }
 
 // actor is who calls. With agent (harness/session) the type is agent. Else the type is human, with the name of
-// the user (no email), else the machine name. Via is the body via, else cli for loopback, else app@<machine>.
+// the user (no email), else the machine name. Via is the body via, else cli for loopback, else cli@<machine> for a
+// paired CLI, else app@<machine>.
 // Machine is the caller machine; a loopback caller is this machine.
 func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 	c, _ := server.CallerFrom(req.Context())
@@ -116,7 +117,7 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 		via = server.ForwardedVia(req)
 	}
 	if via == "" {
-		via = "app@" + machine
+		via = cmp.Or(c.CLIVia(), "app@"+machine)
 		if c.Loopback {
 			via = "cli"
 		}

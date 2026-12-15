@@ -211,7 +211,7 @@ func (o *Opener) Routes() []server.Route {
 
 func (o *Opener) servePresence(w http.ResponseWriter, r *http.Request) {
 	c, ok := server.CallerFrom(r.Context())
-	if !ok || !c.Loopback && c.DeviceID == "" {
+	if !ok || !c.Loopback && c.DeviceID == "" || c.IsCLI() {
 		server.WriteError(w, http.StatusForbidden, "Only an app sends its presence.")
 		return
 	}

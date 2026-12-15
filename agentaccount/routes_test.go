@@ -157,6 +157,19 @@ func TestActor(t *testing.T) {
 	}
 }
 
+func TestActorViaOfACLIClient(t *testing.T) {
+	rt := NewRoutes(nil, nil, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil, samLee)
+	r := httptest.NewRequest("POST", "/", nil)
+	cli := server.Caller{DeviceID: "D9", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
+	r = r.WithContext(server.WithCaller(r.Context(), cli))
+	if a := rt.actor(r, "", "claude/5b1e"); a.Type != wire.ActorAgent || a.Via != "cli@mba" || a.Machine != "mba" {
+		t.Fatalf("agent: %+v", a)
+	}
+	if a := rt.actor(r, "", ""); a.Type != wire.ActorHuman || a.Via != "cli@mba" || a.Name != "Sam Lee" {
+		t.Fatalf("person: %+v", a)
+	}
+}
+
 func TestLevelsRoute(t *testing.T) {
 	tl := newTestLedger(t)
 	rt := NewRoutes(nil, tl.Ledger, nil, roster("mini", "mini", "mini", "mbp"), nil, nil, nil, samLee)

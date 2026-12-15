@@ -40,12 +40,19 @@ const (
 )
 
 var (
-	ErrNoGroup    = errors.New("group: this machine has no group")
-	ErrOtherGroup = errors.New("group: the roster is of another group")
-	ErrRemoved    = errors.New("group: this machine was removed from the group")
-	ErrNotFound   = errors.New("group: no such machine or device")
-	ErrSelf       = errors.New("group: this machine cannot remove itself")
-	ErrConflict   = errors.New("group: a rotate on a machine with a lower name wins")
+	ErrNoGroup     = errors.New("group: this machine has no group")
+	ErrOtherGroup  = errors.New("group: the roster is of another group")
+	ErrRemoved     = errors.New("group: this machine was removed from the group")
+	ErrNotFound    = errors.New("group: no such machine or device")
+	ErrSelf        = errors.New("group: this machine cannot remove itself")
+	ErrConflict    = errors.New("group: a rotate on a machine with a lower name wins")
+	ErrDaemonLeave = errors.New("group: a daemon leaves through group remove on a member")
+)
+
+// Times of DeviceSeen.
+const (
+	seenEvery = time.Minute     // the smallest step of a device LastSeen
+	seenSave  = 5 * time.Minute // the smallest time between two writes of group.json for LastSeen only
 )
 
 // Secrets keeps the group secret (secret.Store). The value goes to child processes on stdin only.
@@ -78,7 +85,8 @@ type Store struct {
 	key       []byte
 	prev      []byte // the secret before the last rotate, valid until prevUntil
 	prevUntil time.Time
-	rekeying  bool // this machine rotated and pushes the new secret to the members
+	rekeying  bool      // this machine rotated and pushes the new secret to the members
+	seenSaved time.Time // the last write of group.json by DeviceSeen
 
 	revoked chan string
 	changed chan struct{}
@@ -379,6 +387,65 @@ func (s *Store) Seen(machine string) {
 	}
 }
 
+// DeviceSeen sets the LastSeen of a device after a call with its credential. The time moves in steps of one minute.
+// It writes group.json at most each five minutes. The version does not change and no one gets a notice.
+func (s *Store) DeviceSeen(deviceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		return
+	}
+	i := slices.IndexFunc(s.g.Devices, func(d wire.GroupDevice) bool { return d.DeviceID == deviceID })
+	if i < 0 {
+		return
+	}
+	now := s.clock().UTC()
+	if last := s.g.Devices[i].LastSeen; last != nil && now.Sub(*last) < seenEvery {
+		return
+	}
+	s.g.Devices[i].LastSeen = &now
+	if now.Sub(s.seenSaved) < seenSave {
+		return
+	}
+	s.seenSaved = now
+	if err := s.saveLocked(); err != nil {
+		s.Log.Warn("group: save the last seen time", "err", err)
+	}
+}
+
+// Leave revokes the app or CLI device of its own credential. A daemon cannot leave this way.
+func (s *Store) Leave(deviceID string) (wire.GroupDevice, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		return wire.GroupDevice{}, ErrNoGroup
+	}
+	i := slices.IndexFunc(s.g.Devices, func(d wire.GroupDevice) bool { return d.DeviceID == deviceID })
+	if i < 0 || deviceID == "" {
+		return wire.GroupDevice{}, ErrNotFound
+	}
+	d := s.g.Devices[i]
+	if d.Kind == wire.DeviceDaemon {
+		return wire.GroupDevice{}, ErrDaemonLeave
+	}
+	s.revokeLocked(d.DeviceID)
+	return d, s.commitLocked(true)
+}
+
+// Device gives the active device with the id.
+func (s *Store) Device(deviceID string) (wire.GroupDevice, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		return wire.GroupDevice{}, false
+	}
+	i := slices.IndexFunc(s.g.Devices, func(d wire.GroupDevice) bool { return d.DeviceID == deviceID })
+	if i < 0 {
+		return wire.GroupDevice{}, false
+	}
+	return s.g.Devices[i], true
+}
+
 // Issue adds a device and gives its credential. An active device with the same kind, machine and name gets its credential again.
 func (s *Store) Issue(d wire.GroupDevice) (wire.DeviceCredential, error) {
 	s.mu.Lock()
@@ -437,7 +504,7 @@ func (s *Store) Tokens() []string {
 	return []string{cur}
 }
 
-// Admit adds the machine or app of r and gives the join result. Only a daemon gets the secret.
+// Admit adds the machine, app or CLI of r and gives the join result. Only a daemon becomes a member and gets the secret.
 func (s *Store) Admit(r wire.JoinRequest) (wire.JoinResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -451,7 +518,13 @@ func (s *Store) Admit(r wire.JoinRequest) (wire.JoinResult, error) {
 	if kind == "" {
 		kind = wire.DeviceDaemon
 	}
+	if !knownKind(kind) {
+		return wire.JoinResult{}, ErrBadInput
+	}
 	name := appName(r.Machine)
+	if kind == wire.DeviceCLI {
+		name = cliName(r.Machine)
+	}
 	if kind == wire.DeviceDaemon {
 		if r.Machine == s.self.Machine {
 			return wire.JoinResult{}, errors.New("group: the machine has the same name as this machine")
@@ -819,6 +892,12 @@ func decodeKeys(v string) (key, prev []byte, err error) {
 
 func daemonName(machine string) string { return "oversire on " + machine }
 func appName(machine string) string    { return "OverSire on " + machine }
+func cliName(machine string) string    { return "oversire CLI on " + machine }
+
+// knownKind is true for the device kinds that can join: daemon, app and cli.
+func knownKind(k wire.DeviceKind) bool {
+	return k == wire.DeviceDaemon || k == wire.DeviceApp || k == wire.DeviceCLI
+}
 
 func newRevoked(old, now []string) []string {
 	var out []string

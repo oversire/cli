@@ -113,8 +113,12 @@ func normalize(g wire.Group, now time.Time) wire.Group {
 
 	devices := []wire.GroupDevice{}
 	for _, d := range g.Devices {
-		if slices.Contains(g.Revoked, d.DeviceID) || gone(d.Machine, d.IssuedAt) ||
-			slices.ContainsFunc(devices, func(x wire.GroupDevice) bool { return x.DeviceID == d.DeviceID }) {
+		if slices.Contains(g.Revoked, d.DeviceID) || gone(d.Machine, d.IssuedAt) {
+			continue
+		}
+		// The first entry wins, with the later LastSeen of the two.
+		if i := slices.IndexFunc(devices, func(x wire.GroupDevice) bool { return x.DeviceID == d.DeviceID }); i >= 0 {
+			devices[i].LastSeen = later(devices[i].LastSeen, d.LastSeen)
 			continue
 		}
 		devices = append(devices, d)
@@ -144,7 +148,7 @@ func sortLists(g *wire.Group) {
 	slices.Sort(g.Revoked)
 }
 
-// sameContent compares two rosters without the version and the LastSeen times.
+// sameContent compares two rosters without the version and the LastSeen times of the members and the devices.
 func sameContent(a, b wire.Group) bool {
 	a, b = clone(a), clone(b)
 	sortLists(&a)
@@ -155,6 +159,12 @@ func sameContent(a, b wire.Group) bool {
 	}
 	for i := range b.Members {
 		b.Members[i].LastSeen = nil
+	}
+	for i := range a.Devices {
+		a.Devices[i].LastSeen = nil
+	}
+	for i := range b.Devices {
+		b.Devices[i].LastSeen = nil
 	}
 	return reflect.DeepEqual(canon(a), canon(b))
 }

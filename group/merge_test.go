@@ -143,3 +143,28 @@ func TestMergeSelfEntry(t *testing.T) {
 		t.Fatal(out.Version)
 	}
 }
+
+func TestMergeKeepsTheLaterDeviceLastSeen(t *testing.T) {
+	early, late := t0.Add(time.Hour), t0.Add(2*time.Hour)
+	members := []wire.GroupMember{mem("mba", t0, "a"), mem("mbp", t0, "p")}
+	local := roster(4, "mbp", members, []wire.GroupDevice{dev("D1", "mbp"), dev("D2", "mba")})
+	remote := roster(4, "mbp", members, []wire.GroupDevice{dev("D1", "mbp"), dev("D2", "mba")})
+	local.Devices[1].LastSeen = &early
+	remote.Devices[1].LastSeen = &late
+	remote.Devices[0].LastSeen = &early
+	if !sameContent(local, remote) {
+		t.Fatal("LastSeen changes the content")
+	}
+	for _, from := range []string{"mba", "zz"} { // the remote side wins, then loses
+		out := merge(normalize(local, t0), remote, from, "mbp", t0)
+		if out.Version != 4 {
+			t.Fatalf("%s: version %d", from, out.Version)
+		}
+		if d := out.Devices[1]; d.LastSeen == nil || !d.LastSeen.Equal(late) {
+			t.Fatalf("%s: D2 %v", from, d.LastSeen)
+		}
+		if d := out.Devices[0]; d.LastSeen == nil || !d.LastSeen.Equal(early) {
+			t.Fatalf("%s: D1 %v", from, d.LastSeen)
+		}
+	}
+}

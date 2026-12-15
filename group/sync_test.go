@@ -66,7 +66,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
-		if r.Access == server.LoopbackOnly {
+		if r.Access == server.HostOnly {
 			continue
 		}
 		netMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
@@ -74,6 +74,10 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 			c, ok := n.store.Verify(token)
 			if !ok && r.Access == server.Member {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if r.Access == server.LoopbackOnly && (!ok || !c.IsCLI()) {
+				http.NotFound(w, req)
 				return
 			}
 			if ok {
@@ -304,24 +308,25 @@ func TestRouteTable(t *testing.T) {
 		"POST /v1/group/poke":                  server.Member,
 		"POST /v1/group/rekey":                 server.Member,
 		"POST /v1/group/renew":                 server.Member,
-		"POST /v1/group/devices":               server.LoopbackOnly,
-		"POST /v1/group/invites":               server.LoopbackOnly,
-		"POST /v1/group/offers":                server.LoopbackOnly,
+		"POST /v1/group/leave":                 server.Member,
+		"POST /v1/group/devices":               server.HostOnly,
+		"POST /v1/group/invites":               server.HostOnly,
+		"POST /v1/group/offers":                server.HostOnly,
 		"POST /v1/group/requests":              server.Public,
 		"GET /v1/group/requests/{id}":          server.Public,
-		"GET /v1/group/requests":               server.LoopbackOnly,
-		"POST /v1/group/requests/{id}/approve": server.LoopbackOnly,
-		"POST /v1/group/requests/{id}/deny":    server.LoopbackOnly,
+		"GET /v1/group/requests":               server.HostOnly,
+		"POST /v1/group/requests/{id}/approve": server.HostOnly,
+		"POST /v1/group/requests/{id}/deny":    server.HostOnly,
 		"POST /v1/group/join":                  server.Public,
 		"POST /v1/group/offer":                 server.Public,
-		"POST /v1/group/enter":                 server.LoopbackOnly,
-		"POST /v1/group/ask":                   server.LoopbackOnly,
-		"POST /v1/group/admit":                 server.LoopbackOnly,
-		"DELETE /v1/group/members/{machine}":   server.LoopbackOnly,
-		"DELETE /v1/group/devices/{id}":        server.LoopbackOnly,
-		"POST /v1/group/home":                  server.LoopbackOnly,
-		"POST /v1/group/rotate":                server.LoopbackOnly,
-		"GET /v1/group/peers":                  server.LoopbackOnly,
+		"POST /v1/group/enter":                 server.HostOnly,
+		"POST /v1/group/ask":                   server.HostOnly,
+		"POST /v1/group/admit":                 server.HostOnly,
+		"DELETE /v1/group/members/{machine}":   server.HostOnly,
+		"DELETE /v1/group/devices/{id}":        server.HostOnly,
+		"POST /v1/group/home":                  server.HostOnly,
+		"POST /v1/group/rotate":                server.HostOnly,
+		"GET /v1/group/peers":                  server.HostOnly,
 	}
 	routes := append(n.joins.Routes(), n.syncer.Routes()...)
 	if len(routes) != len(want) {

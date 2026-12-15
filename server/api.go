@@ -31,6 +31,7 @@ type HookSink interface {
 type Verifier interface {
 	Verify(token string) (Caller, bool) // HMAC and revoked check, constant-time compare
 	Revoked() <-chan string             // device ids, to close their sockets
+	DeviceSeen(deviceID string)         // a call with the credential of the device came in
 }
 
 // Caller is who made a request. A loopback caller has no credential.
@@ -40,7 +41,7 @@ type Caller struct {
 	Addr                          netip.Addr // the remote address of a tailnet request; zero on loopback
 }
 
-// Trusted is true for loopback and for an app of the group. These callers skip the allow list.
+// Trusted is true for loopback, and for an app or a CLI of the group. These callers skip the allow list.
 // A daemon credential and the zero Caller (no caller, for example a hub order) are not trusted.
 func (c Caller) Trusted() bool {
 	return c.Loopback || c.DeviceID != "" && !c.IsDaemon()
@@ -49,12 +50,28 @@ func (c Caller) Trusted() bool {
 // IsDaemon is true for the credential of a daemon of the group.
 func (c Caller) IsDaemon() bool { return c.Kind == string(wire.DeviceDaemon) }
 
+// IsCLI is true for the credential of a paired oversire CLI with no daemon on its machine.
+func (c Caller) IsCLI() bool { return c.Kind == string(wire.DeviceCLI) }
+
+// Local is true when the caller has the rights of loopback: loopback, or a paired CLI.
+// Loopback alone tells that the request comes from this machine.
+func (c Caller) Local() bool { return c.Loopback || c.IsCLI() }
+
+// CLIVia gives "cli@<machine>" for a paired CLI, else "".
+func (c Caller) CLIVia() string {
+	if c.IsCLI() {
+		return "cli@" + c.Machine
+	}
+	return ""
+}
+
 type Access int
 
 const (
 	Member       Access = iota // a credential on Tailscale
 	Public                     // no credential: whoami and the join routes
-	LoopbackOnly               // 404 on Tailscale
+	LoopbackOnly               // loopback, or a cli credential on Tailscale; 404 for other callers on Tailscale
+	HostOnly                   // real loopback only: 404 on Tailscale
 )
 
 // Route is one entry of the route table. Pattern uses the net/http ServeMux syntax, for example "GET /v1/sessions/{id}".

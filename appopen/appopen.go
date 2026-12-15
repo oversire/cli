@@ -64,6 +64,7 @@ type who struct {
 	trigger string // app-call or command
 	command string
 	agent   string
+	client  string // the machine of a paired CLI; empty for the CLI of this Mac
 }
 
 // attempt is one open. Callers during the wait share it.
@@ -116,18 +117,27 @@ func (o *Opener) OpenFor(ctx context.Context, call wire.AppCall) error {
 	if o.o.GOOS != "darwin" || !o.config().AppAutoOpen() {
 		return appcall.ErrNoApp
 	}
-	return o.join(ctx, who{trigger: "app-call", command: call.Command, agent: call.Agent})
+	w := who{trigger: "app-call", command: call.Command, agent: call.Agent}
+	if call.Client != nil {
+		w.client = call.Client.Machine
+	}
+	return o.join(ctx, w)
 }
 
 // Open opens the app for `oversire app open`. It opens also when the setting is off.
 func (o *Opener) Open(ctx context.Context, req wire.AppOpenRequest) (wire.AppOpenState, error) {
+	return o.open(ctx, req, "")
+}
+
+// open is Open. client is the machine of a paired CLI.
+func (o *Opener) open(ctx context.Context, req wire.AppOpenRequest, client string) (wire.AppOpenState, error) {
 	if o.connected() {
 		return o.State(), nil
 	}
 	if o.o.GOOS != "darwin" {
 		return o.State(), ErrCannotOpen
 	}
-	err := o.join(ctx, who{trigger: "command", command: req.Command, agent: req.Agent})
+	err := o.join(ctx, who{trigger: "command", command: req.Command, agent: req.Agent, client: client})
 	return o.State(), err
 }
 
@@ -216,11 +226,17 @@ func (o *Opener) record(at time.Time, w who, result string, waitMs int) {
 	if waitMs > 0 {
 		p["waitMs"] = waitMs
 	}
+	if w.client != "" {
+		p["client"] = w.client
+	}
 	payload, _ := json.Marshal(p)
 	d := wire.EventDraft{ID: fmt.Sprintf("appopen:%s:%d", o.o.Machine, at.UnixMilli()), At: at, Kind: wire.KindAppOpened,
 		ActorType: wire.ActorSystem, Actor: "auto-open", Via: "daemon", Summary: summary, Payload: payload}
 	if w.trigger == "command" {
 		d.Via = "cli"
+		if w.client != "" {
+			d.Via = "cli@" + w.client
+		}
 		d.ActorType, d.Actor = wire.ActorHuman, ""
 		if w.agent != "" {
 			d.ActorType, d.Actor = wire.ActorAgent, w.agent
@@ -312,7 +328,12 @@ func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s, err := o.Open(r.Context(), req)
+	c, _ := server.CallerFrom(r.Context())
+	client := ""
+	if c.IsCLI() {
+		client = c.Machine
+	}
+	s, err := o.open(r.Context(), req, client)
 	if err != nil {
 		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
 		return

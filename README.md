@@ -480,7 +480,24 @@ With the role `serve`, `daemon run` serves the API `/v1` of the local hub. The p
 | Listener | Address | Auth |
 |---|---|---|
 | Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with an `Origin` header, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json`. |
-| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, except `GET /v1/whoami` and the join routes. A bad or revoked credential gets 401. Loopback-only routes get 404. |
+| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, except `GET /v1/whoami` and the join routes. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
+
+Each route has one of four access modes:
+
+| Access | Loopback | Tailscale |
+|---|---|---|
+| Public | Yes | Yes, with no credential: `GET /v1/whoami` and the join routes. |
+| Member | Yes | A group credential of any kind. Else 401. |
+| Loopback only | Yes | Only the credential of a paired CLI (device kind `cli`). No `Authorization` header: 404. A bad or revoked credential: 401. A valid credential of a daemon or an app: 404. |
+| Host only | Yes | Never: 404 for each caller. |
+
+A paired CLI is an `oversire` CLI on another machine with no daemon of its own (feature `cli-clients` in `GET /v1/whoami`). It joins the group as a device of kind `cli` (`POST /v1/group/requests` or `POST /v1/group/join` with `"kind":"cli"`). It gets a credential, but no secret and no roster entry. Its name is "oversire CLI on <machine>". With its credential it has the rights of loopback on the daemon, except the host-only routes. The host-only routes stay on the machine of the daemon:
+
+- the hook ingest `POST /v1/hooks/{harness}`;
+- the result of an app call `POST /v1/app-calls/{id}/result` (only the app of this Mac posts it);
+- the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
+
+A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. Its app calls carry `client` (see "App calls"). `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
 
 The daemon looks for the tailnet addresses again each 30 s. It never binds `0.0.0.0`. `serve.tailscale: false` stops the Tailscale listener.
 
@@ -524,6 +541,14 @@ The daemon finds the open questions of the agent sessions: forms and permission 
 The machines of one user form a group. Each member keeps the roster and the group secret. A member that joins gets a group credential for the Tailscale listener. The roster syncs between members each 60 s, and at once after a `poke`. The home member keeps the shared store (see below).
 
 Each member writes its CLI version into its own roster entry (`version`). The app compares the versions of the members.
+
+The roster has the devices of kind `daemon`, `app` and `cli`. A join request with another kind gets 400. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
+
+| Route | Access | What it does |
+|---|---|---|
+| `POST /v1/group/leave` | Member, over Tailscale | The app or CLI device of the credential revokes itself. Answers `{"ok":true}`. Loopback: 404. A daemon credential: 403 (a daemon leaves through `group remove` on a member). Writes `device.revoked` with `by: "leave"`. |
+
+The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`.
 
 ### Updates
 
@@ -587,12 +612,12 @@ The `oversire epic`, `oversire project`, `oversire item`, `oversire intake`, `ov
 
 | Route | Access | What it does |
 |---|---|---|
-| `POST /v1/app-calls` | loopback | Body `{action, args, agent?, command?}`. The daemon gives the call an id and sends the frame `{"type":"appCall","call":{id, action, args, agent?}}` to the loopback clients of `GET /v1/connect`. When no app is connected, it opens the app first (see below). It holds the request until the app posts the result, at most 60 s after the open. Answers 200 with the `AppCallResult` `{id, status, summary, data?}`. 400: a bad body, or `args` is not an object. 413: the body has more than 16 MiB ("The call is too large."). 503: no app is connected ("Open the OverSire app."), or the app did not take the frame, or the open failed ("The OverSire app did not connect in 30 s. Open it, then try again." and "The OverSire app is not on this Mac. Install it, then try again."). 504: the app did not answer in time. For a read action the text is "Try again.". For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry. |
-| `POST /v1/app-calls/{id}/result` | loopback | Body `AppCallResult`. The app posts it. Answers 204. 400: the id of the body is not the id of the path. 404: no call waits with this id (also after the 60 s). 409: the call has a result already. |
+| `POST /v1/app-calls` | loopback, or a paired CLI | Body `{action, args, agent?, command?}`. For a paired CLI the daemon sets `client` `{machine, name, device}` from the credential. It always drops a `client` of the body. The daemon gives the call an id and sends the frame `{"type":"appCall","call":{id, action, args, agent?}}` to the loopback clients of `GET /v1/connect`. When no app is connected, it opens the app first (see below). It holds the request until the app posts the result, at most 60 s after the open. Answers 200 with the `AppCallResult` `{id, status, summary, data?}`. 400: a bad body, or `args` is not an object. 413: the body has more than 16 MiB ("The call is too large."). 503: no app is connected ("Open the OverSire app."), or the app did not take the frame, or the open failed ("The OverSire app did not connect in 30 s. Open it, then try again." and "The OverSire app is not on this Mac. Install it, then try again."). 504: the app did not answer in time. For a read action the text is "Try again.". For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry. |
+| `POST /v1/app-calls/{id}/result` | host only | Body `AppCallResult`. The app posts it. Answers 204. 400: the id of the body is not the id of the path. 404: no call waits with this id (also after the 60 s). 409: the call has a result already. |
 
 The app runs only the actions of its allowed list: `item.get`, `item.list`, `item.markdown`, `item.setEpic`, `item.setStatus`, `item.setPriority`, `item.update`, `item.edit`, `item.comment`, `item.assignMe`, `item.assign`, `item.start`, `item.reopen`, `item.create`, `item.relate`, `item.link`, `item.attach`, `epic.list`, `epic.show`, `epic.plan`, `epic.create`, `epic.update`, `epic.close`, `epic.addItems`, `epic.removeItems`, `epic.autoClose`, `project.northStar`, `project.setNorthStar`, `project.statuses`, `project.labels`, `project.people`, `search.all`, `item.setLabels`, `item.setAreas`, `project.addLabel`, `project.refresh`, `intake.create`, `intake.list`, `intake.accept`, `intake.decline`, `intake.snooze`, `intake.merge`, `intake.edit`, `people.list`, `activity.list` and the CI writes `ci.rerun`, `ci.rerunJob`, `ci.cancel`, `ci.dispatch` and `ci.approve`. The CI writes change the CI provider. The app checks the agent rights first (Settings › Agents › CI). The list holds no other action that leaves the Mac (for example `item.closeSubItems` and `intake.delete`). `item status --sub-items` sets the sub-items through `item.setStatus`. Another action gives `notAllowed`. A change needs no confirm. The app names the agent as the actor of the rows of its writes (state, comment, create, field changes, areas, link, attach, intake, epics, north star).
 
-When no app is connected, the daemon opens the app for a call that comes from this Mac, if `app.autoOpen` in `config.json` is on (absent means on). It runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`, else it runs `open -g -b com.oversire.app --args --background`. It waits 30 s for the app. Calls during the wait share one open. A test daemon (`OVERSIRE_DAEMON_HOME`) and a system that is not macOS never open the app. Each open writes one `app.opened` row. The summary names the command, never its args. The CLI prints "The OverSire app is closed. Opening it… (up to 30 s)" on stderr first. The setting is read at each call, so a change needs no restart. The feature `app-open` in `GET /v1/whoami` tells that the routes below exist.
+When no app is connected, the daemon opens the app for a call that comes from this Mac or from a paired CLI, if `app.autoOpen` in `config.json` is on (absent means on). It runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`, else it runs `open -g -b com.oversire.app --args --background`. It waits 30 s for the app. Calls during the wait share one open. A test daemon (`OVERSIRE_DAEMON_HOME`) and a system that is not macOS never open the app. Each open writes one `app.opened` row. The summary names the command, never its args. For a call of a paired CLI, the payload has `client`, the machine of the CLI. The CLI prints "The OverSire app is closed. Opening it… (up to 30 s)" on stderr first. The setting is read at each call, so a change needs no restart. The feature `app-open` in `GET /v1/whoami` tells that the routes below exist.
 
 | Route | Access | What it does |
 | --- | --- | --- |
@@ -1395,6 +1420,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 - **Expiry.** Each order has an expiry time. The daemon never does an expired order.
 - **At most once.** The daemon keeps the last 500 finished orders in `orders.json`. An order that the hub or an app sends again does not run again. The daemon only sends its result again. A read-only order (`sessionRead`, `sessionHistory`) does not go into the file: the daemon keeps the last 50 in memory. It can run again with no effect.
 - **Orca calls.** At most 4 Orca CLI processes run at the same time (`terminal wait` does not count). A call waits for a free slot, and it stops when its request stops. Reads of the screen of one terminal within 1 s share one call.
+- **Paired CLI.** A `cli` credential has the rights of loopback over Tailscale, except the host-only routes (the hook ingest, the result of an app call and the group admin routes). Only a person on the machine of the daemon approves the pair. The device revokes itself with `POST /v1/group/leave`, or a person removes it with `DELETE /v1/group/devices/{id}`. See "Local API".
 - **Secrets on stdin.** The token goes to `security` and `secret-tool` on stdin, never in argv.
 - **Agent secrets.** Only home keeps the secret env of the agents. Only a daemon of the group gets a value, for its own machine, at a launch. It keeps the value in memory. See "Agent env and secrets".
 - **Verify transfers.** A daemon of the group can push to the hidden refs `refs/oversire/verify/*` of the mirror checkouts of a target, and can send a tar of files. Both need the group credential of a daemon, and the target must have `verify.takeRemote` on (the default is off). The push token is in the env of git, never in argv. The `update` hook refuses other refs. The tar paths are checked: no absolute path, no `..`, no `.git`, no link in a folder path. A daemon cannot change `verify.slots` or `verify.takeRemote`; only an app or loopback can.

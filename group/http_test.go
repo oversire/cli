@@ -1,6 +1,8 @@
 package group
 
 import (
+	"errors"
+	"net/http"
 	"net/netip"
 	"slices"
 	"testing"
@@ -106,6 +108,71 @@ func TestShortName(t *testing.T) {
 func TestOrderAddrs(t *testing.T) {
 	got := orderAddrs([]string{"fd7a::1", "100.2.2.2", "fd7a::2", "100.1.1.1"})
 	if want := []string{"100.2.2.2", "100.1.1.1", "fd7a::1", "fd7a::2"}; !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+}
+
+func TestRequestJoinAndPollOverHTTP(t *testing.T) {
+	clock := newClock()
+	n := newNode(t, "mbp", clock)
+	ctx, hc, nonce := t.Context(), http.DefaultClient, "0123456789abcdef"
+	p, err := RequestJoin(ctx, hc, n.net.URL+"/", cliReq("mba"))
+	if err != nil || p.Request == "" || len(p.Confirm) != 4 {
+		t.Fatal(p, err)
+	}
+	if _, status, err := PollJoin(ctx, hc, n.net.URL, p.Request, nonce); err != nil || status != StatusPending {
+		t.Fatal(status, err)
+	}
+	if _, status, err := PollJoin(ctx, hc, n.net.URL, p.Request, "wrong-nonce"); err != nil || status != StatusExpired {
+		t.Fatal("wrong nonce:", status, err)
+	}
+	n.local(t, http.MethodPost, "/v1/group/requests/"+p.Request+"/approve", map[string]any{}, nil)
+	res, status, err := PollJoin(ctx, hc, n.net.URL, p.Request, nonce)
+	if err != nil || status != StatusApproved || res.Secret != "" || res.Credential.Token == "" || res.Group.ID == "" {
+		t.Fatal(status, err, res.Secret)
+	}
+	if c, ok := n.store.Verify(res.Credential.Token); !ok || !c.IsCLI() {
+		t.Fatalf("%+v", c)
+	}
+
+	// A denied request.
+	r := cliReq("mini")
+	p2, err := RequestJoin(ctx, hc, n.net.URL, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.local(t, http.MethodPost, "/v1/group/requests/"+p2.Request+"/deny", map[string]any{}, nil)
+	if _, status, err := PollJoin(ctx, hc, n.net.URL, p2.Request, nonce); err != nil || status != StatusDenied {
+		t.Fatal(status, err)
+	}
+
+	// An unknown kind: a *RemoteError with 400.
+	r.Kind = "watch"
+	var re *RemoteError
+	if _, err := RequestJoin(ctx, hc, n.net.URL, r); !errors.As(err, &re) || re.Code != http.StatusBadRequest {
+		t.Fatal(err)
+	}
+
+	// By code: a used code is 403.
+	var inv wire.GroupInvite
+	n.local(t, http.MethodPost, "/v1/group/invites", map[string]any{}, &inv)
+	r = cliReq("mini")
+	r.Code = inv.Code
+	if res, err := JoinWithCode(ctx, hc, n.net.URL, r); err != nil || res.Secret != "" || res.Credential.DeviceID == "" {
+		t.Fatal(err)
+	}
+	if _, err := JoinWithCode(ctx, hc, n.net.URL, r); !errors.As(err, &re) || re.Code != http.StatusForbidden {
+		t.Fatal(err)
+	}
+}
+
+func TestMemberBases(t *testing.T) {
+	m := wire.GroupMember{Machine: "mbp", Host: "mbp.tail1.ts.net", Addrs: []string{"fd7a::1", "100.1.1.1", "100.1.1.1"}, Port: 7690}
+	want := []string{"http://100.1.1.1:7690", "http://mbp.tail1.ts.net:7690", "http://[fd7a::1]:7690"}
+	if got := MemberBases(m); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	if got := MemberBases(wire.GroupMember{Machine: "x"}); len(got) != 0 {
 		t.Fatal(got)
 	}
 }

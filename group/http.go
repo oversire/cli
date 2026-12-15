@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, ErrBadCode), errors.Is(err, ErrDenied):
+	case errors.Is(err, ErrBadCode), errors.Is(err, ErrDenied), errors.Is(err, ErrDaemonLeave):
 		return http.StatusForbidden
 	case errors.Is(err, ErrExpired):
 		return http.StatusGone
@@ -119,6 +120,66 @@ func (c peerClient) do(ctx context.Context, method, url, token string, body, out
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+// RequestJoin sends a join request to the daemon at base, which waits for approval there.
+// r.Nonce must have 8 or more characters: PollJoin needs it. A non-2xx answer gives a *RemoteError.
+func RequestJoin(ctx context.Context, hc *http.Client, base string, r wire.JoinRequest) (wire.JoinPending, error) {
+	var p wire.JoinPending
+	_, err := peerClient{hc}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/requests", "", r, &p)
+	return p, err
+}
+
+// PollJoin asks the daemon at base one time for the decision of the join request id.
+// status is pending, approved, denied or expired. Only approved gives a result.
+// An unknown request or a wrong nonce is expired, as the request is gone some time after it expires.
+func PollJoin(ctx context.Context, hc *http.Client, base, id, nonce string) (wire.JoinResult, string, error) {
+	var res wire.JoinResult
+	u := strings.TrimRight(base, "/") + "/v1/group/requests/" + url.PathEscape(id) + "?nonce=" + url.QueryEscape(nonce)
+	code, err := peerClient{hc}.do(ctx, http.MethodGet, u, "", nil, &res)
+	var re *RemoteError
+	switch {
+	case err == nil && code == http.StatusOK && res.Group.ID != "":
+		return res, StatusApproved, nil
+	case err == nil:
+		return wire.JoinResult{}, StatusPending, nil
+	case errors.As(err, &re) && re.Code == http.StatusForbidden:
+		return wire.JoinResult{}, StatusDenied, nil
+	case errors.As(err, &re) && (re.Code == http.StatusGone || re.Code == http.StatusNotFound):
+		return wire.JoinResult{}, StatusExpired, nil
+	}
+	return wire.JoinResult{}, "", err
+}
+
+// JoinWithCode joins the group of the daemon at base with the invite code in r.Code.
+// A bad or used code gives a *RemoteError with code 403.
+func JoinWithCode(ctx context.Context, hc *http.Client, base string, r wire.JoinRequest) (wire.JoinResult, error) {
+	var res wire.JoinResult
+	_, err := peerClient{hc}.do(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/group/join", "", r, &res)
+	return res, err
+}
+
+// MemberBases gives the base URLs to dial m without a list of tailnet peers: the IPv4 addresses, the host, then the other addresses.
+func MemberBases(m wire.GroupMember) []string {
+	var out []string
+	add := func(host string) {
+		if b := Endpoint(host, m.Port); host != "" && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	addrs := orderAddrs(m.Addrs)
+	for _, a := range addrs {
+		if isIPv4(a) == 1 {
+			add(a)
+		}
+	}
+	add(m.Host)
+	for _, a := range addrs {
+		if isIPv4(a) == 0 {
+			add(a)
+		}
+	}
+	return out
 }
 
 // Endpoint gives the base URL of a daemon: host, host:port or a URL. port is used when host has no port.

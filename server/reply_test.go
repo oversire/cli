@@ -221,3 +221,21 @@ func TestWhoCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestWhoCallsNamesTheCLIClient(t *testing.T) {
+	cli := Caller{DeviceID: "d3", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
+	req := httptest.NewRequest("POST", "/", nil)
+	req.Header.Set(AgentHeader, "claude/s9")
+	got := WhoCalls(req.WithContext(WithCaller(req.Context(), cli)), "mbp")
+	want := Who{Type: wire.ActorAgent, Name: "claude/s9", Via: "cli@mba", Machine: "mba"}
+	if got != want {
+		t.Fatalf("%+v, want %+v", got, want)
+	}
+	if !cli.Local() || cli.Loopback || !cli.Trusted() || cli.CLIVia() != "cli@mba" {
+		t.Fatalf("cli caller: %+v", cli)
+	}
+	app := Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mini"}
+	if app.Local() || app.CLIVia() != "" {
+		t.Fatal("an app is not local")
+	}
+}

@@ -190,6 +190,8 @@ func WhoCalls(r *http.Request, self string) Who {
 		w.Via = via
 	case c.Loopback:
 		w.Via = "cli"
+	case c.IsCLI():
+		w.Via = c.CLIVia()
 	}
 	if c.Loopback || w.Machine == "" {
 		w.Machine = self

@@ -126,11 +126,11 @@ func (r *Relay) Deliver(res wire.AppCallResult) error {
 	return nil
 }
 
-// Routes gives the app-call routes. Only the CLI and the app of this Mac call them.
+// Routes gives the app-call routes. The CLI of this Mac or a paired CLI sends a call. Only the app of this Mac posts a result.
 func (r *Relay) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/app-calls", Access: server.LoopbackOnly, Handle: r.serveCall},
-		{Pattern: "POST /v1/app-calls/{id}/result", Access: server.LoopbackOnly, Handle: r.serveResult},
+		{Pattern: "POST /v1/app-calls/{id}/result", Access: server.HostOnly, Handle: r.serveResult},
 	}
 }
 
@@ -151,6 +151,11 @@ func (r *Relay) serveCall(w http.ResponseWriter, req *http.Request) {
 	case len(c.Args) > 0 && !isObject(c.Args):
 		server.WriteError(w, http.StatusBadRequest, "args must be a JSON object")
 		return
+	}
+	// The credential names the client. A value of the body does not count.
+	c.Client = nil
+	if caller, _ := server.CallerFrom(req.Context()); caller.IsCLI() {
+		c.Client = &wire.MemberCaller{Machine: caller.Machine, Name: caller.Name, Device: caller.DeviceID}
 	}
 	res, err := r.Do(req.Context(), c)
 	switch {

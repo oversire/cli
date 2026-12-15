@@ -103,7 +103,11 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, "place")
 	}
 	if len(keys) > 0 {
-		pr.record(by, keys, now)
+		via := callerOf(r).CLIVia()
+		if via == "" {
+			via = "app@" + by
+		}
+		pr.record(by, via, keys, now)
 		if pr.notify != nil {
 			pr.notify(wire.VerifyPlacementFrame{Type: "verifyPlacement", Placement: out})
 		}
@@ -111,8 +115,8 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, out)
 }
 
-// record writes the settings.changed row of a change.
-func (pr *PlacementRoutes) record(by string, keys []string, now time.Time) {
+// record writes the settings.changed row of a change. via is app@<by> or cli@<by>.
+func (pr *PlacementRoutes) record(by, via string, keys []string, now time.Time) {
 	if pr.events == nil {
 		return
 	}
@@ -126,6 +130,6 @@ func (pr *PlacementRoutes) record(by string, keys []string, now time.Time) {
 	payload, _ := json.Marshal(map[string]any{"section": "verify", "keys": keys, "from": by})
 	pr.events.AddFor(wire.DaemonSession{}, wire.EventDraft{
 		ID: fmt.Sprintf("verifyplacement:%d", now.UnixMilli()), At: now, Kind: "settings.changed",
-		ActorType: wire.ActorHuman, Via: "app@" + by, Summary: what + " changed from " + by, Payload: payload,
+		ActorType: wire.ActorHuman, Via: via, Summary: what + " changed from " + by, Payload: payload,
 	})
 }

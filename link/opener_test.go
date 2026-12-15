@@ -280,6 +280,7 @@ func serve(t *testing.T, o *Opener, remote netip.Addr) (loop, tailnet string) {
 	callers := map[string]server.Caller{
 		"Bearer good": mbaApp,
 		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon), Machine: "mini"},
+		"Bearer cli":  {DeviceID: "D3", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"},
 	}
 	for _, r := range o.Routes() {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
@@ -445,3 +446,14 @@ func TestOpenRouteIsLoopbackOnly(t *testing.T) {
 }
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func TestPresenceRefusesACLICredential(t *testing.T) {
+	r := newRig()
+	_, tn := serve(t, r.o, mbaV4)
+	if code, _, body := send(t, "POST", tn+"/v1/presence", `{"idle":1}`, "Authorization", "Bearer cli"); code != 403 || !strings.Contains(body, "Only an app sends its presence.") {
+		t.Fatalf("cli: %d %s", code, body)
+	}
+	if len(r.book.All()) != 0 {
+		t.Fatalf("book %+v", r.book.All())
+	}
+}

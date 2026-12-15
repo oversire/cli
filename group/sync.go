@@ -25,6 +25,8 @@ const (
 
 // Syncer keeps the roster the same on all members: it pulls GET /v1/group from each member, and pokes them after a local change.
 type Syncer struct {
+	Rows Rows // device.revoked; nil writes no rows
+
 	store    *Store
 	peers    peerClient
 	tailnet  func(context.Context) ([]server.Peer, error)
@@ -407,6 +409,13 @@ func (s *Syncer) Discover(ctx context.Context, peers []server.Peer) []wire.Daemo
 	return out
 }
 
+// revoked writes the device.revoked row of d. by is remove or leave.
+func (s *Syncer) revoked(d wire.GroupDevice, by string, who server.Who) {
+	if s.Rows != nil {
+		s.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "Revoked ", by, who, s.store.clock()))
+	}
+}
+
 // daemonCaller gives the caller when it is a daemon of the group on Tailscale.
 func daemonCaller(r *http.Request) (server.Caller, bool) {
 	c, ok := server.CallerFrom(r.Context())
@@ -425,7 +434,23 @@ func (s *Syncer) Routes() []server.Route {
 				writeErr(w, ErrNoGroup)
 				return
 			}
+			// An old app cannot decode the kind cli: it gets the cli devices only when it asks.
+			if c, _ := server.CallerFrom(r.Context()); !c.IsDaemon() && r.URL.Query().Get("devices") != "all" {
+				g.Devices = slices.DeleteFunc(g.Devices, func(d wire.GroupDevice) bool { return d.Kind == wire.DeviceCLI })
+			}
 			server.WriteJSON(w, http.StatusOK, g)
+		}},
+		{Pattern: "POST /v1/group/leave", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			c, found := server.CallerFrom(r.Context())
+			if !found || c.Loopback {
+				writeErr(w, ErrNotFound)
+				return
+			}
+			d, err := s.store.Leave(c.DeviceID)
+			if err == nil {
+				s.revoked(d, "leave", server.WhoCalls(r, s.store.Self().Machine))
+			}
+			reply(w, ok, err)
 		}},
 		{Pattern: "POST /v1/group/poke", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			c, isDaemon := daemonCaller(r)
@@ -461,7 +486,7 @@ func (s *Syncer) Routes() []server.Route {
 			cred, err := s.store.Credential(c.DeviceID)
 			reply(w, cred, err)
 		}},
-		{Pattern: "POST /v1/group/devices", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/devices", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Name string          `json:"name"`
 				Kind wire.DeviceKind `json:"kind"`
@@ -477,13 +502,19 @@ func (s *Syncer) Routes() []server.Route {
 			cred, err := s.store.Issue(wire.GroupDevice{Name: in.Name, Kind: wire.DeviceApp})
 			reply(w, cred, err)
 		}},
-		{Pattern: "DELETE /v1/group/members/{machine}", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "DELETE /v1/group/members/{machine}", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			reply(w, ok, s.store.Remove(r.PathValue("machine")))
 		}},
-		{Pattern: "DELETE /v1/group/devices/{id}", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, ok, s.store.Remove(r.PathValue("id")))
+		{Pattern: "DELETE /v1/group/devices/{id}", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+			id := r.PathValue("id")
+			d, known := s.store.Device(id)
+			err := s.store.Remove(id)
+			if err == nil && known {
+				s.revoked(d, "remove", server.WhoCalls(r, s.store.Self().Machine))
+			}
+			reply(w, ok, err)
 		}},
-		{Pattern: "POST /v1/group/home", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/home", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Machine string `json:"machine"`
 			}
@@ -498,10 +529,10 @@ func (s *Syncer) Routes() []server.Route {
 			}
 			reply(w, out, s.store.SetHome(in.Machine))
 		}},
-		{Pattern: "POST /v1/group/rotate", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/rotate", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			reply(w, ok, s.store.Rotate())
 		}},
-		{Pattern: "GET /v1/group/peers", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "GET /v1/group/peers", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			if s.tailnet == nil {
 				server.WriteJSON(w, http.StatusOK, []wire.DaemonInfo{})
 				return

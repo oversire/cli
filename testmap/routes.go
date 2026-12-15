@@ -98,7 +98,7 @@ func fail(w http.ResponseWriter, err error) {
 	}
 }
 
-// human gives the actor of a change from the app. Via is app@<machine> of the caller.
+// human gives the actor of a change from the app. Via is app@<machine> of the caller, or cli@<machine> of a paired CLI.
 func (rt *Routes) human(r *http.Request, project string) Actor {
 	c := caller(r)
 	m := c.Machine
@@ -108,7 +108,11 @@ func (rt *Routes) human(r *http.Request, project string) Actor {
 	if c.Loopback || m == "" {
 		m = rt.self().Machine
 	}
-	return Actor{Type: wire.ActorHuman, Via: "app@" + m, Project: project}
+	via := c.CLIVia()
+	if via == "" {
+		via = "app@" + m
+	}
+	return Actor{Type: wire.ActorHuman, Via: via, Project: project}
 }
 
 var system = Actor{Type: wire.ActorSystem, Name: "oversire", Via: "daemon"}

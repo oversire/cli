@@ -109,7 +109,11 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
-// rig serves the routes as the server does: all on loopback, only the routes that are not LoopbackOnly on Tailscale.
+// cliCaller is the paired CLI of the rig: the credential "Bearer cli" on Tailscale.
+var cliCaller = server.Caller{DeviceID: "D9", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
+
+// rig serves the routes as the server does: all on loopback, the routes that are not HostOnly on Tailscale.
+// On Tailscale, a LoopbackOnly route takes only the cli credential.
 func rig(t *testing.T, r *Relay) (loop, net *httptest.Server) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
@@ -117,9 +121,16 @@ func rig(t *testing.T, r *Relay) (loop, net *httptest.Server) {
 		loopMux.HandleFunc(rt.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			rt.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
-		if rt.Access != server.LoopbackOnly {
-			netMux.HandleFunc(rt.Pattern, rt.Handle)
+		if rt.Access == server.HostOnly {
+			continue
 		}
+		netMux.HandleFunc(rt.Pattern, func(w http.ResponseWriter, req *http.Request) {
+			if req.Header.Get("Authorization") != "Bearer cli" {
+				http.NotFound(w, req)
+				return
+			}
+			rt.Handle(w, req.WithContext(server.WithCaller(req.Context(), cliCaller)))
+		})
 	}
 	loop, net = httptest.NewServer(loopMux), httptest.NewServer(netMux)
 	t.Cleanup(func() { loop.Close(); net.Close() })
@@ -177,11 +188,12 @@ func TestRouteErrors(t *testing.T) {
 	}
 }
 
-func TestRoutesLoopbackOnly(t *testing.T) {
+func TestResultRouteIsHostOnly(t *testing.T) {
 	r := newRelay(&fakeApp{}, true, time.Second)
+	want := map[string]server.Access{"POST /v1/app-calls": server.LoopbackOnly, "POST /v1/app-calls/{id}/result": server.HostOnly}
 	for _, rt := range r.Routes() {
-		if rt.Access != server.LoopbackOnly {
-			t.Errorf("%s is not loopback only", rt.Pattern)
+		if want[rt.Pattern] != rt.Access {
+			t.Errorf("%s: access %d", rt.Pattern, rt.Access)
 		}
 	}
 	_, net := rig(t, r)
@@ -189,6 +201,56 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 		if code, _ := post(t, net.URL+p, `{}`); code != http.StatusNotFound {
 			t.Errorf("%s on Tailscale: %d", p, code)
 		}
+	}
+	if code, _ := postAuth(t, net.URL+"/v1/app-calls/c-1/result", `{"id":"c-1","status":"ok","summary":""}`, "cli"); code != http.StatusNotFound {
+		t.Errorf("a result from a paired CLI: %d", code)
+	}
+}
+
+func postAuth(t *testing.T, url, body, token string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// echoClient makes an app that answers each call with its client as the summary.
+func echoClient(r *Relay, app *fakeApp) {
+	app.answer = func(c wire.AppCall) {
+		s := "none"
+		if c.Client != nil {
+			s = c.Client.Machine + "|" + c.Client.Name + "|" + c.Client.Device
+		}
+		r.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: s})
+	}
+}
+
+func TestCallFromCLIDeviceCarriesTheClient(t *testing.T) {
+	app := &fakeApp{}
+	r := newRelay(app, true, time.Second)
+	echoClient(r, app)
+	_, net := rig(t, r)
+	code, body := postAuth(t, net.URL+"/v1/app-calls", `{"action":"epic.list","client":{"machine":"mini","name":"fake"}}`, "cli")
+	if code != 200 || !strings.Contains(body, `"summary":"mba|oversire CLI on mba|D9"`) {
+		t.Fatal(code, body)
+	}
+}
+
+func TestLoopbackCallDropsAClientOfTheBody(t *testing.T) {
+	app := &fakeApp{}
+	r := newRelay(app, true, time.Second)
+	echoClient(r, app)
+	loop, _ := rig(t, r)
+	code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list","client":{"machine":"mba","name":"fake","device":"D9"}}`)
+	if code != 200 || !strings.Contains(body, `"summary":"none"`) {
+		t.Fatal(code, body)
 	}
 }
 

@@ -382,3 +382,28 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 		t.Fatal(code, body)
 	}
 }
+
+func TestOpenForARemoteCallOpensTheApp(t *testing.T) {
+	r := newRig(t, "darwin")
+	call := itemCreate
+	call.Client = &wire.MemberCaller{Machine: "mba", Name: "oversire CLI on mba", Device: "D9"}
+	if err := r.op.OpenFor(context.Background(), call); err != nil {
+		t.Fatal(err)
+	}
+	if r.run.count() != 1 || len(r.rows.rows) != 1 {
+		t.Fatalf("%d runs, %d rows", r.run.count(), len(r.rows.rows))
+	}
+	d := r.rows.rows[0]
+	var p map[string]any
+	json.Unmarshal(d.Payload, &p)
+	if p["client"] != "mba" || p["trigger"] != "app-call" {
+		t.Fatal(string(d.Payload))
+	}
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr := cat.Problems(d); len(pr) > 0 {
+		t.Fatal(pr)
+	}
+}

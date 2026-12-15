@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -56,8 +57,15 @@ type request struct {
 	result      wire.JoinResult
 }
 
+// Rows writes the rows of the daemon (capture.Writer).
+type Rows interface {
+	AddFor(s wire.DaemonSession, d wire.EventDraft)
+}
+
 // Joins runs the join flows: codes (invite, offer) and requests that wait for approval.
 type Joins struct {
+	Rows Rows // device.paired; nil writes no rows
+
 	store     *Store
 	notify    func(any) // a frame to the loopback WebSocket clients
 	clock     func() time.Time
@@ -114,7 +122,35 @@ func (j *Joins) Join(r wire.JoinRequest) (wire.JoinResult, error) {
 	if !j.take(j.invites, r.Code) {
 		return wire.JoinResult{}, ErrBadCode
 	}
-	return j.store.Admit(r)
+	res, err := j.store.Admit(r)
+	if err == nil {
+		j.paired(res, "code", server.Who{Type: wire.ActorSystem, Via: "daemon"})
+	}
+	return res, err
+}
+
+// paired writes the device.paired row of a join result. by is code or approval.
+func (j *Joins) paired(res wire.JoinResult, by string, who server.Who) {
+	if j.Rows == nil {
+		return
+	}
+	id := res.Credential.DeviceID
+	i := slices.IndexFunc(res.Group.Devices, func(d wire.GroupDevice) bool { return d.DeviceID == id })
+	if i < 0 {
+		return
+	}
+	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "Paired ", by, who, j.clock()))
+}
+
+// deviceRow is the device.paired or device.revoked row of d.
+func deviceRow(d wire.GroupDevice, kind, verb, by string, who server.Who, at time.Time) wire.EventDraft {
+	payload, _ := json.Marshal(map[string]string{"deviceId": d.DeviceID, "name": d.Name, "kind": string(d.Kind), "machine": d.Machine, "by": by})
+	suffix := ":paired"
+	if kind == wire.KindDeviceRevoked {
+		suffix = ":revoked"
+	}
+	return wire.EventDraft{ID: "device:" + d.DeviceID + suffix, At: at, Kind: kind, ActorType: who.Type, Actor: who.Name,
+		Via: who.Via, Summary: verb + d.Name, Payload: payload}
 }
 
 // take uses a code. It gives false for an unknown or expired code.
@@ -150,6 +186,10 @@ func (j *Joins) Request(r wire.JoinRequest) (wire.JoinPending, error) {
 	if r.Kind == "" {
 		r.Kind = wire.DeviceDaemon
 	}
+	if !knownKind(r.Kind) {
+		j.mu.Unlock()
+		return wire.JoinPending{}, ErrBadInput
+	}
 	n, _ := rand.Int(rand.Reader, big.NewInt(10000))
 	q := &request{JoinRequest: r, id: "r-" + wire.RandomHex(4), confirm: fmt.Sprintf("%04d", n.Int64()),
 		expires: j.clock().Add(RequestTTL).UTC(), state: StatusPending}
@@ -177,6 +217,11 @@ func (j *Joins) Pending() []Pending {
 
 // Decide approves or denies a join request.
 func (j *Joins) Decide(id string, approve bool) error {
+	return j.decide(id, approve, server.Who{Type: wire.ActorHuman, Via: "daemon"})
+}
+
+// decide is Decide. who is the caller for the device.paired row.
+func (j *Joins) decide(id string, approve bool, who server.Who) error {
 	j.mu.Lock()
 	q, ok := j.requests[id]
 	switch {
@@ -204,6 +249,7 @@ func (j *Joins) Decide(id string, approve bool) error {
 	j.mu.Lock()
 	q.state, q.result = StatusApproved, res
 	j.mu.Unlock()
+	j.paired(res, "approval", who)
 	return nil
 }
 
@@ -317,16 +363,12 @@ func (j *Joins) poll(ctx context.Context, base, id, nonce string) (string, error
 	t := time.NewTicker(j.pollEvery)
 	defer t.Stop()
 	for {
-		var res wire.JoinResult
-		_, err := j.peers.do(ctx, http.MethodGet, base+"/v1/group/requests/"+id+"?nonce="+nonce, "", nil, &res)
-		var re *RemoteError
+		res, status, err := PollJoin(ctx, j.peers.http, base, id, nonce)
 		switch {
-		case err == nil && res.Group.ID != "":
-			return StatusApproved, j.store.Adopt(res)
-		case errors.As(err, &re) && re.Code == http.StatusForbidden:
-			return StatusDenied, nil
-		case errors.As(err, &re) && (re.Code == http.StatusGone || re.Code == http.StatusNotFound):
-			return StatusExpired, nil
+		case err == nil && status == StatusApproved:
+			return status, j.store.Adopt(res)
+		case err == nil && status != StatusPending:
+			return status, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -376,11 +418,11 @@ func (j *Joins) Admit(ctx context.Context, host, code string) error {
 // Routes gives the join routes.
 func (j *Joins) Routes() []server.Route {
 	return []server.Route{
-		{Pattern: "POST /v1/group/invites", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/invites", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			inv, err := j.Invite()
 			reply(w, inv, err)
 		}},
-		{Pattern: "POST /v1/group/offers", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/offers", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			inv, err := j.Offer()
 			reply(w, inv, err)
 		}},
@@ -397,7 +439,7 @@ func (j *Joins) Routes() []server.Route {
 			p, err := j.Request(req)
 			reply(w, p, err)
 		})},
-		{Pattern: "GET /v1/group/requests", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "GET /v1/group/requests", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, j.Pending())
 		}},
 		{Pattern: "GET /v1/group/requests/{id}", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
@@ -415,11 +457,11 @@ func (j *Joins) Routes() []server.Route {
 				server.WriteJSON(w, http.StatusAccepted, errorBody{Status: status})
 			}
 		}},
-		{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.Decide(r.PathValue("id"), true))
+		{Pattern: "POST /v1/group/requests/{id}/approve", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+			reply(w, map[string]bool{"ok": true}, j.decide(r.PathValue("id"), true, approver(r, j.store.Self().Machine)))
 		}},
-		{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			reply(w, map[string]bool{"ok": true}, j.Decide(r.PathValue("id"), false))
+		{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+			reply(w, map[string]bool{"ok": true}, j.decide(r.PathValue("id"), false, approver(r, j.store.Self().Machine)))
 		}},
 		{Pattern: "POST /v1/group/join", Access: server.Public, Handle: j.limited(func(w http.ResponseWriter, r *http.Request) {
 			var req wire.JoinRequest
@@ -439,7 +481,7 @@ func (j *Joins) Routes() []server.Route {
 			g, err := j.TakeOffer(r.Context(), inv)
 			reply(w, g, err)
 		})},
-		{Pattern: "POST /v1/group/enter", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/enter", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct{ Host, Code string }
 			if err := readJSON(r, &in); err != nil {
 				writeErr(w, err)
@@ -448,7 +490,7 @@ func (j *Joins) Routes() []server.Route {
 			g, err := j.Enter(r.Context(), in.Host, in.Code)
 			reply(w, g, err)
 		}},
-		{Pattern: "POST /v1/group/ask", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/ask", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct{ Host string }
 			if err := readJSON(r, &in); err != nil {
 				writeErr(w, err)
@@ -457,7 +499,7 @@ func (j *Joins) Routes() []server.Route {
 			p, err := j.Ask(r.Context(), in.Host)
 			reply(w, p, err)
 		}},
-		{Pattern: "POST /v1/group/admit", Access: server.LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/admit", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var in struct{ Host, Code string }
 			if err := readJSON(r, &in); err != nil {
 				writeErr(w, err)
@@ -466,6 +508,11 @@ func (j *Joins) Routes() []server.Route {
 			reply(w, map[string]bool{"ok": true}, j.Admit(r.Context(), in.Host, in.Code))
 		}},
 	}
+}
+
+// approver is the caller of an approve. A person approves a device, also through the CLI of an agent.
+func approver(r *http.Request, self string) server.Who {
+	return server.Who{Type: wire.ActorHuman, Via: server.WhoCalls(r, self).Via}
 }
 
 // limited applies the rate limit of the public join routes.

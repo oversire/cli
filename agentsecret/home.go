@@ -197,7 +197,7 @@ func (h *Home) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 // changed writes secret.set, or account.secret_set for a secret of an account.
-// via is the app and its machine, or the CLI of a member that home got a forward from.
+// via is the app and its machine, a paired CLI, or the CLI of a member that home got a forward from.
 func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 	machine := h.group.Self().Machine
 	if c, ok := server.CallerFrom(r.Context()); ok && c.Machine != "" {
@@ -205,7 +205,8 @@ func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 	}
 	via := server.ForwardedVia(r)
 	if via == "" {
-		via = "app@" + machine
+		c, _ := server.CallerFrom(r.Context())
+		via = cmp.Or(c.CLIVia(), "app@"+machine)
 	}
 	now := h.clock()
 	verb := "set"
