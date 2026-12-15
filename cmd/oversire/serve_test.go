@@ -26,7 +26,12 @@ func TestServeFeatures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the daemon")
 	}
-	dir := t.TempDir()
+	// A child of the daemon, such as the login shell that reads the PATH, can still write in dir after the kill.
+	dir, err := os.MkdirTemp("", "serve-features")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	bin := filepath.Join(dir, "oversire")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
