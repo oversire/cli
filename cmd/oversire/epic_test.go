@@ -61,6 +61,7 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	t.Helper()
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("OVERSIRE_SESSION", "")
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -344,6 +345,18 @@ func TestEpicUpdateNoneClears(t *testing.T) {
 	err := c.dispatch(context.Background(), []string{"epic", "update", "Plan tab", "--project", "OVERSIRE"})
 	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 2 {
 		t.Fatal(err)
+	}
+}
+
+func TestEpicUpdateCodexAgent(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	t.Setenv("CODEX_THREAD_ID", "x1")
+	if err := c.dispatch(context.Background(), []string{"epic", "update", "Plan tab", "--state", "paused", "--project", "OVERSIRE"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Agent != "codex x1" {
+		t.Fatal(app.last(t).Agent)
 	}
 }
 

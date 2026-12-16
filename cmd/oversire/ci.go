@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -773,14 +772,13 @@ func (w *ciWaiter) watch(ctx context.Context, deadline time.Time) {
 
 // notify queues the result for this agent session. If the CI has ended, it works as a wait.
 func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
-	target := &wire.CINotifyTarget{Session: os.Getenv("OVERSIRE_SESSION"), PaneKey: os.Getenv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
+	target := &wire.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.env("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
 	if target.Session == "" && target.PaneKey == "" {
 		return &exitError{exitCIUsage, errors.New("This is not an agent session of OverSire. Use oversire ci wait without --notify.")}
 	}
 	if target.HarnessSession == "" {
-		if target.HarnessSession = os.Getenv("CLAUDE_CODE_SESSION_ID"); target.HarnessSession != "" && target.Harness == "" {
-			target.Harness = "claude"
-		}
+		as := w.c.agentSession()
+		target.HarnessSession, target.Harness = as.id, cmp.Or(target.Harness, as.harness)
 	}
 	ttl := int(w.timeout / time.Second)
 	if ttl < 60 || ttl > 7200 {

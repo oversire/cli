@@ -75,6 +75,7 @@ func (a *appFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func newAppFake(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer, *appFake) {
 	t.Helper()
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("OVERSIRE_SESSION", "")
 	c, out, _ := testCLI(t, "")
 	errOut := &bytes.Buffer{}

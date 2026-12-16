@@ -76,8 +76,8 @@ func (c *cli) agent(ctx context.Context, args []string) error {
 
 // agentCaller names the agent session that runs the command, as harness/session. A person gets "".
 func (c *cli) agentCaller() string {
-	if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
-		return "claude/" + s
+	if s := c.agentSession(); s.id != "" {
+		return s.harness + "/" + s.id
 	}
 	if s := c.env("OVERSIRE_SESSION"); s != "" {
 		return "agent/" + s

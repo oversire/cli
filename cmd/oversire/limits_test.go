@@ -146,6 +146,19 @@ func TestLimitsAckShortID(t *testing.T) {
 	}
 }
 
+func TestLimitsAckByACodexAgent(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"CODEX_THREAD_ID": "x1"})
+	d := newLimitsDaemon(t, "four")
+	fakeDaemon(t, c, d)
+	if err := c.limits(context.Background(), []string{"ack", "3f2a", "--window", "five_hour"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.ackBody(t); got.Agent != "codex/x1" {
+		t.Fatalf("body %+v", got)
+	}
+}
+
 func TestLimitsAckSecretRef(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := newLimitsDaemon(t, "four")

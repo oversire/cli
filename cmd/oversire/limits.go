@@ -98,8 +98,8 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 	fs.SetOutput(io.Discard)
 	window := fs.String("window", "", "only this window, for example five_hour or weekly/opus")
 	undo := fs.Bool("undo", false, "remove the acknowledges")
-	harness := fs.String("harness", "", "the harness of the agent that acknowledges (default claude with a session)")
-	session := fs.String("session", c.env("CLAUDE_CODE_SESSION_ID"), "the session id of the agent that acknowledges")
+	harness := fs.String("harness", "", "the harness of the agent that acknowledges (default: the harness of the env, else claude)")
+	session := fs.String("session", c.agentSession().id, "the session id of the agent that acknowledges")
 	// The account can stand before, between or after the flags.
 	var pos []string
 	for {
@@ -118,7 +118,7 @@ func (c *cli) limitsAck(ctx context.Context, args []string) error {
 	req := wire.AgentAccountAckRequest{Window: *window, Undo: *undo, Via: "cli"}
 	switch {
 	case *session != "":
-		req.Agent = cmp.Or(*harness, "claude") + "/" + *session
+		req.Agent = cmp.Or(*harness, c.agentSession().harness, "claude") + "/" + *session
 	case *harness != "":
 		return &exitError{2, errors.New("The flag --harness needs --session.")}
 	}

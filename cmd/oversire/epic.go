@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,9 +101,8 @@ func (f *appFlags) parse(args []string) ([]string, error) {
 func (f *appFlags) agent() string {
 	h, s := *f.harness, *f.session
 	if s == "" {
-		if s = os.Getenv("CLAUDE_CODE_SESSION_ID"); s != "" && h == "" {
-			h = "claude"
-		}
+		as := harnessSessionOf(os.Getenv)
+		s, h = as.id, cmp.Or(h, as.harness)
 	}
 	if s == "" {
 		s = os.Getenv("OVERSIRE_SESSION")

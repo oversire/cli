@@ -238,6 +238,7 @@ func TestVendorAccountNoDaemon(t *testing.T) {
 	ln.Close()
 	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("OVERSIRE_SESSION", "")
 	for _, args := range [][]string{{"ls"}, {"check", "acme"}, {"rm", "acme"}} {
 		if err := c.dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); exitCode(err) != 3 {

@@ -464,6 +464,20 @@ func TestReviewMergeRefusedForWorkingSession(t *testing.T) {
 	}
 }
 
+// A Codex agent in an Orca pane merges its own review (CAR-10).
+func TestReviewMergeCodexSession(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "cli:h1", "CODEX_THREAD_ID": "h1"})
+	root, wt, _ := mergeSetup(t, c, nil)
+	head := gitOut(t, wt, "rev-parse", "HEAD")
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main"); got != head {
+		t.Errorf("main is %s, want %s", got, head)
+	}
+}
+
 func TestReviewMergeConflict(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.getenv = func(k string) string {

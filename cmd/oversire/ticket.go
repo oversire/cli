@@ -81,7 +81,7 @@ func (c *cli) ticket(args []string) error {
 	sub := args[0]
 	fs := flag.NewFlagSet("ticket "+sub, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	session := fs.String("session", c.env("CLAUDE_CODE_SESSION_ID"), "the harness session id")
+	session := fs.String("session", c.agentSession().id, "the harness session id")
 	harness := fs.String("harness", "", "the harness, or a comma-separated list for --install")
 	install := fs.Bool("install", false, "install the skill file")
 	refresh := fs.Bool("refresh", false, "update the installed skill files")
@@ -96,7 +96,7 @@ func (c *cli) ticket(args []string) error {
 	}
 	h := *harness
 	if h == "" && !*install {
-		h = digest.Claude
+		h = cmp.Or(c.agentSession().harness, digest.Claude)
 	}
 	switch sub {
 	case "skill":
@@ -326,7 +326,7 @@ func (c *cli) claimSession(ctx context.Context, item, startKey, role, session st
 		fmt.Fprintf(c.out, "%s: this terminal is not an Orca or OverSire session, so Work in the app starts a new session.\n", item)
 		return
 	}
-	if env := c.env("CLAUDE_CODE_SESSION_ID"); env != "" && session != "" && env != session {
+	if env := c.agentSession().id; env != "" && session != "" && env != session {
 		fmt.Fprintf(c.out, "%s: the session id is not the id of this terminal, so the app does not link it.\n", item)
 		return
 	}

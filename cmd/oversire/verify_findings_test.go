@@ -133,6 +133,24 @@ func TestVerifyFindingsIgnoreAndState(t *testing.T) {
 	}
 }
 
+func TestVerifyFindingsDefaultBy(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{{map[string]string{"CODEX_THREAD_ID": "x1"}, "agent"}, {nil, "human"}} {
+		c, _, _ := testCLI(t, "")
+		agentEnv(c, tc.env)
+		d := &findingDaemon{}
+		fakeDaemon(t, c, d)
+		if err := c.verify(context.Background(), []string{"findings", "state", "vf_1", "open"}); err != nil {
+			t.Fatal(err)
+		}
+		if d.reqs[0] != "POST /v1/verify/findings/vf_1/state?by="+tc.want {
+			t.Fatalf("%v: %q", tc.env, d.reqs[0])
+		}
+	}
+}
+
 func TestVerifyFindingsUsageErrors(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, &findingDaemon{})

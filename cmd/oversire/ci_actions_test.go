@@ -45,6 +45,7 @@ func (d *writeDaemon) got() (string, wire.CIActionRequest) {
 func writeCLI(t *testing.T, res wire.CIActionResult) (*cli, *writeDaemon, *bytes.Buffer) {
 	t.Helper()
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("OVERSIRE_SESSION", "")
 	c, out, _ := testCLI(t, "")
 	d := &writeDaemon{res: res}

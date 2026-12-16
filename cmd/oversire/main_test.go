@@ -324,3 +324,20 @@ func TestReloadServiceKeepsConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHarnessSessionOf(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want harnessSession
+	}{
+		{nil, harnessSession{}},
+		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, harnessSession{"claude", "c1"}},
+		{map[string]string{"CODEX_THREAD_ID": "x1"}, harnessSession{"codex", "x1"}},
+		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1", "CODEX_THREAD_ID": "x1"}, harnessSession{"claude", "c1"}},
+		{map[string]string{"CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "x1"}, harnessSession{"codex", "x1"}},
+	} {
+		if got := harnessSessionOf(func(k string) string { return tc.env[k] }); got != tc.want {
+			t.Errorf("%v: %+v, want %+v", tc.env, got, tc.want)
+		}
+	}
+}

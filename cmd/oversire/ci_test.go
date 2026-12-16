@@ -675,10 +675,8 @@ func notifyDaemon(status int, ans wire.CIWatchAnswer, msg string) (*ciDaemon, *[
 }
 
 func TestCIWaitNotifyQueued(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "s1")
-	t.Setenv("ORCA_PANE_KEY", "t1:l1")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	c, out, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1", "ORCA_PANE_KEY": "t1:l1"})
 	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--timeout", "10m", "--harness", "codex", "--session", "h-1"}); err != nil {
@@ -694,8 +692,8 @@ func TestCIWaitNotifyQueued(t *testing.T) {
 }
 
 func TestCIWaitNotifyUntil(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "s1")
 	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
 	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--until", "all"}); err != nil {
@@ -707,8 +705,8 @@ func TestCIWaitNotifyUntil(t *testing.T) {
 }
 
 func TestCIWaitNotifyJSON(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "s1")
 	c, out, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
 	d, _ := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
 	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify", "--json"}); err != nil {
@@ -740,12 +738,12 @@ func TestCIExplainExitCodes(t *testing.T) {
 }
 
 func TestCIWaitNotifyDoneActsAsWait(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "s1")
 	for _, tc := range []struct {
 		roll wire.CIRollup
 		code int
 	}{{rollupOf(wire.CISuccess, true, "r"), 0}, {failedRollup(), 1}} {
 		c, out, _ := testCLI(t, "")
+		agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
 		d, _ := notifyDaemon(0, wire.CIWatchAnswer{Rollup: &tc.roll, Done: true, Notify: "done"}, "")
 		fakeDaemon(t, c, d)
 		err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
@@ -761,8 +759,6 @@ func TestCIWaitNotifyDoneActsAsWait(t *testing.T) {
 }
 
 func TestCIWaitNotifyNoSession(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "")
-	t.Setenv("ORCA_PANE_KEY", "")
 	c, _, _ := testCLI(t, "")
 	d, _ := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
 	fakeDaemon(t, c, d)
@@ -774,8 +770,8 @@ func TestCIWaitNotifyNoSession(t *testing.T) {
 }
 
 func TestCIWaitNotifyRefused(t *testing.T) {
-	t.Setenv("OVERSIRE_SESSION", "s1")
 	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})
 	d, _ := notifyDaemon(http.StatusUnprocessableEntity, wire.CIWatchAnswer{}, "OverSire cannot send text into this session. Use oversire ci wait without --notify.")
 	fakeDaemon(t, c, d)
 	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
@@ -1077,5 +1073,19 @@ func TestCIIgnore(t *testing.T) {
 	answerWith(app, wire.AppCallNotAllowed, "OverSire has no loaded run 9 in x/y.", "")
 	if err := c.ci(context.Background(), []string{"ignore", "9", "--repo", "x/y"}); exitCode(err) != 1 {
 		t.Errorf("refusal: %v", err)
+	}
+}
+
+func TestCIWaitNotifyCodexSession(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "CODEX_THREAD_ID": "x1"})
+	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	fakeDaemon(t, c, d)
+	if err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"}); err != nil {
+		t.Fatal(err)
+	}
+	want := &wire.CINotifyTarget{PaneKey: "t1:l1", Harness: "codex", HarnessSession: "x1"}
+	if len(*got) != 1 || !reflect.DeepEqual((*got)[0].Notify, want) {
+		t.Fatalf("%+v", *got)
 	}
 }

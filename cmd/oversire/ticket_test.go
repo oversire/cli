@@ -621,6 +621,45 @@ func TestTicketNewClaimsThePane(t *testing.T) {
 	}
 }
 
+func TestTicketNewClaimsTheCodexPane(t *testing.T) {
+	c, out := ticketTest(t)
+	book := claimDaemon(t, c)
+	orcaPane(book, "t1:l1")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "CODEX_THREAD_ID": "x1"})
+	if err := c.ticket([]string{"new", "A-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
+		t.Fatalf("book key: %+v %v", s, ok)
+	}
+	if !strings.Contains(out.String(), "this session (codex x1) is bound") {
+		t.Fatal(out)
+	}
+	out.Reset()
+	if err := c.ticket([]string{"skill"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Harness: codex. Session: x1.") || !strings.Contains(out.String(), "Tickets of this session: A-1") {
+		t.Fatal(out)
+	}
+}
+
+func TestTicketClaimRefusesAnotherCodexSession(t *testing.T) {
+	c, out := ticketTest(t)
+	book := claimDaemon(t, c)
+	orcaPane(book, "t1:l1")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "CODEX_THREAD_ID": "x1"})
+	if err := c.ticket([]string{"work", "A-1", "--session", "s9"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "the session id is not the id of this terminal") {
+		t.Fatal(out)
+	}
+	if _, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); ok {
+		t.Fatal("claimed")
+	}
+}
+
 func TestTicketClaimTellsWhereTheKeyMoved(t *testing.T) {
 	c, out := ticketTest(t)
 	book := claimDaemon(t, c)

@@ -379,7 +379,7 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	fs.SetOutput(io.Discard)
 	subItems := fs.Bool("sub-items", false, "merge the open sub-items too, all or none")
 	removeGroup := fs.Bool("remove-group", false, "remove the worktree group after the merge")
-	session := fs.String("session", c.env("CLAUDE_CODE_SESSION_ID"), "the harness session id of the caller")
+	session := fs.String("session", c.agentSession().id, "the harness session id of the caller")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	ciOnly := fs.Bool("ci-only", false, "in pull request mode, stop after CI passes")
 	timeout := fs.Duration("timeout", defaultCITimeout, "in pull request mode, the longest wait for CI")

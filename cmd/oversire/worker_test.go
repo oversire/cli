@@ -372,21 +372,22 @@ func TestWorkerStartReadsThePlanFile(t *testing.T) {
 }
 
 func TestWorkerStartUsesTheSessionOfTheEnv(t *testing.T) {
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "env-1")
-	c, _, _ := testCLI(t, "")
-	c.wd = t.TempDir()
-	rec := &recorder{reply: worker.Started{}}
-	fakeDaemon(t, c, rec)
-	if err := c.worker(context.Background(), []string{"start", "--harness", "codex", "OVERSIRE-12"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.only(t); got.Body["overseer"] != "env-1" {
-		t.Fatalf("%+v", got)
+	for key, id := range map[string]string{"CLAUDE_CODE_SESSION_ID": "env-1", "CODEX_THREAD_ID": "x1"} {
+		c, _, _ := testCLI(t, "")
+		c.wd = t.TempDir()
+		agentEnv(c, map[string]string{key: id})
+		rec := &recorder{reply: worker.Started{}}
+		fakeDaemon(t, c, rec)
+		if err := c.worker(context.Background(), []string{"start", "--harness", "codex", "OVERSIRE-12"}); err != nil {
+			t.Fatal(key, err)
+		}
+		if got := rec.only(t); got.Body["overseer"] != id {
+			t.Fatalf("%s: %+v", key, got)
+		}
 	}
 }
 
 func TestWorkerStartRefusesBadUsage(t *testing.T) {
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	c, _, _ := testCLI(t, "")
 	c.wd = t.TempDir()
 	fakeDaemon(t, c, &recorder{})

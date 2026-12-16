@@ -22,6 +22,7 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/migrate"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/secret"
@@ -175,6 +176,29 @@ func (c *cli) env(key string) string {
 		return c.getenv(key)
 	}
 	return os.Getenv(key)
+}
+
+// harnessSession is the agent session that runs this process, as its harness names it. The zero value is a human.
+type harnessSession struct {
+	harness string
+	id      string
+}
+
+// harnessSessionOf reads the agent session from the env. Claude comes first: a nested agent can inherit its env.
+func harnessSessionOf(getenv func(string) string) harnessSession {
+	for _, p := range []struct{ harness, key string }{
+		{hooks.Claude{}.Name(), "CLAUDE_CODE_SESSION_ID"},
+		{hooks.Codex{}.Name(), "CODEX_THREAD_ID"},
+	} {
+		if id := getenv(p.key); id != "" {
+			return harnessSession{harness: p.harness, id: id}
+		}
+	}
+	return harnessSession{}
+}
+
+func (c *cli) agentSession() harnessSession {
+	return harnessSessionOf(c.env)
 }
 
 func (c *cli) stderr() io.Writer {

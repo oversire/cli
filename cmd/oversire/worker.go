@@ -243,7 +243,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	model := fs.String("model", "", "the model of the worker")
 	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace")
 	plan := fs.String("plan", "", "the file with the plan of the worker")
-	session := fs.String("session", os.Getenv("CLAUDE_CODE_SESSION_ID"), "the session id of the overseer")
+	session := fs.String("session", c.agentSession().id, "the session id of the overseer")
 	budget := fs.Duration("budget-time", worker.DefaultBudget, "the time budget of the worker")
 	pos, err := workerParse(fs, args)
 	if err != nil {
@@ -253,7 +253,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	if *session == "" {
-		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID.")}
+		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID.")}
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
