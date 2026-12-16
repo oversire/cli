@@ -36,7 +36,7 @@ func (k *kqueue) Watch(dirs []string) {
 		if _, ok := k.fds[d]; ok {
 			continue
 		}
-		fd, err := unix.Open(d, unix.O_EVTONLY, 0)
+		fd, err := unix.Open(d, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			continue
 		}
