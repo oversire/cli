@@ -53,6 +53,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Use the writing rules of the user and of the repository for all ticket text.
 - Do not change the OverSire block of a description: the lines from "OverSire block ▾" to "OverSire block ▴". When you write a new description, keep the block at the end with no change.
 - Write the files for the tracker in your scratchpad folder if you have one, else in a temporary folder.
+- Never run `oversire ticket stop` on your own session. In-process sub-agents have no daemon session.
 {{if eq .Review.Mode "pr" -}}
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
 {{else -}}

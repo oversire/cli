@@ -43,9 +43,9 @@ const ticketUsage = `Usage:
                                                           check the Groom key of the project and list the busy items
   oversire ticket applied groom|sweep --file F [--project P] [--session ID]
                                                           write the event rows of the applied changes
-  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json]
+  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json] [--session ID]
                                                           the facts of the started tickets: sessions, review, worktree group, base commits
-  oversire ticket stop <SESSION> [--session ID]
+  oversire ticket stop <SESSION> [--session ID] [--force]
                                                           end a daemon session of a finished ticket
   oversire ticket done [KEY] [--session ID] [--harness H] [--out DIR]
                                                           pack the transcript of this session for the ticket
@@ -91,6 +91,7 @@ func (c *cli) ticket(args []string) error {
 	root := fs.String("root", "", "the workspace root")
 	stale := fs.Int("stale", 7, "the days with no work before a ticket is stalled")
 	asJSON := fs.Bool("json", false, "print JSON")
+	force := fs.Bool("force", false, "stop the session even when it is the session of the caller")
 	if err := fs.Parse(interleave(args[1:])); err != nil {
 		return &exitError{2, fmt.Errorf("%w\n\n%s", err, ticketUsage)}
 	}
@@ -133,12 +134,12 @@ func (c *cli) ticket(args []string) error {
 		}
 		return c.ticketApplied(context.Background(), fs.Arg(0), *file, *project, h, *session)
 	case "sweep":
-		return c.ticketSweep(context.Background(), fs.Args(), *project, *root, *stale, *asJSON)
+		return c.ticketSweep(context.Background(), fs.Args(), *project, *root, *stale, *asJSON, *session)
 	case "stop":
 		if fs.NArg() != 1 {
 			return &exitError{2, fmt.Errorf("a session id is missing\n\n%s", ticketUsage)}
 		}
-		return c.ticketStop(context.Background(), fs.Arg(0), *session)
+		return c.ticketStop(context.Background(), fs.Arg(0), *session, *force)
 	case "done":
 		if fs.NArg() > 1 {
 			return &exitError{2, errors.New(ticketUsage)}
@@ -592,7 +593,7 @@ func (c *cli) ticketApplied(ctx context.Context, verb, file, project, harness, s
 	return nil
 }
 
-func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root string, staleDays int, asJSON bool) error {
+func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root string, staleDays int, asJSON bool, session string) error {
 	if project != "" {
 		p, err := ticket.NormalProject(project)
 		if err != nil {
@@ -611,7 +612,7 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		return &exitError{2, errors.New("--stale must be 1 or more days")}
 	}
 	s := ticket.Sweeper{Daemon: d, Git: review.NewGit(proc.Local{}), Ledger: c.ledger(), Root: root,
-		Stale: time.Duration(staleDays) * 24 * time.Hour}
+		Stale: time.Duration(staleDays) * 24 * time.Hour, Caller: c.ticketCaller(session)}
 	rep, err := s.Sweep(ctx, keys, project)
 	if err != nil {
 		return &exitError{2, err}
@@ -622,12 +623,15 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		return enc.Encode(rep)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "KEY\tSIGNAL\tREVIEW\tPR\tSESSIONS\tGROUP\tBASE\tLAST")
+	fmt.Fprintln(tw, "KEY\tSIGNAL\tREVIEW\tPR\tSESSIONS\tSELF\tGROUP\tBASE\tLAST")
 	for _, r := range rep.Rows {
-		live := 0
+		live, self := 0, "-"
 		for _, s := range r.Sessions {
 			if s.Live {
 				live++
+			}
+			if s.Self {
+				self = "yes"
 			}
 		}
 		group, last := "-", "-"
@@ -637,8 +641,8 @@ func (c *cli) ticketSweep(ctx context.Context, keys []string, project, root stri
 		if r.LastWork != nil {
 			last = r.LastWork.Local().Format("2006-01-02 15:04")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%d\t%s\n", r.Key, r.Signal, cmp.Or(string(r.Review), "-"), prCell(r.PRs), live, len(r.Sessions),
-			group, len(r.OnBase), last)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%s\t%d\t%s\n", r.Key, r.Signal, cmp.Or(string(r.Review), "-"), prCell(r.PRs), live, len(r.Sessions),
+			self, group, len(r.OnBase), last)
 	}
 	tw.Flush()
 	for _, w := range rep.Warnings {
@@ -674,9 +678,15 @@ func (c *cli) sweepRoot() string {
 	}
 }
 
-func (c *cli) ticketStop(ctx context.Context, ref, session string) error {
-	if session != "" && ref == session {
-		return &exitError{2, errors.New("This is the session of the caller. Do not stop it.")}
+func (c *cli) ticketCaller(session string) ticket.Caller {
+	return ticket.Caller{PaneKey: c.env("ORCA_PANE_KEY"), Terminal: c.env("ORCA_TERMINAL_HANDLE"), Session: c.env("OVERSIRE_SESSION"),
+		HarnessSession: session}
+}
+
+func (c *cli) ticketStop(ctx context.Context, ref, session string, force bool) error {
+	caller := c.ticketCaller(session)
+	if !force && caller.Is(ref) {
+		return &exitError{2, fmt.Errorf("The session %s is the session of the caller. Do not stop it. Run oversire review ready to hand off.", ref)}
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -694,8 +704,8 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string) error {
 	}
 	s := list[i]
 	switch {
-	case session != "" && s.HarnessSession == session:
-		return &exitError{2, errors.New("This is the session of the caller. Do not stop it.")}
+	case !force && caller.Self(s):
+		return &exitError{2, fmt.Errorf("The session %s is the session of the caller. Do not stop it. Run oversire review ready to hand off.", s.ID)}
 	case s.Runtime == wire.RuntimeCLI:
 		return &exitError{2, errors.New("The daemon does not own this terminal session. Close it there.")}
 	}
@@ -714,9 +724,9 @@ const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|ship|do
   oversire ticket groom <PROJECT> [--session ID]       check the Groom key of the project and list the busy items
   oversire ticket applied groom|sweep --file F [--project P]
                                                        write the event rows of the applied changes (the agent runs it)
-  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json]
+  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json] [--session ID]
                                                        the facts of the started tickets: sessions, review, worktree group, base commits
-  oversire ticket stop <SESSION> [--session ID]        end a daemon session of a finished ticket
+  oversire ticket stop <SESSION> [--session ID] [--force]  end a daemon session of a finished ticket
   oversire ticket done [KEY] [--session ID] [--out DIR]  pack the session transcript for the ticket
 `
 

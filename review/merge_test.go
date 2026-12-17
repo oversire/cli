@@ -322,11 +322,28 @@ func TestMergeCallerStillWaitsForOthers(t *testing.T) {
 	old := w.git(filepath.Join(w.root, "app"), "rev-parse", "main")
 	r.book.put(session("s-worker", wire.PhaseWorking, r.clock.now(), filepath.Join(g, "app")))
 	_, err := r.Merge(context.Background(), "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{HarnessSession: "h-land"}})
-	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "works") {
+	if !kindIs(err, server.Conflict) || !strings.Contains(err.Error(), "works") || !strings.Contains(err.Error(), "Do not stop it.") {
 		t.Fatal(err)
 	}
 	if w.git(filepath.Join(w.root, "app"), "rev-parse", "main") != old {
 		t.Fatal("merged")
+	}
+}
+
+func TestMergePaneCallerWithoutSessionIsHuman(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	ctx := context.Background()
+	if _, err := r.AddComment(ctx, "APP-1", wire.CommentDraft{Anchor: wire.Anchor{Repo: "app", Path: "n.go", Line: 3}, Text: "Rename N."}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{PaneKey: "p-human"}})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+	sh, ok := r.row(wire.KindItemShipped)
+	if !ok || sh.ActorType != wire.ActorHuman {
+		t.Fatalf("%+v", sh)
 	}
 }
 

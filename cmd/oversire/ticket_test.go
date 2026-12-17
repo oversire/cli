@@ -450,6 +450,147 @@ func TestTicketStop(t *testing.T) {
 	}
 }
 
+// stopDaemon serves the session list and the stop order of ticket stop.
+func stopDaemon(t *testing.T, c *cli, list []wire.DaemonSession) *[]wire.WorkOrder {
+	t.Helper()
+	posted := &[]wire.WorkOrder{}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sessions":
+			json.NewEncoder(w).Encode(wire.DaemonSessionsPage{Sessions: list})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/orders":
+			var o wire.WorkOrder
+			if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			*posted = append(*posted, o)
+			w.WriteHeader(http.StatusAccepted)
+			json.NewEncoder(w).Encode(map[string]any{"order": o})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/orders/"):
+			json.NewEncoder(w).Encode(map[string]any{"state": wire.StateDone})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	return posted
+}
+
+func TestTicketStopRefusesSelf(t *testing.T) {
+	list := []wire.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: wire.PhaseWaiting},
+		{ID: "s2", Machine: "mbp", Runtime: "orca", Workspace: "ws2", Terminal: "term-2", HarnessSession: "h2", State: wire.PhaseWaiting},
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		args []string
+	}{
+		{"pane", map[string]string{"ORCA_PANE_KEY": "s1"}, []string{"stop", "s1"}},
+		{"terminal", map[string]string{"ORCA_TERMINAL_HANDLE": "term-1"}, []string{"stop", "s1"}},
+		{"oversire session", map[string]string{"OVERSIRE_SESSION": "s1"}, []string{"stop", "s1"}},
+		{"harness session", map[string]string{"CLAUDE_CODE_SESSION_ID": "h1"}, []string{"stop", "s1"}},
+		{"session flag", map[string]string{"CLAUDE_CODE_SESSION_ID": "h1"}, []string{"stop", "h1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out, _ := testCLI(t, "")
+			posted := stopDaemon(t, c, list)
+			agentEnv(c, tc.env)
+			err := c.ticket(tc.args)
+			var e *exitError
+			if !errors.As(err, &e) || e.code != 2 || !strings.Contains(err.Error(), "session of the caller") {
+				t.Fatalf("%v", err)
+			}
+			if len(*posted) != 0 {
+				t.Fatalf("posted %d stop orders", len(*posted))
+			}
+			out.Reset()
+			if err := c.ticket([]string{"stop", "s2"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(*posted) != 1 || !strings.Contains(out.String(), "s2: stopped") {
+				t.Fatal(*posted, out)
+			}
+		})
+	}
+}
+
+func TestTicketStopForce(t *testing.T) {
+	list := []wire.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: "orca", Workspace: "ws1", Terminal: "term-1", HarnessSession: "h1", State: wire.PhaseWaiting},
+		{ID: "cli:c1", Runtime: wire.RuntimeCLI, HarnessSession: "c1", State: wire.PhaseWorking},
+	}
+	c, out, _ := testCLI(t, "")
+	posted := stopDaemon(t, c, list)
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "s1"})
+	if err := c.ticket([]string{"stop", "s1", "--force"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*posted) != 1 || !strings.Contains(out.String(), "s1: stopped") {
+		t.Fatal(*posted, out)
+	}
+	out.Reset()
+	err := c.ticket([]string{"stop", "c1", "--force"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 2 || !strings.Contains(err.Error(), "does not own this terminal") {
+		t.Fatalf("%v", err)
+	}
+	if len(*posted) != 1 {
+		t.Fatal(len(*posted))
+	}
+}
+
+func TestTicketSweepShowsSelf(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	book, _ := reviewDaemon(t, c)
+	root, _ := gitGroup(t)
+	working, rt := wire.PhaseWorking, "orca"
+	k1, k2 := "work:APP-1", "work:APP-2"
+	book.Apply(sessions.Patch{ID: "p1", Source: sessions.SourceOrca, Runtime: &rt, Key: &k1, State: &working})
+	book.Apply(sessions.Patch{ID: "p2", Source: sessions.SourceOrca, Runtime: &rt, Key: &k2, State: &working})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "p1"})
+	if err := c.ticket([]string{"sweep", "APP-1", "APP-2", "--json", "--root", root}); err != nil {
+		t.Fatal(err)
+	}
+	var rep ticket.SweepReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err, out)
+	}
+	if len(rep.Rows) != 2 || len(rep.Rows[0].Sessions) != 1 || !rep.Rows[0].Sessions[0].Self ||
+		len(rep.Rows[1].Sessions) != 1 || rep.Rows[1].Sessions[0].Self {
+		t.Fatalf("%+v", rep.Rows)
+	}
+	if !strings.Contains(out.String(), `"self": true`) || strings.Contains(out.String(), `"self": false`) {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := c.ticket([]string{"sweep", "APP-1", "APP-2", "--root", root}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	self := -1
+	for _, line := range lines {
+		f := strings.Fields(line)
+		if slices.Contains(f, "SELF") {
+			self = slices.Index(f, "SELF")
+			break
+		}
+	}
+	if self < 0 {
+		t.Fatal(out.String())
+	}
+	saw := map[string]string{}
+	for _, line := range lines {
+		f := strings.Fields(line)
+		if len(f) > self && (f[0] == "APP-1" || f[0] == "APP-2") {
+			saw[f[0]] = f[self]
+		}
+	}
+	if saw["APP-1"] != "yes" || saw["APP-2"] != "-" {
+		t.Fatalf("%v\n%s", saw, out.String())
+	}
+}
+
 // turnsDaemon serves the worker A-1 and n turns for its session ws1, in pages of the requested limit.
 func turnsDaemon(t *testing.T, c *cli, n int) {
 	t.Helper()

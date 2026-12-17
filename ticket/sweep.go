@@ -54,6 +54,7 @@ type SweepSession struct {
 	State     wire.SessionPhase `json:"state,omitempty"`
 	Live      bool              `json:"live"`
 	Stoppable bool              `json:"stoppable"` // runtime orca or oversire on this daemon
+	Self      bool              `json:"self,omitempty"`
 	Since     time.Time         `json:"since"`
 	Via       string            `json:"via"` // key, worktree or ledger
 }
@@ -95,6 +96,7 @@ type Sweeper struct {
 	Root   string
 	Stale  time.Duration
 	Now    func() time.Time
+	Caller Caller
 }
 
 const (
@@ -247,7 +249,7 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 		if ds.HarnessSession != "" {
 			seen[ds.HarnessSession] = true
 		}
-		r.Sessions = append(r.Sessions, sweepSession(ds, role, via))
+		r.Sessions = append(r.Sessions, sweepSession(ds, role, via, s.Caller))
 	}
 	if s.Ledger != nil {
 		recs, err := s.Ledger.Sessions(key)
@@ -259,10 +261,12 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 				continue
 			}
 			seen[rec.Session] = true
-			ss := SweepSession{ID: rec.Session, Machine: rec.Machine, Harness: rec.Harness, Role: rec.Role, Since: rec.At, Via: "ledger"}
+			ss := SweepSession{ID: rec.Session, Machine: rec.Machine, Harness: rec.Harness, Role: rec.Role, Since: rec.At, Via: "ledger",
+				Self: s.Caller.Is(rec.Session)}
 			for _, ds := range f.sessions {
 				if ds.HarnessSession == rec.Session {
-					d := sweepSession(ds, rec.Role, "ledger")
+					d := sweepSession(ds, rec.Role, "ledger", s.Caller)
+					d.Self = d.Self || ss.Self
 					d.Since = maxTime(d.Since, rec.At)
 					ss = d
 					break
@@ -322,9 +326,9 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 	return r
 }
 
-func sweepSession(ds wire.DaemonSession, role, via string) SweepSession {
+func sweepSession(ds wire.DaemonSession, role, via string, self Caller) SweepSession {
 	return SweepSession{ID: ds.ID, Machine: ds.Machine, Runtime: ds.Runtime, Harness: ds.Harness, Role: role, State: ds.State,
-		Live: Live(ds), Stoppable: ds.Runtime == "orca" || ds.Runtime == "oversire", Since: maxTime(ds.StateSince, ds.UpdatedAt), Via: via}
+		Live: Live(ds), Stoppable: ds.Runtime == "orca" || ds.Runtime == "oversire", Self: self.Self(ds), Since: maxTime(ds.StateSince, ds.UpdatedAt), Via: via}
 }
 
 // onBase gives the commits of the base branches that name key, the newest first.

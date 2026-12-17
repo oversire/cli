@@ -70,6 +70,8 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 		}
 		self, _ = m.Caller.Find(e.d.Sessions.All())
 	}
+	// A pane key with no matching session is a human shell in an Orca terminal: the merge of the human.
+	agent := m.Caller != nil && (m.Caller.Session != "" || m.Caller.HarnessSession != "" || self.ID != "")
 	e.send.Lock()
 	defer e.send.Unlock()
 	many := len(m.Items) > 0
@@ -91,7 +93,7 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 		if e.prMode(parts[i].key) {
 			return res, errPRMode
 		}
-		if m.Caller != nil {
+		if agent {
 			if err := e.checkAgentMerge(parts[i].key); err != nil {
 				return res, err
 			}
@@ -223,7 +225,7 @@ parts:
 		}
 		e.mu.Unlock()
 		actor := wire.ActorHuman
-		if m.Caller != nil {
+		if agent {
 			actor = wire.ActorAgent
 		}
 		for _, p := range parts {
@@ -499,7 +501,7 @@ func (e *Engine) checkAgentMerge(key string) error {
 func (e *Engine) checkMerge(ctx context.Context, g group, self string) ([]wire.ReviewRepo, error) {
 	key := g.Key()
 	if _, busy := e.workingSession(key, g.Dir(), self); busy {
-		return nil, server.Refuse(server.Conflict, "The session of %s works. Wait for its hand-off.", key)
+		return nil, server.Refuse(server.Conflict, "The session of %s works. Wait for its hand-off. Do not stop it.", key)
 	}
 	var repos []wire.ReviewRepo
 	ahead := false

@@ -464,6 +464,49 @@ func TestReviewMergeRefusedForWorkingSession(t *testing.T) {
 	}
 }
 
+func TestReviewMergeOrcaPaneOnly(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	book, _ := reviewDaemonWith(t, c, nil)
+	root, wt := gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	working, rt, harness, terminal, key := wire.PhaseWorking, wire.RuntimeOrca, "omp", "t1", "work:APP-1"
+	book.Apply(sessions.Patch{ID: "p1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, Terminal: &terminal, Key: &key, State: &working})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "p1"})
+	c.wd = root
+	head := gitOut(t, wt, "rev-parse", "HEAD")
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main"); got != head {
+		t.Fatalf("main is %s, want %s", got, head)
+	}
+}
+
+func TestReviewMergeOrcaPaneNoSession(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	book, _ := reviewDaemonWith(t, c, nil)
+	root, wt := gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	working, rt, key := wire.PhaseWorking, wire.RuntimeOrca, "work:APP-1"
+	book.Apply(sessions.Patch{ID: "other", Source: sessions.SourceOrca, Runtime: &rt, Key: &key, State: &working})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "nobody"})
+	c.wd = root
+	old := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main")
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if err == nil || !strings.Contains(err.Error(), "The session of APP-1 works. Wait for its hand-off. Do not stop it.") {
+		t.Fatal(err)
+	}
+	if gitOut(t, filepath.Join(root, "app"), "rev-parse", "main") != old {
+		t.Fatal("merged")
+	}
+}
+
 // A Codex agent in an Orca pane merges its own review (CAR-10).
 func TestReviewMergeCodexSession(t *testing.T) {
 	c, _, _ := testCLI(t, "")

@@ -39,6 +39,30 @@ func StartKeyFor(role string, keys []string) (string, bool) {
 	return "work:" + keys[0], true
 }
 
+// Caller names the session of the caller by its env values: Orca pane and terminal, OverSire session and harness session.
+type Caller struct {
+	PaneKey        string // ORCA_PANE_KEY
+	Terminal       string // ORCA_TERMINAL_HANDLE
+	Session        string // OVERSIRE_SESSION
+	HarnessSession string // --session: the harness session id
+}
+
+// Is tells if ref names the session of the caller.
+func (c Caller) Is(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	return ref == c.PaneKey || ref == c.Terminal || ref == c.Session || ref == c.HarnessSession
+}
+
+// Self tells if ds is the session of the caller.
+func (c Caller) Self(ds wire.DaemonSession) bool {
+	return c.PaneKey != "" && ds.ID == c.PaneKey ||
+		c.Session != "" && ds.ID == c.Session ||
+		c.Terminal != "" && ds.Terminal == c.Terminal ||
+		c.HarnessSession != "" && (ds.HarnessSession == c.HarnessSession || ds.ID == "cli:"+c.HarnessSession)
+}
+
 // itemPrefixes are the start keys that name an item.
 var itemPrefixes = []string{"work:", "plan:", "refine:", "enhance:"}
 

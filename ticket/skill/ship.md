@@ -13,6 +13,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 - Work in this session. Do not use `oversire ticket skill delegate`. Subagents in this session are allowed.
 - Run `ship` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
 - Ask only about open design decisions, in one prompt (use AskUserQuestion when it exists).
+- Never run `oversire ticket stop` on your own session. In-process sub-agents have no daemon session. If `oversire review merge` says the session of the ticket works and it is this session, do not stop it: run `oversire review ready` and hand off.
 - Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`.
 
 ## 1. Load the ticket
@@ -97,7 +98,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 - S1. The planner returns open design questions. Ask them in one prompt. Put the answers into the spec. Then go on. This is the only question to the user.
 - S2. A test still fails after two fix rounds, or a test of the base fails before the change. Stop before the hand-off. Tell the user the test, the error and what you tried. The item stays In Progress.
 - S3. The merge has a conflict (exit 4). Nothing is merged. Tell the user the repo and the conflict files. Do not fix it with git on the base. The user picks "Fix with agent" in OverSire, or tells you to rebase the group.
-- S4. The daemon refuses the merge for a reason outside your group: another session works, the primary checkout has changes in files of the branch, no group, or an old daemon. Tell the user the text. Do not change the primary checkout.
+- S4. The daemon refuses the merge for a reason outside your group: another session works, the primary checkout has changes in files of the branch, no group, or an old daemon. Tell the user the text. Do not change the primary checkout. If the working session is your own session, do not stop it: run `oversire review ready` and hand off.
 - S5. The tests fail in the base after a rebased merge. Do not reset the base. Tell the user. The merge is local and not pushed.
 - S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.
 {{if eq .Review.Mode "pr" -}}

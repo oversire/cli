@@ -145,9 +145,9 @@ Usage:
   oversire ticket groom <PROJECT> [--session ID]       check the Groom key of the project and list the busy items
   oversire ticket applied groom|sweep --file F [--project P]
                                                        write the event rows of the applied changes (the agent runs it)
-  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json]
+  oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json] [--session ID]
                                                        the facts of the started tickets: sessions, review, worktree group, base commits
-  oversire ticket stop <SESSION> [--session ID]        end a daemon session of a finished ticket
+  oversire ticket stop <SESSION> [--session ID] [--force]  end a daemon session of a finished ticket
   oversire ticket done [KEY] [--session ID] [--out DIR]  pack the session transcript for the ticket
   oversire ci status [REF] [--repo R] [--fresh] [--json]
                                                        show the CI state of a commit, branch or PR (default: HEAD)

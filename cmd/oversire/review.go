@@ -433,13 +433,14 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	return nil
 }
 
-// mergeCaller names the agent session of this process. A human in a terminal has none: the merge is then a merge of the human.
+// mergeCaller names the session of the caller from its env. A human in a terminal has only a pane key;
+// the daemon treats a pane key with no matching session as a human merge.
 func (c *cli) mergeCaller(session string) *wire.MergeCaller {
-	sess := c.env("OVERSIRE_SESSION")
-	if session == "" && sess == "" {
+	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: session}
+	if m.Empty() {
 		return nil
 	}
-	return &wire.MergeCaller{Session: sess, PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: session}
+	return &m
 }
 
 // openParts gives the keys of the parts of the review of key that are not merged, the sub-items first.

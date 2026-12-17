@@ -103,6 +103,39 @@ func TestSweepRows(t *testing.T) {
 	}
 }
 
+func TestSweepMarksSelf(t *testing.T) {
+	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
+		{ID: "p1", Runtime: "orca", Key: "work:A-1", State: wire.PhaseWorking},
+		{ID: "p2", Runtime: "orca", Key: "work:A-1", State: wire.PhaseWorking},
+		{ID: "d2", Runtime: "orca", Terminal: "term-h2", HarnessSession: "h2", State: wire.PhaseWorking},
+	}}
+	s, _ := sweepRig(t, d)
+	s.Caller = Caller{PaneKey: "p1", Terminal: "term-h2", HarnessSession: "h-ledger"}
+	s.Ledger.Add(SessionRecord{Key: "A-1", Harness: "claude", Session: "h-ledger", Role: "work", At: t0.Add(-time.Hour)})
+	s.Ledger.Add(SessionRecord{Key: "A-2", Harness: "claude", Session: "h2", Role: "work", At: t0.Add(-time.Hour)})
+	rep, err := s.Sweep(context.Background(), []string{"A-1", "A-2"}, "")
+	if err != nil || len(rep.Rows) != 2 {
+		t.Fatal(rep, err)
+	}
+	a1, a2 := rep.Rows[0], rep.Rows[1]
+	if len(a1.Sessions) != 3 {
+		t.Fatalf("%+v", a1.Sessions)
+	}
+	if !a1.Sessions[0].Self || a1.Sessions[1].Self || !a1.Sessions[2].Self {
+		t.Fatalf("%+v", a1.Sessions)
+	}
+	if len(a2.Sessions) != 1 || !a2.Sessions[0].Self || a2.Sessions[0].ID != "d2" || a2.Sessions[0].Via != "ledger" {
+		t.Fatalf("%+v", a2.Sessions)
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"self":true`) || strings.Contains(string(b), `"self":false`) {
+		t.Fatal(string(b))
+	}
+}
+
 func TestSweepDiscoversKeys(t *testing.T) {
 	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
 		{ID: "p", Runtime: "orca", Key: "plan:A-4", State: wire.PhaseWorking},

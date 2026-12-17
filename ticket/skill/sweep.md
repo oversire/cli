@@ -17,7 +17,7 @@ Run `oversire item list --project <PROJECT> --group progress,review,blocked --li
 - Run `oversire ticket sweep <KEY>... --json` with the keys of step 2.
 - Run it one more time with `--project <PROJECT>` and no keys. This finds local work whose item is not started. These items are the orphans.
 
-Each row has a signal: merged, conflict, approved, ready, working, stalled, open or none. It also has the sessions, the review state, the PR links, the worktree group, the repos and the commits on the base branches.
+Each row has a signal: merged, conflict, approved, ready, working, stalled, open or none. It also has the sessions, the review state, the PR links, the worktree group, the repos and the commits on the base branches. Each session row has `live`, `stoppable` and `self` (`true` when it is the session of the caller).
 
 ## 4. Check the PRs
 
@@ -29,12 +29,12 @@ Show one table for each bucket: key, tracker status, signal and the proposed act
 
 | Bucket | Rule | Proposed action |
 | --- | --- | --- |
-| Merged | Signal merged, or a merged PR | Set Done with a comment that names the commits. End the live sessions. Remove the group (worktree-groups step 4) only when each repo has ahead 0 and is not dirty. |
+| Merged | Signal merged, or a merged PR | Set Done with a comment that names the commits. End the live sessions whose `self` is false. Remove the group (worktree-groups step 4) only when each repo has ahead 0 and is not dirty. |
 | Approved, not merged | Signal approved | Ask the user to merge in OverSire. Do not merge. |
 | Wrong state | In Progress and signal ready or approved, or In Review and signal working | Move the item to the state that agrees (Needs Review if the project has it). |
 | Stalled | Signal stalled | Ask the user: keep, move back to the backlog, or Cancelled. |
 | Active | Signal working | No action. List only. |
-| Orphans | Local work of an item that is Done, Cancelled or not started | End the sessions. Remove the group if it is merged, else ask. |
+| Orphans | Local work of an item that is Done, Cancelled or not started | End the sessions whose `self` is false. Remove the group if it is merged, else ask. |
 
 ## 6. Confirm each bucket one time
 
@@ -44,7 +44,7 @@ Ask with AskUserQuestion: one question for each bucket, at most 4 in one call. T
 
 - Set the state with `oversire item status` (or `oversire item done`) and add the comment with `oversire item comment`.
 - Close the open sub-items before their parent, because the parent guard reopens a Done parent.
-- Run `oversire ticket stop <SESSION>` for each stoppable live session. For a `cli` session, or a session on a different machine, tell the user.
+- Run `oversire ticket stop <SESSION>` for each stoppable live session whose `self` is false. Never run `oversire ticket stop` on your own session. The row with `self: true` is your own session: tell the user. In-process sub-agents have no daemon session. For a `cli` session, or a session on a different machine, tell the user.
 - Do not merge. Do not push. Never use `rm -r` in `.wt/`. When `git branch -d` refuses, stop and tell the user.
 
 Then write the event rows:

@@ -12,6 +12,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 ## 2. Work
 
 - Set the ticket to In Progress: `oversire item start <KEY>`. It also assigns the ticket to you.
+- Never run `oversire ticket stop` on your own session. In-process sub-agents have no daemon session. If `oversire review merge` waits for the session of this ticket and it is this session, do not stop it: run `oversire review ready` and hand off.
 - Follow the rules of the root and of each repository: worktrees, build, tests, commits.
 - Give each sub-item to a subagent. Call the Agent tool with `model: sonnet`. If the ticket has one sub-item or no sub-items, start one subagent. When the ticket has no sub-items, that subagent gets the full spec. If you do not have the Agent tool, do the work yourself.
 - Run at most 3 subagents at one time. If the user gives a different number, or says "one at a time", do what the user says.

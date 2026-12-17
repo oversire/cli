@@ -235,6 +235,33 @@ func TestShipBodyOrder(t *testing.T) {
 	}
 }
 
+// The skill tells agents never to stop their own session, and that sub-agents have no daemon session.
+func TestSkillBodiesNeverStopOwnSession(t *testing.T) {
+	s := NewSkill()
+	for _, v := range []string{"work", "ship", "sweep"} {
+		b, err := s.Body(v, Context{Session: "s1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"Never run `oversire ticket stop` on your own session.",
+			"In-process sub-agents have no daemon session.",
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s body has no %q", v, want)
+			}
+		}
+	}
+	ship, _ := s.Body("ship", Context{Session: "s1"})
+	if !strings.Contains(ship, "do not stop it: run `oversire review ready` and hand off") {
+		t.Error("ship body has no hand-off rule")
+	}
+	sweep, _ := s.Body("sweep", Context{Session: "s1"})
+	if !strings.Contains(sweep, "`self: true`") {
+		t.Error("sweep body has no self rule")
+	}
+}
+
 // OVERSIRE-789: land became ship, with no alias.
 func TestLandIsNotAVerb(t *testing.T) {
 	s := NewSkill()
