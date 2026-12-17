@@ -19,6 +19,9 @@ func init() {
 	coverRoute("GET /v1/artifacts", "artifact ls")
 	coverRoute("GET /v1/artifacts/{key}/{name}", "artifact ls")
 	coverRoute("POST /v1/artifacts/{key}/{name}/publish", "artifact publish")
+	coverRoute("POST /v1/artifacts/{key}/{name}/link", "artifact link")
+	coverRoute("GET /v1/artifacts/pending", "artifact pending")
+	coverRoute("POST /v1/artifacts/{key}/{name}/shared", "artifact shared")
 	internalRoutesFor("the app pushes the project targets", "GET /v1/artifact-targets", "PUT /v1/artifact-targets")
 }
 
@@ -48,13 +51,13 @@ func artifactDaemon(t *testing.T, c *cli, answer string, got any) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/put":
 			_ = json.NewDecoder(r.Body).Decode(got)
-			w.Write(artifactFixture(t, "artifact-answer", answer))
+			_, _ = w.Write(artifactFixture(t, "artifact-answer", answer))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts":
-			w.Write(artifactFixture(t, "artifacts-page", "two"))
+			_, _ = w.Write(artifactFixture(t, "artifacts-page", "two"))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/artifacts/"):
-			w.Write(artifactFixture(t, "artifact-detail", "three-versions"))
+			_, _ = w.Write(artifactFixture(t, "artifact-detail", "three-versions"))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/publish"):
-			w.Write(artifactFixture(t, "artifact-answer", "done"))
+			_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
 		default:
 			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -192,10 +195,10 @@ func TestArtifactLsTable(t *testing.T) {
 			got += "?" + r.URL.RawQuery
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/artifacts/") {
-			w.Write(artifactFixture(t, "artifact-detail", "three-versions"))
+			_, _ = w.Write(artifactFixture(t, "artifact-detail", "three-versions"))
 			return
 		}
-		w.Write(artifactFixture(t, "artifacts-page", "two"))
+		_, _ = w.Write(artifactFixture(t, "artifacts-page", "two"))
 	}))
 	if err := c.artifact(context.Background(), []string{"ls", "ACME-142"}); err != nil {
 		t.Fatal(err)
@@ -276,7 +279,7 @@ func TestArtifactPublish(t *testing.T) {
 	var gotPath, gotAgent string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotAgent = r.URL.Path, r.Header.Get("X-OverSire-Agent")
-		w.Write(artifactFixture(t, "artifact-answer", "done"))
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
 	}))
 	if err := c.artifact(context.Background(), []string{"publish", "ACME-142", "ui-preview", "--session", "s9"}); err != nil {
 		t.Fatal(err)
@@ -294,13 +297,219 @@ func TestArtifactPublish(t *testing.T) {
 }
 
 func TestArtifactNoDaemonExitsThree(t *testing.T) {
-	for _, args := range [][]string{{"put", "ACME-142", "."}, {"ls", "ACME-142"}, {"open", "ACME-142", "ui-preview"}, {"publish", "ACME-142", "ui-preview"}} {
+	for _, args := range [][]string{{"put", "ACME-142", "."}, {"ls", "ACME-142"}, {"open", "ACME-142", "ui-preview"}, {"publish", "ACME-142", "ui-preview"},
+		{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ACME-142", "ui-preview"}} {
 		c, _, _ := testCLI(t, "")
 		c.browse = func(string) error { return nil }
 		closedPort(t, c)
 		var e *exitError
 		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 3 {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestArtifactLinkCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	errs := &bytes.Buffer{}
+	c.errOut = errs
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "s1"
+		}
+		return ""
+	}
+	var got wire.ArtifactLink
+	var path string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		got = wire.ArtifactLink{}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
+	}))
+	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "v3", "--account", "btd", "--bundle"}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/artifacts/ACME-142/ui-preview/link" || got.Claude != "9f2c" || got.Version != 3 || got.Account != "btd" || !got.Bundle || got.Session != "s1" || got.Harness != "claude" {
+		t.Fatalf("%s %#v", path, got)
+	}
+	if out.String() != "Linked ui-preview v3 of ACME-142: http://127.0.0.1:7690/h/9f2c1a/\n" || errs.Len() != 0 {
+		t.Fatalf("out %q errs %q", out.String(), errs.String())
+	}
+	// --session wins over the env; a Codex thread id is not a Claude session.
+	out.Reset()
+	c.getenv = func(k string) string {
+		if k == "CODEX_THREAD_ID" {
+			return "x1"
+		}
+		return ""
+	}
+	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3", "--session", "s9"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != 3 || got.Session != "s9" || got.Harness != "" || got.Bundle {
+		t.Fatalf("body %#v", got)
+	}
+	// A session on another account: the reason goes to stderr and the exit is 4.
+	out.Reset()
+	errs.Reset()
+	c.errOut = errs
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "wrong-account"))
+	}))
+	var e *exitError
+	err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3"})
+	if !errors.As(err, &e) || e.code != 4 {
+		t.Fatalf("exit %v", err)
+	}
+	if !strings.Contains(errs.String(), "The Claude session runs the account personal, not btd, the account of the project. Publish from a session of btd.") || out.Len() != 0 {
+		t.Fatalf("errs %q out %q", errs.String(), out.String())
+	}
+	// --json prints the answer.
+	out.Reset()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "wrong-account"))
+	}))
+	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var ans wire.ArtifactAnswer
+	if err := json.Unmarshal(out.Bytes(), &ans); err != nil || ans.Next.Next != "wrong_account" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	for _, args := range [][]string{{"link"}, {"link", "ACME-142"}, {"link", "ACME-142", "ui-preview", "a"}, {"link", "ACME-142", "ui-preview", "--claude", "9f2c"},
+		{"link", "ACME-142", "ui-preview", "--version", "x"}, {"link", "ACME-142", "ui-preview", "--version", "0", "--claude", "9f2c"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestArtifactPendingJSON(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "s1"
+		}
+		return ""
+	}
+	var path, query string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.Path, r.URL.RawQuery
+		_, _ = w.Write(artifactFixture(t, "artifact-pending", "two"))
+	}))
+	if err := c.artifact(context.Background(), []string{"pending", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/artifacts/pending" || query != "session=s1" {
+		t.Fatalf("%s?%s", path, query)
+	}
+	var p wire.ArtifactPending
+	if err := json.Unmarshal(out.Bytes(), &p); err != nil || len(p.Items) != 2 || p.Items[0].Tool != "publish_files" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	// The table: key, name, account, next; the session of a person is empty.
+	out.Reset()
+	c.getenv = func(string) string { return "" }
+	if err := c.artifact(context.Background(), []string{"pending", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if query != "session=s1" || squashSpaces(out.String()) != "ACME-142 ui-preview btd publish_with_mcp\nACME-142 flow - waiting\n" {
+		t.Fatalf("%q %q", query, out.String())
+	}
+	for _, args := range [][]string{{"pending", "ACME-142"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestPendingRefusesPairedClient(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	link := `{"target":"mbp","group":"g","device":"DEV1","name":"mini","machine":"mini","host":"mbp","bases":["http://127.0.0.1:1/"]}`
+	if err := os.WriteFile(c.clientFile(), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("a paired client read the offers") }))
+	err := c.artifact(context.Background(), []string{"pending"})
+	if err == nil || err.Error() != "Pending reads the offers kept on the daemon of this Mac. mbp cannot read them. Run it on mbp." {
+		t.Fatalf("the paired daemon is not named: %v", err)
+	}
+}
+
+func TestArtifactSharedCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var path, agent string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, agent = r.URL.Path, r.Header.Get("X-OverSire-Agent")
+		_, _ = w.Write(artifactFixture(t, "artifact-row", "claude-private"))
+	}))
+	if err := c.artifact(context.Background(), []string{"shared", "ACME-142", "ui-preview"}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/artifacts/ACME-142/ui-preview/shared" {
+		t.Fatalf("%s %q", path, agent)
+	}
+	if out.String() != "Shared ui-preview v3 of ACME-142 on Claude · btd.\n" {
+		t.Fatalf("out %q", out.String())
+	}
+	// An agent gets the 403 of the daemon: the agent header names the session.
+	out.Reset()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent = r.Header.Get("X-OverSire-Agent")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"error":"A person confirms the share in claude.ai."}`))
+	}))
+	if err := c.artifact(context.Background(), []string{"shared", "ACME-142", "ui-preview", "--session", "s1", "--harness", "claude"}); err == nil || err.Error() != "A person confirms the share in claude.ai." || agent != "claude s1" {
+		t.Fatalf("%v agent %q", err, agent)
+	}
+	for _, args := range [][]string{{"shared"}, {"shared", "ACME-142"}, {"shared", "ACME-142", "ui-preview", "x"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestArtifactPutExitCodes(t *testing.T) {
+	cases := []struct {
+		answer string
+		code   int
+		stderr string
+	}{
+		{"publish-with-mcp", 0, "Saved ui-preview v3 of ACME-142. Target: Claude · btd.\n"},
+		{"unchecked", 0, "Saved ui-preview v4 of ACME-142. Target: Claude · btd.\n"},
+		{"waiting", 4, "Saved ui-preview v3 of ACME-142. Target: Claude · btd.\nNot published: No Claude session runs this put. Run oversire artifact pending in a Claude session.\n"},
+		{"wrong-account", 4, "Saved ui-preview v3 of ACME-142. Target: Claude · btd.\nNot published: The Claude session runs the account personal, not btd, the account of the project. Publish from a session of btd.\n"},
+	}
+	for _, tc := range cases {
+		c, out, _ := testCLI(t, "")
+		errs := &bytes.Buffer{}
+		c.errOut = errs
+		artifactDaemon(t, c, tc.answer, &wire.ArtifactPut{})
+		err := c.artifact(context.Background(), []string{"put", "ACME-142", t.TempDir(), "--to", "claude:btd"})
+		var e *exitError
+		if tc.code == 0 {
+			if err != nil {
+				t.Errorf("%s: %v", tc.answer, err)
+			}
+		} else if !errors.As(err, &e) || e.code != tc.code {
+			t.Errorf("%s: exit %v", tc.answer, err)
+		}
+		if errs.String() != tc.stderr {
+			t.Errorf("%s: stderr %q", tc.answer, errs.String())
+		}
+		var next wire.ArtifactNext
+		if err := json.Unmarshal(out.Bytes(), &next); err != nil {
+			t.Errorf("%s: stdout %q", tc.answer, out.String())
 		}
 	}
 }

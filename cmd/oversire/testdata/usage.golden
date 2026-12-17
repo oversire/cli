@@ -247,5 +247,9 @@ Usage:
                                                        list the artifacts of a ticket or a project; a name adds the versions
   oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
   oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
+  oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
+                                                       report the publish that the agent made on claude.ai
+  oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
+  oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
   oversire update                                      install the latest release now
   oversire version                                     show the version

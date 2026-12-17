@@ -55,16 +55,17 @@ type Deps struct {
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
 type Service struct {
-	root    string
-	machine string
-	store   *dirstore.Store
-	host    *artifacts.Host
-	web     func() string
-	app     AppCaller
-	events  Events
-	notify  func(msg any)
-	now     func() time.Time
-	max     int64
+	root     string
+	machine  string
+	store    *dirstore.Store
+	host     *artifacts.Host
+	web      func() string
+	app      AppCaller
+	events   Events
+	accounts AccountLookup
+	notify   func(msg any)
+	now      func() time.Time
+	max      int64
 
 	book        *Book
 	targetsPath string
@@ -90,7 +91,7 @@ func NewService(d Deps) (*Service, error) {
 	}
 	s := &Service{
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
-		events: d.Events, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book,
+		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book,
 		targetsPath: filepath.Join(d.Root, "targets.json"),
 		targets:     wire.ArtifactTargets{Projects: map[string]string{}},
 	}
@@ -187,6 +188,22 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 			copy.Reason = reason
 		}
 		next.Link = copy.URL
+	case strings.HasPrefix(target, "claude"):
+		// The daemon holds no token for a Claude account: the agent of a Claude session makes
+		// the publish, and link reports it. The copy waits until then.
+		account, err := s.claudeAccount(target, s.targets.Projects[ProjectOf(key)], in.Session)
+		if err != nil {
+			copy.State, copy.Reason = wire.ArtifactRefused, err.Error()
+			next = wire.ArtifactNext{Next: "refused", Reason: copy.Reason}
+			break
+		}
+		copy, next, err = s.offerClaude(ctx, &rec, v.N, account, fit, in)
+		if err != nil {
+			return wire.ArtifactAnswer{}, err
+		}
+		// A bare claude target takes the account of the project or of the session: the copy
+		// names it, and the record follows the copy.
+		target = copy.Target
 	default:
 		copy.State = wire.ArtifactRefused
 		copy.Reason = fmt.Sprintf("This daemon cannot publish to %s yet.", target)
@@ -198,10 +215,10 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 		next = wire.ArtifactNext{Next: "refused", Reason: reason}
 	}
 	rec.Copies[target] = copy
-	if fit != FitRefused || old == "" {
+	if copy.State != wire.ArtifactRefused || old == "" {
 		rec.Target = target
 	}
-	if copy.State == wire.ArtifactPublished || copy.State == wire.ArtifactWaiting {
+	if copy.State == wire.ArtifactPublished {
 		s.linkTicket(ctx, &rec, target, s.trackerURL(rec, target), in.Agent)
 	}
 	if err := s.book.Put(rec); err != nil {
@@ -210,15 +227,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	s.event(ctx, in, "artifact.saved", wire.ActorAgent, agentOf(in), "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", name, v.N, key, rec.Tier), map[string]any{
 		"name": name, "version": v.N, "target": target, "tier": rec.Tier,
 	})
-	if next.Next == "refused" {
-		s.event(ctx, in, "artifact.refused", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Refused %s v%d of %s for %s: %s", name, v.N, key, target, reason), map[string]any{
-			"name": name, "version": v.N, "target": target, "tier": rec.Tier, "reason": reason,
-		})
-	} else {
-		s.event(ctx, in, "artifact.published", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Published %s v%d of %s to %s", name, v.N, key, target), map[string]any{
-			"name": name, "version": v.N, "target": target, "tier": rec.Tier,
-		})
-	}
+	s.publishEvent(ctx, in, rec.Key, rec.Tier, copy, reason)
 	s.changed(rec.Key, rec.Name)
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: next}, nil
 }
@@ -285,6 +294,18 @@ func (s *Service) Publish(ctx context.Context, key, name, agent string) (wire.Ar
 	case rec.Target == "mac":
 		copy = s.publishMac(&rec, latest)
 		next.Link = copy.URL
+	case strings.HasPrefix(rec.Target, "claude"):
+		// A new offer with no session: it waits, and the next Claude session gets it from pending.
+		account, err := s.claudeAccount(rec.Target, s.targets.Projects[ProjectOf(key)], "")
+		if err != nil {
+			copy.State, copy.Reason = wire.ArtifactRefused, err.Error()
+			next = wire.ArtifactNext{Next: "refused", Reason: copy.Reason}
+			break
+		}
+		copy, next, err = s.offerClaude(ctx, &rec, latest, account, fit, wire.ArtifactPut{Key: key, Name: name, To: rec.Target, Agent: agent})
+		if err != nil {
+			return wire.ArtifactAnswer{}, err
+		}
 	default:
 		copy.State = wire.ArtifactRefused
 		copy.Reason = fmt.Sprintf("This daemon cannot publish to %s yet.", rec.Target)
@@ -296,22 +317,14 @@ func (s *Service) Publish(ctx context.Context, key, name, agent string) (wire.Ar
 	}
 	rec.Copies[rec.Target] = copy
 	rec.UpdatedAt = now
-	if copy.State == wire.ArtifactPublished || copy.State == wire.ArtifactWaiting {
+	if copy.State == wire.ArtifactPublished {
 		s.linkTicket(ctx, &rec, rec.Target, s.trackerURL(rec, rec.Target), agent)
 	}
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
 	in := wire.ArtifactPut{Key: key, Dir: "", Name: name, To: rec.Target, Agent: agent}
-	if next.Next == "refused" {
-		s.event(ctx, in, "artifact.refused", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Refused %s v%d of %s for %s: %s", name, latest, key, rec.Target, reason), map[string]any{
-			"name": name, "version": latest, "target": rec.Target, "tier": rec.Tier, "reason": reason,
-		})
-	} else {
-		s.event(ctx, in, "artifact.published", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Published %s v%d of %s to %s", name, latest, key, rec.Target), map[string]any{
-			"name": name, "version": latest, "target": rec.Target, "tier": rec.Tier,
-		})
-	}
+	s.publishEvent(ctx, in, rec.Key, rec.Tier, copy, reason)
 	s.changed(rec.Key, rec.Name)
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: latest, Next: next}, nil
 }
@@ -378,6 +391,29 @@ func (s *Service) linkTicket(ctx context.Context, rec *Record, target, url, agen
 		return
 	}
 	rec.Tracker[target] = url
+}
+
+// publishEvent writes the event of the state of a copy after a put or a publish: refused,
+// waiting (a Claude offer) or published. reason is the reason of the format table.
+func (s *Service) publishEvent(ctx context.Context, in wire.ArtifactPut, key, tier string, copy wire.ArtifactCopy, reason string) {
+	switch copy.State {
+	case wire.ArtifactRefused, wire.ArtifactFailed:
+		if reason == "" {
+			reason = copy.Reason
+		}
+		s.event(ctx, in, "artifact.refused", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Refused %s v%d of %s for %s: %s", in.Name, copy.Version, key, copy.Target, reason), map[string]any{
+			"name": in.Name, "version": copy.Version, "target": copy.Target, "tier": tier, "reason": reason,
+		})
+	case wire.ArtifactWaiting:
+		account := strings.TrimPrefix(copy.Target, "claude:")
+		s.event(ctx, in, wire.KindArtifactWaiting, wire.ActorSystem, s.machine, "daemon",
+			fmt.Sprintf("Waiting %s v%d of %s for %s: %s", in.Name, copy.Version, key, copy.Target, lowerFirst(copy.Reason)),
+			map[string]any{"name": in.Name, "version": copy.Version, "account": account, "reason": copy.Reason})
+	default:
+		s.event(ctx, in, "artifact.published", wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Published %s v%d of %s to %s", in.Name, copy.Version, key, copy.Target), map[string]any{
+			"name": in.Name, "version": copy.Version, "target": copy.Target, "tier": tier,
+		})
+	}
 }
 
 // trackerURL gives the link that goes on the ticket for a target: the stable This Mac link for

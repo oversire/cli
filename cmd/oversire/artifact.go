@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/oversire/cli/artifact"
@@ -23,6 +25,10 @@ const artifactHelp = `  oversire artifact put <KEY> <dir> [--to T] [--name N] [-
                                                        list the artifacts of a ticket or a project; a name adds the versions
   oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
   oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
+  oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
+                                                       report the publish that the agent made on claude.ai
+  oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
+  oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
 `
 
 const artifactUsage = `usage:
@@ -30,20 +36,34 @@ const artifactUsage = `usage:
   oversire artifact ls <KEY> [<name>] [--project P] [--json]
   oversire artifact open <KEY> <name> [--local]
   oversire artifact publish <KEY> <name> [--json]
+  oversire artifact link <KEY> <name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
+  oversire artifact pending [--json]
+  oversire artifact shared <KEY> <name> [--json]
 put stores the folder <dir> of this machine as a new version of the artifact <name> of the ticket <KEY>.
 --to picks the target: mac (This Mac), claude, claude:<name> (a defined account of Claude) or trebi. Without --to the
 daemon takes the target of the existing copy, the project setting, or This Mac. --name names the artifact; the default
 is the name of the folder. The daemon keeps each version. A paired CLI cannot run put: the daemon reads the folder.
+To a Claude account the daemon holds no token: put answers publish_with_mcp, the call that the agent of a Claude
+session makes with the claude-artifacts MCP (the files are on this Mac), then the agent runs the command in "then"
+(link) to report the page. Without a Claude session, put answers waiting; the next Claude session gets the offer from
+pending. The session of the agent comes only from --session or $CLAUDE_CODE_SESSION_ID.
 ls lists the artifacts of a ticket, or of a project with --project. A name lists the versions and the copies too.
 open opens the published copy in the browser; --local opens the stable This Mac link.
-Exit codes: 0 published, 4 saved but not published (the reason is on stderr), 2 usage, 3 no daemon.
+publish publishes the latest version again to its target; to a Claude account it makes a new offer.
+link reports the publish of the offered version: --claude is the slug of the claude.ai artifact or its URL, --version
+the version that the agent published (v3 or 3). --account names the Claude account that published; --bundle says that
+the agent published one bundle file of a static copy. A session on another account answers wrong_account (exit 4).
+pending lists the offers that wait for the Claude session (key, name, account, next); a paired CLI cannot read them.
+shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
+Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
+the reason is on stderr), 2 usage, 3 no daemon.
 `
 
 func init() {
 	addFamily(family{name: "artifact", order: 375, usage: artifactHelp, run: (*cli).artifact})
 }
 
-// artifact runs `oversire artifact <put|ls|open|publish>`.
+// artifact runs `oversire artifact <put|ls|open|publish|link|pending|shared>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -57,6 +77,12 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactOpen(ctx, args[1:])
 	case "publish":
 		return c.artifactPublish(ctx, args[1:])
+	case "link":
+		return c.artifactLink(ctx, args[1:])
+	case "pending":
+		return c.artifactPending(ctx, args[1:])
+	case "shared":
+		return c.artifactShared(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -126,7 +152,8 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 }
 
 // artifactAnswer prints the saved or published line on stderr and the next object on stdout.
-// Exit 4 when the daemon saved the version but did not publish it.
+// Exit 0 when the artifact is published or the agent has an MCP publish to make; exit 4 when
+// the daemon saved the version but did not publish it.
 func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) error {
 	if asJSON {
 		return c.ciJSON(ans)
@@ -135,7 +162,8 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
-	if ans.Next.Next == "refused" {
+	switch ans.Next.Next {
+	case "refused", "waiting", "wrong_account":
 		if ans.Next.Reason != "" {
 			fmt.Fprintf(c.stderr(), "Not published: %s\n", ans.Next.Reason)
 		}
@@ -201,7 +229,7 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
 		if r.Copy.Reason != "" {
 			state += " (" + r.Copy.Reason + ")"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", r.Name, artifact.TargetTitle(r.Target), state, r.Latest, link)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", r.Name, artifact.TargetTitle(r.Target), state, r.Latest, link)
 	}
 	tw.Flush()
 }
@@ -210,7 +238,7 @@ func (c *cli) printArtifactVersions(det wire.ArtifactDetail) {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "VERSION\tAT\tBY\tFILES\tBYTES\tTIER\tLOCAL")
 	for _, v := range det.Versions {
-		fmt.Fprintf(tw, "v%d\t%s\t%s\t%d\t%d\t%s\t%s\n", v.N, v.At.Local().Format("2006-01-02 15:04"), v.By, v.Files, v.Bytes, v.Tier, v.Local)
+		_, _ = fmt.Fprintf(tw, "v%d\t%s\t%s\t%d\t%d\t%s\t%s\n", v.N, v.At.Local().Format("2006-01-02 15:04"), v.By, v.Files, v.Bytes, v.Tier, v.Local)
 	}
 	tw.Flush()
 }
@@ -268,6 +296,128 @@ func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 	return c.artifactAnswer(ans, *f.json, "Published")
 }
 
+// artifactLink runs `oversire artifact link <KEY> <name> --claude <slug|url> --version <v>`.
+// The session comes from --session or $CLAUDE_CODE_SESSION_ID only: a Codex thread is not a
+// Claude session. Exit 4 when the session runs another account than the target.
+func (c *cli) artifactLink(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact link")
+	claude := f.fs.String("claude", "", "the slug of the claude.ai artifact, or its URL")
+	version := f.fs.String("version", "", "the version of the bundle that the publish used: v3 or 3")
+	account := f.fs.String("account", "", "the name of the Claude account that published")
+	bundle := f.fs.Bool("bundle", false, "the publish was one bundle file of a static copy")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 2 || *version == "" {
+		return f.usage(artifactUsage, err)
+	}
+	n, err := artifactVersion(*version)
+	if err != nil {
+		return f.usage(artifactUsage, err)
+	}
+	in := wire.ArtifactLink{Claude: *claude, Version: n, Account: *account, Bundle: *bundle, Session: *f.session, Harness: *f.harness}
+	if in.Session == "" {
+		if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
+			in.Session, in.Harness = s, "claude"
+		}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	ans, err := d.ArtifactLink(ctx, pos[0], pos[1], in)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(ans)
+	}
+	if ans.Next.Next == "wrong_account" {
+		if ans.Next.Reason != "" {
+			_, _ = fmt.Fprintln(c.stderr(), ans.Next.Reason)
+		}
+		return &exitError{4, errSilent}
+	}
+	_, _ = fmt.Fprintf(c.out, "Linked %s v%d of %s: %s\n", ans.Artifact.Name, ans.Version, ans.Artifact.Key, ans.Next.Link)
+	return nil
+}
+
+// artifactVersion reads the version of a link: v3 or 3.
+func artifactVersion(s string) (int, error) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("the version %q is not a version of the bundle: give v3 or 3", s)
+	}
+	return n, nil
+}
+
+// pendingError says that the offers live on the daemon of this Mac, so a paired CLI
+// cannot read them.
+type pendingError struct{ target string }
+
+func (e pendingError) Error() string {
+	return fmt.Sprintf("Pending reads the offers kept on the daemon of this Mac. %s cannot read them. Run it on %s.", e.target, e.target)
+}
+
+// artifactPending runs `oversire artifact pending`. The offers are on the daemon of this Mac,
+// so a paired CLI stops here.
+func (c *cli) artifactPending(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact pending")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 0 {
+		return f.usage(artifactUsage, err)
+	}
+	if t := c.clientTarget(); t != "" {
+		return pendingError{t}
+	}
+	session := *f.session
+	if session == "" {
+		session = c.env("CLAUDE_CODE_SESSION_ID")
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	p, err := d.ArtifactPending(ctx, session)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(p)
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	for _, it := range p.Items {
+		account := it.Account
+		if account == "" {
+			account = "-"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Key, it.Name, account, it.Next)
+	}
+	return tw.Flush()
+}
+
+// artifactShared runs `oversire artifact shared <KEY> <name>`. A person runs it; the daemon
+// answers 403 to an agent.
+func (c *cli) artifactShared(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact shared")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 2 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	row, err := d.ArtifactShared(ctx, pos[0], pos[1], f.agent())
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(row)
+	}
+	_, _ = fmt.Fprintf(c.out, "Shared %s v%d of %s on %s.\n", row.Name, row.Copy.Version, row.Key, artifact.TargetTitle(row.Target))
+	return nil
+}
+
 // ArtifactPut posts POST /v1/artifacts/put.
 func (d daemonClient) ArtifactPut(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAnswer, error) {
 	var ans wire.ArtifactAnswer
@@ -306,4 +456,30 @@ func (d daemonClient) ArtifactPublish(ctx context.Context, key, name, agent stri
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/publish", nil, &ans)
 	return ans, err
+}
+
+// ArtifactLink posts POST /v1/artifacts/{key}/{name}/link.
+func (d daemonClient) ArtifactLink(ctx context.Context, key, name string, in wire.ArtifactLink) (wire.ArtifactAnswer, error) {
+	var ans wire.ArtifactAnswer
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/link", in, &ans)
+	return ans, err
+}
+
+// ArtifactPending gets GET /v1/artifacts/pending?session=<session>.
+func (d daemonClient) ArtifactPending(ctx context.Context, session string) (wire.ArtifactPending, error) {
+	var p wire.ArtifactPending
+	path := "/v1/artifacts/pending"
+	if session != "" {
+		path += "?session=" + url.QueryEscape(session)
+	}
+	err := d.call(ctx, http.MethodGet, path, nil, &p)
+	return p, err
+}
+
+// ArtifactShared posts POST /v1/artifacts/{key}/{name}/shared.
+func (d daemonClient) ArtifactShared(ctx context.Context, key, name, agent string) (wire.ArtifactRow, error) {
+	var row wire.ArtifactRow
+	d.agent = agent
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/shared", nil, &row)
+	return row, err
 }

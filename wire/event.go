@@ -148,6 +148,8 @@ const (
 	KindContextCompacted   = "context.compacted"
 	KindSubagentEnded      = "subagent.ended"
 	KindReviewReady        = "review.ready"
+	KindArtifactWaiting    = "artifact.waiting"
+	KindArtifactShared     = "artifact.shared"
 	KindPromptSubmitted    = "prompt.submitted"
 	KindQuestionAnswered   = "question.answered"
 	KindReviewSubmitted    = "review.submitted"

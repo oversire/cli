@@ -396,6 +396,8 @@ func TestRoutes(t *testing.T) {
 	want := map[string]server.Access{
 		"POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{key}/{name}": server.Member,
 		"POST /v1/artifacts/{key}/{name}/publish": server.Member, "GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+		"POST /v1/artifacts/{key}/{name}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,
+		"POST /v1/artifacts/{key}/{name}/shared": server.Member,
 	}
 	if len(routes) != len(want) {
 		t.Fatalf("routes %d", len(routes))
@@ -452,5 +454,21 @@ func TestRoutes(t *testing.T) {
 	ans = wire.ArtifactAnswer{}
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || ans.Next.Next != "done" {
 		t.Fatalf("%v %s", err, w.Body)
+	}
+	// pending answers an empty list; link and shared refuse a copy that is not a Claude offer.
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/artifacts/pending?session=s1", nil))
+	var pending wire.ArtifactPending
+	if err := json.Unmarshal(w.Body.Bytes(), &pending); err != nil || w.Code != http.StatusOK || pending.Items == nil || len(pending.Items) != 0 {
+		t.Fatalf("pending %d %v %s", w.Code, err, w.Body)
+	}
+	for path, code := range map[string]int{"/v1/artifacts/ACME-142/ui-preview/link": http.StatusConflict, "/v1/artifacts/ACME-142/ui-preview/shared": http.StatusConflict} {
+		w = httptest.NewRecorder()
+		r = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"claude":"9f2c","version":1}`))
+		r.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
 	}
 }

@@ -28,10 +28,22 @@ type Record struct {
 	Versions  []wire.ArtifactVersion       `json:"versions"`
 	Target    string                       `json:"target"`
 	Copies    map[string]wire.ArtifactCopy `json:"copies"`
+	Offer     *ClaudeOffer                 `json:"offer,omitempty"`
 	Tracker   map[string]string            `json:"tracker"`
 	Comments  int                          `json:"comments"`
 	UpdatedAt time.Time                    `json:"updatedAt"`
 	LinkToken string                       `json:"linkToken"`
+}
+
+// ClaudeOffer is the publish that a Claude target waits for: the account, the files that the
+// agent publishes with the claude-artifacts MCP, and the claude.ai page to update. Static is
+// true when the files are a portable build of a Tier B bundle. The copy is waiting until link.
+type ClaudeOffer struct {
+	Account     string              `json:"account"`
+	Slug        string              `json:"slug,omitempty"`
+	BaseVersion string              `json:"baseVersion,omitempty"`
+	Files       []wire.ArtifactFile `json:"files,omitempty"`
+	Static      bool                `json:"static,omitempty"`
 }
 
 // Book is the records of the artifacts of a daemon, in one JSON file.

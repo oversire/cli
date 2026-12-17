@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -11,13 +12,17 @@ import (
 )
 
 // Routes gives the /v1 routes of the artifacts. The put route reads a folder of the machine of
-// the daemon, so it is HostOnly; the other routes are Member.
+// the daemon and the pending route reads the offers of this Mac, so they are HostOnly; the
+// other routes are Member, and link takes a paired CLI too (LoopbackOnly).
 func (s *Service) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
 		{Pattern: "GET /v1/artifacts/{key}/{name}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "POST /v1/artifacts/{key}/{name}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
+		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
+		{Pattern: "POST /v1/artifacts/{key}/{name}/shared", Access: server.Member, Handle: s.sharedRoute},
 		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
 		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: s.targetsPut},
 	}
@@ -63,6 +68,36 @@ func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, ans)
+}
+
+func (s *Service) linkRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactLink
+	if !server.Decode(w, r, maxPutBody, "artifact link", &in) {
+		return
+	}
+	ans, err := s.Link(r.Context(), r.PathValue("key"), r.PathValue("name"), in, r.Header.Get(server.AgentHeader))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, ans)
+}
+
+func (s *Service) pendingRoute(w http.ResponseWriter, r *http.Request) {
+	server.WriteJSON(w, http.StatusOK, s.Pending(r.URL.Query().Get("session")))
+}
+
+func (s *Service) sharedRoute(w http.ResponseWriter, r *http.Request) {
+	row, err := s.Shared(r.PathValue("key"), r.PathValue("name"), r.Header.Get(server.AgentHeader))
+	if err != nil {
+		if errors.Is(err, errAgentShare) {
+			server.WriteError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, row)
 }
 
 func (s *Service) targetsGet(w http.ResponseWriter, _ *http.Request) {
