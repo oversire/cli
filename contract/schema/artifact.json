@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/artifact.json",
   "title": "OverSire artifacts",
-  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{key}/{name}/link (OVERSIRE-687).",
+  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{key}/{name}/link (OVERSIRE-687). A move publishes the latest version of each artifact of a project, or of one artifact, to a new target (ArtifactMove, OVERSIRE-693). A pull brings a Tier A claude.ai page into a ticket: the agent reads it with the MCP, saves the files, and pull stores them as a new version (ArtifactPull).",
   "x-oversire-schema": 1,
   "$defs": {
     "ArtifactTarget": {
@@ -124,10 +124,10 @@
       "additionalProperties": false
     },
     "ArtifactNext": {
-      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet. link is the link of the copy. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. key and name are the artifact, for the pending list.",
+      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet, read_with_mcp when the agent reads a Claude page with the claude-artifacts MCP and then runs pull again with the folder. link is the link of the copy. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. save_to is the folder where the agent saves the files of a read. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. key and name are the artifact, for the pending list.",
       "type": "object",
       "properties": {
-        "next": { "type": "string", "enum": ["done", "refused", "publish_with_mcp", "wrong_account", "waiting"] },
+        "next": { "type": "string", "enum": ["done", "refused", "publish_with_mcp", "wrong_account", "waiting", "read_with_mcp"] },
         "link": { "type": "string", "minLength": 1 },
         "reason": { "type": "string", "minLength": 1 },
         "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
@@ -136,6 +136,7 @@
         "slug": { "type": "string", "minLength": 1 },
         "base_version": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
         "then": { "type": "string", "minLength": 1 },
+        "save_to": { "type": "string", "minLength": 1 },
         "session": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
         "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
         "stored": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
@@ -203,6 +204,42 @@
         "items": { "type": "array", "items": { "$ref": "#/$defs/ArtifactNext" } }
       },
       "required": ["items"],
+      "additionalProperties": false
+    },
+    "ArtifactMove": {
+      "description": "The body of a move: to is the new target. project moves each artifact of a project; key and name move one artifact.",
+      "type": "object",
+      "properties": {
+        "to": { "$ref": "#/$defs/ArtifactTarget" },
+        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
+      },
+      "required": ["to"],
+      "additionalProperties": false
+    },
+    "ArtifactMoveResult": {
+      "description": "The answer of a move: moved is the artifacts that now live on the new target; kept is the artifacts that stay on their old target, with the reason.",
+      "type": "object",
+      "properties": {
+        "moved": { "type": "array", "items": { "$ref": "#/$defs/ArtifactAnswer" } },
+        "kept": { "type": "array", "items": { "$ref": "#/$defs/ArtifactAnswer" } }
+      },
+      "required": ["moved", "kept"],
+      "additionalProperties": false
+    },
+    "ArtifactPull": {
+      "description": "The body of a pull: link is the claude.ai page, key the ticket, name the artifact (the default comes from the page), dir the folder where the agent saved the files (the second call), session and harness the agent session.",
+      "type": "object",
+      "properties": {
+        "link": { "type": "string", "minLength": 1 },
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "dir": { "type": "string", "minLength": 1 },
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 }
+      },
+      "required": ["link", "key"],
       "additionalProperties": false
     },
     "SessionAccount": {

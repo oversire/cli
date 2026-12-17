@@ -1,0 +1,21 @@
+{
+  "seq": 4110,
+  "id": "artifact:acme-142:ui-preview:3:moved",
+  "at": "2026-12-17T13:00:00Z",
+  "seenAt": "2026-12-17T13:00:00Z",
+  "kind": "artifact.moved",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "session": "s1",
+  "actorType": "agent",
+  "actor": "claude",
+  "via": "cli",
+  "summary": "Moved ui-preview v3 of ACME-142 from mac to trebi",
+  "payload": {
+    "name": "ui-preview",
+    "from": "mac",
+    "to": "trebi",
+    "version": 3
+  }
+}

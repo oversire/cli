@@ -97,6 +97,7 @@ type ArtifactNext struct {
 	Slug        string         `json:"slug,omitempty"`
 	BaseVersion string         `json:"base_version,omitempty"`
 	Then        string         `json:"then,omitempty"`
+	SaveTo      string         `json:"save_to,omitempty"`
 	Session     string         `json:"session,omitempty"`
 	Project     string         `json:"project,omitempty"`
 	Stored      string         `json:"stored,omitempty"`
@@ -138,6 +139,33 @@ type ArtifactLink struct {
 // ArtifactPending is the answer of GET /v1/artifacts/pending.
 type ArtifactPending struct {
 	Items []ArtifactNext `json:"items"`
+}
+
+// ArtifactMove is the body of a move: To is the new target. Project moves each artifact of a
+// project; Key and Name move one artifact.
+type ArtifactMove struct {
+	To      string `json:"to"`
+	Project string `json:"project,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Name    string `json:"name,omitempty"`
+}
+
+// ArtifactMoveResult is the answer of a move: Moved is the artifacts that now live on the new
+// target; Kept is the artifacts that stay on their old target, with the reason.
+type ArtifactMoveResult struct {
+	Moved []ArtifactAnswer `json:"moved"`
+	Kept  []ArtifactAnswer `json:"kept"`
+}
+
+// ArtifactPull is the body of a pull: Link is the claude.ai page, Key the ticket, Name the
+// artifact, Dir the folder where the agent saved the files.
+type ArtifactPull struct {
+	Link    string `json:"link"`
+	Key     string `json:"key"`
+	Name    string `json:"name,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Harness string `json:"harness,omitempty"`
 }
 
 // SessionAccount is the Claude account of a Claude session.

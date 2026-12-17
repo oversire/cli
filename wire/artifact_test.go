@@ -16,6 +16,9 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactLink](t, "artifact-link")
 	roundTrip[ArtifactPending](t, "artifact-pending")
 	roundTrip[SessionAccount](t, "session-account")
+	roundTrip[ArtifactMove](t, "artifact-move")
+	roundTrip[ArtifactMoveResult](t, "artifact-move-result")
+	roundTrip[ArtifactPull](t, "artifact-pull")
 }
 
 func TestCheckAccountName(t *testing.T) {

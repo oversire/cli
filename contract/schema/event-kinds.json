@@ -2882,6 +2882,44 @@
       }
     },
     {
+      "kind": "artifact.moved",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the two targets",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "from",
+          "to",
+          "version"
+        ]
+      }
+    },
+    {
       "kind": "hooks.repaired",
       "domain": "system",
       "actorTypes": [
