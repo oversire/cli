@@ -202,7 +202,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service, the runtimes and the health of each source. `oversire status` is the short form. |
 | `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code, or with a reporter code for cloud alerts. A reporter code adds no role. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
-| `oversire digest --harness claude --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |
+| `oversire digest --harness claude|codex --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |
 | `oversire hooks install [--harness claude,codex]` | Add or update the OverSire agent hooks. Other hooks stay. |
 | `oversire hooks remove [--harness claude,codex]` | Remove only the OverSire agent hooks. |
 | `oversire hooks status [--json]` | Show the hook state of each harness. With the role `serve`, it asks the local daemon (`GET /v1/hooks/install`), so it also shows a stale gate and the last hook call. When the daemon does not answer, it reads the files and tells that the stale check needs the daemon. A harness whose hooks call a missing binary is `outdated` with the line "The hooks call <exe>, which is missing". A stale harness has the line "No <harness> hook call for 15 min while <harness> sessions ran". `--json` has the fields `problem` (`exe-missing` or `stale`), `exe` and `lastCall`. |
@@ -489,7 +489,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ticket applied groom\|sweep --file F [--project P] [--session ID]` | Write one event row for each item that the skill changed (`groom.applied`, `sweep.applied`). The agent runs it. |
 | `oversire ticket sweep [KEY...] [--project P] [--root DIR] [--stale DAYS] [--json] [--session ID]` | The facts of the started tickets: the sessions (daemon and ledger), the code review, the worktree group, the commits on the base branches, and a signal (merged, conflict, approved, ready, working, stalled, open, none). Each session has `self: true` when it is the session of the caller; the table has a `SELF` column. With no key it finds the keys of the local work. The agent runs it. |
 | `oversire ticket stop <SESSION> [--session ID] [--force]` | End a daemon session (runtime `orca` or `oversire`) with a sessionStop order. It refuses a `cli` session and the session of the caller by pane, terminal, OverSire session or harness session id. `--force` overrides only the self check. |
-| `oversire ticket done [KEY] [--session ID] [--harness H] [--out DIR]` | Pack the transcript of the session as gzip files for the ticket. The agent runs it. Only Claude transcripts: in a Codex session, the command fails. |
+| `oversire ticket done [KEY] [--session ID] [--harness H] [--out DIR]` | Pack the transcript of the session as gzip files for the ticket. The agent runs it. Claude and Codex transcripts. |
 | `oversire update` | Install the latest release now. The running daemon does the update and restarts. Without a daemon, the command updates the binary itself. |
 | `oversire version` | Show the version. |
 
@@ -500,7 +500,7 @@ With `--markers`, it prints `OVERSIRE-DIGEST-BEGIN`, the gzip and base64 of the 
 On an error with `--markers`, it prints `OVERSIRE-DIGEST-ERROR <message>` and the exit code is 1.
 
 ```bash
-oversire digest --harness claude --session 5b6e0f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b
+oversire digest --harness claude|codex --session 5b6e0f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b
 oversire digest --session ~/.claude/projects/-Users-ada-app/5b6e0f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b.jsonl --markers
 ```
 

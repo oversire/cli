@@ -93,6 +93,25 @@ func putTranscript(t *testing.T, home, id string) {
 	os.WriteFile(p, b, 0o600)
 }
 
+const ticketCodexID = "01a12345-6789-7abc-8def-0123456789ab"
+
+// putCodexTranscript puts a Codex rollout of session id under the fake home.
+func putCodexTranscript(t *testing.T, home, id string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../digest/testdata/codex/basic.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(home, ".codex", "sessions", "2026", "12", "17", "rollout-2026-12-17T10-00-00-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func TestTicketWorkPrintsEarlierDigest(t *testing.T) {
 	c, out := ticketTest(t)
 	putTranscript(t, c.home, "s1")
@@ -112,6 +131,51 @@ func TestTicketWorkPrintsEarlierDigest(t *testing.T) {
 	got, _ := c.ledger().Sessions("OVERSIRE-7")
 	if len(got) != 2 {
 		t.Fatal(got)
+	}
+}
+
+func TestPrintDigestCodex(t *testing.T) {
+	c, out := ticketTest(t)
+	putCodexTranscript(t, c.home, ticketCodexID)
+	if err := c.ledger().Add(ticket.SessionRecord{Key: "OVERSIRE-7", Harness: "codex", Session: ticketCodexID,
+		Machine: c.machine(), Cwd: c.wd, Role: "new", At: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.ticket([]string{"work", "OVERSIRE-7", "--session", "s2"}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"Earlier sessions:", "codex " + ticketCodexID, "Digest of session " + ticketCodexID + " (3 turns):",
+		"### Prompt", "work on OVERSIRE-200: add a retry to the sync client",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+}
+
+func TestTicketDoneCodex(t *testing.T) {
+	c, out := ticketTest(t)
+	closedPort(t, c)
+	putCodexTranscript(t, c.home, ticketCodexID)
+	agentEnv(c, map[string]string{"CODEX_THREAD_ID": ticketCodexID})
+	if err := c.ticket([]string{"new", "A-1"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	dir := t.TempDir()
+	if err := c.ticket([]string{"done", "A-1", "--out", dir}); err != nil {
+		t.Fatal(err)
+	}
+	name := "codex-session-" + ticketCodexID + ".jsonl.gz"
+	want := filepath.Join(dir, name) + "\t" + name + "\n"
+	if !strings.HasPrefix(out.String(), want) {
+		t.Fatalf("%q", out)
+	}
+	if items, _ := c.ledger().Items(ticketCodexID); len(items) != 0 {
+		t.Fatal(items)
 	}
 }
 

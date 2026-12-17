@@ -424,11 +424,34 @@ func TestHistory(t *testing.T) {
 	}
 }
 
+func TestHistoryCodex(t *testing.T) {
+	o, r := setup()
+	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
+	abs, err := filepath.Abs("../../digest/testdata/codex/basic.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := json.Marshal(abs)
+	file := strings.Trim(string(q), `"`)
+	r.on("terminal show", `{"ok":true,"result":{"terminal":{"handle":"h1","title":"✳ ENG-4","worktreePath":"/w/eng-4","agentIdentity":"codex"}}}`)
+	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[`+
+		`{"agent":"codex","sessionId":"x","title":"ENG-4","source":{"presence":"present","filePath":"`+file+`"}}]}}`)
+	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "local"}, ID: "c1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Harness != "codex" || d.Source != wire.DigestFromRunner || d.Turns != 3 {
+		t.Fatal(d, err)
+	}
+	want := []string{"search", "--query", "ENG-4", "--agent", "codex", "--path", "/w/eng-4", "--sort", "newest", "--limit", "100", "--json"}
+	if got := r.args("search --query"); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Fatalf("search args %q", got)
+	}
+}
+
 func TestHistoryFailures(t *testing.T) {
 	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: "mbp"}, ID: "c1"}, ID: "h1"}
 	cases := map[string]struct{ show, search, want string }{
 		"no agent": {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":""}}}`, "", "knows no agent"},
-		"codex":    {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":"codex"}}}`, "", `harness "codex"`},
+		"omp":      {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":"omp"}}}`, "", `harness "omp"`},
 		"no match": {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":"claude"}}}`, `{"ok":true,"result":{"hits":[{"title":"ENG-5","source":{"filePath":"/x"}}]}}`, "found no claude session"},
 		"no path":  {`{"ok":true,"result":{"terminal":{"title":"ENG-4","worktreePath":"/w","agentIdentity":"claude"}}}`, `{"ok":true,"result":{"hits":[{"title":"ENG-4","source":{}}]}}`, "no transcript path"},
 	}

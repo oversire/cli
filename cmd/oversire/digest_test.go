@@ -59,7 +59,7 @@ func TestDigestErrors(t *testing.T) {
 	if !errors.As(err, &e) || e.code != 1 || !errors.Is(err, errSilent) || !strings.HasPrefix(out.String(), "OVERSIRE-DIGEST-ERROR no transcript") {
 		t.Fatalf("%v %q", err, out)
 	}
-	if err := c.digest([]string{"--harness", "codex", "abc"}); err == nil || !strings.Contains(err.Error(), "codex") {
+	if err := c.digest([]string{"--harness", "omp", "abc"}); err == nil || !strings.Contains(err.Error(), "Only claude and codex are supported.") {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{}, {"--max-chars", "0", "abc"}, {"a", "b"}} {

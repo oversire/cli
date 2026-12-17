@@ -98,7 +98,6 @@ type claudeLine struct {
 
 // ReadClaude reads a transcript from r. Lines that are not JSON objects are skipped. name is the fallback session id.
 func ReadClaude(r io.Reader, name string, b *wire.HistoryBudget, source string) (wire.SessionDigest, error) {
-	earlier, full, maxChars := b.Values()
 	var turns []*claudeTurn
 	session := ""
 	br := bufio.NewReaderSize(r, 1<<20)
@@ -115,6 +114,15 @@ func ReadClaude(r io.Reader, name string, b *wire.HistoryBudget, source string) 
 		}
 	}
 
+	if session == "" {
+		session = name
+	}
+	return finishDigest(Claude, session, turns, b, source), nil
+}
+
+// finishDigest applies the shared turn rules to the turns of a session.
+func finishDigest(harness, session string, turns []*claudeTurn, b *wire.HistoryBudget, source string) wire.SessionDigest {
+	earlier, full, maxChars := b.Values()
 	kept := turns[:0]
 	for _, t := range turns {
 		if len(t.text) > 0 {
@@ -123,11 +131,8 @@ func ReadClaude(r io.Reader, name string, b *wire.HistoryBudget, source string) 
 	}
 	full = min(max(full, 0), len(kept))
 	head, tail := kept[:len(kept)-full], kept[len(kept)-full:]
-	if session == "" {
-		session = name
-	}
 	d := wire.SessionDigest{
-		Harness: Claude, SessionID: session, Source: source, Turns: len(kept),
+		Harness: harness, SessionID: session, Source: source, Turns: len(kept),
 		Earlier: []wire.EarlierTurn{}, Last: []wire.LastTurn{}, Truncated: len(head) > earlier,
 	}
 	if earlier > 0 {
@@ -146,7 +151,7 @@ func ReadClaude(r io.Reader, name string, b *wire.HistoryBudget, source string) 
 			Prompt: first(t.prompt, lastPromptChars), Text: string(text), Tools: t.tools, Interrupted: t.interrupted,
 		})
 	}
-	return d, nil
+	return d
 }
 
 func addClaudeLine(turns []*claudeTurn, raw []byte, session *string) []*claudeTurn {

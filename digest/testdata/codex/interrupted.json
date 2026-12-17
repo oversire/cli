@@ -1,0 +1,21 @@
+{
+  "harness": "codex",
+  "sessionId": "01a12345-6789-7abc-8def-0123456789ab",
+  "source": "file",
+  "turns": 2,
+  "earlier": [],
+  "last": [
+    {
+      "prompt": "rename the module to OverSireSync",
+      "text": "I start with Package.swift.",
+      "tools": 1,
+      "interrupted": true
+    },
+    {
+      "prompt": "stop, keep the old name",
+      "text": "OK. I reverted Package.swift. The old name stays.",
+      "tools": 0
+    }
+  ],
+  "truncated": false
+}

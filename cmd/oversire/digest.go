@@ -14,7 +14,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const digestUsage = "usage: oversire digest --harness claude --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]"
+const digestUsage = "usage: oversire digest --harness claude|codex --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]"
 
 // digest prints the SessionDigest of a session, the same as oversire/scripts/digest.py.
 // With --markers, an error goes to stdout as OVERSIRE-DIGEST-ERROR and the exit code is 1.
@@ -83,7 +83,7 @@ func (c *cli) readDigest(harness, session string, b wire.HistoryBudget, source s
 }
 
 // digestHelp is the part of the main usage text for digest.
-const digestHelp = `  oversire digest --harness claude --session <id or file> [--markers]
+const digestHelp = `  oversire digest --harness claude|codex --session <id or file> [--markers]
                   [--source S] [--earlier N] [--full N] [--max-chars N]
                                                        print the history digest of a session
 `

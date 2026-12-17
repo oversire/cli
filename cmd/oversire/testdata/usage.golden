@@ -22,7 +22,7 @@ Usage:
   oversire client status [--json]                      show the paired daemon, the device and the link
   oversire client unpair                               revoke the device of this CLI and forget the link
   oversire orca pair | unpair | status [--json]        pair the live Orca view (the link goes on stdin)
-  oversire digest --harness claude --session <id or file> [--markers]
+  oversire digest --harness claude|codex --session <id or file> [--markers]
                   [--source S] [--earlier N] [--full N] [--max-chars N]
                                                        print the history digest of a session
   oversire step done --run <id> --step <step> --verdict pass|gaps|done|skipped|blocked [--note <text>]

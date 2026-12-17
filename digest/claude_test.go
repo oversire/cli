@@ -118,7 +118,7 @@ func TestClaudeFind(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
-	if _, err := ForHarness("codex", root); err == nil || !strings.Contains(err.Error(), "codex") {
+	if _, err := ForHarness("omp", root); err == nil || !strings.Contains(err.Error(), "Only claude and codex are supported.") {
 		t.Fatal(err)
 	}
 }

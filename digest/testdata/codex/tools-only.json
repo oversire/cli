@@ -1,0 +1,20 @@
+{
+  "harness": "codex",
+  "sessionId": "01a12345-6789-7abc-8def-0123456789ab",
+  "source": "file",
+  "turns": 2,
+  "earlier": [],
+  "last": [
+    {
+      "prompt": "run the tests",
+      "text": "All 412 tests pass.",
+      "tools": 1
+    },
+    {
+      "prompt": "what is left?",
+      "text": "Only the manual check of Tell the agent is left. You must do it on the Mac.",
+      "tools": 0
+    }
+  ],
+  "truncated": false
+}

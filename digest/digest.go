@@ -1,5 +1,6 @@
 // Package digest makes a SessionDigest (contract/schema/session-digest.json) from the transcript of a harness session.
 // The rules are the same as in oversire/scripts/digest.py and AgentBinder TranscriptReader.
+// The Codex digest comes from the stored-session reader of agent-wire.
 // contract/fixtures/session-digest holds the cases that all readers pass.
 package digest
 
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/oversire/cli/wire"
+	"github.com/trebi-ai/agent-wire"
 )
 
 // Reader makes the digest of one session of a harness.
@@ -26,8 +28,10 @@ func ForHarness(harness, home string) (Reader, error) {
 	switch harness {
 	case Claude:
 		return NewClaudeReader(filepath.Join(home, ".claude", "projects")), nil
+	case Codex:
+		return NewTranscriptReader(agentwire.Codex, filepath.Join(home, ".codex")), nil
 	}
-	return nil, fmt.Errorf("The runner cannot read the history of the harness %q. Only %s is supported.", harness, Claude)
+	return nil, fmt.Errorf("The runner cannot read the history of the harness %q. Only %s and %s are supported.", harness, Claude, Codex)
 }
 
 // ForUser is ForHarness with the home folder of this user.
