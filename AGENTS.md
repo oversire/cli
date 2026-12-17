@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-Rules for coding agents in this repository. Also read the CLAUDE.md of the workspace root (`../CLAUDE.md`). It tells what the product is and how the repositories connect.
+Rules for coding agents in this repository. Also read the AGENTS.md of the workspace root (`../AGENTS.md`). It tells what the product is and how the repositories connect.
 
 ## Build and test
 
@@ -9,7 +9,7 @@ Rules for coding agents in this repository. Also read the CLAUDE.md of the works
 
 ## CLI parity
 
-Each operation that a user or an agent does must have an `oversire` command. The rule is in the root `CLAUDE.md`, section "CLI parity". Its text is here too:
+Each operation that a user or an agent does must have an `oversire` command. The rule is in the root `AGENTS.md`, section "CLI parity". Its text is here too:
 
 - Each route of the daemon `/v1` API has a command, or it is internal. An internal route is a protocol between the app, the daemons and the hub: the group handshake, the mirror, the store, the ledger, the ingest of hooks and events, the results of calls.
 - Each action of the app catalog (`ActionSpec`) is in `AppCalls.allowed` or `AppCalls.humanOnly` and has a command. Else it is in `AppCalls.excluded` with a reason: UI only, member only, a copy of a command, or not safe without a confirm.
