@@ -173,6 +173,7 @@ func (it *itemFlags) registerWorktree(fs *flag.FlagSet) {
 }
 
 // worktreeArgs adds the worktree args. here and an absolute path are on this Mac, so they also send the machine.
+// The daemon reads a worktree that starts with a slash as absolute. filepath.IsAbs says no to /work/acme-1 on Windows.
 func (it *itemFlags) worktreeArgs(c *cli, a map[string]any) error {
 	w := it.worktree
 	if strings.EqualFold(w, "here") {
@@ -184,7 +185,7 @@ func (it *itemFlags) worktreeArgs(c *cli, a map[string]any) error {
 	}
 	if w != "" {
 		a["worktree"] = w
-		if filepath.IsAbs(w) {
+		if filepath.IsAbs(w) || strings.HasPrefix(w, "/") {
 			if err := c.refuseFolder(); err != nil {
 				return err
 			}
