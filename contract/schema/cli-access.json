@@ -648,6 +648,11 @@
       "kind": "change"
     },
     {
+      "cli": "allowed",
+      "id": "project.artifacts",
+      "kind": "read"
+    },
+    {
       "cli": "excluded",
       "id": "project.catalogRefresh",
       "kind": "change",
@@ -682,6 +687,11 @@
       "cli": "allowed",
       "id": "project.review",
       "kind": "read"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setArtifacts",
+      "kind": "change"
     },
     {
       "cli": "allowed",
