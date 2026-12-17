@@ -253,6 +253,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 		}
 	}
 	var after int64
+	var told time.Time
 	for {
 		var done bool
 		if stream {
@@ -266,6 +267,7 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 			io.WriteString(c.out, l.Data)
 			after, done = l.Next, l.Done
 			if !done && l.Data == "" {
+				c.tellStall(ctx, cl, id, &told)
 				select {
 				case <-ctx.Done():
 					return interrupted()
@@ -301,6 +303,16 @@ func (c *cli) verifyFollow(ctx context.Context, cl verifyClient, a wire.VerifyRu
 		return &exitError{verifyExit(r), errSilent}
 	}
 	return c.verifyResult(r)
+}
+
+// tellStall prints one line to stderr when the run has a new stall mark. told is the start of the last mark that it printed.
+func (c *cli) tellStall(ctx context.Context, cl verifyClient, id string, told *time.Time) {
+	r, err := cl.run(ctx, id, 0)
+	if err != nil || !r.Stalled() || r.Stall.Since.Equal(*told) {
+		return
+	}
+	*told = r.Stall.Since
+	fmt.Fprintf(c.stderr(), "Verify: stalled on %s. %s\n", r.Machine, r.Stall.Hint)
 }
 
 // reportVerify reports the wait of a run: on another machine a remote span until the end, else the local queue
@@ -371,6 +383,14 @@ func (c *cli) verifyDirect(ctx context.Context, argv []string) error {
 	return &exitError{127, err}
 }
 
+// verifyState gives the state column of a run. A stalled run is "running, stalled".
+func verifyState(r wire.VerifyRun) string {
+	if r.Stalled() {
+		return "running, stalled"
+	}
+	return string(r.State)
+}
+
 func verifyDuration(ms int64) string {
 	d := time.Duration(ms) * time.Millisecond
 	if d < time.Second {
@@ -411,7 +431,7 @@ func (c *cli) verifyLs(ctx context.Context, args []string) error {
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	for _, r := range page.Runs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.State, r.Repo, r.Tool, verifyDuration(r.DurationMs), r.QueuedAt.Local().Format("Jan 2 15:04"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, verifyState(r), r.Repo, r.Tool, verifyDuration(r.DurationMs), r.QueuedAt.Local().Format("Jan 2 15:04"))
 	}
 	return tw.Flush()
 }
@@ -593,6 +613,10 @@ func (c *cli) verifyShow(ctx context.Context, args []string) error {
 	}
 	if r.Reason != "" {
 		fmt.Fprintf(c.out, "reason %s\n", r.Reason)
+	}
+	if r.Stalled() {
+		idle := time.Since(r.Stall.Since).Milliseconds()
+		fmt.Fprintf(c.out, "stalled since %s (%s) on %s: %s\n", r.Stall.Since.Local().Format("15:04"), verifyDuration(idle), r.Machine, r.Stall.Hint)
 	}
 	for _, t := range r.FailedTests {
 		fmt.Fprintf(c.out, "failed %s\n", t)

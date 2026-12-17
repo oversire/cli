@@ -25,6 +25,7 @@ type fakeVerifyDaemon struct {
 	answer  wire.VerifyRunAnswer
 	logs    []wire.VerifyLog
 	final   wire.VerifyRun
+	runs    []wire.VerifyRun // the answers of the run GETs before final, in order
 	load    wire.VerifyLoad
 	machine wire.VerifyMachineSettings
 	place   wire.VerifyPlacement
@@ -71,7 +72,15 @@ func (f *fakeVerifyDaemon) serve(t *testing.T, c *cli) {
 		_ = json.NewEncoder(w).Encode(f.place)
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.load) })
-	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(f.final) })
+	mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		run := f.final
+		if len(f.runs) > 0 {
+			run, f.runs = f.runs[0], f.runs[1:]
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(run)
+	})
 	mux.HandleFunc("GET /v1/verify/runs/{id}/log", func(w http.ResponseWriter, r *http.Request) {
 		if f.hold != nil {
 			f.asked <- struct{}{}
@@ -557,5 +566,66 @@ func TestVerifyBrokenErrorNamesEscape(t *testing.T) {
 	f.serve(t, c)
 	if err := c.verify(context.Background(), []string{"--", "x"}); err == nil || strings.Contains(err.Error(), "OVERSIRE_VERIFY") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func stalledRun() wire.VerifyRun {
+	since := time.Now().Add(-6 * time.Minute)
+	return wire.VerifyRun{ID: "vr_6", Repo: "o/r", Tool: "go test", Machine: "mbp", State: wire.VerifyRunning, QueuedAt: since,
+		Stall: &wire.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min. The screen is locked.", ScreenLocked: true}}
+}
+
+func TestVerifyShowPrintsTheStall(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	run := stalledRun()
+	(&fakeVerifyDaemon{final: run}).serve(t, c)
+	if err := c.verify(context.Background(), []string{"show", "vr_6"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "stalled since " + run.Stall.Since.Local().Format("15:04") + " (6m0s) on mbp: No output and no CPU for 5 min. The screen is locked.\n"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("%q", out)
+	}
+	// A run that ended shows no stall, also with an old mark.
+	out.Reset()
+	run.State = wire.VerifyPassed
+	c2, out2, _ := verifyCLI(t)
+	(&fakeVerifyDaemon{final: run}).serve(t, c2)
+	if err := c2.verify(context.Background(), []string{"show", "vr_6"}); err != nil || strings.Contains(out2.String(), "stalled") {
+		t.Fatalf("%v %q", err, out2)
+	}
+}
+
+func TestVerifyLsMarksAStalledRun(t *testing.T) {
+	c, out, _ := verifyCLI(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyRunsPage{Runs: []wire.VerifyRun{stalledRun()}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	if err := c.verify(context.Background(), []string{"ls"}); err != nil || !strings.Contains(out.String(), "vr_6  running, stalled  o/r") {
+		t.Fatalf("%v %q", err, out)
+	}
+}
+
+func TestVerifyStreamTellsTheStallOnce(t *testing.T) {
+	c, out, errOut := verifyCLI(t)
+	exit := 0
+	stalled := stalledRun()
+	f := &fakeVerifyDaemon{
+		answer: wire.VerifyRunAnswer{Answer: wire.VerifyRan, Waiter: "w1", Run: wire.VerifyRun{ID: "vr_6", State: wire.VerifyRunning}},
+		logs:   []wire.VerifyLog{{Data: "a\n", Next: 2}, {Next: 2}, {Next: 2}, {Data: "b\n", Next: 4, Done: true}},
+		runs:   []wire.VerifyRun{stalled, stalled},
+		final:  wire.VerifyRun{ID: "vr_6", State: wire.VerifyPassed, Exit: &exit},
+	}
+	f.serve(t, c)
+	if err := c.verify(context.Background(), []string{"--", "go", "test"}); err != nil {
+		t.Fatal(err)
+	}
+	line := "Verify: stalled on mbp. No output and no CPU for 5 min. The screen is locked.\n"
+	if out.String() != "a\nb\n" || strings.Count(errOut.String(), line) != 1 {
+		t.Fatalf("out %q err %q", out, errOut)
 	}
 }
