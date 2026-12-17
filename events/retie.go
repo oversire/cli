@@ -386,6 +386,9 @@ type Retier struct {
 	touched map[string]bool
 	first   time.Time
 	poke    chan struct{}
+
+	phaseVer int
+	phaseFn  PhaseFunc
 }
 
 func NewRetier(store *Store, member func() bool, statePath string, log *slog.Logger) *Retier {
@@ -420,6 +423,12 @@ func NewRetier(store *Store, member func() bool, statePath string, log *slog.Log
 				}
 			}
 		}))
+	return r
+}
+
+// WithPhases runs the phase pass one time on home when version is newer than the state file.
+func (r *Retier) WithPhases(version int, phase PhaseFunc) *Retier {
+	r.phaseVer, r.phaseFn = version, phase
 	return r
 }
 
@@ -494,10 +503,12 @@ func (r *Retier) Run(ctx context.Context) error {
 }
 
 type retieState struct {
-	Rules int `json:"rules"`
+	Rules  int `json:"rules"`
+	Phases int `json:"phases,omitempty"`
 }
 
-// fullPass runs RetieAll when the state file holds older rules. It tells if the state is current.
+// fullPass runs RetieAll when the state file holds older rules, then Rephase when it holds older phases.
+// The tie pass runs first, so the phase pass uses the new ties. It tells if the state is current.
 func (r *Retier) fullPass(ctx context.Context) bool {
 	var st retieState
 	if b, err := os.ReadFile(r.statePath); err == nil {
@@ -505,22 +516,47 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		r.log.Warn("events: read the tie state", "err", err)
 	}
-	if st.Rules >= agenttie.RulesVersion {
+	rulesNow, phasesNow := st.Rules, st.Phases
+	rulesOld := rulesNow < agenttie.RulesVersion
+	phaseOld := r.phaseVer > 0 && phasesNow < r.phaseVer
+	if !rulesOld && !phaseOld {
 		return true
 	}
-	start := time.Now()
-	res, err := r.store.RetieAll(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			r.log.Warn("events: tie all sessions again", "err", err)
+	if rulesOld {
+		start := time.Now()
+		res, err := r.store.RetieAll(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.log.Warn("events: tie all sessions again", "err", err)
+			}
+			return false
 		}
-		return false
+		r.log.Info("events: tied all sessions again", "rules", agenttie.RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
+			"usage", res.Usage, "took", time.Since(start).Round(time.Millisecond))
+		rulesNow = agenttie.RulesVersion
+		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
 	}
-	r.log.Info("events: tied all sessions again", "rules", agenttie.RulesVersion, "sessions", res.Sessions, "spans", res.Spans,
-		"usage", res.Usage, "took", time.Since(start).Round(time.Millisecond))
-	b, _ := json.Marshal(retieState{Rules: agenttie.RulesVersion})
+	if phaseOld {
+		start := time.Now()
+		res, err := r.store.Rephase(ctx, r.phaseFn)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.log.Warn("events: give all subagents their phase again", "err", err)
+			}
+			return false
+		}
+		r.log.Info("events: gave all subagents their phase again", "phases", r.phaseVer, "subagents", res.Subagents,
+			"usage", res.Usage, "spans", res.Spans, "took", time.Since(start).Round(time.Millisecond))
+		phasesNow = r.phaseVer
+		r.saveState(retieState{Rules: rulesNow, Phases: phasesNow})
+	}
+	return rulesNow >= agenttie.RulesVersion && (r.phaseVer == 0 || phasesNow >= r.phaseVer)
+}
+
+func (r *Retier) saveState(st retieState) {
+	b, _ := json.Marshal(st)
 	tmp := r.statePath + ".tmp"
-	err = os.MkdirAll(filepath.Dir(r.statePath), 0o700)
+	err := os.MkdirAll(filepath.Dir(r.statePath), 0o700)
 	if err == nil {
 		err = os.WriteFile(tmp, b, 0o600)
 	}
@@ -530,5 +566,4 @@ func (r *Retier) fullPass(ctx context.Context) bool {
 	if err != nil {
 		r.log.Warn("events: save the tie state", "err", err)
 	}
-	return true
 }

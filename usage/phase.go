@@ -28,6 +28,7 @@ var (
 	specCheckB = regexp.MustCompile(`(?i)\bspecs?\b.*\b(against|check)\b`)
 	reviewType = regexp.MustCompile(`(?i)review`)
 	reviewTask = regexp.MustCompile(`(?i)\breview\b`)
+	planTask   = regexp.MustCompile(`(?i)^\s*(plan(s|ning)?|design|specs?|research|settle)\b`)
 	workTask   = regexp.MustCompile(`(?i)\b(implement|work on|fix|build|add|make|change|refactor)\b`)
 	planRoles  = []string{"plan", "new", "refine", "enhance"}
 	workRoles  = []string{"work", "fix"}
@@ -41,6 +42,9 @@ var phaseRules = []phaseRule{
 	{"review", func(in PhaseInput) bool {
 		return in.Subagent && (reviewType.MatchString(in.AgentType) || reviewTask.MatchString(in.Task))
 	}, wire.UsageReview},
+	{"plan task", func(in PhaseInput) bool {
+		return in.Subagent && in.AgentType != "Explore" && planTask.MatchString(in.Task)
+	}, wire.UsagePlan},
 	{"explore in plan", func(in PhaseInput) bool {
 		return in.Subagent && in.AgentType == "Explore" && slices.Contains(planRoles, in.Role)
 	}, wire.UsagePlan},
@@ -55,6 +59,14 @@ var phaseRules = []phaseRule{
 		return slices.Contains(workRoles, in.Role) || in.ItemState == "started"
 	}, wire.UsageWork},
 	{"other", func(PhaseInput) bool { return true }, wire.UsageOther},
+}
+
+// PhaseRulesVersion grows when the rules change, so that home gives the stored rows the new phase one time.
+const PhaseRulesVersion = 2
+
+// SubagentPhase gives the phase of a subagent from its type, task and session role.
+func SubagentPhase(agentType, task, role string) wire.UsagePhase {
+	return Classify(PhaseInput{Subagent: true, AgentType: agentType, Task: task, Role: role})
 }
 
 // Classify gives the phase of the first rule that matches.

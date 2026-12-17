@@ -195,6 +195,40 @@ func TestRetierRunsAFullPassOnce(t *testing.T) {
 	}
 }
 
+func TestRetierRunsThePhasePassOnce(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	state := filepath.Join(t.TempDir(), "retie.json")
+	os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600)
+	s.AppendUsage(ctx, []wire.TokenUsage{
+		subUsage("claude:u1", "s1", "a1", "general-purpose", "Plan X-1", "plan", wire.UsageWork),
+	})
+	r := NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc)
+	r.wait, r.most = time.Millisecond, 10*time.Millisecond
+	runRetier(t, r, func() bool { return usageByID(t, s, "claude:u1").Phase == wire.UsagePlan })
+	b, _ := os.ReadFile(state)
+	if string(b) != `{"rules":2,"phases":2}` {
+		t.Fatalf("state %s", b)
+	}
+	// A second start with the same state runs no phase pass.
+	s.AppendUsage(ctx, []wire.TokenUsage{
+		subUsage("claude:u2", "s1", "a2", "general-purpose", "Plan X-2", "plan", wire.UsageWork),
+	})
+	stop := time.Now().Add(100 * time.Millisecond)
+	runRetier(t, NewRetier(s, func() bool { return false }, state, nil).WithPhases(2, phaseTestFunc),
+		func() bool { return time.Now().After(stop) })
+	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
+		t.Fatalf("a second phase pass: %+v", got)
+	}
+	// A member does not run the phase pass.
+	os.WriteFile(state, []byte(`{"rules":2,"phases":1}`), 0o600)
+	member := NewRetier(s, func() bool { return true }, state, nil).WithPhases(2, phaseTestFunc)
+	member.wait, member.most = time.Millisecond, 10*time.Millisecond
+	runRetier(t, member, func() bool { return false })
+	if got := usageByID(t, s, "claude:u2"); got.Phase != wire.UsageWork {
+		t.Fatalf("a member ran the phase pass: %+v", got)
+	}
+}
+
 func TestRetierTouchesSessionsOfNewRows(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	r := NewRetier(s, func() bool { return false }, filepath.Join(t.TempDir(), "retie.json"), nil)

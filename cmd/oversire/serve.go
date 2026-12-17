@@ -282,7 +282,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	ciIndex.Log = c.log
 	outbox := events.NewOutbox(rows, store, nil, c.log)
-	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log)
+	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log).
+		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
 	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
