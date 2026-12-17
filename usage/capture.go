@@ -49,6 +49,12 @@ type SessionLookup interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
+// SessionLinker is the part of the session book that links an Orca session to its vendor session id.
+type SessionLinker interface {
+	Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession
+	SetHarnessSession(id, harnessSession string) bool
+}
+
 type LedgerIndex interface {
 	BySession() (map[string][]ticket.SessionRecord, error)
 }

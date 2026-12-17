@@ -362,6 +362,63 @@ func (b *Book) SetAccount(id, account string) bool {
 	return true
 }
 
+// SetHarnessSession sets the vendor harness session id of an existing session that has none.
+// It makes no entry and sends no event: the id is not a state change. It gives false for an
+// unknown id, an empty id, or a session that already has one.
+func (b *Book) SetHarnessSession(id, harnessSession string) bool {
+	if id == "" || harnessSession == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	if !ok || e.s.HarnessSession != "" {
+		return false
+	}
+	e.s.HarnessSession = harnessSession
+	b.dirty = true
+	return true
+}
+
+// Unlinked gives the Orca sessions of harness with no vendor session id whose StartedAt is within
+// of at. A session with a nil StartedAt is skipped. OpenCode takes either harness name.
+func (b *Book) Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []wire.DaemonSession
+	for _, e := range b.byID {
+		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession != "" || e.s.StartedAt == nil {
+			continue
+		}
+		if !harnessSame(e.s.Harness, harness) {
+			continue
+		}
+		d := e.s.StartedAt.Sub(at)
+		if d < 0 {
+			d = -d
+		}
+		if d > within {
+			continue
+		}
+		out = append(out, copySession(e.s))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].StartedAt.Equal(*out[j].StartedAt) {
+			return out[i].StartedAt.Before(*out[j].StartedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// harnessSame tells whether two harness names are the same, with both OpenCode names as one family.
+func harnessSame(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return (a == "opencode" || a == "opencode2") && (b == "opencode" || b == "opencode2")
+}
+
 // ActionAuto is the send action of UpdateAuto. It is not a state change, so the row writers ignore it.
 const ActionAuto = "auto"
 

@@ -191,9 +191,15 @@ func harnessSessionOf(getenv func(string) string) harnessSession {
 	for _, p := range []struct{ harness, key string }{
 		{hooks.Claude{}.Name(), "CLAUDE_CODE_SESSION_ID"},
 		{hooks.Codex{}.Name(), "CODEX_THREAD_ID"},
+		{"omp", "PI_SESSION_ID"},
 	} {
 		if id := getenv(p.key); id != "" {
 			return harnessSession{harness: p.harness, id: id}
+		}
+	}
+	if raw := getenv("OMP_BASH_SESSION"); raw != "" {
+		if id, _, _ := strings.Cut(raw, "@"); id != "" {
+			return harnessSession{harness: "omp", id: id}
 		}
 	}
 	return harnessSession{}

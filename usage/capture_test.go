@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -135,8 +136,74 @@ func (m *memStore) UsageModel(_ context.Context, f events.UsageSumFilter) (strin
 
 type fakeBook map[string]wire.DaemonSession
 
-func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) { s, ok := b[id]; return s, ok }
-func (b fakeBook) Get(id string) (wire.DaemonSession, bool)       { s, ok := b[id]; return s, ok }
+func (b fakeBook) ByHarness(id string) (wire.DaemonSession, bool) {
+	if s, ok := b[id]; ok {
+		return s, true
+	}
+	for _, s := range b {
+		if s.HarnessSession == id {
+			return s, true
+		}
+	}
+	return wire.DaemonSession{}, false
+}
+
+func (b fakeBook) Get(id string) (wire.DaemonSession, bool) {
+	if s, ok := b[id]; ok {
+		return s, true
+	}
+	for _, s := range b {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return wire.DaemonSession{}, false
+}
+
+func (b fakeBook) Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession {
+	var out []wire.DaemonSession
+	for _, s := range b {
+		if s.Runtime != wire.RuntimeOrca || s.HarnessSession != "" || s.StartedAt == nil {
+			continue
+		}
+		if !fakeHarnessSame(s.Harness, harness) {
+			continue
+		}
+		d := s.StartedAt.Sub(at)
+		if d < 0 {
+			d = -d
+		}
+		if d > within {
+			continue
+		}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].StartedAt.Equal(*out[j].StartedAt) {
+			return out[i].StartedAt.Before(*out[j].StartedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (b fakeBook) SetHarnessSession(id, harnessSession string) bool {
+	for k, s := range b {
+		if (s.ID == id || s.ID == "" && k == id) && s.HarnessSession == "" {
+			s.HarnessSession = harnessSession
+			b[k] = s
+			return true
+		}
+	}
+	return false
+}
+
+func fakeHarnessSame(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return (a == "opencode" || a == "opencode2") && (b == "opencode" || b == "opencode2")
+}
 
 type fakeLedger map[string][]ticket.SessionRecord
 
@@ -184,8 +251,10 @@ func (r *rig) transcripts() []TranscriptHome {
 		{Harness: agentwire.OpenCode2, Home: r.openCodeDb}}
 }
 
-func (r *rig) capture() *Capture {
-	return NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Ledger: r.ledger, Places: r.places, Logins: r.logins,
+func (r *rig) capture() *Capture { return r.captureWith(r.book) }
+
+func (r *rig) captureWith(sessions SessionLookup) *Capture {
+	return NewCapture(CaptureOptions{Store: r.store, Sessions: sessions, Ledger: r.ledger, Places: r.places, Logins: r.logins,
 		Machine: "mini", Projects: r.root, StatePath: r.statePth, Transcripts: r.transcripts(), Backfill: 30 * 24 * time.Hour,
 		Clock: func() time.Time { return r.clock }})
 }

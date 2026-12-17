@@ -248,6 +248,31 @@ func TestFillTimeWithNoTokens(t *testing.T) {
 	}
 }
 
+func TestFillOMPTurnAfterLink(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Key: "work:CAR-18", Profile: "builder", Prompt: "Implement CAR-18 now", StartedAt: &started}
+	data := strings.ReplaceAll(fixtureText(t, "omp", "main.jsonl"), "<text>", "Implement CAR-18 now")
+	r.writeOMP(t, testOMPMain, data, fixtureMod)
+	s := r.book["pane-1"]
+	at := fixtureAt.Add(8 * time.Second)
+	d := draft(wire.KindTurnEnded, at, `{"turn":1,"tools":2,"durationSec":10}`)
+	r.capture().Fill(context.Background(), &d, s)
+	if got := r.book["pane-1"].HarnessSession; got != testOMPMain {
+		t.Fatalf("link %q", got)
+	}
+	got, _, ok := tokensOf(t, d)
+	if !ok || got != (wire.TokenCounts{Input: 155, Output: 32, CacheRead: 12, CacheWrite5m: 5, Reasoning: 5}) {
+		t.Fatalf("tokens %+v ok %v: %s", got, ok, d.Payload)
+	}
+	u := r.transcriptRow("omp:resp-1")
+	if u.Runtime != wire.RuntimeOrca || u.Agent != "builder" || u.Item != "CAR-18" || u.Role != "work" {
+		t.Fatalf("row %+v", u)
+	}
+}
+
 func TestFillNoSpansNoTime(t *testing.T) {
 	r := newRig(t)
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Minute), "/x"))

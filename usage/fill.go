@@ -23,7 +23,14 @@ const fillBudget = 2 * time.Second
 // A late or failed read leaves the tokens out.
 func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession) {
 	if s.HarnessSession == "" {
-		return
+		if s.Runtime != wire.RuntimeOrca || !isLinkHarness(s.Harness) {
+			return
+		}
+		id, ok := c.linkForWithin(ctx, s)
+		if !ok {
+			return
+		}
+		s.HarnessSession = id
 	}
 	pl := map[string]json.RawMessage{}
 	if len(d.Payload) > 0 && json.Unmarshal(d.Payload, &pl) != nil {

@@ -22,6 +22,13 @@ import (
 	"github.com/oversire/cli/update"
 )
 
+func TestMain(m *testing.M) {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PI_SESSION_ID", "OMP_BASH_SESSION", "OVERSIRE_SESSION"} {
+		os.Unsetenv(k)
+	}
+	os.Exit(m.Run())
+}
+
 type noRun struct{ calls [][]string }
 
 func (n *noRun) Run(_ context.Context, exe string, args []string, _ []byte) ([]byte, []byte, error) {
@@ -333,7 +340,11 @@ func TestHarnessSessionOf(t *testing.T) {
 		{nil, harnessSession{}},
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1"}, harnessSession{"claude", "c1"}},
 		{map[string]string{"CODEX_THREAD_ID": "x1"}, harnessSession{"codex", "x1"}},
+		{map[string]string{"PI_SESSION_ID": "o1"}, harnessSession{"omp", "o1"}},
+		{map[string]string{"OMP_BASH_SESSION": "o2@123"}, harnessSession{"omp", "o2"}},
+		{map[string]string{"PI_SESSION_ID": "o1", "OMP_BASH_SESSION": "o2@123"}, harnessSession{"omp", "o1"}},
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1", "CODEX_THREAD_ID": "x1"}, harnessSession{"claude", "c1"}},
+		{map[string]string{"CODEX_THREAD_ID": "x1", "PI_SESSION_ID": "o1"}, harnessSession{"codex", "x1"}},
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "x1"}, harnessSession{"codex", "x1"}},
 	} {
 		if got := harnessSessionOf(func(k string) string { return tc.env[k] }); got != tc.want {

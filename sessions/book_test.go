@@ -663,3 +663,66 @@ func TestBookByHarness(t *testing.T) {
 		t.Fatal("empty id found")
 	}
 }
+
+func TestBookSetHarnessSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	b, l := newBook(path)
+	b.Apply(orca("s", 0, wire.PhaseWorking))
+	b.Flush(at(Coalesce))
+	before := len(l.events)
+	if b.SetHarnessSession("unknown", "h1") {
+		t.Fatal("unknown id linked")
+	}
+	if b.SetHarnessSession("s", "") {
+		t.Fatal("empty harness session set")
+	}
+	if !b.SetHarnessSession("s", "h1") {
+		t.Fatal("empty harness session not set")
+	}
+	if b.SetHarnessSession("s", "h2") {
+		t.Fatal("set harness session changed")
+	}
+	if len(l.events) != before {
+		t.Fatal("a link sent an event")
+	}
+	if err := b.Save(true); err != nil {
+		t.Fatal(err)
+	}
+	c := NewBook("mini", path, nil, func() time.Time { return t0 })
+	if s, ok := c.Get("s"); !ok || s.HarnessSession != "h1" {
+		t.Fatalf("link after load: %+v %v", s, ok)
+	}
+}
+
+func TestBookUnlinked(t *testing.T) {
+	b, _ := newBook("")
+	st := wire.PhaseWorking
+	put := func(id, harness, runtime string, d time.Duration, hs string) {
+		p := Patch{ID: id, Source: SourceOrca, At: at(d), Runtime: &runtime, Harness: &harness, State: &st}
+		if hs != "" {
+			p.HarnessSession = ptr(hs)
+		}
+		b.Apply(p)
+	}
+	put("omp-close", "omp", wire.RuntimeOrca, time.Hour+10*time.Second, "")
+	put("omp-far", "omp", wire.RuntimeOrca, time.Hour+3*time.Minute, "")
+	put("omp-linked", "omp", wire.RuntimeOrca, time.Hour, "h1")
+	put("omp-oversire", "omp", wire.RuntimeOversire, time.Hour, "")
+	put("claude", "claude", wire.RuntimeOrca, time.Hour, "")
+	put("oc2", "opencode2", wire.RuntimeOrca, time.Hour-20*time.Second, "")
+	put("nil-start", "omp", wire.RuntimeOrca, time.Hour, "")
+	b.mu.Lock()
+	b.byID["nil-start"].s.StartedAt = nil
+	b.mu.Unlock()
+
+	got := b.Unlinked("omp", at(time.Hour), 2*time.Minute)
+	if len(got) != 1 || got[0].ID != "omp-close" {
+		t.Fatalf("ego: %+v", got)
+	}
+	for _, h := range []string{"opencode", "opencode2"} {
+		got = b.Unlinked(h, at(time.Hour), 2*time.Minute)
+		if len(got) != 1 || got[0].ID != "oc2" {
+			t.Fatalf("opencode (%s): %+v", h, got)
+		}
+	}
+}

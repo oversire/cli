@@ -501,6 +501,93 @@ func TestSyncTranscriptWithinMissing(t *testing.T) {
 	}
 }
 
+func TestCaptureLinksOMPOrcaSession(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Key: "work:CAR-18", Profile: "builder", Account: "omp:team", Prompt: "Build CAR-18", StartedAt: &started}
+	r.writeOMP(t, testOMPMain, fixtureText(t, "omp", "main.jsonl"), fixtureMod)
+	r.scan(r.capture(), false)
+	if got := r.book["pane-1"].HarnessSession; got != testOMPMain {
+		t.Fatalf("harness session %q", got)
+	}
+	u := r.transcriptRow("omp:resp-1")
+	if u.Runtime != wire.RuntimeOrca || u.Agent != "builder" || u.ObservedAccount != "omp:team" ||
+		u.Item != "CAR-18" || u.Role != "work" || u.Tie != wire.TieSession {
+		t.Fatalf("row %+v", u)
+	}
+}
+
+func TestCaptureLinkTieBreakByPrompt(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Prompt: "Deploy one", StartedAt: &started}
+	r.book["pane-b"] = wire.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Prompt: "Fix two", StartedAt: &started}
+	data := strings.ReplaceAll(fixtureText(t, "omp", "main.jsonl"), "<text>", "Deploy one now")
+	r.writeOMP(t, testOMPMain, data, fixtureMod)
+	r.scan(r.capture(), false)
+	if got := r.book["pane-a"].HarnessSession; got != testOMPMain {
+		t.Fatalf("matching session not linked: %q", got)
+	}
+	if got := r.book["pane-b"].HarnessSession; got != "" {
+		t.Fatalf("non-matching session linked: %q", got)
+	}
+}
+
+func TestCaptureLinkSkipsTwoCandidates(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Prompt: "Deploy one", StartedAt: &started}
+	r.book["pane-b"] = wire.DaemonSession{ID: "pane-b", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		Prompt: "Fix two", StartedAt: &started}
+	data := strings.ReplaceAll(fixtureText(t, "omp", "main.jsonl"), "<text>", "Something else")
+	r.writeOMP(t, testOMPMain, data, fixtureMod)
+	r.scan(r.capture(), false)
+	if r.book["pane-a"].HarnessSession != "" || r.book["pane-b"].HarnessSession != "" {
+		t.Fatalf("linked: %+v", r.book)
+	}
+	if len(r.store.rows) == 0 {
+		t.Fatal("no rows written without a link")
+	}
+}
+
+func TestCaptureLinkSkipsSubagent(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		StartedAt: &started}
+	r.writeOMPSub(t, testOMPMain, "Scout", fixtureText(t, "omp", "Scout.jsonl"), fixtureMod)
+	r.scan(r.capture(), false)
+	if got := r.book["pane-a"].HarnessSession; got != "" {
+		t.Fatalf("subagent linked to %q", got)
+	}
+}
+
+func TestCaptureLinkNoLinker(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["pane-a"] = wire.DaemonSession{ID: "pane-a", Harness: "omp", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		StartedAt: &started}
+	r.writeOMP(t, testOMPMain, fixtureText(t, "omp", "main.jsonl"), fixtureMod)
+	r.scan(r.captureWith(lookupOnly{r.book}), false)
+	if got := r.book["pane-a"].HarnessSession; got != "" {
+		t.Fatalf("linked without a linker: %q", got)
+	}
+	if len(r.store.rows) == 0 {
+		t.Fatal("no rows written")
+	}
+}
+
+type lookupOnly struct{ SessionLookup }
+
 func TestSyncTranscriptFinal(t *testing.T) {
 	for _, tc := range []struct {
 		final    string

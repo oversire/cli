@@ -176,6 +176,13 @@ func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript,
 		newKey = origin(t.Harness) + ":" + next.Session
 	}
 	root := c.rootOf(next)
+	lastPrompt := ""
+	for _, ev := range read.Events {
+		if ev.Type == agentwire.EventUser {
+			lastPrompt = ev.Text
+		}
+	}
+	c.link(t, next.Info, lastPrompt)
 	if c.skipVisor(ctx, root) {
 		c.storeTranscriptState(key, newKey, next)
 		c.dirty = true
@@ -259,6 +266,145 @@ func (c *Capture) rootOf(st transcriptState) string {
 		cur = parentSt
 	}
 	return cmp.Or(cur.Info.ID, st.Info.ID)
+}
+
+// isLinkHarness tells whether a harness can have an Orca session without a vendor session id
+// that the transcript can link to it.
+func isLinkHarness(harness string) bool {
+	switch agentwire.Harness(harness) {
+	case agentwire.OMP, agentwire.OpenCode, agentwire.OpenCode2:
+		return true
+	}
+	return false
+}
+
+// link finds the Orca session in the book for a main omp or OpenCode transcript when the book
+// does not know the vendor session id yet. One candidate links directly; two or more link only
+// when the book prompt is a prefix of lastPrompt and only one candidate matches.
+func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, lastPrompt string) (wire.DaemonSession, bool) {
+	if c.o.Sessions == nil || !isLinkHarness(string(t.Harness)) {
+		return wire.DaemonSession{}, false
+	}
+	id := cmp.Or(info.ID, transcriptSessionID(t))
+	if id == "" || info.Parent != "" || info.Root != "" && info.Root != id {
+		return wire.DaemonSession{}, false
+	}
+	if _, ok := c.o.Sessions.ByHarness(id); ok {
+		return wire.DaemonSession{}, false
+	}
+	linker, ok := c.o.Sessions.(SessionLinker)
+	if !ok {
+		return wire.DaemonSession{}, false
+	}
+	candidates := linker.Unlinked(string(t.Harness), info.Started, 2*time.Minute)
+	var matched []wire.DaemonSession
+	for _, s := range candidates {
+		if linkFolderMatch(s.Cwd, info.Cwd) {
+			matched = append(matched, s)
+		}
+	}
+	if len(matched) > 1 {
+		lastPrompt = wire.Clip(lastPrompt, wire.MaxSessionPrompt)
+		var keep []wire.DaemonSession
+		for _, s := range matched {
+			if strings.HasPrefix(lastPrompt, s.Prompt) {
+				keep = append(keep, s)
+			}
+		}
+		matched = keep
+	}
+	if len(matched) != 1 {
+		return wire.DaemonSession{}, false
+	}
+	s := matched[0]
+	if s.ID == "" || !linker.SetHarnessSession(s.ID, id) {
+		return wire.DaemonSession{}, false
+	}
+	s.HarnessSession = id
+	return s, true
+}
+
+// linkFolderMatch tells whether the transcript cwd is the session cwd or under it.
+func linkFolderMatch(sessionCwd, transcriptCwd string) bool {
+	if sessionCwd == "" || transcriptCwd == "" {
+		return false
+	}
+	a, b := filepath.Clean(sessionCwd), filepath.Clean(transcriptCwd)
+	if a == b {
+		return true
+	}
+	rel, err := filepath.Rel(a, b)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+// linkFor reads the recent transcripts of s's harness so that a new transcript can link to s in the book.
+// It gives the vendor session id of s when the book has one after the reads.
+func (c *Capture) linkFor(ctx context.Context, s wire.DaemonSession) (string, bool) {
+	if s.StartedAt == nil || !isLinkHarness(s.Harness) {
+		return "", false
+	}
+	h := agentwire.Harness(s.Harness)
+	home, ok := c.transcriptHome(h)
+	if !ok {
+		return "", false
+	}
+	list, err := agentwire.ListTranscripts(h, home, s.StartedAt.Add(-2*time.Minute))
+	if err != nil {
+		return "", false
+	}
+	c.mu.Lock()
+	c.load()
+	c.loadTools()
+	idx := c.index()
+	for _, t := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		key := transcriptStateKey(t)
+		st, ok := c.state.Transcripts[key]
+		quiet := !t.ModTime.IsZero() && c.o.Clock().Sub(t.ModTime) >= quietFor
+		if ok && !transcriptChanged(t, st) && !(quiet && !st.Done) {
+			continue
+		}
+		if err := c.processTranscript(ctx, t, idx, false, false); err != nil {
+			c.o.Log.Debug("usage: link transcript", "path", t.Path, "err", err)
+		}
+	}
+	c.saveLocked(true)
+	c.mu.Unlock()
+	if c.o.Sessions == nil {
+		return "", false
+	}
+	if cur, ok := c.o.Sessions.Get(s.ID); ok && cur.HarnessSession != "" {
+		return cur.HarnessSession, true
+	}
+	return "", false
+}
+
+// linkForWithin runs linkFor with the fill budget. A late read gives no link.
+func (c *Capture) linkForWithin(ctx context.Context, s wire.DaemonSession) (string, bool) {
+	type result struct {
+		id string
+		ok bool
+	}
+	done := make(chan result, 1)
+	c.inflight.Add(1)
+	go func() {
+		defer c.inflight.Done()
+		id, ok := c.linkFor(ctx, s)
+		done <- result{id, ok}
+	}()
+	select {
+	case r := <-done:
+		return r.id, r.ok
+	case <-c.o.After(fillBudget):
+		return "", false
+	case <-ctx.Done():
+		return "", false
+	}
 }
 
 // skipVisor tells that a session belongs to the oversire runtime and its rows come from its visor.
