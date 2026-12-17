@@ -18,7 +18,7 @@ import (
 	"testing"
 )
 
-// The CLI parity rule (OVERSIRE-652, "CLI parity" in the root CLAUDE.md): each daemon route and each
+// The CLI parity rule (OVERSIRE-652, "CLI parity" in the root AGENTS.md): each daemon route and each
 // app action has an `oversire` command, or a reason. The tables below hold the decisions.
 // A family file `<family>_test.go` fills the tables from init(), with the helpers.
 
