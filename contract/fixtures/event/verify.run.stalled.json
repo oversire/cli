@@ -1,0 +1,26 @@
+{
+  "seq": 515,
+  "id": "verify:vr_2c3d4e5f60718293:stalled:1",
+  "at": "2026-12-03T10:10:01Z",
+  "seenAt": "2026-12-03T10:10:02Z",
+  "kind": "verify.run.stalled",
+  "item": "OVERSIRE-633",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mbp",
+  "session": "work:OVERSIRE-633",
+  "actorType": "system",
+  "actor": "verify",
+  "via": "verify",
+  "summary": "Verify stalled: go test on mbp for 5m 0s, the screen is locked",
+  "payload": {
+    "run": "vr_2c3d4e5f60718293",
+    "repo": "oversire/cli",
+    "tool": "go test",
+    "machine": "mbp",
+    "requester": "mini",
+    "idleMs": 300000,
+    "screenLocked": true,
+    "episode": 1
+  }
+}

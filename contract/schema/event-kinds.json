@@ -3680,6 +3680,58 @@
       }
     },
     {
+      "kind": "verify.run.stalled",
+      "domain": "ci",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the tool, machine and idle time, never the command line or the output",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "requester": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "idleMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "screenLocked": {
+            "type": "boolean"
+          },
+          "episode": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "repo",
+          "tool",
+          "machine",
+          "idleMs",
+          "episode"
+        ]
+      }
+    },
+    {
       "kind": "verify.status.posted",
       "domain": "ci",
       "actorTypes": [

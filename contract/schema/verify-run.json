@@ -50,6 +50,29 @@
       ],
       "additionalProperties": false
     },
+    "VerifyStall": {
+      "description": "A running run with no output and no CPU time for a time. The machine that runs the command sets it, and removes it when output or CPU time comes again.",
+      "type": "object",
+      "properties": {
+        "since": {
+          "description": "The last output or CPU time of the command.",
+          "$ref": "#/$defs/Date"
+        },
+        "hint": {
+          "description": "The text for the user.",
+          "type": "string"
+        },
+        "screenLocked": {
+          "description": "macOS only: the screen of that machine was locked at the last check.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "since",
+        "hint"
+      ],
+      "additionalProperties": false
+    },
     "VerifyRun": {
       "description": "One run of a test command on a machine, a record of the ledger on the group home. command is on home and loopback answers only. An answer to another member drops it. The event rows carry no command line and no output.",
       "type": "object",
@@ -190,6 +213,10 @@
             "tool",
             "exit"
           ]
+        },
+        "stall": {
+          "description": "Only while state is running. A reader ignores it for another state.",
+          "$ref": "#/$defs/VerifyStall"
         }
       },
       "required": [
