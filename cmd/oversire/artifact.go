@@ -26,6 +26,9 @@ const artifactHelp = `  oversire artifact put <KEY> <dir> [--to T] [--name N] [-
                                                        list the artifacts of a ticket or a project; a name adds the versions
   oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
   oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
+  oversire artifact move --project P --to T [--json]
+                                                       move each artifact of a project to another target
+  oversire artifact move <KEY> <name> --to T [--json]  move one artifact to another target
   oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
@@ -38,6 +41,8 @@ const artifactUsage = `usage:
   oversire artifact ls <KEY> [<name>] [--project P] [--json]
   oversire artifact open <KEY> <name> [--local]
   oversire artifact publish <KEY> <name> [--json]
+  oversire artifact move --project P --to T [--json]
+  oversire artifact move <KEY> <name> --to T [--json]
   oversire artifact link <KEY> <name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
   oversire artifact shared <KEY> <name> [--json]
@@ -53,6 +58,11 @@ pending. The session of the agent comes only from --session or $CLAUDE_CODE_SESS
 ls lists the artifacts of a ticket, or of a project with --project. A name lists the versions and the copies too.
 open opens the published copy in the browser; --local opens the stable This Mac link.
 publish publishes the latest version again to its target; to a Claude account it makes a new offer.
+move moves the artifacts of a project (--project), or one artifact (<KEY> <name>), to another target: the daemon
+publishes the latest version again there (mac at once, trebi through the trebi CLI, claude:<name> as an offer that
+waits for the next Claude session), writes the link of the new target on the ticket, and keeps the old copies. A page
+that the new target cannot serve stays on its old target: the line says kept with the reason, and the exit code is 4.
+A bare claude is refused: a move has no session to name the account, so give claude:<name>.
 link reports the publish of the offered version: --claude is the slug of the claude.ai artifact or its URL, --version
 the version that the agent published (v3 or 3). --account names the Claude account that published; --bundle says that
 the agent published one bundle file of a static copy. A session on another account answers wrong_account (exit 4).
@@ -82,6 +92,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactOpen(ctx, args[1:])
 	case "publish":
 		return c.artifactPublish(ctx, args[1:])
+	case "move":
+		return c.artifactMove(ctx, args[1:])
 	case "link":
 		return c.artifactLink(ctx, args[1:])
 	case "pending":
@@ -303,6 +315,50 @@ func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 	return c.artifactAnswer(ans, *f.json, "Published")
 }
 
+// artifactMove runs `oversire artifact move --project P --to T` or `oversire artifact move <KEY> <name> --to T`.
+// The daemon publishes the latest version of each artifact on the new target. Exit 4 when at
+// least one artifact stays on its old target.
+func (c *cli) artifactMove(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact move")
+	to := f.fs.String("to", "", "the new target: mac, claude:<name> or trebi")
+	pos, err := f.parse(args)
+	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) == 1 || len(pos) > 2 {
+		return f.usage(artifactUsage, err)
+	}
+	if _, _, err := wire.ParseArtifactTarget(*to); err != nil {
+		return f.usage(artifactUsage, err)
+	}
+	in := wire.ArtifactMove{To: *to, Project: *f.project}
+	if len(pos) == 2 {
+		in.Key, in.Name = pos[0], pos[1]
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	res, err := d.ArtifactMove(ctx, in)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		if err := c.ciJSON(res); err != nil {
+			return err
+		}
+	} else {
+		for _, a := range res.Moved {
+			_, _ = fmt.Fprintf(c.out, "moved %s v%d of %s to %s\n", a.Artifact.Name, a.Version, a.Artifact.Key, artifact.TargetTitle(a.Artifact.Target))
+		}
+		for _, a := range res.Kept {
+			_, _ = fmt.Fprintf(c.out, "kept %s v%d of %s: %s\n", a.Artifact.Name, a.Version, a.Artifact.Key, a.Next.Reason)
+		}
+		_, _ = fmt.Fprintf(c.out, "%d moved, %d kept\n", len(res.Moved), len(res.Kept))
+	}
+	if len(res.Kept) > 0 {
+		return &exitError{4, errSilent}
+	}
+	return nil
+}
+
 // artifactLink runs `oversire artifact link <KEY> <name> --claude <slug|url> --version <v>`.
 // The session comes from --session or $CLAUDE_CODE_SESSION_ID only: a Codex thread is not a
 // Claude session. Exit 4 when the session runs another account than the target.
@@ -516,6 +572,13 @@ func (d daemonClient) ArtifactPublish(ctx context.Context, key, name, agent stri
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/publish", nil, &ans)
 	return ans, err
+}
+
+// ArtifactMove posts POST /v1/artifacts/move.
+func (d daemonClient) ArtifactMove(ctx context.Context, in wire.ArtifactMove) (wire.ArtifactMoveResult, error) {
+	var res wire.ArtifactMoveResult
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/move", in, &res)
+	return res, err
 }
 
 // ArtifactLink posts POST /v1/artifacts/{key}/{name}/link.

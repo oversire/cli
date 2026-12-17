@@ -21,6 +21,7 @@ func init() {
 	coverRoute("GET /v1/artifacts", "artifact ls")
 	coverRoute("GET /v1/artifacts/{key}/{name}", "artifact ls")
 	coverRoute("POST /v1/artifacts/{key}/{name}/publish", "artifact publish")
+	coverRoute("POST /v1/artifacts/move", "artifact move")
 	coverRoute("POST /v1/artifacts/{key}/{name}/link", "artifact link")
 	coverRoute("GET /v1/artifacts/pending", "artifact pending")
 	coverRoute("POST /v1/artifacts/{key}/{name}/shared", "artifact shared")
@@ -179,6 +180,77 @@ func TestArtifactPutExitFourWhenRefused(t *testing.T) {
 
 func TestArtifactPutUsage(t *testing.T) {
 	for _, args := range [][]string{{"put"}, {"put", "ACME-142"}, {"put", "ACME-142", "x", "y"}, {"put", "ACME-142", "x", "--to", "cloud"}, {"x"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// moveDaemon serves the fixture of a move with one moved and one kept artifact, and keeps the body.
+func moveDaemon(t *testing.T, c *cli, got *wire.ArtifactMove) {
+	t.Helper()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/artifacts/move" {
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(got)
+		_, _ = w.Write(artifactFixture(t, "artifact-move-result", "mixed"))
+	}))
+}
+
+func TestArtifactMoveCommand(t *testing.T) {
+	// The project form sends the project and the target.
+	c, out, _ := testCLI(t, "")
+	var got wire.ArtifactMove
+	moveDaemon(t, c, &got)
+	err := c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "trebi"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 4 {
+		t.Fatalf("exit %v", err)
+	}
+	if got != (wire.ArtifactMove{To: "trebi", Project: "ACME"}) {
+		t.Fatalf("body %#v", got)
+	}
+	want := "moved ui-preview v3 of ACME-142 to Trebi\nkept flow v2 of ACME-142: Trebi cannot serve a page that uses claude.use.\n1 moved, 1 kept\n"
+	if out.String() != want {
+		t.Fatalf("out %q", out.String())
+	}
+	// The one-artifact form sends the key and the name.
+	c, out, _ = testCLI(t, "")
+	var one wire.ArtifactMove
+	moveDaemon(t, c, &one)
+	if err := c.artifact(context.Background(), []string{"move", "ACME-142", "ui-preview", "--to", "mac"}); !errors.As(err, &e) || e.code != 4 {
+		t.Fatalf("exit %v", err)
+	}
+	if one != (wire.ArtifactMove{To: "mac", Key: "ACME-142", Name: "ui-preview"}) {
+		t.Fatalf("body %#v", one)
+	}
+	if out.String() != want {
+		t.Fatalf("out %q", out.String())
+	}
+	// --json prints the result; a kept artifact still gives exit 4.
+	c, out, _ = testCLI(t, "")
+	moveDaemon(t, c, &got)
+	err = c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "trebi", "--json"})
+	if !errors.As(err, &e) || e.code != 4 {
+		t.Fatalf("json exit %v", err)
+	}
+	var res wire.ArtifactMoveResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || len(res.Moved) != 1 || len(res.Kept) != 1 {
+		t.Fatalf("%v %s", err, out.String())
+	}
+}
+
+func TestArtifactMoveUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"move"}, {"move", "--to", "mac"}, {"move", "--project", "ACME"}, {"move", "--project", "ACME", "ACME-142", "ui-preview", "--to", "mac"},
+		{"move", "ACME-142", "--to", "mac"}, {"move", "ACME-142", "a", "b", "--to", "mac"}, {"move", "--project", "ACME", "--to", "cloud"},
+	} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
 		var e *exitError

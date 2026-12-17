@@ -20,6 +20,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
 		{Pattern: "GET /v1/artifacts/{key}/{name}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/shared", Access: server.Member, Handle: s.sharedRoute},
@@ -63,6 +64,19 @@ func (s *Service) detailRoute(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
 	ans, err := s.Publish(r.Context(), r.PathValue("key"), r.PathValue("name"), r.Header.Get(server.AgentHeader))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, ans)
+}
+
+func (s *Service) moveRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactMove
+	if !server.Decode(w, r, maxPutBody, "artifact move", &in) {
+		return
+	}
+	ans, err := s.Move(r.Context(), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return

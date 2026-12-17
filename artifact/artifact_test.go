@@ -397,6 +397,7 @@ func TestRoutes(t *testing.T) {
 	want := map[string]server.Access{
 		"POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{key}/{name}": server.Member,
 		"POST /v1/artifacts/{key}/{name}/publish": server.Member, "GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+		"POST /v1/artifacts/move":              server.Member,
 		"POST /v1/artifacts/{key}/{name}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,
 		"POST /v1/artifacts/{key}/{name}/shared": server.Member,
 	}

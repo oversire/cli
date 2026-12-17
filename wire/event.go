@@ -150,6 +150,7 @@ const (
 	KindReviewReady        = "review.ready"
 	KindArtifactWaiting    = "artifact.waiting"
 	KindArtifactShared     = "artifact.shared"
+	KindArtifactMoved      = "artifact.moved"
 	KindPromptSubmitted    = "prompt.submitted"
 	KindQuestionAnswered   = "question.answered"
 	KindReviewSubmitted    = "review.submitted"
