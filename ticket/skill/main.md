@@ -61,3 +61,13 @@ Then run `oversire ticket skill <command>` and do its steps.
 {{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.
 - In commit messages, add the trailer line `Item: <KEY>`, unless the repository has a different rule.
+
+## Artifacts
+
+- Save each page, preview or report of a ticket with `oversire artifact put <KEY> <dir> [--name N]`. Do not publish it with another tool first.
+- `put` prints a JSON object. Do what its `next` says. `done`: give the user the link. `publish_with_mcp`: call the claude-artifacts tool `tool` with `files`, `slug` and `base_version`, then run the `then` command with the slug and the version that the tool gave. `wrong_account` or `waiting`: OverSire keeps the bundle, and a session on the account of the project publishes it later; tell the user. `refused`: tell the user the `reason`.
+- If you do not have the claude-artifacts tools, do not try another way. The artifact waits.
+- `unchecked: true`: OverSire does not know the account of this session. Publish, and tell the user that the account is not checked.
+{{if eq .Harness "claude" -}}
+- At the start of this session, run `oversire artifact pending --json` one time. Publish each item with `next` = `publish_with_mcp` as above.
+{{- end}}

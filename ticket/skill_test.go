@@ -214,6 +214,33 @@ func TestMainBodyHasNoVendorSkillLoad(t *testing.T) {
 	}
 }
 
+func TestMainBodyHasArtifactRules(t *testing.T) {
+	b, _ := NewSkill().Body("", Context{Harness: "codex"})
+	for _, want := range []string{"oversire artifact put", "publish_with_mcp", "`then`"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("main body has no %q", want)
+		}
+	}
+}
+
+func TestMainBodyTellsClaudeToRunPending(t *testing.T) {
+	s := NewSkill()
+	claude, err := s.Body("", Context{Harness: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(claude, "At the start of this session, run `oversire artifact pending --json` one time.") {
+		t.Error("the claude body does not run pending")
+	}
+	codex, err := s.Body("", Context{Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(codex, "oversire artifact pending") {
+		t.Error("the codex body runs pending")
+	}
+}
+
 func TestShipBodyOrder(t *testing.T) {
 	b, err := NewSkill().Body("ship", Context{Session: "s1"})
 	if err != nil {
