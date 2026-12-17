@@ -135,6 +135,7 @@ const (
 	KindSessionStarted     = "session.started"
 	KindSessionEnded       = "session.ended"
 	KindSessionClaimed     = "session.claimed"
+	KindSessionAccountSet  = "session.account_set"
 	KindTurnStarted        = "turn.started"
 	KindTurnEnded          = "turn.ended"
 	KindHooksRepaired      = "hooks.repaired"

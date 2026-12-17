@@ -32,6 +32,12 @@ type Events interface {
 	Add(session string, d wire.EventDraft)
 }
 
+// AccountLookup gives the Claude account of a harness session: its name, its source
+// (cli or defined), and whether the session has one.
+type AccountLookup interface {
+	Account(harnessSession string) (account, source string, ok bool)
+}
+
 // Deps are the parts that the daemon gives to the artifact service.
 type Deps struct {
 	Root     string
@@ -41,6 +47,7 @@ type Deps struct {
 	Web      func() string
 	App      AppCaller
 	Events   Events
+	Accounts AccountLookup
 	Notify   func(msg any)
 	Clock    func() time.Time
 	MaxBytes int64

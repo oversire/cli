@@ -188,6 +188,7 @@ Usage:
   oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
+  oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
   oversire agent ls [--json]                           list the agents and their accounts
   oversire agent show NAME [--json]                    show an agent, its command and the keys of its env

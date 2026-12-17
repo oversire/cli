@@ -40,6 +40,7 @@ const sessionUsage = `usage:
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
   oversire session keep-going <id|KEY> [on|off] [--json]
+  oversire session account <id> [<name>]
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
@@ -47,6 +48,8 @@ ls takes the local daemon. With --machine M for another machine, the app on this
 start, send, reveal, history, tail and result are app actions: the app on this Mac runs them. start and send run
 only when a human runs the command.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
+account records the Claude account of a session that no OverSire launch recorded, or shows it. The name is the
+part after claude:, for example btd.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 // sessionClient calls the session routes of the local daemon. A missing daemon gives exit code 3.
@@ -152,6 +155,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionResult(ctx, args[1:])
 	case "keep-going":
 		return c.sessionKeepGoing(ctx, args[1:])
+	case "account":
+		return c.sessionAccount(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown session command %q\n%s", args[0], sessionUsage)}
 }
@@ -677,6 +682,47 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	return nil
 }
 
+// sessionAccount records the explicit Claude account of a session, or shows the account of a
+// session. The session is a harness session id, as $CLAUDE_CODE_SESSION_ID gives it.
+func (c *cli) sessionAccount(ctx context.Context, args []string) error {
+	fs := sessionFlags("account")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		return sessionUsageErr(nil)
+	}
+	if len(pos) == 2 {
+		if err := wire.CheckAccountName(pos[1]); err != nil {
+			return &exitError{2, err}
+		}
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	path := "/v1/session-accounts/" + url.PathEscape(pos[0])
+	if len(pos) == 2 {
+		var rec wire.SessionAccount
+		if err := s.call(ctx, http.MethodPut, path, map[string]string{"account": pos[1]}, &rec); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "Recorded %s (%s) for %s.\n", rec.Account, rec.Source, rec.Session)
+		return nil
+	}
+	var rec wire.SessionAccount
+	if err := s.call(ctx, http.MethodGet, path, nil, &rec); err != nil {
+		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
+			fmt.Fprintln(c.out, "Not recorded.")
+			return &exitError{1, errSilent}
+		}
+		return err
+	}
+	fmt.Fprintf(c.out, "%s (%s)\n", rec.Account, rec.Source)
+	return nil
+}
+
 func init() {
 	addFamily(family{name: "session", order: 300, usage: sessionHelp, run: (*cli).session})
 }
@@ -703,4 +749,5 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        act on the end-of-turn result of the session of an item
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
+  oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
 `

@@ -92,6 +92,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	email, _, _ := c.cmds.Run(ctx, "git", []string{"config", "--global", "user.email"}, nil)
 	capt := capture.NewWriter(rows, places, book, cfg.Machine(), strings.TrimSpace(string(email)), c.log)
 	updates.WithEvents(capt)
+	// The explicit Claude accounts of the sessions. The artifact router asks them.
+	accounts := sessions.NewAccounts(filepath.Join(data, "session-accounts.json"), book, time.Now).WithEvents(capt)
 	watch := hooks.NewWatch(time.Now)
 	sessionRows := capture.NewSessionRows(capt)
 	// The agent accounts of this machine. The tap must be in before the Boot of the visor runtime.
@@ -363,11 +365,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
-		Web: web.Get, App: appCalls, Events: capt, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now})
+		Web: web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now})
 	if err != nil {
 		return nil, err
 	}
 	srv.Handle(artifactSvc.Routes()...)
+	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log

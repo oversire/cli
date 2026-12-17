@@ -28,6 +28,8 @@ func init() {
 	coverRoute("GET /v1/questions/{id}/given", "question show")
 	coverRoute("POST /v1/questions/{id}/hold", "question hold")
 	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
+	coverRoute("PUT /v1/session-accounts/{session}", "session account")
+	coverRoute("GET /v1/session-accounts/{session}", "session account")
 
 	coverAction("question.list", "question ls")
 	coverAction("question.answer", "question answer")
@@ -552,5 +554,50 @@ func TestSessionKeepGoingShow(t *testing.T) {
 	out.Reset()
 	if err := c.dispatch(context.Background(), []string{"session", "keep-going", "s3"}); err != nil || !strings.Contains(out.String(), "Keep going is on for s3.") {
 		t.Fatal(err, out)
+	}
+}
+
+func TestSessionAccountRecordAndShow(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	d := &sesDaemon{routes: map[string]func(w http.ResponseWriter, r *http.Request){
+		"PUT /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(wire.SessionAccount{Session: "h1", Account: "btd", Source: "cli", At: time.Now()})
+		},
+		"GET /v1/session-accounts/h1": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(wire.SessionAccount{Session: "h1", Account: "btd", Source: "defined", At: time.Now()})
+		},
+		"GET /v1/session-accounts/none": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": "No account is recorded for none."})
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "account", "h1", "btd"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.last() != `PUT /v1/session-accounts/h1 {"account":"btd"}` || out.String() != "Recorded btd (cli) for h1.\n" {
+		t.Fatalf("%s %q", d.last(), out)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "account", "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "btd (defined)\n" {
+		t.Fatalf("show %q", out)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "account", "none"}); exitCode(err) != 1 || out.String() != "Not recorded.\n" {
+		t.Fatalf("not recorded %d %q", exitCode(err), out)
+	}
+	for _, bad := range []string{"claude:btd", "BTD", ""} {
+		if err := c.dispatch(context.Background(), []string{"session", "account", "h1", bad}); exitCode(err) != 2 {
+			t.Fatalf("%q: exit %d", bad, exitCode(err))
+		}
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "account"}); exitCode(err) != 2 {
+		t.Fatalf("usage: exit %d", exitCode(err))
+	}
+	if err := c.dispatch(context.Background(), []string{"session", "account", "h1", "btd", "extra"}); exitCode(err) != 2 {
+		t.Fatalf("extra: exit %d", exitCode(err))
 	}
 }
