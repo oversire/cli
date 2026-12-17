@@ -15,7 +15,7 @@
       "type": "string", "minLength": 1
     },
     "AgentSpanSource": {
-      "description": "Where the span comes from: transcript, hook or daemon. Open set.",
+      "description": "Where the span comes from: transcript, hook or daemon. transcript is a vendor session file (Claude transcript, Codex rollout, omp session file, OpenCode database). Open set.",
       "type": "string", "minLength": 1
     },
     "AgentSpanTie": {
@@ -39,7 +39,7 @@
       "description": "One stretch of time of one agent. A span inside another span of the same agent takes that time from it.",
       "type": "object",
       "properties": {
-        "id": { "description": "<origin>:<native id>. claude: a transcript span, hook: a hook span, cmd: a command report, visor: a visor span. A repeat id is not a new row.", "type": "string", "pattern": "^[a-z]+:\\S+$" },
+        "id": { "description": "<origin>:<native id>. claude: a Claude transcript span, codex, omp, opencode: a span of a vendor session file (both OpenCode harnesses use opencode), hook: a hook span, cmd: a command report, visor: a visor span. A repeat id is not a new row.", "type": "string", "pattern": "^[a-z]+:\\S+$" },
         "start": { "$ref": "#/$defs/Date" },
         "end": { "description": "Not before start.", "$ref": "#/$defs/Date" },
         "machine": { "$ref": "daemon.json#/$defs/MachineName" },

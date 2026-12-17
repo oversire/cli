@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/agenttime"
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
@@ -16,8 +18,8 @@ import (
 const fillBudget = 2 * time.Second
 
 // Fill adds time and tokens to a turn.ended, subagent.ended or session.ended draft. The time comes from the
-// spans of the session; it needs only the harness session. A Claude session gives its token counts from the
-// transcript. A session of the oversire runtime also gives them from its visor rows.
+// spans of the session; it needs only the harness session. Claude, Codex, omp and OpenCode sessions give their
+// token counts from their transcripts. A session of the oversire runtime also gives them from its visor rows.
 // A late or failed read leaves the tokens out.
 func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSession) {
 	if s.HarnessSession == "" {
@@ -53,14 +55,23 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 		return
 	}
 	claude := s.Harness == digest.Claude
+	reader := claude || c.hasTranscriptHome(s.Harness)
 	visor := s.Runtime == wire.RuntimeOversire
 	// The queued hook spans go to held first, so that the read of the transcript can adopt them.
 	c.flushSpans(ctx)
-	synced, fromVisor := false, !claude
-	if claude {
+	synced, fromVisor := false, visor && !reader
+	switch {
+	case claude:
 		ok, missing := c.syncWithin(ctx, s.HarnessSession, final)
 		fromVisor = visor && missing
 		synced = ok || fromVisor
+	case reader:
+		ok, _ := c.syncTranscriptWithin(ctx, s.Harness, s.HarnessSession, final)
+		fromVisor = visor
+		synced = ok || visor
+	default:
+		fromVisor = visor
+		synced = visor
 	}
 	c.writeHeld(ctx)
 	changed := false
@@ -68,7 +79,7 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 		pl["time"], _ = json.Marshal(t)
 		changed = true
 	}
-	if (claude || visor) && (!claude || synced) && c.fillTokens(ctx, pl, d.Kind, f, s, fromVisor) {
+	if (reader || visor) && (!reader || synced) && c.fillTokens(ctx, pl, d.Kind, f, s, fromVisor) {
 		changed = true
 	}
 	if !changed {
@@ -150,6 +161,27 @@ func (c *Capture) syncWithin(ctx context.Context, session, final string) (ok, mi
 			c.o.Log.Debug("usage: sync before an event", "err", err)
 		}
 		return err == nil, errors.Is(err, digest.ErrNoSession)
+	case <-c.o.After(fillBudget):
+		return false, false
+	case <-ctx.Done():
+		return false, false
+	}
+}
+
+// syncTranscriptWithin reads the stored transcript of a session. missing tells that the session has no transcript.
+func (c *Capture) syncTranscriptWithin(ctx context.Context, harness, session, final string) (ok, missing bool) {
+	done := make(chan error, 1)
+	c.inflight.Add(1)
+	go func() {
+		defer c.inflight.Done()
+		done <- c.SyncTranscript(ctx, harness, session, final)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			c.o.Log.Debug("usage: sync transcript before an event", "err", err)
+		}
+		return err == nil, errors.Is(err, agentwire.ErrNoTranscript)
 	case <-c.o.After(fillBudget):
 		return false, false
 	case <-ctx.Done():

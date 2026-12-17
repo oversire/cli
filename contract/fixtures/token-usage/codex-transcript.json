@@ -1,0 +1,24 @@
+{
+  "id": "codex:resp-1",
+  "at": "2026-12-17T10:00:02Z",
+  "machine": "mbp",
+  "harness": "codex",
+  "model": "gpt-5.5-codex",
+  "session": "01a2796a-dce3-7a93-9ece-94c8a30e57b6",
+  "phase": "work",
+  "tokens": {
+    "input": 1000,
+    "output": 100,
+    "cacheRead": 200,
+    "cacheWrite5m": 50,
+    "cacheWrite1h": 0,
+    "reasoning": 20
+  },
+  "runtime": "orca",
+  "agent": "builder",
+  "role": "work",
+  "item": "CAR-18",
+  "project": "carromator",
+  "repo": "carromator",
+  "tie": "worktree"
+}

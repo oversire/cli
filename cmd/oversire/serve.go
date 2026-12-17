@@ -127,7 +127,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	files := questions.NewFiles(filepath.Join(userHome, ".claude", "projects"), screen)
 	usageCapture := usage.NewCapture(usage.CaptureOptions{Store: rows, Sessions: book, Ledger: c.ledger(), Places: places, Logins: accBook,
 		Machine: cfg.Machine(), Projects: filepath.Join(userHome, ".claude", "projects"), ClaudeJSON: filepath.Join(userHome, ".claude.json"),
-		StatePath: filepath.Join(data, "usage-state.json"), Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
+		Transcripts: []usage.TranscriptHome{{Harness: agentwire.Codex}, {Harness: agentwire.OMP}, {Harness: agentwire.OpenCode2}},
+		StatePath:   filepath.Join(data, "usage-state.json"), Backfill: 30 * 24 * time.Hour, Visor: local.SessionUsage(), Log: c.log})
 	capt.WithTokens(usageCapture)
 	local.OnUsage(usageCapture)
 	apStore := approve.NewStore(c.paths.Approvals(), time.Now)

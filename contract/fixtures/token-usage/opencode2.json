@@ -1,0 +1,24 @@
+{
+  "id": "opencode:msg_asst1",
+  "at": "2026-12-17T10:00:03Z",
+  "machine": "mbp",
+  "harness": "opencode2",
+  "model": "model-a",
+  "session": "ses_main",
+  "phase": "work",
+  "tokens": {
+    "input": 100,
+    "output": 20,
+    "cacheRead": 10,
+    "cacheWrite5m": 5,
+    "cacheWrite1h": 0,
+    "reasoning": 4
+  },
+  "runtime": "orca",
+  "agent": "builder",
+  "role": "work",
+  "item": "CAR-18",
+  "project": "carromator",
+  "repo": "carromator",
+  "tie": "worktree"
+}

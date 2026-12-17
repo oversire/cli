@@ -55,7 +55,7 @@
       "description": "The usage of one model message. For a harness with no message id: one model of one turn.",
       "type": "object",
       "properties": {
-        "id": { "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. A repeat id is not a new row.", "type": "string", "minLength": 1 },
+        "id": { "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. Codex, omp and OpenCode rows use the message id of the session file. Both OpenCode harnesses use the prefix opencode. A repeat id is not a new row.", "type": "string", "minLength": 1 },
         "at": { "description": "The time of the message.", "$ref": "#/$defs/Date" },
         "machine": { "$ref": "daemon.json#/$defs/MachineName" },
         "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },

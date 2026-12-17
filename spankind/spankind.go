@@ -57,15 +57,7 @@ func (k Tools) Tool(harness, cwd, name string, input json.RawMessage) (wire.Span
 		return wire.SpanTool, "edit", name
 	}
 	if server, ok := mcpServer(name); ok {
-		switch {
-		case strings.HasPrefix(server, "claude_ai_"):
-			return wire.SpanRemote, "mcp", name
-		case strings.HasPrefix(server, "plugin_"):
-			return wire.SpanTool, "mcp", name
-		case k.Remote != nil && k.Remote(server, cwd):
-			return wire.SpanRemote, "mcp", name
-		}
-		return wire.SpanTool, "mcp", name
+		return k.mcpKind(server, cwd, name)
 	}
 	switch kind := agentwire.ClassifyTool(name); kind {
 	case agentwire.ToolExec:
@@ -73,6 +65,65 @@ func (k Tools) Tool(harness, cwd, name string, input json.RawMessage) (wire.Span
 	default:
 		return wire.SpanTool, string(kind), name
 	}
+}
+
+// Event puts a stored-transcript tool event into a kind. subAgent marks a tool that starts or waits on a subagent.
+func (k Tools) Event(harness, cwd string, t agentwire.ToolEvent, subAgent bool) (wire.SpanKind, string, string) {
+	if subAgent {
+		return wire.SpanSubagent, "", t.Name
+	}
+	if r, ok := agentwire.Hooks(agentwire.Harness(harness)); ok {
+		if r.Question(t.Name) {
+			return wire.SpanYou, "question", t.Name
+		}
+		if r.Plan != "" && t.Name == r.Plan {
+			return wire.SpanYou, "plan", t.Name
+		}
+	}
+	switch t.Kind {
+	case agentwire.ToolExec:
+		command := t.Input
+		if strings.HasPrefix(strings.TrimSpace(command), "{") {
+			var in struct {
+				Command string `json:"command"`
+			}
+			_ = json.Unmarshal([]byte(command), &in)
+			command = in.Command
+		}
+		if strings.TrimSpace(command) == "" {
+			return wire.SpanMachine, "other", t.Name
+		}
+		return CommandKind(command)
+	case agentwire.ToolMCP:
+		server := t.Server
+		if server == "" {
+			server, _ = mcpServer(t.Name)
+		}
+		return k.mcpKind(server, cwd, t.Name)
+	case agentwire.ToolSearch:
+		switch strings.ToLower(t.Name) {
+		case "web_search", "websearch", "webfetch":
+			return wire.SpanRemote, "web", t.Name
+		}
+	case agentwire.ToolEdit:
+		if t.Name == "fileChange" {
+			return wire.SpanTool, "edit", t.Name
+		}
+	}
+	return wire.SpanTool, string(t.Kind), t.Name
+}
+
+// mcpKind puts a call of an MCP server into a kind.
+func (k Tools) mcpKind(server, cwd, name string) (wire.SpanKind, string, string) {
+	switch {
+	case strings.HasPrefix(server, "claude_ai_"):
+		return wire.SpanRemote, "mcp", name
+	case strings.HasPrefix(server, "plugin_"):
+		return wire.SpanTool, "mcp", name
+	case k.Remote != nil && k.Remote(server, cwd):
+		return wire.SpanRemote, "mcp", name
+	}
+	return wire.SpanTool, "mcp", name
 }
 
 // mcpServer gives the server of an MCP tool name: mcp__<server>__<tool> (Claude) or mcp:<server>/<tool> (Codex).

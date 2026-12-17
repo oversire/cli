@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -102,6 +104,7 @@ func (m *memStore) match(f events.UsageSumFilter) []wire.TokenUsage {
 		case r.Session != f.Session:
 		case f.Subagent == "" && r.Subagent != "":
 		case f.Subagent != "" && f.Subagent != "*" && r.Subagent != f.Subagent:
+		case f.Runtime != "" && r.Runtime != f.Runtime:
 		case !f.Since.IsZero() && r.At.Before(f.Since):
 		case !f.Until.IsZero() && !r.At.Before(f.Until):
 		default:
@@ -155,26 +158,36 @@ func (l fakeLogins) LoginAccount(harness, home string) (string, bool) {
 }
 
 type rig struct {
-	t        *testing.T
-	root     string
-	store    *memStore
-	book     fakeBook
-	ledger   fakeLedger
-	places   *fakePlaces
-	logins   fakeLogins
-	clock    time.Time
-	statePth string
+	t          *testing.T
+	root       string
+	store      *memStore
+	book       fakeBook
+	ledger     fakeLedger
+	places     *fakePlaces
+	logins     fakeLogins
+	clock      time.Time
+	statePth   string
+	codexHome  string
+	ompHome    string
+	openCodeDb string
 }
 
 func newRig(t *testing.T) *rig {
 	dir := t.TempDir()
 	return &rig{t: t, root: filepath.Join(dir, "projects"), store: &memStore{}, book: fakeBook{}, ledger: fakeLedger{},
-		places: &fakePlaces{}, logins: fakeLogins{}, clock: now, statePth: filepath.Join(dir, "usage-state.json")}
+		places: &fakePlaces{}, logins: fakeLogins{}, clock: now, statePth: filepath.Join(dir, "usage-state.json"),
+		codexHome: filepath.Join(dir, "codex"), ompHome: filepath.Join(dir, "omp"), openCodeDb: filepath.Join(dir, "opencode")}
+}
+
+func (r *rig) transcripts() []TranscriptHome {
+	return []TranscriptHome{{Harness: agentwire.Codex, Home: r.codexHome}, {Harness: agentwire.OMP, Home: r.ompHome},
+		{Harness: agentwire.OpenCode2, Home: r.openCodeDb}}
 }
 
 func (r *rig) capture() *Capture {
 	return NewCapture(CaptureOptions{Store: r.store, Sessions: r.book, Ledger: r.ledger, Places: r.places, Logins: r.logins,
-		Machine: "mini", Projects: r.root, StatePath: r.statePth, Backfill: 30 * 24 * time.Hour, Clock: func() time.Time { return r.clock }})
+		Machine: "mini", Projects: r.root, StatePath: r.statePth, Transcripts: r.transcripts(), Backfill: 30 * 24 * time.Hour,
+		Clock: func() time.Time { return r.clock }})
 }
 
 func line(session, id string, out int, at time.Time, cwd string) string {

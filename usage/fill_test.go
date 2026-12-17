@@ -113,12 +113,12 @@ func TestFillBudget(t *testing.T) {
 func TestFillSkipsOtherHarness(t *testing.T) {
 	r := newRig(t)
 	r.write("-p/"+sess+".jsonl", now.Add(-time.Hour), line(sess, "m1", 5, now.Add(-time.Minute), "/x"))
-	codex := claudeSession
-	codex.Harness = "codex"
+	pi := claudeSession
+	pi.Harness = "pi"
 	d := draft(wire.KindSessionEnded, now, `{"turns":1}`)
-	r.capture().Fill(context.Background(), &d, codex)
+	r.capture().Fill(context.Background(), &d, pi)
 	if _, _, ok := tokensOf(t, d); ok || len(r.store.rows) != 0 {
-		t.Fatalf("a codex session has no transcript read: %s", d.Payload)
+		t.Fatalf("a pi session has no transcript read: %s", d.Payload)
 	}
 	nohs := claudeSession
 	nohs.HarnessSession = ""
@@ -127,6 +127,24 @@ func TestFillSkipsOtherHarness(t *testing.T) {
 	r.capture().Fill(context.Background(), &other, claudeSession)
 	if _, _, ok := tokensOf(t, other); ok || len(r.store.rows) != 0 {
 		t.Fatalf("other kinds and sessions with no id pass: %s", other.Payload)
+	}
+}
+
+func TestFillCodexTurnTokens(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	r.writeCodex(t, "2026-12-17T10-00-00", testCodexMain, fixtureText(t, "codex", "rollout-main.jsonl"), fixtureMod)
+	s := wire.DaemonSession{ID: "pane-1", Harness: "codex", HarnessSession: testCodexMain, Runtime: "orca"}
+	at := time.Date(2026, 12, 17, 10, 0, 8, 0, time.UTC)
+	d := draft(wire.KindTurnEnded, at, `{"turn":1,"tools":2,"durationSec":10}`)
+	r.capture().Fill(context.Background(), &d, s)
+	got, _, ok := tokensOf(t, d)
+	if !ok || got != (wire.TokenCounts{Input: 1300, Output: 150, CacheRead: 200, CacheWrite5m: 50, Reasoning: 30}) {
+		t.Fatalf("tokens %+v ok %v: %s", got, ok, d.Payload)
+	}
+	split, has := timeOfDraft(t, d)
+	if !has || split.Model == 0 {
+		t.Fatalf("time %+v has %v: %s", split, has, d.Payload)
 	}
 }
 

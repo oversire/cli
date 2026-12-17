@@ -1,0 +1,24 @@
+{
+  "id": "omp:resp-1",
+  "at": "2026-12-17T10:00:03Z",
+  "machine": "mbp",
+  "harness": "omp",
+  "model": "model-a",
+  "session": "01a23456-789a-7bcd-8ef0-123456789abc",
+  "phase": "work",
+  "tokens": {
+    "input": 100,
+    "output": 20,
+    "cacheRead": 10,
+    "cacheWrite5m": 5,
+    "cacheWrite1h": 0,
+    "reasoning": 4
+  },
+  "runtime": "orca",
+  "agent": "builder",
+  "role": "work",
+  "item": "CAR-18",
+  "project": "carromator",
+  "repo": "carromator",
+  "tie": "worktree"
+}

@@ -65,6 +65,25 @@ func TestAppendUsageQueuesOnMember(t *testing.T) {
 	}
 }
 
+func TestUsageSumRuntime(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	a, b, c := urow("claude:m1", t0), urow("claude:m2", t0), urow("claude:m3", t0)
+	a.Runtime, b.Runtime = "orca", "oversire"
+	if _, err := s.AppendUsage(ctx, []wire.TokenUsage{a, b, c}); err != nil {
+		t.Fatal(err)
+	}
+	sum, n, err := s.UsageSum(ctx, UsageSumFilter{Session: "s1", Runtime: "orca"})
+	if err != nil || n != 1 || sum != a.Tokens {
+		t.Fatalf("orca: %+v %d %v", sum, n, err)
+	}
+	if _, n, err = s.UsageSum(ctx, UsageSumFilter{Session: "s1", Subagent: "*", Runtime: "oversire"}); err != nil || n != 1 {
+		t.Fatalf("oversire: %d %v", n, err)
+	}
+	if _, n, err = s.UsageSum(ctx, UsageSumFilter{Session: "s1"}); err != nil || n != 3 {
+		t.Fatalf("all: %d %v", n, err)
+	}
+}
+
 func TestAppendUsageFillsParentAndProject(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	s.SetLinks(ctx, []wire.ItemLink{{Item: "OVERSIRE-859", Parent: "OVERSIRE-844"}})

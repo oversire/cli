@@ -149,6 +149,11 @@ func closedTools(rows []wire.AgentSpan, read []ClaudeSpan) []toolSpan {
 			refused[sp.ID] = true
 		}
 	}
+	return closedToolEvents(rows, refused)
+}
+
+// closedToolEvents gives the closed tool spans of a read, with the refusals as span ids.
+func closedToolEvents(rows []wire.AgentSpan, refused map[string]bool) []toolSpan {
 	var out []toolSpan
 	for _, r := range rows {
 		if r.Kind != wire.SpanModel {

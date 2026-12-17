@@ -74,6 +74,8 @@ type CaptureOptions struct {
 	Projects string
 	// ClaudeJSON is ~/.claude.json. It names the MCP servers that are remote.
 	ClaudeJSON string
+	// Transcripts are the stored-session homes of Codex, omp and OpenCode.
+	Transcripts []TranscriptHome
 	// StatePath is <data>/usage-state.json.
 	StatePath string
 	Backfill  time.Duration
@@ -96,13 +98,17 @@ type captureState struct {
 	// SpansBackfilled is the time of the one read from the start of each file, for the spans of old sessions.
 	SpansBackfilled time.Time            `json:"spansBackfilled,omitzero"`
 	Files           map[string]fileState `json:"files"`
+	// TranscriptsBackfilled is the time of the one read of the stored session files for the backfill window.
+	TranscriptsBackfilled time.Time `json:"transcriptsBackfilled,omitzero"`
+	// Transcripts is the cursor and info of each stored session, keyed by <origin>:<session id>.
+	Transcripts map[string]transcriptState `json:"transcripts,omitempty"`
 	// VisorSeq is the seq of the last span read for each oversire session.
 	VisorSeq map[string]uint64 `json:"visorSeq,omitempty"`
 	// Held are the hook and command spans that wait for the tool span that holds them.
 	Held []heldSpan `json:"held,omitempty"`
 }
 
-// Capture reads the Claude Code transcripts of the machine and writes the usage rows.
+// Capture reads the session files of the machine (Claude, Codex, omp, OpenCode) and writes the usage and span rows.
 type Capture struct {
 	o      CaptureOptions
 	reader *digest.ClaudeReader
@@ -162,11 +168,12 @@ func (c *Capture) Run(ctx context.Context) error {
 	c.load()
 	backfilled := !c.state.Backfilled.IsZero()
 	spansBackfilled := !c.state.SpansBackfilled.IsZero()
+	transcriptsBackfilled := !c.state.TranscriptsBackfilled.IsZero()
 	c.mu.Unlock()
-	if !backfilled || !spansBackfilled {
+	if !backfilled || !spansBackfilled || !transcriptsBackfilled {
 		// A first backfill reads each file from the start. An older state reads each file again, for the spans.
 		// Its usage rows are repeats, and the store drops them; only the rows after the old offset are new and live.
-		if err := c.scan(ctx, !backfilled, backfilled); err != nil {
+		if err := c.scan(ctx, !backfilled || !transcriptsBackfilled, backfilled); err != nil {
 			return c.finish(ctx, err)
 		}
 		c.mu.Lock()
@@ -174,7 +181,12 @@ func (c *Capture) Run(ctx context.Context) error {
 		if !backfilled {
 			c.state.Backfilled = now
 		}
-		c.state.SpansBackfilled = now
+		if !spansBackfilled {
+			c.state.SpansBackfilled = now
+		}
+		if !transcriptsBackfilled {
+			c.state.TranscriptsBackfilled = now
+		}
 		c.dirty = true
 		c.saveLocked(true)
 		c.mu.Unlock()
@@ -263,6 +275,9 @@ func (c *Capture) scan(ctx context.Context, backfill, rescan bool) error {
 		if err := c.process(ctx, f, idx, backfill, false, rescan); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := c.scanTranscripts(ctx, idx, backfill); err != nil {
+		errs = append(errs, err)
 	}
 	c.prune()
 	c.saveLocked(true)
@@ -581,7 +596,7 @@ func (c *Capture) load() {
 		return
 	}
 	c.loaded = true
-	c.state = captureState{Files: map[string]fileState{}}
+	c.state = captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
 	// The spans that came before the load stay after the spans of the file.
 	defer func() {
 		c.hmu.Lock()
@@ -594,7 +609,10 @@ func (c *Capture) load() {
 	}
 	if err := json.Unmarshal(b, &c.state); err != nil || c.state.Files == nil {
 		c.o.Log.Warn("usage: the state file is not valid, the read starts again", "err", err)
-		c.state = captureState{Files: map[string]fileState{}}
+		c.state = captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
+	}
+	if c.state.Transcripts == nil {
+		c.state.Transcripts = map[string]transcriptState{}
 	}
 }
 
@@ -603,6 +621,12 @@ func (c *Capture) prune() {
 	for p, st := range c.state.Files {
 		if st.ModTime.Before(old) {
 			delete(c.state.Files, p)
+			c.dirty = true
+		}
+	}
+	for p, st := range c.state.Transcripts {
+		if st.ModTime.Before(old) {
+			delete(c.state.Transcripts, p)
 			c.dirty = true
 		}
 	}

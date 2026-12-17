@@ -173,6 +173,7 @@ func (s *Store) UsageHead(ctx context.Context) (int64, error) {
 // A zero Since or Until sets no bound. The window is [Since, Until).
 type UsageSumFilter struct {
 	Session, Subagent string
+	Runtime           string
 	Since, Until      time.Time
 }
 
@@ -188,6 +189,10 @@ func (f UsageSumFilter) where() (string, []any, error) {
 	default:
 		where += " AND subagent = ?"
 		args = append(args, f.Subagent)
+	}
+	if f.Runtime != "" {
+		where += " AND runtime = ?"
+		args = append(args, f.Runtime)
 	}
 	if !f.Since.IsZero() {
 		where += " AND at >= ?"

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/wire"
 )
 
@@ -81,5 +83,32 @@ func TestToolKinds(t *testing.T) {
 	}
 	if kind, _, _ := (Tools{}).Tool("claude", "/x", "mcp__docs__q", nil); kind != wire.SpanTool {
 		t.Fatal("no Remote check: a server is local")
+	}
+}
+
+func TestToolEventKinds(t *testing.T) {
+	k := Tools{Remote: func(server, cwd string) bool { return server == "docs" }}
+	cases := []struct {
+		name, harness, tool string
+		ev                  agentwire.ToolEvent
+		subAgent            bool
+		kind                wire.SpanKind
+		sub, spanName       string
+	}{
+		{"codex command", "codex", "command", agentwire.ToolEvent{Name: "command", Kind: agentwire.ToolExec, Input: "go test ./..."}, false, wire.SpanMachine, "test", "go test"},
+		{"omp bash json", "omp", "bash", agentwire.ToolEvent{Name: "bash", Kind: agentwire.ToolExec, Input: `{"command":"go test ./..."}`}, false, wire.SpanMachine, "test", "go test"},
+		{"write_stdin", "codex", "write_stdin", agentwire.ToolEvent{Name: "write_stdin", Kind: agentwire.ToolExec, Input: `{"session_id":1}`}, false, wire.SpanMachine, "other", "write_stdin"},
+		{"remote mcp", "codex", "mcp:q", agentwire.ToolEvent{Name: "mcp:q", Kind: agentwire.ToolMCP, Server: "docs"}, false, wire.SpanRemote, "mcp", "mcp:q"},
+		{"spawn agent", "codex", "spawn_agent", agentwire.ToolEvent{Name: "spawn_agent", Kind: agentwire.ToolOther}, true, wire.SpanSubagent, "", "spawn_agent"},
+		{"question", "codex", "request_user_input", agentwire.ToolEvent{Name: "request_user_input", Kind: agentwire.ToolOther}, false, wire.SpanYou, "question", "request_user_input"},
+		{"fileChange", "codex", "fileChange", agentwire.ToolEvent{Name: "fileChange", Kind: agentwire.ToolEdit}, false, wire.SpanTool, "edit", "fileChange"},
+		{"read", "omp", "read", agentwire.ToolEvent{Name: "read", Kind: agentwire.ToolRead}, false, wire.SpanTool, "read", "read"},
+		{"web search", "omp", "web_search", agentwire.ToolEvent{Name: "web_search", Kind: agentwire.ToolSearch}, false, wire.SpanRemote, "web", "web_search"},
+	}
+	for _, c := range cases {
+		kind, sub, name := k.Event(c.harness, "/x", c.ev, c.subAgent)
+		if kind != c.kind || sub != c.sub || name != c.spanName {
+			t.Errorf("%s: %s/%s %q, want %s/%s %q", c.name, kind, sub, name, c.kind, c.sub, c.spanName)
+		}
 	}
 }
