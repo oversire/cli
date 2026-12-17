@@ -24,6 +24,7 @@ func init() {
 	coverRoute("POST /v1/artifacts/move", "artifact move")
 	coverRoute("POST /v1/artifacts/{key}/{name}/link", "artifact link")
 	coverRoute("GET /v1/artifacts/pending", "artifact pending")
+	coverRoute("POST /v1/artifacts/pull", "artifact pull")
 	coverRoute("POST /v1/artifacts/{key}/{name}/shared", "artifact shared")
 	internalRoutesFor("the app pushes the project targets", "GET /v1/artifact-targets", "PUT /v1/artifact-targets")
 }
@@ -250,6 +251,127 @@ func TestArtifactMoveUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"move"}, {"move", "--to", "mac"}, {"move", "--project", "ACME"}, {"move", "--project", "ACME", "ACME-142", "ui-preview", "--to", "mac"},
 		{"move", "ACME-142", "--to", "mac"}, {"move", "ACME-142", "a", "b", "--to", "mac"}, {"move", "--project", "ACME", "--to", "cloud"},
+	} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// pullDaemon serves the fixture of a pull answer and keeps the body.
+func pullDaemon(t *testing.T, c *cli, answer string, got *wire.ArtifactPull) {
+	t.Helper()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/artifacts/pull" {
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(got)
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", answer))
+	}))
+}
+
+func TestArtifactPullCommand(t *testing.T) {
+	// Without --dir the daemon answers the MCP read, and the command prints it.
+	c, out, _ := testCLI(t, "")
+	var got wire.ArtifactPull
+	pullDaemon(t, c, "read-with-mcp", &got)
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != (wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow"}) {
+		t.Fatalf("body %#v", got)
+	}
+	var next wire.ArtifactNext
+	if err := json.Unmarshal(out.Bytes(), &next); err != nil || next.Next != "read_with_mcp" || next.SaveTo == "" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	// With --dir the daemon imports the folder.
+	dir := filepath.Join(t.TempDir(), "flow")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, out, _ = testCLI(t, "")
+	var withDir wire.ArtifactPull
+	pullDaemon(t, c, "done", &withDir)
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow", "--dir", dir}); err != nil {
+		t.Fatal(err)
+	}
+	if withDir.Dir != dir || withDir.Link != "https://claude.ai/artifact/S3tD" {
+		t.Fatalf("body %#v", withDir)
+	}
+	var ans wire.ArtifactNext
+	if err := json.Unmarshal(out.Bytes(), &ans); err != nil || ans.Next != "done" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	// A refused import gives exit 4.
+	c, _, _ = testCLI(t, "")
+	var refused wire.ArtifactPull
+	pullDaemon(t, c, "refused", &refused)
+	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow", "--dir", dir})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 4 {
+		t.Fatalf("exit %v", err)
+	}
+}
+
+func TestPullRefusesPairedClient(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	link := `{"target":"mbp","group":"g","device":"DEV1","name":"mini","machine":"mini","host":"mbp","bases":["http://127.0.0.1:1/"]}`
+	if err := os.WriteFile(c.clientFile(), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("a paired client sent the pull") }))
+	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"})
+	if err == nil || !strings.Contains(err.Error(), "mbp") {
+		t.Fatalf("the paired daemon is not named: %v", err)
+	}
+}
+
+func TestPullIgnoresCodexThreadID(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CODEX_THREAD_ID" {
+			return "x1"
+		}
+		return ""
+	}
+	var got wire.ArtifactPull
+	pullDaemon(t, c, "read-with-mcp", &got)
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Session != "" || got.Harness != "" {
+		t.Fatalf("a Codex thread id became a session: %#v", got)
+	}
+}
+
+func TestPullSendsClaudeSessionFromEnv(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "s1"
+		}
+		return ""
+	}
+	var got wire.ArtifactPull
+	pullDaemon(t, c, "read-with-mcp", &got)
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Session != "s1" || got.Harness != "claude" {
+		t.Fatalf("body %#v", got)
+	}
+}
+
+func TestArtifactPullUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"pull"}, {"pull", "https://claude.ai/artifact/S3tD"}, {"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "x"},
+		{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--dir", "rel"},
 	} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))

@@ -253,6 +253,8 @@ Usage:
   oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
+  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
+                                                       import a Claude page into a ticket
   oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
   oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
   oversire update                                      install the latest release now

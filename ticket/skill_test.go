@@ -223,6 +223,15 @@ func TestMainBodyHasArtifactRules(t *testing.T) {
 	}
 }
 
+func TestMainBodyHasPullStep(t *testing.T) {
+	b, _ := NewSkill().Body("", Context{Harness: "codex"})
+	for _, want := range []string{"oversire artifact pull", "read_with_mcp", "save each file of the page in `save_to`", "run `then`"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("main body has no %q", want)
+		}
+	}
+}
+
 func TestMainBodyTellsClaudeToRunPending(t *testing.T) {
 	s := NewSkill()
 	claude, err := s.Body("", Context{Harness: "claude"})

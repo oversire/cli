@@ -32,6 +32,8 @@ const artifactHelp = `  oversire artifact put <KEY> <dir> [--to T] [--name N] [-
   oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
+  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
+                                                       import a Claude page into a ticket
   oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
   oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
 `
@@ -45,6 +47,7 @@ const artifactUsage = `usage:
   oversire artifact move <KEY> <name> --to T [--json]
   oversire artifact link <KEY> <name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
+  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
   oversire artifact shared <KEY> <name> [--json]
   oversire artifact trebi -- <command> [flags]
 put stores the folder <dir> of this machine as a new version of the artifact <name> of the ticket <KEY>.
@@ -67,6 +70,12 @@ link reports the publish of the offered version: --claude is the slug of the cla
 the version that the agent published (v3 or 3). --account names the Claude account that published; --bundle says that
 the agent published one bundle file of a static copy. A session on another account answers wrong_account (exit 4).
 pending lists the offers that wait for the Claude session (key, name, account, next); a paired CLI cannot read them.
+pull imports a claude.ai page into a ticket. Without --dir it answers read_with_mcp: the claude-artifacts MCP call
+that reads the page (the tool, the slug and save_to, the empty inbox folder of this Mac where the agent saves each
+file of the page), and then, the pull that imports them. With --dir the daemon checks the folder (a plain HTML page,
+tier A, only), stores it as a new version of the artifact, records the Claude page as its published copy, and writes
+the link on the ticket. The session comes only from --session or $CLAUDE_CODE_SESSION_ID. Exit 0 for read_with_mcp
+and done, exit 4 for refused.
 shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
 trebi runs the Trebi artifact CLI of this machine after "--", for the commands that OverSire does not wrap, for
 example share. put stops here: use oversire artifact put <KEY> <dir> --to trebi, so OverSire keeps the bundle.
@@ -98,6 +107,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactLink(ctx, args[1:])
 	case "pending":
 		return c.artifactPending(ctx, args[1:])
+	case "pull":
+		return c.artifactPull(ctx, args[1:])
 	case "shared":
 		return c.artifactShared(ctx, args[1:])
 	case "trebi":
@@ -458,6 +469,53 @@ func (c *cli) artifactPending(ctx context.Context, args []string) error {
 	return tw.Flush()
 }
 
+// artifactPull runs `oversire artifact pull <link> <KEY> [--name N] [--dir D]`. Without --dir the
+// daemon answers the MCP read of the page; with --dir it imports the files that the agent saved.
+// The session comes only from $CLAUDE_CODE_SESSION_ID: a Codex thread is not a Claude session.
+func (c *cli) artifactPull(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact pull")
+	name := f.fs.String("name", "", "the name of the artifact; the default is the slug of the page")
+	dir := f.fs.String("dir", "", "the inbox folder where the agent saved the files of the page")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 2 || (*dir != "" && !filepath.IsAbs(*dir)) {
+		return f.usage(artifactUsage, err)
+	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
+	in := wire.ArtifactPull{Link: pos[0], Key: pos[1], Name: *name, Dir: *dir}
+	if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
+		in.Session, in.Harness = s, "claude"
+	}
+	if *f.harness != "" {
+		in.Harness = *f.harness
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	ans, err := d.ArtifactPull(ctx, in)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(ans)
+	}
+	if ans.Version > 0 {
+		_, _ = fmt.Fprintf(c.stderr(), "Pulled %s v%d of %s. Target: %s.\n", ans.Artifact.Name, ans.Version, ans.Artifact.Key, artifact.TargetTitle(ans.Artifact.Target))
+	}
+	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
+		return err
+	}
+	if ans.Next.Next == "refused" {
+		if ans.Next.Reason != "" {
+			_, _ = fmt.Fprintf(c.stderr(), "Not imported: %s\n", ans.Next.Reason)
+		}
+		return &exitError{4, errSilent}
+	}
+	return nil
+}
+
 // artifactShared runs `oversire artifact shared <KEY> <name>`. A person runs it; the daemon
 // answers 403 to an agent.
 func (c *cli) artifactShared(ctx context.Context, args []string) error {
@@ -597,6 +655,13 @@ func (d daemonClient) ArtifactPending(ctx context.Context, session string) (wire
 	}
 	err := d.call(ctx, http.MethodGet, path, nil, &p)
 	return p, err
+}
+
+// ArtifactPull posts POST /v1/artifacts/pull.
+func (d daemonClient) ArtifactPull(ctx context.Context, in wire.ArtifactPull) (wire.ArtifactAnswer, error) {
+	var ans wire.ArtifactAnswer
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/pull", in, &ans)
+	return ans, err
 }
 
 // ArtifactShared posts POST /v1/artifacts/{key}/{name}/shared.

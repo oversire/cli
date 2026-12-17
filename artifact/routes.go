@@ -11,9 +11,9 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Routes gives the /v1 routes of the artifacts. The put route reads a folder of the machine of
-// the daemon and the pending route reads the offers of this Mac, so they are HostOnly; the
-// other routes are Member, and link takes a paired CLI too (LoopbackOnly).
+// Routes gives the /v1 routes of the artifacts. The put and pull routes read a folder of the
+// machine of the daemon and the pending route reads the offers of this Mac, so they are
+// HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly).
 func (s *Service) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
@@ -23,6 +23,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
+		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: s.pullRoute},
 		{Pattern: "POST /v1/artifacts/{key}/{name}/shared", Access: server.Member, Handle: s.sharedRoute},
 		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
 		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: s.targetsPut},
@@ -99,6 +100,19 @@ func (s *Service) linkRoute(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) pendingRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, s.Pending(r.URL.Query().Get("session")))
+}
+
+func (s *Service) pullRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactPull
+	if !server.Decode(w, r, maxPutBody, "artifact pull", &in) {
+		return
+	}
+	ans, err := s.Pull(r.Context(), in)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, ans)
 }
 
 func (s *Service) sharedRoute(w http.ResponseWriter, r *http.Request) {

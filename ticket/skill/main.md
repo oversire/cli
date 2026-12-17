@@ -66,6 +66,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 
 - Save each page, preview or report of a ticket with `oversire artifact put <KEY> <dir> [--name N]`. Do not publish it with another tool first.
 - `put` prints a JSON object. Do what its `next` says. `done`: give the user the link. `publish_with_mcp`: call the claude-artifacts tool `tool` with `files`, `slug` and `base_version`, then run the `then` command with the slug and the version that the tool gave. `wrong_account` or `waiting`: OverSire keeps the bundle, and a session on the account of the project publishes it later; tell the user. `refused`: tell the user the `reason`.
+- `oversire artifact pull <claude link> <KEY> [--name N]` imports a Claude page into a ticket. `read_with_mcp`: call the tool with the slug, save each file of the page in `save_to`, then run `then`.
 - If you do not have the claude-artifacts tools, do not try another way. The artifact waits.
 - `unchecked: true`: OverSire does not know the account of this session. Publish, and tell the user that the account is not checked.
 {{if eq .Harness "claude" -}}
