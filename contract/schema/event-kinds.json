@@ -2635,6 +2635,161 @@
       }
     },
     {
+      "kind": "artifact.saved",
+      "domain": "tracker",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the artifact and the version",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tier": {
+            "enum": ["A", "B", "C"]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "target",
+          "tier"
+        ]
+      }
+    },
+    {
+      "kind": "artifact.published",
+      "domain": "tracker",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the target",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tier": {
+            "enum": ["A", "B", "C"]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "target",
+          "tier"
+        ]
+      }
+    },
+    {
+      "kind": "artifact.refused",
+      "domain": "tracker",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the reason",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tier": {
+            "enum": ["A", "B", "C"]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "target",
+          "tier",
+          "reason"
+        ]
+      }
+    },
+    {
+      "kind": "artifact.commented",
+      "domain": "tracker",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the artifact and the count of the comments",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tier": {
+            "enum": ["A", "B", "C"]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "target",
+          "tier",
+          "count"
+        ]
+      }
+    },
+    {
       "kind": "hooks.repaired",
       "domain": "system",
       "actorTypes": [

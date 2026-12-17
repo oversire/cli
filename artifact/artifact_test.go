@@ -1,0 +1,456 @@
+package artifact
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+// fakeApp is the app caller of the daemon in a test. fail is the number of calls that fail.
+type fakeApp struct {
+	mu    sync.Mutex
+	calls []wire.AppCall
+	fail  int
+}
+
+func (a *fakeApp) Do(_ context.Context, c wire.AppCall) (wire.AppCallResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, c)
+	if a.fail > 0 {
+		a.fail--
+		return wire.AppCallResult{}, errors.New("the app is closed")
+	}
+	return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK}, nil
+}
+
+func (a *fakeApp) links() []wire.AppCall {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []wire.AppCall
+	for _, c := range a.calls {
+		if c.Action == "item.link" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// fakeEvents is the event writer of the daemon in a test.
+type fakeEvents struct {
+	mu   sync.Mutex
+	rows []wire.EventDraft
+}
+
+func (e *fakeEvents) Add(_ string, d wire.EventDraft) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rows = append(e.rows, d)
+}
+
+func (e *fakeEvents) of(kind string) []wire.EventDraft {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []wire.EventDraft
+	for _, r := range e.rows {
+		if r.Kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// fakeFrames keeps the frames that the service sends.
+type fakeFrames struct {
+	mu    sync.Mutex
+	got   []wire.ArtifactFrame
+	other []any
+}
+
+func (f *fakeFrames) add(m any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if fr, ok := m.(wire.ArtifactFrame); ok {
+		f.got = append(f.got, fr)
+		return
+	}
+	f.other = append(f.other, m)
+}
+
+// env is a service with its store, its host and the fakes.
+type env struct {
+	t        *testing.T
+	root     string
+	svc      *Service
+	app      *fakeApp
+	events   *fakeEvents
+	frames   *fakeFrames
+	comments *Comments
+}
+
+const webBase = "http://127.0.0.1:7690"
+
+func newEnv(t *testing.T, maxBytes int64) *env {
+	t.Helper()
+	root := t.TempDir()
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}}
+	e.comments = NewComments(filepath.Join(root, "comments.json"), func(id string, count int) { e.svc.CommentAdded(id, count) })
+	host, store, err := NewHost(root, e.comments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase },
+		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// bundle writes a bundle folder and gives its path.
+func bundle(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+const plainHTML = `<!doctype html><html><body><h1>Preview</h1></body></html>`
+const claudeHTML = `<!doctype html><html><body><script>window.claude.ask("hi")</script></body></html>`
+const trebiHTML = `<!doctype html><html><body><script src="/_t/trebi.js"></script></body></html>`
+
+func (e *env) put(in wire.ArtifactPut) wire.ArtifactAnswer {
+	e.t.Helper()
+	ans, err := e.svc.Put(context.Background(), in)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ans
+}
+
+func TestPutStoresVersionsInOrder(t *testing.T) {
+	e := newEnv(t, 0)
+	one := e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Agent: "claude s1"})
+	two := e.put(wire.ArtifactPut{Key: "acme-142", Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview", Agent: "codex s2"})
+	if one.Version != 1 || two.Version != 2 || two.Artifact.Latest != 2 || two.Artifact.Kind != "html" || two.Artifact.Tier != "A" {
+		t.Fatalf("%+v %+v", one, two)
+	}
+	if one.Next.Next != "done" || one.Next.Link == "" || !strings.HasPrefix(one.Next.Link, webBase+"/h/") {
+		t.Fatalf("next %+v", one.Next)
+	}
+	if two.Artifact.Copy.State != wire.ArtifactPublished || two.Artifact.Copy.Version != 2 {
+		t.Fatalf("copy %+v", two.Artifact.Copy)
+	}
+	det, err := e.svc.Detail("ACME-142", "ui-preview")
+	if err != nil || len(det.Versions) != 2 || det.Versions[0].N != 2 || det.Versions[1].N != 1 || det.Versions[0].By != "codex s2" {
+		t.Fatalf("%v %+v", err, det.Versions)
+	}
+	if det.Artifact.Path != filepath.Join(e.root, "store", "acme-142.ui-preview", "2") || det.Artifact.Machine != "mbp" {
+		t.Fatalf("row %+v", det.Artifact)
+	}
+	book, err := OpenBook(filepath.Join(e.root, "records.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := book.Get("ACME-142", "ui-preview")
+	if !ok || len(rec.Versions) != 2 || rec.LinkToken == "" || len(rec.LinkToken) != 32 {
+		t.Fatalf("book %+v %v", rec, ok)
+	}
+	if page := e.svc.List(Filter{Key: "ACME-142"}); len(page.Artifacts) != 1 || page.Artifacts[0].Local != webBase+"/artifacts/"+rec.LinkToken {
+		t.Fatalf("page %+v", page)
+	}
+}
+
+func TestPutRefusedKeepsTheVersion(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "mac"})
+	ans := e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": claudeHTML}), Name: "ui-preview"})
+	if ans.Next.Next != "refused" || !strings.Contains(ans.Next.Reason, "claude.use") {
+		t.Fatalf("next %+v", ans.Next)
+	}
+	if ans.Artifact.Copy.State != wire.ArtifactRefused || ans.Artifact.Copy.Version != 2 || ans.Artifact.Target != "mac" || ans.Artifact.Latest != 2 {
+		t.Fatalf("row %+v", ans.Artifact)
+	}
+	rec, _ := e.svc.book.Get("ACME-142", "ui-preview")
+	if rec.Target != "mac" || len(rec.Versions) != 2 || rec.Copies["mac"].State != wire.ArtifactRefused {
+		t.Fatalf("record %+v", rec)
+	}
+	if got := len(e.events.of("artifact.refused")); got != 1 {
+		t.Fatalf("refused rows %d", got)
+	}
+	// The next plain version publishes again, and the target is still This Mac.
+	again := e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	if again.Next.Next != "done" || again.Artifact.Target != "mac" || again.Artifact.Copy.State != wire.ArtifactPublished {
+		t.Fatalf("again %+v", again)
+	}
+}
+
+func TestPutNotABundleStoresNothing(t *testing.T) {
+	e := newEnv(t, 0)
+	dir := bundle(t, map[string]string{"a.txt": "a", "b.txt": "b"})
+	_, err := e.svc.Put(context.Background(), wire.ArtifactPut{Key: "ACME-142", Dir: dir})
+	var r *server.Refusal
+	if err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "index.html") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := e.svc.Detail("ACME-142", "a"); !errors.Is(err, err) || err == nil {
+		t.Fatal("a record exists")
+	}
+	if _, err := e.svc.Detail("ACME-142", "b.txt"); err == nil {
+		t.Fatal("the folder was stored")
+	}
+	if len(e.events.rows) != 0 || len(e.frames.got) != 0 || len(e.app.links()) != 0 {
+		t.Fatal("a failed put wrote something")
+	}
+}
+
+func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Agent: "claude s1"})
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Agent: "claude s1"})
+	links := e.app.links()
+	if len(links) != 1 || links[0].Agent != "claude s1" || links[0].Command != "item link" {
+		t.Fatalf("links %+v", links)
+	}
+	var args struct {
+		Key   string `json:"key"`
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(links[0].Args, &args); err != nil || args.Key != "ACME-142" || args.Title != "Artifact ui-preview · This Mac" {
+		t.Fatalf("%v %s", err, links[0].Args)
+	}
+	rec, _ := e.svc.book.Get("ACME-142", "ui-preview")
+	if args.URL != webBase+"/artifacts/"+rec.LinkToken || rec.Tracker["mac"] != args.URL {
+		t.Fatalf("url %q record %+v", args.URL, rec.Tracker)
+	}
+}
+
+func TestPutWithoutAppRetriesTheLink(t *testing.T) {
+	e := newEnv(t, 0)
+	e.app.fail = 1
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	rec, _ := e.svc.book.Get("ACME-142", "ui-preview")
+	if len(rec.Tracker) != 0 {
+		t.Fatalf("a failed call kept the link %+v", rec.Tracker)
+	}
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	rec, _ = e.svc.book.Get("ACME-142", "ui-preview")
+	if len(rec.Tracker) != 1 || len(e.app.links()) != 2 {
+		t.Fatalf("tracker %+v calls %d", rec.Tracker, len(e.app.links()))
+	}
+}
+
+func TestPutWritesEventsAndFrame(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Session: "s1", Harness: "claude", Agent: "claude s1"})
+	saved := e.events.of("artifact.saved")
+	published := e.events.of("artifact.published")
+	if len(saved) != 1 || saved[0].ActorType != wire.ActorAgent || saved[0].Actor != "claude s1" || saved[0].Session != "s1" || saved[0].Item != "ACME-142" || saved[0].Project != "ACME" || saved[0].Via != "cli" {
+		t.Fatalf("saved %+v", saved)
+	}
+	if !strings.Contains(string(saved[0].Payload), `"tier":"A"`) || !strings.Contains(string(saved[0].Payload), `"version":1`) {
+		t.Fatalf("payload %s", saved[0].Payload)
+	}
+	if len(published) != 1 || published[0].ActorType != wire.ActorSystem || published[0].Actor != "mbp" || published[0].Via != "daemon" || published[0].Machine != "mbp" {
+		t.Fatalf("published %+v", published)
+	}
+	if len(e.frames.got) != 1 || e.frames.got[0] != (wire.ArtifactFrame{Type: "artifact", Key: "ACME-142", Name: "ui-preview"}) || len(e.frames.other) != 0 {
+		t.Fatalf("frames %+v other %v", e.frames.got, e.frames.other)
+	}
+}
+
+func TestPutRefusesBigFolder(t *testing.T) {
+	e := newEnv(t, 16)
+	_, err := e.svc.Put(context.Background(), wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML})})
+	var r *server.Refusal
+	if !errors.As(err, &r) || r.Kind != server.Invalid || !strings.Contains(err.Error(), "bytes") {
+		t.Fatalf("err %v", err)
+	}
+	if _, ok := e.svc.book.Get("ACME-142", "index-html"); ok {
+		t.Fatal("the big folder was stored")
+	}
+}
+
+func TestPutRefusesBadInput(t *testing.T) {
+	e := newEnv(t, 0)
+	dir := bundle(t, map[string]string{"index.html": plainHTML})
+	for name, in := range map[string]wire.ArtifactPut{
+		"key":      {Key: "nope", Dir: dir},
+		"target":   {Key: "ACME-142", Dir: dir, To: "cloud"},
+		"relative": {Key: "ACME-142", Dir: "relative/preview"},
+		"name":     {Key: "ACME-142", Dir: dir, Name: strings.Repeat("a", 65)},
+		"missing":  {Key: "ACME-142", Dir: filepath.Join(dir, "nope")},
+	} {
+		_, err := e.svc.Put(context.Background(), in)
+		var r *server.Refusal
+		if !errors.As(err, &r) || r.Kind != server.Invalid {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTargetsPushNeedsAnApp(t *testing.T) {
+	e := newEnv(t, 0)
+	cases := []struct {
+		name   string
+		caller *server.Caller
+		code   int
+	}{
+		{"daemon", &server.Caller{DeviceID: "D3", Kind: string(wire.DeviceDaemon), Machine: "mini"}, http.StatusForbidden},
+		{"paired cli", &server.Caller{DeviceID: "D2", Kind: string(wire.DeviceCLI), Machine: "mba"}, http.StatusForbidden},
+		{"loopback app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Loopback: true}, http.StatusOK},
+		{"member app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp)}, http.StatusOK},
+	}
+	for _, c := range cases {
+		body := `{"projects":{"ACME":"claude:btd"},"trebi":true}`
+		r := httptest.NewRequest(http.MethodPut, "/v1/artifact-targets", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if c.caller != nil {
+			r = r.WithContext(server.WithCaller(r.Context(), *c.caller))
+		}
+		w := httptest.NewRecorder()
+		e.svc.targetsPut(w, r)
+		if w.Code != c.code {
+			t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
+		}
+		if c.code == http.StatusOK {
+			got := e.svc.Targets()
+			if got.Projects["ACME"] != "claude:btd" || !got.Trebi {
+				t.Errorf("%s: targets %+v", c.name, got)
+			}
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(e.root, "targets.json"))
+	if err != nil || !strings.Contains(string(raw), `"claude:btd"`) {
+		t.Fatalf("targets.json %v %s", err, raw)
+	}
+	got := httptest.NewRecorder()
+	e.svc.targetsGet(got, httptest.NewRequest(http.MethodGet, "/v1/artifact-targets", nil))
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"trebi":true`) {
+		t.Fatalf("get %d %s", got.Code, got.Body)
+	}
+}
+
+func TestCommentsCountOnRow(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	id := ID("ACME-142", "ui-preview")
+	for _, text := range []string{"First", "Second"} {
+		if _, err := e.comments.Add(context.Background(), id, 1, artifacts.CommentsAddArgs{Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
+		t.Fatalf("row %+v", row)
+	}
+	if rows := e.events.of("artifact.commented"); len(rows) != 2 || rows[1].ActorType != wire.ActorHuman || !strings.Contains(string(rows[1].Payload), `"count":2`) {
+		t.Fatalf("commented %+v", rows)
+	}
+	list, err := e.comments.List(context.Background(), id, 0, artifacts.CommentsListArgs{})
+	if err != nil || len(list) != 2 || e.comments.Count(id) != 2 {
+		t.Fatalf("%v %d", err, len(list))
+	}
+	// The file holds the comments, so a new daemon reads them.
+	again := NewComments(filepath.Join(e.root, "comments.json"), nil)
+	if again.Count(id) != 2 {
+		t.Fatal("the comments file lost the comments")
+	}
+}
+
+func TestPublishAgain(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Key: "ACME-142", Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	ans, err := e.svc.Publish(context.Background(), "ACME-142", "ui-preview", "claude s1")
+	if err != nil || ans.Version != 1 || ans.Next.Next != "done" || ans.Artifact.Copy.State != wire.ArtifactPublished || len(ans.Artifact.Copy.URL) == 0 {
+		t.Fatalf("%v %+v", err, ans)
+	}
+	if _, err := e.svc.Publish(context.Background(), "ACME-142", "nope", ""); err == nil {
+		t.Fatal("an unknown artifact published")
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	e := newEnv(t, 0)
+	routes := e.svc.Routes()
+	want := map[string]server.Access{
+		"POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{key}/{name}": server.Member,
+		"POST /v1/artifacts/{key}/{name}/publish": server.Member, "GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+	}
+	if len(routes) != len(want) {
+		t.Fatalf("routes %d", len(routes))
+	}
+	for _, r := range routes {
+		if want[r.Pattern] != r.Access {
+			t.Errorf("%s: %v", r.Pattern, r.Access)
+		}
+	}
+	dir := bundle(t, map[string]string{"index.html": plainHTML})
+	// The routes through a mux, so the path values are set.
+	mux := http.NewServeMux()
+	for _, rt := range routes {
+		mux.Handle(rt.Pattern, rt.Handle)
+	}
+	body, _ := json.Marshal(wire.ArtifactPut{Key: "ACME-142", Dir: dir, Name: "ui-preview", Agent: "cli"})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/put", strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(w, r)
+	var ans wire.ArtifactAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || ans.Version != 1 {
+		t.Fatalf("%d %v %s", w.Code, err, w.Body)
+	}
+	// The stable link redirects to the host page; an unknown token is a 404.
+	rec, _ := e.svc.book.Get("ACME-142", "ui-preview")
+	web := e.svc.Web()
+	w = httptest.NewRecorder()
+	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/h/") {
+		t.Fatalf("stable %d %q", w.Code, w.Header().Get("Location"))
+	}
+	w = httptest.NewRecorder()
+	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/nope", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown token %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest(http.MethodGet, "/v1/artifacts?item=ACME-142", nil)
+	mux.ServeHTTP(w, r)
+	var page wire.ArtifactsPage
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].Name != "ui-preview" {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/artifacts/ACME-142/nope", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("detail %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest(http.MethodPost, "/v1/artifacts/ACME-142/ui-preview/publish", nil)
+	r.Header.Set(server.AgentHeader, "cli")
+	mux.ServeHTTP(w, r)
+	ans = wire.ArtifactAnswer{}
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || ans.Next.Next != "done" {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+}

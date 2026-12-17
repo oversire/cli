@@ -1,0 +1,52 @@
+package wire
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestArtifactFixtures(t *testing.T) {
+	roundTrip[ArtifactRow](t, "artifact-row")
+	roundTrip[ArtifactsPage](t, "artifacts-page")
+	roundTrip[ArtifactDetail](t, "artifact-detail")
+	roundTrip[ArtifactPut](t, "artifact-put")
+	roundTrip[ArtifactAnswer](t, "artifact-answer")
+	roundTrip[ArtifactFrame](t, "artifact-frame")
+	roundTrip[ArtifactTargets](t, "artifact-targets")
+}
+
+func TestCheckAccountName(t *testing.T) {
+	for _, name := range []string{"btd", "btd-2", "a", strings.Repeat("a", 48)} {
+		if err := CheckAccountName(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", strings.Repeat("a", 49), "BTD", "a_b", "a/b", "login"} {
+		if err := CheckAccountName(name); err == nil {
+			t.Errorf("%q: no error", name)
+		}
+	}
+	if got := CheckAccountName("login").Error(); got != `The account name "login" is reserved.` {
+		t.Errorf("login: %q", got)
+	}
+	if got := CheckAccountName("BTD").Error(); !strings.Contains(got, "use 1 to 48 lower-case letters, digits or hyphens") {
+		t.Errorf("BTD: %q", got)
+	}
+}
+
+func TestParseArtifactTarget(t *testing.T) {
+	for _, s := range []string{"mac", "trebi", "claude", "claude:btd"} {
+		if _, _, err := ParseArtifactTarget(s); err != nil {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
+	for _, s := range []string{"claude:", "claude:BTD", "claude:login", "cloud", ""} {
+		if _, _, err := ParseArtifactTarget(s); err == nil {
+			t.Errorf("%q: no error", s)
+		}
+	}
+	kind, account, err := ParseArtifactTarget("claude:btd")
+	if err != nil || kind != "claude" || account != "btd" {
+		t.Errorf("claude:btd gave %q %q %v", kind, account, err)
+	}
+}

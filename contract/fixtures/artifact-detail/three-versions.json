@@ -1,0 +1,61 @@
+{
+  "artifact": {
+    "key": "ACME-142",
+    "name": "ui-preview",
+    "machine": "mbp",
+    "kind": "html",
+    "tier": "A",
+    "uses": ["trebi.use"],
+    "latest": 3,
+    "target": "mac",
+    "copy": {
+      "target": "mac",
+      "state": "published",
+      "version": 3,
+      "url": "http://127.0.0.1:7690/h/9f2c1a/",
+      "at": "2026-12-17T12:00:00Z"
+    },
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+    "comments": 2,
+    "updatedAt": "2026-12-17T12:00:00Z"
+  },
+  "versions": [
+    {
+      "n": 3,
+      "at": "2026-12-17T12:00:00Z",
+      "by": "claude",
+      "files": 4,
+      "bytes": 18240,
+      "tier": "A",
+      "local": "http://127.0.0.1:7690/h/9f2c1a/"
+    },
+    {
+      "n": 2,
+      "at": "2026-12-17T11:40:00Z",
+      "by": "codex",
+      "files": 4,
+      "bytes": 17664,
+      "tier": "A",
+      "local": "http://127.0.0.1:7690/h/77ab01/"
+    },
+    {
+      "n": 1,
+      "at": "2026-12-17T11:20:00Z",
+      "by": "claude",
+      "files": 3,
+      "bytes": 141200,
+      "tier": "A",
+      "local": "http://127.0.0.1:7690/h/5d3e90/"
+    }
+  ],
+  "copies": [
+    {
+      "target": "mac",
+      "state": "published",
+      "version": 3,
+      "url": "http://127.0.0.1:7690/h/9f2c1a/",
+      "at": "2026-12-17T12:00:00Z"
+    }
+  ]
+}

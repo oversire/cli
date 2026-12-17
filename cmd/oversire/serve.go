@@ -24,6 +24,7 @@ import (
 	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/approve"
+	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
@@ -303,7 +304,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		return d
@@ -349,6 +350,25 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	appCalls.Opener = appOpener
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
+	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
+	artifactsDir := filepath.Join(data, "artifacts")
+	var artifactSvc *artifact.Service
+	artComments := artifact.NewComments(filepath.Join(artifactsDir, "comments.json"), func(id string, count int) {
+		if artifactSvc != nil {
+			artifactSvc.CommentAdded(id, count)
+		}
+	})
+	artHost, artStore, err := artifact.NewHost(artifactsDir, artComments)
+	if err != nil {
+		return nil, err
+	}
+	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
+		Web: web.Get, App: appCalls, Events: capt, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now})
+	if err != nil {
+		return nil, err
+	}
+	srv.Handle(artifactSvc.Routes()...)
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	srv.Handle(members.Routes()...)

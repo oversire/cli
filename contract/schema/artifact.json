@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/artifact.json",
+  "title": "OverSire artifacts",
+  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "ArtifactTarget": {
+      "description": "The target of a copy: mac (This Mac), trebi, or claude:<name>, the id of a Claude defined account. The name is lowercase; display labels come from the account definition in the app.",
+      "type": "string",
+      "pattern": "^(mac|trebi|claude:[a-z0-9][a-z0-9-]{0,47})$"
+    },
+    "ArtifactCopyState": {
+      "description": "The state of a copy. published: the target has it. waiting: the target answers later. refused: the target cannot take this format. failed: the publish did not reach the target.",
+      "type": "string",
+      "enum": ["published", "waiting", "refused", "failed"]
+    },
+    "ArtifactCopy": {
+      "description": "One copy of an artifact on one target. version is the bundle version of the copy. url is the link of the copy on the target. static is true when the target got a static copy. private is true when the target keeps it private. unchecked is true when the daemon could not check the copy. reason is the reason of a refusal or of a wait.",
+      "type": "object",
+      "properties": {
+        "target": { "$ref": "#/$defs/ArtifactTarget" },
+        "state": { "$ref": "#/$defs/ArtifactCopyState" },
+        "version": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "minLength": 1 },
+        "static": { "type": "boolean" },
+        "private": { "type": "boolean" },
+        "unchecked": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 1 },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["target", "state", "version", "at"],
+      "additionalProperties": false
+    },
+    "ArtifactKind": {
+      "description": "The kind of a bundle: html (a plain page), doc, canvas, report, or react.",
+      "type": "string",
+      "enum": ["html", "doc", "canvas", "report", "react"]
+    },
+    "ArtifactTier": {
+      "description": "The tier of a bundle: A (a plain page), B (needs a static copy), C (needs a host).",
+      "type": "string",
+      "enum": ["A", "B", "C"]
+    },
+    "ArtifactRow": {
+      "description": "One artifact of one machine. key is the ticket. latest is the newest version. target is the target of the latest publish. copy is the state of that publish. local is the stable This Mac link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "machine": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/$defs/ArtifactKind" },
+        "tier": { "$ref": "#/$defs/ArtifactTier" },
+        "uses": { "type": "array", "items": { "type": "string" }, "maxItems": 32 },
+        "latest": { "type": "integer", "minimum": 1 },
+        "target": { "$ref": "#/$defs/ArtifactTarget" },
+        "copy": { "$ref": "#/$defs/ArtifactCopy" },
+        "local": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "comments": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "name", "machine", "kind", "tier", "latest", "target", "copy", "local", "path", "comments", "updatedAt"],
+      "additionalProperties": false
+    },
+    "ArtifactsPage": {
+      "description": "The answer of GET /v1/artifacts. The rows are in the order of the key, then the name.",
+      "type": "object",
+      "properties": {
+        "artifacts": { "type": "array", "items": { "$ref": "#/$defs/ArtifactRow" } }
+      },
+      "required": ["artifacts"],
+      "additionalProperties": false
+    },
+    "ArtifactVersion": {
+      "description": "One stored version of an artifact. n is the version, from 1. by is the agent or the person that put it. files and bytes are the size of the bundle. local is the This Mac link of that version.",
+      "type": "object",
+      "properties": {
+        "n": { "type": "integer", "minimum": 1 },
+        "at": { "type": "string", "format": "date-time" },
+        "by": { "type": "string", "minLength": 1 },
+        "files": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "tier": { "$ref": "#/$defs/ArtifactTier" },
+        "local": { "type": "string", "minLength": 1 }
+      },
+      "required": ["n", "at", "by", "files", "bytes", "tier"],
+      "additionalProperties": false
+    },
+    "ArtifactDetail": {
+      "description": "The answer of GET /v1/artifacts/{key}/{name}. versions lists each stored version, the newest first. copies lists the copies of the latest version.",
+      "type": "object",
+      "properties": {
+        "artifact": { "$ref": "#/$defs/ArtifactRow" },
+        "versions": { "type": "array", "items": { "$ref": "#/$defs/ArtifactVersion" } },
+        "copies": { "type": "array", "items": { "$ref": "#/$defs/ArtifactCopy" } }
+      },
+      "required": ["artifact", "versions", "copies"],
+      "additionalProperties": false
+    },
+    "ArtifactPut": {
+      "description": "The body of POST /v1/artifacts/put. dir is an absolute path on the machine of the daemon. to is the target that the flag names. session and harness come from the agent that put the bundle. agent is the agent header of the call.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "dir": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "to": { "type": "string", "minLength": 1 },
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string", "minLength": 1 }
+      },
+      "required": ["key", "dir"],
+      "additionalProperties": false
+    },
+    "ArtifactNext": {
+      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format. link is the link of the copy. reason is the reason of a refusal.",
+      "type": "object",
+      "properties": {
+        "next": { "type": "string", "enum": ["done", "refused"] },
+        "link": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "required": ["next"],
+      "additionalProperties": false
+    },
+    "ArtifactAnswer": {
+      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{key}/{name}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next.",
+      "type": "object",
+      "properties": {
+        "artifact": { "$ref": "#/$defs/ArtifactRow" },
+        "version": { "type": "integer", "minimum": 1 },
+        "next": { "$ref": "#/$defs/ArtifactNext" }
+      },
+      "required": ["artifact", "version", "next"],
+      "additionalProperties": false
+    },
+    "ArtifactFrame": {
+      "description": "The frame of the daemon on its WebSocket after each change of an artifact.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "artifact" },
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
+      },
+      "required": ["type", "key", "name"],
+      "additionalProperties": false
+    },
+    "ArtifactTargets": {
+      "description": "The project targets that the app pushes to each daemon (GET and PUT /v1/artifact-targets). projects maps a project key to a target. trebi is true when the trebi CLI is installed on the machine.",
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/ArtifactTarget" },
+          "maxProperties": 500
+        },
+        "trebi": { "type": "boolean" }
+      },
+      "required": ["projects", "trebi"],
+      "additionalProperties": false
+    }
+  }
+}

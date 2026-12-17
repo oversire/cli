@@ -1,0 +1,20 @@
+{
+  "seq": 4103,
+  "id": "artifact:acme-142:ui-preview:3:published",
+  "at": "2026-12-17T12:00:01Z",
+  "seenAt": "2026-12-17T12:00:01Z",
+  "kind": "artifact.published",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "mbp",
+  "via": "daemon",
+  "summary": "Published ui-preview v3 of ACME-142 to mac",
+  "payload": {
+    "name": "ui-preview",
+    "version": 3,
+    "target": "mac",
+    "tier": "A"
+  }
+}

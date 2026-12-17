@@ -1,0 +1,149 @@
+package wire
+
+import (
+	"fmt"
+	"regexp"
+	"time"
+)
+
+// ArtifactCopyState is the state of a copy of an artifact on a target (artifact.json).
+type ArtifactCopyState string
+
+const (
+	ArtifactPublished ArtifactCopyState = "published"
+	ArtifactWaiting   ArtifactCopyState = "waiting"
+	ArtifactRefused   ArtifactCopyState = "refused"
+	ArtifactFailed    ArtifactCopyState = "failed"
+)
+
+// ArtifactCopy is one copy of an artifact on one target (artifact.json ArtifactCopy).
+type ArtifactCopy struct {
+	Target    string            `json:"target"`
+	State     ArtifactCopyState `json:"state"`
+	Version   int               `json:"version"`
+	URL       string            `json:"url,omitempty"`
+	Static    bool              `json:"static,omitempty"`
+	Private   bool              `json:"private,omitempty"`
+	Unchecked bool              `json:"unchecked,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	At        time.Time         `json:"at"`
+}
+
+// ArtifactRow is one artifact of one machine (artifact.json ArtifactRow).
+type ArtifactRow struct {
+	Key       string       `json:"key"`
+	Name      string       `json:"name"`
+	Machine   string       `json:"machine"`
+	Kind      string       `json:"kind"`
+	Tier      string       `json:"tier"`
+	Uses      []string     `json:"uses,omitempty"`
+	Latest    int          `json:"latest"`
+	Target    string       `json:"target"`
+	Copy      ArtifactCopy `json:"copy"`
+	Local     string       `json:"local"`
+	Path      string       `json:"path"`
+	Comments  int          `json:"comments"`
+	UpdatedAt time.Time    `json:"updatedAt"`
+}
+
+// ArtifactsPage is the answer of GET /v1/artifacts.
+type ArtifactsPage struct {
+	Artifacts []ArtifactRow `json:"artifacts"`
+}
+
+// ArtifactVersion is one stored version of an artifact. Local is the This Mac link of that version.
+type ArtifactVersion struct {
+	N     int       `json:"n"`
+	At    time.Time `json:"at"`
+	By    string    `json:"by"`
+	Files int       `json:"files"`
+	Bytes int64     `json:"bytes"`
+	Tier  string    `json:"tier"`
+	Local string    `json:"local,omitempty"`
+}
+
+// ArtifactDetail is the answer of GET /v1/artifacts/{key}/{name}.
+type ArtifactDetail struct {
+	Artifact ArtifactRow       `json:"artifact"`
+	Versions []ArtifactVersion `json:"versions"`
+	Copies   []ArtifactCopy    `json:"copies"`
+}
+
+// ArtifactPut is the body of POST /v1/artifacts/put. Dir is an absolute path on the machine of the daemon.
+type ArtifactPut struct {
+	Key     string `json:"key"`
+	Dir     string `json:"dir"`
+	Name    string `json:"name,omitempty"`
+	To      string `json:"to,omitempty"`
+	Session string `json:"session,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+}
+
+// ArtifactNext tells what the agent does next (artifact.json ArtifactNext).
+type ArtifactNext struct {
+	Next   string `json:"next"`
+	Link   string `json:"link,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ArtifactAnswer is the answer of POST /v1/artifacts/put and of the publish route.
+type ArtifactAnswer struct {
+	Artifact ArtifactRow  `json:"artifact"`
+	Version  int          `json:"version"`
+	Next     ArtifactNext `json:"next"`
+}
+
+// ArtifactFrame is the frame of the daemon after each change of an artifact.
+type ArtifactFrame struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// ArtifactTargets is the map of the project targets that the app pushes to each daemon.
+type ArtifactTargets struct {
+	Projects map[string]string `json:"projects"`
+	Trebi    bool              `json:"trebi"`
+}
+
+var accountName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
+
+// CheckAccountName tells if name is a valid Claude defined-account name: 1 to 48 characters,
+// a lower-case letter, a digit or a hyphen, and not the reserved name "login".
+func CheckAccountName(name string) error {
+	if name == LoginAccountName {
+		return fmt.Errorf("The account name %q is reserved.", name)
+	}
+	if !accountName.MatchString(name) {
+		return fmt.Errorf("The Claude account name %q is not valid: use 1 to 48 lower-case letters, digits or hyphens.", name)
+	}
+	return nil
+}
+
+// ParseArtifactTarget splits a target into its kind and its account. A bare "claude" is valid
+// here: --to claude resolves the account later. Errors name the valid targets.
+func ParseArtifactTarget(s string) (kind, account string, err error) {
+	switch {
+	case s == "mac":
+		return "mac", "", nil
+	case s == "trebi":
+		return "trebi", "", nil
+	case s == "claude":
+		return "claude", "", nil
+	}
+	if rest, ok := cutPrefix(s, "claude:"); ok {
+		if err := CheckAccountName(rest); err != nil {
+			return "", "", err
+		}
+		return "claude", rest, nil
+	}
+	return "", "", fmt.Errorf("The target %q is not mac, claude, claude:<name> or trebi.", s)
+}
+
+func cutPrefix(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && s[:len(prefix)] == prefix {
+		return s[len(prefix):], true
+	}
+	return s, false
+}

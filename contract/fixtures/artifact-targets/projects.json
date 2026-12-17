@@ -1,0 +1,4 @@
+{
+  "projects": { "ACME": "claude:btd", "TOWERTAIL": "trebi" },
+  "trebi": false
+}

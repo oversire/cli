@@ -1,0 +1,21 @@
+{
+  "key": "ACME-142",
+  "name": "ui-preview",
+  "machine": "mbp",
+  "kind": "html",
+  "tier": "A",
+  "uses": ["trebi.use"],
+  "latest": 3,
+  "target": "mac",
+  "copy": {
+    "target": "mac",
+    "state": "published",
+    "version": 3,
+    "url": "http://127.0.0.1:7690/h/9f2c1a/",
+    "at": "2026-12-17T12:00:00Z"
+  },
+  "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+  "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+  "comments": 2,
+  "updatedAt": "2026-12-17T12:00:00Z"
+}

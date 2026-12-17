@@ -240,5 +240,11 @@ Usage:
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
                                                        show what the rules decide for a tool call
   oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
+  oversire artifact put <KEY> <dir> [--to T] [--name N] [--json]
+                                                       store the folder as a new version of an artifact and publish it
+  oversire artifact ls [<KEY> [<name>]] [--project P] [--json]
+                                                       list the artifacts of a ticket or a project; a name adds the versions
+  oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
+  oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
   oversire update                                      install the latest release now
   oversire version                                     show the version

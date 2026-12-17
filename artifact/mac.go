@@ -1,0 +1,65 @@
+package artifact
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"github.com/trebi-ai/trebi-artifacts"
+	"github.com/trebi-ai/trebi-artifacts/dirstore"
+	"github.com/trebi-ai/trebi-artifacts/elements"
+
+	"github.com/oversire/cli/wire"
+)
+
+// NewHost makes the store and the page host of This Mac under root. The store is <root>/store,
+// the key of the content links is <root>/link.key, and the host serves the pages through the
+// committed elements.
+func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *dirstore.Store, error) {
+	storeDir := filepath.Join(root, "store")
+	if err := os.MkdirAll(storeDir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	store, err := dirstore.New(storeDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := artifacts.LoadLinkKey(filepath.Join(root, "link.key"))
+	if err != nil {
+		return nil, nil, err
+	}
+	lib, err := elements.New(elements.FS())
+	if err != nil {
+		return nil, nil, err
+	}
+	host, err := artifacts.NewHost(store, key, artifacts.HostOptions{Elements: lib, Builds: store, Comments: comments})
+	if err != nil {
+		return nil, nil, err
+	}
+	return host, store, nil
+}
+
+// publishMac links the version on This Mac and gives its copy. The URL is the host page, not
+// the raw content link.
+func (s *Service) publishMac(rec *Record, version int) wire.ArtifactCopy {
+	now := s.now().UTC()
+	l, err := s.host.Link(context.Background(), ID(rec.Key, rec.Name), version, "owner", artifacts.HostLinkTTL)
+	if err != nil {
+		return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactFailed, Version: version, Reason: err.Error(), At: now}
+	}
+	return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactPublished, Version: version, URL: s.web() + l.HostURL, At: now}
+}
+
+// stableLocal gives the stable This Mac link of the latest version of an artifact. The token
+// does not change, so the link on the ticket stays good across versions.
+func (s *Service) stableLocal(rec Record) string {
+	if rec.LinkToken == "" {
+		return ""
+	}
+	return s.web() + "/artifacts/" + rec.LinkToken
+}
+
+// local gives the same stable link, for the local field of a row and for "Open local".
+func (s *Service) local(rec Record) string {
+	return s.stableLocal(rec)
+}

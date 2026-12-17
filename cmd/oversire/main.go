@@ -46,7 +46,7 @@ const usageTail = `  oversire version                                     show t
 // family is one group of commands. Each family has its own file, and it calls addFamily in init().
 // A new family needs no change in main.go. The orders of the families that exist: daemon 10 to testmap 240, update 900.
 // New families (OVERSIRE-652) take the reserved orders: session 300, question 305, runbook 310, events 315, runtime 320,
-// workspace 325, worktree 330, agent 334, secrets 335, queue 340, plan 345, pr 350, machine 355, insights 360, cloud 365, alerts 366, limits 367, approvals 368, groom 370.
+// workspace 325, worktree 330, agent 334, secrets 335, queue 340, plan 345, pr 350, machine 355, insights 360, cloud 365, alerts 366, limits 367, approvals 368, groom 370, artifact 375.
 type family struct {
 	name  string // the first word of the commands
 	order int    // the place of its usage lines in the usage text
@@ -149,6 +149,7 @@ type cli struct {
 	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one
 	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
 	zone    *time.Location                                                        // the zone of printed clock times; nil is time.Local
+	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.

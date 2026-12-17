@@ -86,6 +86,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	routes  []Route
+	web     []string
 	port    int
 	nets    map[netip.Addr]*http.Server
 	clients map[*client]struct{}
@@ -126,6 +127,32 @@ func (s *Server) Handle(routes ...Route) {
 			s.netMux.Handle(r.Pattern, s.onTailnet(r))
 		}
 	}
+}
+
+// HandleWeb mounts h on both listeners for each pattern in prefixes, with no credential check.
+// The cap or the token of a request guards the page. The guard lets a browser request of the
+// same origin through on these prefixes. A second call with the same pattern panics, as
+// http.ServeMux does.
+func (s *Server) HandleWeb(prefixes []string, h http.Handler) {
+	s.mu.Lock()
+	s.web = append(s.web, prefixes...)
+	s.mu.Unlock()
+	for _, pattern := range prefixes {
+		s.loopMux.Handle(pattern, h)
+		s.netMux.Handle(pattern, h)
+	}
+}
+
+// isWeb tells if a path is under a prefix of HandleWeb.
+func (s *Server) isWeb(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, prefix := range s.web {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Notify sends msg as a JSON text frame to each WebSocket client. loopbackOnly skips the Tailscale clients.
@@ -382,21 +409,43 @@ func (s *Server) closeClients(code websocket.StatusCode, reason string) {
 }
 
 // guard stops calls from web pages on loopback: an Origin, a Host of another name (DNS rebinding), or a write that is not JSON.
+// A page path (a prefix of HandleWeb) takes a same-origin request with an Origin and a write with no JSON content type: the host page
+// posts a comment from the daemon origin. On /v1 and each other path, a browser fetch (Sec-Fetch-Site same-origin, same-site or
+// cross-site) gets 403 too.
 func (s *Server) guard(port int, next http.Handler) http.Handler {
 	p := strconv.Itoa(port)
 	hosts := []string{"127.0.0.1:" + p, "[::1]:" + p, "localhost:" + p}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if s.isWeb(r.URL.Path) {
+			switch {
+			case origin != "" && origin != "http://"+r.Host:
+				WriteError(w, http.StatusForbidden, "origin not allowed")
+			case !slices.Contains(hosts, strings.ToLower(r.Host)):
+				WriteError(w, http.StatusForbidden, "host not allowed")
+			default:
+				next.ServeHTTP(w, r)
+			}
+			return
+		}
 		switch {
-		case r.Header.Get("Origin") != "":
+		case origin != "":
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
 		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
+		case browserFetch(r.Header.Get("Sec-Fetch-Site")):
+			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		default:
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// browserFetch tells if a header of Sec-Fetch-Site names a fetch from a browser page.
+func browserFetch(site string) bool {
+	return site == "same-origin" || site == "same-site" || site == "cross-site"
 }
 
 func writes(method string) bool {

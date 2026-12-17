@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,7 +97,7 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
@@ -135,6 +138,64 @@ func TestServeFeatures(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || maps.Maps == nil {
 		t.Fatalf("test maps gave %d %+v", resp.StatusCode, maps)
 	}
+	// An artifact put through the daemon; its stable link is a 303 to the host page, and the page of the
+	// version runs in the sandboxed /a/ frame.
+	preview := filepath.Join(dir, "preview")
+	if err := os.MkdirAll(preview, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(preview, "index.html"), []byte("<!doctype html><html><body><h1>Preview</h1></body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBody, _ := json.Marshal(wire.ArtifactPut{Key: "OVERSIRE-686", Dir: preview, Name: "preview", Agent: "cli"})
+	pr, err := http.Post(base+"/v1/artifacts/put", "application/json", bytes.NewReader(putBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ans wire.ArtifactAnswer
+	json.NewDecoder(pr.Body).Decode(&ans)
+	pr.Body.Close()
+	if pr.StatusCode != http.StatusOK || ans.Next.Next != "done" || !strings.HasPrefix(ans.Artifact.Local, base+"/artifacts/") || len(ans.Artifact.Local) != len(base+"/artifacts/")+32 {
+		t.Fatalf("artifact put gave %d %+v", pr.StatusCode, ans)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err = noRedirect.Get(ans.Artifact.Local)
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the stable link gave %v %v", resp, err)
+	}
+	hostPage := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.HasPrefix(hostPage, "/h/") {
+		t.Fatalf("the stable link goes to %q", hostPage)
+	}
+	resp, err = http.Get(base + hostPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostHTML, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(hostHTML, []byte(`id="trebi-host"`)) {
+		t.Fatalf("the host page gave %d %s", resp.StatusCode, hostHTML)
+	}
+	m := regexp.MustCompile(`"/a/[^"]+"`).FindString(string(hostHTML))
+	if m == "" {
+		t.Fatalf("the host page has no content link: %s", hostHTML)
+	}
+	resp, err = http.Get(base + strings.Trim(m, `"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	frame, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(frame, []byte("<h1>Preview</h1>")) || !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") {
+		t.Fatalf("the /a/ reply gave %d %q %s", resp.StatusCode, csp, frame)
+	}
+	resp, err = http.Get(base + "/artifacts/" + strings.Repeat("0", 32))
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("an unknown token gave %v %v", resp, err)
+	}
+	resp.Body.Close()
 	// A daemon with no group is its own home.
 	resp, err = http.Get(base + "/v1/agent-accounts")
 	if err != nil {

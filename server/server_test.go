@@ -284,6 +284,75 @@ func TestLoopbackGuard(t *testing.T) {
 	}
 }
 
+// webHit answers the path of the request, so a test sees that the handler ran.
+func webHit(w http.ResponseWriter, r *http.Request) {
+	WriteJSON(w, 200, map[string]string{"path": r.URL.Path})
+}
+
+func TestGuardAllowsSameOriginOnWebPaths(t *testing.T) {
+	f := newFixture(t, true)
+	port := strconv.Itoa(f.s.port)
+	f.s.HandleWeb([]string{"/_t/", "/bridge/"}, http.HandlerFunc(webHit))
+	for _, path := range []string{"/_t/x", "/bridge/confirm"} {
+		// The host page posts a comment from the daemon origin, with a form body.
+		if code, b := call(t, "POST", f.loop.URL+path, "text=hi", "Origin", "http://127.0.0.1:"+port, "Content-Type", "text/plain"); code != 200 {
+			t.Errorf("%s same origin: %d %s", path, code, b)
+		}
+		for _, origin := range []string{"http://evil.example", "null"} {
+			if code, _ := call(t, "POST", f.loop.URL+path, "text=hi", "Origin", origin, "Content-Type", "text/plain"); code != 403 {
+				t.Errorf("%s origin %q: %d", path, origin, code)
+			}
+		}
+		if code, _ := call(t, "GET", f.loop.URL+path, "", "Host", "evil.example:"+port); code != 403 {
+			t.Errorf("%s rebinding host: %d", path, code)
+		}
+	}
+}
+
+func TestGuardRefusesOriginOnV1(t *testing.T) {
+	f := newFixture(t, true)
+	port := strconv.Itoa(f.s.port)
+	f.s.HandleWeb([]string{"/a/"}, http.HandlerFunc(webHit))
+	f.s.Handle(Route{"POST /v1/artifacts/put", HostOnly, webHit})
+	if code, _ := call(t, "POST", f.loop.URL+"/v1/artifacts/put", "{}", "Origin", "http://127.0.0.1:"+port, "Content-Type", jsonCT); code != 403 {
+		t.Fatal("a same-origin Origin reached /v1:", code)
+	}
+}
+
+func TestGuardRefusesBrowserFetchOnV1(t *testing.T) {
+	f := newFixture(t, true)
+	f.s.HandleWeb([]string{"/a/"}, http.HandlerFunc(webHit))
+	f.s.Handle(Route{"GET /v1/artifacts", Member, webHit})
+	for _, site := range []string{"same-origin", "same-site", "cross-site"} {
+		if code, _ := call(t, "GET", f.loop.URL+"/v1/artifacts", "", "Sec-Fetch-Site", site); code != 403 {
+			t.Errorf("Sec-Fetch-Site %s: %d", site, code)
+		}
+	}
+	for _, site := range []string{"", "none"} {
+		if code, _ := call(t, "GET", f.loop.URL+"/v1/artifacts", "", "Sec-Fetch-Site", site); code != 200 {
+			t.Errorf("Sec-Fetch-Site %q: %d", site, code)
+		}
+	}
+}
+
+func TestHandleWebIsPublicOnTailnet(t *testing.T) {
+	f := newFixture(t, true)
+	hit := http.HandlerFunc(webHit)
+	f.s.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge", "/bridge/confirm"}, hit)
+	f.s.Handle(Route{"GET /v1/artifacts", Member, hit})
+	for _, path := range []string{"/a/abc/x.html", "/_t/t.css", "/h/abc/", "/artifacts/0123456789abcdef0123456789abcdef", "/bridge", "/bridge/confirm"} {
+		if code, b := call(t, "GET", f.net.URL+path, ""); code != 200 {
+			t.Errorf("%s with no credential: %d %s", path, code, b)
+		}
+	}
+	if code, _ := call(t, "GET", f.net.URL+"/v1/artifacts", ""); code != 401 {
+		t.Errorf("/v1 with no credential: %d", code)
+	}
+	if code, _ := call(t, "GET", f.loop.URL+"/a/abc/x.html", ""); code != 200 {
+		t.Errorf("/a on loopback: %d", code)
+	}
+}
+
 func TestTailnetAuth(t *testing.T) {
 	f := newFixture(t, true)
 	for _, h := range [][]string{nil, {"Authorization", "Bearer wrong"}, {"Authorization", "good"}, {"Authorization", "Bearer "}} {
