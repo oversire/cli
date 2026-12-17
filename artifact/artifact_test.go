@@ -312,6 +312,7 @@ func TestPutRefusesBadInput(t *testing.T) {
 
 func TestTargetsPushNeedsAnApp(t *testing.T) {
 	e := newEnv(t, 0)
+	e.svc.trebi = NewTrebi(&fakeRunner{}, trebiLook(true))
 	cases := []struct {
 		name   string
 		caller *server.Caller

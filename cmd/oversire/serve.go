@@ -365,7 +365,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
-		Web: web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now})
+		Web: web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now,
+		Trebi: artifact.NewTrebi(c.cmds, exec.LookPath)})
 	if err != nil {
 		return nil, err
 	}

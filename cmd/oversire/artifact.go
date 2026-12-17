@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ const artifactHelp = `  oversire artifact put <KEY> <dir> [--to T] [--name N] [-
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
   oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
 `
 
 const artifactUsage = `usage:
@@ -39,6 +41,7 @@ const artifactUsage = `usage:
   oversire artifact link <KEY> <name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
   oversire artifact shared <KEY> <name> [--json]
+  oversire artifact trebi -- <command> [flags]
 put stores the folder <dir> of this machine as a new version of the artifact <name> of the ticket <KEY>.
 --to picks the target: mac (This Mac), claude, claude:<name> (a defined account of Claude) or trebi. Without --to the
 daemon takes the target of the existing copy, the project setting, or This Mac. --name names the artifact; the default
@@ -55,6 +58,8 @@ the version that the agent published (v3 or 3). --account names the Claude accou
 the agent published one bundle file of a static copy. A session on another account answers wrong_account (exit 4).
 pending lists the offers that wait for the Claude session (key, name, account, next); a paired CLI cannot read them.
 shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
+trebi runs the Trebi artifact CLI of this machine after "--", for the commands that OverSire does not wrap, for
+example share. put stops here: use oversire artifact put <KEY> <dir> --to trebi, so OverSire keeps the bundle.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -83,6 +88,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactPending(ctx, args[1:])
 	case "shared":
 		return c.artifactShared(ctx, args[1:])
+	case "trebi":
+		return c.artifactTrebi(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -416,6 +423,59 @@ func (c *cli) artifactShared(ctx context.Context, args []string) error {
 	}
 	_, _ = fmt.Fprintf(c.out, "Shared %s v%d of %s on %s.\n", row.Name, row.Copy.Version, row.Key, artifact.TargetTitle(row.Target))
 	return nil
+}
+
+// artifactTrebi runs `oversire artifact trebi -- <command> [flags]`: the Trebi artifact CLI of this
+// machine, for the commands that OverSire does not wrap. put stops here: OverSire keeps the bundle.
+func (c *cli) artifactTrebi(ctx context.Context, args []string) error {
+	flags, rest, ok := splitDash(args)
+	if !ok || len(flags) > 0 || len(rest) == 0 {
+		return &exitError{2, errors.New("usage: oversire artifact trebi -- <command> [flags]")}
+	}
+	if rest[0] == "put" {
+		return &exitError{2, trebiPutRefused{}}
+	}
+	run := c.runProgram
+	if run == nil {
+		run = runProgram
+	}
+	err := run(ctx, "trebi", append([]string{"artifact"}, rest...), c.in, c.out, c.stderr())
+	if err == nil {
+		return nil
+	}
+	var e *exitError
+	if errors.As(err, &e) {
+		return err
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return &exitError{1, trebiNotInstalled{}}
+	}
+	return err
+}
+
+// trebiPutRefused is the answer of the raw put through the pass-through: OverSire keeps the bundle.
+type trebiPutRefused struct{}
+
+func (trebiPutRefused) Error() string {
+	return "Use oversire artifact put <KEY> <dir> --to trebi. OverSire keeps the bundle."
+}
+
+// trebiNotInstalled is the answer when the trebi CLI is not on the PATH of this machine.
+type trebiNotInstalled struct{}
+
+func (trebiNotInstalled) Error() string { return "The trebi CLI is not installed." }
+
+// runProgram runs a program of this machine with the streams of the CLI. The exit code of the
+// program is the exit code of the command; a signal or a missing program is an error.
+func runProgram(ctx context.Context, exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+		return &exitError{exit.ExitCode(), errSilent}
+	}
+	return err
 }
 
 // ArtifactPut posts POST /v1/artifacts/put.

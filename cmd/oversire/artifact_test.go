@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -510,6 +512,66 @@ func TestArtifactPutExitCodes(t *testing.T) {
 		var next wire.ArtifactNext
 		if err := json.Unmarshal(out.Bytes(), &next); err != nil {
 			t.Errorf("%s: stdout %q", tc.answer, out.String())
+		}
+	}
+}
+
+func TestArtifactTrebiPassThrough(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	var got []string
+	c.runProgram = func(_ context.Context, exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		got = append([]string{exe}, args...)
+		if stdin != c.in || stdout != c.out || stderr != c.stderr() {
+			t.Error("the streams are not the streams of the CLI")
+		}
+		return &exitError{3, errSilent}
+	}
+	err := c.artifact(context.Background(), []string{"trebi", "--", "share", "art_01"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 3 {
+		t.Fatalf("exit %v", err)
+	}
+	if strings.Join(got, " ") != "trebi artifact share art_01" {
+		t.Fatalf("call %v", got)
+	}
+}
+
+func TestArtifactTrebiNotInstalled(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
+		return &exec.Error{Name: "trebi", Err: exec.ErrNotFound}
+	}
+	err := c.artifact(context.Background(), []string{"trebi", "--", "share", "art_01"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 1 || err.Error() != "The trebi CLI is not installed." {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestArtifactTrebiRefusesPut(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
+		t.Error("trebi ran")
+		return nil
+	}
+	err := c.artifact(context.Background(), []string{"trebi", "--", "put", "x"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 2 || err.Error() != "Use oversire artifact put <KEY> <dir> --to trebi. OverSire keeps the bundle." {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestArtifactTrebiNeedsDash(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
+		t.Error("trebi ran")
+		return nil
+	}
+	for _, args := range [][]string{{"trebi", "share", "art_01"}, {"trebi", "--"}} {
+		err := c.artifact(context.Background(), args)
+		var e *exitError
+		if !errors.As(err, &e) || e.code != 2 {
+			t.Fatalf("%v: err %v", args, err)
 		}
 	}
 }

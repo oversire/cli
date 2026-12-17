@@ -51,6 +51,7 @@ type Deps struct {
 	Notify   func(msg any)
 	Clock    func() time.Time
 	MaxBytes int64
+	Trebi    *Trebi
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -66,6 +67,7 @@ type Service struct {
 	notify   func(msg any)
 	now      func() time.Time
 	max      int64
+	trebi    *Trebi
 
 	book        *Book
 	targetsPath string
@@ -92,8 +94,8 @@ func NewService(d Deps) (*Service, error) {
 	s := &Service{
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book,
-		targetsPath: filepath.Join(d.Root, "targets.json"),
-		targets:     wire.ArtifactTargets{Projects: map[string]string{}},
+		trebi: d.Trebi, targetsPath: filepath.Join(d.Root, "targets.json"),
+		targets: wire.ArtifactTargets{Projects: map[string]string{}},
 	}
 	raw, err := os.ReadFile(s.targetsPath)
 	switch {
@@ -187,6 +189,9 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 		if fit == FitPartial {
 			copy.Reason = reason
 		}
+		next.Link = copy.URL
+	case target == "trebi":
+		copy = s.publishTrebi(ctx, &rec, v.N)
 		next.Link = copy.URL
 	case strings.HasPrefix(target, "claude"):
 		// The daemon holds no token for a Claude account: the agent of a Claude session makes
@@ -294,6 +299,9 @@ func (s *Service) Publish(ctx context.Context, key, name, agent string) (wire.Ar
 	case rec.Target == "mac":
 		copy = s.publishMac(&rec, latest)
 		next.Link = copy.URL
+	case rec.Target == "trebi":
+		copy = s.publishTrebi(ctx, &rec, latest)
+		next.Link = copy.URL
 	case strings.HasPrefix(rec.Target, "claude"):
 		// A new offer with no session: it waits, and the next Claude session gets it from pending.
 		account, err := s.claudeAccount(rec.Target, s.targets.Projects[ProjectOf(key)], "")
@@ -333,7 +341,9 @@ func (s *Service) Publish(ctx context.Context, key, name, agent string) (wire.Ar
 func (s *Service) Targets() wire.ArtifactTargets {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.targets
+	t := s.targets
+	t.Trebi = s.trebi.Installed()
+	return t
 }
 
 // SetTargets keeps the project targets that the app pushed.

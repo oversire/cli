@@ -29,10 +29,18 @@ type Record struct {
 	Target    string                       `json:"target"`
 	Copies    map[string]wire.ArtifactCopy `json:"copies"`
 	Offer     *ClaudeOffer                 `json:"offer,omitempty"`
+	Trebi     *TrebiCopy                   `json:"trebi,omitempty"`
 	Tracker   map[string]string            `json:"tracker"`
 	Comments  int                          `json:"comments"`
 	UpdatedAt time.Time                    `json:"updatedAt"`
 	LinkToken string                       `json:"linkToken"`
+}
+
+// TrebiCopy is the artifact of the Trebi workspace that the publishes of a record update: its id
+// and its last version, so a later put starts from that version.
+type TrebiCopy struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
 }
 
 // ClaudeOffer is the publish that a Claude target waits for: the account, the files that the

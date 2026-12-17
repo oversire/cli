@@ -251,5 +251,6 @@ Usage:
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
   oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
   oversire update                                      install the latest release now
   oversire version                                     show the version
