@@ -1,0 +1,32 @@
+{
+  "artifact": {
+    "key": "ACME-142",
+    "name": "ui-preview",
+    "machine": "mbp",
+    "kind": "html",
+    "tier": "A",
+    "latest": 3,
+    "target": "claude:btd",
+    "copy": {
+      "target": "claude:btd",
+      "state": "waiting",
+      "version": 3,
+      "reason": "Waiting for Claude · BTD",
+      "at": "2026-12-17T12:25:00Z"
+    },
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+    "comments": 0,
+    "updatedAt": "2026-12-17T12:25:00Z"
+  },
+  "version": 3,
+  "next": {
+    "next": "wrong_account",
+    "session": "personal",
+    "project": "btd",
+    "stored": "v3",
+    "reason": "The Claude session runs the account personal, not btd, the account of the project. Publish from a session of btd.",
+    "key": "ACME-142",
+    "name": "ui-preview"
+  }
+}

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/artifact.json",
   "title": "OverSire artifacts",
-  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact.",
+  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{key}/{name}/link (OVERSIRE-687).",
   "x-oversire-schema": 1,
   "$defs": {
     "ArtifactTarget": {
@@ -113,13 +113,35 @@
       "required": ["key", "dir"],
       "additionalProperties": false
     },
-    "ArtifactNext": {
-      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format. link is the link of the copy. reason is the reason of a refusal.",
+    "ArtifactFile": {
+      "description": "One file of the MCP publish that the agent makes on claude.ai. as is the name of the file on claude.ai. path is the absolute path of the file on the machine of the daemon.",
       "type": "object",
       "properties": {
-        "next": { "type": "string", "enum": ["done", "refused"] },
+        "as": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 }
+      },
+      "required": ["as", "path"],
+      "additionalProperties": false
+    },
+    "ArtifactNext": {
+      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet. link is the link of the copy. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. key and name are the artifact, for the pending list.",
+      "type": "object",
+      "properties": {
+        "next": { "type": "string", "enum": ["done", "refused", "publish_with_mcp", "wrong_account", "waiting"] },
         "link": { "type": "string", "minLength": 1 },
-        "reason": { "type": "string", "minLength": 1 }
+        "reason": { "type": "string", "minLength": 1 },
+        "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "tool": { "type": "string", "minLength": 1 },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/ArtifactFile" }, "minItems": 1, "maxItems": 512 },
+        "slug": { "type": "string", "minLength": 1 },
+        "base_version": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
+        "then": { "type": "string", "minLength": 1 },
+        "session": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "stored": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
+        "unchecked": { "type": "boolean" },
+        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
       },
       "required": ["next"],
       "additionalProperties": false
@@ -158,6 +180,41 @@
         "trebi": { "type": "boolean" }
       },
       "required": ["projects", "trebi"],
+      "additionalProperties": false
+    },
+    "ArtifactLink": {
+      "description": "The body of POST /v1/artifacts/{key}/{name}/link: the agent reports the publish that it made on claude.ai. claude is the slug of the claude.ai artifact. version is the version of the bundle that it published. account is the name of the Claude account that published. bundle is true when the agent published one bundle file of a static copy, not the files. session and harness name the agent session that published.",
+      "type": "object",
+      "properties": {
+        "claude": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "bundle": { "type": "boolean" },
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 }
+      },
+      "required": ["claude", "version"],
+      "additionalProperties": false
+    },
+    "ArtifactPending": {
+      "description": "The answer of GET /v1/artifacts/pending: the artifacts that wait for a Claude session. items is the next step of each waiting artifact, in the order of the key, then the name.",
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ArtifactNext" } }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "SessionAccount": {
+      "description": "The Claude account of a Claude session: the explicit record of oversire session account (source cli), or the launch that OverSire started with a defined account (source defined). account is the account name, the part after claude:.",
+      "type": "object",
+      "properties": {
+        "session": { "type": "string", "minLength": 1 },
+        "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "source": { "type": "string", "enum": ["cli", "defined"] },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["session", "account", "source", "at"],
       "additionalProperties": false
     }
   }

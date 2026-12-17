@@ -80,11 +80,29 @@ type ArtifactPut struct {
 	Agent   string `json:"agent,omitempty"`
 }
 
+// ArtifactFile is one file of the MCP publish that the agent makes on claude.ai.
+type ArtifactFile struct {
+	As   string `json:"as"`
+	Path string `json:"path"`
+}
+
 // ArtifactNext tells what the agent does next (artifact.json ArtifactNext).
 type ArtifactNext struct {
-	Next   string `json:"next"`
-	Link   string `json:"link,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Next        string         `json:"next"`
+	Link        string         `json:"link,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Account     string         `json:"account,omitempty"`
+	Tool        string         `json:"tool,omitempty"`
+	Files       []ArtifactFile `json:"files,omitempty"`
+	Slug        string         `json:"slug,omitempty"`
+	BaseVersion string         `json:"base_version,omitempty"`
+	Then        string         `json:"then,omitempty"`
+	Session     string         `json:"session,omitempty"`
+	Project     string         `json:"project,omitempty"`
+	Stored      string         `json:"stored,omitempty"`
+	Unchecked   bool           `json:"unchecked,omitempty"`
+	Key         string         `json:"key,omitempty"`
+	Name        string         `json:"name,omitempty"`
 }
 
 // ArtifactAnswer is the answer of POST /v1/artifacts/put and of the publish route.
@@ -105,6 +123,29 @@ type ArtifactFrame struct {
 type ArtifactTargets struct {
 	Projects map[string]string `json:"projects"`
 	Trebi    bool              `json:"trebi"`
+}
+
+// ArtifactLink is the body of POST /v1/artifacts/{key}/{name}/link.
+type ArtifactLink struct {
+	Claude  string `json:"claude"`
+	Version int    `json:"version"`
+	Account string `json:"account,omitempty"`
+	Bundle  bool   `json:"bundle,omitempty"`
+	Session string `json:"session,omitempty"`
+	Harness string `json:"harness,omitempty"`
+}
+
+// ArtifactPending is the answer of GET /v1/artifacts/pending.
+type ArtifactPending struct {
+	Items []ArtifactNext `json:"items"`
+}
+
+// SessionAccount is the Claude account of a Claude session.
+type SessionAccount struct {
+	Session string    `json:"session"`
+	Account string    `json:"account"`
+	Source  string    `json:"source"`
+	At      time.Time `json:"at"`
 }
 
 var accountName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)

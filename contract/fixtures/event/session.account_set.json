@@ -1,0 +1,17 @@
+{
+  "seq": 302,
+  "id": "session:39b71979-1ce9-402b-8a6e-9d2f4c1b7e03:account",
+  "at": "2026-12-17T12:00:00Z",
+  "seenAt": "2026-12-17T12:00:00Z",
+  "kind": "session.account_set",
+  "machine": "mbp",
+  "session": "39b71979-1ce9-402b-8a6e-9d2f4c1b7e03",
+  "actorType": "human",
+  "actor": "fritz",
+  "via": "cli",
+  "summary": "Session 39b71979 now holds the Claude account btd (recorded).",
+  "payload": {
+    "account": "btd",
+    "source": "cli"
+  }
+}

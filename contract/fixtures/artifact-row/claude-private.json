@@ -1,0 +1,21 @@
+{
+  "key": "ACME-142",
+  "name": "ui-preview",
+  "machine": "mbp",
+  "kind": "html",
+  "tier": "A",
+  "latest": 3,
+  "target": "claude:btd",
+  "copy": {
+    "target": "claude:btd",
+    "state": "published",
+    "version": 3,
+    "url": "https://claude.ai/public/artifacts/9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a",
+    "private": true,
+    "at": "2026-12-17T12:40:00Z"
+  },
+  "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+  "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+  "comments": 0,
+  "updatedAt": "2026-12-17T12:40:00Z"
+}

@@ -1,0 +1,18 @@
+{
+  "seq": 4107,
+  "id": "artifact:acme-142:ui-preview:3:shared",
+  "at": "2026-12-17T12:41:00Z",
+  "seenAt": "2026-12-17T12:41:00Z",
+  "kind": "artifact.shared",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app",
+  "summary": "Shared ui-preview v3 of ACME-142 on claude:btd.",
+  "payload": {
+    "name": "ui-preview",
+    "target": "claude:btd"
+  }
+}
