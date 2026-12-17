@@ -214,3 +214,52 @@ func TestVerifyToolInstalledSettingsRow(t *testing.T) {
 		t.Fatalf("payload %v", pl)
 	}
 }
+
+func stalledRow(t *testing.T, locked bool) (wire.Event, map[string]any) {
+	t.Helper()
+	st, w := open(t)
+	r := verifyRun(wire.VerifyRunning)
+	since := time.Date(2026, 12, 3, 10, 0, 1, 0, time.UTC)
+	r.Exit, r.EndedAt, r.Stall = nil, nil, &wire.VerifyStall{Since: since, Hint: "No output and no CPU for 5 min.", ScreenLocked: locked}
+	NewVerifyRows(w).OnStalled(r, wire.DaemonSession{}, 1, 5*time.Minute)
+	w.Flush(context.Background())
+	p, err := st.Query(context.Background(), wire.EventQuery{Item: "OVERSIRE-9"})
+	if err != nil || len(p.Events) != 1 {
+		t.Fatalf("rows %+v %v", p.Events, err)
+	}
+	e := p.Events[0]
+	cat, _ := wire.LoadEventCatalog()
+	if pr := cat.Problems(e.EventDraft); len(pr) > 0 {
+		t.Fatalf("problems %v", pr)
+	}
+	if !e.At.Equal(since.Add(5 * time.Minute)) {
+		t.Fatalf("at %v", e.At)
+	}
+	var pl map[string]any
+	_ = json.Unmarshal(e.Payload, &pl)
+	if strings.Contains(string(e.Payload), "Secret") || strings.Contains(e.Summary, "Secret") {
+		t.Fatalf("the row has the command: %s", e.Payload)
+	}
+	return e, pl
+}
+
+func TestVerifyRowsStalled(t *testing.T) {
+	e, pl := stalledRow(t, false)
+	if e.ID != "verify:vr_1:stalled:1" || e.Kind != wire.KindVerifyRunStalled || e.ActorType != wire.ActorSystem || e.Actor != "verify" ||
+		e.Summary != "Verify stalled: go test on mbp for 5m 0s" {
+		t.Fatalf("row %+v", e)
+	}
+	if pl["idleMs"] != float64(300000) || pl["episode"] != float64(1) || pl["requester"] != "me" || pl["tool"] != "go test" {
+		t.Fatalf("payload %v", pl)
+	}
+	if _, ok := pl["screenLocked"]; ok {
+		t.Fatalf("payload %v", pl)
+	}
+}
+
+func TestVerifyRowsStalledScreenLocked(t *testing.T) {
+	e, pl := stalledRow(t, true)
+	if !strings.HasSuffix(e.Summary, ", the screen is locked") || pl["screenLocked"] != true {
+		t.Fatalf("row %q %v", e.Summary, pl)
+	}
+}

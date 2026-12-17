@@ -476,18 +476,33 @@ func (b *Broker) cancelRemote(base, token, id string) {
 	_, _ = doJSON(ctx, b.place.client, http.MethodPost, base+"/v1/verify/remote/"+url.PathEscape(id)+"/cancel", nil, token, false, struct{}{}, nil)
 }
 
-// mirror copies the start of a run on the target to the local record.
+// mirror copies the start and the stall mark of a run on the target to the local record. The target writes the stall row.
 func (b *Broker) mirror(ctx context.Context, l *liveRun, r wire.VerifyRun) {
+	if r.State != wire.VerifyRunning {
+		return
+	}
 	b.mu.Lock()
-	if l.run.State != wire.VerifyQueued || r.State != wire.VerifyRunning {
+	started := l.run.State == wire.VerifyQueued
+	stall := !l.run.Stall.Equal(r.Stall)
+	if !started && (l.run.State != wire.VerifyRunning || !stall) {
 		b.mu.Unlock()
 		return
 	}
-	l.run.State, l.run.StartedAt = wire.VerifyRunning, r.StartedAt
+	if started {
+		l.run.State, l.run.StartedAt = wire.VerifyRunning, r.StartedAt
+	}
+	l.run.Stall = r.Stall
 	run := l.run
 	b.mu.Unlock()
-	if err := b.ledger.Update(context.WithoutCancel(ctx), run); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := b.ledger.Update(ctx, run); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+	}
+	if stall {
+		b.publish(ctx, run)
+		if b.notify != nil {
+			b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
+		}
 	}
 	b.poke(l)
 }

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVerifyFixtures(t *testing.T) {
@@ -132,5 +133,38 @@ func TestParseVerifyPin(t *testing.T) {
 		if _, err := ParseVerifyPin(in); err == nil || !strings.Contains(err.Error(), text) {
 			t.Errorf("%s: %v", in, err)
 		}
+	}
+}
+
+func TestVerifyRunStalled(t *testing.T) {
+	s := &VerifyStall{Since: time.Date(2026, 12, 3, 10, 5, 1, 0, time.UTC), Hint: "No output and no CPU for 5 min."}
+	for _, c := range []struct {
+		state VerifyRunState
+		stall *VerifyStall
+		want  bool
+	}{
+		{VerifyRunning, s, true},
+		{VerifyRunning, nil, false},
+		{VerifyPassed, s, false},
+		{VerifyQueued, s, false},
+	} {
+		if got := (VerifyRun{State: c.state, Stall: c.stall}).Stalled(); got != c.want {
+			t.Errorf("%s with stall %v: %v", c.state, c.stall != nil, got)
+		}
+	}
+}
+
+func TestVerifyStallEqual(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 5, 1, 0, time.UTC)
+	a := &VerifyStall{Since: at, Hint: "h"}
+	var none *VerifyStall
+	if !none.Equal(nil) || none.Equal(a) || a.Equal(nil) {
+		t.Fatal("nil")
+	}
+	if !a.Equal(&VerifyStall{Since: at.In(time.FixedZone("x", 3600)), Hint: "h"}) {
+		t.Fatal("same time in another zone")
+	}
+	if a.Equal(&VerifyStall{Since: at.Add(time.Second), Hint: "h"}) || a.Equal(&VerifyStall{Since: at, Hint: "h", ScreenLocked: true}) {
+		t.Fatal("different marks are equal")
 	}
 }

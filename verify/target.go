@@ -1059,7 +1059,7 @@ func (t *Target) pruneWorktrees(ctx context.Context, mirror string) {
 // preface is the first line of the log.
 func (b *Broker) Accept(ctx context.Context, run wire.VerifyRun, argv, env []string, relDir, preface string, slot func(), prepare func(context.Context) (Prepared, error)) error {
 	run.Machine, run.State, run.QueuedAt = b.o.Machine, wire.VerifyQueued, b.clock()
-	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir = nil, nil, nil, nil, 0, 0, ""
+	run.StartedAt, run.EndedAt, run.Exit, run.Answers, run.DurationMs, run.Waiters, run.Dir, run.Stall = nil, nil, nil, nil, 0, 0, "", nil
 	env = append(slices.Clone(env), "OVERSIRE_VERIFY_RUN="+run.ID)
 	if err := b.ledger.Merge(ctx, run); err != nil {
 		return err

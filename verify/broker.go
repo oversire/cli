@@ -38,6 +38,7 @@ type Options struct {
 	TakeRemote func() bool     // true when other machines can send runs here
 	Warm       func() []string // owner/name of the repos with a slot checkout here
 	TmpDir     string          // for the files that go to another machine; empty is the system temp folder
+	StallAfter time.Duration   // 5 min: no output and no CPU for this time marks a running run as stalled
 }
 
 // RunRows writes the event row of a run that ended (capture.VerifyRows).
@@ -112,6 +113,8 @@ type Broker struct {
 	place    *Placer     // nil: no remote runs
 	outbox   *Outbox
 	after    func(time.Duration) <-chan time.Time // time.After; a test swaps it
+	cpu      CPUSampler                           // newCPUSampler(); a test swaps it
+	screen   func(context.Context) screenLock     // readScreenLock; a test swaps it
 
 	started    time.Time
 	base       context.Context
@@ -150,6 +153,8 @@ type liveRun struct {
 	cancel     context.CancelFunc
 	done       chan struct{} // closed when the run has ended
 	changed    chan struct{} // closed and replaced at each log write
+	watch      stallWatch    // the stall state of the command
+	ending     bool          // finish or handBack writes the last record; no stall mark after it
 }
 
 // NewBroker makes a broker. rows, sessions, notify, home, place and outbox can be nil. With no home, the ledger is local only.
@@ -162,8 +167,9 @@ func NewBroker(o Options, k *Keyer, l *Ledger, logs *Logs, q *Queue, r Runner, r
 		log = slog.Default()
 	}
 	o.Grace, o.KeepFor = cmp.Or(o.Grace, defaultGrace), cmp.Or(o.KeepFor, defaultKeep)
+	o.StallAfter = cmp.Or(o.StallAfter, defaultStallAfter)
 	b := &Broker{o: o, keyer: k, ledger: l, logs: logs, queue: q, runner: r, rows: rows, sessions: sessions, notify: notify, clock: clock, log: log,
-		home: home, place: place, outbox: outbox, after: time.After,
+		home: home, place: place, outbox: outbox, after: time.After, cpu: newCPUSampler(), screen: readScreenLock,
 		live: map[string]*liveRun{}, flights: map[string]*liveRun{}, pinLocks: map[string]chan struct{}{}}
 	b.started = clock()
 	b.base, b.baseCancel = context.WithCancel(context.Background())
@@ -536,7 +542,7 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		}
 		b.log.Info("verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
 		b.mu.Lock()
-		l.remote, l.run.Machine, l.run.Reason = "", b.o.Machine, err.Error()
+		l.remote, l.run.Machine, l.run.Reason, l.run.Stall = "", b.o.Machine, err.Error(), nil
 		b.mu.Unlock()
 	}
 	release := l.slot
@@ -629,15 +635,18 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	b.publish(ctx, running)
 	b.poke(l)
 	rdir := runDir(dir, l.relDir)
-	spec := Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background}
+	spec := Spec{Dir: rdir, Argv: l.argv, Env: env, Timeout: b.o.Timeout, Background: b.o.Background,
+		Started: func(pid int) { b.watchPID(l, pid) }}
 	watch := &linkWatch{w: out}
 	spec.Out = watch
 	res := b.runner.Run(ctx, spec)
+	b.watchPID(l, 0)
 	// A slot keeps its build folder between trees. After a link error, build again from clean, one time.
 	if l.prepare != nil && watch.hit && res.Exit != 0 && res.Err == nil && !res.TimedOut && ctx.Err() == nil && cleanBuild(l.argv, rdir) {
 		_, _ = io.WriteString(out, "\nVerify: link error in the slot. The build folder is removed and the run starts again.\n")
 		spec.Out = out
 		res = b.runner.Run(ctx, spec)
+		b.watchPID(l, 0)
 	}
 	_ = w.Close()
 	release()
@@ -669,9 +678,10 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 func (b *Broker) handBack(l *liveRun, fault, why string) {
 	ctx := context.WithoutCancel(b.base)
 	b.mu.Lock()
+	l.ending = true
 	run := l.run
 	run.State, run.EnvFault, run.Reason = wire.VerifyQueued, fault, why
-	run.StartedAt, run.EndedAt, run.Exit = nil, nil, nil
+	run.StartedAt, run.EndedAt, run.Exit, run.Stall = nil, nil, nil, nil
 	b.mu.Unlock()
 	if err := b.ledger.Update(ctx, run); err != nil {
 		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
@@ -774,7 +784,7 @@ type pokeWriter struct {
 
 func (p *pokeWriter) Write(d []byte) (int, error) {
 	n, err := p.w.Write(d)
-	p.b.poke(p.l)
+	p.b.wrote(p.l)
 	return n, err
 }
 
@@ -813,6 +823,10 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 
 // finish writes the record of a run that is over, then the row, then the frame.
 func (b *Broker) finish(ctx context.Context, l *liveRun, run wire.VerifyRun) {
+	b.mu.Lock()
+	l.ending = true
+	b.mu.Unlock()
+	run.Stall = nil
 	if sel := run.Selection; sel != nil && sel.Mode != wire.SelectOff && b.Selector != nil &&
 		(run.State == wire.VerifyPassed || run.State == wire.VerifyFailed) {
 		var out []byte
@@ -1082,7 +1096,7 @@ func (b *Broker) Run(ctx context.Context) error {
 	}
 	tick := time.NewTicker(sweepInterval)
 	defer tick.Stop()
-	var pruned, expired time.Time
+	var pruned, expired, watched time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -1094,6 +1108,10 @@ func (b *Broker) Run(ctx context.Context) error {
 			if now.Sub(expired) >= expireEvery {
 				expired = now
 				b.expire(ctx, now)
+			}
+			if now.Sub(watched) >= stallEvery {
+				watched = now
+				b.watchStalls(ctx)
 			}
 			if now.Sub(pruned) >= time.Hour {
 				pruned = now

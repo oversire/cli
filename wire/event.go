@@ -221,6 +221,7 @@ const (
 // The Verify kinds. Contract: verify-run.json.
 const (
 	KindVerifyRunEnded           = "verify.run.ended"
+	KindVerifyRunStalled         = "verify.run.stalled"
 	KindVerifyStatusPosted       = "verify.status.posted"
 	KindVerifyToolchainInstalled = "verify.toolchain.installed"
 	KindVerifyDepsInstalled      = "verify.deps.installed"

@@ -20,6 +20,7 @@ type Spec struct {
 	Out        io.Writer
 	Timeout    time.Duration // 0: no limit
 	Background bool
+	Started    func(pid int) // nil: no call. Exec calls it once, when the process runs.
 }
 
 // check tells if the command can start. A bare name must be in the PATH of the env.
@@ -89,7 +90,12 @@ func (Exec) Run(ctx context.Context, s Spec) Result {
 		cmd.Env = s.Env
 	}
 	setup(cmd)
-	err = cmd.Run()
+	if err = cmd.Start(); err == nil {
+		if s.Started != nil {
+			s.Started(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
 	res := Result{}
 	switch {
 	case ctx.Err() != nil:

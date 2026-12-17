@@ -54,9 +54,16 @@ func (h *HomeClient) Claim(ctx context.Context, c wire.VerifyClaim) (a wire.Veri
 	return a, err
 }
 
-// Put calls PUT /v1/verify/ledger/runs/{id}.
+// Put calls PUT /v1/verify/ledger/runs/{id}. An older home refuses the stall field with 400; then Put sends the run again without it.
 func (h *HomeClient) Put(ctx context.Context, r wire.VerifyRun) error {
-	return h.do(ctx, http.MethodPut, "/v1/verify/ledger/runs/"+url.PathEscape(r.ID), nil, 0, r, nil)
+	path := "/v1/verify/ledger/runs/" + url.PathEscape(r.ID)
+	err := h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
+	var he *ci.HomeError
+	if r.Stall != nil && errors.As(err, &he) && he.Status == http.StatusBadRequest {
+		r.Stall = nil
+		return h.do(ctx, http.MethodPut, path, nil, 0, r, nil)
+	}
+	return err
 }
 
 // Get calls GET /v1/verify/ledger/runs/{id}. With wait, home holds the call until the run ends or the time is over.

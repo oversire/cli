@@ -166,3 +166,12 @@ func TestStopKillsGrandchildInOwnGroup(t *testing.T) {
 		t.Fatal("the grandchild in its own group is still alive")
 	}
 }
+
+func TestExecReportsThePid(t *testing.T) {
+	var out bytes.Buffer
+	var got int
+	res := Exec{}.Run(context.Background(), Spec{Argv: []string{"sh", "-c", "echo $$"}, Env: unixEnv, Out: &out, Started: func(pid int) { got = pid }})
+	if res.Exit != 0 || got == 0 || strings.TrimSpace(out.String()) != strconv.Itoa(got) {
+		t.Fatalf("%+v pid %d out %q", res, got, out.String())
+	}
+}

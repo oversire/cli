@@ -2,6 +2,7 @@ package capture
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +56,33 @@ func (r *VerifyRows) OnEnd(run wire.VerifyRun, s wire.DaemonSession) {
 		d.ActorType = wire.ActorAgent
 	}
 	r.w.AddFor(s, d)
+}
+
+// OnStalled writes one verify.run.stalled row for each stall of a running run (verify.StallRows).
+// The row has the tool and the idle time, never the command line or the output.
+func (r *VerifyRows) OnStalled(run wire.VerifyRun, s wire.DaemonSession, episode int, idle time.Duration) {
+	pl := map[string]any{"run": run.ID, "repo": run.Repo, "tool": run.Tool, "machine": run.Machine,
+		"idleMs": max(idle.Milliseconds(), 0), "episode": episode}
+	if run.Requester != "" {
+		pl["requester"] = run.Requester
+	}
+	if run.Path != "" {
+		pl["path"] = run.Path
+	}
+	summary := fmt.Sprintf("Verify stalled: %s on %s for %s", run.Tool, run.Machine, duration(idle.Milliseconds()))
+	var at time.Time
+	if st := run.Stall; st != nil {
+		at = st.Since.Add(idle)
+		if st.ScreenLocked {
+			pl["screenLocked"] = true
+			summary += ", the screen is locked"
+		}
+	}
+	r.w.AddFor(s, wire.EventDraft{
+		ID: ID("verify", run.ID, "stalled", strconv.Itoa(episode)), At: at, Kind: wire.KindVerifyRunStalled, Via: "verify",
+		Item: run.Item, Repo: run.Repo, Machine: run.Machine, ActorType: wire.ActorSystem, Actor: "verify",
+		Summary: summary, Payload: payload(pl),
+	})
 }
 
 // OnToolInstalled writes the verify.toolchain.installed row when a machine installs a pinned tool for a run (verify.ToolRows).

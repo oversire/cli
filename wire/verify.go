@@ -108,7 +108,26 @@ type VerifyRun struct {
 	Reason      string            `json:"reason,omitempty"`
 	Selection   *VerifySelection  `json:"selection,omitempty"`
 	EnvFault    string            `json:"envFault,omitempty"` // set by the machine that gave a placed run back to its requester
+	Stall       *VerifyStall      `json:"stall,omitempty"`    // only while the state is running
 }
+
+// VerifyStall marks a running run with no output and no CPU time for a time. The machine that runs the command sets it.
+type VerifyStall struct {
+	Since        time.Time `json:"since"` // the last output or CPU time of the command
+	Hint         string    `json:"hint"`
+	ScreenLocked bool      `json:"screenLocked,omitempty"` // macOS: the screen was locked at the last check
+}
+
+// Equal compares two marks. Two nil marks are equal.
+func (s *VerifyStall) Equal(o *VerifyStall) bool {
+	if s == nil || o == nil {
+		return s == o
+	}
+	return s.Since.Equal(o.Since) && s.Hint == o.Hint && s.ScreenLocked == o.ScreenLocked
+}
+
+// Stalled tells if the run is running and has a stall mark. A reader ignores the mark for another state.
+func (r VerifyRun) Stalled() bool { return r.State == VerifyRunning && r.Stall != nil }
 
 // The causes of a hand back (VerifyRun.EnvFault).
 const (

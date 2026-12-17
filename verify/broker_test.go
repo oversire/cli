@@ -67,6 +67,7 @@ func (c *clock) Advance(d time.Duration) {
 }
 
 // fakeRunner runs no process. A run waits for release when block is set.
+// With pid set, it reports pid to Spec.Started, plus one for each earlier call.
 type fakeRunner struct {
 	mu      sync.Mutex
 	specs   []Spec
@@ -74,6 +75,7 @@ type fakeRunner struct {
 	output  string
 	block   chan struct{}
 	started chan struct{}
+	pid     int
 }
 
 func newFakeRunner() *fakeRunner { return &fakeRunner{started: make(chan struct{}, 16)} }
@@ -81,8 +83,14 @@ func newFakeRunner() *fakeRunner { return &fakeRunner{started: make(chan struct{
 func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 	f.mu.Lock()
 	f.specs = append(f.specs, s)
-	res, out, block := f.result, f.output, f.block
+	res, out, block, pid := f.result, f.output, f.block, f.pid
+	if pid > 0 {
+		pid += len(f.specs) - 1
+	}
 	f.mu.Unlock()
+	if pid > 0 && s.Started != nil {
+		s.Started(pid)
+	}
 	f.started <- struct{}{}
 	if block != nil {
 		select {
@@ -110,7 +118,22 @@ type endRows struct {
 	sess  []wire.DaemonSession
 	tools []toolRow
 	deps  []string // manager and folder of each install: "npm web"
+	stall []stallRow
 }
+
+type stallRow struct {
+	run     wire.VerifyRun
+	episode int
+	idle    time.Duration
+}
+
+func (e *endRows) OnStalled(r wire.VerifyRun, _ wire.DaemonSession, episode int, idle time.Duration) {
+	e.mu.Lock()
+	e.stall = append(e.stall, stallRow{r, episode, idle})
+	e.mu.Unlock()
+}
+
+func (e *endRows) stalls() []stallRow { e.mu.Lock(); defer e.mu.Unlock(); return slices.Clone(e.stall) }
 
 func (e *endRows) OnDepsInstalled(_ wire.VerifyRun, _, repo, path, manager, _ string, _ time.Duration) {
 	e.mu.Lock()
