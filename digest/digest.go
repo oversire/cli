@@ -27,7 +27,7 @@ var ErrNoSession = errors.New("no transcript")
 func ForHarness(harness, home string) (Reader, error) {
 	switch harness {
 	case Claude:
-		return NewClaudeReader(filepath.Join(home, ".claude", "projects")), nil
+		return NewTranscriptReader(agentwire.Claude, filepath.Join(home, ".claude")), nil
 	case Codex:
 		return NewTranscriptReader(agentwire.Codex, filepath.Join(home, ".codex")), nil
 	}

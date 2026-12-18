@@ -155,7 +155,7 @@ func TestTranscriptLastMessage(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "s.jsonl")
 	lines := `{"type":"user","sessionId":"s","message":{"role":"user","content":"hi"}}
-{"type":"assistant","sessionId":"s","message":{"role":"assistant","content":[{"type":"text","text":"Hello."}]}}
+{"type":"assistant","sessionId":"s","message":{"id":"msg_1","model":"claude","role":"assistant","content":[{"type":"text","text":"Hello."}]}}
 `
 	if err := os.WriteFile(p, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)

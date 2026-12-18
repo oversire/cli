@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/digest"
 )
 
@@ -19,13 +21,13 @@ type Searcher interface {
 // Files reads the Claude transcripts under a projects folder, normally ~/.claude/projects. It implements Transcripts.
 type Files struct {
 	projects string
-	claude   *digest.ClaudeReader
+	claude   *digest.TranscriptReader
 	search   Searcher
 }
 
 // NewFiles: search can be nil. Then Find gives only the newest file of the folder.
 func NewFiles(projects string, search Searcher) *Files {
-	return &Files{projects: projects, claude: digest.NewClaudeReader(projects), search: search}
+	return &Files{projects: projects, claude: digest.NewTranscriptReader(agentwire.Claude, filepath.Dir(projects)), search: search}
 }
 
 // Tail gives the last n bytes of the file. The first line can be cut; the readers skip it.
@@ -52,7 +54,7 @@ func (f *Files) Tail(path string, n int) ([]byte, error) {
 // The search does not read the tool calls, thus it finds a question only when other text has its words.
 func (f *Files) Find(ctx context.Context, cwd, session, words string) ([]string, error) {
 	var out []string
-	if p, err := f.claude.Find(session); err == nil {
+	if p := f.findSession(session); p != "" {
 		out = append(out, p)
 	}
 	if newest := f.newest(cwd); newest != "" {
@@ -64,6 +66,32 @@ func (f *Files) Find(ctx context.Context, cwd, session, words string) ([]string,
 	}
 	hits, err := f.search.Search(ctx, cwd, query)
 	return append(out, hits...), err
+}
+
+// findSession gives the transcript of session: the path of a file, the transcript reader's match,
+// else a match under a projects folder that is not below a home named as agent-wire expects.
+func (f *Files) findSession(session string) string {
+	if st, err := os.Stat(session); err == nil && st.Mode().IsRegular() {
+		return session
+	}
+	if session == "" || strings.ContainsAny(session, `/\*?[`) {
+		return ""
+	}
+	if p, err := f.claude.Find(session); err == nil {
+		return p
+	}
+	hits, _ := filepath.Glob(filepath.Join(f.projects, "*", session+".jsonl"))
+	best, bestTime := "", int64(0)
+	for _, h := range hits {
+		st, err := os.Stat(h)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if t := st.ModTime().UnixNano(); best == "" || t > bestTime {
+			best, bestTime = h, t
+		}
+	}
+	return best
 }
 
 func (f *Files) newest(cwd string) string {

@@ -1,0 +1,143 @@
+{
+  "rows": [
+    {
+      "id": "claude:msg_1",
+      "at": "2026-12-10T10:00:02Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "phase": "other",
+      "tokens": {
+        "input": 10,
+        "output": 50,
+        "cacheRead": 100,
+        "cacheWrite5m": 200,
+        "cacheWrite1h": 50,
+        "reasoning": 20
+      },
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_2",
+      "at": "2026-12-10T10:00:06Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "phase": "other",
+      "tokens": {
+        "input": 10,
+        "output": 80,
+        "cacheRead": 100,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_3",
+      "at": "2026-12-10T10:00:07Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "phase": "other",
+      "tokens": {
+        "input": 10,
+        "output": 7,
+        "cacheRead": 100,
+        "cacheWrite5m": 300,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_4",
+      "at": "2026-12-10T10:00:10Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "phase": "other",
+      "tokens": {
+        "input": 10,
+        "output": 9,
+        "cacheRead": 100,
+        "cacheWrite5m": 10,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "repo": "/work/app"
+    }
+  ],
+  "spans": [
+    {
+      "id": "claude:msg_1",
+      "start": "2026-12-10T10:00:00Z",
+      "end": "2026-12-10T10:00:02Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 1,
+      "outputTokens": 50,
+      "phase": "other",
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_2",
+      "start": "2026-12-10T10:00:03Z",
+      "end": "2026-12-10T10:00:06Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 2,
+      "outputTokens": 80,
+      "phase": "other",
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_3",
+      "start": "2026-12-10T10:00:06Z",
+      "end": "2026-12-10T10:00:07Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 2,
+      "outputTokens": 7,
+      "phase": "other",
+      "repo": "/work/app"
+    },
+    {
+      "id": "claude:msg_4",
+      "start": "2026-12-10T10:00:07Z",
+      "end": "2026-12-10T10:00:10Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "11111111-aaaa-4bbb-8ccc-000000000001",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 2,
+      "outputTokens": 9,
+      "phase": "other",
+      "repo": "/work/app"
+    }
+  ],
+  "refused": []
+}

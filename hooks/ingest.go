@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -264,7 +266,7 @@ func transcriptLastMessage(harness, path string) (string, bool) {
 		return "", false
 	}
 	b := wire.NewHistoryBudget(0, 1, wire.MaxSessionLastMessage)
-	d, err := digest.ReadClaudeFile(path, &b, wire.DigestFromFile)
+	d, err := digest.NewTranscriptReader(agentwire.Claude, "").DigestFile(path, &b, wire.DigestFromFile)
 	if err != nil || len(d.Last) == 0 || d.Last[len(d.Last)-1].Text == "" {
 		return "", false
 	}

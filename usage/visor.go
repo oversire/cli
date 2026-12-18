@@ -70,6 +70,13 @@ func (c *Capture) flushVisor(ctx context.Context) {
 	}
 }
 
+// hasClaudeTranscript tells if the Claude transcript of the harness session exists.
+func (c *Capture) hasClaudeTranscript(id string) bool {
+	home, _ := c.transcriptHome(agentwire.Claude)
+	_, err := agentwire.FindTranscript(agentwire.Claude, home, id)
+	return !errors.Is(err, agentwire.ErrNoTranscript)
+}
+
 // visorSpans writes the spans of an oversire session that closed after the stored seq, then stores the new seq.
 // A Claude session with a transcript gets its spans from the transcript. A visor error keeps the seq.
 func (c *Capture) visorSpans(ctx context.Context, t oversire.VisorTurn, idx ledgerIndex) {
@@ -82,10 +89,8 @@ func (c *Capture) visorSpans(ctx context.Context, t oversire.VisorTurn, idx ledg
 		s, inBook = c.o.Sessions.Get(t.Session)
 	}
 	harness := cmp.Or(t.Harness, s.Harness)
-	if harness == digest.Claude {
-		if _, err := c.reader.Find(t.HarnessSession); !errors.Is(err, digest.ErrNoSession) {
-			return
-		}
+	if harness == digest.Claude && c.hasClaudeTranscript(t.HarnessSession) {
+		return
 	}
 	c.mu.Lock()
 	c.load()
@@ -157,7 +162,7 @@ func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenU
 	harness := cmp.Or(t.Harness, s.Harness)
 	var counts []agentwire.Usage
 	if harness == digest.Claude {
-		if _, err := c.reader.Find(t.HarnessSession); !errors.Is(err, digest.ErrNoSession) {
+		if c.hasClaudeTranscript(t.HarnessSession) {
 			return nil
 		}
 		counts = t.Messages
@@ -165,7 +170,7 @@ func (c *Capture) visorRows(t oversire.VisorTurn, idx ledgerIndex) []wire.TokenU
 		counts = []agentwire.Usage{t.Usage}
 	}
 	recs := idx[t.HarnessSession]
-	item, tie, rec := c.item(ClaudeMessage{At: t.At, Cwd: s.Cwd, Branch: s.Branch}, s, inBook, "", recs)
+	item, tie, rec := c.item(messagePoint{At: t.At, Cwd: s.Cwd, Branch: s.Branch}, s, inBook, "", recs)
 	role := keyRole(s.Key)
 	if rec != nil {
 		role = rec.Role

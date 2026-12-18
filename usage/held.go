@@ -141,17 +141,6 @@ func (c *Capture) writeSpans(ctx context.Context, rows []wire.AgentSpan) error {
 	return c.appendSpans(ctx, good)
 }
 
-// closedTools gives the tool spans of a read: the rows that are not model spans, with the refusal of the read.
-func closedTools(rows []wire.AgentSpan, read []ClaudeSpan) []toolSpan {
-	refused := map[string]bool{}
-	for _, sp := range read {
-		if sp.Refused {
-			refused[sp.ID] = true
-		}
-	}
-	return closedToolEvents(rows, refused)
-}
-
 // closedToolEvents gives the closed tool spans of a read, with the refusals as span ids.
 func closedToolEvents(rows []wire.AgentSpan, refused map[string]bool) []toolSpan {
 	var out []toolSpan

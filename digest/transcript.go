@@ -40,21 +40,32 @@ func (r *TranscriptReader) Find(session string) (string, error) {
 
 // Digest reads the transcript of a session id or a transcript file path.
 func (r *TranscriptReader) Digest(session string, b *wire.HistoryBudget, source string) (wire.SessionDigest, error) {
-	var t agentwire.Transcript
-	var err error
-	isPath := false
-	if st, statErr := os.Stat(session); statErr == nil && st.Mode().IsRegular() {
-		isPath = true
-		t, err = agentwire.TranscriptAt(r.harness, session)
-	} else {
-		t, err = agentwire.FindTranscript(r.harness, r.home, session)
+	if st, err := os.Stat(session); err == nil && st.Mode().IsRegular() {
+		return r.DigestFile(session, b, source)
 	}
+	t, err := agentwire.FindTranscript(r.harness, r.home, session)
 	if err != nil {
 		if errors.Is(err, agentwire.ErrNoTranscript) {
 			return wire.SessionDigest{}, fmt.Errorf("%w: %w", ErrNoSession, agentwire.ErrNoTranscript)
 		}
 		return wire.SessionDigest{}, err
 	}
+	return r.digestTranscript(t, b, source, session)
+}
+
+// DigestFile reads the transcript of a known file path.
+func (r *TranscriptReader) DigestFile(path string, b *wire.HistoryBudget, source string) (wire.SessionDigest, error) {
+	t, err := agentwire.TranscriptAt(r.harness, path)
+	if err != nil {
+		if errors.Is(err, agentwire.ErrNoTranscript) {
+			return wire.SessionDigest{}, fmt.Errorf("%w: %w", ErrNoSession, agentwire.ErrNoTranscript)
+		}
+		return wire.SessionDigest{}, err
+	}
+	return r.digestTranscript(t, b, source, "")
+}
+
+func (r *TranscriptReader) digestTranscript(t agentwire.Transcript, b *wire.HistoryBudget, source, fallback string) (wire.SessionDigest, error) {
 	read, err := agentwire.ReadTranscript(context.Background(), t, agentwire.TranscriptCursor{},
 		agentwire.TranscriptOptions{Final: true, Text: true})
 	if err != nil {
@@ -62,10 +73,10 @@ func (r *TranscriptReader) Digest(session string, b *wire.HistoryBudget, source 
 	}
 	id := firstNonEmptyString(read.Info.ID, t.ID)
 	if id == "" {
-		if isPath {
-			id = strings.TrimSuffix(filepath.Base(session), filepath.Ext(session))
+		if fallback != "" {
+			id = fallback
 		} else {
-			id = session
+			id = strings.TrimSuffix(filepath.Base(t.Path), filepath.Ext(t.Path))
 		}
 	}
 	return DigestEvents(string(r.harness), id, read.Events, b, source), nil
@@ -74,33 +85,50 @@ func (r *TranscriptReader) Digest(session string, b *wire.HistoryBudget, source 
 // DigestEvents makes the digest of normalized stored-session events, with the rules of the Claude reader.
 func DigestEvents(harness, session string, evs []agentwire.TranscriptEvent, b *wire.HistoryBudget, source string) wire.SessionDigest {
 	var turns []*claudeTurn
+	var last *claudeTurn
+	byTurn := map[int]*claudeTurn{}
+	turnOf := func(ev agentwire.TranscriptEvent) *claudeTurn {
+		if ev.Turn > 0 {
+			if t := byTurn[ev.Turn]; t != nil {
+				return t
+			}
+		}
+		return last
+	}
 	for _, ev := range evs {
 		switch ev.Type {
 		case agentwire.EventUser:
 			p := pyStrip(ev.Text)
 			switch {
 			case strings.HasPrefix(p, "[Request interrupted"):
-				if len(turns) > 0 {
-					turns[len(turns)-1].interrupted = true
+				if t := turnOf(ev); t != nil {
+					t.interrupted = true
 				}
 			case p != "" && !isNotice(p) && !strings.HasPrefix(p, "Caveat:"):
-				turns = append(turns, &claudeTurn{prompt: p})
+				t := &claudeTurn{prompt: p}
+				turns = append(turns, t)
+				last = t
+				if ev.Turn > 0 {
+					byTurn[ev.Turn] = t
+				}
 			}
 		case agentwire.EventAssistant:
-			if len(turns) == 0 {
+			t := turnOf(ev)
+			if t == nil {
 				continue
 			}
 			if s := pyStrip(ev.Text); s != "" {
-				t := turns[len(turns)-1]
 				t.text = append(t.text, s)
 			}
 		case agentwire.EventTool:
-			if len(turns) > 0 {
-				turns[len(turns)-1].tools++
+			if t := turnOf(ev); t != nil {
+				t.tools++
 			}
 		case agentwire.EventResult:
-			if ev.Result != nil && ev.Result.Subtype == "interrupted" && len(turns) > 0 {
-				turns[len(turns)-1].interrupted = true
+			if ev.Result != nil && ev.Result.Subtype == "interrupted" {
+				if t := turnOf(ev); t != nil {
+					t.interrupted = true
+				}
 			}
 		}
 	}

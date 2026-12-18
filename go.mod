@@ -7,7 +7,7 @@ toolchain go1.26.5
 require (
 	github.com/coder/websocket v1.8.14
 	github.com/trebi-ai/agent-visor v0.15.0
-	github.com/trebi-ai/agent-wire v0.24.0
+	github.com/trebi-ai/agent-wire v0.25.0
 	github.com/trebi-ai/trebi-artifacts v1.10.2
 	golang.org/x/crypto v0.47.0
 	golang.org/x/sys v0.50.0

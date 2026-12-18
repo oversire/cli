@@ -1,0 +1,67 @@
+{
+  "rows": [
+    {
+      "id": "claude:msg_r",
+      "at": "2026-12-10T18:00:03.003Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "s-1",
+      "phase": "other",
+      "tokens": {
+        "input": 1,
+        "output": 7,
+        "cacheRead": 0,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    }
+  ],
+  "spans": [
+    {
+      "id": "claude:msg_r",
+      "start": "2026-12-10T18:00:00.001Z",
+      "end": "2026-12-10T18:00:03.003Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "s-1",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 1,
+      "outputTokens": 7,
+      "phase": "other",
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:toolu_p",
+      "start": "2026-12-10T18:00:03.003Z",
+      "end": "2026-12-10T18:00:09.009Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "s-1",
+      "kind": "remote",
+      "sub": "git",
+      "name": "git push",
+      "source": "transcript",
+      "turn": 1,
+      "phase": "other",
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    }
+  ],
+  "refused": [
+    "claude:toolu_p"
+  ]
+}

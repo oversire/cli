@@ -1,0 +1,105 @@
+{
+  "rows": [
+    {
+      "id": "claude:msg_a",
+      "at": "2026-12-10T17:38:09.118Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "s-1",
+      "phase": "other",
+      "tokens": {
+        "input": 1,
+        "output": 7,
+        "cacheRead": 0,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:msg_b",
+      "at": "2026-12-10T17:38:12.345Z",
+      "machine": "mini",
+      "harness": "claude",
+      "model": "claude-opus-4-7",
+      "session": "s-1",
+      "phase": "other",
+      "tokens": {
+        "input": 1,
+        "output": 7,
+        "cacheRead": 0,
+        "cacheWrite5m": 0,
+        "cacheWrite1h": 0,
+        "reasoning": 0
+      },
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    }
+  ],
+  "spans": [
+    {
+      "id": "claude:msg_a",
+      "start": "2026-12-10T17:38:05.874Z",
+      "end": "2026-12-10T17:38:09.118Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "s-1",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 1,
+      "outputTokens": 7,
+      "phase": "other",
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:msg_b",
+      "start": "2026-12-10T17:38:10.416Z",
+      "end": "2026-12-10T17:38:12.345Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "s-1",
+      "kind": "model",
+      "sub": "response",
+      "source": "transcript",
+      "model": "claude-opus-4-7",
+      "turn": 1,
+      "outputTokens": 7,
+      "phase": "other",
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    },
+    {
+      "id": "claude:toolu_1",
+      "start": "2026-12-10T17:38:09.118Z",
+      "end": "2026-12-10T17:38:10.416Z",
+      "machine": "mini",
+      "harness": "claude",
+      "session": "s-1",
+      "kind": "machine",
+      "sub": "test",
+      "name": "go test",
+      "source": "transcript",
+      "turn": 1,
+      "phase": "other",
+      "item": "OVERSIRE-862",
+      "project": "oversire",
+      "repo": "/x/.wt/oversire-862/cli",
+      "tie": "worktree"
+    }
+  ],
+  "refused": []
+}

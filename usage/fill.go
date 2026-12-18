@@ -61,21 +61,21 @@ func (c *Capture) Fill(ctx context.Context, d *wire.EventDraft, s wire.DaemonSes
 	default:
 		return
 	}
-	claude := s.Harness == digest.Claude
-	reader := claude || c.hasTranscriptHome(s.Harness)
+	reader := c.hasTranscriptHome(s.Harness)
 	visor := s.Runtime == wire.RuntimeOversire
 	// The queued hook spans go to held first, so that the read of the transcript can adopt them.
 	c.flushSpans(ctx)
 	synced, fromVisor := false, visor && !reader
 	switch {
-	case claude:
-		ok, missing := c.syncWithin(ctx, s.HarnessSession, final)
-		fromVisor = visor && missing
-		synced = ok || fromVisor
 	case reader:
-		ok, _ := c.syncTranscriptWithin(ctx, s.Harness, s.HarnessSession, final)
-		fromVisor = visor
-		synced = ok || visor
+		ok, missing := c.syncTranscriptWithin(ctx, s.Harness, s.HarnessSession, final)
+		if s.Harness == digest.Claude {
+			fromVisor = visor && missing
+			synced = ok || fromVisor
+		} else {
+			fromVisor = visor
+			synced = ok || visor
+		}
 	default:
 		fromVisor = visor
 		synced = visor
@@ -152,27 +152,6 @@ func (c *Capture) timeOf(ctx context.Context, f events.SpanFilter, since, until 
 		t.Tool += s.Tool
 	}
 	return t
-}
-
-// syncWithin reads the transcript of a session. missing tells that the session has no transcript.
-func (c *Capture) syncWithin(ctx context.Context, session, final string) (ok, missing bool) {
-	done := make(chan error, 1)
-	c.inflight.Add(1)
-	go func() {
-		defer c.inflight.Done()
-		done <- c.Sync(ctx, session, final)
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			c.o.Log.Debug("usage: sync before an event", "err", err)
-		}
-		return err == nil, errors.Is(err, digest.ErrNoSession)
-	case <-c.o.After(fillBudget):
-		return false, false
-	case <-ctx.Done():
-		return false, false
-	}
 }
 
 // syncTranscriptWithin reads the stored transcript of a session. missing tells that the session has no transcript.

@@ -302,6 +302,14 @@ func (r *rig) row(id string) wire.TokenUsage {
 
 const sess = "s-1"
 
+func ms(s string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, "2026-12-10T"+s+"Z")
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
 func TestCaptureItemOrder(t *testing.T) {
 	r := newRig(t)
 	at := now.Add(-time.Hour)
@@ -428,8 +436,39 @@ func TestCaptureResumesFromState(t *testing.T) {
 	var s captureState
 	b, _ := os.ReadFile(r.statePth)
 	json.Unmarshal(b, &s)
-	if got := s.Files[p]; got.Size != st.Size() || got.Offset >= got.Size || got.Offset == 0 {
+	got := s.Transcripts["claude:"+sess]
+	if got.Size != st.Size() || got.Cursor.Offset == 0 || got.Cursor.Offset > got.Size || len(got.Cursor.State) == 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCaptureMovesOldOffsets(t *testing.T) {
+	r := newRig(t)
+	at := now.Add(-time.Hour)
+	p := r.write("-p/"+sess+".jsonl", at, line(sess, "m1", 5, at, "/x"), line(sess, "m2", 6, at, "/x"))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := int64(len(line(sess, "m1", 5, at, "/x")))
+	old := captureState{Files: map[string]fileState{p: {Offset: off, Size: int64(len(b)), ModTime: at}}, Backfilled: now.Add(-time.Hour)}
+	oldJSON, _ := json.Marshal(old)
+	if err := os.WriteFile(r.statePth, oldJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.ledger[sess] = []ticket.SessionRecord{{Key: "L-1", Session: sess, Role: "work", At: at}}
+	r.scan(r.capture(), false)
+	if len(r.store.rows) != 2 {
+		t.Fatalf("old offsets lost or repeated rows: %d", len(r.store.rows))
+	}
+	if r.store.rows["claude:m1"].Item != "L-1" || r.store.rows["claude:m2"].Item != "L-1" {
+		t.Fatalf("rows %+v", r.store.rows)
+	}
+	var s captureState
+	data, _ := os.ReadFile(r.statePth)
+	json.Unmarshal(data, &s)
+	if len(s.Files) != 0 || len(s.Transcripts) != 1 {
+		t.Fatalf("state was not migrated: files=%d transcripts=%d", len(s.Files), len(s.Transcripts))
 	}
 }
 
@@ -653,9 +692,9 @@ func TestBackfillSpansOnce(t *testing.T) {
 	var s captureState
 	b, _ := os.ReadFile(r.statePth)
 	json.Unmarshal(b, &s)
-	fs := s.Files[p]
-	fs.Spans = nil
-	s.Files[p], s.Backfilled, s.SpansBackfilled = fs, now.Add(-time.Hour), time.Time{}
+	_ = p
+	s.Transcripts = nil
+	s.Backfilled, s.SpansBackfilled = now.Add(-time.Hour), time.Time{}
 	b, _ = json.Marshal(s)
 	os.WriteFile(r.statePth, b, 0o600)
 	r.store.spans = nil

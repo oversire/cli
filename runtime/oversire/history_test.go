@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	agentwire "github.com/trebi-ai/agent-wire"
+
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
@@ -29,7 +31,7 @@ func projects(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "projects")
 	if err := os.MkdirAll(filepath.Join(root, "-wt"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +46,7 @@ func readers(root string) func(string) (digest.Reader, error) {
 		if h != "fake" {
 			return nil, errors.New("unknown harness " + h)
 		}
-		return digest.NewClaudeReader(root), nil
+		return digest.NewTranscriptReader(agentwire.Claude, filepath.Dir(root)), nil
 	}
 }
 

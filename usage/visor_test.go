@@ -2,6 +2,8 @@ package usage
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -96,6 +98,24 @@ func TestVisorUsageClaudeFallback(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("a later transcript read repeats the ids: %d rows", n)
+	}
+}
+
+func TestVisorFindsClaudeTranscript(t *testing.T) {
+	r, c := visorRig(t, wire.DaemonSession{ID: paneID, Runtime: "oversire"})
+	if _, err := agentwire.FindTranscript(agentwire.Claude, filepath.Dir(r.root), "missing"); !errors.Is(err, agentwire.ErrNoTranscript) {
+		t.Fatalf("missing transcript: %v", err)
+	}
+	if c.hasClaudeTranscript("missing") {
+		t.Fatal("a missing transcript looks present")
+	}
+	r.flush(c, claudeTurn("missing", agentwire.Usage{MessageID: "msg_a", Input: 1, Output: 5}))
+	if _, ok := r.store.rows["claude:msg_a"]; !ok {
+		t.Fatalf("visor rows stay without a transcript: %+v", r.store.rows)
+	}
+	r.write("-p/has.jsonl", now.Add(-time.Hour), line("has", "m1", 5, now.Add(-time.Minute), "/x"))
+	if !c.hasClaudeTranscript("has") {
+		t.Fatal("an existing transcript looks missing")
 	}
 }
 

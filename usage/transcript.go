@@ -183,7 +183,7 @@ func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript,
 		}
 	}
 	c.link(t, next.Info, lastPrompt)
-	if c.skipVisor(ctx, root) {
+	if t.Harness != agentwire.Claude && c.skipVisor(ctx, root) {
 		c.storeTranscriptState(key, newKey, next)
 		c.dirty = true
 		c.saveLocked(false)
@@ -198,7 +198,10 @@ func (c *Capture) processTranscript(ctx context.Context, t agentwire.Transcript,
 	}
 	refused := map[string]bool{}
 	for _, ev := range read.Events {
-		if ev.Type == agentwire.EventTool && ev.Tool != nil && ev.Tool.Status == "failed" {
+		if ev.Type != agentwire.EventTool || ev.Tool == nil {
+			continue
+		}
+		if ev.Refused || (t.Harness != agentwire.Claude && ev.Tool.Status == "failed") {
 			refused[transcriptEventSpanID(t, next, ev)] = true
 		}
 	}
@@ -426,7 +429,52 @@ func (c *Capture) skipVisor(ctx context.Context, harnessSession string) bool {
 }
 
 func transcriptEventSpanID(t agentwire.Transcript, st transcriptState, ev agentwire.TranscriptEvent) string {
+	if t.Harness == agentwire.Claude {
+		return "claude:" + ev.ID
+	}
 	return origin(t.Harness) + ":" + cmp.Or(st.Info.ID, st.Session, t.ID) + ":" + ev.ID
+}
+
+// claudeDelegates tells that the main Claude session has a subagent in the phase plan, spec check, work or review.
+func claudeDelegates(path string) bool {
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	subs, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
+	for _, p := range subs {
+		var meta struct {
+			AgentType   string `json:"agentType"`
+			Description string `json:"description"`
+		}
+		b, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json")
+		if err != nil || json.Unmarshal(b, &meta) != nil {
+			continue
+		}
+		switch Classify(PhaseInput{Subagent: true, AgentType: meta.AgentType, Task: meta.Description}) {
+		case wire.UsagePlan, wire.UsageSpecCheck, wire.UsageWork, wire.UsageReview:
+			return true
+		}
+	}
+	return false
+}
+
+// claudeWaits maps the tool call that started each subagent to the subagent id.
+func claudeWaits(path string, subagent bool) map[string]string {
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	if subagent {
+		dir = filepath.Dir(path)
+	}
+	subs, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
+	out := map[string]string{}
+	for _, p := range subs {
+		var meta struct {
+			ToolUseID string `json:"toolUseId"`
+		}
+		b, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json")
+		if err != nil || json.Unmarshal(b, &meta) != nil || meta.ToolUseID == "" {
+			continue
+		}
+		out[meta.ToolUseID] = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
+	}
+	return out
 }
 
 func (c *Capture) transcriptBook(t agentwire.Transcript, root string) (wire.DaemonSession, bool, string) {
@@ -466,6 +514,7 @@ func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs
 	}
 	s, inBook, harness := c.transcriptBook(t, root)
 	recs := idx[root]
+	delegates := t.Harness == agentwire.Claude && sub == "" && claudeDelegates(t.Path)
 	var login string
 	var loginDone bool
 	var out []wire.TokenUsage
@@ -491,7 +540,14 @@ func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs
 			}
 			row.ObservedAccount = login
 		}
-		item, tie, rec := c.transcriptTie(t, st, root, s, inBook, recs, ev.At)
+		var item string
+		var tie wire.SpanTie
+		var rec *ticket.SessionRecord
+		if t.Harness == agentwire.Claude {
+			item, tie, rec = c.item(messagePoint{At: ev.At, Cwd: st.Info.Cwd, Branch: st.Info.Branch}, s, inBook, st.Info.Task, recs)
+		} else {
+			item, tie, rec = c.transcriptTie(t, st, root, s, inBook, recs, ev.At)
+		}
 		row.Item, row.Tie = item, tie
 		role := ""
 		switch {
@@ -501,7 +557,7 @@ func (c *Capture) transcriptRows(t agentwire.Transcript, st transcriptState, evs
 			role = keyRole(s.Key)
 		}
 		row.Role = role
-		row.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role})
+		row.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role, Delegates: delegates})
 		row.Repo = repoOf(st.Info.Cwd)
 		out = append(out, row)
 	}
@@ -517,6 +573,8 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 	}
 	s, inBook, harness := c.transcriptBook(t, root)
 	recs := idx[root]
+	delegates := t.Harness == agentwire.Claude && sub == "" && claudeDelegates(t.Path)
+	var waits map[string]string
 	var out []wire.AgentSpan
 	var prevEnd time.Time
 	for _, ev := range evs {
@@ -540,14 +598,24 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 				break
 			}
 			kind, spanSub, name := c.tools.Event(harness, st.Info.Cwd, *ev.Tool, ev.SubAgent)
+			if t.Harness == agentwire.Claude && strings.HasPrefix(ev.ID, "wait:") && !ev.SubAgent {
+				kind, spanSub = wire.SpanMachine, "background"
+			}
 			start := ev.Start
 			if start.IsZero() || start.After(ev.At) {
 				start = ev.At
 			}
 			r = wire.AgentSpan{ID: transcriptEventSpanID(t, st, ev), Start: start, End: ev.At, Kind: kind, Sub: spanSub,
 				Name: name, Turn: ev.Turn}
-			if kind == wire.SpanSubagent && len(ev.SubSessions) == 1 {
-				r.WaitsOn = ev.SubSessions[0]
+			if kind == wire.SpanSubagent {
+				if t.Harness == agentwire.Claude {
+					if waits == nil {
+						waits = claudeWaits(t.Path, sub != "")
+					}
+					r.WaitsOn = waits[ev.Tool.ID]
+				} else if len(ev.SubSessions) == 1 {
+					r.WaitsOn = ev.SubSessions[0]
+				}
 			}
 		default:
 			if !ev.At.IsZero() {
@@ -577,7 +645,7 @@ func (c *Capture) transcriptSpans(t agentwire.Transcript, st transcriptState, ev
 		case inBook:
 			role = keyRole(s.Key)
 		}
-		r.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role})
+		r.Phase = Classify(PhaseInput{Subagent: sub != "", AgentType: st.Info.AgentType, Task: st.Info.Task, Role: role, Delegates: delegates})
 		r.Repo = repoOf(st.Info.Cwd)
 		if _, err := events.NormalizeSpan(r); err != nil {
 			c.o.Log.Warn("usage: skip a span", "err", err)
@@ -622,6 +690,7 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 		id string
 	}
 	var subs []subTranscript
+	seenSub := map[string]bool{}
 	for _, st := range c.state.Transcripts {
 		if st.Session == "" || st.Session == root || st.Info.ID == root {
 			continue
@@ -641,7 +710,20 @@ func (c *Capture) SyncTranscript(ctx context.Context, harness, harnessSession, f
 			}
 			continue
 		}
+		seenSub[st.Session] = true
 		subs = append(subs, subTranscript{h: subH, t: subT, id: st.Session})
+	}
+	if t.Harness == agentwire.Claude {
+		dir := filepath.Join(strings.TrimSuffix(t.Path, ".jsonl"), "subagents")
+		paths, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
+		for _, p := range paths {
+			subT, err := agentwire.TranscriptAt(agentwire.Claude, p)
+			if err != nil || subT.ID == "" || seenSub[subT.ID] {
+				continue
+			}
+			seenSub[subT.ID] = true
+			subs = append(subs, subTranscript{h: agentwire.Claude, t: subT, id: subT.ID})
+		}
 	}
 	if final != "" && final != "*" && final != harnessSession {
 		found := false

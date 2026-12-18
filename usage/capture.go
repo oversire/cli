@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
@@ -34,7 +33,10 @@ const (
 	appendChunk = wire.MaxUsageAppend
 )
 
-var taskKey = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*-\d+\b`)
+var (
+	taskKey = regexp.MustCompile(`\b[A-Z][A-Z0-9_]*-\d+\b`)
+	editKey = regexp.MustCompile(`/\.wt/([A-Za-z][A-Za-z0-9_]*-\d+)/`)
+)
 
 type RowStore interface {
 	AppendUsage(ctx context.Context, rows []wire.TokenUsage) ([]wire.TokenUsage, error)
@@ -76,11 +78,11 @@ type CaptureOptions struct {
 	// Visor gives the totals of an oversire session. It can be nil.
 	Visor   VisorUsageReader
 	Machine string
-	// Projects is ~/.claude/projects.
+	// Projects is ~/.claude/projects. It gives the Claude transcript home when Transcripts has no Claude home.
 	Projects string
 	// ClaudeJSON is ~/.claude.json. It names the MCP servers that are remote.
 	ClaudeJSON string
-	// Transcripts are the stored-session homes of Codex, omp and OpenCode.
+	// Transcripts are the stored-session homes of Claude, Codex, omp and OpenCode.
 	Transcripts []TranscriptHome
 	// StatePath is <data>/usage-state.json.
 	StatePath string
@@ -95,15 +97,13 @@ type fileState struct {
 	Offset  int64     `json:"offset"`
 	Size    int64     `json:"size"`
 	ModTime time.Time `json:"modTime"`
-	// Spans is the span state at Offset.
-	Spans *SpanCarry `json:"spans,omitempty"`
 }
 
 type captureState struct {
 	Backfilled time.Time `json:"backfilled"`
 	// SpansBackfilled is the time of the one read from the start of each file, for the spans of old sessions.
 	SpansBackfilled time.Time            `json:"spansBackfilled,omitzero"`
-	Files           map[string]fileState `json:"files"`
+	Files           map[string]fileState `json:"files,omitempty"`
 	// TranscriptsBackfilled is the time of the one read of the stored session files for the backfill window.
 	TranscriptsBackfilled time.Time `json:"transcriptsBackfilled,omitzero"`
 	// Transcripts is the cursor and info of each stored session, keyed by <origin>:<session id>.
@@ -116,9 +116,8 @@ type captureState struct {
 
 // Capture reads the session files of the machine (Claude, Codex, omp, OpenCode) and writes the usage and span rows.
 type Capture struct {
-	o      CaptureOptions
-	reader *digest.ClaudeReader
-	kick   chan struct{}
+	o    CaptureOptions
+	kick chan struct{}
 	// inflight counts the Sync calls that Fill started and did not wait for.
 	inflight sync.WaitGroup
 
@@ -140,7 +139,6 @@ type Capture struct {
 	loaded bool
 	saved  time.Time
 	dirty  bool
-	metas  map[string]SubagentMeta
 	// tools has the MCP servers of this scan.
 	tools spankind.Tools
 }
@@ -155,9 +153,21 @@ func NewCapture(o CaptureOptions) *Capture {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Capture{o: o, reader: digest.NewClaudeReader(o.Projects), kick: make(chan struct{}, 1),
-		visorWake: make(chan struct{}, 1), spanWake: make(chan struct{}, 1),
-		metas: map[string]SubagentMeta{}}
+	if o.Projects != "" && !hasTranscriptHome(o.Transcripts, agentwire.Claude) {
+		o.Transcripts = append(slices.Clone(o.Transcripts), TranscriptHome{Harness: agentwire.Claude, Home: filepath.Dir(o.Projects)})
+	}
+	return &Capture{o: o, kick: make(chan struct{}, 1),
+		visorWake: make(chan struct{}, 1), spanWake: make(chan struct{}, 1)}
+}
+
+// hasTranscriptHome tells if the homes have one for the harness family.
+func hasTranscriptHome(homes []TranscriptHome, h agentwire.Harness) bool {
+	for _, th := range homes {
+		if th.Harness == h || origin(th.Harness) == origin(h) {
+			return true
+		}
+	}
+	return false
 }
 
 // Kick asks Run for a scan now. It never blocks.
@@ -226,65 +236,21 @@ func (c *Capture) finish(ctx context.Context, err error) error {
 	return err
 }
 
-// Sync reads now the main file and the subagent files of one session. final names the file whose last
-// message is final: "" the main file, a subagent id, or "*" all files. The others keep their last message held.
+// Sync reads now the main transcript and its known subagent transcripts of a Claude session. final names
+// the session whose last events are final: "" the main file, a subagent id, or "*" all files.
 func (c *Capture) Sync(ctx context.Context, harnessSession, final string) error {
-	main, err := c.reader.Find(harnessSession)
-	if err != nil {
-		return fmt.Errorf("usage sync: %w", err)
-	}
-	dir := filepath.Join(filepath.Dir(main), strings.TrimSuffix(filepath.Base(main), ".jsonl"))
-	project := filepath.Base(filepath.Dir(main))
-	files := []ClaudeFile{{Path: main, Project: project, Session: harnessSession}}
-	subs, _ := filepath.Glob(filepath.Join(dir, "subagents", "agent-*.jsonl"))
-	for _, p := range subs {
-		files = append(files, ClaudeFile{Path: p, Project: project, Session: harnessSession,
-			Agent: strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")})
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.load()
-	c.loadTools()
-	idx := c.index()
-	var errs []error
-	for _, f := range files {
-		st, err := os.Stat(f.Path)
-		if err != nil {
-			continue
-		}
-		f.Size, f.ModTime = st.Size(), st.ModTime()
-		force := final == "*" || f.Agent == final
-		if err := c.process(ctx, f, idx, false, force, false); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	c.saveLocked(true)
-	return errors.Join(errs...)
+	return c.SyncTranscript(ctx, string(agentwire.Claude), harnessSession, final)
 }
 
-// scan reads the changed files. With rescan it reads each file of the backfill window from the start.
+// scan reads the changed stored-session files.
 func (c *Capture) scan(ctx context.Context, backfill, rescan bool) error {
-	files, err := ClaudeFiles(c.o.Projects, c.o.Clock().Add(-cmp.Or(c.o.Backfill, 30*24*time.Hour)))
-	if err != nil {
-		return err
-	}
+	_ = rescan
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()
 	c.loadTools()
 	idx := c.index()
-	var errs []error
-	for _, f := range files {
-		if ctx.Err() != nil {
-			break
-		}
-		if err := c.process(ctx, f, idx, backfill, false, rescan); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if err := c.scanTranscripts(ctx, idx, backfill); err != nil {
-		errs = append(errs, err)
-	}
+	errs := []error{c.scanTranscripts(ctx, idx, backfill)}
 	c.prune()
 	c.saveLocked(true)
 	return errors.Join(errs...)
@@ -304,52 +270,6 @@ func (c *Capture) index() ledgerIndex {
 	return m
 }
 
-// process reads a file from the stored offset with the stored span state. With rescan it reads from the start.
-func (c *Capture) process(ctx context.Context, f ClaudeFile, idx ledgerIndex, backfill, force, rescan bool) error {
-	st := c.state.Files[f.Path]
-	if rescan || f.Size < st.Offset {
-		st = fileState{}
-	}
-	quiet := c.o.Clock().Sub(f.ModTime) >= quietFor
-	held := st.Offset < st.Size
-	if !rescan && f.Size == st.Size && f.ModTime.Equal(st.ModTime) && (!held || !(quiet || force)) {
-		return nil
-	}
-	final := quiet || force
-	fh, err := os.Open(f.Path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	defer fh.Close()
-	if _, err := fh.Seek(st.Offset, io.SeekStart); err != nil {
-		return err
-	}
-	var carry SpanCarry
-	if st.Spans != nil {
-		carry = *st.Spans
-	}
-	carry.Subagent = f.Agent != ""
-	res, err := ReadClaudeAll(io.LimitReader(fh, f.Size-st.Offset), final, carry, c.tools)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", f.Path, err)
-	}
-	if err := c.appendRows(ctx, c.rows(f, res.Msgs, idx, backfill)); err != nil {
-		return fmt.Errorf("write usage of %s: %w", f.Path, err)
-	}
-	spans := c.spanRows(f, res.Spans, res.Carry, idx)
-	if err := c.appendSpans(ctx, spans); err != nil {
-		return fmt.Errorf("write spans of %s: %w", f.Path, err)
-	}
-	c.adoptHeld(ctx, closedTools(spans, res.Spans))
-	c.state.Files[f.Path] = fileState{Offset: st.Offset + res.Used, Size: f.Size, ModTime: f.ModTime, Spans: &res.Carry}
-	c.dirty = true
-	c.saveLocked(false)
-	return nil
-}
-
 func (c *Capture) appendRows(ctx context.Context, rows []wire.TokenUsage) error {
 	for i := 0; i < len(rows); i += appendChunk {
 		if _, err := c.o.Store.AppendUsage(ctx, rows[i:min(i+appendChunk, len(rows))]); err != nil {
@@ -357,143 +277,6 @@ func (c *Capture) appendRows(ctx context.Context, rows []wire.TokenUsage) error 
 		}
 	}
 	return nil
-}
-
-func (c *Capture) rows(f ClaudeFile, msgs []ClaudeMessage, idx ledgerIndex, backfill bool) []wire.TokenUsage {
-	if len(msgs) == 0 {
-		return nil
-	}
-	var meta SubagentMeta
-	if f.Agent != "" {
-		meta = c.meta(f.Path)
-	}
-	delegates := f.Agent == "" && c.delegates(f)
-	type known struct {
-		s  wire.DaemonSession
-		ok bool
-	}
-	book := map[string]known{}
-	var login string
-	var loginDone bool
-	out := make([]wire.TokenUsage, 0, len(msgs))
-	for _, m := range msgs {
-		session := cmp.Or(m.Session, f.Session)
-		k, seen := book[session]
-		if !seen && c.o.Sessions != nil {
-			k.s, k.ok = c.o.Sessions.ByHarness(session)
-			book[session] = k
-		}
-		agent := cmp.Or(f.Agent, m.Agent)
-		u := wire.TokenUsage{ID: "claude:" + m.ID, At: m.At, Machine: c.o.Machine, Harness: digest.Claude, Model: m.Model,
-			Session: session, Tokens: m.Tokens, Subagent: agent}
-		if agent != "" {
-			u.SubagentType, u.SubagentTask = meta.AgentType, meta.Description
-		}
-		if k.ok {
-			u.Runtime, u.Agent, u.ObservedAccount = k.s.Runtime, k.s.Profile, k.s.Account
-		}
-		if u.ObservedAccount == "" && !backfill && c.o.Logins != nil {
-			if !loginDone {
-				login, _ = c.o.Logins.LoginAccount(digest.Claude, wire.OriginHomeUser)
-				loginDone = true
-			}
-			u.ObservedAccount = login
-		}
-		var rec *ticket.SessionRecord
-		u.Item, u.Tie, rec = c.item(m, k.s, k.ok, meta.Description, idx[session])
-		switch {
-		case rec != nil:
-			u.Role = rec.Role
-		case k.ok:
-			u.Role = keyRole(k.s.Key)
-		}
-		u.Repo = repoOf(m.Cwd)
-		u.Phase = Classify(PhaseInput{Subagent: agent != "", AgentType: meta.AgentType, Task: meta.Description, Role: u.Role,
-			Delegates: delegates})
-		out = append(out, u)
-	}
-	return out
-}
-
-// spanRows makes the span rows of a file. carry is the span state after the read: it gives the prompt keys and
-// the edit keys. A subagent span with no other clue gets the item of the main session at its time.
-func (c *Capture) spanRows(f ClaudeFile, spans []ClaudeSpan, carry SpanCarry, idx ledgerIndex) []wire.AgentSpan {
-	if len(spans) == 0 {
-		return nil
-	}
-	var meta SubagentMeta
-	var main *SpanCarry
-	if f.Agent != "" {
-		meta = c.meta(f.Path)
-		main = c.state.Files[filepath.Dir(filepath.Dir(f.Path))+".jsonl"].Spans
-	}
-	delegates := f.Agent == "" && c.delegates(f)
-	var s wire.DaemonSession
-	var inBook bool
-	if c.o.Sessions != nil {
-		s, inBook = c.o.Sessions.ByHarness(f.Session)
-	}
-	recs := idx[f.Session]
-	var waits map[string]string
-	out := make([]wire.AgentSpan, 0, len(spans))
-	for _, sp := range spans {
-		in := tieInput{At: sp.Start, Cwd: sp.Cwd, Branch: sp.Branch, Task: meta.Description, Session: s, InBook: inBook,
-			Recs: recs, PromptKeys: carry.PromptKeys, EditKeys: carry.EditKeys}
-		if f.Agent != "" {
-			p := tieInput{At: sp.Start, Cwd: sp.Cwd, Branch: sp.Branch, Session: s, InBook: inBook, Recs: recs}
-			if main != nil {
-				p.Cwd, p.Branch, p.EditKeys = cmp.Or(main.Cwd, sp.Cwd), cmp.Or(main.Branch, sp.Branch), main.EditKeys
-			}
-			in.Parent, _, _ = c.itemTie(p)
-		}
-		item, tie, rec := c.itemTie(in)
-		r := wire.AgentSpan{ID: sp.ID, Start: sp.Start, End: sp.End, Machine: c.o.Machine, Harness: digest.Claude, Session: f.Session,
-			Kind: sp.Kind, Sub: sp.Sub, Name: sp.Name, Source: wire.SpanTranscript, Subagent: f.Agent, Model: sp.Model, Turn: sp.Turn,
-			WaitsOn: sp.WaitsOn, OutputTokens: sp.OutputTokens, Item: item, Tie: tie, Repo: repoOf(sp.Cwd)}
-		if f.Agent != "" {
-			r.SubagentType = meta.AgentType
-		}
-		if sp.Kind == wire.SpanSubagent && r.WaitsOn == "" && sp.ToolUseID != "" {
-			if waits == nil {
-				waits = c.waits(f)
-			}
-			r.WaitsOn = waits[sp.ToolUseID]
-		}
-		var role string
-		switch {
-		case rec != nil:
-			role = rec.Role
-		case inBook:
-			role = keyRole(s.Key)
-		}
-		if inBook {
-			r.Runtime, r.Agent = s.Runtime, s.Profile
-		}
-		r.Phase = Classify(PhaseInput{Subagent: f.Agent != "", AgentType: meta.AgentType, Task: meta.Description, Role: role,
-			Delegates: delegates})
-		if _, err := events.NormalizeSpan(r); err != nil {
-			c.o.Log.Warn("usage: skip a span", "err", err)
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-// waits maps the tool call that started each subagent of a session to the subagent id.
-func (c *Capture) waits(f ClaudeFile) map[string]string {
-	dir := filepath.Join(strings.TrimSuffix(f.Path, ".jsonl"), "subagents")
-	if f.Agent != "" {
-		dir = filepath.Dir(f.Path)
-	}
-	subs, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
-	out := map[string]string{}
-	for _, p := range subs {
-		if m := c.meta(p); m.ToolUseID != "" {
-			out[m.ToolUseID] = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
-		}
-	}
-	return out
 }
 
 func (c *Capture) appendSpans(ctx context.Context, rows []wire.AgentSpan) error {
@@ -511,10 +294,16 @@ func (c *Capture) loadTools() {
 	c.tools = spankind.Tools{Remote: k.Remote}
 }
 
-// item finds the item of a message with the rules of itemTie, with no prompt keys, no edit keys and no parent.
+// messagePoint holds the place in the transcript of a visor turn.
+type messagePoint struct {
+	At          time.Time
+	Cwd, Branch string
+}
+
+// item finds the item of a point with the rules of itemTie, with no prompt keys, no edit keys and no parent.
 // It also gives the tie and the ledger record that it used, for the role.
-func (c *Capture) item(m ClaudeMessage, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, wire.SpanTie, *ticket.SessionRecord) {
-	return c.itemTie(tieInput{At: m.At, Cwd: m.Cwd, Branch: m.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
+func (c *Capture) item(p messagePoint, s wire.DaemonSession, inBook bool, task string, recs []ticket.SessionRecord) (string, wire.SpanTie, *ticket.SessionRecord) {
+	return c.itemTie(tieInput{At: p.At, Cwd: p.Cwd, Branch: p.Branch, Task: task, Session: s, InBook: inBook, Recs: recs})
 }
 
 // ledgerRecord gives the newest record that is not after at. A batch of records gives the newest of the batch.
@@ -556,31 +345,6 @@ func keyRole(key string) string {
 	return ""
 }
 
-func (c *Capture) meta(jsonl string) SubagentMeta {
-	if m, ok := c.metas[jsonl]; ok {
-		return m
-	}
-	m, err := ReadSubagentMeta(jsonl)
-	if err == nil {
-		c.metas[jsonl] = m
-	}
-	return m
-}
-
-// delegates tells that the main session has a subagent in the phase plan, spec check, work or review.
-func (c *Capture) delegates(f ClaudeFile) bool {
-	dir := filepath.Join(filepath.Dir(f.Path), strings.TrimSuffix(filepath.Base(f.Path), ".jsonl"), "subagents")
-	subs, _ := filepath.Glob(filepath.Join(dir, "agent-*.jsonl"))
-	for _, p := range subs {
-		m := c.meta(p)
-		switch Classify(PhaseInput{Subagent: true, AgentType: m.AgentType, Task: m.Description}) {
-		case wire.UsagePlan, wire.UsageSpecCheck, wire.UsageWork, wire.UsageReview:
-			return true
-		}
-	}
-	return false
-}
-
 var wtRoot = regexp.MustCompile(`^(.*/\.wt/[A-Za-z][A-Za-z0-9_]*-\d+)(?:/|$)`)
 
 // repoOf gives the git root of a cwd under .wt/<KEY>/, else the cwd.
@@ -613,23 +377,62 @@ func (c *Capture) load() {
 	if err != nil {
 		return
 	}
-	if err := json.Unmarshal(b, &c.state); err != nil || c.state.Files == nil {
+	if err := json.Unmarshal(b, &c.state); err != nil {
 		c.o.Log.Warn("usage: the state file is not valid, the read starts again", "err", err)
 		c.state = captureState{Files: map[string]fileState{}, Transcripts: map[string]transcriptState{}}
 	}
 	if c.state.Transcripts == nil {
 		c.state.Transcripts = map[string]transcriptState{}
 	}
+	c.migrateFiles()
+}
+
+// migrateFiles moves the old per-file Claude offsets into transcript cursors once.
+func (c *Capture) migrateFiles() {
+	if len(c.state.Files) == 0 {
+		return
+	}
+	for path, old := range c.state.Files {
+		key, st, ok := claudeStateFromFile(path, old)
+		if !ok {
+			continue
+		}
+		if _, exists := c.state.Transcripts[key]; !exists {
+			c.state.Transcripts[key] = st
+		}
+		c.dirty = true
+	}
+	c.state.Files = nil
+}
+
+// claudeStateFromFile makes the transcript state of an old per-file Claude entry.
+func claudeStateFromFile(path string, old fileState) (string, transcriptState, bool) {
+	base := filepath.Base(path)
+	if !strings.HasSuffix(base, ".jsonl") {
+		return "", transcriptState{}, false
+	}
+	dir := filepath.Dir(path)
+	if filepath.Base(dir) == "subagents" && strings.HasPrefix(base, "agent-") {
+		agent := strings.TrimSuffix(strings.TrimPrefix(base, "agent-"), ".jsonl")
+		parent := filepath.Base(filepath.Dir(dir))
+		if agent == "" || parent == "" || parent == "." || parent == string(filepath.Separator) {
+			return "", transcriptState{}, false
+		}
+		return "claude:" + agent, transcriptState{Harness: digest.Claude, Session: agent,
+			Cursor: agentwire.TranscriptCursor{Offset: old.Offset}, Size: old.Size, ModTime: old.ModTime,
+			Info: agentwire.TranscriptInfo{ID: agent, Parent: parent, Root: parent, Agent: agent}}, true
+	}
+	session := strings.TrimSuffix(base, ".jsonl")
+	if session == "" || session == "." {
+		return "", transcriptState{}, false
+	}
+	return "claude:" + session, transcriptState{Harness: digest.Claude, Session: session,
+		Cursor: agentwire.TranscriptCursor{Offset: old.Offset}, Size: old.Size, ModTime: old.ModTime,
+		Info: agentwire.TranscriptInfo{ID: session}}, true
 }
 
 func (c *Capture) prune() {
 	old := c.o.Clock().Add(-2 * cmp.Or(c.o.Backfill, 30*24*time.Hour))
-	for p, st := range c.state.Files {
-		if st.ModTime.Before(old) {
-			delete(c.state.Files, p)
-			c.dirty = true
-		}
-	}
 	for p, st := range c.state.Transcripts {
 		if st.ModTime.Before(old) {
 			delete(c.state.Transcripts, p)
