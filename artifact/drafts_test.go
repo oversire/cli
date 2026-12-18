@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -212,7 +213,7 @@ func TestLiveWaitsForFirstFile(t *testing.T) {
 	w := httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
 	body := w.Body.String()
-	if w.Code != 200 || !strings.Contains(body, "Waiting for the first file of Title waiting") {
+	if w.Code != 200 || !strings.Contains(body, "Waiting for the first edit") || !strings.Contains(body, "Title waiting") {
 		t.Fatalf("%d %s", w.Code, body)
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src /artifacts/"+token+"/events") {
@@ -226,7 +227,7 @@ func TestLiveWaitsForFirstFile(t *testing.T) {
 	draftWrite(t, out.Draft, "b.html", plainHTML)
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first file") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	// An index.html serves the host page.
@@ -473,5 +474,225 @@ func TestStableLinkWithoutVersionGoesLive(t *testing.T) {
 	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token, nil))
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/artifacts/"+token+"/live" {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// newKindArtifact makes an artifact of a starter kind and gives its record.
+func newKindArtifact(t *testing.T, e *env, name, kind string) wire.ArtifactCreated {
+	t.Helper()
+	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: name, Title: "Title " + name, Kind: kind, Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestNewRecordsStarterSum(t *testing.T) {
+	e := newEnv(t, 0)
+	for _, c := range []struct{ kind, entry string }{{"page", "index.html"}, {"canvas", "canvas.json"}, {"doc", "doc.md"}} {
+		out := newKindArtifact(t, e, "starter-"+c.kind, c.kind)
+		r := rec(t, e, out)
+		if !strings.HasPrefix(r.Starter, c.entry+":") || len(r.Starter) != len(c.entry)+1+64 {
+			t.Fatalf("%s starter %q", c.kind, r.Starter)
+		}
+	}
+	for _, c := range []struct{ name, kind string }{{"starter-none", ""}, {"starter-ds", "design-system"}} {
+		out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: c.name, Title: "Title " + c.name, Kind: c.kind, Agent: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := rec(t, e, out); r.Starter != "" {
+			t.Fatalf("%s starter %q", c.name, r.Starter)
+		}
+	}
+}
+
+func TestLiveStarterShowsWaiting(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "waiting-page", "page")
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "Waiting for the first edit") || !strings.Contains(body, "Title waiting-page") ||
+		strings.Contains(body, "[YOUR HEADLINE]") {
+		t.Fatalf("%d %s", w.Code, body)
+	}
+}
+
+func TestLiveAfterFirstEditShowsPage(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "first-edit", "page")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLiveDesignSystemInstallStaysWaiting(t *testing.T) {
+	e := newEnv(t, 0)
+	sys := designSystem(t, e, "acme-ds")
+	out := newKindArtifact(t, e, "ds-wait", "page")
+	if _, err := e.svc.Install(context.Background(), out.Artifact.ID, wire.ArtifactInstall{System: sys.ID}, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLiveCanvasStarterWaits(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "canvas-starter", "canvas")
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	draftWrite(t, out.Draft, "canvas.json", `{"v":3,"title":"Canvas starter","boards":{"Main.dc.html":{"x":0,"y":0,"w":400,"h":300}},"order":["Main.dc.html"],"notes":{}}`)
+	draftWrite(t, out.Draft, "Main.dc.html", plainHTML)
+	w = httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestStateRoute(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "state", "page")
+	token := rec(t, e, out).LinkToken
+	get := func(tok string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+tok+"/state", nil))
+		return w
+	}
+	if w := get(token); w.Code != 200 || w.Body.String() != `{"waiting":true}` || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q %q", w.Code, w.Body.String(), w.Header().Get("Cache-Control"))
+	}
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	if w := get(token); w.Code != 200 || w.Body.String() != `{"waiting":false}` {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	empty := newArtifact(t, e, "state-empty")
+	if w := get(rec(t, e, empty).LinkToken); w.Code != 200 || w.Body.String() != `{"waiting":true}` {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	if w := get("nope-7k2q"); w.Code != 404 {
+		t.Fatalf("unknown token: %d", w.Code)
+	}
+}
+
+func TestWaitingPageCSP(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "csp", "page")
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{
+		"connect-src /artifacts/" + token + "/events /artifacts/" + token + "/state",
+		"img-src data:",
+		"script-src 'nonce-",
+		"default-src 'none'",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("csp %q, want %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "'unsafe-eval'") {
+		t.Fatalf("csp %q", csp)
+	}
+	i := strings.Index(csp, "'nonce-") + len("'nonce-")
+	nonce, _, _ := strings.Cut(csp[i:], "'")
+	if nonce == "" || !strings.Contains(w.Body.String(), `nonce="`+nonce+`"`) {
+		t.Fatalf("nonce %q in csp %q", nonce, csp)
+	}
+}
+
+func TestWaitingPageMarkAndTitle(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "mark", "page")
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	body := w.Body.String()
+	for _, want := range []string{
+		"<title>Waiting · Title mark</title>",
+		`rel="icon"`,
+		waitingIcon,
+		"Live draft",
+		"Waiting for the first edit",
+		"The agent is writing <b>mark</b>. The page shows here as soon as it has content.",
+		`role="status"`,
+		`aria-busy="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the page lacks %q: %s", want, body)
+		}
+	}
+}
+
+// TestWaitingIconMatchesLibrary keeps the copy of the waiting mark equal to the mark of the
+// preview, until OVERSIRE-1000 replaces it with artifacts.HostIcon.
+func TestWaitingIconMatchesLibrary(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "waiting-mark.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(waitingIcon)
+	if err != nil || u.Scheme != "data" {
+		t.Fatalf("icon %q: %v", waitingIcon, err)
+	}
+	media, data, ok := strings.Cut(u.Opaque, ",")
+	if !ok || media != "image/svg+xml" {
+		t.Fatalf("icon %q", waitingIcon)
+	}
+	svg, err := url.PathUnescape(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(svg) != strings.TrimSpace(string(raw)) {
+		t.Fatalf("the icon differs from testdata/waiting-mark.svg:\n%s\n%s", svg, raw)
+	}
+}
+
+func TestWaitingHTMLEscapesTitle(t *testing.T) {
+	e := newEnv(t, 0)
+	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "escape", Title: `Title <x> "y"`, Kind: "page", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, "<title>Waiting · Title &lt;x&gt; &#34;y&#34;</title>") {
+		t.Fatalf("title %s", body)
+	}
+	if strings.Contains(body, "<x>") {
+		t.Fatalf("raw title %s", body)
+	}
+}
+
+func TestRecordWithoutStarterNeverWaits(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "old-record")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	if r := rec(t, e, out); r.Starter != "" {
+		t.Fatalf("starter %q", r.Starter)
+	}
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }

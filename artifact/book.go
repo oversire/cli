@@ -40,6 +40,7 @@ type Record struct {
 	Offer     *ClaudeOffer                 `json:"offer,omitempty"`
 	Tracker   map[string]map[string]string `json:"tracker"`
 	Systems   []string                     `json:"systems,omitempty"`
+	Starter   string                       `json:"starter,omitempty"`
 	Comments  int                          `json:"comments"`
 	UpdatedAt time.Time                    `json:"updatedAt"`
 	LinkToken string                       `json:"linkToken"`

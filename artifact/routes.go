@@ -239,6 +239,7 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
 	mux.HandleFunc("GET /artifacts/{token}/v/{n}", s.versionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/live", s.liveRoute)
+	mux.HandleFunc("GET /artifacts/{token}/state", s.stateRoute)
 	mux.HandleFunc("GET /artifacts/{token}/events", s.eventsRoute)
 	mux.Handle("/", s.host.Handler())
 	return mux

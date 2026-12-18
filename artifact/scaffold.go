@@ -1,7 +1,9 @@
 package artifact
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -25,6 +27,35 @@ func ScaffoldKinds() []string { return slices.Clone(scaffoldKinds) }
 //
 //nolint:gochecknoglobals // static table, never mutated
 var scaffoldKinds = []string{"page", "canvas", "doc", "design-system"}
+
+// starterEntry gives the entry file of a starter kind: the page, the canvas and the doc. A
+// design system has no entry that a reader opens.
+func starterEntry(kind string) string {
+	switch kind {
+	case "page":
+		return "index.html"
+	case "canvas":
+		return "canvas.json"
+	case "doc":
+		return "doc.md"
+	}
+	return ""
+}
+
+// StarterSum gives "<entry>:<sha256>" of the entry file of the starter in dir, or "" for a kind
+// with no starter entry. Errors: the read error of the file.
+func StarterSum(dir, kind string) (string, error) {
+	entry := starterEntry(kind)
+	if entry == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, entry))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return entry + ":" + hex.EncodeToString(sum[:]), nil
+}
 
 // Scaffold writes the starter files of kind into dir: a page, a canvas or a doc. The page and the canvas also get
 // house.css at the root of the draft. The title goes in place of [TITLE]: JSON-encoded in canvas.json, HTML-escaped

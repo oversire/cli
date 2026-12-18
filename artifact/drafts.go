@@ -3,6 +3,8 @@ package artifact
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +22,25 @@ import (
 
 // DraftSuffix ends the id of the draft of an artifact in the store: <id>@draft.
 const DraftSuffix = "@draft"
+
+// waiting reports whether the draft still shows its starter: New recorded the sum of the entry
+// file, and that file has not changed. A missing entry file also waits. A record with no starter
+// (an old record, a design system) never waits.
+func (s *Service) waiting(rec Record) bool {
+	if rec.Starter == "" {
+		return false
+	}
+	entry, sum, ok := strings.Cut(rec.Starter, ":")
+	if !ok || entry == "" || sum == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(s.draftDir(rec.ID), entry))
+	if err != nil {
+		return true
+	}
+	got := sha256.Sum256(raw)
+	return hex.EncodeToString(got[:]) == sum
+}
 
 // draftDir gives the folder of the draft of an artifact: <root>/drafts/<id>.
 func (s *Service) draftDir(id string) string {
@@ -212,6 +233,9 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 			return wire.ArtifactCreated{}, server.Refuse(server.Invalid, "%s", err)
 		}
 		rec.Kind = rowKind(in.Kind)
+		if sum, err := StarterSum(dir, in.Kind); err == nil {
+			rec.Starter = sum
+		}
 	}
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactCreated{}, err
