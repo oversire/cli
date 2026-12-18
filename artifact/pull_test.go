@@ -113,6 +113,31 @@ func TestPullStoresTierA(t *testing.T) {
 		t.Fatalf("the inbox folder stays: %v", err)
 	}
 
+	// A page that names the runtime and the Claude bridge only in prose stays on This Mac.
+	e3 := newEnv(t, 0)
+	e3.svc.accounts = fakeAccounts{"h1": "btd"}
+	dir3 := filepath.Join(e3.root, "inbox", "acme-142.flow")
+	if err := os.MkdirAll(dir3, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prose := `<!doctype html><html><body><p>scripts only from /_t/</p><code>claude.use(name)</code></body></html>`
+	if err := os.WriteFile(filepath.Join(dir3, "index.html"), []byte(prose), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ans3, err := e3.svc.Pull(context.Background(), wire.ArtifactPull{
+		Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir3, Session: "h1", Harness: "claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans3.Version != 1 || ans3.Next.Next != "done" {
+		t.Fatalf("answer %+v", ans3)
+	}
+	rec3, _ := e3.svc.book.ByName("flow")
+	if rec3.Tier != "A" || len(rec3.Uses) != 0 {
+		t.Fatalf("record %+v", rec3)
+	}
+
 	// Without a session, the account of the project target names the account and the copy is unchecked.
 	e2 := newEnv(t, 0)
 	if err := e2.svc.SetTargets(wire.ArtifactTargets{Projects: map[string]string{"ACME": "claude:btd"}}); err != nil {
