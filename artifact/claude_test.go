@@ -230,7 +230,7 @@ func TestPutClaudeEntryBecomesIndex(t *testing.T) {
 	dir := bundle(t, map[string]string{"trebi.json": `{"type":"app","entry":"page.html"}`, "page.html": plainHTML, "app.js": "x"})
 	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: dir, Name: "ui-preview", To: "claude:btd", Session: "h1"})
 	files := ans.Next.Files
-	if len(files) != 3 || files[0].As != "app.js" || files[1].As != "index.html" || !strings.HasSuffix(files[1].Path, "/page.html") || files[2].As != "trebi.json" {
+	if len(files) != 3 || files[0].As != "app.js" || files[1].As != "index.html" || !strings.HasSuffix(filepath.ToSlash(files[1].Path), "/page.html") || files[2].As != "trebi.json" {
 		t.Fatalf("files %+v", files)
 	}
 }

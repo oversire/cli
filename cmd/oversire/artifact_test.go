@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,9 @@ func artifactTestDaemon(t *testing.T) (string, *bytes.Buffer) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	bin := filepath.Join(dir, "oversire")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -370,7 +374,7 @@ func TestArtifactPutPrintsNext(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"put", "ACME-142", dir}); err != nil {
 		t.Fatal(err)
 	}
-	if !filepath.IsAbs(got.Dir) || !strings.HasSuffix(got.Dir, "rel/preview") {
+	if !filepath.IsAbs(got.Dir) || !strings.HasSuffix(got.Dir, filepath.Join("rel", "preview")) {
 		t.Fatalf("the folder is not absolute: %q", got.Dir)
 	}
 	var next wire.ArtifactNext
@@ -962,7 +966,7 @@ func TestArtifactPutOldForm(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"put", "ACME-142", "./ui"}); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != "" || got.Name != "ui" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" || !strings.HasSuffix(got.Dir, "/ui") {
+	if got.ID != "" || got.Name != "ui" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" || !strings.HasSuffix(got.Dir, string(filepath.Separator)+"ui") {
 		t.Fatalf("body %#v", got)
 	}
 }

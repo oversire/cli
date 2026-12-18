@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestNewMakesDraftAndRecord(t *testing.T) {
 		t.Fatalf("row %+v", rec)
 	}
 	info, err := os.Stat(out.Draft)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+	if err != nil || !info.IsDir() || runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Fatalf("draft folder %v %v", info, err)
 	}
 	if len(e.events.of("artifact.created")) != 1 {

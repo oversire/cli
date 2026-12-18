@@ -77,6 +77,12 @@ func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// Wait until the server registers the WebSocket: the client can read the 101 response before connect adds it.
+	wctx, wcancel := context.WithTimeout(ctx, 2*time.Second)
+	defer wcancel()
+	if !srv.WaitClient(wctx, false) {
+		t.Fatal("the daemon did not register the websocket client")
+	}
 	t.Cleanup(func() { conn.CloseNow() })
 	d, _ := c.daemonClient()
 	if err := d.call(ctx, "POST", "/v1/presence", wire.AppPresence{Idle: 14}, nil); err != nil {
