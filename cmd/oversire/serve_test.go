@@ -138,8 +138,8 @@ func TestServeFeatures(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || maps.Maps == nil {
 		t.Fatalf("test maps gave %d %+v", resp.StatusCode, maps)
 	}
-	// An artifact put through the daemon; its stable link is a 303 to the host page, and the page of the
-	// version runs in the sandboxed /a/ frame.
+	// An artifact put through the daemon; its stable link serves the host page in place, and the
+	// page of the version runs in the sandboxed /a/ frame.
 	preview := filepath.Join(dir, "preview")
 	if err := os.MkdirAll(preview, 0o700); err != nil {
 		t.Fatal(err)
@@ -158,24 +158,14 @@ func TestServeFeatures(t *testing.T) {
 	if pr.StatusCode != http.StatusOK || ans.Next.Next != "done" || !strings.HasPrefix(ans.Artifact.Local, base+"/artifacts/") || len(ans.Artifact.Local) != len(base+"/artifacts/")+32 {
 		t.Fatalf("artifact put gave %d %+v", pr.StatusCode, ans)
 	}
-	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err = noRedirect.Get(ans.Artifact.Local)
-	if err != nil || resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("the stable link gave %v %v", resp, err)
-	}
-	hostPage := resp.Header.Get("Location")
-	resp.Body.Close()
-	if !strings.HasPrefix(hostPage, "/h/") {
-		t.Fatalf("the stable link goes to %q", hostPage)
-	}
-	resp, err = http.Get(base + hostPage)
+	resp, err = http.Get(ans.Artifact.Local)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hostHTML, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !bytes.Contains(hostHTML, []byte(`id="trebi-host"`)) {
-		t.Fatalf("the host page gave %d %s", resp.StatusCode, hostHTML)
+		t.Fatalf("the stable link gave %d %s", resp.StatusCode, hostHTML)
 	}
 	m := regexp.MustCompile(`"/a/[^"]+"`).FindString(string(hostHTML))
 	if m == "" {

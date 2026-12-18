@@ -435,9 +435,9 @@ func (s *Service) Detail(ref string) (wire.ArtifactDetail, error) {
 	if !ok {
 		return wire.ArtifactDetail{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
 	}
-	d := wire.ArtifactDetail{Artifact: s.row(rec), Versions: rec.Versions, Copies: []wire.ArtifactCopy{}}
+	d := wire.ArtifactDetail{Artifact: s.row(rec), Versions: s.shownVersions(rec), Copies: []wire.ArtifactCopy{}}
 	if c, ok := rec.Copies["mac"]; ok {
-		d.Copies = append(d.Copies, c)
+		d.Copies = append(d.Copies, s.shownCopy(rec, c))
 	}
 	names := make([]string, 0, len(rec.Copies))
 	for target := range rec.Copies {
@@ -447,7 +447,7 @@ func (s *Service) Detail(ref string) (wire.ArtifactDetail, error) {
 	}
 	sort.Strings(names)
 	for _, target := range names {
-		d.Copies = append(d.Copies, rec.Copies[target])
+		d.Copies = append(d.Copies, s.shownCopy(rec, rec.Copies[target]))
 	}
 	return d, nil
 }
@@ -667,7 +667,7 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 	row := wire.ArtifactRow{
 		ID: rec.ID, Name: rec.Name, Title: rec.Title, Tickets: nonNil(rec.Tickets), Project: rec.Project,
 		Machine: s.machine, Kind: rec.Kind, Tier: rec.Tier, Uses: rec.Uses,
-		Latest: latest, Target: rec.Target, Copy: rowCopy(rec, latest), Local: s.stableLocal(rec),
+		Latest: latest, Target: rec.Target, Copy: s.rowCopy(rec, latest), Local: s.stableLocal(rec),
 		Path: s.versionPath(rec, latest), Comments: rec.Comments, UpdatedAt: rec.UpdatedAt, Systems: rec.Systems,
 	}
 	row.Draft = s.draftInfo(rec.ID)
@@ -677,13 +677,38 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 	return row
 }
 
-// rowCopy gives the copy of the latest version, or nil when the artifact has no version.
-func rowCopy(rec Record, latest int) *wire.ArtifactCopy {
+// rowCopy gives the copy of the latest version, or nil when the artifact has no version. The
+// copy goes through shownCopy, so a row never gives a stored cap of This Mac.
+func (s *Service) rowCopy(rec Record, latest int) *wire.ArtifactCopy {
 	if latest == 0 {
 		return nil
 	}
-	c := rec.Copies[rec.Target]
+	c := s.shownCopy(rec, rec.Copies[rec.Target])
 	return &c
+}
+
+// shownCopy gives a copy as the app and an agent see it: a published copy on This Mac holds the
+// stable link of the artifact, made at read time, in place of a cap that the record stored
+// before the stable links, or that an older daemon gave. It does not change the record.
+func (s *Service) shownCopy(rec Record, c wire.ArtifactCopy) wire.ArtifactCopy {
+	if c.Target == "mac" && c.State == wire.ArtifactPublished && rec.LinkToken != "" {
+		c.URL = s.stableLocal(rec)
+	}
+	return c
+}
+
+// shownVersions gives the versions of an artifact as the app sees them: each local link is the
+// stable link of its version, made at read time. It does not change the record.
+func (s *Service) shownVersions(rec Record) []wire.ArtifactVersion {
+	if rec.LinkToken == "" {
+		return rec.Versions
+	}
+	out := make([]wire.ArtifactVersion, len(rec.Versions))
+	copy(out, rec.Versions)
+	for i := range out {
+		out[i].Local = s.versionLink(rec.LinkToken, out[i].N)
+	}
+	return out
 }
 
 func (s *Service) versionPath(rec Record, n int) string {

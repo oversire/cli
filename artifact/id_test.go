@@ -3,6 +3,7 @@ package artifact
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -314,8 +316,8 @@ func TestStableLinkAfterMigration(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+strings.Repeat("d", 32), nil))
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/h/") {
-		t.Fatalf("stable %d %q", w.Code, w.Header().Get("Location"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
+		t.Fatalf("stable %d %s", w.Code, w.Body)
 	}
 }
 
@@ -327,8 +329,78 @@ func TestVersionLinkStable(t *testing.T) {
 	e.svc.now = func() time.Time { return time.Now().Add(time.Hour) }
 	w := httptest.NewRecorder()
 	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/h/") {
-		t.Fatalf("version %d %q", w.Code, w.Header().Get("Location"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
+		t.Fatalf("version %d %s", w.Code, w.Body)
+	}
+}
+
+// capOf takes the page key of the content link of a host page and gives its fields: the
+// artifact id, the version and the unix expiry.
+func capOf(t *testing.T, page string) (string, int, int64) {
+	t.Helper()
+	m := regexp.MustCompile(`/a/([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+/`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("the host page has no content link: %s", page)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		A string `json:"a"`
+		N int    `json:"n"`
+		X int64  `json:"x"`
+	}
+	if err := json.Unmarshal(raw, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w.A, w.N, w.X
+}
+
+func TestStableLinkServesHostPageInPlace(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	before := time.Now()
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
+	page := w.Body.String()
+	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || !strings.Contains(page, `id="trebi-host"`) {
+		t.Fatalf("%d %q %s", w.Code, w.Header().Get("Content-Type"), page)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("cache-control %q", got)
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src") || !strings.Contains(csp, "/a/") {
+		t.Fatalf("csp %q", csp)
+	}
+	a, n, x := capOf(t, page)
+	if a != rec.ID || n != 1 {
+		t.Fatalf("cap %s v%d", a, n)
+	}
+	// The page key lives DefaultLinkTTL: 12 h after now, plus or minus a minute.
+	if d := time.Unix(x, 0).Sub(before); d < 12*time.Hour-time.Minute || d > 12*time.Hour+time.Minute {
+		t.Fatalf("the cap lasts %v", d)
+	}
+}
+
+func TestVersionLinkServesInPlace(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview"})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/1", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if a, n, _ := capOf(t, w.Body.String()); a != rec.ID || n != 1 {
+		t.Fatalf("cap %s v%d", a, n)
+	}
+	w = httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken+"/v/9", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("an unknown version gave %d", w.Code)
 	}
 }
 

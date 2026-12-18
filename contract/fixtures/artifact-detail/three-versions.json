@@ -13,7 +13,7 @@
       "target": "mac",
       "state": "published",
       "version": 3,
-      "url": "http://127.0.0.1:7690/h/9f2c1a/",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
       "at": "2026-12-17T12:00:00Z"
     },
     "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
@@ -61,7 +61,7 @@
       "target": "mac",
       "state": "published",
       "version": 3,
-      "url": "http://127.0.0.1:7690/h/9f2c1a/",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
       "at": "2026-12-17T12:00:00Z"
     }
   ]

@@ -9,7 +9,6 @@ import (
 	"html"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -135,13 +134,7 @@ func (s *Service) liveRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	l, err := s.host.Link(r.Context(), rec.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
-	if err != nil {
-		s.waitingPage(w, r, rec, token, err)
-		return
-	}
-	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
-	if err := s.host.ServeHost(w, r, cap, artifacts.HostPageOptions{Bridge: "/bridge", Reload: "/artifacts/" + token + "/events"}); err != nil {
+	if err := s.servePage(w, r, rec.ID+DraftSuffix, 1, "/artifacts/"+token+"/events"); err != nil {
 		s.waitingPage(w, r, rec, token, err)
 	}
 }

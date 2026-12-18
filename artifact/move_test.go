@@ -10,6 +10,28 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+func TestPublishAndMoveAnswerStableLink(t *testing.T) {
+	e := newEnv(t, 0)
+	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Session: "h1", Harness: "claude"})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	// The artifact is on This Mac with an old copy: the next publish gives the stable link.
+	rec.Target = "mac"
+	if err := e.svc.book.Put(rec); err != nil {
+		t.Fatal(err)
+	}
+	ans, err := e.svc.Publish(context.Background(), "ui-preview", "agent x")
+	if err != nil || ans.Next.Link != webBase+"/artifacts/"+rec.LinkToken || ans.Artifact.Copy == nil || ans.Artifact.Copy.URL != ans.Next.Link {
+		t.Fatalf("%v publish %+v", err, ans)
+	}
+	// A move of a Claude artifact to This Mac answers the same link.
+	other := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "flow", To: "claude:btd", Session: "h1", Harness: "claude"})
+	res, err := e.svc.Move(context.Background(), wire.ArtifactMove{ID: other.Artifact.ID, To: "mac"}, "")
+	if err != nil || len(res.Moved) != 1 || res.Moved[0].Next.Link != other.Artifact.Local || res.Moved[0].Artifact.Copy.URL != other.Artifact.Local {
+		t.Fatalf("%v move %+v", err, res)
+	}
+}
+
 func TestMoveProjectToMac(t *testing.T) {
 	e := newEnv(t, 0)
 	e.svc.accounts = fakeAccounts{"h1": "btd"}
@@ -23,8 +45,8 @@ func TestMoveProjectToMac(t *testing.T) {
 		t.Fatalf("%v moved %d kept %d", err, len(res.Moved), len(res.Kept))
 	}
 	for _, ans := range res.Moved {
-		if ans.Artifact.Target != "mac" || ans.Artifact.Copy.State != wire.ArtifactPublished || !strings.HasPrefix(ans.Artifact.Copy.URL, webBase+"/h/") ||
-			ans.Next.Next != "done" || ans.Next.Link == "" || ans.Version != 1 {
+		if ans.Artifact.Target != "mac" || ans.Artifact.Copy.State != wire.ArtifactPublished || ans.Artifact.Copy.URL != ans.Artifact.Local ||
+			ans.Next.Next != "done" || ans.Next.Link != ans.Artifact.Local || ans.Version != 1 {
 			t.Fatalf("answer %+v", ans)
 		}
 		rec, _ := e.svc.book.ByName(ans.Artifact.Name)

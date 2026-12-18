@@ -374,7 +374,7 @@ func TestArtifactPutPrintsNext(t *testing.T) {
 		t.Fatalf("the folder is not absolute: %q", got.Dir)
 	}
 	var next wire.ArtifactNext
-	if err := json.Unmarshal(out.Bytes(), &next); err != nil || next.Next != "done" || next.Link != "http://127.0.0.1:7690/h/9f2c1a/" {
+	if err := json.Unmarshal(out.Bytes(), &next); err != nil || next.Next != "done" || next.Link != "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef" {
 		t.Fatalf("%v %s", err, out.String())
 	}
 	if got := errs.String(); got != "Saved ui-preview v3 of ACME-142. Target: This Mac.\n" {
@@ -686,7 +686,7 @@ func TestArtifactOpenUsesBrowse(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"open", "ui-preview"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(opened) != 1 || opened[0] != "http://127.0.0.1:7690/h/9f2c1a/" || !strings.Contains(out.String(), "Opened ui-preview v3 of ACME-142: http://127.0.0.1:7690/h/9f2c1a/") {
+	if len(opened) != 1 || opened[0] != "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef" || !strings.Contains(out.String(), "Opened ui-preview v3 of ACME-142: http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef") {
 		t.Fatalf("%v %s", opened, out.String())
 	}
 	if err := c.artifact(context.Background(), []string{"open", "ui-preview", "--local"}); err != nil {
@@ -764,7 +764,7 @@ func TestArtifactLinkCommand(t *testing.T) {
 	if path != "/v1/artifacts/ui-preview/link" || got.Claude != "9f2c" || got.Version != 3 || got.Account != "btd" || !got.Bundle || got.Session != "s1" || got.Harness != "claude" {
 		t.Fatalf("%s %#v", path, got)
 	}
-	if out.String() != "Linked ui-preview v3 of ACME-142: http://127.0.0.1:7690/h/9f2c1a/\n" || errs.Len() != 0 {
+	if out.String() != "Linked ui-preview v3 of ACME-142: http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef\n" || errs.Len() != 0 {
 		t.Fatalf("out %q errs %q", out.String(), errs.String())
 	}
 	// --session wins over the env; a Codex thread id is not a Claude session.

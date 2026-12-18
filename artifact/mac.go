@@ -45,15 +45,17 @@ func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *DraftS
 	return host, ds, nil
 }
 
-// publishMac links the version on This Mac and gives its copy. The URL is the host page, not
-// the raw content link.
+// publishMac gives the copy of a version on This Mac. The URL is the stable link of the
+// artifact, not a cap: a cap dies, and the daemon gives no cap for This Mac.
 func (s *Service) publishMac(rec *Record, version int) wire.ArtifactCopy {
 	now := s.now().UTC()
-	l, err := s.host.Link(context.Background(), rec.ID, version, "owner", artifacts.HostLinkTTL)
-	if err != nil {
+	if rec.LinkToken == "" {
+		return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactFailed, Version: version, Reason: "The artifact has no link token.", At: now}
+	}
+	if _, err := s.store.Version(context.Background(), rec.ID, version); err != nil {
 		return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactFailed, Version: version, Reason: err.Error(), At: now}
 	}
-	return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactPublished, Version: version, URL: s.web() + l.HostURL, At: now}
+	return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactPublished, Version: version, URL: s.stableLocal(*rec), At: now}
 }
 
 // stableLocal gives the stable This Mac link of the latest version of an artifact. The token

@@ -244,6 +244,22 @@ func (s *Service) Web() http.Handler {
 	return mux
 }
 
+// servePage serves the host page of a version in place: the address bar keeps the stable link,
+// and each load makes a new page key of DefaultLinkTTL. n 0 means the latest version. reload is
+// the SSE route of the page, or "".
+func (s *Service) servePage(w http.ResponseWriter, r *http.Request, id string, n int, reload string) error {
+	l, err := s.host.Link(r.Context(), id, n, "owner", artifacts.DefaultLinkTTL)
+	if err != nil {
+		return err
+	}
+	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
+	// A reload makes a new cap, so no cache may keep the page of an old cap.
+	w.Header().Set("Cache-Control", "no-store")
+	return s.host.ServeHost(w, r, cap, artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload})
+}
+
+// stableRoute serves the host page of the latest version in place. A record with no version
+// keeps the redirect to its live draft.
 func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	rec, ok := s.book.ByToken(token)
@@ -256,12 +272,12 @@ func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/artifacts/"+token+"/live", http.StatusSeeOther)
 		return
 	}
-	if err := s.host.ServeLatest(w, r, rec.ID, artifacts.HostPageOptions{}); err != nil {
+	if err := s.servePage(w, r, rec.ID, 0, ""); err != nil {
 		http.NotFound(w, r)
 	}
 }
 
-// versionRoute gives a fresh host page of version n of an artifact: 303 to /h/<cap>/.
+// versionRoute serves the host page of version n of an artifact in place.
 func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 	token, raw := r.PathValue("token"), r.PathValue("n")
 	rec, ok := s.book.ByToken(token)
@@ -274,12 +290,9 @@ func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	l, err := s.host.Link(r.Context(), rec.ID, n, "owner", artifacts.HostLinkTTL)
-	if err != nil {
+	if err := s.servePage(w, r, rec.ID, n, ""); err != nil {
 		http.NotFound(w, r)
-		return
 	}
-	http.Redirect(w, r, l.HostURL, http.StatusSeeOther)
 }
 
 func hasVersion(rec Record, n int) bool {

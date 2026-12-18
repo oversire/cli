@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
 
@@ -169,6 +170,91 @@ func (e *env) put(in wire.ArtifactPut) wire.ArtifactAnswer {
 	return ans
 }
 
+func TestPutAnswersStableLink(t *testing.T) {
+	e := newEnv(t, 0)
+	ans := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	stable := webBase + "/artifacts/" + rec.LinkToken
+	if ans.Artifact.Copy == nil {
+		t.Fatalf("the answer has no copy: %+v", ans.Artifact)
+	}
+	for _, c := range []wire.ArtifactCopy{*ans.Artifact.Copy, rec.Copies["mac"]} {
+		if c.URL != stable || c.State != wire.ArtifactPublished {
+			t.Fatalf("copy %+v", c)
+		}
+	}
+	if ans.Next.Link != stable {
+		t.Fatalf("next %+v", ans.Next)
+	}
+	for _, u := range []string{ans.Next.Link, ans.Artifact.Copy.URL, rec.Copies["mac"].URL} {
+		if strings.Contains(u, "/h/") {
+			t.Fatalf("a cap went out: %q", u)
+		}
+	}
+}
+
+func TestPublishMacWithNoTokenFails(t *testing.T) {
+	rec := Record{ID: "no-token-7k2q", Name: "no-token", Target: "mac", UpdatedAt: time.Now().UTC()}
+	copy := newEnv(t, 0).svc.publishMac(&rec, 1)
+	if copy.State != wire.ArtifactFailed || copy.URL != "" || !strings.Contains(copy.Reason, "link token") {
+		t.Fatalf("copy %+v", copy)
+	}
+}
+
+func TestRowGivesStableMacLinkForStoredCap(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	// A record of an old daemon: a stored cap in the copy of This Mac and in the version.
+	capURL := webBase + "/h/eyJhbGciOi.x.y/"
+	rec.Copies["mac"] = wire.ArtifactCopy{Target: "mac", State: wire.ArtifactPublished, Version: 1, URL: capURL, At: rec.UpdatedAt}
+	rec.Copies["claude:btd"] = wire.ArtifactCopy{Target: "claude:btd", State: wire.ArtifactPublished, Version: 1, URL: "https://claude.ai/public/artifacts/9f2c", At: rec.UpdatedAt}
+	rec.Versions[0].Local = capURL
+	if err := e.svc.book.Put(rec); err != nil {
+		t.Fatal(err)
+	}
+	stable := webBase + "/artifacts/" + rec.LinkToken
+	page := e.svc.List(Filter{})
+	if len(page.Artifacts) != 1 || page.Artifacts[0].Copy == nil || page.Artifacts[0].Copy.URL != stable {
+		t.Fatalf("row %+v", page.Artifacts)
+	}
+	det, err := e.svc.Detail("ui-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(det.Versions) != 1 || det.Versions[0].Local != stable+"/v/1" {
+		t.Fatalf("versions %+v", det.Versions)
+	}
+	copies := map[string]wire.ArtifactCopy{}
+	for _, c := range det.Copies {
+		copies[c.Target] = c
+	}
+	if copies["mac"].URL != stable || copies["claude:btd"].URL != "https://claude.ai/public/artifacts/9f2c" {
+		t.Fatalf("copies %+v", det.Copies)
+	}
+	// The record keeps its stored cap: the daemon makes the stable link at read time.
+	got, _ := e.svc.book.ByName("ui-preview")
+	if got.Copies["mac"].URL != capURL || got.Versions[0].Local != capURL {
+		t.Fatalf("the record changed: %+v", got)
+	}
+}
+
+func TestExpiredContentLinkStaysStrict(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	rec, _ := e.svc.book.ByName("ui-preview")
+	// A cap of one nanosecond is past its expiry when the page reads it.
+	l, err := e.svc.host.Link(context.Background(), rec.ID, 1, "owner", time.Nanosecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, l.URL+"index.html", nil))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "link_expired") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
 func TestPutStoresVersionsInOrder(t *testing.T) {
 	e := newEnv(t, 0)
 	one := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
@@ -176,7 +262,7 @@ func TestPutStoresVersionsInOrder(t *testing.T) {
 	if one.Version != 1 || two.Version != 2 || two.Artifact.Latest != 2 || two.Artifact.Kind != "html" || two.Artifact.Tier != "A" {
 		t.Fatalf("%+v %+v", one, two)
 	}
-	if one.Next.Next != "done" || one.Next.Link == "" || !strings.HasPrefix(one.Next.Link, webBase+"/h/") {
+	if one.Next.Next != "done" || one.Next.Link == "" || one.Next.Link != one.Artifact.Local {
 		t.Fatalf("next %+v", one.Next)
 	}
 	if two.Artifact.Copy.State != wire.ArtifactPublished || two.Artifact.Copy.Version != 2 {
@@ -446,13 +532,13 @@ func TestRoutes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || ans.Version != 1 {
 		t.Fatalf("%d %v %s", w.Code, err, w.Body)
 	}
-	// The stable link redirects to the host page; an unknown token is a 404.
+	// The stable link serves the host page in place; an unknown token is a 404.
 	rec, _ := e.svc.book.ByName("ui-preview")
 	web := e.svc.Web()
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/"+rec.LinkToken, nil))
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/h/") {
-		t.Fatalf("stable %d %q", w.Code, w.Header().Get("Location"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="trebi-host"`) {
+		t.Fatalf("stable %d %s", w.Code, w.Body)
 	}
 	w = httptest.NewRecorder()
 	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, webBase+"/artifacts/nope", nil))
