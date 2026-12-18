@@ -2,54 +2,72 @@
   "moved": [
     {
       "artifact": {
-        "key": "ACME-142",
         "name": "ui-preview",
         "machine": "mbp",
         "kind": "html",
         "tier": "A",
         "latest": 3,
-        "target": "trebi",
+        "target": "mac",
         "copy": {
-          "target": "trebi",
+          "target": "mac",
           "state": "published",
           "version": 3,
-          "url": "https://trebi.test/a/acme-142-ui-preview",
+          "url": "http://127.0.0.1:7690/h/0123456789abcdef0123456789abcdef/",
           "at": "2026-12-17T13:00:00Z"
         },
         "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
         "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
         "comments": 0,
-        "updatedAt": "2026-12-17T13:00:00Z"
+        "updatedAt": "2026-12-17T13:00:00Z",
+        "id": "ui-preview-7k2q",
+        "tickets": [
+          "ACME-142"
+        ],
+        "project": "ACME",
+        "title": "UI preview"
       },
       "version": 3,
-      "next": { "next": "done", "link": "https://trebi.test/a/acme-142-ui-preview" }
+      "next": {
+        "next": "done",
+        "link": "http://127.0.0.1:7690/h/0123456789abcdef0123456789abcdef/"
+      }
     }
   ],
   "kept": [
     {
       "artifact": {
-        "key": "ACME-142",
         "name": "flow",
         "machine": "mbp",
         "kind": "canvas",
         "tier": "C",
-        "uses": ["claude.use"],
+        "uses": [
+          "claude.use"
+        ],
         "latest": 2,
-        "target": "mac",
+        "target": "claude:btd",
         "copy": {
           "target": "mac",
           "state": "refused",
           "version": 2,
-          "reason": "Trebi cannot serve a page that uses claude.use.",
+          "reason": "This Mac cannot serve a page that uses claude.use.",
           "at": "2026-12-17T13:00:01Z"
         },
         "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcde0",
         "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.flow/2",
         "comments": 0,
-        "updatedAt": "2026-12-17T13:00:01Z"
+        "updatedAt": "2026-12-17T13:00:01Z",
+        "id": "flow-9x3m",
+        "tickets": [
+          "ACME-142"
+        ],
+        "project": "ACME",
+        "title": "Flow"
       },
       "version": 2,
-      "next": { "next": "refused", "reason": "Trebi cannot serve a page that uses claude.use." }
+      "next": {
+        "next": "refused",
+        "reason": "This Mac cannot serve a page that uses claude.use."
+      }
     }
   ]
 }

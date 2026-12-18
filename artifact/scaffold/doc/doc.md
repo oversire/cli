@@ -1,0 +1,5 @@
+# [TITLE]
+
+## [SECTION]
+
+[YOUR TEXT]

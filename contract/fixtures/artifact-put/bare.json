@@ -1,4 +1,7 @@
 {
-  "key": "ACME-142",
-  "dir": "/Users/fritz/Projects/acme/out"
+  "dir": "/Users/fritz/Projects/acme/out",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME"
 }

@@ -1,0 +1,12 @@
+{
+  "id": "login-flow-7k2q",
+  "name": "login-flow",
+  "title": "Login flow",
+  "tickets": [],
+  "machine": "mbp",
+  "latest": 0,
+  "target": "mac",
+  "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+  "comments": 0,
+  "updatedAt": "2026-12-18T10:00:00Z"
+}

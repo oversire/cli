@@ -309,6 +309,30 @@ func TestGuardAllowsSameOriginOnWebPaths(t *testing.T) {
 	}
 }
 
+func TestGuardAllowsNullOriginReads(t *testing.T) {
+	f := newFixture(t, true)
+	f.s.HandleWeb([]string{"/a/", "/_t/", "/h/"}, http.HandlerFunc(webHit))
+	// A sandboxed page sends Origin: null for its module scripts and its fetches. The content
+	// of a page and the public library are signed, so a read passes.
+	for _, path := range []string{"/a/cap/canvas.json", "/_t/elements@1/canvas.js"} {
+		for _, method := range []string{"GET", "HEAD"} {
+			if code, _ := call(t, method, f.loop.URL+path, "", "Origin", "null"); code != 200 {
+				t.Errorf("%s %s with Origin: null: %d", method, path, code)
+			}
+		}
+	}
+	// A write, another web path, and /v1 stay refused.
+	if code, _ := call(t, "POST", f.loop.URL+"/a/cap/x", "{}", "Origin", "null", "Content-Type", jsonCT); code != 403 {
+		t.Errorf("a POST on /a/ with Origin: null: %d", code)
+	}
+	if code, _ := call(t, "GET", f.loop.URL+"/h/cap/", "", "Origin", "null"); code != 403 {
+		t.Errorf("a GET on /h/ with Origin: null: %d", code)
+	}
+	if code, _ := call(t, "GET", f.loop.URL+"/v1/artifacts", "", "Origin", "null"); code != 403 {
+		t.Errorf("a GET on /v1 with Origin: null: %d", code)
+	}
+}
+
 func TestGuardRefusesOriginOnV1(t *testing.T) {
 	f := newFixture(t, true)
 	port := strconv.Itoa(f.s.port)

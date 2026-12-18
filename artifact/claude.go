@@ -85,8 +85,8 @@ func (s *Service) claudeNext(rec *Record, offer *ClaudeOffer, version int, sessi
 	next := wire.ArtifactNext{
 		Next: "publish_with_mcp", Account: offer.Account, Tool: "publish_files", Files: offer.Files,
 		Slug: offer.Slug, BaseVersion: offer.BaseVersion, Stored: "v" + strconv.Itoa(version),
-		Then: fmt.Sprintf("oversire artifact link %s %s --claude %s --version %d", rec.Key, rec.Name, slug, version),
-		Key:  rec.Key, Name: rec.Name,
+		Then: fmt.Sprintf("oversire artifact link %s --claude %s --version %d", rec.ID, slug, version),
+		ID:   rec.ID, Name: rec.Name,
 	}
 	switch verdict {
 	case VerdictUnknown:
@@ -97,13 +97,13 @@ func (s *Service) claudeNext(rec *Record, offer *ClaudeOffer, version int, sessi
 	case VerdictMismatch:
 		next = wire.ArtifactNext{
 			Next: "wrong_account", Session: sessionAccount, Project: offer.Account, Stored: "v" + strconv.Itoa(version),
-			Key: rec.Key, Name: rec.Name,
+			ID: rec.ID, Name: rec.Name,
 			Reason: fmt.Sprintf("The Claude session runs the account %s, not %s, the account of the project. Publish from a session of %s.", sessionAccount, offer.Account, offer.Account),
 		}
 	case VerdictNoSession:
 		next = wire.ArtifactNext{
 			Next: "waiting", Reason: "No Claude session runs this put. Run oversire artifact pending in a Claude session.",
-			Stored: "v" + strconv.Itoa(version), Key: rec.Key, Name: rec.Name,
+			Stored: "v" + strconv.Itoa(version), ID: rec.ID, Name: rec.Name,
 		}
 	}
 	return next, verdict, sessionAccount
@@ -137,7 +137,7 @@ func (s *Service) offerClaude(ctx context.Context, rec *Record, version int, acc
 	if rec.Offer != nil && rec.Offer.Account == account {
 		offer.Slug, offer.BaseVersion = rec.Offer.Slug, rec.Offer.BaseVersion
 	}
-	id := ID(rec.Key, rec.Name)
+	id := rec.ID
 	dir := filepath.Join(s.root, "store", id, strconv.Itoa(version))
 	switch fit {
 	case FitStatic:
@@ -207,18 +207,18 @@ func bundleFiles(dir, entry string) []wire.ArtifactFile {
 // again: a session on another account changes nothing and answers wrong_account. Errors:
 // NotFound for no artifact; Conflict when no offer waits; Invalid for an empty slug or a version
 // that is not v<N> or <N>, or not the version of the offer.
-func (s *Service) Link(ctx context.Context, key, name string, in wire.ArtifactLink, agent string) (wire.ArtifactAnswer, error) {
-	rec, ok := s.book.Get(key, name)
+func (s *Service) Link(ctx context.Context, ref string, in wire.ArtifactLink, agent string) (wire.ArtifactAnswer, error) {
+	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "%s has no artifact %s.", key, name)
+		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
 	}
 	if rec.Offer == nil {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", name)
+		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
 	}
 	target := "claude:" + rec.Offer.Account
 	copy, ok := rec.Copies[target]
 	if !ok || copy.State != wire.ArtifactWaiting {
-		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", name)
+		return wire.ArtifactAnswer{}, server.Refuse(server.Conflict, "No offer waits for %s. Run oversire artifact put first.", rec.Name)
 	}
 	if in.Version < 1 {
 		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The version %d is not a version of the bundle.", in.Version)
@@ -260,10 +260,10 @@ func (s *Service) Link(ctx context.Context, key, name string, in wire.ArtifactLi
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
-	s.event(ctx, wire.ArtifactPut{Key: rec.Key, Name: rec.Name, Session: in.Session, Harness: in.Harness, Agent: agent}, "artifact.published",
-		wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Published %s v%d of %s to %s", rec.Name, copy.Version, rec.Key, target),
-		map[string]any{"name": rec.Name, "version": copy.Version, "target": target, "tier": rec.Tier})
-	s.changed(rec.Key, rec.Name)
+	s.event(ctx, rec, wire.ArtifactPut{Session: in.Session, Harness: in.Harness, Agent: agent}, "artifact.published",
+		wire.ActorSystem, s.machine, "daemon", fmt.Sprintf("Published %s v%d of %s to %s", rec.Name, copy.Version, firstTicket(rec), target),
+		map[string]any{"id": rec.ID, "name": rec.Name, "version": copy.Version, "target": target, "tier": rec.Tier})
+	s.changed(rec)
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: copy.Version, Next: wire.ArtifactNext{Next: "done", Link: copy.URL}}, nil
 }
 
@@ -302,16 +302,16 @@ var errAgentShare error = agentShareError{}
 // Shared marks the Claude copy of an artifact as shared: private goes off, and the event says
 // so. A person runs it; an agent gets errAgentShare. Errors: NotFound for no artifact; Conflict
 // when the current copy is not a published Claude page.
-func (s *Service) Shared(key, name, agent string) (wire.ArtifactRow, error) {
+func (s *Service) Shared(ref, agent string) (wire.ArtifactRow, error) {
 	if agent != "" {
 		return wire.ArtifactRow{}, errAgentShare
 	}
-	rec, ok := s.book.Get(key, name)
+	rec, ok := s.book.Resolve(ref)
 	if !ok {
-		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "%s has no artifact %s.", key, name)
+		return wire.ArtifactRow{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
 	}
 	if kind, _, _ := wire.ParseArtifactTarget(rec.Target); kind != "claude" || rec.Copies[rec.Target].State != wire.ArtifactPublished {
-		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "The copy of %s on %s is not a published Claude page.", name, rec.Target)
+		return wire.ArtifactRow{}, server.Refuse(server.Conflict, "The copy of %s on %s is not a published Claude page.", rec.Name, rec.Target)
 	}
 	copy := rec.Copies[rec.Target]
 	copy.Private = false
@@ -320,10 +320,10 @@ func (s *Service) Shared(key, name, agent string) (wire.ArtifactRow, error) {
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactRow{}, err
 	}
-	s.event(context.Background(), wire.ArtifactPut{Key: rec.Key, Name: rec.Name}, wire.KindArtifactShared, wire.ActorHuman, "you", "cli",
-		fmt.Sprintf("Shared %s v%d of %s on %s.", rec.Name, copy.Version, rec.Key, rec.Target),
-		map[string]any{"name": rec.Name, "target": rec.Target})
-	s.changed(rec.Key, rec.Name)
+	s.event(context.Background(), rec, wire.ArtifactPut{}, wire.KindArtifactShared, wire.ActorHuman, "you", "cli",
+		fmt.Sprintf("Shared %s v%d of %s on %s.", rec.Name, copy.Version, firstTicket(rec), rec.Target),
+		map[string]any{"id": rec.ID, "name": rec.Name, "target": rec.Target})
+	s.changed(rec)
 	return s.row(rec), nil
 }
 

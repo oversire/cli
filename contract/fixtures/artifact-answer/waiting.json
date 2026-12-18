@@ -1,6 +1,5 @@
 {
   "artifact": {
-    "key": "ACME-142",
     "name": "ui-preview",
     "machine": "mbp",
     "kind": "html",
@@ -17,14 +16,19 @@
     "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
     "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
     "comments": 0,
-    "updatedAt": "2026-12-17T12:30:00Z"
+    "updatedAt": "2026-12-17T12:30:00Z",
+    "id": "ui-preview-7k2q",
+    "tickets": [
+      "ACME-142"
+    ],
+    "project": "ACME",
+    "title": "UI preview"
   },
   "version": 3,
   "next": {
     "next": "waiting",
     "reason": "No Claude session runs this put. Run oversire artifact pending in a Claude session.",
     "stored": "v3",
-    "key": "ACME-142",
-    "name": "ui-preview"
+    "id": "ui-preview-7k2q"
   }
 }

@@ -1,0 +1,23 @@
+{
+  "id": "onboarding-canvas-7k2q",
+  "name": "onboarding-canvas",
+  "title": "Onboarding flow",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME",
+  "machine": "mbp",
+  "kind": "canvas",
+  "tier": "C",
+  "latest": 0,
+  "target": "mac",
+  "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
+  "comments": 0,
+  "updatedAt": "2026-12-18T12:00:00Z",
+  "draft": {
+    "files": 2,
+    "bytes": 4321,
+    "at": "2026-12-18T12:01:00Z"
+  },
+  "live": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567/live"
+}

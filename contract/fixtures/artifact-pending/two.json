@@ -12,17 +12,15 @@
       ],
       "slug": "9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a",
       "base_version": "v2",
-      "then": "oversire artifact link ACME-142 ui-preview --claude 9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a --version 3",
+      "then": "oversire artifact link ui-preview-7k2q --claude 9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a --version 3",
       "stored": "v3",
-      "key": "ACME-142",
-      "name": "ui-preview"
+      "id": "ui-preview-7k2q"
     },
     {
       "next": "waiting",
       "reason": "No Claude session runs this put. Run oversire artifact pending in a Claude session.",
       "stored": "v1",
-      "key": "ACME-142",
-      "name": "flow"
+      "id": "flow-9x3m"
     }
   ]
 }

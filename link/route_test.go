@@ -9,7 +9,7 @@ import (
 )
 
 func TestParsePath(t *testing.T) {
-	ok := []string{"item/OVERSIRE-400", "/item/oversire-400/changes", "home", "run/r-1.a_b", "item/A-1/b/c/d", "SETTINGS"}
+	ok := []string{"item/OVERSIRE-400", "/item/oversire-400/changes", "home", "run/r-1.a_b", "item/A-1/b/c/d", "SETTINGS", "artifacts", "artifacts/ACME"}
 	for _, r := range ok {
 		if _, err := ParsePath(r, ""); err != nil {
 			t.Errorf("%q: %v", r, err)

@@ -3,6 +3,8 @@ package artifact
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/trebi-ai/trebi-artifacts"
@@ -16,21 +18,40 @@ import (
 // HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly).
 func (s *Service) Routes() []server.Route {
 	return []server.Route{
+		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: s.newRoute},
 		{Pattern: "POST /v1/artifacts/put", Access: server.HostOnly, Handle: s.putRoute},
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
-		{Pattern: "GET /v1/artifacts/{key}/{name}", Access: server.Member, Handle: s.detailRoute},
-		{Pattern: "POST /v1/artifacts/{key}/{name}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
+		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
 		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
-		{Pattern: "POST /v1/artifacts/{key}/{name}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
+		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
 		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: s.pullRoute},
-		{Pattern: "POST /v1/artifacts/{key}/{name}/shared", Access: server.Member, Handle: s.sharedRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: s.sharedRoute},
+		{Pattern: "POST /v1/artifacts/{id}/tickets", Access: server.Member, Handle: s.ticketsRoute},
+		{Pattern: "POST /v1/artifacts/{id}/systems", Access: server.HostOnly, Handle: s.installRoute},
+		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: s.settingsGet},
+		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
 		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
 		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: s.targetsPut},
 	}
 }
 
 const maxPutBody = 16 << 10
+
+func (s *Service) newRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactNew
+	if !server.Decode(w, r, maxPutBody, "artifact new", &in) {
+		return
+	}
+	in.Agent = r.Header.Get(server.AgentHeader)
+	out, err := s.New(r.Context(), in)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusCreated, out)
+}
 
 func (s *Service) putRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactPut
@@ -47,15 +68,65 @@ func (s *Service) putRoute(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) listRoute(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	limit := 0
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 500 {
+			server.Fail(w, server.Refuse(server.Invalid, "The limit %q is not a number from 1 to 500.", raw))
+			return
+		}
+		limit = n
+	}
+	ticket := q.Get("ticket")
+	if ticket == "" {
+		ticket = q.Get("item")
+	}
+	kind := q.Get("kind")
+	if kind != "" && !slices.Contains(wire.ArtifactKinds, kind) {
+		server.Fail(w, server.Refuse(server.Invalid, "The kind %q is not one of %s.", kind, strings.Join(wire.ArtifactKinds, ", ")))
+		return
+	}
 	server.WriteJSON(w, http.StatusOK, s.List(Filter{
-		Key:     q.Get("item"),
+		Ticket:  ticket,
 		Project: q.Get("project"),
 		State:   wire.ArtifactCopyState(q.Get("state")),
+		Kind:    kind,
+		Limit:   limit,
 	}))
 }
 
+func (s *Service) installRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactInstall
+	if !server.Decode(w, r, maxPutBody, "artifact install", &in) {
+		return
+	}
+	row, err := s.Install(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, row)
+}
+
+func (s *Service) settingsGet(w http.ResponseWriter, _ *http.Request) {
+	server.WriteJSON(w, http.StatusOK, s.Settings())
+}
+
+func (s *Service) settingsPut(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactSettings
+	if !server.Decode(w, r, maxPutBody, "artifact settings", &in) {
+		return
+	}
+	out, err := s.SetSettings(r.Context(), in, r.Header.Get(server.AgentHeader))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, out)
+}
+
 func (s *Service) detailRoute(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Detail(r.PathValue("key"), r.PathValue("name"))
+	d, err := s.Detail(r.PathValue("id"))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -64,7 +135,7 @@ func (s *Service) detailRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
-	ans, err := s.Publish(r.Context(), r.PathValue("key"), r.PathValue("name"), r.Header.Get(server.AgentHeader))
+	ans, err := s.Publish(r.Context(), r.PathValue("id"), r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -90,7 +161,7 @@ func (s *Service) linkRoute(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxPutBody, "artifact link", &in) {
 		return
 	}
-	ans, err := s.Link(r.Context(), r.PathValue("key"), r.PathValue("name"), in, r.Header.Get(server.AgentHeader))
+	ans, err := s.Link(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -116,12 +187,25 @@ func (s *Service) pullRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) sharedRoute(w http.ResponseWriter, r *http.Request) {
-	row, err := s.Shared(r.PathValue("key"), r.PathValue("name"), r.Header.Get(server.AgentHeader))
+	row, err := s.Shared(r.PathValue("id"), r.Header.Get(server.AgentHeader))
 	if err != nil {
 		if errors.Is(err, errAgentShare) {
 			server.WriteError(w, http.StatusForbidden, err.Error())
 			return
 		}
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, row)
+}
+
+func (s *Service) ticketsRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactTickets
+	if !server.Decode(w, r, maxPutBody, "artifact tickets", &in) {
+		return
+	}
+	row, err := s.SetTickets(r.Context(), r.PathValue("id"), in, r.Header.Get(server.AgentHeader))
+	if err != nil {
 		server.Fail(w, err)
 		return
 	}
@@ -153,6 +237,9 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
+	mux.HandleFunc("GET /artifacts/{token}/v/{n}", s.versionRoute)
+	mux.HandleFunc("GET /artifacts/{token}/live", s.liveRoute)
+	mux.HandleFunc("GET /artifacts/{token}/events", s.eventsRoute)
 	mux.Handle("/", s.host.Handler())
 	return mux
 }
@@ -164,9 +251,44 @@ func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.host.ServeLatest(w, r, ID(rec.Key, rec.Name), artifacts.HostPageOptions{}); err != nil {
+	if len(rec.Versions) == 0 {
+		// A new artifact has no version yet: its stable link shows the draft while it grows.
+		http.Redirect(w, r, "/artifacts/"+token+"/live", http.StatusSeeOther)
+		return
+	}
+	if err := s.host.ServeLatest(w, r, rec.ID, artifacts.HostPageOptions{}); err != nil {
 		http.NotFound(w, r)
 	}
+}
+
+// versionRoute gives a fresh host page of version n of an artifact: 303 to /h/<cap>/.
+func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
+	token, raw := r.PathValue("token"), r.PathValue("n")
+	rec, ok := s.book.ByToken(token)
+	if !ok || token == "" {
+		http.NotFound(w, r)
+		return
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || !hasVersion(rec, n) {
+		http.NotFound(w, r)
+		return
+	}
+	l, err := s.host.Link(r.Context(), rec.ID, n, "owner", artifacts.HostLinkTTL)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, l.HostURL, http.StatusSeeOther)
+}
+
+func hasVersion(rec Record, n int) bool {
+	for _, v := range rec.Versions {
+		if v.N == n {
+			return true
+		}
+	}
+	return false
 }
 
 // isWebPath tells if a path is one of the public prefixes of the artifacts.

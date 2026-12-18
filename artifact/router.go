@@ -61,9 +61,9 @@ const (
 )
 
 // FitOf gives the fit of a bundle on a target, with the reason of a refusal or the note of a
-// partial fit. Tier A fits everywhere. Tier B fits on mac and trebi and needs a static copy on
-// claude. Tier C with trebi.use is partial on mac and refused on claude. Tier C with claude.use
-// fits on claude only.
+// partial fit. Tier A fits everywhere. Tier B fits on mac and needs a static copy on claude.
+// Tier C with trebi.use is partial on mac and refused on claude. Tier C with claude.use fits on
+// claude only.
 func FitOf(r artifacts.Report, target string) (Fit, string) {
 	kind, _, err := wire.ParseArtifactTarget(target)
 	if err != nil {
@@ -89,14 +89,10 @@ func FitOf(r artifacts.Report, target string) (Fit, string) {
 			return FitRefused, targetName(kind) + " cannot serve a page that uses claude.use."
 		}
 		if has("trebi.use") {
-			switch kind {
-			case "mac":
+			if kind == "mac" {
 				return FitPartial, "This Mac offers comments and user. The other trebi.use capabilities return null."
-			case "trebi":
-				return FitOK, ""
-			default:
-				return FitRefused, "Claude cannot serve a page that uses trebi.use."
 			}
+			return FitRefused, "Claude cannot serve a page that uses trebi.use."
 		}
 		return FitRefused, targetName(kind) + " cannot serve this page."
 	}
@@ -106,9 +102,6 @@ func FitOf(r artifacts.Report, target string) (Fit, string) {
 func targetName(kind string) string {
 	if kind == "claude" {
 		return "Claude"
-	}
-	if kind == "trebi" {
-		return "Trebi"
 	}
 	return "This Mac"
 }

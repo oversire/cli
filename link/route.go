@@ -22,7 +22,7 @@ var ErrBadRoute = errors.New("This is not an OverSire link.")
 
 // heads is the RouteHead enum of contract/schema/link.json.
 var heads = []string{"home", "inbox", "intake", "activity", "work", "mine", "sessions", "agents", "queue", "plan", "runs", "run",
-	"prs", "insights", "settings", "project", "item", "epic"}
+	"prs", "insights", "settings", "project", "item", "epic", "artifacts"}
 
 var (
 	segment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)

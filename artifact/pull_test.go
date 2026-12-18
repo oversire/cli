@@ -30,7 +30,7 @@ func TestClaudeSlug(t *testing.T) {
 
 func TestPullAnswersReadWithMCP(t *testing.T) {
 	e := newEnv(t, 0)
-	inbox := filepath.Join(e.root, "inbox", "acme-142.flow")
+	inbox := filepath.Join(e.root, "inbox", "pull-flow")
 	// A file of a read that stopped halfway must go.
 	if err := os.MkdirAll(inbox, 0o700); err != nil {
 		t.Fatal(err)
@@ -38,16 +38,16 @@ func TestPullAnswersReadWithMCP(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(inbox, "stale.txt"), []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow"})
+	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := ans.Next
 	want := inbox + "/"
-	if n.Next != "read_with_mcp" || n.Tool == "" || n.Slug != "S3tD" || n.SaveTo != want || n.Key != "ACME-142" || n.Name != "flow" {
+	if n.Next != "read_with_mcp" || n.Tool == "" || n.Slug != "S3tD" || n.SaveTo != want || n.Name != "flow" {
 		t.Fatalf("next %+v", n)
 	}
-	if n.Then != fmt.Sprintf("oversire artifact pull https://claude.ai/artifact/S3tD ACME-142 --name flow --dir %s", want) {
+	if n.Then != fmt.Sprintf("oversire artifact pull https://claude.ai/artifact/S3tD --dir %s --ticket ACME-142 --name flow", want) {
 		t.Fatalf("then %q", n.Then)
 	}
 	entries, err := os.ReadDir(inbox)
@@ -55,17 +55,17 @@ func TestPullAnswersReadWithMCP(t *testing.T) {
 		t.Fatalf("the inbox is not empty: %v %v", err, entries)
 	}
 	// The read stores nothing.
-	if ans.Version != 0 || ans.Artifact.Key != "" {
+	if ans.Version != 0 || ans.Artifact.ID != "" {
 		t.Fatalf("answer %+v", ans)
 	}
-	if _, ok := e.svc.book.Get("ACME-142", "flow"); ok {
+	if _, ok := e.svc.book.ByName("flow"); ok {
 		t.Fatal("the read stored a record")
 	}
 	if len(e.events.rows) != 0 || len(e.app.links()) != 0 {
 		t.Fatal("the read wrote something")
 	}
 	// The name defaults to the slug of the page.
-	ans, err = e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142"})
+	ans, err = e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}})
 	if err != nil || ans.Next.Name != "s3td" {
 		t.Fatalf("%v %+v", err, ans.Next)
 	}
@@ -82,7 +82,7 @@ func TestPullStoresTierA(t *testing.T) {
 		t.Fatal(err)
 	}
 	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{
-		Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: dir, Session: "h1", Harness: "claude",
+		Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1", Harness: "claude",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestPullStoresTierA(t *testing.T) {
 		ans.Artifact.Copy.URL != "https://claude.ai/artifact/S3tD" {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
-	rec, _ := e.svc.book.Get("ACME-142", "flow")
+	rec, _ := e.svc.book.ByName("flow")
 	if rec.Target != "claude:btd" || rec.Tier != "A" || rec.Kind != "html" || len(rec.Versions) != 1 || rec.Versions[0].By != "claude" ||
 		rec.Versions[0].N != 1 || rec.LinkToken == "" {
 		t.Fatalf("record %+v", rec)
@@ -125,7 +125,7 @@ func TestPullStoresTierA(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ans2, err := e2.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: dir2})
+	ans2, err := e2.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +146,11 @@ func TestPullRefusesTierB(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: dir, Session: "h1"})
+	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1"})
 	if err != nil || ans.Next.Next != "refused" || ans.Next.Reason == "" || ans.Version != 0 {
 		t.Fatalf("%v %+v", err, ans)
 	}
-	if _, ok := e.svc.book.Get("ACME-142", "flow"); ok {
+	if _, ok := e.svc.book.ByName("flow"); ok {
 		t.Fatal("a refused pull stored a version")
 	}
 	if len(e.app.links()) != 0 || len(e.events.rows) != 0 {
@@ -169,15 +169,15 @@ func TestPullRefusesDirOutsideInbox(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: dir, Session: "h1"})
+	_, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1"})
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "inbox") {
 		t.Fatalf("outside: %v", err)
 	}
-	_, err = e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: "rel/flow", Session: "h1"})
+	_, err = e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: "rel/flow", Session: "h1"})
 	if !server.Invalid.Of(err) || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("relative: %v", err)
 	}
-	if _, ok := e.svc.book.Get("ACME-142", "flow"); ok {
+	if _, ok := e.svc.book.ByName("flow"); ok {
 		t.Fatal("a refused folder stored a version")
 	}
 }
@@ -198,10 +198,10 @@ func TestPullArgs(t *testing.T) {
 		kind server.RefusalKind
 		text string
 	}{
-		{"bad link", wire.ArtifactPull{Link: "https://example.com/artifact/x", Key: "ACME-142", Name: "flow"}, server.Invalid, "claude.ai artifact link"},
-		{"bad key", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "nope", Name: "flow"}, server.Invalid, "ticket key"},
-		{"bad name", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "!!!"}, server.Invalid, "artifact name"},
-		{"no account", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow", Dir: dir}, server.Invalid, "Give the account"},
+		{"bad link", wire.ArtifactPull{Link: "https://example.com/artifact/x", Tickets: []string{"ACME-142"}, Name: "flow"}, server.Invalid, "claude.ai artifact link"},
+		{"bad key", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"nope"}, Name: "flow"}, server.Invalid, "ticket key"},
+		{"bad name", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "!!!"}, server.Invalid, "artifact name"},
+		{"no account", wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir}, server.Invalid, "Give the account"},
 	}
 	for _, c := range cases {
 		_, err := e.svc.Pull(context.Background(), c.in)

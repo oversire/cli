@@ -2663,6 +2663,33 @@
       }
     },
     {
+      "kind": "artifact.created",
+      "domain": "tracker",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the name of the artifact",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": {
+            "description": "The starter draft that the daemon wrote into the draft folder, when the call named one.",
+            "enum": ["page", "canvas", "doc", "design-system"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name"]
+      }
+    },
+    {
       "kind": "artifact.saved",
       "domain": "tracker",
       "actorTypes": [
@@ -2674,6 +2701,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2688,6 +2720,10 @@
           },
           "tier": {
             "enum": ["A", "B", "C"]
+          },
+          "from": {
+            "description": "Where the version came from: the draft folder, or a folder that the call named.",
+            "enum": ["draft", "dir"]
           }
         },
         "additionalProperties": false,
@@ -2710,6 +2746,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2746,6 +2787,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2787,6 +2833,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2828,6 +2879,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2865,6 +2921,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -2893,6 +2954,11 @@
       "payload": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -4944,6 +5010,96 @@
           "target",
           "action"
         ]
+      }
+    },
+    {
+      "kind": "artifact.ticket_added",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact and the ticket",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "ticket": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "ticket"]
+      }
+    },
+    {
+      "kind": "artifact.ticket_removed",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact and the ticket",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "ticket": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "ticket"]
+      }
+    },
+    {
+      "kind": "artifact.system_installed",
+      "domain": "tracker",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "A design system was installed into the draft of an artifact.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "system": {
+            "description": "The id of the design system.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "system"]
+      }
+    },
+    {
+      "kind": "artifact.default_system_set",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "The default design system of the daemon was set or cleared.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "description": "The id of the design system. Absent when the default is cleared.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
       }
     }
   ]

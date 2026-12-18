@@ -1,5 +1,4 @@
 {
-  "key": "ACME-142",
   "name": "plan",
   "machine": "mbp",
   "kind": "doc",
@@ -18,5 +17,11 @@
   "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
   "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.plan/2",
   "comments": 0,
-  "updatedAt": "2026-12-17T12:45:00Z"
+  "updatedAt": "2026-12-17T12:45:00Z",
+  "id": "plan-7k2q",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME",
+  "title": "plan"
 }

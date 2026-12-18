@@ -12,12 +12,16 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// NewHost makes the store and the page host of This Mac under root. The store is <root>/store,
-// the key of the content links is <root>/link.key, and the host serves the pages through the
-// committed elements.
-func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *dirstore.Store, error) {
+// NewHost makes the store, the drafts and the page host of This Mac under root. The store is
+// <root>/store, the drafts are <root>/drafts, the key of the content links is <root>/link.key,
+// and the host serves the pages through the committed elements.
+func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *DraftStore, error) {
 	storeDir := filepath.Join(root, "store")
 	if err := os.MkdirAll(storeDir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	drafts := filepath.Join(root, "drafts")
+	if err := os.MkdirAll(drafts, 0o700); err != nil {
 		return nil, nil, err
 	}
 	store, err := dirstore.New(storeDir)
@@ -32,18 +36,20 @@ func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *dirsto
 	if err != nil {
 		return nil, nil, err
 	}
-	host, err := artifacts.NewHost(store, key, artifacts.HostOptions{Elements: lib, Builds: store, Comments: comments})
+	ds := NewDraftStore(store, drafts, nil)
+	ds.SetStoreDir(storeDir)
+	host, err := artifacts.NewHost(ds, key, artifacts.HostOptions{Elements: lib, Builds: ds, Comments: comments})
 	if err != nil {
 		return nil, nil, err
 	}
-	return host, store, nil
+	return host, ds, nil
 }
 
 // publishMac links the version on This Mac and gives its copy. The URL is the host page, not
 // the raw content link.
 func (s *Service) publishMac(rec *Record, version int) wire.ArtifactCopy {
 	now := s.now().UTC()
-	l, err := s.host.Link(context.Background(), ID(rec.Key, rec.Name), version, "owner", artifacts.HostLinkTTL)
+	l, err := s.host.Link(context.Background(), rec.ID, version, "owner", artifacts.HostLinkTTL)
 	if err != nil {
 		return wire.ArtifactCopy{Target: "mac", State: wire.ArtifactFailed, Version: version, Reason: err.Error(), At: now}
 	}

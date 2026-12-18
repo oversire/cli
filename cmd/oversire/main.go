@@ -135,22 +135,21 @@ type cli struct {
 	// clientStore keeps the credential of client mode; nil makes the real one (see clientSecrets).
 	clientStore *secret.Store
 	// local: the command uses the local daemon also when this CLI is paired as a client.
-	local      bool
-	service    *service.Manager
-	migrate    func(context.Context) (migrate.Report, error)
-	exe        string
-	home       string
-	wd         string                                                                                                // the working folder of the review command; empty is the folder of the process
-	git        func(ctx context.Context, dir string, args ...string) (string, error)                                 // runs git; nil is the real git
-	runProgram func(ctx context.Context, exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) error // runs a program; nil runs the real one
-	tty        func(io.Writer) bool                                                                                  // tells if out is a terminal; nil checks the file
-	getenv     func(string) string                                                                                   // reads the env; nil is os.Getenv
-	moved      update.Result                                                                                         // the move that ended run, with errMoved
-	restart    func(exe string) error                                                                                // starts the new binary; nil is restart
-	updater    func(exe string) *update.Updater                                                                      // makes the updater; nil is the real one
-	clock      func() time.Time                                                                                      // the clock of the CI printer; nil is time.Now
-	zone       *time.Location                                                                                        // the zone of printed clock times; nil is time.Local
-	browse     func(url string) error                                                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
+	local   bool
+	service *service.Manager
+	migrate func(context.Context) (migrate.Report, error)
+	exe     string
+	home    string
+	wd      string                                                                // the working folder of the review command; empty is the folder of the process
+	git     func(ctx context.Context, dir string, args ...string) (string, error) // runs git; nil is the real git
+	tty     func(io.Writer) bool                                                  // tells if out is a terminal; nil checks the file
+	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
+	moved   update.Result                                                         // the move that ended run, with errMoved
+	restart func(exe string) error                                                // starts the new binary; nil is restart
+	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one
+	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
+	zone    *time.Location                                                        // the zone of printed clock times; nil is time.Local
+	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.

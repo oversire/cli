@@ -1,0 +1,18 @@
+{
+  "id": "acme-ds-7k2q",
+  "name": "acme-ds",
+  "title": "ACME design system",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME",
+  "machine": "mbp",
+  "kind": "design-system",
+  "tier": "A",
+  "latest": 2,
+  "target": "mac",
+  "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
+  "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.acme-ds/2",
+  "comments": 0,
+  "updatedAt": "2026-12-18T12:10:00Z"
+}

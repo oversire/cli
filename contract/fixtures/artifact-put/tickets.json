@@ -1,0 +1,10 @@
+{
+  "dir": "/Users/fritz/Projects/acme/out",
+  "name": "login-flow",
+  "title": "Login flow",
+  "tickets": [
+    "ACME-142",
+    "ACME-150"
+  ],
+  "project": "ACME"
+}

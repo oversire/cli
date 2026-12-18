@@ -15,15 +15,13 @@ import (
 // is published again on the new target, the ticket gets the link of the new target, and each move
 // writes artifact.moved. A page that the new target cannot serve stays where it is and goes to
 // Kept with the reason; the old copies stay in the record. Errors: Invalid when both or neither
-// of project and key are given, for a bad target, or for a bare claude (a move has no session to
+// of project and id are given, for a bad target, or for a bare claude (a move has no session to
 // name the account); NotFound for an unknown artifact; a store error. A project with no artifacts
 // gives an empty result, not an error.
 func (s *Service) Move(ctx context.Context, in wire.ArtifactMove, agent string) (wire.ArtifactMoveResult, error) {
 	switch {
-	case (in.Project == "") == (in.Key == ""):
-		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "Give --project <P> or <KEY> <name>.")
-	case in.Key != "" && in.Name == "":
-		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "Give the name of the artifact of %s.", in.Key)
+	case (in.Project == "") == (in.ID == ""):
+		return wire.ArtifactMoveResult{}, server.Refuse(server.Invalid, "Give --project <P> or <id>.")
 	}
 	kind, account, err := wire.ParseArtifactTarget(in.To)
 	if err != nil {
@@ -36,9 +34,9 @@ func (s *Service) Move(ctx context.Context, in wire.ArtifactMove, agent string) 
 	if in.Project != "" {
 		recs = s.book.List(Filter{Project: in.Project})
 	} else {
-		rec, ok := s.book.Get(in.Key, in.Name)
+		rec, ok := s.book.Resolve(in.ID)
 		if !ok {
-			return wire.ArtifactMoveResult{}, server.Refuse(server.NotFound, "%s has no artifact %s.", in.Key, in.Name)
+			return wire.ArtifactMoveResult{}, server.Refuse(server.NotFound, "No artifact %s.", in.ID)
 		}
 		recs = []Record{rec}
 	}
@@ -72,7 +70,7 @@ func (s *Service) moveOne(ctx context.Context, rec Record, target, agent string)
 		return ans, false, nil
 	}
 	if latest == 0 {
-		return kept(fmt.Sprintf("%s has no version of %s.", rec.Key, rec.Name))
+		return kept(fmt.Sprintf("%s has no version of %s.", firstTicket(rec), rec.Name))
 	}
 	fit, reason := FitOf(artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses}, target)
 	if fit == FitRefused {
@@ -89,16 +87,13 @@ func (s *Service) moveOne(ctx context.Context, rec Record, target, agent string)
 			copy.Reason = reason
 		}
 		next.Link = copy.URL
-	case target == "trebi":
-		copy = s.publishTrebi(ctx, &rec, latest)
-		next.Link = copy.URL
 	case strings.HasPrefix(target, "claude"):
 		// A move has no session: the copy waits, and the next Claude session gets it from pending.
-		account, err := s.claudeAccount(target, s.targets.Projects[ProjectOf(rec.Key)], "")
+		account, err := s.claudeAccount(target, s.targets.Projects[rec.Project], "")
 		if err != nil {
 			return kept(err.Error())
 		}
-		copy, next, err = s.offerClaude(ctx, &rec, latest, account, fit, wire.ArtifactPut{Key: rec.Key, Name: rec.Name, To: target, Agent: agent})
+		copy, next, err = s.offerClaude(ctx, &rec, latest, account, fit, wire.ArtifactPut{ID: rec.ID, Name: rec.Name, To: target, Agent: agent})
 		if err != nil {
 			return wire.ArtifactAnswer{}, false, err
 		}
@@ -121,9 +116,9 @@ func (s *Service) moveOne(ctx context.Context, rec Record, target, agent string)
 	if agent != "" {
 		actorType, actor = wire.ActorAgent, agent
 	}
-	s.event(ctx, wire.ArtifactPut{Key: rec.Key, Name: rec.Name, Agent: agent}, wire.KindArtifactMoved, actorType, actor, "cli",
-		fmt.Sprintf("Moved %s v%d of %s from %s to %s", rec.Name, latest, rec.Key, from, target),
-		map[string]any{"name": rec.Name, "from": from, "to": target, "version": latest})
-	s.changed(rec.Key, rec.Name)
+	s.event(ctx, rec, wire.ArtifactPut{Agent: agent}, wire.KindArtifactMoved, actorType, actor, "cli",
+		fmt.Sprintf("Moved %s v%d of %s from %s to %s", rec.Name, latest, firstTicket(rec), from, target),
+		map[string]any{"id": rec.ID, "name": rec.Name, "from": from, "to": target, "version": latest})
+	s.changed(rec)
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: latest, Next: next}, true, nil
 }

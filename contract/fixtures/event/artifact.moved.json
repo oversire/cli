@@ -11,11 +11,12 @@
   "actorType": "agent",
   "actor": "claude",
   "via": "cli",
-  "summary": "Moved ui-preview v3 of ACME-142 from mac to trebi",
+  "summary": "Moved ui-preview v3 of ACME-142 from claude:btd to mac",
   "payload": {
+    "id": "ui-preview-7k2q",
     "name": "ui-preview",
-    "from": "mac",
-    "to": "trebi",
+    "from": "claude:btd",
+    "to": "mac",
     "version": 3
   }
 }

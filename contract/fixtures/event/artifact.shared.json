@@ -12,6 +12,7 @@
   "via": "app",
   "summary": "Shared ui-preview v3 of ACME-142 on claude:btd.",
   "payload": {
+    "id": "ui-preview-7k2q",
     "name": "ui-preview",
     "target": "claude:btd"
   }

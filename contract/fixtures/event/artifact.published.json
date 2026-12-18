@@ -12,6 +12,7 @@
   "via": "daemon",
   "summary": "Published ui-preview v3 of ACME-142 to mac",
   "payload": {
+    "id": "ui-preview-7k2q",
     "name": "ui-preview",
     "version": 3,
     "target": "mac",

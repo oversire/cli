@@ -1,12 +1,13 @@
 {
   "artifacts": [
     {
-      "key": "ACME-142",
       "name": "ui-preview",
       "machine": "mbp",
       "kind": "html",
       "tier": "A",
-      "uses": ["trebi.use"],
+      "uses": [
+        "trebi.use"
+      ],
       "latest": 3,
       "target": "mac",
       "copy": {
@@ -19,15 +20,22 @@
       "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
       "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
       "comments": 2,
-      "updatedAt": "2026-12-17T12:00:00Z"
+      "updatedAt": "2026-12-17T12:00:00Z",
+      "id": "ui-preview-7k2q",
+      "tickets": [
+        "ACME-142"
+      ],
+      "project": "ACME",
+      "title": "UI preview"
     },
     {
-      "key": "ACME-142",
       "name": "flow",
       "machine": "mbp",
       "kind": "react",
       "tier": "C",
-      "uses": ["claude.use"],
+      "uses": [
+        "claude.use"
+      ],
       "latest": 1,
       "target": "claude:btd",
       "copy": {
@@ -40,7 +48,13 @@
       "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
       "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.flow/1",
       "comments": 0,
-      "updatedAt": "2026-12-17T12:05:00Z"
+      "updatedAt": "2026-12-17T12:05:00Z",
+      "id": "flow-9x3m",
+      "tickets": [
+        "ACME-142"
+      ],
+      "project": "ACME",
+      "title": "Flow"
     }
   ]
 }

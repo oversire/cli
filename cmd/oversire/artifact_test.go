@@ -5,27 +5,36 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/wire"
 )
 
 func init() {
+	coverRoute("POST /v1/artifacts", "artifact new")
 	coverRoute("POST /v1/artifacts/put", "artifact put")
 	coverRoute("GET /v1/artifacts", "artifact ls")
-	coverRoute("GET /v1/artifacts/{key}/{name}", "artifact ls")
-	coverRoute("POST /v1/artifacts/{key}/{name}/publish", "artifact publish")
+	coverRoute("GET /v1/artifacts/{id}", "artifact ls")
+	coverRoute("POST /v1/artifacts/{id}/publish", "artifact publish")
 	coverRoute("POST /v1/artifacts/move", "artifact move")
-	coverRoute("POST /v1/artifacts/{key}/{name}/link", "artifact link")
+	coverRoute("POST /v1/artifacts/{id}/link", "artifact link")
 	coverRoute("GET /v1/artifacts/pending", "artifact pending")
 	coverRoute("POST /v1/artifacts/pull", "artifact pull")
-	coverRoute("POST /v1/artifacts/{key}/{name}/shared", "artifact shared")
+	coverRoute("POST /v1/artifacts/{id}/shared", "artifact shared")
+	coverRoute("POST /v1/artifacts/{id}/tickets", "artifact tickets")
+	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
+	coverRoute("GET /v1/artifact-settings", "artifact system default")
+	coverRoute("PUT /v1/artifact-settings", "artifact system default")
 	internalRoutesFor("the app pushes the project targets", "GET /v1/artifact-targets", "PUT /v1/artifact-targets")
 }
 
@@ -54,6 +63,10 @@ func artifactDaemon(t *testing.T, c *cli, answer string, got any) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/put":
+			// A decode into a used struct keeps the fields that the body does not hold.
+			if v := reflect.ValueOf(got); v.Kind() == reflect.Ptr {
+				v.Elem().Set(reflect.Zero(v.Elem().Type()))
+			}
 			_ = json.NewDecoder(r.Body).Decode(got)
 			_, _ = w.Write(artifactFixture(t, "artifact-answer", answer))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts":
@@ -67,6 +80,228 @@ func artifactDaemon(t *testing.T, c *cli, answer string, got any) {
 			http.NotFound(w, r)
 		}
 	}))
+}
+
+func TestArtifactNewCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var got wire.ArtifactNew
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/artifacts" {
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"artifact":{"id":"onboarding-7k2q","name":"onboarding","tickets":["ACME-142"],"project":"ACME","machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z","live":"http://127.0.0.1:7690/artifacts/abc/live"},"draft":"/data/drafts/onboarding-7k2q","live":"http://127.0.0.1:7690/artifacts/abc/live"}`))
+	}))
+	err := c.artifact(context.Background(), []string{"new", "--name", "onboarding", "--title", "Onboarding", "--ticket", "ACME-142", "--project", "ACME"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "onboarding" || got.Title != "Onboarding" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" || got.Project != "ACME" {
+		t.Fatalf("body %#v", got)
+	}
+	want := "Created onboarding (onboarding-7k2q).\nDraft: /data/drafts/onboarding-7k2q\nLive: http://127.0.0.1:7690/artifacts/abc/live\n"
+	if out.String() != want {
+		t.Fatalf("out %q", out.String())
+	}
+}
+
+// TestNewWithKindCanvas (OVERSIRE-982) runs new --kind canvas against a daemon of the test: the draft holds the
+// starter of a canvas, and the artifact.created event names the kind.
+func TestNewWithKindCanvas(t *testing.T) {
+	base, dlog := artifactTestDaemon(t)
+	defer func() {
+		if t.Failed() {
+			t.Logf("DAEMON LOG:\n%s", dlog.String())
+		}
+	}()
+	c, out, _ := testCLI(t, "")
+	port := strings.TrimPrefix(base, "http://127.0.0.1:")
+	if err := os.WriteFile(c.paths.Config(), []byte(`{"serve":{"port":`+port+`}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := c.artifact(context.Background(), []string{"new", "--kind", "canvas", "--name", "flow", "--title", "Flow", "--ticket", "ACME-142"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := ""
+	for _, line := range strings.Split(out.String(), "\n") {
+		if after, ok := strings.CutPrefix(line, "Draft: "); ok {
+			draft = after
+		}
+	}
+	if draft == "" {
+		t.Fatalf("no draft line: %q", out.String())
+	}
+	for _, f := range []string{"canvas.json", "trebi.json", "house.css"} {
+		if _, err := os.Stat(filepath.Join(draft, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	// The daemon writes the rows of the events table from a queue, so the row lands a moment later.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var page wire.EventPage
+		resp, err := http.Get(base + "/v1/items/ACME-142/events?kinds=artifact.created")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = json.NewDecoder(resp.Body).Decode(&page)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Events) == 1 {
+			if !strings.Contains(string(page.Events[0].Payload), `"kind":"canvas"`) {
+				t.Fatalf("the event has no kind: %+v", page.Events[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("events %+v", page.Events)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// artifactTestDaemon builds the daemon, runs it in its own folder and port, and gives the base of its /v1 API and
+// the log of the daemon.
+func artifactTestDaemon(t *testing.T) (string, *bytes.Buffer) {
+	log := &bytes.Buffer{}
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds and runs the daemon")
+	}
+	dir, err := os.MkdirTemp("", "artifact-daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	bin := filepath.Join(dir, "oversire")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	cfg := fmt.Sprintf(`{"roles":["serve"],"serve":{"port":%d,"tailscale":false}}`, port)
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
+	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir)
+	cmd.Stderr, cmd.Stdout = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); _ = cmd.Wait() })
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		resp, err := http.Get(base + "/v1/whoami")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the daemon did not answer: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return base, log
+}
+
+func TestGuideUnknownTopic(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	err := c.artifact(context.Background(), []string{"guide", "nope"})
+	if code := exitCode(err); code != 2 {
+		t.Fatalf("exit %d: %v", code, err)
+	}
+	for _, topic := range []string{"design", "canvas", "page", "doc", "system"} {
+		if !strings.Contains(err.Error(), topic) {
+			t.Fatalf("the error does not list %s: %v", topic, err)
+		}
+	}
+}
+
+func TestGuidePrintsEachTopic(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	if err := c.artifact(context.Background(), []string{"guide"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "# Design\n") {
+		t.Fatalf("with no topic the guide does not print design: %q", out.String())
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"guide", "all"}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	last := -1
+	for _, head := range []string{"# Design\n", "# Canvas\n", "# Page\n", "# Doc\n", "# Design system\n"} {
+		i := strings.Index(text, head)
+		if i <= last {
+			t.Fatalf("all does not print %q in order: %q", head, text)
+		}
+		last = i
+	}
+}
+
+// TestArtifactNewSendsKind: --kind goes in the body, and an unknown kind is a usage error.
+func TestArtifactNewSendsKind(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	var got wire.ArtifactNew
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"artifact":{"id":"onboarding-7k2q","name":"onboarding","tickets":[],"machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z"}}`))
+	}))
+	if err := c.artifact(context.Background(), []string{"new", "--name", "onboarding", "--kind", "doc"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != "doc" {
+		t.Fatalf("the body has kind %q", got.Kind)
+	}
+	if err := c.artifact(context.Background(), []string{"new", "--name", "x", "--kind", "poster"}); exitCode(err) != 2 {
+		t.Fatalf("an unknown kind gave %v", err)
+	}
+}
+
+func TestArtifactNewRefusesPairedClient(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	link := `{"target":"mbp","group":"g","device":"DEV1","name":"mini","machine":"mini","host":"mbp","bases":["http://127.0.0.1:1/"]}`
+	if err := os.WriteFile(c.clientFile(), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("a paired client made a draft") }))
+	err := c.artifact(context.Background(), []string{"new", "--name", "onboarding"})
+	if err == nil || !strings.Contains(err.Error(), "mbp") {
+		t.Fatalf("the paired daemon is not named: %v", err)
+	}
+}
+
+func TestArtifactPutDraftSendsReference(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	var got wire.ArtifactPut
+	artifactDaemon(t, c, "done", &got)
+	if err := c.artifact(context.Background(), []string{"put", "onboarding-7k2q"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "onboarding-7k2q" || got.Dir != "" || got.Name != "" {
+		t.Fatalf("body %#v", got)
+	}
+	if err := c.artifact(context.Background(), []string{"put", "onboarding"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "" || got.Dir != "" || got.Name != "onboarding" {
+		t.Fatalf("body %#v", got)
+	}
 }
 
 func TestArtifactPutRefusesPairedClient(t *testing.T) {
@@ -94,10 +329,10 @@ func TestArtifactPutSendsSessionFromEnv(t *testing.T) {
 	var got wire.ArtifactPut
 	artifactDaemon(t, c, "done", &got)
 	dir := t.TempDir()
-	if err := c.artifact(context.Background(), []string{"put", "acme-142", dir, "--name", "UI Preview", "--to", "mac"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"put", "ui-preview-7k2q", dir, "--name", "UI Preview", "--to", "mac"}); err != nil {
 		t.Fatal(err)
 	}
-	if got.Key != "acme-142" || got.Dir != dir || got.Name != "UI Preview" || got.To != "mac" || got.Session != "s1" || got.Harness != "claude" {
+	if got.ID != "ui-preview-7k2q" || got.Dir != dir || got.Name != "UI Preview" || got.To != "mac" || got.Session != "s1" || got.Harness != "claude" || len(got.Tickets) != 0 {
 		t.Fatalf("body %#v", got)
 	}
 	var next wire.ArtifactNext
@@ -180,7 +415,7 @@ func TestArtifactPutExitFourWhenRefused(t *testing.T) {
 }
 
 func TestArtifactPutUsage(t *testing.T) {
-	for _, args := range [][]string{{"put"}, {"put", "ACME-142"}, {"put", "ACME-142", "x", "y"}, {"put", "ACME-142", "x", "--to", "cloud"}, {"x"}} {
+	for _, args := range [][]string{{"put"}, {"put", "ACME-142", "x", "y"}, {"put", "ACME-142", "x", "--to", "cloud"}, {"x"}} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
 		var e *exitError
@@ -209,26 +444,26 @@ func TestArtifactMoveCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var got wire.ArtifactMove
 	moveDaemon(t, c, &got)
-	err := c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "trebi"})
+	err := c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "mac"})
 	var e *exitError
 	if !errors.As(err, &e) || e.code != 4 {
 		t.Fatalf("exit %v", err)
 	}
-	if got != (wire.ArtifactMove{To: "trebi", Project: "ACME"}) {
+	if got != (wire.ArtifactMove{To: "mac", Project: "ACME"}) {
 		t.Fatalf("body %#v", got)
 	}
-	want := "moved ui-preview v3 of ACME-142 to Trebi\nkept flow v2 of ACME-142: Trebi cannot serve a page that uses claude.use.\n1 moved, 1 kept\n"
+	want := "moved ui-preview v3 of ACME-142 to This Mac\nkept flow v2 of ACME-142: This Mac cannot serve a page that uses claude.use.\n1 moved, 1 kept\n"
 	if out.String() != want {
 		t.Fatalf("out %q", out.String())
 	}
-	// The one-artifact form sends the key and the name.
+	// The one-artifact form sends the id or the name.
 	c, out, _ = testCLI(t, "")
 	var one wire.ArtifactMove
 	moveDaemon(t, c, &one)
-	if err := c.artifact(context.Background(), []string{"move", "ACME-142", "ui-preview", "--to", "mac"}); !errors.As(err, &e) || e.code != 4 {
+	if err := c.artifact(context.Background(), []string{"move", "ui-preview", "--to", "mac"}); !errors.As(err, &e) || e.code != 4 {
 		t.Fatalf("exit %v", err)
 	}
-	if one != (wire.ArtifactMove{To: "mac", Key: "ACME-142", Name: "ui-preview"}) {
+	if one != (wire.ArtifactMove{To: "mac", ID: "ui-preview"}) {
 		t.Fatalf("body %#v", one)
 	}
 	if out.String() != want {
@@ -237,7 +472,7 @@ func TestArtifactMoveCommand(t *testing.T) {
 	// --json prints the result; a kept artifact still gives exit 4.
 	c, out, _ = testCLI(t, "")
 	moveDaemon(t, c, &got)
-	err = c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "trebi", "--json"})
+	err = c.artifact(context.Background(), []string{"move", "--project", "ACME", "--to", "mac", "--json"})
 	if !errors.As(err, &e) || e.code != 4 {
 		t.Fatalf("json exit %v", err)
 	}
@@ -250,7 +485,7 @@ func TestArtifactMoveCommand(t *testing.T) {
 func TestArtifactMoveUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"move"}, {"move", "--to", "mac"}, {"move", "--project", "ACME"}, {"move", "--project", "ACME", "ACME-142", "ui-preview", "--to", "mac"},
-		{"move", "ACME-142", "--to", "mac"}, {"move", "ACME-142", "a", "b", "--to", "mac"}, {"move", "--project", "ACME", "--to", "cloud"},
+		{"move", "ACME-142", "a", "b", "--to", "mac"}, {"move", "--project", "ACME", "--to", "cloud"},
 	} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
@@ -280,10 +515,10 @@ func TestArtifactPullCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var got wire.ArtifactPull
 	pullDaemon(t, c, "read-with-mcp", &got)
-	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "--ticket", "ACME-142", "--name", "flow"}); err != nil {
 		t.Fatal(err)
 	}
-	if got != (wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Key: "ACME-142", Name: "flow"}) {
+	if got.Link != "https://claude.ai/artifact/S3tD" || got.Name != "flow" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" {
 		t.Fatalf("body %#v", got)
 	}
 	var next wire.ArtifactNext
@@ -298,7 +533,7 @@ func TestArtifactPullCommand(t *testing.T) {
 	c, out, _ = testCLI(t, "")
 	var withDir wire.ArtifactPull
 	pullDaemon(t, c, "done", &withDir)
-	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow", "--dir", dir}); err != nil {
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "--ticket", "ACME-142", "--name", "flow", "--dir", dir}); err != nil {
 		t.Fatal(err)
 	}
 	if withDir.Dir != dir || withDir.Link != "https://claude.ai/artifact/S3tD" {
@@ -312,7 +547,7 @@ func TestArtifactPullCommand(t *testing.T) {
 	c, _, _ = testCLI(t, "")
 	var refused wire.ArtifactPull
 	pullDaemon(t, c, "refused", &refused)
-	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--name", "flow", "--dir", dir})
+	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "--ticket", "ACME-142", "--name", "flow", "--dir", dir})
 	var e *exitError
 	if !errors.As(err, &e) || e.code != 4 {
 		t.Fatalf("exit %v", err)
@@ -326,7 +561,7 @@ func TestPullRefusesPairedClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("a paired client sent the pull") }))
-	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"})
+	err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD"})
 	if err == nil || !strings.Contains(err.Error(), "mbp") {
 		t.Fatalf("the paired daemon is not named: %v", err)
 	}
@@ -342,7 +577,7 @@ func TestPullIgnoresCodexThreadID(t *testing.T) {
 	}
 	var got wire.ArtifactPull
 	pullDaemon(t, c, "read-with-mcp", &got)
-	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD"}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Session != "" || got.Harness != "" {
@@ -360,7 +595,7 @@ func TestPullSendsClaudeSessionFromEnv(t *testing.T) {
 	}
 	var got wire.ArtifactPull
 	pullDaemon(t, c, "read-with-mcp", &got)
-	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD", "ACME-142"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"pull", "https://claude.ai/artifact/S3tD"}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Session != "s1" || got.Harness != "claude" {
@@ -370,8 +605,8 @@ func TestPullSendsClaudeSessionFromEnv(t *testing.T) {
 
 func TestArtifactPullUsage(t *testing.T) {
 	for _, args := range [][]string{
-		{"pull"}, {"pull", "https://claude.ai/artifact/S3tD"}, {"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "x"},
-		{"pull", "https://claude.ai/artifact/S3tD", "ACME-142", "--dir", "rel"},
+		{"pull"}, {"pull", "https://claude.ai/artifact/S3tD", "x"},
+		{"pull", "https://claude.ai/artifact/S3tD", "--dir", "rel"},
 	} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
@@ -399,11 +634,11 @@ func TestArtifactLsTable(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"ls", "ACME-142"}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "/v1/artifacts?item=ACME-142" {
+	if got != "/v1/artifacts?ticket=ACME-142" {
 		t.Fatal(got)
 	}
-	for _, want := range []string{"2 artifacts", "NAME TARGET STATE VERSION LINK", "ui-preview This Mac published 3 http://127.0.0.1:7690/h/9f2c1a/",
-		"flow Claude · btd waiting (The account answers when it is back.) 1 http://127.0.0.1:7690/artifacts/89abcdef"} {
+	for _, want := range []string{"2 artifacts", "ID NAME TICKETS TARGET STATE VERSION UPDATED", "ui-preview-7k2q ui-preview ACME-142 This Mac published 3",
+		"flow-9x3m flow ACME-142 Claude · btd waiting (The account answers when it is back.) 1"} {
 		if !strings.Contains(squashSpaces(out.String()), want) {
 			t.Errorf("no %q in:\n%s", want, out.String())
 		}
@@ -419,7 +654,7 @@ func TestArtifactLsTable(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"ls", "ACME-142", "ui-preview"}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "/v1/artifacts/ACME-142/ui-preview" || !strings.Contains(squashSpaces(out.String()), "VERSION AT BY FILES BYTES TIER LOCAL") || !strings.Contains(squashSpaces(out.String()), "v3 ") {
+	if got != "/v1/artifacts/ui-preview" || !strings.Contains(squashSpaces(out.String()), "VERSION AT BY FILES BYTES TIER LOCAL") || !strings.Contains(squashSpaces(out.String()), "v3 ") {
 		t.Fatalf("%s\n%s", got, out.String())
 	}
 	out.Reset()
@@ -433,7 +668,7 @@ func TestArtifactLsTable(t *testing.T) {
 }
 
 func TestArtifactLsUsage(t *testing.T) {
-	for _, args := range [][]string{{"ls"}, {"ls", "a", "b", "c"}, {"ls", "a", "b", "--project", "P"}} {
+	for _, args := range [][]string{{"ls", "a", "b", "c"}, {"ls", "a", "b", "--project", "P"}} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
 		var e *exitError
@@ -448,19 +683,19 @@ func TestArtifactOpenUsesBrowse(t *testing.T) {
 	var opened []string
 	c.browse = func(u string) error { opened = append(opened, u); return nil }
 	artifactDaemon(t, c, "done", &wire.ArtifactPut{})
-	if err := c.artifact(context.Background(), []string{"open", "ACME-142", "ui-preview"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"open", "ui-preview"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 1 || opened[0] != "http://127.0.0.1:7690/h/9f2c1a/" || !strings.Contains(out.String(), "Opened ui-preview v3 of ACME-142: http://127.0.0.1:7690/h/9f2c1a/") {
 		t.Fatalf("%v %s", opened, out.String())
 	}
-	if err := c.artifact(context.Background(), []string{"open", "ACME-142", "ui-preview", "--local"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"open", "ui-preview", "--local"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 2 || opened[1] != "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef" {
 		t.Fatalf("%v", opened)
 	}
-	for _, args := range [][]string{{"open"}, {"open", "ACME-142"}, {"open", "ACME-142", "a", "b"}} {
+	for _, args := range [][]string{{"open"}, {"open", "ui-preview", "a", "b"}} {
 		var e *exitError
 		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
 			t.Errorf("%v: %v", args, err)
@@ -477,10 +712,10 @@ func TestArtifactPublish(t *testing.T) {
 		gotPath, gotAgent = r.URL.Path, r.Header.Get("X-OverSire-Agent")
 		_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
 	}))
-	if err := c.artifact(context.Background(), []string{"publish", "ACME-142", "ui-preview", "--session", "s9"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"publish", "ui-preview", "--session", "s9"}); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/v1/artifacts/ACME-142/ui-preview/publish" || gotAgent == "" {
+	if gotPath != "/v1/artifacts/ui-preview/publish" || gotAgent == "" {
 		t.Fatalf("%s %q", gotPath, gotAgent)
 	}
 	var next wire.ArtifactNext
@@ -493,8 +728,8 @@ func TestArtifactPublish(t *testing.T) {
 }
 
 func TestArtifactNoDaemonExitsThree(t *testing.T) {
-	for _, args := range [][]string{{"put", "ACME-142", "."}, {"ls", "ACME-142"}, {"open", "ACME-142", "ui-preview"}, {"publish", "ACME-142", "ui-preview"},
-		{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ACME-142", "ui-preview"}} {
+	for _, args := range [][]string{{"put", "ACME-142", "."}, {"ls", "ACME-142"}, {"open", "ui-preview"}, {"publish", "ui-preview"},
+		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}} {
 		c, _, _ := testCLI(t, "")
 		c.browse = func(string) error { return nil }
 		closedPort(t, c)
@@ -523,10 +758,10 @@ func TestArtifactLinkCommand(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
 	}))
-	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "v3", "--account", "btd", "--bundle"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"link", "ui-preview", "--claude", "9f2c", "--version", "v3", "--account", "btd", "--bundle"}); err != nil {
 		t.Fatal(err)
 	}
-	if path != "/v1/artifacts/ACME-142/ui-preview/link" || got.Claude != "9f2c" || got.Version != 3 || got.Account != "btd" || !got.Bundle || got.Session != "s1" || got.Harness != "claude" {
+	if path != "/v1/artifacts/ui-preview/link" || got.Claude != "9f2c" || got.Version != 3 || got.Account != "btd" || !got.Bundle || got.Session != "s1" || got.Harness != "claude" {
 		t.Fatalf("%s %#v", path, got)
 	}
 	if out.String() != "Linked ui-preview v3 of ACME-142: http://127.0.0.1:7690/h/9f2c1a/\n" || errs.Len() != 0 {
@@ -540,7 +775,7 @@ func TestArtifactLinkCommand(t *testing.T) {
 		}
 		return ""
 	}
-	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3", "--session", "s9"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"link", "ui-preview", "--claude", "9f2c", "--version", "3", "--session", "s9"}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Version != 3 || got.Session != "s9" || got.Harness != "" || got.Bundle {
@@ -554,7 +789,7 @@ func TestArtifactLinkCommand(t *testing.T) {
 		_, _ = w.Write(artifactFixture(t, "artifact-answer", "wrong-account"))
 	}))
 	var e *exitError
-	err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3"})
+	err := c.artifact(context.Background(), []string{"link", "ui-preview", "--claude", "9f2c", "--version", "3"})
 	if !errors.As(err, &e) || e.code != 4 {
 		t.Fatalf("exit %v", err)
 	}
@@ -566,7 +801,7 @@ func TestArtifactLinkCommand(t *testing.T) {
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(artifactFixture(t, "artifact-answer", "wrong-account"))
 	}))
-	if err := c.artifact(context.Background(), []string{"link", "ACME-142", "ui-preview", "--claude", "9f2c", "--version", "3", "--json"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"link", "ui-preview", "--claude", "9f2c", "--version", "3", "--json"}); err != nil {
 		t.Fatal(err)
 	}
 	var ans wire.ArtifactAnswer
@@ -613,7 +848,7 @@ func TestArtifactPendingJSON(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"pending", "--session", "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	if query != "session=s1" || squashSpaces(out.String()) != "ACME-142 ui-preview btd publish_with_mcp\nACME-142 flow - waiting\n" {
+	if query != "session=s1" || squashSpaces(out.String()) != "ui-preview-7k2q btd publish_with_mcp\nflow-9x3m - waiting\n" {
 		t.Fatalf("%q %q", query, out.String())
 	}
 	for _, args := range [][]string{{"pending", "ACME-142"}} {
@@ -646,10 +881,10 @@ func TestArtifactSharedCommand(t *testing.T) {
 		path, agent = r.URL.Path, r.Header.Get("X-OverSire-Agent")
 		_, _ = w.Write(artifactFixture(t, "artifact-row", "claude-private"))
 	}))
-	if err := c.artifact(context.Background(), []string{"shared", "ACME-142", "ui-preview"}); err != nil {
+	if err := c.artifact(context.Background(), []string{"shared", "ui-preview"}); err != nil {
 		t.Fatal(err)
 	}
-	if path != "/v1/artifacts/ACME-142/ui-preview/shared" {
+	if path != "/v1/artifacts/ui-preview/shared" {
 		t.Fatalf("%s %q", path, agent)
 	}
 	if out.String() != "Shared ui-preview v3 of ACME-142 on Claude · btd.\n" {
@@ -662,10 +897,10 @@ func TestArtifactSharedCommand(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		w.Write([]byte(`{"error":"A person confirms the share in claude.ai."}`))
 	}))
-	if err := c.artifact(context.Background(), []string{"shared", "ACME-142", "ui-preview", "--session", "s1", "--harness", "claude"}); err == nil || err.Error() != "A person confirms the share in claude.ai." || agent != "claude s1" {
+	if err := c.artifact(context.Background(), []string{"shared", "ui-preview", "--session", "s1", "--harness", "claude"}); err == nil || err.Error() != "A person confirms the share in claude.ai." || agent != "claude s1" {
 		t.Fatalf("%v agent %q", err, agent)
 	}
-	for _, args := range [][]string{{"shared"}, {"shared", "ACME-142"}, {"shared", "ACME-142", "ui-preview", "x"}} {
+	for _, args := range [][]string{{"shared"}, {"shared", "ui-preview", "x"}} {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
 		var e *exitError
@@ -710,62 +945,206 @@ func TestArtifactPutExitCodes(t *testing.T) {
 	}
 }
 
-func TestArtifactTrebiPassThrough(t *testing.T) {
+func TestArtifactTrebiIsUnknown(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	var got []string
-	c.runProgram = func(_ context.Context, exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		got = append([]string{exe}, args...)
-		if stdin != c.in || stdout != c.out || stderr != c.stderr() {
-			t.Error("the streams are not the streams of the CLI")
-		}
-		return &exitError{3, errSilent}
-	}
-	err := c.artifact(context.Background(), []string{"trebi", "--", "share", "art_01"})
+	err := c.artifact(context.Background(), []string{"trebi", "--", "share", "x"})
 	var e *exitError
-	if !errors.As(err, &e) || e.code != 3 {
+	if !errors.As(err, &e) || e.code != 2 || !strings.Contains(err.Error(), "unknown artifact command") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestArtifactPutOldForm(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	var got wire.ArtifactPut
+	artifactDaemon(t, c, "done", &got)
+	c.wd = t.TempDir()
+	if err := c.artifact(context.Background(), []string{"put", "ACME-142", "./ui"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "" || got.Name != "ui" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" || !strings.HasSuffix(got.Dir, "/ui") {
+		t.Fatalf("body %#v", got)
+	}
+}
+
+func TestArtifactTicketsCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var path string
+	var got wire.ArtifactTickets
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write(artifactFixture(t, "artifact-row", "mac-published"))
+	}))
+	if err := c.artifact(context.Background(), []string{"tickets", "x", "--add", "A-1", "--remove", "B-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/artifacts/x/tickets" || len(got.Add) != 1 || got.Add[0] != "A-1" || len(got.Remove) != 1 || got.Remove[0] != "B-2" {
+		t.Fatalf("%s %#v", path, got)
+	}
+	if out.String() != "ui-preview now links to ACME-142\n" {
+		t.Fatalf("out %q", out.String())
+	}
+	// No flag is a usage error, and no daemon is called.
+	c, _, _ = testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+	var e *exitError
+	if err := c.artifact(context.Background(), []string{"tickets", "x"}); !errors.As(err, &e) || e.code != 2 {
 		t.Fatalf("exit %v", err)
 	}
-	if strings.Join(got, " ") != "trebi artifact share art_01" {
-		t.Fatalf("call %v", got)
-	}
 }
 
-func TestArtifactTrebiNotInstalled(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
-		return &exec.Error{Name: "trebi", Err: exec.ErrNotFound}
-	}
-	err := c.artifact(context.Background(), []string{"trebi", "--", "share", "art_01"})
-	var e *exitError
-	if !errors.As(err, &e) || e.code != 1 || err.Error() != "The trebi CLI is not installed." {
-		t.Fatalf("err %v", err)
-	}
-}
-
-func TestArtifactTrebiRefusesPut(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
-		t.Error("trebi ran")
-		return nil
-	}
-	err := c.artifact(context.Background(), []string{"trebi", "--", "put", "x"})
-	var e *exitError
-	if !errors.As(err, &e) || e.code != 2 || err.Error() != "Use oversire artifact put <KEY> <dir> --to trebi. OverSire keeps the bundle." {
-		t.Fatalf("err %v", err)
-	}
-}
-
-func TestArtifactTrebiNeedsDash(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	c.runProgram = func(context.Context, string, []string, io.Reader, io.Writer, io.Writer) error {
-		t.Error("trebi ran")
-		return nil
-	}
-	for _, args := range [][]string{{"trebi", "share", "art_01"}, {"trebi", "--"}} {
-		err := c.artifact(context.Background(), args)
-		var e *exitError
-		if !errors.As(err, &e) || e.code != 2 {
-			t.Fatalf("%v: err %v", args, err)
+// systemDaemon serves the calls of the design system commands. The list answers the design-system row, the detail
+// of a name answers that row with its versions, and the settings and the install answer what they got. Each call
+// goes to calls as "METHOD path?query body".
+func systemDaemon(t *testing.T, c *cli, calls *[]string) {
+	t.Helper()
+	design := artifactFixture(t, "artifact-row", "design-system")
+	canvas := artifactFixture(t, "artifact-row", "draft")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*calls = append(*calls, r.Method+" "+r.URL.RequestURI()+" "+string(body))
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts":
+			_, _ = w.Write([]byte(`{"artifacts":[` + string(design) + `]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts/acme-ds":
+			_, _ = w.Write([]byte(`{"artifact":` + string(design) + `,"versions":[{"n":2,"at":"2026-12-18T12:10:00Z","by":"claude","files":3,"bytes":900,"tier":"A"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts/onboarding-canvas":
+			_, _ = w.Write([]byte(`{"artifact":` + string(canvas) + `,"versions":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifact-settings":
+			_, _ = w.Write(artifactFixture(t, "artifact-settings", "none"))
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/artifact-settings":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/onboarding-canvas-7k2q/systems":
+			row := strings.Replace(string(canvas), `"draft":`, `"systems":["acme-ds-7k2q"],"draft":`, 1)
+			_, _ = w.Write([]byte(row))
+		default:
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.RequestURI())
+			http.NotFound(w, r)
 		}
+	}))
+}
+
+// TestArtifactSystemCommands (OVERSIRE-986) runs the three design system commands against a daemon of the test:
+// ls sends the kind filter, default shows and sets the default by a name, and install resolves the two names to
+// ids and posts the install.
+func TestArtifactSystemCommands(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var calls []string
+	systemDaemon(t, c, &calls)
+	last := func() string {
+		t.Helper()
+		if len(calls) == 0 {
+			t.Fatal("no call")
+		}
+		return calls[len(calls)-1]
+	}
+	if err := c.artifact(context.Background(), []string{"system", "ls"}); err != nil {
+		t.Fatal(err)
+	}
+	if last() != "GET /v1/artifacts?kind=design-system " {
+		t.Fatalf("ls: %q", last())
+	}
+	for _, want := range []string{"1 design system\n", "ID NAME TICKETS TARGET STATE VERSION UPDATED", "acme-ds-7k2q acme-ds ACME-142 This Mac - -"} {
+		if !strings.Contains(squashSpaces(out.String()), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "ls", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var page wire.ArtifactsPage
+	if err := json.Unmarshal(out.Bytes(), &page); err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].Kind != "design-system" {
+		t.Fatalf("json: %v %s", err, out.String())
+	}
+	// default: with no positional it shows the setting; a name sets it after the daemon resolves it to the id.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if last() != "GET /v1/artifact-settings " || out.String() != "No default design system.\n" {
+		t.Fatalf("default: %q %q", last(), out.String())
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "default", "acme-ds"}); err != nil {
+		t.Fatal(err)
+	}
+	if last() != `PUT /v1/artifact-settings {"designSystem":"acme-ds-7k2q"}` || out.String() != "Default design system: acme-ds-7k2q\n" {
+		t.Fatalf("default set: %q %q", last(), out.String())
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "default", "none", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if last() != "PUT /v1/artifact-settings {}" || strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("default none: %q %q", last(), out.String())
+	}
+	// install <system> <artifact>: both positionals are names, and the route takes their ids.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "install", "acme-ds", "onboarding-canvas"}); err != nil {
+		t.Fatal(err)
+	}
+	if last() != `POST /v1/artifacts/onboarding-canvas-7k2q/systems {"system":"acme-ds-7k2q"}` || out.String() != "Installed acme-ds into onboarding-canvas.\n" {
+		t.Fatalf("install: %q %q", last(), out.String())
+	}
+	if n := len(calls); n != 9 || calls[n-2] != "GET /v1/artifacts/onboarding-canvas " || calls[n-3] != "GET /v1/artifacts/acme-ds " {
+		t.Fatalf("the install does not resolve the two names first: %q", calls)
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"system", "install", "acme-ds", "onboarding-canvas", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var row wire.ArtifactRow
+	if err := json.Unmarshal(out.Bytes(), &row); err != nil || !reflect.DeepEqual(row.Systems, []string{"acme-ds-7k2q"}) {
+		t.Fatalf("install json: %v %s", err, out.String())
+	}
+}
+
+// TestArtifactNewNoSystem: the flag goes into the body, so the daemon makes the draft without the default system.
+func TestArtifactNewNoSystem(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	var got wire.ArtifactNew
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"artifact":{"id":"flow-7k2q","name":"flow","tickets":[],"machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z"},"draft":"/data/drafts/flow-7k2q","live":"http://127.0.0.1:7690/artifacts/abc/live"}`))
+	}))
+	if err := c.artifact(context.Background(), []string{"new", "--kind", "canvas", "--no-system"}); err != nil {
+		t.Fatal(err)
+	}
+	if !got.NoSystem || got.Kind != "canvas" {
+		t.Fatalf("body %#v", got)
+	}
+}
+
+// TestArtifactSystemUsage: a wrong sub-command or a wrong number of positionals is a usage error, and no daemon
+// is called.
+func TestArtifactSystemUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"system"}, {"system", "bogus"}, {"system", "ls", "extra"}, {"system", "default", "a", "b"},
+		{"system", "install", "one"}, {"system", "install", "a", "b", "c"},
+	} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// TestArtifactSystemInstallPaired: the install writes into a draft of the machine of the daemon, so a paired CLI
+// stops before it calls the daemon and names the machine to run the command on.
+func TestArtifactSystemInstallPaired(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	link := `{"target":"mbp","group":"g","device":"DEV1","name":"mini","machine":"mini","host":"mbp","bases":["http://127.0.0.1:1/"]}`
+	if err := os.WriteFile(c.clientFile(), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("a paired client called the daemon") }))
+	err := c.artifact(context.Background(), []string{"system", "install", "acme-ds", "onboarding-canvas"})
+	if err == nil || err.Error() != "The install writes into a draft on mbp. Run it on mbp." {
+		t.Fatalf("the paired install gave %v", err)
 	}
 }

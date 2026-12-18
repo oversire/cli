@@ -7,7 +7,7 @@
   "$defs": {
     "RouteHead": {
       "description": "The first segment of a route path. These are the heads that the app router accepts.",
-      "enum": ["home", "inbox", "intake", "activity", "work", "mine", "sessions", "agents", "queue", "plan", "runs", "run", "prs", "insights", "settings", "project", "item", "epic"]
+      "enum": ["home", "inbox", "intake", "activity", "work", "mine", "sessions", "agents", "queue", "plan", "runs", "run", "prs", "insights", "settings", "project", "item", "epic", "artifacts"]
     },
     "RoutePath": {
       "description": "A route of the app without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The first segment is a RouteHead, in any case.",

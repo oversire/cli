@@ -1,9 +1,12 @@
 {
-  "key": "ACME-142",
   "dir": "/Users/fritz/Projects/acme/out",
   "name": "ui-preview",
   "to": "mac",
   "session": "s1",
   "harness": "claude",
-  "agent": "claude"
+  "agent": "claude",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME"
 }

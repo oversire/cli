@@ -1,0 +1,23 @@
+{
+  "seq": 4103,
+  "id": "artifact:ACME-142:onboarding-canvas-7k2q:1:saved",
+  "at": "2026-12-18T12:05:00Z",
+  "seenAt": "2026-12-18T12:05:00Z",
+  "kind": "artifact.saved",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "session": "s1",
+  "actorType": "agent",
+  "actor": "claude",
+  "via": "cli",
+  "summary": "Saved onboarding-canvas v1 of ACME-142 (tier C)",
+  "payload": {
+    "id": "onboarding-canvas-7k2q",
+    "name": "onboarding-canvas",
+    "version": 1,
+    "target": "mac",
+    "tier": "C",
+    "from": "draft"
+  }
+}

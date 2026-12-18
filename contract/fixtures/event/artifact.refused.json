@@ -12,6 +12,7 @@
   "via": "daemon",
   "summary": "Refused flow v1 of ACME-142 for mac: This Mac cannot serve a page that uses claude.use.",
   "payload": {
+    "id": "flow-9x3m",
     "name": "flow",
     "version": 1,
     "target": "mac",

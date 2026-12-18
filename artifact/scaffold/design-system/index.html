@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>[TITLE]</title>
+	<link rel="stylesheet" href="tokens.css">
+	<style>
+		body { margin: var(--ds-space-6); background: var(--ds-ground); color: var(--ds-ink); font-family: var(--ds-font-body); line-height: 1.5; }
+		h1, h2 { font-family: var(--ds-font-head); }
+		h1 { font-size: var(--ds-step-4); }
+		h2 { font-size: var(--ds-step-2); margin-top: var(--ds-space-7); }
+		.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--ds-space-4); }
+		.swatch { border: 1px solid var(--ds-line); border-radius: var(--ds-radius); overflow: hidden; }
+		.swatch i { display: block; height: 64px; }
+		.swatch span { display: block; padding: var(--ds-space-2) var(--ds-space-3); font-size: var(--ds-step--1); }
+		.swatch code { color: var(--ds-muted); }
+		.ramp p { margin: 0; padding: var(--ds-space-3) 0; border-bottom: 1px solid var(--ds-line); }
+	</style>
+</head>
+<body>
+	<h1>[TITLE]</h1>
+	<p>The tokens of this design system. Change them in <code>tokens.json</code> and <code>tokens.css</code>.</p>
+
+	<h2>Color</h2>
+	<div class="swatches">
+		<div class="swatch"><i style="background: var(--ds-ground)"></i><span>ground<br><code>--ds-ground</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-ink)"></i><span>ink<br><code>--ds-ink</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-muted)"></i><span>muted<br><code>--ds-muted</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-line)"></i><span>line<br><code>--ds-line</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-accent)"></i><span>accent<br><code>--ds-accent</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-accent-2)"></i><span>accent 2<br><code>--ds-accent-2</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-ok)"></i><span>ok<br><code>--ds-ok</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-warn)"></i><span>warn<br><code>--ds-warn</code></span></div>
+		<div class="swatch"><i style="background: var(--ds-bad)"></i><span>bad<br><code>--ds-bad</code></span></div>
+	</div>
+
+	<h2>Type</h2>
+	<div class="ramp">
+		<p style="font-family: var(--ds-font-head); font-size: var(--ds-step-5)">Heading · step 5</p>
+		<p style="font-family: var(--ds-font-head); font-size: var(--ds-step-4)">Heading · step 4</p>
+		<p style="font-family: var(--ds-font-head); font-size: var(--ds-step-3)">Heading · step 3</p>
+		<p style="font-family: var(--ds-font-head); font-size: var(--ds-step-2)">Heading · step 2</p>
+		<p style="font-size: var(--ds-step-1)">Body · step 1</p>
+		<p style="font-size: var(--ds-step--1); color: var(--ds-muted)">Small · step -1</p>
+	</div>
+</body>
+</html>

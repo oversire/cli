@@ -1,0 +1,20 @@
+{
+  "seq": 4111,
+  "id": "artifact:ui-preview-7k2q:ticket-added:1700000000000000000",
+  "at": "2026-12-17T13:05:00Z",
+  "seenAt": "2026-12-17T13:05:00Z",
+  "kind": "artifact.ticket_added",
+  "item": "ACME-150",
+  "project": "ACME",
+  "machine": "mbp",
+  "session": "s1",
+  "actorType": "agent",
+  "actor": "claude",
+  "via": "cli",
+  "summary": "Added ticket ACME-150 to ui-preview",
+  "payload": {
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "ticket": "ACME-150"
+  }
+}

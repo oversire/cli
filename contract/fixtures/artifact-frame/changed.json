@@ -1,5 +1,7 @@
 {
   "type": "artifact",
-  "key": "ACME-142",
-  "name": "ui-preview"
+  "id": "ui-preview-7k2q",
+  "tickets": [
+    "ACME-142"
+  ]
 }

@@ -48,7 +48,7 @@ Usage:
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
                                                        show or set the GitHub links, workspace folder and branch template
-  oversire project artifacts [P] [--to mac|claude:<name>|trebi|none]
+  oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items (the app on this Mac runs each item command)
@@ -243,21 +243,31 @@ Usage:
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
                                                        show what the rules decide for a tool call
   oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
-  oversire artifact put <KEY> <dir> [--to T] [--name N] [--json]
-                                                       store the folder as a new version of an artifact and publish it
-  oversire artifact ls [<KEY> [<name>]] [--project P] [--json]
-                                                       list the artifacts of a ticket or a project; a name adds the versions
-  oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
-  oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
+  oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
+                                                       make an artifact, its draft folder and its live link; --kind writes the starter files
+  oversire artifact guide [design|canvas|page|doc|system|all]
+                                                       print the craft guide; with no topic, design. It needs no daemon
+  oversire artifact system ls [--json]                 list the design systems of the daemon
+  oversire artifact system default [<id|name>|none] [--json]
+                                                       show the default design system, set it, or clear it with none
+  oversire artifact system install <system> <id|name> [--json]
+                                                       install the latest version of a design system into the draft
+  oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
+                                                       store the folder as a new version of an artifact and publish it; with no folder, save the draft
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
+                                                       list the newest artifacts; a filter or an id or name narrows the rows
+  oversire artifact open <id|name> [--local|--live]   open the published copy, the live draft or the This Mac link, in the browser
+  oversire artifact publish <id|name> [--json]        publish the latest version again to its target
   oversire artifact move --project P --to T [--json]
                                                        move each artifact of a project to another target
-  oversire artifact move <KEY> <name> --to T [--json]  move one artifact to another target
-  oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
+  oversire artifact move <id|name> --to T [--json]    move one artifact to another target
+  oversire artifact link <id|name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
-  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
-                                                       import a Claude page into a ticket
-  oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
-  oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
+  oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
+                                                       import a Claude page into an artifact
+  oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
+                                                       link an artifact to tickets, or remove the links
   oversire update                                      install the latest release now
   oversire version                                     show the version

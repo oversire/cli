@@ -38,8 +38,12 @@ func NewComments(path string, onAdd func(id string, count int)) *Comments {
 	return c
 }
 
-// List gives the comments of version n of the artifact id. n 0 is each version.
+// List gives the comments of version n of the artifact id. n 0 is each version. A draft has
+// no comments: they go on a saved version only.
 func (c *Comments) List(_ context.Context, id string, n int, args artifacts.CommentsListArgs) ([]artifacts.Comment, error) {
+	if _, ok := draftID(id); ok {
+		return nil, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []artifacts.Comment
@@ -55,8 +59,12 @@ func (c *Comments) List(_ context.Context, id string, n int, args artifacts.Comm
 	return out, nil
 }
 
-// Add keeps one comment of version n of the artifact id.
+// Add keeps one comment of version n of the artifact id. A draft refuses it: a comment goes on
+// a saved version only.
 func (c *Comments) Add(_ context.Context, id string, n int, args artifacts.CommentsAddArgs) (artifacts.Comment, error) {
+	if _, ok := draftID(id); ok {
+		return artifacts.Comment{}, artifacts.ErrForbidden
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now().UTC()

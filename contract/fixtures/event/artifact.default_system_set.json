@@ -1,0 +1,14 @@
+{
+  "seq": 4131,
+  "id": "artifact:default-system:acme-ds-7k2q",
+  "at": "2026-12-18T12:11:00Z",
+  "seenAt": "2026-12-18T12:11:00Z",
+  "kind": "artifact.default_system_set",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Made acme-ds the default design system.",
+  "payload": {
+    "system": "acme-ds-7k2q"
+  }
+}

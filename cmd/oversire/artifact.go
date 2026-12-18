@@ -9,8 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -20,65 +21,102 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const artifactHelp = `  oversire artifact put <KEY> <dir> [--to T] [--name N] [--json]
-                                                       store the folder as a new version of an artifact and publish it
-  oversire artifact ls [<KEY> [<name>]] [--project P] [--json]
-                                                       list the artifacts of a ticket or a project; a name adds the versions
-  oversire artifact open <KEY> <name> [--local]       open the published copy, or the This Mac link, in the browser
-  oversire artifact publish <KEY> <name> [--json]     publish the latest version again to its target
+const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
+                                                       make an artifact, its draft folder and its live link; --kind writes the starter files
+  oversire artifact guide [design|canvas|page|doc|system|all]
+                                                       print the craft guide; with no topic, design. It needs no daemon
+  oversire artifact system ls [--json]                 list the design systems of the daemon
+  oversire artifact system default [<id|name>|none] [--json]
+                                                       show the default design system, set it, or clear it with none
+  oversire artifact system install <system> <id|name> [--json]
+                                                       install the latest version of a design system into the draft
+  oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
+                                                       store the folder as a new version of an artifact and publish it; with no folder, save the draft
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
+                                                       list the newest artifacts; a filter or an id or name narrows the rows
+  oversire artifact open <id|name> [--local|--live]   open the published copy, the live draft or the This Mac link, in the browser
+  oversire artifact publish <id|name> [--json]        publish the latest version again to its target
   oversire artifact move --project P --to T [--json]
                                                        move each artifact of a project to another target
-  oversire artifact move <KEY> <name> --to T [--json]  move one artifact to another target
-  oversire artifact link <KEY> <name> --claude S --version V [--account A] [--bundle] [--json]
+  oversire artifact move <id|name> --to T [--json]    move one artifact to another target
+  oversire artifact link <id|name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
-  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
-                                                       import a Claude page into a ticket
-  oversire artifact shared <KEY> <name> [--json]      mark the Claude page as shared (a person confirms the share in claude.ai)
-  oversire artifact trebi -- <command> [flags]        run the Trebi artifact CLI (for example share)
+  oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
+                                                       import a Claude page into an artifact
+  oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
+                                                       link an artifact to tickets, or remove the links
 `
 
 const artifactUsage = `usage:
-  oversire artifact put <KEY> <dir> [--to mac|claude|claude:<name>|trebi] [--name N] [--json]
-  oversire artifact ls <KEY> [<name>] [--project P] [--json]
-  oversire artifact open <KEY> <name> [--local]
-  oversire artifact publish <KEY> <name> [--json]
+  oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
+  oversire artifact guide [design|canvas|page|doc|system|all]
+  oversire artifact system ls [--json]
+  oversire artifact system default [<id|name>|none] [--json]
+  oversire artifact system install <system> <id|name> [--json]
+  oversire artifact put [<id|name>] <dir> [--to mac|claude|claude:<name>] [--name N] [--title T] [--ticket KEY]... [--project P] [--json]
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
+  oversire artifact open <id|name> [--local|--live]
+  oversire artifact publish <id|name> [--json]
   oversire artifact move --project P --to T [--json]
-  oversire artifact move <KEY> <name> --to T [--json]
-  oversire artifact link <KEY> <name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
+  oversire artifact move <id|name> --to T [--json]
+  oversire artifact link <id|name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
-  oversire artifact pull <link> <KEY> [--name N] [--dir D] [--json]
-  oversire artifact shared <KEY> <name> [--json]
-  oversire artifact trebi -- <command> [flags]
-put stores the folder <dir> of this machine as a new version of the artifact <name> of the ticket <KEY>.
---to picks the target: mac (This Mac), claude, claude:<name> (a defined account of Claude) or trebi. Without --to the
-daemon takes the target of the existing copy, the project setting, or This Mac. --name names the artifact; the default
-is the name of the folder. The daemon keeps each version. A paired CLI cannot run put: the daemon reads the folder.
-To a Claude account the daemon holds no token: put answers publish_with_mcp, the call that the agent of a Claude
-session makes with the claude-artifacts MCP (the files are on this Mac), then the agent runs the command in "then"
-(link) to report the page. Without a Claude session, put answers waiting; the next Claude session gets the offer from
-pending. The session of the agent comes only from --session or $CLAUDE_CODE_SESSION_ID.
-ls lists the artifacts of a ticket, or of a project with --project. A name lists the versions and the copies too.
-open opens the published copy in the browser; --local opens the stable This Mac link.
+  oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
+  oversire artifact shared <id|name> [--json]
+  oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
+An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
+the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
+new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the live link.
+--kind page, canvas, doc or design-system makes the daemon write the starter files of that kind into the draft (a
+page and a canvas get house.css, the house style). A page and a canvas also get the default design system of the
+daemon, when there is one; --no-system leaves the draft without it. Write the files into the draft folder, one file
+at a time; the live link shows each file as it lands. For a canvas that starts empty, write trebi.json with
+{"type":"canvas"} first, then the board entry in canvas.json, then the board file. A version is saved only by put.
+guide prints the craft guide of a topic: design (the default), canvas, page, doc, system, or all. It needs no daemon.
+Run "oversire artifact guide design" before the first page of a session, and "oversire artifact guide canvas" for a
+canvas.
+system ls lists the design systems of the daemon. system default shows the default design system; with an id or a
+name it sets the default, and with none it clears it. The system must have one saved version, because each new page
+or canvas gets a copy of its latest version. system install copies the three files of the latest version of <system>
+into ds/<name>/ of the draft of <id|name>. A draft holds 8 systems at most. The install writes into a draft on the
+machine of the daemon, so a paired CLI cannot run it.
+put stores the folder <dir> of this machine as a new version of the artifact: the one that the id names, else the one
+that has the name, else a new artifact. With no <dir>, it saves the draft of the artifact that the id or the name
+names as the new version. --name names it; the default is the name of the folder, and a taken name gets
+-2, -3, ... --ticket links the artifact to tickets; a ticket is optional. --to picks the target: mac (This Mac),
+claude, claude:<name> (a defined account of Claude). Without --to the daemon takes the target of the existing copy,
+the project setting, or This Mac. The daemon keeps each version. A paired CLI cannot run put: the daemon reads the
+folder. To a Claude account the daemon holds no token: put answers publish_with_mcp, the call that the agent of a
+Claude session makes with the claude-artifacts MCP (the files are on this Mac), then the agent runs the command in
+"then" (link) to report the page. Without a Claude session, put answers waiting; the next Claude session gets the
+offer from pending. The session of the agent comes only from --session or $CLAUDE_CODE_SESSION_ID.
+The old form stays: put <KEY> <dir> means put <dir> --ticket KEY --name <the base of dir>.
+ls lists the artifacts, newest first. --ticket, --project and --state filter the rows; --limit caps the list (1-500).
+An id or a name lists the versions and the copies of that artifact. The old form stays: ls <KEY> [<name>] means
+ls --ticket KEY, or ls <name>.
+open opens the published copy in the browser; --local opens the stable This Mac link; --live opens the live draft.
+ls with an id or a name also prints a DRAFT line with the files, the bytes and the last change of the draft.
 publish publishes the latest version again to its target; to a Claude account it makes a new offer.
-move moves the artifacts of a project (--project), or one artifact (<KEY> <name>), to another target: the daemon
-publishes the latest version again there (mac at once, trebi through the trebi CLI, claude:<name> as an offer that
+move moves the artifacts of a project (--project), or one artifact (<id|name>), to another target: the daemon
+publishes the latest version again there (mac at once, claude:<name> as an offer that
 waits for the next Claude session), writes the link of the new target on the ticket, and keeps the old copies. A page
 that the new target cannot serve stays on its old target: the line says kept with the reason, and the exit code is 4.
 A bare claude is refused: a move has no session to name the account, so give claude:<name>.
 link reports the publish of the offered version: --claude is the slug of the claude.ai artifact or its URL, --version
 the version that the agent published (v3 or 3). --account names the Claude account that published; --bundle says that
 the agent published one bundle file of a static copy. A session on another account answers wrong_account (exit 4).
-pending lists the offers that wait for the Claude session (key, name, account, next); a paired CLI cannot read them.
-pull imports a claude.ai page into a ticket. Without --dir it answers read_with_mcp: the claude-artifacts MCP call
+pending lists the offers that wait for the Claude session (id, name, account, next); a paired CLI cannot read them.
+pull imports a claude.ai page into an artifact. Without --dir it answers read_with_mcp: the claude-artifacts MCP call
 that reads the page (the tool, the slug and save_to, the empty inbox folder of this Mac where the agent saves each
 file of the page), and then, the pull that imports them. With --dir the daemon checks the folder (a plain HTML page,
 tier A, only), stores it as a new version of the artifact, records the Claude page as its published copy, and writes
-the link on the ticket. The session comes only from --session or $CLAUDE_CODE_SESSION_ID. Exit 0 for read_with_mcp
-and done, exit 4 for refused.
+the link on the tickets. --ticket is optional. The session comes only from --session or $CLAUDE_CODE_SESSION_ID.
+Exit 0 for read_with_mcp and done, exit 4 for refused.
 shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
-trebi runs the Trebi artifact CLI of this machine after "--", for the commands that OverSire does not wrap, for
-example share. put stops here: use oversire artifact put <KEY> <dir> --to trebi, so OverSire keeps the bundle.
+tickets links the artifact to tickets (--add) or removes the links (--remove). A removed ticket keeps its tracker link:
+OverSire has no unlink.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -87,12 +125,21 @@ func init() {
 	addFamily(family{name: "artifact", order: 375, usage: artifactHelp, run: (*cli).artifact})
 }
 
-// artifact runs `oversire artifact <put|ls|open|publish|link|pending|shared>`.
+// ticketKeyRe matches a ticket key as a person types it: upper case.
+var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+
+// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|shared|tickets>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
 	}
 	switch args[0] {
+	case "new":
+		return c.artifactNew(ctx, args[1:])
+	case "guide":
+		return c.artifactGuide(ctx, args[1:])
+	case "system":
+		return c.artifactSystem(ctx, args[1:])
 	case "put":
 		return c.artifactPut(ctx, args[1:])
 	case "ls":
@@ -111,8 +158,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactPull(ctx, args[1:])
 	case "shared":
 		return c.artifactShared(ctx, args[1:])
-	case "trebi":
-		return c.artifactTrebi(ctx, args[1:])
+	case "tickets":
+		return c.artifactTickets(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -138,13 +185,208 @@ func artifactErr(err error) error {
 	return err
 }
 
-// artifactPut runs `oversire artifact put <KEY> <dir>`. The daemon reads the folder, so a paired client stops here.
-func (c *cli) artifactPut(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact put")
-	to := f.fs.String("to", "", "the target: mac, claude, claude:<name> or trebi")
-	name := f.fs.String("name", "", "the name of the artifact; the default is the name of the folder")
+// artifactNew runs `oversire artifact new`. The daemon makes the draft folder on its machine, so
+// a paired client stops here.
+func (c *cli) artifactNew(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact new")
+	name := f.fs.String("name", "", "the name of the artifact")
+	title := f.fs.String("title", "", "the title of the artifact")
+	kind := f.fs.String("kind", "", "write the starter files of a kind into the draft: page, canvas, doc or design-system")
+	noSystem := f.fs.Bool("no-system", false, "make a page or a canvas with no default design system")
+	tickets := &keyList{}
+	f.fs.Var(tickets, "ticket", "a ticket to link; use the flag once for each ticket")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 0 {
+		return f.usage(artifactUsage, err)
+	}
+	if *kind != "" && !slices.Contains(artifact.ScaffoldKinds(), *kind) {
+		return f.usage(artifactUsage, fmt.Errorf("unknown kind %q", *kind))
+	}
+	if err := c.refuseFolder(); err != nil {
+		return err
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	out, err := d.ArtifactNew(ctx, wire.ArtifactNew{
+		Name: *name, Title: *title, Tickets: tickets.keys, Project: *f.project, Kind: *kind, NoSystem: *noSystem,
+		Session: *f.session, Harness: *f.harness, Agent: f.agent(),
+	})
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(out)
+	}
+	fmt.Fprintf(c.out, "Created %s (%s).\n", out.Artifact.Name, out.Artifact.ID)
+	fmt.Fprintf(c.out, "Draft: %s\n", out.Draft)
+	fmt.Fprintf(c.out, "Live: %s\n", out.Live)
+	return nil
+}
+
+// artifactGuide runs `oversire artifact guide [design|canvas|page|doc|all]`. With no topic it prints design.
+// The guide is in the binary, so the command needs no daemon.
+func (c *cli) artifactGuide(_ context.Context, args []string) error {
+	topic := "design"
+	if len(args) > 0 {
+		if len(args) != 1 {
+			return &exitError{2, errors.New(artifactUsage)}
+		}
+		topic = args[0]
+	}
+	text, err := artifact.Guide(topic)
+	if err != nil {
+		return &exitError{2, fmt.Errorf("%v\nusage:\n  oversire artifact guide [design|canvas|page|doc|all]", err)}
+	}
+	_, err = io.WriteString(c.out, text)
+	return err
+}
+
+// artifactSystem runs `oversire artifact system <ls|default|install>`.
+func (c *cli) artifactSystem(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(artifactUsage)}
+	}
+	switch args[0] {
+	case "ls":
+		return c.artifactSystemLs(ctx, args[1:])
+	case "default":
+		return c.artifactSystemDefault(ctx, args[1:])
+	case "install":
+		return c.artifactSystemInstall(ctx, args[1:])
+	}
+	return &exitError{2, fmt.Errorf("unknown artifact system command %q\n%s", args[0], artifactUsage)}
+}
+
+// artifactSystemLs runs `oversire artifact system ls`: the artifacts of the kind design-system.
+func (c *cli) artifactSystemLs(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact system ls")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 0 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	page, err := d.Artifacts(ctx, nil, "", "", "design-system", 0)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(page)
+	}
+	fmt.Fprintf(c.out, "%d design system%s\n", len(page.Artifacts), plural(len(page.Artifacts)))
+	c.printArtifactRows(page.Artifacts)
+	return nil
+}
+
+// artifactSystemDefault runs `oversire artifact system default [<id|name>|none]`. With no positional it shows the
+// default; none clears it; an id or a name sets it.
+func (c *cli) artifactSystemDefault(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact system default")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) > 1 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 {
+		cur, err := d.ArtifactSettings(ctx)
+		if err != nil {
+			return artifactErr(err)
+		}
+		if *f.json {
+			return c.ciJSON(cur)
+		}
+		c.printArtifactSettings(cur)
+		return nil
+	}
+	d.agent = f.agent()
+	in := wire.ArtifactSettings{}
+	if pos[0] != "none" {
+		if in.DesignSystem, err = c.artifactRefID(ctx, d, pos[0]); err != nil {
+			return err
+		}
+	}
+	out, err := d.SetArtifactSettings(ctx, in)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(out)
+	}
+	c.printArtifactSettings(out)
+	return nil
+}
+
+func (c *cli) printArtifactSettings(s wire.ArtifactSettings) {
+	if s.DesignSystem == "" {
+		fmt.Fprintln(c.out, "No default design system.")
+		return
+	}
+	fmt.Fprintf(c.out, "Default design system: %s\n", s.DesignSystem)
+}
+
+// artifactRefID resolves an id or a name to the id of the artifact. The contract fields hold an id, and a name can
+// match the pattern of an id, so the route of the detail (which takes a name) does the resolution.
+func (c *cli) artifactRefID(ctx context.Context, d daemonClient, ref string) (string, error) {
+	det, err := d.ArtifactDetail(ctx, ref)
+	if err != nil {
+		return "", artifactErr(err)
+	}
+	return det.Artifact.ID, nil
+}
+
+// artifactSystemInstall runs `oversire artifact system install <system> <id|name>`. The install writes into a draft
+// on the machine of the daemon and sends no folder, so a paired CLI stops here with its own text.
+func (c *cli) artifactSystemInstall(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact system install")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 2 {
+		return f.usage(artifactUsage, err)
+	}
+	if t := c.clientTarget(); t != "" {
+		return fmt.Errorf("The install writes into a draft on %s. Run it on %s.", t, t)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.agent = f.agent()
+	system, err := c.artifactRefID(ctx, d, pos[0])
+	if err != nil {
+		return err
+	}
+	id, err := c.artifactRefID(ctx, d, pos[1])
+	if err != nil {
+		return err
+	}
+	row, err := d.ArtifactInstall(ctx, id, wire.ArtifactInstall{System: system})
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(row)
+	}
+	fmt.Fprintf(c.out, "Installed %s into %s.\n", pos[0], row.Name)
+	return nil
+}
+
+// artifactPut runs `oversire artifact put [<id|name>] <dir>`. With no folder, it saves the
+// draft of the artifact. The daemon reads the folder, so a paired client stops here.
+func (c *cli) artifactPut(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact put")
+	to := f.fs.String("to", "", "the target: mac, claude, claude:<name>")
+	name := f.fs.String("name", "", "the name of the artifact; the default is the name of the folder")
+	title := f.fs.String("title", "", "the title of the artifact")
+	tickets := &keyList{}
+	f.fs.Var(tickets, "ticket", "a ticket to link; use the flag once for each ticket")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) < 1 || len(pos) > 2 {
 		return f.usage(artifactUsage, err)
 	}
 	if *to != "" {
@@ -155,15 +397,38 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 	if err := c.refuseFolder(); err != nil {
 		return err
 	}
-	dir := pos[1]
-	if !filepath.IsAbs(dir) {
+	// One positional is a folder, or the id or the name of an artifact with a draft.
+	ref, dir := "", ""
+	switch {
+	case len(pos) == 2:
+		ref, dir = pos[0], pos[1]
+	case isDir(pos[0]):
+		dir = pos[0]
+	default:
+		ref = pos[0]
+	}
+	in := wire.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent()}
+	switch {
+	case ref == "":
+	case ticketKeyRe.MatchString(ref):
+		// The old form: put <KEY> <dir>.
+		in.Tickets = append(in.Tickets, ref)
+		if *name == "" {
+			in.Name = strings.TrimSuffix(filepath.Base(dir), filepath.Ext(dir))
+		}
+	case artifactIDRe.MatchString(ref):
+		in.ID = ref
+	default:
+		in.Name = ref
+	}
+	if dir != "" && !filepath.IsAbs(dir) {
 		wd, err := c.workdir()
 		if err != nil {
 			return err
 		}
 		dir = filepath.Join(wd, dir)
+		in.Dir = dir
 	}
-	in := wire.ArtifactPut{Key: pos[0], Dir: dir, Name: *name, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent()}
 	if in.Session == "" {
 		// Only Claude names the session of a nested agent in the env. A Codex thread id is not a session of a put.
 		if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
@@ -181,6 +446,18 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 	return c.artifactAnswer(ans, *f.json, "Saved")
 }
 
+// artifactIDRe matches the id of an artifact: a slug and four characters.
+var artifactIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$`)
+
+// keyList is a flag that takes a ticket key once for each --ticket.
+type keyList struct{ keys []string }
+
+func (k *keyList) String() string { return strings.Join(k.keys, ",") }
+func (k *keyList) Set(v string) error {
+	k.keys = append(k.keys, v)
+	return nil
+}
+
 // artifactAnswer prints the saved or published line on stderr and the next object on stdout.
 // Exit 0 when the artifact is published or the agent has an MCP publish to make; exit 4 when
 // the daemon saved the version but did not publish it.
@@ -188,7 +465,7 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 	if asJSON {
 		return c.ciJSON(ans)
 	}
-	fmt.Fprintf(c.stderr(), "%s %s v%d of %s. Target: %s.\n", verb, ans.Artifact.Name, ans.Version, ans.Artifact.Key, artifact.TargetTitle(ans.Artifact.Target))
+	fmt.Fprintf(c.stderr(), "%s %s v%d of %s. Target: %s.\n", verb, ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
@@ -202,22 +479,49 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 	return nil
 }
 
-// artifactLs runs `oversire artifact ls [<KEY> [<name>]]`.
+// artifactOf gives the tickets of a row, or its id when it has none.
+func artifactOf(r wire.ArtifactRow) string {
+	if len(r.Tickets) == 0 {
+		return r.ID
+	}
+	return strings.Join(r.Tickets, ", ")
+}
+
+// artifactLs runs `oversire artifact ls [<id|name>]` or `ls <KEY> [<name>]`.
 func (c *cli) artifactLs(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact ls")
+	tickets := &keyList{}
+	f.fs.Var(tickets, "ticket", "a ticket to filter; use the flag once for each ticket")
+	state := f.fs.String("state", "", "the state of the copy: published, waiting, refused or failed")
+	limit := f.fs.Int("limit", 0, "the number of rows, 1 to 500")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) > 2 || (len(pos) == 2 && *f.project != "") {
+	if err != nil || len(pos) > 2 {
 		return f.usage(artifactUsage, err)
 	}
-	if len(pos) == 0 && *f.project == "" {
-		return f.usage(artifactUsage, errors.New("give a ticket key or --project"))
+	ref := ""
+	if len(pos) == 2 {
+		if !ticketKeyRe.MatchString(pos[0]) {
+			return f.usage(artifactUsage, errors.New("give a ticket key and a name, or one id or name"))
+		}
+		tickets.keys = append(tickets.keys, pos[0])
+		ref = pos[1]
+	} else if len(pos) == 1 {
+		if ticketKeyRe.MatchString(pos[0]) {
+			tickets.keys = append(tickets.keys, pos[0])
+		} else {
+			ref = pos[0]
+		}
+	}
+	if ref == "" && len(tickets.keys) == 0 && *f.project == "" && *state == "" && *limit == 0 {
+		// No filter: the daemon gives the 20 newest.
+		*limit = 20
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	if len(pos) == 2 {
-		det, err := d.ArtifactDetail(ctx, pos[0], pos[1])
+	if ref != "" {
+		det, err := d.ArtifactDetail(ctx, ref)
 		if err != nil {
 			return artifactErr(err)
 		}
@@ -225,14 +529,13 @@ func (c *cli) artifactLs(ctx context.Context, args []string) error {
 			return c.ciJSON(det)
 		}
 		c.printArtifactRows([]wire.ArtifactRow{det.Artifact})
+		if d := det.Artifact.Draft; d != nil {
+			fmt.Fprintf(c.out, "DRAFT\t%s\t%d files\t%d bytes\t%s\n", det.Artifact.Name, d.Files, d.Bytes, d.At.Local().Format("2006-01-02 15:04"))
+		}
 		c.printArtifactVersions(det)
 		return nil
 	}
-	item := ""
-	if len(pos) == 1 {
-		item = pos[0]
-	}
-	page, err := d.Artifacts(ctx, item, *f.project)
+	page, err := d.Artifacts(ctx, tickets.keys, *f.project, *state, "", *limit)
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -249,17 +552,18 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
 		return
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tTARGET\tSTATE\tVERSION\tLINK")
+	fmt.Fprintln(tw, "ID\tNAME\tTICKETS\tTARGET\tSTATE\tVERSION\tUPDATED")
 	for _, r := range rows {
-		link := r.Copy.URL
-		if link == "" {
-			link = r.Local
+		state, version := "-", "-"
+		if r.Copy != nil {
+			state = string(r.Copy.State)
+			if r.Copy.Reason != "" {
+				state += " (" + r.Copy.Reason + ")"
+			}
+			version = strconv.Itoa(r.Copy.Version)
 		}
-		state := string(r.Copy.State)
-		if r.Copy.Reason != "" {
-			state += " (" + r.Copy.Reason + ")"
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", r.Name, artifact.TargetTitle(r.Target), state, r.Latest, link)
+		updated := r.UpdatedAt.Local().Format("2006-01-02 15:04")
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Name, strings.Join(r.Tickets, ","), artifact.TargetTitle(r.Target), state, version, updated)
 	}
 	tw.Flush()
 }
@@ -273,29 +577,35 @@ func (c *cli) printArtifactVersions(det wire.ArtifactDetail) {
 	tw.Flush()
 }
 
-// artifactOpen runs `oversire artifact open <KEY> <name> [--local]`.
+// artifactOpen runs `oversire artifact open <id|name> [--local|--live]`.
 func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("artifact open", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	local := fs.Bool("local", false, "open the stable This Mac link")
+	live := fs.Bool("live", false, "open the live draft")
 	pos, err := workerParse(fs, args)
-	if err != nil || len(pos) != 2 {
+	if err != nil || len(pos) != 1 {
 		return &exitError{2, errors.New(artifactUsage)}
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	det, err := d.ArtifactDetail(ctx, pos[0], pos[1])
+	det, err := d.ArtifactDetail(ctx, pos[0])
 	if err != nil {
 		return artifactErr(err)
 	}
-	target := det.Artifact.Copy.URL
-	if *local || target == "" {
+	target := ""
+	if *live {
+		target = det.Artifact.Live
+	} else if det.Artifact.Copy != nil {
+		target = det.Artifact.Copy.URL
+	}
+	if target == "" || *local {
 		target = det.Artifact.Local
 	}
 	if target == "" {
-		return &exitError{1, fmt.Errorf("%s has no published copy of %s. Run: oversire artifact publish %s %s", pos[0], pos[1], pos[0], pos[1])}
+		return &exitError{1, fmt.Errorf("%s has no published copy of %s. Run: oversire artifact publish %s", artifactOf(det.Artifact), det.Artifact.Name, det.Artifact.ID)}
 	}
 	browse := c.browse
 	if browse == nil {
@@ -304,44 +614,42 @@ func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 	if err := browse(target); err != nil {
 		return &exitError{1, err}
 	}
-	fmt.Fprintf(c.out, "Opened %s v%d of %s: %s\n", det.Artifact.Name, det.Artifact.Latest, det.Artifact.Key, target)
+	fmt.Fprintf(c.out, "Opened %s v%d of %s: %s\n", det.Artifact.Name, det.Artifact.Latest, artifactOf(det.Artifact), target)
 	return nil
 }
 
-// artifactPublish runs `oversire artifact publish <KEY> <name>`.
+// artifactPublish runs `oversire artifact publish <id|name>`.
 func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact publish")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 2 {
+	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	ans, err := d.ArtifactPublish(ctx, pos[0], pos[1], f.agent())
+	ans, err := d.ArtifactPublish(ctx, pos[0], f.agent())
 	if err != nil {
 		return artifactErr(err)
 	}
 	return c.artifactAnswer(ans, *f.json, "Published")
 }
 
-// artifactMove runs `oversire artifact move --project P --to T` or `oversire artifact move <KEY> <name> --to T`.
-// The daemon publishes the latest version of each artifact on the new target. Exit 4 when at
-// least one artifact stays on its old target.
+// artifactMove runs `oversire artifact move --project P --to T` or `oversire artifact move <id|name> --to T`.
 func (c *cli) artifactMove(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact move")
-	to := f.fs.String("to", "", "the new target: mac, claude:<name> or trebi")
+	to := f.fs.String("to", "", "the new target: mac, claude:<name>")
 	pos, err := f.parse(args)
-	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) == 1 || len(pos) > 2 {
+	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) > 1 {
 		return f.usage(artifactUsage, err)
 	}
 	if _, _, err := wire.ParseArtifactTarget(*to); err != nil {
 		return f.usage(artifactUsage, err)
 	}
 	in := wire.ArtifactMove{To: *to, Project: *f.project}
-	if len(pos) == 2 {
-		in.Key, in.Name = pos[0], pos[1]
+	if len(pos) == 1 {
+		in.ID = pos[0]
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -357,10 +665,10 @@ func (c *cli) artifactMove(ctx context.Context, args []string) error {
 		}
 	} else {
 		for _, a := range res.Moved {
-			_, _ = fmt.Fprintf(c.out, "moved %s v%d of %s to %s\n", a.Artifact.Name, a.Version, a.Artifact.Key, artifact.TargetTitle(a.Artifact.Target))
+			_, _ = fmt.Fprintf(c.out, "moved %s v%d of %s to %s\n", a.Artifact.Name, a.Version, artifactOf(a.Artifact), artifact.TargetTitle(a.Artifact.Target))
 		}
 		for _, a := range res.Kept {
-			_, _ = fmt.Fprintf(c.out, "kept %s v%d of %s: %s\n", a.Artifact.Name, a.Version, a.Artifact.Key, a.Next.Reason)
+			_, _ = fmt.Fprintf(c.out, "kept %s v%d of %s: %s\n", a.Artifact.Name, a.Version, artifactOf(a.Artifact), a.Next.Reason)
 		}
 		_, _ = fmt.Fprintf(c.out, "%d moved, %d kept\n", len(res.Moved), len(res.Kept))
 	}
@@ -370,9 +678,7 @@ func (c *cli) artifactMove(ctx context.Context, args []string) error {
 	return nil
 }
 
-// artifactLink runs `oversire artifact link <KEY> <name> --claude <slug|url> --version <v>`.
-// The session comes from --session or $CLAUDE_CODE_SESSION_ID only: a Codex thread is not a
-// Claude session. Exit 4 when the session runs another account than the target.
+// artifactLink runs `oversire artifact link <id|name> --claude <slug|url> --version <v>`.
 func (c *cli) artifactLink(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact link")
 	claude := f.fs.String("claude", "", "the slug of the claude.ai artifact, or its URL")
@@ -380,7 +686,7 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 	account := f.fs.String("account", "", "the name of the Claude account that published")
 	bundle := f.fs.Bool("bundle", false, "the publish was one bundle file of a static copy")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 2 || *version == "" {
+	if err != nil || len(pos) != 1 || *version == "" {
 		return f.usage(artifactUsage, err)
 	}
 	n, err := artifactVersion(*version)
@@ -397,7 +703,7 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	ans, err := d.ArtifactLink(ctx, pos[0], pos[1], in)
+	ans, err := d.ArtifactLink(ctx, pos[0], in)
 	if err != nil {
 		return artifactErr(err)
 	}
@@ -410,7 +716,7 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 		}
 		return &exitError{4, errSilent}
 	}
-	_, _ = fmt.Fprintf(c.out, "Linked %s v%d of %s: %s\n", ans.Artifact.Name, ans.Version, ans.Artifact.Key, ans.Next.Link)
+	_, _ = fmt.Fprintf(c.out, "Linked %s v%d of %s: %s\n", ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), ans.Next.Link)
 	return nil
 }
 
@@ -464,26 +770,26 @@ func (c *cli) artifactPending(ctx context.Context, args []string) error {
 		if account == "" {
 			account = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Key, it.Name, account, it.Next)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.ID, it.Name, account, it.Next)
 	}
 	return tw.Flush()
 }
 
-// artifactPull runs `oversire artifact pull <link> <KEY> [--name N] [--dir D]`. Without --dir the
-// daemon answers the MCP read of the page; with --dir it imports the files that the agent saved.
-// The session comes only from $CLAUDE_CODE_SESSION_ID: a Codex thread is not a Claude session.
+// artifactPull runs `oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D]`.
 func (c *cli) artifactPull(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact pull")
 	name := f.fs.String("name", "", "the name of the artifact; the default is the slug of the page")
 	dir := f.fs.String("dir", "", "the inbox folder where the agent saved the files of the page")
+	tickets := &keyList{}
+	f.fs.Var(tickets, "ticket", "a ticket to link; use the flag once for each ticket")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 2 || (*dir != "" && !filepath.IsAbs(*dir)) {
+	if err != nil || len(pos) != 1 || (*dir != "" && !filepath.IsAbs(*dir)) {
 		return f.usage(artifactUsage, err)
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
 	}
-	in := wire.ArtifactPull{Link: pos[0], Key: pos[1], Name: *name, Dir: *dir}
+	in := wire.ArtifactPull{Link: pos[0], Name: *name, Tickets: tickets.keys, Dir: *dir}
 	if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
 		in.Session, in.Harness = s, "claude"
 	}
@@ -502,7 +808,7 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 		return c.ciJSON(ans)
 	}
 	if ans.Version > 0 {
-		_, _ = fmt.Fprintf(c.stderr(), "Pulled %s v%d of %s. Target: %s.\n", ans.Artifact.Name, ans.Version, ans.Artifact.Key, artifact.TargetTitle(ans.Artifact.Target))
+		_, _ = fmt.Fprintf(c.stderr(), "Pulled %s v%d of %s. Target: %s.\n", ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
 	}
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
@@ -516,80 +822,64 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 	return nil
 }
 
-// artifactShared runs `oversire artifact shared <KEY> <name>`. A person runs it; the daemon
+// artifactShared runs `oversire artifact shared <id|name>`. A person runs it; the daemon
 // answers 403 to an agent.
 func (c *cli) artifactShared(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact shared")
 	pos, err := f.parse(args)
-	if err != nil || len(pos) != 2 {
+	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
 	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
 	}
-	row, err := d.ArtifactShared(ctx, pos[0], pos[1], f.agent())
+	row, err := d.ArtifactShared(ctx, pos[0], f.agent())
 	if err != nil {
 		return artifactErr(err)
 	}
 	if *f.json {
 		return c.ciJSON(row)
 	}
-	_, _ = fmt.Fprintf(c.out, "Shared %s v%d of %s on %s.\n", row.Name, row.Copy.Version, row.Key, artifact.TargetTitle(row.Target))
+	version := 0
+	if row.Copy != nil {
+		version = row.Copy.Version
+	}
+	_, _ = fmt.Fprintf(c.out, "Shared %s v%d of %s on %s.\n", row.Name, version, artifactOf(row), artifact.TargetTitle(row.Target))
 	return nil
 }
 
-// artifactTrebi runs `oversire artifact trebi -- <command> [flags]`: the Trebi artifact CLI of this
-// machine, for the commands that OverSire does not wrap. put stops here: OverSire keeps the bundle.
-func (c *cli) artifactTrebi(ctx context.Context, args []string) error {
-	flags, rest, ok := splitDash(args)
-	if !ok || len(flags) > 0 || len(rest) == 0 {
-		return &exitError{2, errors.New("usage: oversire artifact trebi -- <command> [flags]")}
+// artifactTickets runs `oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]...`.
+func (c *cli) artifactTickets(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact tickets")
+	add := &keyList{}
+	remove := &keyList{}
+	f.fs.Var(add, "add", "a ticket to link; use the flag once for each ticket")
+	f.fs.Var(remove, "remove", "a ticket to unlink; use the flag once for each ticket")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || (len(add.keys) == 0 && len(remove.keys) == 0) {
+		return f.usage(artifactUsage, err)
 	}
-	if rest[0] == "put" {
-		return &exitError{2, trebiPutRefused{}}
-	}
-	run := c.runProgram
-	if run == nil {
-		run = runProgram
-	}
-	err := run(ctx, "trebi", append([]string{"artifact"}, rest...), c.in, c.out, c.stderr())
-	if err == nil {
-		return nil
-	}
-	var e *exitError
-	if errors.As(err, &e) {
+	d, err := c.daemonClient()
+	if err != nil {
 		return err
 	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return &exitError{1, trebiNotInstalled{}}
+	row, err := d.ArtifactTickets(ctx, pos[0], wire.ArtifactTickets{Add: add.keys, Remove: remove.keys})
+	if err != nil {
+		return artifactErr(err)
 	}
-	return err
+	if *f.json {
+		return c.ciJSON(row)
+	}
+	fmt.Fprintf(c.out, "%s now links to %s\n", row.Name, strings.Join(row.Tickets, ", "))
+	return nil
 }
 
-// trebiPutRefused is the answer of the raw put through the pass-through: OverSire keeps the bundle.
-type trebiPutRefused struct{}
-
-func (trebiPutRefused) Error() string {
-	return "Use oversire artifact put <KEY> <dir> --to trebi. OverSire keeps the bundle."
-}
-
-// trebiNotInstalled is the answer when the trebi CLI is not on the PATH of this machine.
-type trebiNotInstalled struct{}
-
-func (trebiNotInstalled) Error() string { return "The trebi CLI is not installed." }
-
-// runProgram runs a program of this machine with the streams of the CLI. The exit code of the
-// program is the exit code of the command; a signal or a missing program is an error.
-func runProgram(ctx context.Context, exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
-		return &exitError{exit.ExitCode(), errSilent}
-	}
-	return err
+// ArtifactNew posts POST /v1/artifacts.
+func (d daemonClient) ArtifactNew(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
+	var out wire.ArtifactCreated
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts", in, &out)
+	return out, err
 }
 
 // ArtifactPut posts POST /v1/artifacts/put.
@@ -599,14 +889,24 @@ func (d daemonClient) ArtifactPut(ctx context.Context, in wire.ArtifactPut) (wir
 	return ans, err
 }
 
-// Artifacts gets GET /v1/artifacts. item and project filter the rows; empty takes all.
-func (d daemonClient) Artifacts(ctx context.Context, item, project string) (wire.ArtifactsPage, error) {
+// Artifacts gets GET /v1/artifacts. A ticket, a project, a state and a kind filter the rows; empty takes
+// all. limit 0 takes the default of the daemon.
+func (d daemonClient) Artifacts(ctx context.Context, tickets []string, project, state, kind string, limit int) (wire.ArtifactsPage, error) {
 	q := url.Values{}
-	if item != "" {
-		q.Set("item", item)
+	for _, k := range tickets {
+		q.Add("ticket", k)
 	}
 	if project != "" {
 		q.Set("project", project)
+	}
+	if state != "" {
+		q.Set("state", state)
+	}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
 	}
 	path := "/v1/artifacts"
 	if len(q) > 0 {
@@ -617,18 +917,18 @@ func (d daemonClient) Artifacts(ctx context.Context, item, project string) (wire
 	return page, err
 }
 
-// ArtifactDetail gets GET /v1/artifacts/{key}/{name}.
-func (d daemonClient) ArtifactDetail(ctx context.Context, key, name string) (wire.ArtifactDetail, error) {
+// ArtifactDetail gets GET /v1/artifacts/{id}. ref is an id or a unique name.
+func (d daemonClient) ArtifactDetail(ctx context.Context, ref string) (wire.ArtifactDetail, error) {
 	var det wire.ArtifactDetail
-	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name), nil, &det)
+	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref), nil, &det)
 	return det, err
 }
 
-// ArtifactPublish posts POST /v1/artifacts/{key}/{name}/publish.
-func (d daemonClient) ArtifactPublish(ctx context.Context, key, name, agent string) (wire.ArtifactAnswer, error) {
+// ArtifactPublish posts POST /v1/artifacts/{id}/publish.
+func (d daemonClient) ArtifactPublish(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
 	var ans wire.ArtifactAnswer
 	d.agent = agent
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/publish", nil, &ans)
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/publish", nil, &ans)
 	return ans, err
 }
 
@@ -639,10 +939,10 @@ func (d daemonClient) ArtifactMove(ctx context.Context, in wire.ArtifactMove) (w
 	return res, err
 }
 
-// ArtifactLink posts POST /v1/artifacts/{key}/{name}/link.
-func (d daemonClient) ArtifactLink(ctx context.Context, key, name string, in wire.ArtifactLink) (wire.ArtifactAnswer, error) {
+// ArtifactLink posts POST /v1/artifacts/{id}/link.
+func (d daemonClient) ArtifactLink(ctx context.Context, ref string, in wire.ArtifactLink) (wire.ArtifactAnswer, error) {
 	var ans wire.ArtifactAnswer
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/link", in, &ans)
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/link", in, &ans)
 	return ans, err
 }
 
@@ -664,10 +964,38 @@ func (d daemonClient) ArtifactPull(ctx context.Context, in wire.ArtifactPull) (w
 	return ans, err
 }
 
-// ArtifactShared posts POST /v1/artifacts/{key}/{name}/shared.
-func (d daemonClient) ArtifactShared(ctx context.Context, key, name, agent string) (wire.ArtifactRow, error) {
+// ArtifactShared posts POST /v1/artifacts/{id}/shared.
+func (d daemonClient) ArtifactShared(ctx context.Context, ref, agent string) (wire.ArtifactRow, error) {
 	var row wire.ArtifactRow
 	d.agent = agent
-	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(key)+"/"+url.PathEscape(name)+"/shared", nil, &row)
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shared", nil, &row)
 	return row, err
+}
+
+// ArtifactTickets posts POST /v1/artifacts/{id}/tickets.
+func (d daemonClient) ArtifactTickets(ctx context.Context, ref string, in wire.ArtifactTickets) (wire.ArtifactRow, error) {
+	var row wire.ArtifactRow
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/tickets", in, &row)
+	return row, err
+}
+
+// ArtifactInstall posts POST /v1/artifacts/{id}/systems. id and in.System are ids.
+func (d daemonClient) ArtifactInstall(ctx context.Context, id string, in wire.ArtifactInstall) (wire.ArtifactRow, error) {
+	var row wire.ArtifactRow
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(id)+"/systems", in, &row)
+	return row, err
+}
+
+// ArtifactSettings gets GET /v1/artifact-settings.
+func (d daemonClient) ArtifactSettings(ctx context.Context) (wire.ArtifactSettings, error) {
+	var out wire.ArtifactSettings
+	err := d.call(ctx, http.MethodGet, "/v1/artifact-settings", nil, &out)
+	return out, err
+}
+
+// SetArtifactSettings puts PUT /v1/artifact-settings.
+func (d daemonClient) SetArtifactSettings(ctx context.Context, in wire.ArtifactSettings) (wire.ArtifactSettings, error) {
+	var out wire.ArtifactSettings
+	err := d.call(ctx, http.MethodPut, "/v1/artifact-settings", in, &out)
+	return out, err
 }

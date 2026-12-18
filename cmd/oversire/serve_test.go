@@ -147,7 +147,7 @@ func TestServeFeatures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(preview, "index.html"), []byte("<!doctype html><html><body><h1>Preview</h1></body></html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	putBody, _ := json.Marshal(wire.ArtifactPut{Key: "OVERSIRE-686", Dir: preview, Name: "preview", Agent: "cli"})
+	putBody, _ := json.Marshal(wire.ArtifactPut{Tickets: []string{"OVERSIRE-686"}, Dir: preview, Name: "preview", Agent: "cli"})
 	pr, err := http.Post(base+"/v1/artifacts/put", "application/json", bytes.NewReader(putBody))
 	if err != nil {
 		t.Fatal(err)

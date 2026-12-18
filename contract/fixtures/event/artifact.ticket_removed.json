@@ -1,0 +1,20 @@
+{
+  "seq": 4112,
+  "id": "artifact:ui-preview-7k2q:ticket-removed:1700000000000000000",
+  "at": "2026-12-17T13:06:00Z",
+  "seenAt": "2026-12-17T13:06:00Z",
+  "kind": "artifact.ticket_removed",
+  "item": "ACME-150",
+  "project": "ACME",
+  "machine": "mbp",
+  "session": "s1",
+  "actorType": "human",
+  "actor": "you",
+  "via": "cli",
+  "summary": "Removed ticket ACME-150 from ui-preview",
+  "payload": {
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "ticket": "ACME-150"
+  }
+}

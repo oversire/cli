@@ -1,6 +1,5 @@
 {
   "artifact": {
-    "key": "ACME-142",
     "name": "ui-preview",
     "machine": "mbp",
     "kind": "html",
@@ -17,7 +16,13 @@
     "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
     "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
     "comments": 0,
-    "updatedAt": "2026-12-17T12:25:00Z"
+    "updatedAt": "2026-12-17T12:25:00Z",
+    "id": "ui-preview-7k2q",
+    "tickets": [
+      "ACME-142"
+    ],
+    "project": "ACME",
+    "title": "UI preview"
   },
   "version": 3,
   "next": {
@@ -26,7 +31,6 @@
     "project": "btd",
     "stored": "v3",
     "reason": "The Claude session runs the account personal, not btd, the account of the project. Publish from a session of btd.",
-    "key": "ACME-142",
-    "name": "ui-preview"
+    "id": "ui-preview-7k2q"
   }
 }

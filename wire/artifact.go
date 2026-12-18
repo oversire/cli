@@ -31,19 +31,25 @@ type ArtifactCopy struct {
 
 // ArtifactRow is one artifact of one machine (artifact.json ArtifactRow).
 type ArtifactRow struct {
-	Key       string       `json:"key"`
-	Name      string       `json:"name"`
-	Machine   string       `json:"machine"`
-	Kind      string       `json:"kind"`
-	Tier      string       `json:"tier"`
-	Uses      []string     `json:"uses,omitempty"`
-	Latest    int          `json:"latest"`
-	Target    string       `json:"target"`
-	Copy      ArtifactCopy `json:"copy"`
-	Local     string       `json:"local"`
-	Path      string       `json:"path"`
-	Comments  int          `json:"comments"`
-	UpdatedAt time.Time    `json:"updatedAt"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Title     string         `json:"title,omitempty"`
+	Tickets   []string       `json:"tickets"`
+	Project   string         `json:"project,omitempty"`
+	Machine   string         `json:"machine"`
+	Kind      string         `json:"kind,omitempty"`
+	Tier      string         `json:"tier,omitempty"`
+	Uses      []string       `json:"uses,omitempty"`
+	Latest    int            `json:"latest"`
+	Target    string         `json:"target"`
+	Copy      *ArtifactCopy  `json:"copy,omitempty"`
+	Local     string         `json:"local"`
+	Path      string         `json:"path,omitempty"`
+	Comments  int            `json:"comments"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	Draft     *ArtifactDraft `json:"draft,omitempty"`
+	Live      string         `json:"live,omitempty"`
+	Systems   []string       `json:"systems,omitempty"`
 }
 
 // ArtifactsPage is the answer of GET /v1/artifacts.
@@ -62,7 +68,7 @@ type ArtifactVersion struct {
 	Local string    `json:"local,omitempty"`
 }
 
-// ArtifactDetail is the answer of GET /v1/artifacts/{key}/{name}.
+// ArtifactDetail is the answer of GET /v1/artifacts/{id}.
 type ArtifactDetail struct {
 	Artifact ArtifactRow       `json:"artifact"`
 	Versions []ArtifactVersion `json:"versions"`
@@ -71,13 +77,16 @@ type ArtifactDetail struct {
 
 // ArtifactPut is the body of POST /v1/artifacts/put. Dir is an absolute path on the machine of the daemon.
 type ArtifactPut struct {
-	Key     string `json:"key"`
-	Dir     string `json:"dir"`
-	Name    string `json:"name,omitempty"`
-	To      string `json:"to,omitempty"`
-	Session string `json:"session,omitempty"`
-	Harness string `json:"harness,omitempty"`
-	Agent   string `json:"agent,omitempty"`
+	ID      string   `json:"id,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Title   string   `json:"title,omitempty"`
+	Tickets []string `json:"tickets,omitempty"`
+	Project string   `json:"project,omitempty"`
+	To      string   `json:"to,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Harness string   `json:"harness,omitempty"`
+	Agent   string   `json:"agent,omitempty"`
 }
 
 // ArtifactFile is one file of the MCP publish that the agent makes on claude.ai.
@@ -102,7 +111,7 @@ type ArtifactNext struct {
 	Project     string         `json:"project,omitempty"`
 	Stored      string         `json:"stored,omitempty"`
 	Unchecked   bool           `json:"unchecked,omitempty"`
-	Key         string         `json:"key,omitempty"`
+	ID          string         `json:"id,omitempty"`
 	Name        string         `json:"name,omitempty"`
 }
 
@@ -115,15 +124,59 @@ type ArtifactAnswer struct {
 
 // ArtifactFrame is the frame of the daemon after each change of an artifact.
 type ArtifactFrame struct {
-	Type string `json:"type"`
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	Type    string   `json:"type"`
+	ID      string   `json:"id"`
+	Tickets []string `json:"tickets"`
+	Draft   bool     `json:"draft,omitempty"`
+}
+
+// ArtifactDraft is the state of the draft folder of an artifact (artifact.json ArtifactDraft).
+type ArtifactDraft struct {
+	Files int       `json:"files"`
+	Bytes int64     `json:"bytes"`
+	At    time.Time `json:"at"`
+}
+
+// ArtifactNew is the body of POST /v1/artifacts (artifact.json ArtifactNew).
+type ArtifactNew struct {
+	Name     string   `json:"name,omitempty"`
+	Title    string   `json:"title,omitempty"`
+	Tickets  []string `json:"tickets,omitempty"`
+	Project  string   `json:"project,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
+	NoSystem bool     `json:"noSystem,omitempty"`
+	Session  string   `json:"session,omitempty"`
+	Harness  string   `json:"harness,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+}
+
+// ArtifactInstall is the body of POST /v1/artifacts/{id}/systems (artifact.json ArtifactInstall).
+// System is the id of a design system on the same daemon.
+type ArtifactInstall struct {
+	System string `json:"system"`
+}
+
+// ArtifactSettings is the default design system of the daemon (artifact.json ArtifactSettings).
+// No DesignSystem means no default. The system must have a saved version.
+type ArtifactSettings struct {
+	DesignSystem string `json:"designSystem,omitempty"`
+}
+
+// ArtifactKinds are the kinds of a bundle (artifact.json ArtifactKind).
+//
+//nolint:gochecknoglobals // static table, never mutated
+var ArtifactKinds = []string{"html", "doc", "canvas", "report", "react", "design-system"}
+
+// ArtifactCreated is the answer of POST /v1/artifacts (artifact.json ArtifactCreated).
+type ArtifactCreated struct {
+	Artifact ArtifactRow `json:"artifact"`
+	Draft    string      `json:"draft"`
+	Live     string      `json:"live"`
 }
 
 // ArtifactTargets is the map of the project targets that the app pushes to each daemon.
 type ArtifactTargets struct {
 	Projects map[string]string `json:"projects"`
-	Trebi    bool              `json:"trebi"`
 }
 
 // ArtifactLink is the body of POST /v1/artifacts/{key}/{name}/link.
@@ -142,12 +195,11 @@ type ArtifactPending struct {
 }
 
 // ArtifactMove is the body of a move: To is the new target. Project moves each artifact of a
-// project; Key and Name move one artifact.
+// project; ID moves one artifact.
 type ArtifactMove struct {
 	To      string `json:"to"`
 	Project string `json:"project,omitempty"`
-	Key     string `json:"key,omitempty"`
-	Name    string `json:"name,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 // ArtifactMoveResult is the answer of a move: Moved is the artifacts that now live on the new
@@ -157,15 +209,22 @@ type ArtifactMoveResult struct {
 	Kept  []ArtifactAnswer `json:"kept"`
 }
 
-// ArtifactPull is the body of a pull: Link is the claude.ai page, Key the ticket, Name the
-// artifact, Dir the folder where the agent saved the files.
+// ArtifactPull is the body of a pull: Link is the claude.ai page, Tickets the optional ticket
+// links, Name the artifact, Dir the folder where the agent saved the files.
 type ArtifactPull struct {
-	Link    string `json:"link"`
-	Key     string `json:"key"`
-	Name    string `json:"name,omitempty"`
-	Dir     string `json:"dir,omitempty"`
-	Session string `json:"session,omitempty"`
-	Harness string `json:"harness,omitempty"`
+	Link    string   `json:"link"`
+	ID      string   `json:"id,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Tickets []string `json:"tickets,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Harness string   `json:"harness,omitempty"`
+}
+
+// ArtifactTickets is the body of POST /v1/artifacts/{id}/tickets.
+type ArtifactTickets struct {
+	Add    []string `json:"add,omitempty"`
+	Remove []string `json:"remove,omitempty"`
 }
 
 // SessionAccount is the Claude account of a Claude session.
@@ -196,8 +255,6 @@ func ParseArtifactTarget(s string) (kind, account string, err error) {
 	switch {
 	case s == "mac":
 		return "mac", "", nil
-	case s == "trebi":
-		return "trebi", "", nil
 	case s == "claude":
 		return "claude", "", nil
 	}
@@ -207,7 +264,7 @@ func ParseArtifactTarget(s string) (kind, account string, err error) {
 		}
 		return "claude", rest, nil
 	}
-	return "", "", fmt.Errorf("The target %q is not mac, claude, claude:<name> or trebi.", s)
+	return "", "", fmt.Errorf("The target %q is not mac, claude or claude:<name>.", s)
 }
 
 func cutPrefix(s, prefix string) (string, bool) {

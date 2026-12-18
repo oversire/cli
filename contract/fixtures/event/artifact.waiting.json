@@ -12,6 +12,7 @@
   "via": "daemon",
   "summary": "Waiting ui-preview v3 of ACME-142 for claude:btd: no Claude session runs this put.",
   "payload": {
+    "id": "ui-preview-7k2q",
     "name": "ui-preview",
     "version": 3,
     "account": "btd",

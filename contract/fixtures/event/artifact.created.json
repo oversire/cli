@@ -1,0 +1,20 @@
+{
+  "seq": 4120,
+  "id": "artifact:ACME-142:onboarding-canvas-7k2q:created:1700000000000000000",
+  "at": "2026-12-18T12:00:00Z",
+  "seenAt": "2026-12-18T12:00:00Z",
+  "kind": "artifact.created",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "session": "s1",
+  "actorType": "agent",
+  "actor": "claude",
+  "via": "cli",
+  "summary": "Made onboarding-canvas",
+  "payload": {
+    "id": "onboarding-canvas-7k2q",
+    "name": "onboarding-canvas",
+    "kind": "canvas"
+  }
+}

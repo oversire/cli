@@ -419,6 +419,11 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 		if s.isWeb(r.URL.Path) {
 			switch {
+			case origin == "null" && nullOriginRead(r):
+				// A sandboxed page (a canvas viewer, a board, a plain page) sends Origin: null for its
+				// module scripts and its fetches. These paths serve signed content and the public library,
+				// with no writes, so a read passes.
+				next.ServeHTTP(w, r)
 			case origin != "" && origin != "http://"+r.Host:
 				WriteError(w, http.StatusForbidden, "origin not allowed")
 			case !slices.Contains(hosts, strings.ToLower(r.Host)):
@@ -441,6 +446,15 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// nullOriginRead tells if a request with Origin: null is a read of the content of a page or of
+// the public library: GET or HEAD on /a/ or /_t/. Each other path and method stays refused.
+func nullOriginRead(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return strings.HasPrefix(r.URL.Path, "/a/") || strings.HasPrefix(r.URL.Path, "/_t/")
 }
 
 // browserFetch tells if a header of Sec-Fetch-Site names a fetch from a browser page.

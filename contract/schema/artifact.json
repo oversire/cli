@@ -1,14 +1,14 @@
 {
+  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac or to a Claude account (OVERSIRE-686). An artifact has its own id; the tickets are optional links. oversire artifact put <dir> stores a new version, and an agent or a person can save an artifact with a name and no ticket. Names are unique on each daemon. GET /v1/artifacts lists the rows, newest first; GET /v1/artifacts/{id} gives the detail; POST /v1/artifacts/{id}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact, and /artifacts/{token}/v/<n> the stable link of one version. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{id}/link (OVERSIRE-687). A move publishes the latest version of each artifact of a project, or of one artifact, to a new target (ArtifactMove, OVERSIRE-693). A pull brings a Tier A claude.ai page into a ticket: the agent reads it with the MCP, saves the files, and pull stores them as a new version (ArtifactPull).",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/artifact.json",
   "title": "OverSire artifacts",
-  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac, to a Claude account, or to Trebi (OVERSIRE-686). oversire artifact put <KEY> <dir> stores a new version of the artifact <name> of the ticket <KEY>. The daemon keeps all versions. GET /v1/artifacts lists the rows, GET /v1/artifacts/{key}/{name} gives the detail, and POST /v1/artifacts/{key}/{name}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page. /artifacts/{token} is the stable link of the latest version of an artifact. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{key}/{name}/link (OVERSIRE-687). A move publishes the latest version of each artifact of a project, or of one artifact, to a new target (ArtifactMove, OVERSIRE-693). A pull brings a Tier A claude.ai page into a ticket: the agent reads it with the MCP, saves the files, and pull stores them as a new version (ArtifactPull).",
-  "x-oversire-schema": 1,
+  "x-oversire-schema": 3,
   "$defs": {
     "ArtifactTarget": {
-      "description": "The target of a copy: mac (This Mac), trebi, or claude:<name>, the id of a Claude defined account. The name is lowercase; display labels come from the account definition in the app.",
+      "description": "The target of a copy: mac (This Mac) or claude:<name>, the id of a Claude defined account. The name is lowercase; display labels come from the account definition in the app.",
       "type": "string",
-      "pattern": "^(mac|trebi|claude:[a-z0-9][a-z0-9-]{0,47})$"
+      "pattern": "^(mac|claude:[a-z0-9][a-z0-9-]{0,47})$"
     },
     "ArtifactCopyState": {
       "description": "The state of a copy. published: the target has it. waiting: the target answers later. refused: the target cannot take this format. failed: the publish did not reach the target.",
@@ -33,38 +33,111 @@
       "additionalProperties": false
     },
     "ArtifactKind": {
-      "description": "The kind of a bundle: html (a plain page), doc, canvas, report, or react.",
+      "description": "The kind of a bundle: html (a plain page), doc, canvas, report, react, or design-system (a folder that holds README.md, tokens.json and tokens.css).",
       "type": "string",
-      "enum": ["html", "doc", "canvas", "report", "react"]
+      "enum": ["html", "doc", "canvas", "report", "react", "design-system"]
     },
     "ArtifactTier": {
       "description": "The tier of a bundle: A (a plain page), B (needs a static copy), C (needs a host).",
       "type": "string",
       "enum": ["A", "B", "C"]
     },
-    "ArtifactRow": {
-      "description": "One artifact of one machine. key is the ticket. latest is the newest version. target is the target of the latest publish. copy is the state of that publish. local is the stable This Mac link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use.",
+    "ArtifactDraft": {
+      "description": "The draft of an artifact: the files that the agent wrote into its draft folder on the machine of the daemon. files is the count of the files. bytes is their size. at is the last change of a file.",
       "type": "object",
       "properties": {
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
+        "files": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["files", "bytes", "at"],
+      "additionalProperties": false
+    },
+    "ArtifactRow": {
+      "description": "One artifact of one machine. id is its own id. title is the title, else the name. tickets are the keys of the tickets that the artifact links to, in the order of the links. project is the project of the artifact. latest is the newest version, 0 when the artifact has no version yet. target is the target of the latest publish. copy is the state of that publish. local is the stable link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use. draft is the state of the draft folder. live is the live link of the draft, which the daemon sets only when the draft folder exists.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/ArtifactId" },
         "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
         "machine": { "type": "string", "minLength": 1 },
         "kind": { "$ref": "#/$defs/ArtifactKind" },
         "tier": { "$ref": "#/$defs/ArtifactTier" },
         "uses": { "type": "array", "items": { "type": "string" }, "maxItems": 32 },
-        "latest": { "type": "integer", "minimum": 1 },
+        "latest": { "type": "integer", "minimum": 0 },
         "target": { "$ref": "#/$defs/ArtifactTarget" },
         "copy": { "$ref": "#/$defs/ArtifactCopy" },
         "local": { "type": "string", "minLength": 1 },
         "path": { "type": "string", "minLength": 1 },
         "comments": { "type": "integer", "minimum": 0 },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "draft": { "$ref": "#/$defs/ArtifactDraft" },
+        "systems": {
+          "description": "The design systems that the draft holds, by id. The daemon refuses a 9th install.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArtifactId" },
+          "maxItems": 8
+        },
+        "live": { "type": "string", "minLength": 1 }
       },
-      "required": ["key", "name", "machine", "kind", "tier", "latest", "target", "copy", "local", "path", "comments", "updatedAt"],
+      "required": ["id", "name", "tickets", "machine", "latest", "target", "local", "comments", "updatedAt"],
+      "additionalProperties": false
+    },
+    "ArtifactNew": {
+      "description": "The body of POST /v1/artifacts. name is the name of the artifact, else the daemon makes one. title is the title of the artifact. tickets are the keys of the tickets that the artifact links to. project is the project of the artifact, else the project of the first ticket. kind makes the daemon write the starter files of that kind into the draft. noSystem leaves a page or canvas without the default design system. session and harness come from the agent that made the artifact. agent is the agent header of the call. The daemon makes the record, the draft folder and the link token. A taken name gives 409. A reserved name (pending, move, pull) gives 422.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+        "kind": {
+          "description": "The starter draft that the daemon writes into the draft folder: page (one HTML page), canvas, doc, or design-system.",
+          "enum": ["page", "canvas", "doc", "design-system"]
+        },
+        "noSystem": {
+          "description": "True makes a page or canvas with no default design system, even when the daemon has a default.",
+          "type": "boolean"
+        },
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string", "minLength": 1 }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ArtifactCreated": {
+      "description": "The answer of POST /v1/artifacts. artifact is the new row. draft is the absolute path of the draft folder on the machine of the daemon. live is the URL that shows the draft while the agent writes into it.",
+      "type": "object",
+      "properties": {
+        "artifact": { "$ref": "#/$defs/ArtifactRow" },
+        "draft": { "type": "string", "minLength": 1 },
+        "live": { "type": "string", "minLength": 1 }
+      },
+      "required": ["artifact", "draft", "live"],
+      "additionalProperties": false
+    },
+    "ArtifactInstall": {
+      "description": "The body of POST /v1/artifacts/{id}/systems. system is the id of a design system on the same daemon. A client resolves a name to an id first.",
+      "type": "object",
+      "properties": {
+        "system": { "$ref": "#/$defs/ArtifactId" }
+      },
+      "required": ["system"],
+      "additionalProperties": false
+    },
+    "ArtifactSettings": {
+      "description": "The default design system of the daemon. No designSystem field means no default. The system must have a saved version.",
+      "type": "object",
+      "properties": {
+        "designSystem": { "$ref": "#/$defs/ArtifactId" }
+      },
       "additionalProperties": false
     },
     "ArtifactsPage": {
-      "description": "The answer of GET /v1/artifacts. The rows are in the order of the key, then the name.",
+      "description": "The answer of GET /v1/artifacts. The rows are in the order of updatedAt, newest first, then id.",
       "type": "object",
       "properties": {
         "artifacts": { "type": "array", "items": { "$ref": "#/$defs/ArtifactRow" } }
@@ -82,13 +155,17 @@
         "files": { "type": "integer", "minimum": 1 },
         "bytes": { "type": "integer", "minimum": 0 },
         "tier": { "$ref": "#/$defs/ArtifactTier" },
-        "local": { "type": "string", "minLength": 1 }
+        "local": {
+          "description": "The stable version link /artifacts/<token>/v/<n>.",
+          "type": "string",
+          "minLength": 1
+        }
       },
       "required": ["n", "at", "by", "files", "bytes", "tier"],
       "additionalProperties": false
     },
     "ArtifactDetail": {
-      "description": "The answer of GET /v1/artifacts/{key}/{name}. versions lists each stored version, the newest first. copies lists the copies of the latest version.",
+      "description": "The answer of GET /v1/artifacts/{id}. versions lists each stored version, the newest first. copies lists the copies of the latest version.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
@@ -99,18 +176,21 @@
       "additionalProperties": false
     },
     "ArtifactPut": {
-      "description": "The body of POST /v1/artifacts/put. dir is an absolute path on the machine of the daemon. to is the target that the flag names. session and harness come from the agent that put the bundle. agent is the agent header of the call.",
+      "description": "The body of POST /v1/artifacts/put. With dir, the daemon stores that folder. dir is an absolute path on the machine of the daemon. With no dir, the daemon saves the draft of the artifact that id names, else of the artifact that name names. id, name or dir is needed. id names the artifact to add a version to; else the daemon takes the artifact that has name; else it makes a new artifact. title is the title of a new artifact. tickets are the keys of the tickets that the artifact links to. project is the project of a new artifact, else the project of the first ticket. to is the target that the flag names. session and harness come from the agent that put the bundle. agent is the agent header of the call.",
       "type": "object",
       "properties": {
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
         "dir": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
         "to": { "type": "string", "minLength": 1 },
         "session": { "type": "string", "minLength": 1 },
         "harness": { "type": "string", "minLength": 1 },
-        "agent": { "type": "string", "minLength": 1 }
+        "agent": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/ArtifactId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" }
       },
-      "required": ["key", "dir"],
+      "required": [],
       "additionalProperties": false
     },
     "ArtifactFile": {
@@ -124,7 +204,7 @@
       "additionalProperties": false
     },
     "ArtifactNext": {
-      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet, read_with_mcp when the agent reads a Claude page with the claude-artifacts MCP and then runs pull again with the folder. link is the link of the copy. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. save_to is the folder where the agent saves the files of a read. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. key and name are the artifact, for the pending list.",
+      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet, read_with_mcp when the agent reads a Claude page with the claude-artifacts MCP and then runs pull again with the folder. link is the link of the copy. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. save_to is the folder where the agent saves the files of a read. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. id is the artifact, for the pending list.",
       "type": "object",
       "properties": {
         "next": { "type": "string", "enum": ["done", "refused", "publish_with_mcp", "wrong_account", "waiting", "read_with_mcp"] },
@@ -141,14 +221,13 @@
         "project": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
         "stored": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
         "unchecked": { "type": "boolean" },
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
-        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
+        "id": { "$ref": "#/$defs/ArtifactId" }
       },
       "required": ["next"],
       "additionalProperties": false
     },
     "ArtifactAnswer": {
-      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{key}/{name}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next.",
+      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{id}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
@@ -159,32 +238,28 @@
       "additionalProperties": false
     },
     "ArtifactFrame": {
-      "description": "The frame of the daemon on its WebSocket after each change of an artifact.",
+      "description": "The frame of the daemon on its WebSocket after each change of an artifact. id is the artifact and tickets its ticket keys. draft is true when only the draft changed.",
       "type": "object",
       "properties": {
         "type": { "const": "artifact" },
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
-        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
+        "id": { "$ref": "#/$defs/ArtifactId" },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "draft": { "type": "boolean" }
       },
-      "required": ["type", "key", "name"],
+      "required": ["type", "id", "tickets"],
       "additionalProperties": false
     },
     "ArtifactTargets": {
-      "description": "The project targets that the app pushes to each daemon (GET and PUT /v1/artifact-targets). projects maps a project key to a target. trebi is true when the trebi CLI is installed on the machine.",
+      "description": "The project targets that the app pushes to each daemon (GET and PUT /v1/artifact-targets). projects maps a project key to a target.",
       "type": "object",
       "properties": {
-        "projects": {
-          "type": "object",
-          "additionalProperties": { "$ref": "#/$defs/ArtifactTarget" },
-          "maxProperties": 500
-        },
-        "trebi": { "type": "boolean" }
+        "projects": { "type": "object", "additionalProperties": { "$ref": "#/$defs/ArtifactTarget" }, "maxProperties": 500 }
       },
-      "required": ["projects", "trebi"],
+      "required": ["projects"],
       "additionalProperties": false
     },
     "ArtifactLink": {
-      "description": "The body of POST /v1/artifacts/{key}/{name}/link: the agent reports the publish that it made on claude.ai. claude is the slug of the claude.ai artifact. version is the version of the bundle that it published. account is the name of the Claude account that published. bundle is true when the agent published one bundle file of a static copy, not the files. session and harness name the agent session that published.",
+      "description": "The body of POST /v1/artifacts/{id}/link: the agent reports the publish that it made on claude.ai. claude is the slug of the claude.ai artifact. version is the version of the bundle that it published. account is the name of the Claude account that published. bundle is true when the agent published one bundle file of a static copy, not the files. session and harness name the agent session that published.",
       "type": "object",
       "properties": {
         "claude": { "type": "string", "minLength": 1 },
@@ -198,7 +273,7 @@
       "additionalProperties": false
     },
     "ArtifactPending": {
-      "description": "The answer of GET /v1/artifacts/pending: the artifacts that wait for a Claude session. items is the next step of each waiting artifact, in the order of the key, then the name.",
+      "description": "The answer of GET /v1/artifacts/pending: the artifacts that wait for a Claude session. items is the next step of each waiting artifact, in the Recent order: newest first, then id.",
       "type": "object",
       "properties": {
         "items": { "type": "array", "items": { "$ref": "#/$defs/ArtifactNext" } }
@@ -207,13 +282,12 @@
       "additionalProperties": false
     },
     "ArtifactMove": {
-      "description": "The body of a move: to is the new target. project moves each artifact of a project; key and name move one artifact.",
+      "description": "The body of a move: to is the new target. project moves each artifact of a project; id moves one artifact.",
       "type": "object",
       "properties": {
         "to": { "$ref": "#/$defs/ArtifactTarget" },
         "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
-        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" }
+        "id": { "$ref": "#/$defs/ArtifactId" }
       },
       "required": ["to"],
       "additionalProperties": false
@@ -229,17 +303,18 @@
       "additionalProperties": false
     },
     "ArtifactPull": {
-      "description": "The body of a pull: link is the claude.ai page, key the ticket, name the artifact (the default comes from the page), dir the folder where the agent saved the files (the second call), session and harness the agent session.",
+      "description": "The body of a pull: link is the claude.ai page, id the artifact, name the artifact (the default comes from the page), tickets the keys of the tickets that it links to, dir the folder where the agent saved the files (the second call), session and harness the agent session.",
       "type": "object",
       "properties": {
         "link": { "type": "string", "minLength": 1 },
-        "key": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$" },
         "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
         "dir": { "type": "string", "minLength": 1 },
         "session": { "type": "string", "minLength": 1 },
-        "harness": { "type": "string", "minLength": 1 }
+        "harness": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/ArtifactId" },
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 }
       },
-      "required": ["link", "key"],
+      "required": ["link"],
       "additionalProperties": false
     },
     "SessionAccount": {
@@ -252,6 +327,26 @@
         "at": { "type": "string", "format": "date-time" }
       },
       "required": ["session", "account", "source", "at"],
+      "additionalProperties": false
+    },
+    "ArtifactId": {
+      "description": "The id of an artifact: a slug of its name, then a hyphen and four characters of 0-9 and a-z (no i, l, o, u).",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+    },
+    "Key": {
+      "description": "The key of a ticket in the tracker, for example ACME-142.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*-[0-9]+$"
+    },
+    "ArtifactTickets": {
+      "description": "The body of POST /v1/artifacts/{id}/tickets: add and remove are the keys of the tickets that the artifact links to or stops linking to. At least one of the two is needed.",
+      "type": "object",
+      "properties": {
+        "add": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "remove": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 }
+      },
+      "minProperties": 1,
       "additionalProperties": false
     }
   }

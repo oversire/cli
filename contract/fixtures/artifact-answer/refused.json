@@ -1,11 +1,12 @@
 {
   "artifact": {
-    "key": "ACME-142",
     "name": "flow",
     "machine": "mbp",
     "kind": "react",
     "tier": "C",
-    "uses": ["claude.use"],
+    "uses": [
+      "claude.use"
+    ],
     "latest": 1,
     "target": "mac",
     "copy": {
@@ -18,7 +19,13 @@
     "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
     "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.flow/1",
     "comments": 0,
-    "updatedAt": "2026-12-17T12:05:00Z"
+    "updatedAt": "2026-12-17T12:05:00Z",
+    "id": "flow-9x3m",
+    "tickets": [
+      "ACME-142"
+    ],
+    "project": "ACME",
+    "title": "Flow"
   },
   "version": 1,
   "next": {

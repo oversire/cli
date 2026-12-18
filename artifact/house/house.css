@@ -1,0 +1,209 @@
+/* The house style of an OverSire artifact. The daemon copies this file into each page and canvas draft. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap");
+
+/* The parts that do not change with the theme. */
+:root {
+	--os-font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--os-font-head: "Space Grotesk", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--os-step--1: 0.83rem;
+	--os-step-1: 1rem;
+	--os-step-2: 1.25rem;
+	--os-step-3: 1.56rem;
+	--os-step-4: 1.95rem;
+	--os-step-5: 2.44rem;
+	--os-space-1: 4px;
+	--os-space-2: 8px;
+	--os-space-3: 12px;
+	--os-space-4: 16px;
+	--os-space-5: 24px;
+	--os-space-6: 32px;
+	--os-space-7: 48px;
+	--os-space-8: 64px;
+	--os-radius: 10px;
+
+	--t-radius: var(--os-radius);
+	--t-font-sans: var(--os-font-body);
+	--t-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Dark is the default. The runtime sets data-theme on <html>, so :root alone loses to :root[data-theme="dark"]. */
+:root,
+:root[data-theme="dark"] {
+	color-scheme: dark;
+
+	--os-ground: oklch(0.165 0.012 262);
+	--os-ink: oklch(0.955 0.006 262);
+	--os-muted: oklch(0.70 0.018 258);
+	--os-line: oklch(0.28 0.016 260);
+	--os-accent: oklch(0.74 0.125 245);
+	--os-accent-2: oklch(0.80 0.12 165);
+	--os-ok: oklch(0.78 0.155 158);
+	--os-warn: oklch(0.82 0.135 80);
+	--os-bad: oklch(0.70 0.17 25);
+
+	--t-background: var(--os-ground);
+	--t-foreground: var(--os-ink);
+	--t-panel: color-mix(in oklch, var(--os-ground), var(--os-ink) 5%);
+	--t-muted: color-mix(in oklch, var(--os-ground), var(--os-ink) 9%);
+	--t-muted-foreground: var(--os-muted);
+	--t-text-faint: var(--os-muted);
+	--t-accent: color-mix(in oklch, var(--os-ground), var(--os-ink) 12%);
+	--t-accent-soft: color-mix(in oklch, var(--os-accent) 18%, transparent);
+	--t-primary: var(--os-accent);
+	--t-primary-foreground: var(--os-ground);
+	--t-border: var(--os-line);
+	--t-border-strong: color-mix(in oklch, var(--os-line), var(--os-ink) 25%);
+	--t-border-soft: color-mix(in oklch, var(--os-line), var(--os-ground) 50%);
+	--t-run: var(--os-accent-2);
+	--t-ok: var(--os-ok);
+	--t-wait: var(--os-warn);
+	--t-fail: var(--os-bad);
+	--t-idle: var(--os-muted);
+	--t-overlay-shadow: 0 8px 24px oklch(0 0 0 / 0.45);
+
+	--t-chart-1: var(--os-accent);
+	--t-chart-2: var(--os-accent-2);
+	--t-chart-3: var(--os-ok);
+	--t-chart-4: var(--os-warn);
+	--t-chart-5: var(--os-bad);
+	--t-chart-6: var(--os-muted);
+	--t-chart-7: color-mix(in oklch, var(--os-accent) 70%, var(--os-ink));
+	--t-chart-8: color-mix(in oklch, var(--os-accent-2) 70%, var(--os-ink));
+}
+
+/* The two light blocks must stay identical. */
+:root[data-theme="light"] {
+	color-scheme: light;
+
+	--os-ground: oklch(0.985 0.003 262);
+	--os-ink: oklch(0.21 0.02 262);
+	--os-muted: oklch(0.48 0.025 258);
+	--os-line: oklch(0.90 0.008 260);
+	--os-accent: oklch(0.52 0.16 248);
+	--os-accent-2: oklch(0.60 0.12 168);
+	--os-ok: oklch(0.60 0.13 158);
+	--os-warn: oklch(0.66 0.14 75);
+	--os-bad: oklch(0.58 0.19 25);
+
+	--t-background: var(--os-ground);
+	--t-foreground: var(--os-ink);
+	--t-panel: color-mix(in oklch, var(--os-ground), var(--os-ink) 5%);
+	--t-muted: color-mix(in oklch, var(--os-ground), var(--os-ink) 9%);
+	--t-muted-foreground: var(--os-muted);
+	--t-text-faint: var(--os-muted);
+	--t-accent: color-mix(in oklch, var(--os-ground), var(--os-ink) 12%);
+	--t-accent-soft: color-mix(in oklch, var(--os-accent) 18%, transparent);
+	--t-primary: var(--os-accent);
+	--t-primary-foreground: var(--os-ground);
+	--t-border: var(--os-line);
+	--t-border-strong: color-mix(in oklch, var(--os-line), var(--os-ink) 25%);
+	--t-border-soft: color-mix(in oklch, var(--os-line), var(--os-ground) 50%);
+	--t-run: var(--os-accent-2);
+	--t-ok: var(--os-ok);
+	--t-wait: var(--os-warn);
+	--t-fail: var(--os-bad);
+	--t-idle: var(--os-muted);
+	--t-overlay-shadow: 0 8px 24px oklch(0.25 0.04 262 / 0.14);
+
+	--t-chart-1: var(--os-accent);
+	--t-chart-2: var(--os-accent-2);
+	--t-chart-3: var(--os-ok);
+	--t-chart-4: var(--os-warn);
+	--t-chart-5: var(--os-bad);
+	--t-chart-6: var(--os-muted);
+	--t-chart-7: color-mix(in oklch, var(--os-accent) 70%, var(--os-ink));
+	--t-chart-8: color-mix(in oklch, var(--os-accent-2) 70%, var(--os-ink));
+}
+
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme="dark"]) {
+		color-scheme: light;
+
+		--os-ground: oklch(0.985 0.003 262);
+		--os-ink: oklch(0.21 0.02 262);
+		--os-muted: oklch(0.48 0.025 258);
+		--os-line: oklch(0.90 0.008 260);
+		--os-accent: oklch(0.52 0.16 248);
+		--os-accent-2: oklch(0.60 0.12 168);
+		--os-ok: oklch(0.60 0.13 158);
+		--os-warn: oklch(0.66 0.14 75);
+		--os-bad: oklch(0.58 0.19 25);
+
+		--t-background: var(--os-ground);
+		--t-foreground: var(--os-ink);
+		--t-panel: color-mix(in oklch, var(--os-ground), var(--os-ink) 5%);
+		--t-muted: color-mix(in oklch, var(--os-ground), var(--os-ink) 9%);
+		--t-muted-foreground: var(--os-muted);
+		--t-text-faint: var(--os-muted);
+		--t-accent: color-mix(in oklch, var(--os-ground), var(--os-ink) 12%);
+		--t-accent-soft: color-mix(in oklch, var(--os-accent) 18%, transparent);
+		--t-primary: var(--os-accent);
+		--t-primary-foreground: var(--os-ground);
+		--t-border: var(--os-line);
+		--t-border-strong: color-mix(in oklch, var(--os-line), var(--os-ink) 25%);
+		--t-border-soft: color-mix(in oklch, var(--os-line), var(--os-ground) 50%);
+		--t-run: var(--os-accent-2);
+		--t-ok: var(--os-ok);
+		--t-wait: var(--os-warn);
+		--t-fail: var(--os-bad);
+		--t-idle: var(--os-muted);
+		--t-overlay-shadow: 0 8px 24px oklch(0.25 0.04 262 / 0.14);
+
+		--t-chart-1: var(--os-accent);
+		--t-chart-2: var(--os-accent-2);
+		--t-chart-3: var(--os-ok);
+		--t-chart-4: var(--os-warn);
+		--t-chart-5: var(--os-bad);
+		--t-chart-6: var(--os-muted);
+		--t-chart-7: color-mix(in oklch, var(--os-accent) 70%, var(--os-ink));
+		--t-chart-8: color-mix(in oklch, var(--os-accent-2) 70%, var(--os-ink));
+	}
+}
+
+/* The base of each page. */
+html {
+	font-family: var(--os-font-body);
+	font-size: var(--os-step-1);
+	line-height: 1.5;
+	background: var(--os-ground);
+	color: var(--os-ink);
+	-webkit-text-size-adjust: 100%;
+}
+body {
+	margin: 0;
+}
+h1, h2, h3, h4, h5, h6 {
+	font-family: var(--os-font-head);
+	line-height: 1.15;
+}
+h1 { font-size: var(--os-step-4); }
+h2 { font-size: var(--os-step-3); }
+h3 { font-size: var(--os-step-2); }
+h4, h5, h6 { font-size: var(--os-step-1); }
+a { color: var(--os-accent); }
+button, input, select, textarea {
+	font: inherit;
+	color: inherit;
+}
+img, svg, video {
+	max-width: 100%;
+	height: auto;
+}
+
+/* A focus ring that stays visible on each control. */
+:focus-visible {
+	outline: 2px solid var(--os-accent);
+	outline-offset: 2px;
+}
+
+/* Less motion when the user asks for it. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}

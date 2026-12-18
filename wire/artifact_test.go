@@ -19,6 +19,9 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactMove](t, "artifact-move")
 	roundTrip[ArtifactMoveResult](t, "artifact-move-result")
 	roundTrip[ArtifactPull](t, "artifact-pull")
+	roundTrip[ArtifactTickets](t, "artifact-tickets")
+	roundTrip[ArtifactNew](t, "artifact-new")
+	roundTrip[ArtifactCreated](t, "artifact-created")
 }
 
 func TestCheckAccountName(t *testing.T) {
@@ -41,12 +44,12 @@ func TestCheckAccountName(t *testing.T) {
 }
 
 func TestParseArtifactTarget(t *testing.T) {
-	for _, s := range []string{"mac", "trebi", "claude", "claude:btd"} {
+	for _, s := range []string{"mac", "claude", "claude:btd"} {
 		if _, _, err := ParseArtifactTarget(s); err != nil {
 			t.Errorf("%q: %v", s, err)
 		}
 	}
-	for _, s := range []string{"claude:", "claude:BTD", "claude:login", "cloud", ""} {
+	for _, s := range []string{"claude:", "claude:BTD", "claude:login", "cloud", "", "trebi"} {
 		if _, _, err := ParseArtifactTarget(s); err == nil {
 			t.Errorf("%q: no error", s)
 		}
@@ -54,5 +57,12 @@ func TestParseArtifactTarget(t *testing.T) {
 	kind, account, err := ParseArtifactTarget("claude:btd")
 	if err != nil || kind != "claude" || account != "btd" {
 		t.Errorf("claude:btd gave %q %q %v", kind, account, err)
+	}
+}
+
+func TestParseArtifactTargetRefusesTrebi(t *testing.T) {
+	_, _, err := ParseArtifactTarget("trebi")
+	if err == nil || !strings.Contains(err.Error(), "mac, claude or claude:<name>") {
+		t.Errorf("trebi: %v", err)
 	}
 }

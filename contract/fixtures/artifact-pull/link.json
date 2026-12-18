@@ -1,4 +1,7 @@
 {
   "link": "https://claude.ai/artifact/9f2c1a",
-  "key": "ACME-142"
+  "tickets": [
+    "ACME-142"
+  ],
+  "id": "acme-142-7k2q"
 }

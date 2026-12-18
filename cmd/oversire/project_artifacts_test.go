@@ -34,7 +34,7 @@ func TestProjectArtifactsCommand(t *testing.T) {
 		t.Fatalf("got\n%s", out)
 	}
 
-	for to, want := range map[string]string{"mac": "mac", "trebi": "trebi", "none": "none", "claude:btd": "claude:btd"} {
+	for to, want := range map[string]string{"mac": "mac", "none": "none", "claude:btd": "claude:btd"} {
 		if err := c.dispatch(context.Background(), []string{"project", "artifacts", "--project", "ACME", "--to", to}); err != nil {
 			t.Fatal(err)
 		}
@@ -52,10 +52,16 @@ func TestProjectArtifactsCommand(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	// An app that refuses stops with exit 1.
-	answerWith(app, wire.AppCallFailed, "to is mac, claude:<name>, trebi or none.", "")
-	err := c.dispatch(context.Background(), []string{"project", "artifacts", "ACME", "--to", "trebi"})
+	answerWith(app, wire.AppCallFailed, "to is mac, claude:<name> or none.", "")
+	err := c.dispatch(context.Background(), []string{"project", "artifacts", "ACME", "--to", "claude:btd"})
 	if exitCode(err) != 1 {
 		t.Fatal(err)
+	}
+	// Trebi is no longer a target: the command stops before the app.
+	calls := app.count()
+	err = c.dispatch(context.Background(), []string{"project", "artifacts", "ACME", "--to", "trebi"})
+	if exitCode(err) != 2 || app.count() != calls {
+		t.Fatalf("trebi: %v (calls %d)", err, app.count())
 	}
 }
 

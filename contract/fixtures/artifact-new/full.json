@@ -1,0 +1,11 @@
+{
+  "name": "onboarding-canvas",
+  "title": "Onboarding flow",
+  "tickets": [
+    "ACME-142"
+  ],
+  "project": "ACME",
+  "session": "s1",
+  "harness": "claude",
+  "agent": "claude"
+}

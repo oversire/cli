@@ -11,18 +11,18 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// checkArtifactTarget validates the --to of `oversire project artifacts`: mac, trebi, none, or claude:<name>
+// checkArtifactTarget validates the --to of `oversire project artifacts`: mac, none, or claude:<name>
 // with a valid account name. A bare claude is a kind, not a target.
 func checkArtifactTarget(to string) error {
 	switch to {
-	case "mac", "trebi", "none":
+	case "mac", "none":
 		return nil
 	}
 	if to == "claude" {
-		return errors.New("--to is mac, claude:<name>, trebi or none")
+		return errors.New("--to is mac, claude:<name> or none")
 	}
 	if _, _, err := wire.ParseArtifactTarget(to); err != nil {
-		return errors.New("--to is mac, claude:<name>, trebi or none")
+		return errors.New("--to is mac, claude:<name> or none")
 	}
 	return nil
 }
@@ -32,7 +32,7 @@ func checkArtifactTarget(to string) error {
 func (c *cli) projectArtifacts(ctx context.Context, args []string) error {
 	f := newAppFlags("project artifacts")
 	var to string
-	f.fs.StringVar(&to, "to", "", "mac, claude:<name>, trebi or none; sets the target")
+	f.fs.StringVar(&to, "to", "", "mac, claude:<name> or none; sets the target")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(projectUsage, err)

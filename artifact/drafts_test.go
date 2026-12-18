@@ -1,0 +1,476 @@
+package artifact
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/trebi-ai/trebi-artifacts"
+	"github.com/trebi-ai/trebi-artifacts/dirstore"
+	"github.com/trebi-ai/trebi-artifacts/elements"
+
+	"github.com/oversire/cli/wire"
+)
+
+// newArtifact makes an artifact with a name and gives its record.
+func newArtifact(t *testing.T, e *env, name string) wire.ArtifactCreated {
+	t.Helper()
+	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: name, Title: "Title " + name, Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// draftWrite writes a file into the draft folder of an artifact.
+func draftWrite(t *testing.T, dir, name, body string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewMakesDraftAndRecord(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "onboarding")
+	rec := out.Artifact
+	if rec.Latest != 0 || rec.Live == "" || rec.Copy != nil || rec.Draft != nil {
+		t.Fatalf("row %+v", rec)
+	}
+	info, err := os.Stat(out.Draft)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("draft folder %v %v", info, err)
+	}
+	if len(e.events.of("artifact.created")) != 1 {
+		t.Fatal("no artifact.created event")
+	}
+	// The daemon drops a row that events.Normalize refuses: the id must be <source>:<native id>.
+	if bad := e.events.badRows(); len(bad) != 0 {
+		t.Fatalf("the daemon would drop the row: %v", bad)
+	}
+	if len(e.frames.got) != 1 || e.frames.got[0].ID != rec.ID {
+		t.Fatalf("frames %+v", e.frames.got)
+	}
+}
+
+// TestNewWithKindWritesStarter (OVERSIRE-982): a kind makes the daemon write the starter files, and the event
+// names the kind. An unknown kind makes no artifact.
+func TestNewWithKindWritesStarter(t *testing.T) {
+	e := newEnv(t, 0)
+	out, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "flow", Title: "Flow", Kind: "canvas", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"canvas.json", "trebi.json", "house.css"} {
+		if _, err := os.Stat(filepath.Join(out.Draft, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	rows := e.events.of("artifact.created")
+	if len(rows) != 1 || !strings.Contains(string(rows[0].Payload), `"kind":"canvas"`) {
+		t.Fatalf("events %+v", rows)
+	}
+	plain := newArtifact(t, e, "plain")
+	if _, err := os.Stat(filepath.Join(plain.Draft, "index.html")); err == nil {
+		t.Error("an artifact with no kind got a starter")
+	}
+	if _, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "poster", Kind: "poster"}); err == nil || !strings.Contains(err.Error(), "unknown artifact kind") {
+		t.Fatalf("an unknown kind gave %v", err)
+	}
+	if len(e.events.of("artifact.created")) != 2 {
+		t.Fatalf("an unknown kind wrote an event: %+v", e.events.of("artifact.created"))
+	}
+}
+
+func TestNewRefusesTakenName(t *testing.T) {
+	e := newEnv(t, 0)
+	first := newArtifact(t, e, "plan")
+	_, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "plan"})
+	if err == nil || !strings.Contains(err.Error(), first.Artifact.ID) {
+		t.Fatalf("a taken name gave %v", err)
+	}
+	if _, err := e.svc.New(context.Background(), wire.ArtifactNew{Name: "pending"}); err == nil {
+		t.Fatal("a reserved name gave no error")
+	}
+}
+
+func TestPutWithoutDirSavesDraft(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "draft-page")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	ans := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if ans.Version != 1 || ans.Artifact.Latest != 1 {
+		t.Fatalf("answer %+v", ans)
+	}
+	events := e.events.of("artifact.saved")
+	if len(events) != 1 || !strings.Contains(string(events[0].Payload), `"from":"draft"`) {
+		t.Fatalf("events %+v", events)
+	}
+	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Second", 1))
+	ans = e.put(wire.ArtifactPut{Name: "draft-page", Agent: "claude"})
+	if ans.Version != 2 || ans.Artifact.ID != out.Artifact.ID {
+		t.Fatalf("answer %+v", ans)
+	}
+}
+
+func TestPutDirReplacesDraft(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "from-folder")
+	dir := bundle(t, map[string]string{"index.html": plainHTML})
+	ans := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Dir: dir, Agent: "claude"})
+	if ans.Version != 1 {
+		t.Fatalf("answer %+v", ans)
+	}
+	raw, err := os.ReadFile(filepath.Join(out.Draft, "index.html"))
+	if err != nil || string(raw) != plainHTML {
+		t.Fatalf("draft %q %v", raw, err)
+	}
+	entries, err := os.ReadDir(e.root + "/drafts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), ".old-") || strings.HasPrefix(en.Name(), ".draft-") {
+			t.Fatalf("a temp folder stays: %s", en.Name())
+		}
+	}
+}
+
+func TestPutDraftCanvasNotReady(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "canvas")
+	draftWrite(t, out.Draft, "trebi.json", `{"type":"canvas"}`)
+	draftWrite(t, out.Draft, "canvas.json", `{"boards":{"b.html":{"x":0,"y":0,"w":400,"h":300}}}`)
+	_, err := e.svc.Put(context.Background(), wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if err == nil {
+		t.Fatal("a canvas with no board file was stored")
+	}
+	rec, _ := e.svc.book.Get(out.Artifact.ID)
+	if len(rec.Versions) != 0 {
+		t.Fatalf("versions %+v", rec.Versions)
+	}
+	// The draft still serves: the viewer page and canvas.json answer 200, b.html answers 404.
+	l, err := e.svc.host.Link(context.Background(), out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
+	web := e.svc.Web()
+	for path, want := range map[string]int{"/a/" + cap + "/canvas.json": 200, "/a/" + cap + "/b.html": 404} {
+		w := httptest.NewRecorder()
+		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Errorf("%s: %d, want %d", path, w.Code, want)
+		}
+	}
+}
+
+func TestDraftStoreServesFolder(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "store")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	ctx := context.Background()
+	v, err := e.svc.store.Version(ctx, out.Artifact.ID+DraftSuffix, 1)
+	if err != nil || v.Title != "Title store" || v.Entry != "index.html" {
+		t.Fatalf("version %+v %v", v, err)
+	}
+	// A write shows on the next read.
+	draftWrite(t, out.Draft, "index.html", strings.Replace(plainHTML, "Preview", "Next", 1))
+	rc, f, err := e.svc.store.OpenFile(ctx, out.Artifact.ID+DraftSuffix, 1, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if f.SizeBytes == 0 {
+		t.Fatal("an empty file")
+	}
+	if _, ok, err := e.svc.store.LoadBuild(ctx, out.Artifact.ID+DraftSuffix, 1); err != nil || ok {
+		t.Fatalf("a draft has a build: %v %v", ok, err)
+	}
+	if err := e.svc.store.SaveBuild(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.Build{}); err == nil {
+		t.Fatal("a draft took a build")
+	}
+}
+
+func TestLiveWaitsForFirstFile(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "waiting")
+	token := rec(t, e, out).LinkToken
+	web := e.svc.Web()
+	w := httptest.NewRecorder()
+	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "Waiting for the first file of Title waiting") {
+		t.Fatalf("%d %s", w.Code, body)
+	}
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src /artifacts/"+token+"/events") {
+		t.Fatalf("csp %q", w.Header().Get("Content-Security-Policy"))
+	}
+	if !strings.Contains(body, "/artifacts/"+token+"/events") {
+		t.Fatalf("no reload URL: %s", body)
+	}
+	// Two HTML files and no index.html still wait.
+	draftWrite(t, out.Draft, "a.html", plainHTML)
+	draftWrite(t, out.Draft, "b.html", plainHTML)
+	w = httptest.NewRecorder()
+	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first file") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	// An index.html serves the host page.
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	w = httptest.NewRecorder()
+	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLiveHostPageHasReload(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "reload")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, `"reload":"/artifacts/`+token+`/events"`) {
+		t.Fatalf("no reload in the config: %s", body)
+	}
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "/artifacts/"+token+"/events") {
+		t.Fatalf("csp %q", w.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func rec(t *testing.T, e *env, out wire.ArtifactCreated) Record {
+	t.Helper()
+	r, ok := e.svc.book.Get(out.Artifact.ID)
+	if !ok {
+		t.Fatal("no record")
+	}
+	return r
+}
+
+func TestLiveCapLastsTwelveHours(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "cap")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	store, err := dirstore.New(filepath.Join(e.root, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := NewDraftStore(store, filepath.Join(e.root, "drafts"), nil)
+	ds.SetStoreDir(filepath.Join(e.root, "store"))
+	key, err := artifacts.LoadLinkKey(filepath.Join(e.root, "link.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := elements.New(elements.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := artifacts.NewHost(ds, key, artifacts.HostOptions{Now: clock, Elements: lib, Builds: ds})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	l, err := host.Link(ctx, out.Artifact.ID+DraftSuffix, 1, "owner", artifacts.DefaultLinkTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
+	now = now.Add(6 * time.Hour)
+	if _, _, _, err := host.OpenLink(ctx, cap, "index.html", artifacts.OpenOpts{}); err != nil {
+		t.Fatalf("the cap expired after 6 h: %v", err)
+	}
+	now = now.Add(7 * time.Hour)
+	if _, _, _, err := host.OpenLink(ctx, cap, "index.html", artifacts.OpenOpts{}); err == nil {
+		t.Fatal("the cap still opens after 13 h")
+	}
+}
+
+func sseData(t *testing.T, r io.Reader) (string, string) {
+	t.Helper()
+	sc := bufio.NewScanner(r)
+	event := ""
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "event: ") {
+			event = strings.TrimPrefix(line, "event: ")
+		}
+		if strings.HasPrefix(line, "data: ") {
+			return event, strings.TrimPrefix(line, "data: ")
+		}
+	}
+	t.Fatal("no data line")
+	return "", ""
+}
+
+func TestEventsStreamSendsChangedPaths(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "stream")
+	token := rec(t, e, out).LinkToken
+	srv := httptest.NewServer(e.svc.Web())
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("%d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		draftWrite(t, out.Draft, "b.html", plainHTML)
+	}()
+	event, data := sseData(t, res.Body)
+	if event != "files" || !strings.Contains(data, `"b.html"`) {
+		t.Fatalf("event %q data %q", event, data)
+	}
+	cancel()
+}
+
+func TestWatcherStopsWithoutClients(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "stop")
+	token := rec(t, e, out).LinkToken
+	srv := httptest.NewServer(e.svc.Web())
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		e.svc.hubs.mu.Lock()
+		n := len(e.svc.hubs.entries)
+		e.svc.hubs.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.svc.hubs.mu.Lock()
+	n := len(e.svc.hubs.entries)
+	e.svc.hubs.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the watcher stays: %d entries", n)
+	}
+	before := len(e.frames.got)
+	draftWrite(t, out.Draft, "b.html", plainHTML)
+	time.Sleep(600 * time.Millisecond)
+	if len(e.frames.got) != before {
+		t.Fatalf("a write with no viewer sent a frame: %d", len(e.frames.got)-before)
+	}
+}
+
+func TestDraftFrameThrottle(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "throttle")
+	token := rec(t, e, out).LinkToken
+	srv := httptest.NewServer(e.svc.Web())
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	for i := range 10 {
+		draftWrite(t, out.Draft, "f"+string(rune('0'+i))+".html", plainHTML)
+		time.Sleep(100 * time.Millisecond)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(draftFrames(e)) >= 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	got := draftFrames(e)
+	n := len(got)
+	if n != 2 {
+		t.Fatalf("draft frames %d, want 2", n)
+	}
+	for _, f := range got {
+		if f.ID != out.Artifact.ID {
+			t.Fatalf("frame %+v", f)
+		}
+	}
+}
+
+// draftFrames gives the frames of a change of a draft (the frame of artifact.created is not one).
+func draftFrames(e *env) []wire.ArtifactFrame {
+	e.frames.mu.Lock()
+	defer e.frames.mu.Unlock()
+	var got []wire.ArtifactFrame
+	for _, f := range e.frames.got {
+		if f.Draft {
+			got = append(got, f)
+		}
+	}
+	return got
+}
+
+func TestDraftCommentsOff(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "comments")
+	ctx := context.Background()
+	list, err := e.comments.List(ctx, out.Artifact.ID+DraftSuffix, 0, artifacts.CommentsListArgs{})
+	if err != nil || len(list) != 0 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	if _, err := e.comments.Add(ctx, out.Artifact.ID+DraftSuffix, 1, artifacts.CommentsAddArgs{Text: "hi"}); err != artifacts.ErrForbidden {
+		t.Fatalf("add gave %v", err)
+	}
+}
+
+func TestRowLiveOnlyWithDraft(t *testing.T) {
+	e := newEnv(t, 0)
+	// A record with no draft folder has no live link.
+	if err := e.svc.book.Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := e.svc.book.Get("orphan-7k2q")
+	row := e.svc.row(rec)
+	if row.Live != "" || row.Draft != nil {
+		t.Fatalf("row %+v", row)
+	}
+}
+
+func TestStableLinkWithoutVersionGoesLive(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "nover")
+	token := rec(t, e, out).LinkToken
+	w := httptest.NewRecorder()
+	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token, nil))
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/artifacts/"+token+"/live" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+}
