@@ -1,0 +1,53 @@
+{
+  "artifact": {
+    "name": "flow",
+    "machine": "mbp",
+    "kind": "html",
+    "tier": "A",
+    "latest": 1,
+    "target": "claude:btd",
+    "copy": {
+      "target": "claude:btd",
+      "state": "waiting",
+      "version": 1,
+      "reason": "Waiting for the agent to read the Design canvas with the claude-artifacts MCP.",
+      "at": "2026-12-17T13:10:00Z"
+    },
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.flow/1",
+    "comments": 0,
+    "updatedAt": "2026-12-17T13:10:00Z",
+    "id": "flow-9x3m",
+    "tickets": [
+      "ACME-142"
+    ],
+    "project": "ACME",
+    "title": "Flow"
+  },
+  "version": 1,
+  "next": {
+    "next": "read_with_mcp",
+    "tool": "read_artifact",
+    "save_to": "/Users/fritz/.local/share/oversire/artifacts/pull/acme-142.flow/9f2c1a",
+    "then": "oversire artifact pull https://claude.ai/artifact/9f2c1a --ticket ACME-142 --name flow --dir /Users/fritz/.local/share/oversire/artifacts/pull/acme-142.flow/9f2c1a",
+    "steps": [
+      {
+        "tool": "list_files",
+        "note": "The artifact is a Design canvas: read_artifact does not serve it. Start with its files."
+      },
+      {
+        "tool": "read_file",
+        "for": "each file",
+        "save_as": "<save_to>/<path>"
+      },
+      {
+        "tool": "list_assets"
+      },
+      {
+        "tool": "read_asset",
+        "for": "each upload",
+        "save_as": "<save_to>/assets/blob-<id>"
+      }
+    ]
+  }
+}

@@ -283,8 +283,20 @@
       "required": ["as", "path"],
       "additionalProperties": false
     },
+    "ArtifactReadStep": {
+      "description": "One step of a read that takes more than one MCP call (a Claude Design canvas is made from a type, which read_artifact does not serve). tool is the tool of the claude-artifacts MCP. for is what the step repeats over: each file, or each upload. save_as is where the agent saves what it reads: a path pattern with the keys of ArtifactNext in angle brackets, such as <save_to>/<path> or <save_to>/assets/blob-<id>. note is a line for the agent.",
+      "type": "object",
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "for": { "type": "string", "enum": ["each file", "each upload"] },
+        "save_as": { "type": "string", "minLength": 1 },
+        "note": { "type": "string", "minLength": 1 }
+      },
+      "required": ["tool"],
+      "additionalProperties": false
+    },
     "ArtifactNext": {
-      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet, read_with_mcp when the agent reads a Claude page with the claude-artifacts MCP and then runs pull again with the folder. link is the link of the copy; for This Mac it is the stable link /artifacts/<token>. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. save_to is the folder where the agent saves the files of a read. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. id is the artifact, for the pending list.",
+      "description": "What the agent does next. next is done when the artifact is published, refused when the target cannot take this format, publish_with_mcp when the agent publishes to a Claude account with the claude-artifacts MCP, wrong_account when the Claude session runs another account than the target, waiting when no Claude session can publish yet, read_with_mcp when the agent reads a Claude page with the claude-artifacts MCP and then runs pull again with the folder. link is the link of the copy; for This Mac it is the stable link /artifacts/<token>. reason is the reason of a refusal or of a wait. account is the name of the Claude account of the publish; unchecked is true when the daemon could not check the account of the session. tool and files are the MCP call: files names each file as claude.ai gets it and where it is on the machine. steps are the calls of a read that takes more than one tool (a Claude Design canvas): the agent runs them in order in place of tool; tool stays for an agent that does not read steps. slug and base_version are the claude.ai artifact to update. then is the command that the agent runs after the publish. save_to is the folder where the agent saves the files of a read. session and project are the account names of the Claude session and of the project target on a wrong_account. stored is the version that the daemon kept. id is the artifact, for the pending list.",
       "type": "object",
       "properties": {
         "next": { "type": "string", "enum": ["done", "refused", "publish_with_mcp", "wrong_account", "waiting", "read_with_mcp"] },
@@ -293,6 +305,7 @@
         "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
         "tool": { "type": "string", "minLength": 1 },
         "files": { "type": "array", "items": { "$ref": "#/$defs/ArtifactFile" }, "minItems": 1, "maxItems": 512 },
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/ArtifactReadStep" }, "minItems": 1, "maxItems": 512 },
         "slug": { "type": "string", "minLength": 1 },
         "base_version": { "type": "string", "pattern": "^v[1-9][0-9]*$" },
         "then": { "type": "string", "minLength": 1 },

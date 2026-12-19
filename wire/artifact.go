@@ -136,7 +136,7 @@ type ArtifactShareNew struct {
 
 // ArtifactSharesPage is the answer of GET /v1/artifacts/{token}/shares (artifact.json ArtifactSharesPage).
 type ArtifactSharesPage struct {
-	Shares []ArtifactShare         `json:"shares"`
+	Shares []ArtifactShare          `json:"shares"`
 	Scopes []ArtifactShareScopeInfo `json:"scopes"`
 }
 
@@ -160,24 +160,33 @@ type ArtifactFile struct {
 	Path string `json:"path"`
 }
 
+// ArtifactReadStep is one step of a read that takes more than one MCP call (artifact.json ArtifactReadStep).
+type ArtifactReadStep struct {
+	Tool   string `json:"tool"`
+	For    string `json:"for,omitempty"`
+	SaveAs string `json:"save_as,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
 // ArtifactNext tells what the agent does next (artifact.json ArtifactNext).
 type ArtifactNext struct {
-	Next        string         `json:"next"`
-	Link        string         `json:"link,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	Account     string         `json:"account,omitempty"`
-	Tool        string         `json:"tool,omitempty"`
-	Files       []ArtifactFile `json:"files,omitempty"`
-	Slug        string         `json:"slug,omitempty"`
-	BaseVersion string         `json:"base_version,omitempty"`
-	Then        string         `json:"then,omitempty"`
-	SaveTo      string         `json:"save_to,omitempty"`
-	Session     string         `json:"session,omitempty"`
-	Project     string         `json:"project,omitempty"`
-	Stored      string         `json:"stored,omitempty"`
-	Unchecked   bool           `json:"unchecked,omitempty"`
-	ID          string         `json:"id,omitempty"`
-	Name        string         `json:"name,omitempty"`
+	Next        string             `json:"next"`
+	Link        string             `json:"link,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
+	Account     string             `json:"account,omitempty"`
+	Tool        string             `json:"tool,omitempty"`
+	Files       []ArtifactFile     `json:"files,omitempty"`
+	Steps       []ArtifactReadStep `json:"steps,omitempty"`
+	Slug        string             `json:"slug,omitempty"`
+	BaseVersion string             `json:"base_version,omitempty"`
+	Then        string             `json:"then,omitempty"`
+	SaveTo      string             `json:"save_to,omitempty"`
+	Session     string             `json:"session,omitempty"`
+	Project     string             `json:"project,omitempty"`
+	Stored      string             `json:"stored,omitempty"`
+	Unchecked   bool               `json:"unchecked,omitempty"`
+	ID          string             `json:"id,omitempty"`
+	Name        string             `json:"name,omitempty"`
 }
 
 // ArtifactAnswer is the answer of POST /v1/artifacts/put and of the publish route.
