@@ -393,6 +393,25 @@ func TestArtifactPutPrintsNext(t *testing.T) {
 	}
 }
 
+func TestArtifactPutPrintsWarnings(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	errs := &bytes.Buffer{}
+	c.errOut = errs
+	artifactDaemon(t, c, "warnings", &wire.ArtifactPut{})
+	if err := c.artifact(context.Background(), []string{"put", "ACME-142", t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	var next wire.ArtifactNext
+	if err := json.Unmarshal(out.Bytes(), &next); err != nil || next.Next != "done" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	want := "Saved onboarding-canvas v2 of ACME-142. Target: This Mac.\n" +
+		"Warning: dialog.html: the board has a script and no is_interactive. Set \"is_interactive\": true when its controls work.\n"
+	if got := errs.String(); got != want {
+		t.Fatalf("stderr %q", got)
+	}
+}
+
 func TestArtifactPutPrintsJSON(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.errOut = &bytes.Buffer{}

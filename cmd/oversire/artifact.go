@@ -510,6 +510,10 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
+	// The warnings of the check do not stop the save. The agent reads each one and puts again.
+	for _, w := range ans.Warnings {
+		fmt.Fprintf(c.stderr(), "Warning: %s\n", w)
+	}
 	switch ans.Next.Next {
 	case "refused", "waiting", "wrong_account":
 		if ans.Next.Reason != "" {
