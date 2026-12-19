@@ -1207,6 +1207,28 @@ func TestResolveTool(t *testing.T) {
 	}
 }
 
+func TestAcceptedRunGetsNoRestart(t *testing.T) {
+	r := newRig(t, nil)
+	rn := run("vr_restart", "krestart", wire.VerifyQueued, t0)
+	env := []string{"PATH=/usr/bin", "NO_RESTART=0"}
+	if err := r.b.Accept(context.Background(), rn, []string{"go", "test"}, env, "", "", func() {}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.finish(t, rn.ID)
+	got := r.runner.specs[0].Env
+	// The NO_RESTART of the caller gives one entry, and its value is 1.
+	if n := envCount(got, "NO_RESTART"); n != 1 || envValue(got, "NO_RESTART") != "1" {
+		t.Fatalf("NO_RESTART entries %d in the env of the run %v", n, got)
+	}
+	if n := envCount(got, "OVERSIRE_VERIFY_RUN"); n != 1 || envValue(got, "OVERSIRE_VERIFY_RUN") != rn.ID {
+		t.Fatalf("OVERSIRE_VERIFY_RUN entries %d in the env of the run %v", n, got)
+	}
+	// The caller does not see the two entries.
+	if !slices.Equal(env, []string{"PATH=/usr/bin", "NO_RESTART=0"}) {
+		t.Fatalf("the env of the caller changed: %v", env)
+	}
+}
+
 func TestRemoteArgvInsideTheRepoGoesRelative(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "w", "repo")
 	at := func(dir string, argv ...string) []string { return remoteArgv(Input{Root: root, Dir: dir}, argv) }

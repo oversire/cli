@@ -105,6 +105,17 @@ func (f *fakeRunner) Run(ctx context.Context, s Spec) Result {
 
 func (f *fakeRunner) calls() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.specs) }
 
+// envCount gives how many entries of env have the name.
+func envCount(env []string, name string) int {
+	n := 0
+	for _, e := range env {
+		if strings.HasPrefix(e, name+"=") {
+			n++
+		}
+	}
+	return n
+}
+
 type toolRow struct {
 	run     wire.VerifyRun
 	machine string
@@ -592,6 +603,38 @@ func TestEnvNotStored(t *testing.T) {
 	req.Env["MODE"] = "other"
 	if c := r.request(t, req); c.Answer != wire.VerifyRan {
 		t.Fatalf("a new MODE value must run again: %+v", c)
+	}
+}
+
+func TestRunEnvSetsNoRestart(t *testing.T) {
+	r := newRig(t, nil)
+	req := r.req("go", "test")
+	req.Env = map[string]string{"NO_RESTART": "0", "TOKEN": "x"}
+	a := r.request(t, req)
+	r.finish(t, a.Run.ID)
+	env := r.runner.specs[0].Env
+	// A request that sets NO_RESTART gives one entry, and its value is 1.
+	if n := envCount(env, "NO_RESTART"); n != 1 || envValue(env, "NO_RESTART") != "1" {
+		t.Fatalf("NO_RESTART entries %d in the env of the run %v", n, env)
+	}
+	if n := envCount(env, "OVERSIRE_VERIFY_RUN"); n != 1 || envValue(env, "OVERSIRE_VERIFY_RUN") != a.Run.ID {
+		t.Fatalf("OVERSIRE_VERIFY_RUN entries %d in the env of the run %v", n, env)
+	}
+	if envValue(env, "TOKEN") != "x" {
+		t.Fatalf("the env of the request is not in the run %v", env)
+	}
+}
+
+func TestRunEnvWithNoRequestEnv(t *testing.T) {
+	// A daemon that a Verify run starts has the two names in its env.
+	t.Setenv("NO_RESTART", "0")
+	t.Setenv("OVERSIRE_VERIFY_RUN", "vr_old")
+	want := slices.DeleteFunc(slices.Clone(os.Environ()), func(e string) bool {
+		return strings.HasPrefix(e, "NO_RESTART=") || strings.HasPrefix(e, "OVERSIRE_VERIFY_RUN=")
+	})
+	want = append(want, "OVERSIRE_VERIFY_RUN=vr_env", "NO_RESTART=1")
+	if got := envList(nil, "vr_env"); !slices.Equal(got, want) {
+		t.Fatalf("the env of the run is not the env of the daemon plus the two entries: %v", got)
 	}
 }
 

@@ -513,6 +513,20 @@ func joinArgv(argv []string) string {
 	return strings.Join(q, " ")
 }
 
+// runEnv ends the env of a run with OVERSIRE_VERIFY_RUN=<run> and NO_RESTART=1. It removes the two names
+// first, so each is there one time. Thus a build script of the run does not restart an app. The slice of the caller
+// does not change.
+func runEnv(env []string, run string) []string {
+	out := make([]string, 0, len(env)+2)
+	for _, e := range env {
+		if strings.HasPrefix(e, "NO_RESTART=") || strings.HasPrefix(e, "OVERSIRE_VERIFY_RUN=") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, "OVERSIRE_VERIFY_RUN="+run, "NO_RESTART=1")
+}
+
 // envList makes the env of the command. A request with no env gets the env of the daemon.
 func envList(env map[string]string, run string) []string {
 	var out []string
@@ -524,7 +538,7 @@ func envList(env map[string]string, run string) []string {
 		}
 		slices.Sort(out)
 	}
-	return append(out, "OVERSIRE_VERIFY_RUN="+run)
+	return runEnv(out, run)
 }
 
 // execute waits for a slot, runs the command and writes the end of the run.
