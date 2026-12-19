@@ -24,6 +24,8 @@ var errOldBook = errors.New("the artifact book is still in the v1 format")
 
 // Record is one artifact of the book: the versions, the target, the copies, the ticket links,
 // the systems that its draft holds and the stable link token. LinkToken is not in the contract.
+// Design is true for a canvas with boards of Claude Design; Source is the claude.ai link of a
+// canvas that a pull imported (OVERSIRE-1011).
 type Record struct {
 	ID           string                       `json:"id"`
 	Name         string                       `json:"name"`
@@ -35,6 +37,8 @@ type Record struct {
 	Tier         string                       `json:"tier"`
 	Uses         []string                     `json:"uses,omitempty"`
 	Capabilities []string                     `json:"capabilities,omitempty"`
+	Design       bool                         `json:"design,omitempty"`
+	Source       string                       `json:"source,omitempty"`
 	Versions     []wire.ArtifactVersion       `json:"versions"`
 	Target       string                       `json:"target"`
 	Copies       map[string]wire.ArtifactCopy `json:"copies"`

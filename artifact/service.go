@@ -297,6 +297,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	rec.Tier = string(rep.Tier)
 	rec.Uses = rep.Uses
 	rec.Capabilities = capabilityNames(rep.Capabilities)
+	rec.Design = rep.Design
 	rec.UpdatedAt = now
 	old := rec.Target
 	target, _ := Pick(in.To, old, s.targets.Projects[rec.Project])

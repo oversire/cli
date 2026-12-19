@@ -70,7 +70,8 @@ var macServed = map[artifacts.Capability]bool{
 }
 
 // FitOf gives the fit of a bundle on a target, with the reason of a refusal or the note of a
-// partial fit. Tier A fits everywhere. Tier B fits on mac and needs a static copy on claude.
+// partial fit. Tier A fits everywhere. Tier B fits on mac and needs a static copy on claude,
+// but a Design canvas fits on mac only: Claude has it in its own format (OVERSIRE-1011).
 // Tier C with trebi.use fits on mac when This Mac serves each capability that the bundle
 // declares, is partial on mac else, and is refused on claude. Tier C with claude.use fits on
 // claude only.
@@ -88,6 +89,9 @@ func FitOf(r artifacts.Report, target string) (Fit, string) {
 		return FitOK, ""
 	case artifacts.TierB:
 		if kind == "claude" {
+			if r.Design {
+				return FitRefused, "Claude has the Design canvas in its own format; this copy runs on This Mac."
+			}
 			return FitStatic, ""
 		}
 		return FitOK, ""
@@ -137,7 +141,7 @@ func reportOf(rec Record) artifacts.Report {
 	for i, c := range rec.Capabilities {
 		caps[i] = artifacts.Capability(c)
 	}
-	return artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses, Capabilities: caps}
+	return artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses, Capabilities: caps, Design: rec.Design}
 }
 
 // capabilityNames gives the names of the capabilities of a report.

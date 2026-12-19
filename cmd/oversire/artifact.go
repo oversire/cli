@@ -125,9 +125,12 @@ the agent published one bundle file of a static copy. A session on another accou
 pending lists the offers that wait for the Claude session (id, name, account, next); a paired CLI cannot read them.
 pull imports a claude.ai page into an artifact. Without --dir it answers read_with_mcp: the claude-artifacts MCP call
 that reads the page (the tool, the slug and save_to, the empty inbox folder of this Mac where the agent saves each
-file of the page), and then, the pull that imports them. With --dir the daemon checks the folder (a plain HTML page,
-tier A, only), stores it as a new version of the artifact, records the Claude page as its published copy, and writes
-the link on the tickets. --ticket is optional. The session comes only from --session or $CLAUDE_CODE_SESSION_ID.
+file of the page), then steps for a Claude Design canvas (list_files, read_file for each file, list_assets, read_asset
+for each upload: read_artifact does not serve it), and then, the pull that imports them. With --dir the daemon checks
+the folder: a plain HTML page (tier A), or a Claude Design canvas, which it maps into a canvas of This Mac (it moves
+the files of project/, drops support.js and points each upload to its file). A page goes to its Claude account as its
+published copy; a Design canvas stays on This Mac with the Claude link as its source, and a move to Claude is refused.
+The link goes on the tickets. --ticket is optional. The session comes only from --session or $CLAUDE_CODE_SESSION_ID.
 Exit 0 for read_with_mcp and done, exit 4 for refused.
 export saves the artifact as a file. --format is pdf, png, html, md or docx; the default is the first format of its kind:
 a doc gives pdf, docx, md and html; a page, a canvas or a React page gives pdf, png and html (a page that needs a host

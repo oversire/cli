@@ -113,3 +113,22 @@ func TestNormalName(t *testing.T) {
 		t.Error("only punctuation gave a name")
 	}
 }
+
+func TestFitOfDesignCanvas(t *testing.T) {
+	design := artifacts.Report{Tier: artifacts.TierB, Design: true}
+	if fit, reason := FitOf(design, "mac"); fit != FitOK || reason != "" {
+		t.Errorf("mac: %v %q", fit, reason)
+	}
+	want := "Claude has the Design canvas in its own format; this copy runs on This Mac."
+	if fit, reason := FitOf(design, "claude:btd"); fit != FitRefused || reason != want {
+		t.Errorf("claude: %v %q", fit, reason)
+	}
+	// The record keeps Design, and the report of the record gives it back.
+	rec := Record{Tier: "B", Design: true}
+	if fit, reason := FitOf(reportOf(rec), "claude"); fit != FitRefused || reason != want {
+		t.Errorf("the record of a Design canvas on claude: %v %q", fit, reason)
+	}
+	if fit, reason := FitOf(reportOf(Record{Tier: "B"}), "claude"); fit != FitStatic || reason != "" {
+		t.Errorf("a plain Tier B page on claude: %v %q", fit, reason)
+	}
+}

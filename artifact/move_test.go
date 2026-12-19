@@ -3,6 +3,8 @@ package artifact
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -210,5 +212,30 @@ func TestPutAfterMoveFollowsNewTarget(t *testing.T) {
 	again := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	if again.Artifact.Target != "claude:btd" || again.Artifact.Copy.State != wire.ArtifactWaiting || again.Next.Next != "waiting" || again.Version != 2 {
 		t.Fatalf("again %+v", again)
+	}
+}
+
+func TestMoveDesignCanvasToClaudeRefused(t *testing.T) {
+	e := newEnv(t, 0)
+	e.svc.accounts = fakeAccounts{"h1": "btd"}
+	dir := filepath.Join(e.root, "inbox", "acme-142.flow")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	designInbox(t, dir)
+	if _, err := e.svc.Pull(context.Background(), wire.ArtifactPull{Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.svc.Move(context.Background(), wire.ArtifactMove{ID: "flow", To: "claude:btd"}, "")
+	if err != nil || len(res.Moved) != 0 || len(res.Kept) != 1 {
+		t.Fatalf("%v moved %d kept %d", err, len(res.Moved), len(res.Kept))
+	}
+	kept := res.Kept[0]
+	if kept.Next.Next != "refused" || kept.Next.Reason != "Claude has the Design canvas in its own format; this copy runs on This Mac." || kept.Artifact.Target != "mac" {
+		t.Fatalf("kept %+v", kept)
+	}
+	rec, _ := e.svc.book.ByName("flow")
+	if rec.Target != "mac" || rec.Source != "https://claude.ai/artifact/S3tD" || len(rec.Copies) != 1 || len(e.events.of("artifact.moved")) != 0 {
+		t.Fatalf("record %+v moved %d", rec, len(e.events.of("artifact.moved")))
 	}
 }
