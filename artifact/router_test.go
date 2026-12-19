@@ -47,7 +47,7 @@ func TestFitTable(t *testing.T) {
 		{"B claude", doc, "claude", FitStatic, ""},
 		{"C claude mac", claude, "mac", FitRefused, "This Mac cannot serve a page that uses claude.use."},
 		{"C claude claude", claude, "claude:btd", FitOK, ""},
-		{"C trebi mac", trebi, "mac", FitPartial, "This Mac offers comments and user. The other trebi.use capabilities return null."},
+		{"C trebi mac", trebi, "mac", FitPartial, "This Mac offers data, assets, downloads, comments and user. The other trebi.use capabilities return null."},
 		{"C trebi claude", trebi, "claude", FitRefused, "Claude cannot serve a page that uses trebi.use."},
 		{"other", artifacts.Report{Tier: artifacts.TierC}, "mac", FitRefused, "This Mac cannot serve this page."},
 		{"bad target", plain, "cloud", FitRefused, `The target "cloud" is not mac, claude or claude:<name>.`},
@@ -57,6 +57,41 @@ func TestFitTable(t *testing.T) {
 		if fit != c.fit || reason != c.reason {
 			t.Errorf("%s: FitOf = %v, %q; want %v, %q", c.name, fit, reason, c.fit, c.reason)
 		}
+	}
+}
+
+// TestFitOfMacCapabilities checks the fit of a page that uses trebi.use on This Mac: it fits
+// when This Mac serves each capability that it declares (OVERSIRE-1007).
+func TestFitOfMacCapabilities(t *testing.T) {
+	served := artifacts.Report{Tier: artifacts.TierC, Uses: []string{"trebi.use"}, Capabilities: []artifacts.Capability{"db", "assets", "user", "comments", "downloads"}}
+	cases := []struct {
+		name   string
+		caps   []artifacts.Capability
+		target string
+		fit    Fit
+		reason string
+	}{
+		{"all served", served.Capabilities, "mac", FitOK, ""},
+		{"db only", []artifacts.Capability{"db"}, "mac", FitOK, ""},
+		{"ask", []artifacts.Capability{"db", "ask"}, "mac", FitPartial, "This Mac offers data, assets, downloads, comments and user. ask returns null."},
+		{"ask and connectors", []artifacts.Capability{"ask", "connectors"}, "mac", FitPartial, "This Mac offers data, assets, downloads, comments and user. ask, connectors return null."},
+		{"no capabilities", nil, "mac", FitPartial, "This Mac offers data, assets, downloads, comments and user. The other trebi.use capabilities return null."},
+		{"served on claude", served.Capabilities, "claude", FitRefused, "Claude cannot serve a page that uses trebi.use."},
+	}
+	for _, c := range cases {
+		rep := artifacts.Report{Tier: artifacts.TierC, Uses: []string{"trebi.use"}, Capabilities: c.caps}
+		fit, reason := FitOf(rep, c.target)
+		if fit != c.fit || reason != c.reason {
+			t.Errorf("%s: FitOf = %v, %q; want %v, %q", c.name, fit, reason, c.fit, c.reason)
+		}
+	}
+	// The record keeps the names of the capabilities, and the report of the record gives them back.
+	rec := Record{Tier: "C", Uses: []string{"trebi.use"}, Capabilities: capabilityNames(served.Capabilities)}
+	if fit, reason := FitOf(reportOf(rec), "mac"); fit != FitOK || reason != "" {
+		t.Errorf("the record of a served page gives %v, %q", fit, reason)
+	}
+	if names := capabilityNames(nil); names != nil {
+		t.Errorf("no capability gave %v", names)
 	}
 }
 

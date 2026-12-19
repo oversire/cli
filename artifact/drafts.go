@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -54,6 +55,7 @@ type DraftStore struct {
 	*dirstore.Store
 	drafts   string
 	storeDir string
+	assets   string
 	title    func(id string) string
 }
 
@@ -68,6 +70,11 @@ func (d *DraftStore) SetTitle(f func(id string) string) { d.title = f }
 
 // SetStoreDir gives the folder of the saved versions, to copy a new version into a draft.
 func (d *DraftStore) SetStoreDir(dir string) { d.storeDir = dir }
+
+// SetAssets gives the folder of the uploads of the pages, <root>/pagedata (OVERSIRE-1007).
+// The draft and each saved version of an artifact serve an upload that the bundle does not
+// hold.
+func (d *DraftStore) SetAssets(dir string) { d.assets = dir }
 
 // draftID tells if an id is the draft of an artifact, and gives the id of the artifact.
 func draftID(id string) (string, bool) {
@@ -102,13 +109,52 @@ func (d *DraftStore) Version(ctx context.Context, id string, n int) (artifacts.V
 	return v, nil
 }
 
-// OpenFile opens one file of the draft of an id that ends in DraftSuffix.
+// OpenFile opens one file of the draft of an id that ends in DraftSuffix, and of a saved
+// version else. A file under assets/ that the bundle does not hold comes from the uploads of
+// the artifact (OVERSIRE-1007): a file of the bundle of the same name wins.
 func (d *DraftStore) OpenFile(ctx context.Context, id string, n int, p string) (io.ReadCloser, artifacts.File, error) {
+	rc, f, err := d.openBundle(ctx, id, n, p)
+	if err == nil || !errors.Is(err, artifacts.ErrNotFound) || d.assets == "" {
+		return rc, f, err
+	}
+	rest, ok := assetPath(p)
+	if !ok {
+		return rc, f, err
+	}
+	base, _ := draftID(id)
+	raw, err := os.ReadFile(filepath.Join(d.assets, base, "assets", rest))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, artifacts.File{}, artifacts.ErrNotFound
+		}
+		return nil, artifacts.File{}, err
+	}
+	sum := sha256.Sum256(raw)
+	return io.NopCloser(bytes.NewReader(raw)), artifacts.File{
+		Path: p, SHA256: hex.EncodeToString(sum[:]), SizeBytes: int64(len(raw)), MIME: artifacts.FileMIME(rest),
+	}, nil
+}
+
+// openBundle opens one file of the bundle: the draft folder of a draft id, the store else.
+func (d *DraftStore) openBundle(ctx context.Context, id string, n int, p string) (io.ReadCloser, artifacts.File, error) {
 	b, _, ok := d.bundle(id)
 	if !ok {
 		return d.Store.OpenFile(ctx, id, n, p)
 	}
 	return b.OpenFile(ctx, id, n, p)
+}
+
+// assetPath gives the file name of a path under assets/, when it is one plain file name.
+func assetPath(p string) (string, bool) {
+	rest, ok := strings.CutPrefix(p, "assets/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	clean := filepath.Clean(rest)
+	if clean != rest || strings.ContainsAny(clean, "/\\") {
+		return "", false
+	}
+	return rest, true
 }
 
 // LoadBuild gives no build for a draft.

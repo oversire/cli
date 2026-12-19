@@ -133,12 +133,19 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, store, err := NewHost(root, HostParts{Comments: e.comments, Allow: func(ctx context.Context, c artifacts.Cap) error {
-		if e.svc == nil {
-			return nil
-		}
-		return e.svc.AllowCap(ctx, c)
-	}})
+	pageData, err := OpenPageData(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pageData.Close() })
+	host, store, err := NewHost(root, HostParts{Comments: e.comments,
+		Handlers: map[artifacts.Capability]artifacts.Handler{artifacts.CapDB: pageData, artifacts.CapAssets: pageData.Assets(), artifacts.CapUser: User{Name: "Fritz"}},
+		Allow: func(ctx context.Context, c artifacts.Cap) error {
+			if e.svc == nil {
+				return nil
+			}
+			return e.svc.AllowCap(ctx, c)
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,5 +599,85 @@ func TestRoutes(t *testing.T) {
 		if w.Code != code {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
+	}
+}
+
+// TestPageDataThroughTheBridge saves a page that declares db and user: the page fits This Mac,
+// the ready frame of the bridge gives db and user, and db.put and db.get work for the version
+// and for the live draft, which share the data of the artifact (OVERSIRE-1007).
+func TestPageDataThroughTheBridge(t *testing.T) {
+	e := newEnv(t, 0)
+	dir := bundle(t, map[string]string{
+		"trebi.json": `{"type":"app","entry":"index.html","capabilities":{"db":{"collections":{"tasks":{}}},"user":{}}}`,
+		"index.html": trebiHTML,
+	})
+	out := e.put(wire.ArtifactPut{Dir: dir, Name: "checklist"})
+	if out.Artifact.Tier != "C" || out.Next.Next != "done" {
+		t.Fatalf("the put gave tier %q and %+v", out.Artifact.Tier, out.Next)
+	}
+	rec, ok := e.svc.book.Get(out.Artifact.ID)
+	if !ok || !slices.Contains(rec.Capabilities, "db") || !slices.Contains(rec.Capabilities, "user") {
+		t.Fatalf("the record keeps the capabilities %v", rec.Capabilities)
+	}
+	ctx := context.Background()
+	bridge := e.svc.host.Bridge()
+	token := func(id string) string {
+		link, err := e.svc.host.Link(ctx, id, out.Version, "owner", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(link.HostURL, "/h/"), "/")
+	}
+	cap := token(out.Artifact.ID)
+	ready, err := bridge.Hello(ctx, cap, artifacts.Hello{V: artifacts.Protocol, Type: artifacts.FrameHello})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []artifacts.Capability{"db", "user", "downloads"} {
+		if !slices.Contains(ready.Capabilities, c) {
+			t.Errorf("the ready frame has no %s: %v", c, ready.Capabilities)
+		}
+	}
+	if slices.Contains(ready.Capabilities, artifacts.CapAssets) || slices.Contains(ready.Capabilities, artifacts.CapComments) {
+		t.Errorf("the ready frame gives a capability that the page does not declare: %v", ready.Capabilities)
+	}
+	call := func(tok string, r artifacts.Request) json.RawMessage {
+		res, err := bridge.Call(ctx, tok, r)
+		if err != nil {
+			t.Fatalf("%s %s: %v", r.Capability, r.Method, err)
+		}
+		return res.Result
+	}
+	put := call(cap, artifacts.Request{V: artifacts.Protocol, Type: artifacts.FrameRequest, ID: "d1", Capability: artifacts.CapDB, Method: "put",
+		Args: json.RawMessage(`{"collection":"tasks","key":"milk","doc":{"done":false}}`)})
+	var stored artifacts.DBRecord
+	if err := json.Unmarshal(put, &stored); err != nil || stored.Revision != 1 || stored.Key != "milk" {
+		t.Fatalf("db.put gave %s, %v", put, err)
+	}
+	got := call(cap, artifacts.Request{V: artifacts.Protocol, Type: artifacts.FrameRequest, ID: "d2", Capability: artifacts.CapDB, Method: "get",
+		Args: json.RawMessage(`{"collection":"tasks","key":"milk"}`)})
+	var res artifacts.DBGetResult
+	if err := json.Unmarshal(got, &res); err != nil || res.Record == nil || string(res.Record.Doc) != `{"done":false}` {
+		t.Fatalf("db.get gave %s, %v", got, err)
+	}
+	// The live draft shares the data of the artifact, and a share reader reads it.
+	draft := token(out.Artifact.ID + DraftSuffix)
+	got = call(draft, artifacts.Request{V: artifacts.Protocol, Type: artifacts.FrameRequest, ID: "d3", Capability: artifacts.CapDB, Method: "get",
+		Args: json.RawMessage(`{"collection":"tasks","key":"milk"}`)})
+	if err := json.Unmarshal(got, &res); err != nil || res.Record == nil || res.Record.Revision != 1 {
+		t.Fatalf("the draft reads %s, %v", got, err)
+	}
+	who := call(cap, artifacts.Request{V: artifacts.Protocol, Type: artifacts.FrameRequest, ID: "u1", Capability: artifacts.CapUser, Method: "get"})
+	if string(who) != `{"name":"Fritz","role":"owner"}` {
+		t.Fatalf("user.get gave %s", who)
+	}
+	// A page that asks for a capability that This Mac does not serve fits in part.
+	askDir := bundle(t, map[string]string{
+		"trebi.json": `{"type":"app","entry":"index.html","capabilities":{"ask":{}}}`,
+		"index.html": trebiHTML,
+	})
+	ask := e.put(wire.ArtifactPut{Dir: askDir, Name: "asker"})
+	if ask.Artifact.Copy.State != wire.ArtifactPublished || !strings.Contains(ask.Artifact.Copy.Reason, "ask returns null.") {
+		t.Fatalf("the ask page gave %+v", ask.Artifact.Copy)
 	}
 }

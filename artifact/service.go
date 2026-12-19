@@ -296,6 +296,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	}
 	rec.Tier = string(rep.Tier)
 	rec.Uses = rep.Uses
+	rec.Capabilities = capabilityNames(rep.Capabilities)
 	rec.UpdatedAt = now
 	old := rec.Target
 	target, _ := Pick(in.To, old, s.targets.Projects[rec.Project])
@@ -504,7 +505,7 @@ func (s *Service) Publish(ctx context.Context, ref, agent string) (wire.Artifact
 		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "%s has no version of %s.", firstTicket(rec), rec.Name)
 	}
 	now := s.now().UTC()
-	fit, reason := FitOf(artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses}, rec.Target)
+	fit, reason := FitOf(reportOf(rec), rec.Target)
 	copy := wire.ArtifactCopy{Target: rec.Target, Version: latest, At: now}
 	next := wire.ArtifactNext{Next: "done"}
 	switch {

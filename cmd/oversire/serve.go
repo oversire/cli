@@ -367,6 +367,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	// The page features of This Mac (OVERSIRE-1007): the documents, the uploads and the reader.
+	pageData, err := artifact.OpenPageData(artifactsDir, time.Now)
+	if err != nil {
+		return nil, err
+	}
 	artHost, artStore, err := artifact.NewHost(artifactsDir, artifact.HostParts{
 		Comments: artComments,
 		// The service is built after the host: the closure reads it at the first call.
@@ -375,6 +380,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 				return nil
 			}
 			return artifactSvc.AllowCap(ctx, c)
+		},
+		Handlers: map[artifacts.Capability]artifacts.Handler{
+			artifacts.CapDB:     pageData,
+			artifacts.CapAssets: pageData.Assets(),
+			artifacts.CapUser:   artifact.User{Name: artifact.OwnerName()},
 		},
 	})
 	if err != nil {

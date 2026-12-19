@@ -49,6 +49,7 @@ func NewHost(root string, p HostParts) (*artifacts.Host, *DraftStore, error) {
 	}
 	ds := NewDraftStore(store, drafts, nil)
 	ds.SetStoreDir(storeDir)
+	ds.SetAssets(filepath.Join(root, "pagedata"))
 	host, err := artifacts.NewHost(ds, key, artifacts.HostOptions{Elements: lib, Builds: ds, Comments: p.Comments, Allow: p.Allow, Handlers: p.Handlers})
 	if err != nil {
 		return nil, nil, err

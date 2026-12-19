@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/trebi-ai/trebi-artifacts"
-
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -72,7 +70,7 @@ func (s *Service) moveOne(ctx context.Context, rec Record, target, agent string)
 	if latest == 0 {
 		return kept(fmt.Sprintf("%s has no version of %s.", firstTicket(rec), rec.Name))
 	}
-	fit, reason := FitOf(artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses}, target)
+	fit, reason := FitOf(reportOf(rec), target)
 	if fit == FitRefused {
 		return kept(reason)
 	}

@@ -25,25 +25,26 @@ var errOldBook = errors.New("the artifact book is still in the v1 format")
 // Record is one artifact of the book: the versions, the target, the copies, the ticket links,
 // the systems that its draft holds and the stable link token. LinkToken is not in the contract.
 type Record struct {
-	ID        string                       `json:"id"`
-	Name      string                       `json:"name"`
-	Title     string                       `json:"title,omitempty"`
-	Tickets   []string                     `json:"tickets,omitempty"`
-	Project   string                       `json:"project,omitempty"`
-	Legacy    string                       `json:"legacy,omitempty"`
-	Kind      string                       `json:"kind"`
-	Tier      string                       `json:"tier"`
-	Uses      []string                     `json:"uses,omitempty"`
-	Versions  []wire.ArtifactVersion       `json:"versions"`
-	Target    string                       `json:"target"`
-	Copies    map[string]wire.ArtifactCopy `json:"copies"`
-	Offer     *ClaudeOffer                 `json:"offer,omitempty"`
-	Tracker   map[string]map[string]string `json:"tracker"`
-	Systems   []string                     `json:"systems,omitempty"`
-	Starter   string                       `json:"starter,omitempty"`
-	Comments  int                          `json:"comments"`
-	UpdatedAt time.Time                    `json:"updatedAt"`
-	LinkToken string                       `json:"linkToken"`
+	ID           string                       `json:"id"`
+	Name         string                       `json:"name"`
+	Title        string                       `json:"title,omitempty"`
+	Tickets      []string                     `json:"tickets,omitempty"`
+	Project      string                       `json:"project,omitempty"`
+	Legacy       string                       `json:"legacy,omitempty"`
+	Kind         string                       `json:"kind"`
+	Tier         string                       `json:"tier"`
+	Uses         []string                     `json:"uses,omitempty"`
+	Capabilities []string                     `json:"capabilities,omitempty"`
+	Versions     []wire.ArtifactVersion       `json:"versions"`
+	Target       string                       `json:"target"`
+	Copies       map[string]wire.ArtifactCopy `json:"copies"`
+	Offer        *ClaudeOffer                 `json:"offer,omitempty"`
+	Tracker      map[string]map[string]string `json:"tracker"`
+	Systems      []string                     `json:"systems,omitempty"`
+	Starter      string                       `json:"starter,omitempty"`
+	Comments     int                          `json:"comments"`
+	UpdatedAt    time.Time                    `json:"updatedAt"`
+	LinkToken    string                       `json:"linkToken"`
 }
 
 // ClaudeOffer is the publish that a Claude target waits for: the account, the files that the

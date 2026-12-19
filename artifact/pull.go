@@ -161,6 +161,7 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 	rec.Kind = kindOf(v, rep)
 	rec.Tier = string(rep.Tier)
 	rec.Uses = rep.Uses
+	rec.Capabilities = capabilityNames(rep.Capabilities)
 	rec.UpdatedAt = now
 	rec.Target = target
 	copy := wire.ArtifactCopy{Target: target, State: wire.ArtifactPublished, Version: v.N, URL: "https://claude.ai/artifact/" + slug, Unchecked: unchecked, At: now}

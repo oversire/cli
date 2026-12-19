@@ -4,6 +4,7 @@ package artifact
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/trebi-ai/trebi-artifacts"
 
@@ -60,9 +61,18 @@ const (
 	FitRefused
 )
 
+// macServed are the capabilities of trebi.use that This Mac serves (OVERSIRE-1007). Ask and
+// connectors stay off.
+//
+//nolint:gochecknoglobals // static table, never mutated
+var macServed = map[artifacts.Capability]bool{
+	artifacts.CapDB: true, artifacts.CapAssets: true, artifacts.CapDownloads: true, artifacts.CapComments: true, artifacts.CapUser: true,
+}
+
 // FitOf gives the fit of a bundle on a target, with the reason of a refusal or the note of a
 // partial fit. Tier A fits everywhere. Tier B fits on mac and needs a static copy on claude.
-// Tier C with trebi.use is partial on mac and refused on claude. Tier C with claude.use fits on
+// Tier C with trebi.use fits on mac when This Mac serves each capability that the bundle
+// declares, is partial on mac else, and is refused on claude. Tier C with claude.use fits on
 // claude only.
 func FitOf(r artifacts.Report, target string) (Fit, string) {
 	kind, _, err := wire.ParseArtifactTarget(target)
@@ -90,13 +100,56 @@ func FitOf(r artifacts.Report, target string) (Fit, string) {
 		}
 		if has("trebi.use") {
 			if kind == "mac" {
-				return FitPartial, "This Mac offers comments and user. The other trebi.use capabilities return null."
+				return fitMac(r.Capabilities)
 			}
 			return FitRefused, "Claude cannot serve a page that uses trebi.use."
 		}
 		return FitRefused, targetName(kind) + " cannot serve this page."
 	}
 	return FitOK, ""
+}
+
+// fitMac gives the fit of a page that uses trebi.use on This Mac. A bundle whose capabilities
+// are all served fits. Else the fit is partial, with the capabilities that return null. The
+// record of an old daemon names no capability: the fit stays partial.
+func fitMac(caps []artifacts.Capability) (Fit, string) {
+	var off []string
+	for _, c := range caps {
+		if !macServed[c] {
+			off = append(off, string(c))
+		}
+	}
+	switch {
+	case len(caps) > 0 && len(off) == 0:
+		return FitOK, ""
+	case len(off) == 1:
+		return FitPartial, "This Mac offers data, assets, downloads, comments and user. " + off[0] + " returns null."
+	case len(off) > 1:
+		return FitPartial, "This Mac offers data, assets, downloads, comments and user. " + strings.Join(off, ", ") + " return null."
+	}
+	return FitPartial, "This Mac offers data, assets, downloads, comments and user. The other trebi.use capabilities return null."
+}
+
+// reportOf gives the report shape of a record, for FitOf. A record of an old daemon has no
+// capabilities: its fit stays the one that the daemon gave at the save.
+func reportOf(rec Record) artifacts.Report {
+	caps := make([]artifacts.Capability, len(rec.Capabilities))
+	for i, c := range rec.Capabilities {
+		caps[i] = artifacts.Capability(c)
+	}
+	return artifacts.Report{Tier: artifacts.Tier(rec.Tier), Uses: rec.Uses, Capabilities: caps}
+}
+
+// capabilityNames gives the names of the capabilities of a report.
+func capabilityNames(caps []artifacts.Capability) []string {
+	if len(caps) == 0 {
+		return nil
+	}
+	out := make([]string, len(caps))
+	for i, c := range caps {
+		out[i] = string(c)
+	}
+	return out
 }
 
 func targetName(kind string) string {
