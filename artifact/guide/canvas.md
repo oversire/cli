@@ -14,8 +14,8 @@ A canvas is a set of HTML boards on one surface, with notes between them. Use a 
   },
   "order": ["cart.html", "cart-empty.html"],
   "notes": {
-    "row-1": { "x": 0, "y": -72, "text": "Phone", "kind": "title1" },
-    "why-1": { "x": 0, "y": 884, "text": "The total changes when the person changes a quantity.", "maxW": 390 }
+    "row-1": { "x": 0, "y": -56, "text": "Phone", "kind": "title1", "size": 28 },
+    "why-1": { "x": 0, "y": 864, "text": "The total changes when the person changes a quantity.", "maxW": 390, "size": 14 }
   }
 }
 ```
@@ -27,6 +27,10 @@ A canvas is a set of HTML boards on one surface, with notes between them. Use a 
 - `order` lists each board file in the order of the reading. A board that is not in `order` goes at the end.
 - `notes` maps each note id to its `x`, `y`, `text` and `kind`. The kind `title1` is the title of a row. The kind `note`, or no
   kind, is a plain note. `maxW` caps the width of the text.
+- `size` is the font size of a note, in px of the canvas. The text zooms with the boards. Set `size` on each note.
+  With no `size`, the viewer uses 120 px for a `title1` and 40 px for a note. These sizes are for a canvas of
+  claude.ai. Next to boards at the real size of a UI, they are too large and go into the boards.
+- Use `"size": 28` for a `title1` and `"size": 14` for a note. Use `"size": 16` for an intro text above the first row.
 
 ## A UI preview
 
@@ -42,8 +46,12 @@ A canvas is a set of HTML boards on one surface, with notes between them. Use a 
 
 - Write the board entry in `canvas.json` first. Then write the board file. Use one file for each write.
 - Each board file links `house.css` at the root of the bundle: `<link rel="stylesheet" href="house.css">`.
-- Leave 80 px between two frames in a row. Leave 120 px between two rows.
-- Use one `title1` note for each row.
+- Leave 80 px between two frames in a row.
+- Put a note 20 px below its board. A line of a note at `"size": 14` is about 18 px high. At `"maxW": 390`, a line holds
+  about 55 letters.
+- Leave 120 px between the last line of the notes of a row and the next row.
+- Use one `title1` note for each row. Put it 56 px above the top of its row, so that a line at `"size": 28` ends
+  before the boards.
 
 ## Limits
 
