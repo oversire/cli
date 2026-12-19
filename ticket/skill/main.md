@@ -26,6 +26,7 @@ Find the command in the arguments of the skill. With no command:
 - The user asks to plan more items ("plan the new items", "plan these"): use `plan`.
 - The user asks to "groom the intake", "clean up the intake" or "combine the intake items": use `groom`.
 - The user asks to "clean up the tickets", asks "what is done", or asks to "check the tickets in progress": use `sweep`.
+- The user asks for a UI preview, a page, a report or an artifact: follow the "Artifacts" section below. No `oversire ticket skill <command>` step is needed.
 - Else show the table above and stop.
 
 Then run `oversire ticket skill <command>` and do its steps.
