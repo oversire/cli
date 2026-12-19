@@ -3,6 +3,12 @@
 These rules give one look to each page of a session. Read this before the first page. Start with
 `oversire artifact new --kind <page|canvas|doc>`: the daemon writes the starter files and `house.css`.
 
+## Pick the kind
+
+- A UI preview is a canvas: `--kind canvas`. A UI preview shows a screen, a dialog, a panel or a flow of an app. Read `oversire artifact guide canvas`.
+- A report, a plan or a comparison is a page (`--kind page`) or a doc (`--kind doc`).
+- Do not put a UI preview in a page. In a page, a control that changes the height of a mock-up moves the text below it.
+
 ## Text
 
 - Write real text for the subject of the page. Use no filler text.
@@ -44,5 +50,8 @@ These rules give one look to each page of a session. Read this before the first 
 
 ## Sizes
 
+- A board of a canvas has the real size of the UI that it shows.
+- A window is 1280 by 800 px.
+- A dialog has its real size, for example 560 by 640 px.
+- A phone screen is 390 by 844 px.
 - A page root is fluid, 1280 to 1440 px wide.
-- A phone frame is 390 by 844 px.

@@ -265,6 +265,18 @@ func TestGuidePrintsEachTopic(t *testing.T) {
 	}
 }
 
+// TestArtifactUsageNamesCanvasForUIPreview: with no sub-command, the usage exits 2 and sends a UI preview to a canvas.
+func TestArtifactUsageNamesCanvasForUIPreview(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	err := c.artifact(context.Background(), nil)
+	if code := exitCode(err); code != 2 {
+		t.Fatalf("exit %d: %v", code, err)
+	}
+	if !strings.Contains(err.Error(), "A UI preview is a canvas") {
+		t.Fatalf("the usage does not send a UI preview to a canvas: %v", err)
+	}
+}
+
 // TestArtifactNewSendsKind: --kind goes in the body, and an unknown kind is a usage error.
 func TestArtifactNewSendsKind(t *testing.T) {
 	c, _, _ := testCLI(t, "")

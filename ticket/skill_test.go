@@ -232,6 +232,23 @@ func TestMainBodyHasPullStep(t *testing.T) {
 	}
 }
 
+// TestMainBodySaysCanvasForUIPreview: the first rule of the Artifacts section sends a UI preview to a canvas, for
+// each harness.
+func TestMainBodySaysCanvasForUIPreview(t *testing.T) {
+	s := NewSkill()
+	for _, harness := range []string{"codex", "claude"} {
+		b, err := s.Body("", Context{Harness: harness})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"## Artifacts\n\n- A UI preview is a canvas: use `--kind canvas`", `"is_interactive": true`} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s: main body has no %q", harness, want)
+			}
+		}
+	}
+}
+
 func TestMainBodyTellsClaudeToRunPending(t *testing.T) {
 	s := NewSkill()
 	claude, err := s.Body("", Context{Harness: "claude"})

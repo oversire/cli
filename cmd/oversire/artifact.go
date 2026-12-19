@@ -91,7 +91,8 @@ at a time; the live link shows each file as it lands. For a canvas that starts e
 {"type":"canvas"} first, then the board entry in canvas.json, then the board file. A version is saved only by put.
 guide prints the craft guide of a topic: design (the default), canvas, page, doc, system, or all. It needs no daemon.
 Run "oversire artifact guide design" before the first page of a session, and "oversire artifact guide canvas" for a
-canvas.
+canvas. A UI preview is a canvas: one board for each screen or state, at the real size of the UI, and "is_interactive":
+true on each board with controls that work.
 system ls lists the design systems of the daemon. system default shows the default design system; with an id or a
 name it sets the default, and with none it clears it. The system must have one saved version, because each new page
 or canvas gets a copy of its latest version. system install copies the three files of the latest version of <system>

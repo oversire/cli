@@ -1,7 +1,6 @@
 # Canvas
 
-A canvas is a set of HTML boards on one surface, with notes between them. The starter of
-`oversire artifact new --kind canvas` holds `trebi.json`, `canvas.json` and `house.css`.
+A canvas is a set of HTML boards on one surface, with notes between them. Use a canvas for each UI preview: a screen, a dialog, a panel or a flow of an app. The starter of `oversire artifact new --kind canvas` holds `trebi.json`, `canvas.json` and `house.css`.
 
 ## The shape of canvas.json
 
@@ -10,21 +9,34 @@ A canvas is a set of HTML boards on one surface, with notes between them. The st
   "v": 3,
   "title": "Checkout",
   "boards": {
-    "cart.html": { "x": 0, "y": 0, "w": 390, "h": 844, "title": "Cart" }
+    "cart.html": { "x": 0, "y": 0, "w": 390, "h": 844, "title": "Cart", "is_interactive": true },
+    "cart-empty.html": { "x": 470, "y": 0, "w": 390, "h": 844, "title": "Cart, empty" }
   },
-  "order": ["cart.html"],
+  "order": ["cart.html", "cart-empty.html"],
   "notes": {
-    "row-1": { "x": 0, "y": -72, "text": "Phone", "kind": "title1" }
+    "row-1": { "x": 0, "y": -72, "text": "Phone", "kind": "title1" },
+    "why-1": { "x": 0, "y": 884, "text": "The total changes when the person changes a quantity.", "maxW": 390 }
   }
 }
 ```
 
 - `v` is 3.
 - `title` is the title of the canvas.
-- `boards` maps each board file to its frame: `x`, `y`, `w` and `h` in px, and its `title`.
+- `boards` maps each board file to its frame: `x`, `y`, `w` and `h` in px, its `title`, and `is_interactive`.
+- `is_interactive` is `true` when the controls of the board work. The viewer shows the tag "Interactive" and a Play button on that board. The person opens the board in Play to use the controls. A board with no `is_interactive` is static. Do not set `is_interactive` on a static board.
 - `order` lists each board file in the order of the reading. A board that is not in `order` goes at the end.
 - `notes` maps each note id to its `x`, `y`, `text` and `kind`. The kind `title1` is the title of a row. The kind `note`, or no
   kind, is a plain note. `maxW` caps the width of the text.
+
+## A UI preview
+
+- Make one board for each screen, each state and each variant. For example, when a select changes a dialog, make one board for each option.
+- Give each board the real size of the UI. A window is 1280 by 800 px. A dialog has its real size, for example 560 by 640 px. A phone screen is 390 by 844 px.
+- Make the content fit the board. The board does not scroll, unless the real UI scrolls. A board with controls that work is as high as its highest state.
+- A control changes only its board. The other boards and the notes do not move.
+- To show controls that work, add one board with the controls and set `"is_interactive": true` on it. Keep a static board for each state.
+- Put each explanation in a note next to its board, not in the board. Use `maxW` to keep the note narrow.
+- Put the boards of a flow in one row, in the order of the flow.
 
 ## Write a board
 

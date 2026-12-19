@@ -37,6 +37,25 @@ func TestGuideTopics(t *testing.T) {
 	}
 }
 
+// TestGuideNamesCanvasForUIPreview: each guide sends a UI preview to a canvas, with one board for each screen.
+func TestGuideNamesCanvasForUIPreview(t *testing.T) {
+	for topic, wants := range map[string][]string{
+		"design": {"A UI preview is a canvas", "A window is 1280 by 800 px"},
+		"canvas": {"is_interactive", "Make one board for each screen"},
+		"page":   {"Do not use a page for a UI preview"},
+	} {
+		text, err := Guide(topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s has no %q", topic, want)
+			}
+		}
+	}
+}
+
 // borrowed names the words of another house that our guide must not use.
 //
 //nolint:gochecknoglobals // static table, never mutated
