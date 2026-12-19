@@ -198,6 +198,63 @@
         "properties": { "draft": { "const": true } }
       }
     },
+    "ArtifactShareScope": {
+      "description": "The scope of a share link. Open: tailnet now (each device of the Tailscale network of the owner), public later (through the cloud hub).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "ArtifactShareScopeInfo": {
+      "description": "One scope of a share in the answer of the daemon: its label, whether it is available on this daemon, and the reason when it is not.",
+      "type": "object",
+      "properties": {
+        "scope": { "$ref": "#/$defs/ArtifactShareScope" },
+        "label": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" },
+        "available": { "type": "boolean" },
+        "reason": { "type": "string" }
+      },
+      "required": ["scope", "label", "available"],
+      "additionalProperties": false
+    },
+    "ArtifactShare": {
+      "description": "A share link of an artifact. id starts with s-. scope is tailnet now. url opens the page on each device of the network of the owner. version is the shared version; absent means the latest. label names the share in the list. by is the actor that made it. revokedAt is set when the owner took the link back.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^s-[0-9a-z]{8}$" },
+        "artifact": { "$ref": "#/$defs/ArtifactId" },
+        "scope": { "$ref": "#/$defs/ArtifactShareScope" },
+        "url": { "type": "string", "format": "uri" },
+        "version": { "type": "integer", "minimum": 1 },
+        "label": { "type": "string" },
+        "by": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artifact", "scope", "url", "by", "createdAt"],
+      "additionalProperties": false
+    },
+    "ArtifactShareNew": {
+      "description": "The body of POST /v1/artifacts/{token}/shares. scope is tailnet by default. version pins one version; absent shares the latest. label names the share. reuse gives the active share of the same scope and version when one exists.",
+      "type": "object",
+      "properties": {
+        "scope": { "$ref": "#/$defs/ArtifactShareScope" },
+        "version": { "type": "integer", "minimum": 1 },
+        "label": { "type": "string" },
+        "reuse": { "type": "boolean" }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ArtifactSharesPage": {
+      "description": "The answer of GET /v1/artifacts/{token}/shares: the shares of the artifact and the scopes of the daemon.",
+      "type": "object",
+      "properties": {
+        "shares": { "type": "array", "items": { "$ref": "#/$defs/ArtifactShare" } },
+        "scopes": { "type": "array", "items": { "$ref": "#/$defs/ArtifactShareScopeInfo" } }
+      },
+      "required": ["shares", "scopes"],
+      "additionalProperties": false
+    },
     "ArtifactPut": {
       "description": "The body of POST /v1/artifacts/put. With dir, the daemon stores that folder. dir is an absolute path on the machine of the daemon. With no dir, the daemon saves the draft of the artifact that id names, else of the artifact that name names. id, name or dir is needed. id names the artifact to add a version to; else the daemon takes the artifact that has name; else it makes a new artifact. title is the title of a new artifact. tickets are the keys of the tickets that the artifact links to. project is the project of a new artifact, else the project of the first ticket. to is the target that the flag names. session and harness come from the agent that put the bundle. agent is the agent header of the call.",
       "type": "object",

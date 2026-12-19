@@ -151,6 +151,8 @@ const (
 	KindArtifactWaiting       = "artifact.waiting"
 	KindArtifactShared        = "artifact.shared"
 	KindArtifactExported      = "artifact.exported"
+	KindArtifactShareCreated  = "artifact.share_created"
+	KindArtifactShareRevoked  = "artifact.share_revoked"
 	KindArtifactMoved         = "artifact.moved"
 	KindArtifactTicketAdded   = "artifact.ticket_added"
 	KindArtifactTicketRemoved = "artifact.ticket_removed"

@@ -1,0 +1,20 @@
+{
+  "seq": 4109,
+  "id": "artifact:acme-142:ui-preview:3:share-created:s-1a2b3c4d",
+  "at": "2026-12-18T12:43:00Z",
+  "seenAt": "2026-12-18T12:43:00Z",
+  "kind": "artifact.share_created",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app",
+  "summary": "Shared ui-preview of ACME-142 on tailnet.",
+  "payload": {
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "share": "s-1a2b3c4d",
+    "scope": "tailnet"
+  }
+}

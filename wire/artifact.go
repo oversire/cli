@@ -96,6 +96,50 @@ type ArtifactExport struct {
 	Paper   string               `json:"paper,omitempty"`
 }
 
+// ArtifactShareScope is the scope of a share link (artifact.json ArtifactShareScope).
+type ArtifactShareScope string
+
+const (
+	ArtifactShareScopeTailnet ArtifactShareScope = "tailnet"
+	ArtifactShareScopePublic  ArtifactShareScope = "public"
+)
+
+// ArtifactShareScopeInfo is one scope of a share in the answer of the daemon (artifact.json ArtifactShareScopeInfo).
+type ArtifactShareScopeInfo struct {
+	Scope     ArtifactShareScope `json:"scope"`
+	Label     string             `json:"label"`
+	Detail    string             `json:"detail,omitempty"`
+	Available bool               `json:"available"`
+	Reason    string             `json:"reason,omitempty"`
+}
+
+// ArtifactShare is a share link of an artifact (artifact.json ArtifactShare).
+type ArtifactShare struct {
+	ID        string             `json:"id"`
+	Artifact  string             `json:"artifact"`
+	Scope     ArtifactShareScope `json:"scope"`
+	URL       string             `json:"url"`
+	Version   int                `json:"version,omitempty"`
+	Label     string             `json:"label,omitempty"`
+	By        string             `json:"by"`
+	CreatedAt time.Time          `json:"createdAt"`
+	RevokedAt *time.Time         `json:"revokedAt,omitempty"`
+}
+
+// ArtifactShareNew is the body of POST /v1/artifacts/{token}/shares (artifact.json ArtifactShareNew).
+type ArtifactShareNew struct {
+	Scope   ArtifactShareScope `json:"scope,omitempty"`
+	Version int                `json:"version,omitempty"`
+	Label   string             `json:"label,omitempty"`
+	Reuse   bool               `json:"reuse,omitempty"`
+}
+
+// ArtifactSharesPage is the answer of GET /v1/artifacts/{token}/shares (artifact.json ArtifactSharesPage).
+type ArtifactSharesPage struct {
+	Shares []ArtifactShare         `json:"shares"`
+	Scopes []ArtifactShareScopeInfo `json:"scopes"`
+}
+
 // ArtifactPut is the body of POST /v1/artifacts/put. Dir is an absolute path on the machine of the daemon.
 type ArtifactPut struct {
 	ID      string   `json:"id,omitempty"`

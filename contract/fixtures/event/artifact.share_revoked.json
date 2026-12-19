@@ -1,0 +1,21 @@
+{
+  "seq": 4110,
+  "id": "artifact:acme-142:ui-preview:3:share-revoked:s-9z8y7x6w",
+  "at": "2026-12-18T12:44:00Z",
+  "seenAt": "2026-12-18T12:44:00Z",
+  "kind": "artifact.share_revoked",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app",
+  "summary": "Revoked the share s-9z8y7x6w of ui-preview of ACME-142.",
+  "payload": {
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "share": "s-9z8y7x6w",
+    "scope": "tailnet",
+    "version": 3
+  }
+}

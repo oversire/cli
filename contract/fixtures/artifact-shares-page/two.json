@@ -1,0 +1,39 @@
+{
+  "shares": [
+    {
+      "id": "s-1a2b3c4d",
+      "artifact": "ui-preview-7k2q",
+      "scope": "tailnet",
+      "url": "http://mbp.tail8ed2.ts.net:7690/share/s-1a2b3c4d",
+      "label": "Review with Sam",
+      "by": "flarco@gmail.com",
+      "createdAt": "2026-12-18T10:00:00Z"
+    },
+    {
+      "id": "s-9z8y7x6w",
+      "artifact": "ui-preview-7k2q",
+      "scope": "tailnet",
+      "url": "http://mbp.tail8ed2.ts.net:7690/share/s-9z8y7x6w",
+      "version": 3,
+      "label": "v3 for design",
+      "by": "flarco@gmail.com",
+      "createdAt": "2026-12-17T09:30:00Z",
+      "revokedAt": "2026-12-18T11:00:00Z"
+    }
+  ],
+  "scopes": [
+    {
+      "scope": "tailnet",
+      "label": "Tailnet",
+      "detail": "Each device of your Tailscale network.",
+      "available": true
+    },
+    {
+      "scope": "public",
+      "label": "Public link",
+      "detail": "Anyone with the link.",
+      "available": false,
+      "reason": "Needs OverSire Cloud"
+    }
+  ]
+}

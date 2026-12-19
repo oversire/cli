@@ -2943,6 +2943,94 @@
       }
     },
     {
+      "kind": "artifact.share_created",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact, the scope and the version of the share",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "share": {
+            "type": "string",
+            "pattern": "^s-[0-9a-z]{8}$",
+            "description": "The id of the share. The link is not in the payload: its token is a secret of the daemon."
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "share",
+          "scope"
+        ]
+      }
+    },
+    {
+      "kind": "artifact.share_revoked",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact and the share that the user revoked",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "share": {
+            "type": "string",
+            "pattern": "^s-[0-9a-z]{8}$",
+            "description": "The id of the share."
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "share",
+          "scope"
+        ]
+      }
+    },
+    {
       "kind": "artifact.exported",
       "domain": "tracker",
       "actorTypes": [
