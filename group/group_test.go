@@ -429,3 +429,22 @@ func TestEnsureCreatedOrdersTheSelfAddrs(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func TestRoleOfMachines(t *testing.T) {
+	s, _ := newTestStore(t, newClock(), "mbp")
+	if _, err := s.Admit(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Admit(wire.JoinRequest{Machine: "mba", Kind: wire.DeviceCLI, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Issue(wire.GroupDevice{Machine: "tablet"}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.Snapshot()
+	for machine, want := range map[string]string{"mbp": "home", "mini": "worker", "mba": "client", "tablet": "client", "nope": "", "": ""} {
+		if got := Role(g, machine); got != want {
+			t.Errorf("%s: got %q, want %q", machine, got, want)
+		}
+	}
+}

@@ -193,10 +193,7 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 	fmt.Fprintf(c.out, "%s (group %s, version %d)\n", g.Name, g.ID, g.Version)
 	fmt.Fprintln(c.out, "machines:")
 	for _, m := range g.Members {
-		mark := ""
-		if m.Machine == g.Home {
-			mark = "  home"
-		}
+		mark := "  " + group.Role(g, m.Machine)
 		seen := ""
 		if m.LastSeen != nil {
 			seen = "  seen " + m.LastSeen.Local().Format(time.DateTime)
@@ -211,8 +208,13 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 			if dev.LastSeen != nil {
 				seen = "seen " + dev.LastSeen.Local().Format(time.DateTime)
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,
-				dev.IssuedAt.Local().Format(time.DateTime), seen)
+			// A client is a machine with an app or a CLI and no daemon: it has no line above.
+			client := ""
+			if group.Role(g, dev.Machine) == "client" {
+				client = "\tclient"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\tissued %s\t%s%s\n", dev.DeviceID, dev.Kind, dev.Name, dev.Machine,
+				dev.IssuedAt.Local().Format(time.DateTime), seen, client)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -221,7 +223,30 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 	if g.Cloud != nil {
 		fmt.Fprintf(c.out, "cloud: %s\n", g.Cloud.Hub)
 	}
+	fmt.Fprintln(c.out, c.automationsLine(ctx, d, g.Home))
 	return nil
+}
+
+// automationsLine gives the last line of `group show`: who runs the automations. home is the home of the group.
+// An error of the call does not stop the command: the line says what the daemon answered.
+func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) string {
+	var l wire.Lease
+	err := d.call(ctx, http.MethodGet, "/v1/leases/automations", nil, &l)
+	de, _ := errors.AsType[*daemonError](err)
+	switch {
+	case err == nil:
+		return "automations: " + l.HolderName
+	case de != nil && de.Plain:
+		return "automations: " + de.Msg
+	case de != nil && de.Status == http.StatusNotFound:
+		return "automations: paused, OverSire is not open on " + home
+	case de != nil && de.Status == http.StatusConflict:
+		return "automations: run on " + home + ", the home"
+	case de != nil:
+		return fmt.Sprintf("automations: the daemon answered %d: %s", de.Status, de.Msg)
+	default:
+		return "automations: " + err.Error()
+	}
 }
 
 // groupRemove removes a member by machine name, else a device by id.

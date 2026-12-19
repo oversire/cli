@@ -266,11 +266,12 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
 | `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
 | `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item. The app runs it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
-| `oversire group show [--json]` | Show the machines and the devices of the group (daemons, apps and CLIs), with the time of the last call of each device. |
+| `oversire group show [--json]` | Show the machines and the devices of the group (daemons, apps and CLIs), with the time of the last call of each device. Each machine shows its role: `home`, `worker` or `client`. The last line tells who runs the automations, or why they are paused. |
 | `oversire group invite` | Make an invite code for a new machine. |
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
 | `oversire group request-code`, `admit <machine> <code>` | Join the other way: the new machine shows a code, and a member admits it. |
-| `oversire group remove <machine or device>`, `home <machine>`, `rotate` | Remove a member, an app or a CLI, move home, or make a new group secret. |
+| `oversire group remove <machine or device>`, `rotate` | Remove a member, an app or a CLI, or make a new group secret. |
+| `oversire group home <machine>` | Move the home to a member. The command runs only on the home. It asks the new home to copy the stores first (`POST /v1/group/take-home`, internal). Then it moves the home, the automations and the mirror source. A new home that does not answer stops the move with 502. |
 | `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
 | `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
 | `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
@@ -607,9 +608,13 @@ Each member writes its CLI version into its own roster entry (`version`). The ap
 
 The roster has the devices of kind `daemon`, `app` and `cli`. A join request with another kind gets 400. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
 
+Each machine of the group has one role. The home is the machine that `home` of the roster names. A worker is another member: a machine with a daemon. A client is a machine with an app or a CLI and no daemon. `oversire group show` prints the role of each machine.
+
 | Route | Access | What it does |
 |---|---|---|
 | `POST /v1/group/leave` | Member, over Tailscale | The app or CLI device of the credential revokes itself. Answers `{"ok":true}`. Loopback: 404. A daemon credential: 403 (a daemon leaves through `group remove` on a member). Writes `device.revoked` with `by: "leave"`. |
+| `POST /v1/group/home` | Host only | Body `{machine}`. Moves the home to that member. Only the home daemon accepts the call. Another daemon answers 409 `{"error":"Only <home> can change the home.","home":"<home>"}` and changes nothing. When `machine` is another member, the home first asks it to copy the stores (`POST /v1/group/take-home`). Then it moves the home, the automations and the mirror source. A member that does not answer gives 502 `<machine> does not answer. The home does not change.` A member with an older `oversire` gives 502 `<machine> runs an old oversire. Update it, then make it the home.` A failed copy gives 502 with the error of the copy. In each case the home does not change. The answer is `{ok, records, offline}`. A move writes one `group.home_changed` row (id `group:<groupId>:home:<ms>`) with `from`, `to` and `records`. A POST for the current home copies nothing and writes no row. |
+| `POST /v1/group/take-home` | Member | Internal: only the home daemon calls it, before it moves the home. The caller must be a daemon, and its machine must be the home. Each other caller gets 403. The caller copies the store, the events, the ledgers and the test maps of the old home, and answers `{ok, records, offline}`. It does not set the home: the home daemon sets it, so the roster has one writer. |
 
 The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`.
 
@@ -826,13 +831,13 @@ The Mac login: a usage row with no defined account (no account, or an observed a
 
 ### Leases
 
-The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. One app of the group holds the lease `automations` and runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
+The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. Only the app on the home machine holds the lease `automations` and runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/leases/{name}` | Body `{holder, holderName, ttlSeconds, take}`, `ttlSeconds` 30 to 600. Gets or renews the lease and answers 200 with the `Lease`. When another holder has a lease that did not expire, the answer is 409 with that `Lease`. `take: true` takes it also then (Run them here). `epoch` increases at each new holder. |
+| `POST /v1/leases/{name}` | Body `{holder, holderName, ttlSeconds}`, `ttlSeconds` 30 to 600. The route ignores `take`: an app before OVERSIRE-1019 sends it. Gets or renews the lease and answers 200 with the `Lease`. Only loopback and an app credential of the home machine pass. Each other caller gets 403 `{"error":"Only the app on <home> runs the automations.","home":"<home>"}`, also when nobody holds the lease: a daemon credential, a CLI credential, an app of another machine, or a call with no caller. The route always takes the lease. Thus the app on the home machine replaces a holder from before OVERSIRE-1022 at once. Two apps on the home Mac have the same holder id, so they do not pass the lease back and forth. `epoch` increases at each new holder. |
 | `DELETE /v1/leases/{name}?holder=` | Ends the lease of the holder at once and answers 204. A free or expired lease gives 204 too. Another holder gets 403. |
-| `GET /v1/leases/{name}` | Answers the `Lease`. 404: nobody holds it. |
+| `GET /v1/leases/{name}` | Answers the `Lease`. 404: nobody holds it. Each member can read the holder. `oversire group show` uses it. |
 
 The routes need member access. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`, as the store routes do. Each new holder sends the frame `{"type":"lease","lease":…}` on `GET /v1/connect`. The app renews each 30 s with a time limit of 90 s. A Mac that sleeps or quits gives the lease back.
 

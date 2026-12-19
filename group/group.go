@@ -899,6 +899,26 @@ func knownKind(k wire.DeviceKind) bool {
 	return k == wire.DeviceDaemon || k == wire.DeviceApp || k == wire.DeviceCLI
 }
 
+// Role gives the role of a machine in the group: home, worker or client. The home is g.Home. A worker is another
+// member. A client is a machine with an app or a CLI device and no member. A machine that is not in the group gives "".
+func Role(g wire.Group, machine string) string {
+	is := func(m wire.GroupMember) bool { return m.Machine == machine }
+	hasDevice := func(d wire.GroupDevice) bool {
+		return d.Machine == machine && (d.Kind == wire.DeviceApp || d.Kind == wire.DeviceCLI)
+	}
+	switch {
+	case machine == "":
+		return ""
+	case machine == g.Home:
+		return "home"
+	case slices.ContainsFunc(g.Members, is):
+		return "worker"
+	case slices.ContainsFunc(g.Devices, hasDevice):
+		return "client"
+	}
+	return ""
+}
+
 func newRevoked(old, now []string) []string {
 	var out []string
 	for _, id := range now {

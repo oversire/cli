@@ -3,6 +3,7 @@ package group
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,9 @@ const (
 	SyncEvery = 60 * time.Second
 	// ProbeTimeout is the time limit of one whoami probe, in Discover and before a dial of an address that is not in the roster.
 	ProbeTimeout = time.Second
+	// copyTimeout is the time limit of the order to a member to copy the stores of the old home. The member copies the
+	// whole home store before it answers.
+	copyTimeout = 2 * time.Minute
 )
 
 // Syncer keeps the roster the same on all members: it pulls GET /v1/group from each member, and pokes them after a local change.
@@ -332,13 +336,14 @@ type HomeTaker interface {
 	TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error)
 }
 
-// WithHomeTaker adds a taker that POST /v1/group/home calls when this machine becomes home. The takers run in order.
+// WithHomeTaker adds a taker that POST /v1/group/take-home runs: the home asks this machine to copy its stores before
+// the home moves here. The takers run in order.
 func (s *Syncer) WithHomeTaker(t HomeTaker) *Syncer {
 	s.takers = append(s.takers, t)
 	return s
 }
 
-// homeMove is the answer of POST /v1/group/home.
+// homeMove is the answer of POST /v1/group/home and POST /v1/group/take-home.
 type homeMove struct {
 	OK      bool `json:"ok"`
 	Records int  `json:"records,omitempty"`
@@ -373,6 +378,110 @@ func (s *Syncer) takeHome(ctx context.Context, machine string) (homeMove, error)
 		out.Offline = out.Offline || offline
 	}
 	return out, nil
+}
+
+// orderTakeHome asks the member machine to copy the stores of the old home (POST /v1/group/take-home). It gives the
+// count of that copy. Only an address that answers whoami as the member gets the order. The call has the limit
+// copyTimeout. Errors: the member is not in the roster, no address of the member answers, or the member answers
+// another code than 200.
+func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, error) {
+	m, ok := s.member(machine)
+	if !ok {
+		return homeMove{}, fmt.Errorf("%w: %s", ErrNotFound, machine)
+	}
+	var out homeMove
+	copier := peerClient{&http.Client{Timeout: copyTimeout}}
+	cands := memberURLs(m, netip.Addr{}, s.livePeers(ctx))
+	for i := range cands {
+		cands[i].verify = true
+	}
+	base, code, err := s.reach(ctx, m, cands, func(base string) (int, error) {
+		refused := 0
+		for _, token := range s.store.Tokens() {
+			c, err := copier.do(ctx, http.MethodPost, base+"/v1/group/take-home", token, map[string]string{}, &out)
+			if c == http.StatusUnauthorized {
+				refused = c
+				continue
+			}
+			return c, err
+		}
+		return refused, nil
+	})
+	var re *RemoteError
+	switch {
+	case base == "":
+		return homeMove{}, fmt.Errorf("%s does not answer. The home does not change.", machine)
+	case errors.As(err, &re) && re.Code == http.StatusNotFound:
+		return homeMove{}, fmt.Errorf("%s runs an old oversire. Update it, then make it the home.", machine)
+	case err != nil:
+		return homeMove{}, err
+	case code != http.StatusOK:
+		return homeMove{}, fmt.Errorf("%s answered %d %s. The home does not change.", machine, code, http.StatusText(code))
+	}
+	return out, nil
+}
+
+// homeRefusal is the 409 body of POST /v1/group/home on a daemon that is not the home.
+type homeRefusal struct {
+	Error string `json:"error"`
+	Home  string `json:"home"`
+}
+
+// moveHome is POST /v1/group/home. Only the home sets the home. Before the home moves to another member, that member
+// copies the stores of the old home (orderTakeHome). A member that does not answer stops the move. The move writes
+// the group.home_changed row. A POST for the current home copies nothing and writes no row.
+func (s *Syncer) moveHome(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Machine string `json:"machine"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !s.Home() {
+		_, home := s.store.Info()
+		server.WriteJSON(w, http.StatusConflict, homeRefusal{Error: "Only " + home + " can change the home.", Home: home})
+		return
+	}
+	var out homeMove
+	if _, other := s.member(in.Machine); other {
+		var err error
+		if out, err = s.orderTakeHome(r.Context(), in.Machine); err != nil {
+			server.WriteError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+	_, before := s.store.Info()
+	err := s.store.SetHome(in.Machine)
+	if err == nil && before != in.Machine {
+		s.homeMoved(r, before, in.Machine, out.Records)
+	}
+	reply(w, out, err)
+}
+
+// homeMovedPayload is the payload of the group.home_changed row.
+type homeMovedPayload struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Records int    `json:"records"`
+}
+
+// homeMoved writes the group.home_changed row of a move of the home. from is the old home and to the new home.
+// records is the count of the copy that the new home made.
+func (s *Syncer) homeMoved(r *http.Request, from, to string, records int) {
+	if s.Rows == nil {
+		return
+	}
+	g, _ := s.store.Snapshot()
+	who := server.WhoCalls(r, s.store.Self().Machine)
+	at := s.store.clock()
+	summary := fmt.Sprintf("Home moved from %s to %s", from, to)
+	if records > 0 {
+		summary += fmt.Sprintf(": %d records moved", records)
+	}
+	payload, _ := json.Marshal(homeMovedPayload{From: from, To: to, Records: records})
+	s.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:home:%d", g.ID, at.UnixMilli()), At: at,
+		Kind: wire.KindGroupHomeChanged, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: payload})
 }
 
 // Discover probes GET /v1/whoami on each online peer, with a time limit of ProbeTimeout. It gives the daemons that answer.
@@ -423,6 +532,9 @@ func daemonCaller(r *http.Request) (server.Caller, bool) {
 }
 
 var errDaemonOnly = errors.New("group: only a daemon of the group can call this route")
+
+// errHomeDaemon is the 403 of POST /v1/group/take-home: only the home daemon orders the copy of its stores.
+var errHomeDaemon = errors.New("group: only the home daemon can order a copy of its stores")
 
 // Routes gives the roster routes.
 func (s *Syncer) Routes() []server.Route {
@@ -514,20 +626,20 @@ func (s *Syncer) Routes() []server.Route {
 			}
 			reply(w, ok, err)
 		}},
-		{Pattern: "POST /v1/group/home", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
-			var in struct {
-				Machine string `json:"machine"`
-			}
-			if err := readJSON(r, &in); err != nil {
-				writeErr(w, err)
+		{Pattern: "POST /v1/group/home", Access: server.HostOnly, Handle: s.moveHome},
+		{Pattern: "POST /v1/group/take-home", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			c, isDaemon := daemonCaller(r)
+			g, _ := s.store.Snapshot()
+			if !isDaemon || c.Machine != g.Home {
+				server.WriteError(w, http.StatusForbidden, errHomeDaemon.Error())
 				return
 			}
-			out, err := s.takeHome(r.Context(), in.Machine)
+			out, err := s.takeHome(r.Context(), s.store.Self().Machine)
 			if err != nil {
 				server.WriteError(w, http.StatusBadGateway, err.Error())
 				return
 			}
-			reply(w, out, s.store.SetHome(in.Machine))
+			server.WriteJSON(w, http.StatusOK, out)
 		}},
 		{Pattern: "POST /v1/group/rotate", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			reply(w, ok, s.store.Rotate())

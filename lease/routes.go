@@ -28,6 +28,12 @@ type notHome struct {
 	Home  string `json:"home,omitempty"`
 }
 
+// refused is the 403 body when the caller cannot hold the automations.
+type refused struct {
+	Error string `json:"error"`
+	Home  string `json:"home"`
+}
+
 func (r *Routes) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/leases/{name}", Access: server.Member, Handle: r.home(r.acquire)},
@@ -50,15 +56,27 @@ func (r *Routes) home(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// mayHold tells if the caller can hold the automations: loopback, or an app of the home machine.
+// ok is false when the request has no caller.
+func mayHold(c server.Caller, ok bool, home string) bool {
+	return c.Loopback || ok && c.Kind == string(wire.DeviceApp) && c.Machine == home
+}
+
 func (r *Routes) acquire(w http.ResponseWriter, req *http.Request) {
+	g, _ := r.group.Snapshot()
+	c, ok := server.CallerFrom(req.Context())
+	if !mayHold(c, ok, g.Home) {
+		server.WriteJSON(w, http.StatusForbidden, refused{Error: "Only the app on " + g.Home + " runs the automations.", Home: g.Home})
+		return
+	}
 	var lr wire.LeaseRequest
 	if !server.Decode(w, req, 1<<16, "bad json: ", &lr) {
 		return
 	}
+	// The route sets take, so the home app replaces a holder from before this rule.
+	lr.Take = true
 	l, err := r.book.Acquire(req.PathValue("name"), lr)
 	switch {
-	case errors.Is(err, ErrHeld):
-		server.WriteJSON(w, http.StatusConflict, l)
 	case errors.Is(err, ErrBadInput):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 	case err != nil:

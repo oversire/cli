@@ -200,8 +200,8 @@ func TestThreeDaemons(t *testing.T) {
 		t.Fatal(code)
 	}
 
-	// Move home to B.
-	b.local(t, http.MethodPost, "/v1/group/home", map[string]string{"machine": "b"}, nil)
+	// Move home to B. Only the home sets the home.
+	a.local(t, http.MethodPost, "/v1/group/home", map[string]string{"machine": "b"}, nil)
 	rounds(ctx, 2, a, b, c)
 	converged(t, a, b, c)
 	if a.group(t).Home != "b" {
@@ -325,6 +325,7 @@ func TestRouteTable(t *testing.T) {
 		"DELETE /v1/group/members/{machine}":   server.HostOnly,
 		"DELETE /v1/group/devices/{id}":        server.HostOnly,
 		"POST /v1/group/home":                  server.HostOnly,
+		"POST /v1/group/take-home":             server.Member,
 		"POST /v1/group/rotate":                server.HostOnly,
 		"GET /v1/group/peers":                  server.HostOnly,
 	}
@@ -606,4 +607,70 @@ func TestSyncerHome(t *testing.T) {
 	if !a.syncer.Home() || b.syncer.Home() {
 		t.Fatalf("home %v, member %v", a.syncer.Home(), b.syncer.Home())
 	}
+}
+
+// Only the home daemon orders a member to copy the stores (POST /v1/group/take-home). The order copies, and does not
+// set the home: the home daemon sets it.
+func TestTakeHomeOnlyForTheHomeDaemon(t *testing.T) {
+	clock := newClock()
+	a, b, c := newNode(t, "a", clock), newNode(t, "b", clock), newNode(t, "c", clock)
+	join(t, a, b)
+	join(t, a, c)
+	app, err := a.store.Issue(wire.GroupDevice{Machine: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rounds(t.Context(), 2, a, b, c)
+	taker := &fakeTaker{records: 3}
+	b.syncer.WithHomeTaker(taker)
+	order := func(token string) int {
+		code, _ := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", token, map[string]any{}, nil)
+		return code
+	}
+
+	// A daemon that is not the home, an app, a loopback call, and a request with no caller.
+	for name, code := range map[string]int{
+		"daemon c":  order(c.store.Tokens()[0]),
+		"app":       order(app.Token),
+		"loopback":  loopOrder(t, b),
+		"no caller": bareOrder(t, b),
+	} {
+		if code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if taker.calls != 0 || b.group(t).Home != "a" {
+		t.Fatalf("the taker ran (%+v) or the home moved (%s)", taker, b.group(t).Home)
+	}
+
+	// The home daemon orders the copy. b copies from a, and stays a member until the home sets it.
+	var out homeMove
+	code, err := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, b.net.URL+"/v1/group/take-home", a.store.Tokens()[0], map[string]any{}, &out)
+	if code != http.StatusOK || err != nil || out != (homeMove{OK: true, Records: 3}) {
+		t.Fatalf("%d %v %+v", code, err, out)
+	}
+	if taker.calls != 1 || taker.base != "http://"+a.addr() || taker.token == "" || b.group(t).Home != "a" {
+		t.Fatalf("taker %+v, home %s", taker, b.group(t).Home)
+	}
+}
+
+// loopOrder calls POST /v1/group/take-home on n as the loopback listener does.
+func loopOrder(t *testing.T, n *node) int {
+	t.Helper()
+	code, _ := (peerClient{http.DefaultClient}).do(t.Context(), http.MethodPost, n.loop.URL+"/v1/group/take-home", "", map[string]any{}, nil)
+	return code
+}
+
+// bareOrder calls the handler of POST /v1/group/take-home on n with no caller in the request.
+func bareOrder(t *testing.T, n *node) int {
+	t.Helper()
+	for _, r := range n.syncer.Routes() {
+		if r.Pattern == "POST /v1/group/take-home" {
+			rec := httptest.NewRecorder()
+			r.Handle(rec, httptest.NewRequest(http.MethodPost, "/v1/group/take-home", nil))
+			return rec.Code
+		}
+	}
+	t.Fatal("no take-home route")
+	return 0
 }

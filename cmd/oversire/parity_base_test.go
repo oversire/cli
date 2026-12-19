@@ -20,7 +20,7 @@ func init() {
 	coverRoutes("ci approve", "POST /v1/ci/runs/{id}/approve")
 	coverRoutes("ticket applied", "POST /v1/events")
 	coverRoutes("ticket new", "POST /v1/sessions/claim")
-	coverRoutes("group show", "GET /v1/group")
+	coverRoutes("group show", "GET /v1/group", "GET /v1/leases/{name}")
 	coverRoutes("group requests", "GET /v1/group/requests")
 	coverRoutes("group approve", "POST /v1/group/requests/{id}/approve")
 	coverRoutes("group deny", "POST /v1/group/requests/{id}/deny")
@@ -85,8 +85,9 @@ func init() {
 	internalRoutesFor("a new home copies the spans of the old home", "GET /v1/spans/rows")
 	internalRoutesFor("an oversire command reports its own wait", "POST /v1/spans")
 	internalRoutesFor("handshake and upkeep of the group members", "GET /v1/group/requests/{id}", "POST /v1/group/requests", "POST /v1/group/join",
-		"POST /v1/group/offer", "POST /v1/group/poke", "POST /v1/group/rekey", "POST /v1/group/renew", "POST /v1/group/devices")
-	internalRoutesFor("the automation lease of the owner app", "POST /v1/leases/{name}", "DELETE /v1/leases/{name}", "GET /v1/leases/{name}")
+		"POST /v1/group/offer", "POST /v1/group/poke", "POST /v1/group/rekey", "POST /v1/group/renew", "POST /v1/group/devices",
+		"POST /v1/group/take-home")
+	internalRoutesFor("the automation lease of the app on the home machine", "POST /v1/leases/{name}", "DELETE /v1/leases/{name}")
 	internalRoutesFor("the app sends its idle time", "POST /v1/presence")
 	internalRoutesFor("a client app calls its home app", "POST /v1/member-calls", "POST /v1/member-calls/{id}/result")
 	internalRoutesFor("the mirror of a client app", "GET /v1/mirror", "GET /v1/mirror/docs", "GET /v1/mirror/index", "PUT /v1/mirror/docs")

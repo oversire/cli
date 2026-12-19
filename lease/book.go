@@ -45,7 +45,8 @@ func NewBook(path string, clock func() time.Time) *Book {
 }
 
 // Acquire gives or renews the lease. ErrHeld comes with the current lease when another holder has it and r.Take is false.
-// A renew by the holder keeps the epoch. A new holder increases it.
+// The route sets Take, so an app of the home machine replaces another holder. A renew by the holder keeps the epoch.
+// A new holder increases it.
 func (b *Book) Acquire(name string, r wire.LeaseRequest) (wire.Lease, error) {
 	if err := check(name, r); err != nil {
 		return wire.Lease{}, err

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -44,8 +46,9 @@ func (s *memSecrets) Delete(_ context.Context, a string) {
 	delete(s.m, a)
 }
 
-// groupDaemon serves the group routes as the loopback listener of a daemon, and points the config of c at it.
-func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins) {
+// groupDaemon serves the group routes and the lease routes as the loopback listener of a daemon, and points the
+// config of c at it. The daemon is mbp, the home of a group of one.
+func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book) {
 	t.Helper()
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -59,7 +62,9 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins) {
 		t.Fatal(err)
 	}
 	joins := group.NewJoins(store, nil, nil)
-	for _, r := range append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...) {
+	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
+	routes := append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...)
+	for _, r := range append(routes, lease.NewRoutes(leases, store).Routes()...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet && req.Header.Get("Content-Type") != "application/json" {
 				http.Error(w, "content type", http.StatusForbidden)
@@ -68,12 +73,12 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
-	return store, joins
+	return store, joins, leases
 }
 
 func TestGroupCommands(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	store, joins := groupDaemon(t, c)
+	store, joins, _ := groupDaemon(t, c)
 	ctx := context.Background()
 	run := func(args ...string) string {
 		t.Helper()
@@ -94,7 +99,23 @@ func TestGroupCommands(t *testing.T) {
 		t.Fatal(s)
 	}
 
-	p, err := joins.Request(wire.JoinRequest{Machine: "mba", Host: "mba", Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
+	// mba is a fake member of the group. It answers whoami and the order to copy the stores.
+	id, _ := store.Info()
+	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		caller, ok := store.Verify(token)
+		switch {
+		case r.URL.Path == "/v1/whoami":
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id})
+		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
+			http.NotFound(w, r)
+		default:
+			server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		}
+	}))
+	t.Cleanup(member.Close)
+	p, err := joins.Request(wire.JoinRequest{Machine: "mba", Host: "127.0.0.1", Port: member.Listener.Addr().(*net.TCPAddr).Port,
+		Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +129,10 @@ func TestGroupCommands(t *testing.T) {
 	if s := run("requests"); !strings.Contains(s, "No open") {
 		t.Fatal(s)
 	}
-	run("home", "mba")
+	// The home asks mba to copy the stores, then it moves.
+	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba.") {
+		t.Fatal(s)
+	}
 	if _, home := store.Info(); home != "mba" {
 		t.Fatal(home)
 	}
@@ -145,6 +169,95 @@ func TestJoinCommand(t *testing.T) {
 	var e *exitError
 	if err := c.join(context.Background(), []string{"mbp"}); !errors.As(err, &e) || e.code != 2 {
 		t.Fatal(err)
+	}
+}
+
+func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	store, joins, book := groupDaemon(t, c)
+	ctx := context.Background()
+	show := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if err := c.group(ctx, append([]string{"show"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	lineWith := func(s, part string) string {
+		for _, line := range strings.Split(s, "\n") {
+			if strings.Contains(line, part) {
+				return line
+			}
+		}
+		return ""
+	}
+
+	// Nobody holds the lease: the automations are paused.
+	if s := show(); !strings.HasSuffix(s, "automations: paused, OverSire is not open on mbp\n") {
+		t.Fatal(s)
+	}
+	if _, err := book.Acquire("automations", wire.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {
+		t.Fatal(err)
+	}
+	if s := show(); !strings.HasSuffix(s, "automations: OverSire on mbp\n") {
+		t.Fatal(s)
+	}
+
+	// A worker is another member. A client is a machine with an app and no daemon.
+	p, err := joins.Request(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := joins.Decide(p.Request, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Issue(wire.GroupDevice{Machine: "mba"}); err != nil {
+		t.Fatal(err)
+	}
+	s := show()
+	for _, want := range []string{"mbp  http://mbp:7690  home", "mini  http://mini:7690  worker"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+	if dev := lineWith(s, "OverSire on mba"); !strings.HasSuffix(dev, " client") {
+		t.Errorf("the app of a client machine has no role: %q", dev)
+	}
+	if dev := lineWith(s, "oversire on mini"); dev == "" || strings.Contains(dev, "client") {
+		t.Errorf("the daemon of a member is not a client: %q", dev)
+	}
+	if j := show("--json"); strings.Contains(j, "automations") || !strings.Contains(j, `"home": "mbp"`) {
+		t.Errorf("--json is not the raw roster: %s", j)
+	}
+
+	// This daemon is not the home: the automations run on the home.
+	if err := store.SetHome("mini"); err != nil {
+		t.Fatal(err)
+	}
+	s = show()
+	if !strings.Contains(s, "mini  http://mini:7690  home") || !strings.Contains(s, "mbp  http://mbp:7690  worker") ||
+		!strings.HasSuffix(s, "automations: run on mini, the home\n") {
+		t.Fatal(s)
+	}
+
+	// Another answer does not stop the command. A plain 404 is a daemon without the route.
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{http.StatusInternalServerError, `{"error":"boom"}`, "automations: the daemon answered 500: boom"},
+		{http.StatusNotFound, "404 page not found", "automations: The daemon answered 404 Not Found: 404 page not found"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, tc.body, tc.status)
+		}))
+		got := c.automationsLine(ctx, daemonClient{base: srv.URL, http: srv.Client()}, "mbp")
+		srv.Close()
+		if got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
 	}
 }
 
