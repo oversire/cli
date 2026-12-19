@@ -31,6 +31,7 @@ func init() {
 	coverRoute("POST /v1/artifacts/{id}/link", "artifact link")
 	coverRoute("GET /v1/artifacts/pending", "artifact pending")
 	coverRoute("POST /v1/artifacts/pull", "artifact pull")
+	coverRoute("POST /v1/artifacts/{id}/export", "artifact export")
 	coverRoute("POST /v1/artifacts/{id}/shared", "artifact shared")
 	coverRoute("POST /v1/artifacts/{id}/tickets", "artifact tickets")
 	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
@@ -48,10 +49,13 @@ func squashSpaces(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// fixtureRoot is the module root, absolute: a test that changes its working folder still finds the fixtures.
+var fixtureRoot, _ = filepath.Abs(moduleRoot)
+
 // artifactFixture reads a fixture of the artifact contract.
 func artifactFixture(t *testing.T, dir, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(moduleRoot, "contract/fixtures", dir, name+".json"))
+	b, err := os.ReadFile(filepath.Join(fixtureRoot, "contract/fixtures", dir, name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,6 +516,136 @@ func pullDaemon(t *testing.T, c *cli, answer string, got *wire.ArtifactPull) {
 		_ = json.NewDecoder(r.Body).Decode(got)
 		_, _ = w.Write(artifactFixture(t, "artifact-answer", answer))
 	}))
+}
+
+// exportDaemon serves POST /v1/artifacts/ui-preview/export of the test: status is the answer, name and body the
+// file. got keeps the body of the call.
+func exportDaemon(t *testing.T, c *cli, got *wire.ArtifactExport, status int, name, body string) {
+	t.Helper()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method != http.MethodPost || r.URL.Path != "/v1/artifacts/ui-preview/export") && (r.Method != http.MethodGet || r.URL.Path != "/v1/artifacts/ui-preview") {
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts/ui-preview" {
+			// The default format: the first of the detail.
+			_, _ = w.Write(artifactFixture(t, "artifact-detail", "three-versions"))
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(got)
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"No Chrome or Chromium on mbp. Install one to export PDF and PNG."}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// TestArtifactExportCommand (OVERSIRE-1000): the command posts the body, writes the file to -o, else to the current
+// folder under the name of the answer, prints the path with --json, writes the bytes to stdout with -o -, and maps a
+// 400 to exit 2 and a 503 to exit 4 with the message of the daemon.
+func TestArtifactExportCommand(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const pdf = "%PDF-1.4 test"
+	var e *exitError
+	// The default file is the name of the answer in the current folder.
+	c, out, _ := testCLI(t, "")
+	var got wire.ArtifactExport
+	exportDaemon(t, c, &got, http.StatusOK, "ui-preview-v2.pdf", pdf)
+	if err := c.artifact(context.Background(), []string{"export", "ui-preview", "--format", "pdf", "--version", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != (wire.ArtifactExport{Format: wire.ArtifactExportPDF, Version: 2}) {
+		t.Fatalf("body %#v", got)
+	}
+	if raw, err := os.ReadFile("ui-preview-v2.pdf"); err != nil || string(raw) != pdf {
+		t.Fatalf("file %q %v", raw, err)
+	}
+	if abs, _ := filepath.Abs("ui-preview-v2.pdf"); out.String() != "Saved "+abs+" (pdf, 13 bytes)\n" {
+		t.Fatalf("out %q", out.String())
+	}
+	// -o names the file; --json prints the path. With no --format, the daemon picks the first format of the kind.
+	c, out, _ = testCLI(t, "")
+	got = wire.ArtifactExport{}
+	exportDaemon(t, c, &got, http.StatusOK, "ui-preview-v2.pdf", pdf)
+	file := filepath.Join(t.TempDir(), "out.pdf")
+	if err := c.artifact(context.Background(), []string{"export", "ui-preview", "-o", file, "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != (wire.ArtifactExport{Format: wire.ArtifactExportPDF}) {
+		t.Fatalf("the default format is the first of the detail: %#v", got)
+	}
+	var res struct {
+		File   string `json:"file"`
+		Bytes  int    `json:"bytes"`
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil || res.File != file || res.Bytes != 13 || res.Format != "pdf" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	// -o - writes the bytes to stdout.
+	c, out, _ = testCLI(t, "")
+	exportDaemon(t, c, &got, http.StatusOK, "flow-v1.png", "\x89PNG")
+	if err := c.artifact(context.Background(), []string{"export", "ui-preview", "--format", "png", "-o", "-"}); err != nil || out.String() != "\x89PNG" {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	// An artifact with no format gives exit 2 with no call to the export.
+	c, _, _ = testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts/plain" {
+			_, _ = w.Write([]byte(`{"artifact":{"id":"plain-7k2q","name":"plain"},"versions":[],"copies":[]}`))
+			return
+		}
+		t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	err := c.artifact(context.Background(), []string{"export", "plain"})
+	if !errors.As(err, &e) || e.code != 2 || !strings.Contains(err.Error(), "no format of export") {
+		t.Fatalf("no format gave %v", err)
+	}
+	// A 400 of the daemon gives exit 2; a 503 gives exit 4 with the message of the daemon.
+	c, _, _ = testCLI(t, "")
+	exportDaemon(t, c, &got, http.StatusBadRequest, "", "")
+	err = c.artifact(context.Background(), []string{"export", "ui-preview", "--format", "docx"})
+	if !errors.As(err, &e) || e.code != 2 {
+		t.Fatalf("400 gave %v", err)
+	}
+	c, _, _ = testCLI(t, "")
+	exportDaemon(t, c, &got, http.StatusServiceUnavailable, "", "")
+	err = c.artifact(context.Background(), []string{"export", "ui-preview"})
+	if !errors.As(err, &e) || e.code != 4 || !strings.Contains(err.Error(), "No Chrome or Chromium on mbp") {
+		t.Fatalf("503 gave %v", err)
+	}
+	// A usage error gives exit 2 before any call.
+	for _, args := range [][]string{
+		{"export"}, {"export", "ui-preview", "--format", "zip"}, {"export", "ui-preview", "--version", "1", "--draft"},
+		{"export", "ui-preview", "--paper", "a3"}, {"export", "ui-preview", "-o", "-", "--json"},
+	} {
+		c, _, _ = testCLI(t, "")
+		exportDaemon(t, c, &got, http.StatusOK, "x.pdf", pdf)
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v gave %v", args, err)
+		}
+	}
+}
+
+// TestArtifactErrUnavailable (OVERSIRE-1000): a 503 of the daemon gives exit 4; a 400 still gives exit 2.
+func TestArtifactErrUnavailable(t *testing.T) {
+	var e *exitError
+	err := artifactErr(&daemonError{Status: http.StatusServiceUnavailable, Msg: "An export is running. Try again in a minute."})
+	if !errors.As(err, &e) || e.code != 4 || !strings.Contains(err.Error(), "export is running") {
+		t.Fatalf("%v", err)
+	}
+	if err := artifactErr(&daemonError{Status: http.StatusBadRequest, Msg: "bad"}); !errors.As(err, &e) || e.code != 2 {
+		t.Fatalf("%v", err)
+	}
+	if err := artifactErr(&daemonError{Status: http.StatusNotFound, Plain: true}); !errors.As(err, &e) || e.code != 1 {
+		t.Fatalf("%v", err)
+	}
 }
 
 func TestArtifactPullCommand(t *testing.T) {

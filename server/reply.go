@@ -54,6 +54,9 @@ const (
 	NotFound RefusalKind = iota + 1
 	Conflict
 	Invalid
+	// Unavailable says that the daemon cannot do the call now: a part is missing on the
+	// machine, or it is busy. The status is 503.
+	Unavailable
 )
 
 func (k RefusalKind) String() string {
@@ -64,6 +67,8 @@ func (k RefusalKind) String() string {
 		return "conflict"
 	case Invalid:
 		return "invalid"
+	case Unavailable:
+		return "unavailable"
 	}
 	return fmt.Sprintf("RefusalKind(%d)", int(k))
 }
@@ -91,6 +96,8 @@ func (e *Refusal) Status() int {
 		return http.StatusConflict
 	case Invalid:
 		return http.StatusBadRequest
+	case Unavailable:
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }

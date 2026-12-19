@@ -1,20 +1,24 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ticket"
@@ -44,6 +48,8 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
   oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
                                                        import a Claude page into an artifact
+  oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
+                                                       save the artifact as a file; the default format is the first of its kind (pdf)
   oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
@@ -64,6 +70,7 @@ const artifactUsage = `usage:
   oversire artifact link <id|name> --claude <slug|url> --version <v> [--account <org>] [--bundle] [--json]
   oversire artifact pending [--json]
   oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
+  oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
   oversire artifact shared <id|name> [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
@@ -114,6 +121,15 @@ file of the page), and then, the pull that imports them. With --dir the daemon c
 tier A, only), stores it as a new version of the artifact, records the Claude page as its published copy, and writes
 the link on the tickets. --ticket is optional. The session comes only from --session or $CLAUDE_CODE_SESSION_ID.
 Exit 0 for read_with_mcp and done, exit 4 for refused.
+export saves the artifact as a file. --format is pdf, png, html, md or docx; the default is the first format of its kind:
+a doc gives pdf, docx, md and html; a page, a canvas or a React page gives pdf, png and html (a page that needs a host
+gives pdf and png). --version takes one saved version and --draft the draft folder; with neither, the latest version.
+--board is one board of a canvas, for png (else each board goes into one zip); --paper is letter (the default) or a4,
+for a pdf. The file goes to -o, else to the current folder under the name of the export (<name>-v<n>.<format>, or
+<name>-draft.<format>); -o - writes the bytes to stdout. PDF and PNG need Chrome or Chromium on the machine of the
+daemon, and the daemon makes one file at a time: an export that waits a minute for it answers 503. --json prints
+{"file", "bytes", "format"} with the path of the file. Each export writes artifact.exported.
+Exit 2 for a bad flag, format or board (400), 4 for no browser or an export that runs (503), with the reason on stderr.
 shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
 tickets links the artifact to tickets (--add) or removes the links (--remove). A removed ticket keeps its tracker link:
 OverSire has no unlink.
@@ -128,7 +144,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|shared|tickets>`.
+// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|export|shared|tickets>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -156,6 +172,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactPending(ctx, args[1:])
 	case "pull":
 		return c.artifactPull(ctx, args[1:])
+	case "export":
+		return c.artifactExport(ctx, args[1:])
 	case "shared":
 		return c.artifactShared(ctx, args[1:])
 	case "tickets":
@@ -164,7 +182,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
 
-// artifactErr maps a failed call: exit 3 without a daemon, exit 2 for a refused value, a hint for an old daemon.
+// artifactErr maps a failed call: exit 3 without a daemon, exit 2 for a refused value, exit 4 for a 503
+// (no browser, an export that runs), a hint for an old daemon.
 func artifactErr(err error) error {
 	var e *exitError
 	if errors.As(err, &e) {
@@ -180,6 +199,8 @@ func artifactErr(err error) error {
 			return &exitError{1, errors.New("Update the daemon: oversire update")}
 		case de.Status == http.StatusBadRequest:
 			return &exitError{2, err}
+		case de.Status == http.StatusServiceUnavailable:
+			return &exitError{4, err}
 		}
 	}
 	return err
@@ -720,6 +741,80 @@ func (c *cli) artifactLink(ctx context.Context, args []string) error {
 	return nil
 }
 
+// exportFormats are the formats of the --format flag of `oversire artifact export`.
+var exportFormats = []string{"pdf", "png", "html", "md", "docx"}
+
+// artifactExport runs `oversire artifact export <id|name> [--format F] [--version N|--draft] [--board PATH]
+// [--paper letter|a4] [-o FILE] [--json]`. The daemon makes the file; the command writes it to -o, else to the
+// current folder under the name of the answer.
+func (c *cli) artifactExport(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact export")
+	format := f.fs.String("format", "", "the format of the file: pdf, png, html, md or docx; the default is the first format of the kind")
+	version := f.fs.Int("version", 0, "the saved version to export; the default is the latest")
+	draft := f.fs.Bool("draft", false, "export the draft folder")
+	board := f.fs.String("board", "", "one board of a canvas, for png")
+	paper := f.fs.String("paper", "", "the paper of a pdf: letter (the default) or a4")
+	file := f.fs.String("o", "", "the file to write; the default is the name of the export in the current folder. - writes to stdout")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || (*version != 0 && *draft) || (*paper != "" && *paper != "letter" && *paper != "a4") ||
+		(*format != "" && !slices.Contains(exportFormats, *format)) || (*file == "-" && *f.json) {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	in := wire.ArtifactExport{Format: wire.ArtifactExportFormat(*format), Version: *version, Draft: *draft, Board: *board, Paper: *paper}
+	if in.Format == "" {
+		// The default is the first format of the kind, as the Export control of the page takes it.
+		det, err := d.ArtifactDetail(ctx, pos[0])
+		if err != nil {
+			return artifactErr(err)
+		}
+		if len(det.ExportFormats) == 0 {
+			return &exitError{2, fmt.Errorf("%s has no format of export.", artifactOf(det.Artifact))}
+		}
+		in.Format = det.ExportFormats[0]
+	}
+	name, body, err := d.ArtifactExport(ctx, pos[0], in)
+	if err != nil {
+		return artifactErr(err)
+	}
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if *file == "-" {
+		_, err = c.out.Write(data)
+		return err
+	}
+	path := *file
+	if path == "" {
+		path = name
+	}
+	if path == "" {
+		path = "artifact." + cmp.Or(*format, "pdf")
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return err
+	}
+	shown := path
+	if abs, err := filepath.Abs(path); err == nil {
+		shown = abs
+	}
+	got := string(in.Format)
+	if *f.json {
+		return c.ciJSON(struct {
+			File   string `json:"file"`
+			Bytes  int    `json:"bytes"`
+			Format string `json:"format"`
+		}{File: shown, Bytes: len(data), Format: got})
+	}
+	_, err = fmt.Fprintf(c.out, "Saved %s (%s, %d bytes)\n", shown, got, len(data))
+	return err
+}
+
 // artifactVersion reads the version of a link: v3 or 3.
 func artifactVersion(s string) (int, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
@@ -962,6 +1057,43 @@ func (d daemonClient) ArtifactPull(ctx context.Context, in wire.ArtifactPull) (w
 	var ans wire.ArtifactAnswer
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/pull", in, &ans)
 	return ans, err
+}
+
+// ArtifactExport posts POST /v1/artifacts/{id}/export. It gives the name of the file from the answer and its
+// bytes; the caller closes the body. The daemon renders the file, so the call has more time than a call of the API.
+func (d daemonClient) ArtifactExport(ctx context.Context, ref string, in wire.ArtifactExport) (string, io.ReadCloser, error) {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return "", nil, err
+	}
+	hc := d.http
+	if hc != nil {
+		cp := *hc
+		cp.Timeout = 3 * time.Minute
+		hc = &cp
+	}
+	orig := d.http
+	d.http = hc
+	resp, err := d.do(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/export", b)
+	d.http = orig
+	if err != nil {
+		return "", nil, d.noAnswer()
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return "", nil, d.statusError(resp, data)
+	}
+	return exportFileName(resp.Header.Get("Content-Disposition")), resp.Body, nil
+}
+
+// exportFileName reads the file name of the Content-Disposition of an export: attachment; filename="<name>".
+func exportFileName(h string) string {
+	_, params, err := mime.ParseMediaType(h)
+	if err != nil {
+		return ""
+	}
+	return params["filename"]
 }
 
 // ArtifactShared posts POST /v1/artifacts/{id}/shared.

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
+	"github.com/trebi-ai/trebi-artifacts/chrome"
+	"github.com/trebi-ai/trebi-artifacts/elements"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
@@ -52,6 +54,14 @@ type Deps struct {
 	Notify   func(msg any)
 	Clock    func() time.Time
 	MaxBytes int64
+	// Loopback is the origin that the renderer of an export loads: http://127.0.0.1:<port>.
+	Loopback string
+	// Renderer makes the PDF and PNG files. Nil: the daemon finds Chrome or Chromium at the
+	// first export (FindBrowser, else chrome.FindBrowser).
+	Renderer    artifacts.Renderer
+	FindBrowser func() (string, error)
+	// RenderWait is how long an export waits for the renderer of another export. 0 is 60 s.
+	RenderWait time.Duration
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -71,6 +81,13 @@ type Service struct {
 	book        *Book
 	targetsPath string
 	hubs        *liveHubs
+
+	loopback    string
+	renderer    artifacts.Renderer
+	findBrowser func() (string, error)
+	renderSlot  chan struct{}
+	renderWait  time.Duration
+	elements    *elements.Library
 
 	mu      sync.Mutex
 	targets wire.ArtifactTargets
@@ -102,8 +119,19 @@ func NewService(d Deps) (*Service, error) {
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(),
-		targets: wire.ArtifactTargets{Projects: map[string]string{}},
+		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
+		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),
+		renderWait: d.RenderWait,
 	}
+	if s.findBrowser == nil {
+		s.findBrowser = chrome.FindBrowser
+	}
+	if s.renderWait <= 0 {
+		s.renderWait = defaultRenderWait
+	}
+	// The export checks and builds with the elements of the host. A library that does not open
+	// leaves the export without it, as the put does.
+	s.elements, _ = elements.New(elements.FS())
 	raw, err := os.ReadFile(s.targetsPath)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -449,6 +477,7 @@ func (s *Service) Detail(ref string) (wire.ArtifactDetail, error) {
 	for _, target := range names {
 		d.Copies = append(d.Copies, s.shownCopy(rec, rec.Copies[target]))
 	}
+	d.ExportFormats = s.exportFormats(rec)
 	return d, nil
 }
 

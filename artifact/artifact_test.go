@@ -133,7 +133,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase },
+	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
 		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes})
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +502,8 @@ func TestRoutes(t *testing.T) {
 	routes := e.svc.Routes()
 	want := map[string]server.Access{
 		"POST /v1/artifacts": server.HostOnly, "POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{id}": server.Member,
-		"POST /v1/artifacts/{id}/publish": server.Member, "GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
+		"GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
 		"POST /v1/artifacts/move":      server.Member,
 		"POST /v1/artifacts/pull":      server.HostOnly,
 		"POST /v1/artifacts/{id}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,

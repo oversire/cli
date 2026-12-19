@@ -15,7 +15,8 @@ import (
 
 // Routes gives the /v1 routes of the artifacts. The put and pull routes read a folder of the
 // machine of the daemon and the pending route reads the offers of this Mac, so they are
-// HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly).
+// HostOnly; the other routes are Member, and link takes a paired CLI too (LoopbackOnly). The
+// export route answers the file of an export of a version or of the draft.
 func (s *Service) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/artifacts", Access: server.HostOnly, Handle: s.newRoute},
@@ -23,6 +24,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
 		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
 		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
 		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
@@ -232,13 +234,14 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, s.Targets())
 }
 
-// Web gives the public handler of the artifacts: the stable link of each artifact and the page
-// host of the library for /a/, /_t/, /h/ and the bridge routes.
+// Web gives the public handler of the artifacts: the stable link of each artifact, its export
+// route, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
 	mux.HandleFunc("GET /artifacts/{token}/v/{n}", s.versionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/live", s.liveRoute)
+	mux.HandleFunc("GET /artifacts/{token}/export", s.webExportRoute)
 	mux.HandleFunc("GET /artifacts/{token}/state", s.stateRoute)
 	mux.HandleFunc("GET /artifacts/{token}/events", s.eventsRoute)
 	mux.Handle("/", s.host.Handler())
@@ -246,9 +249,23 @@ func (s *Service) Web() http.Handler {
 }
 
 // servePage serves the host page of a version in place: the address bar keeps the stable link,
-// and each load makes a new page key of DefaultLinkTTL. n 0 means the latest version. reload is
-// the SSE route of the page, or "".
-func (s *Service) servePage(w http.ResponseWriter, r *http.Request, id string, n int, reload string) error {
+// and each load makes a new page key of DefaultLinkTTL. n 0 means the latest version. live
+// names the draft: its header says Live, it loads again from the SSE route, and its Export
+// control takes the draft folder. The header also gets the number of saved versions, the state
+// and the export route with the formats of the bundle.
+func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, n int, live bool) error {
+	id, state, reload := rec.ID, artifacts.HostSaved, ""
+	export := &artifacts.HostExport{URL: "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)}
+	if live {
+		id, state, reload = rec.ID+DraftSuffix, artifacts.HostLive, "/artifacts/"+rec.LinkToken+"/events"
+		export.URL = "/artifacts/" + rec.LinkToken + "/export?draft=1"
+	} else if n == 0 {
+		n = latestVersion(rec)
+		export.URL = "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)
+	}
+	if fsys := s.bundleFS(rec, n, live); fsys != nil {
+		export.Formats, _ = s.formatsOf(r.Context(), fsys)
+	}
 	l, err := s.host.Link(r.Context(), id, n, "owner", artifacts.DefaultLinkTTL)
 	if err != nil {
 		return err
@@ -256,7 +273,7 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, id string, n
 	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
 	// A reload makes a new cap, so no cache may keep the page of an old cap.
 	w.Header().Set("Cache-Control", "no-store")
-	return s.host.ServeHost(w, r, cap, artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload})
+	return s.host.ServeHost(w, r, cap, artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export})
 }
 
 // stableRoute serves the host page of the latest version in place. A record with no version
@@ -273,7 +290,7 @@ func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/artifacts/"+token+"/live", http.StatusSeeOther)
 		return
 	}
-	if err := s.servePage(w, r, rec.ID, 0, ""); err != nil {
+	if err := s.servePage(w, r, rec, 0, false); err != nil {
 		http.NotFound(w, r)
 	}
 }
@@ -291,7 +308,7 @@ func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.servePage(w, r, rec.ID, n, ""); err != nil {
+	if err := s.servePage(w, r, rec, n, false); err != nil {
 		http.NotFound(w, r)
 	}
 }

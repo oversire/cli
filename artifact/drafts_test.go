@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -627,7 +626,7 @@ func TestWaitingPageMarkAndTitle(t *testing.T) {
 	for _, want := range []string{
 		"<title>Waiting · Title mark</title>",
 		`rel="icon"`,
-		waitingIcon,
+		artifacts.HostIcon(artifacts.HostWaiting),
 		"Live draft",
 		"Waiting for the first edit",
 		"The agent is writing <b>mark</b>. The page shows here as soon as it has content.",
@@ -637,30 +636,6 @@ func TestWaitingPageMarkAndTitle(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("the page lacks %q: %s", want, body)
 		}
-	}
-}
-
-// TestWaitingIconMatchesLibrary keeps the copy of the waiting mark equal to the mark of the
-// preview, until OVERSIRE-1000 replaces it with artifacts.HostIcon.
-func TestWaitingIconMatchesLibrary(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "waiting-mark.svg"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(waitingIcon)
-	if err != nil || u.Scheme != "data" {
-		t.Fatalf("icon %q: %v", waitingIcon, err)
-	}
-	media, data, ok := strings.Cut(u.Opaque, ",")
-	if !ok || media != "image/svg+xml" {
-		t.Fatalf("icon %q", waitingIcon)
-	}
-	svg, err := url.PathUnescape(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(svg) != strings.TrimSpace(string(raw)) {
-		t.Fatalf("the icon differs from testdata/waiting-mark.svg:\n%s\n%s", svg, raw)
 	}
 }
 

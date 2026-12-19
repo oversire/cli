@@ -140,7 +140,7 @@ func (s *Service) liveRoute(w http.ResponseWriter, r *http.Request) {
 		s.waitingPage(w, r, rec, token)
 		return
 	}
-	if err := s.servePage(w, r, rec.ID+DraftSuffix, 1, "/artifacts/"+token+"/events"); err != nil {
+	if err := s.servePage(w, r, rec, 1, true); err != nil {
 		var invalid *artifacts.InvalidError
 		if !errors.As(err, &invalid) {
 			http.Error(w, "the draft could not be read", http.StatusNotFound)
@@ -231,11 +231,6 @@ func randomNonce() string {
 	return hex.EncodeToString(b)
 }
 
-// waitingIcon is the waiting mark of the Ring set: a dark tile with an open amber ring. The
-// daemon keeps a copy until OVERSIRE-1000 moves the cli to trebi-artifacts v1.13.0, where
-// artifacts.HostIcon("waiting") gives the same bytes.
-const waitingIcon = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%22.5%22%20y%3D%22.5%22%20width%3D%2231%22%20height%3D%2231%22%20rx%3D%226.5%22%20fill%3D%22%231B1C21%22%20stroke%3D%22%233A3D45%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%229%22%20fill%3D%22none%22%20stroke%3D%22%23E9A21A%22%20stroke-width%3D%223.2%22%20stroke-dasharray%3D%225%204%22%2F%3E%3C%2Fsvg%3E"
-
 // stripImport removes each @import rule of a style sheet. The house style starts with a font
 // import that the waiting page cannot load.
 func stripImport(css []byte) []byte {
@@ -264,7 +259,7 @@ func waitingHTML(title, name, reload, state, nonce string) string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>Waiting · ` + title + `</title>
-<link rel="icon" type="image/svg+xml" href="` + waitingIcon + `">
+<link rel="icon" type="image/svg+xml" href="` + artifacts.HostIcon(artifacts.HostWaiting) + `">
 <style>` + string(stripImport(houseCSS)) + `
 html, body { margin: 0; height: 100%; background: var(--t-background); color: var(--t-foreground); font: 13px/1.4 var(--t-font-sans, system-ui, sans-serif); }
 .bar { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--t-border); font-size: 13px; }

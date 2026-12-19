@@ -159,24 +159,7 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if resp.StatusCode/100 != 2 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		de := &daemonError{Status: resp.StatusCode}
-		if json.Unmarshal(data, &e) == nil && e.Error != "" {
-			de.Msg = e.Error
-		} else {
-			de.Msg, de.Plain = fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), true
-		}
-		if d.target != "" {
-			switch {
-			case resp.StatusCode == http.StatusUnauthorized:
-				de.Msg = fmt.Sprintf("%s does not accept the credential of this CLI. Pair again: oversire client unpair, then oversire client pair %s", d.target, d.host)
-			case resp.StatusCode == http.StatusNotFound && de.Plain:
-				de.Msg = fmt.Sprintf("%s does not run this command for a CLI client. Run it on %s.", d.target, d.target)
-			}
-		}
-		return de
+		return d.statusError(resp, data)
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -184,6 +167,29 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 		}
 	}
 	return nil
+}
+
+// statusError makes the error of an answer that is not 2xx: the JSON error of the daemon, else
+// its status and its body. A paired CLI names the fix of a 401 and of a plain 404.
+func (d daemonClient) statusError(resp *http.Response, data []byte) *daemonError {
+	var e struct {
+		Error string `json:"error"`
+	}
+	de := &daemonError{Status: resp.StatusCode}
+	if json.Unmarshal(data, &e) == nil && e.Error != "" {
+		de.Msg = e.Error
+	} else {
+		de.Msg, de.Plain = fmt.Sprintf("The daemon answered %s: %s", resp.Status, strings.TrimSpace(string(data))), true
+	}
+	if d.target != "" {
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized:
+			de.Msg = fmt.Sprintf("%s does not accept the credential of this CLI. Pair again: oversire client unpair, then oversire client pair %s", d.target, d.host)
+		case resp.StatusCode == http.StatusNotFound && de.Plain:
+			de.Msg = fmt.Sprintf("%s does not run this command for a CLI client. Run it on %s.", d.target, d.target)
+		}
+	}
+	return de
 }
 
 // Sessions reads GET /v1/sessions.

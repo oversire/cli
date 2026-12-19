@@ -74,7 +74,7 @@ func TestRefusalStatus(t *testing.T) {
 		status int
 		name   string
 	}{
-		{NotFound, 404, "notFound"}, {Conflict, 409, "conflict"}, {Invalid, 400, "invalid"}, {0, 500, "RefusalKind(0)"},
+		{NotFound, 404, "notFound"}, {Conflict, 409, "conflict"}, {Invalid, 400, "invalid"}, {Unavailable, 503, "unavailable"}, {0, 500, "RefusalKind(0)"},
 	} {
 		if s := (&Refusal{Kind: c.k}).Status(); s != c.status {
 			t.Errorf("%s: status %d", c.name, s)
@@ -82,6 +82,19 @@ func TestRefusalStatus(t *testing.T) {
 		if c.k.String() != c.name {
 			t.Errorf("%s: %q", c.name, c.k)
 		}
+	}
+}
+
+// TestRefusalUnavailable (OVERSIRE-1000): the Unavailable kind answers 503 with the text of the refusal.
+func TestRefusalUnavailable(t *testing.T) {
+	err := Refuse(Unavailable, "An export is running. Try again in a minute.")
+	rec := httptest.NewRecorder()
+	Fail(rec, err)
+	if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"An export is running. Try again in a minute."}` {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	if !Unavailable.Of(err) || Invalid.Of(err) {
+		t.Fatalf("the kind of %v", err)
 	}
 }
 

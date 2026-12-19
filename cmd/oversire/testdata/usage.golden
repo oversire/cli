@@ -266,6 +266,8 @@ Usage:
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
   oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
                                                        import a Claude page into an artifact
+  oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
+                                                       save the artifact as a file; the default format is the first of its kind (pdf)
   oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
