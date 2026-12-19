@@ -1,0 +1,17 @@
+{
+  "seq": 2412,
+  "id": "group:9c3f1e7a:home:1797519840000",
+  "at": "2026-12-17T15:04:00Z",
+  "seenAt": "2026-12-17T15:04:00Z",
+  "kind": "group.home_changed",
+  "machine": "mini",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Home moved from mbp to mini: 12 records moved",
+  "payload": {
+    "from": "mbp",
+    "to": "mini",
+    "records": 12
+  }
+}

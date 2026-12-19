@@ -572,7 +572,7 @@ type LeaseRequest struct {
 	Holder     string `json:"holder"` // the store device id of the app
 	HolderName string `json:"holderName"`
 	TTLSeconds int    `json:"ttlSeconds"`
-	Take       bool   `json:"take"` // take the lease also when another holder has it
+	Take       bool   `json:"take,omitempty"` // Ignored by the route. Apps before OVERSIRE-1019 send it.
 }
 
 // Limits of LeaseRequest.TTLSeconds.

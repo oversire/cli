@@ -75,6 +75,23 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[ProjectLinks](t, "project-links")
 }
 
+func TestLeaseRequestLeavesOutTakeWhenFalse(t *testing.T) {
+	out, err := json.Marshal(LeaseRequest{Holder: "a", HolderName: "x", TTLSeconds: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "take") {
+		t.Fatalf("take must be left out when it is false: %s", out)
+	}
+	var r LeaseRequest
+	if err := Decode(fixtures(t, "lease-request")["old-app-take.json"], &r); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Take {
+		t.Fatal("an app before OVERSIRE-1019 sends take: true")
+	}
+}
+
 func TestSessionSubject(t *testing.T) {
 	s := SessionSubject(SessionRef{Workspace: WorkspaceRef{Account: AccountID{Provider: "orca", ID: "mbp"}, ID: "wt-cloud-88"}, ID: "tab-2:leaf-1"})
 	out, _ := json.Marshal(s)

@@ -634,6 +634,37 @@
       }
     },
     {
+      "kind": "group.home_changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the old and the new home",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "records"
+        ]
+      }
+    },
+    {
       "kind": "sweep.applied",
       "domain": "agent",
       "actorTypes": [
