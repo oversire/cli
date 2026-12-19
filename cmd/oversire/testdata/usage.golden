@@ -269,6 +269,11 @@ Usage:
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
                                                        save the artifact as a file; the default format is the first of its kind (pdf)
   oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
+                                                       make a tailnet share link of the artifact (read-only); print the link
+  oversire artifact share ls <id|name> [--json]       list the share links of the artifact, with the revoked ones
+  oversire artifact share revoke <id|name> <share> [--json]
+                                                       revoke a share link; the link stops at the next load
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
   oversire update                                      install the latest release now

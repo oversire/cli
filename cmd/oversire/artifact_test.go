@@ -33,6 +33,9 @@ func init() {
 	coverRoute("POST /v1/artifacts/pull", "artifact pull")
 	coverRoute("POST /v1/artifacts/{id}/export", "artifact export")
 	coverRoute("POST /v1/artifacts/{id}/shared", "artifact shared")
+	coverRoute("POST /v1/artifacts/{id}/shares", "artifact share new")
+	coverRoute("GET /v1/artifacts/{id}/shares", "artifact share ls")
+	coverRoute("POST /v1/artifacts/{id}/shares/{share}/revoke", "artifact share revoke")
 	coverRoute("POST /v1/artifacts/{id}/tickets", "artifact tickets")
 	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
 	coverRoute("GET /v1/artifact-settings", "artifact system default")
@@ -645,6 +648,97 @@ func TestArtifactErrUnavailable(t *testing.T) {
 	}
 	if err := artifactErr(&daemonError{Status: http.StatusNotFound, Plain: true}); !errors.As(err, &e) || e.code != 1 {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestArtifactShareCommands (OVERSIRE-1005): share new posts the body and prints the link, ls prints the table
+// with the state of each share, revoke prints the share, a bad arg exits 2 with no call, a 400 exits 2 and a 503
+// (a scope that is off) exits 4 with the reason of the daemon.
+func TestArtifactShareCommands(t *testing.T) {
+	var e *exitError
+	var got wire.ArtifactShareNew
+	c, out, _ := testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/ui-preview/shares":
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(artifactFixture(t, "artifact-share", "latest"))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/artifacts/ui-preview/shares":
+			_, _ = w.Write(artifactFixture(t, "artifact-shares-page", "two"))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/artifacts/ui-preview/shares/s-9z8y7x6w/revoke":
+			_, _ = w.Write(artifactFixture(t, "artifact-share", "version-revoked"))
+		default:
+			t.Errorf("unexpected call %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	if err := c.artifact(context.Background(), []string{"share", "new", "ui-preview", "--version", "2", "--label", "For Sam", "--reuse"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != (wire.ArtifactShareNew{Version: 2, Label: "For Sam", Reuse: true}) {
+		t.Fatalf("body %#v", got)
+	}
+	if out.String() != "http://mbp.tail8ed2.ts.net:7690/share/s-1a2b3c4d\n" {
+		t.Fatalf("new %q", out.String())
+	}
+	// --json prints the share.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"share", "new", "ui-preview", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var share wire.ArtifactShare
+	if err := json.Unmarshal(out.Bytes(), &share); err != nil || share.ID != "s-1a2b3c4d" || share.Label != "Review with Sam" {
+		t.Fatalf("json %v %s", err, out.String())
+	}
+	// ls prints the count and a row for each share, with the revoked ones.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"share", "ls", "ui-preview"}); err != nil {
+		t.Fatal(err)
+	}
+	want := squashSpaces("2 share(s) of ui-preview\nID SCOPE VERSION STATE URL\n" +
+		"s-1a2b3c4d tailnet latest active http://mbp.tail8ed2.ts.net:7690/share/s-1a2b3c4d\n" +
+		"s-9z8y7x6w tailnet v3 revoked http://mbp.tail8ed2.ts.net:7690/share/s-9z8y7x6w\n")
+	if squashSpaces(out.String()) != want {
+		t.Fatalf("ls:\n%s", out.String())
+	}
+	// revoke prints the share.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"share", "revoke", "ui-preview", "s-9z8y7x6w"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "Revoked s-9z8y7x6w (http://mbp.tail8ed2.ts.net:7690/share/s-9z8y7x6w).\n" {
+		t.Fatalf("revoke %q", out.String())
+	}
+	// A 400 ("Save a version first") exits 2; a 503 (a scope that is off) exits 4 with the reason.
+	for _, tc := range []struct {
+		status int
+		code   int
+		reason string
+	}{
+		{http.StatusBadRequest, 2, "Save a version first"},
+		{http.StatusServiceUnavailable, 4, "Tailscale is off on this Mac"},
+	} {
+		c, _, _ = testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": tc.reason})
+		}))
+		err := c.artifact(context.Background(), []string{"share", "new", "ui-preview"})
+		if !errors.As(err, &e) || e.code != tc.code || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("%d gave %v", tc.status, err)
+		}
+	}
+	// A usage error exits 2 before any call.
+	for _, args := range [][]string{
+		{"share"}, {"share", "x"}, {"share", "new"}, {"share", "new", "a", "b"}, {"share", "new", "ui-preview", "--version", "-1"},
+		{"share", "ls"}, {"share", "revoke", "ui-preview"}, {"share", "revoke", "ui-preview", "s-1", "x"},
+	} {
+		c, _, _ = testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v gave %v", args, err)
+		}
 	}
 }
 

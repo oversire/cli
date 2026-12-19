@@ -62,6 +62,8 @@ type Deps struct {
 	FindBrowser func() (string, error)
 	// RenderWait is how long an export waits for the renderer of another export. 0 is 60 s.
 	RenderWait time.Duration
+	// Shares is the book of the share links of the daemon. Nil keeps the shares in memory.
+	Shares *ShareBook
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -79,6 +81,7 @@ type Service struct {
 	max      int64
 
 	book        *Book
+	shares      *ShareBook
 	targetsPath string
 	hubs        *liveHubs
 
@@ -115,9 +118,12 @@ func NewService(d Deps) (*Service, error) {
 	if d.Clock == nil {
 		d.Clock = time.Now
 	}
+	if d.Shares == nil {
+		d.Shares = &ShareBook{now: d.Clock}
+	}
 	s := &Service{
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
-		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book,
+		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(),
 		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
 		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),

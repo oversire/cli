@@ -25,6 +25,9 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.shareNewRoute},
+		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.sharesRoute},
+		{Pattern: "POST /v1/artifacts/{id}/shares/{share}/revoke", Access: server.Member, Handle: s.shareRevokeRoute},
 		{Pattern: "POST /v1/artifacts/move", Access: server.Member, Handle: s.moveRoute},
 		{Pattern: "POST /v1/artifacts/{id}/link", Access: server.LoopbackOnly, Handle: s.linkRoute},
 		{Pattern: "GET /v1/artifacts/pending", Access: server.HostOnly, Handle: s.pendingRoute},
@@ -235,7 +238,8 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share calls of its owner page, the share links of a share reader, and the page
+// host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -244,6 +248,11 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/export", s.webExportRoute)
 	mux.HandleFunc("GET /artifacts/{token}/state", s.stateRoute)
 	mux.HandleFunc("GET /artifacts/{token}/events", s.eventsRoute)
+	mux.HandleFunc("GET /artifacts/{token}/shares", s.webSharesRoute)
+	mux.HandleFunc("POST /artifacts/{token}/shares", s.webShareNewRoute)
+	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", s.webShareRevokeRoute)
+	mux.HandleFunc("GET /share/{token}", s.shareRoute)
+	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	mux.Handle("/", s.host.Handler())
 	return mux
 }
@@ -252,8 +261,10 @@ func (s *Service) Web() http.Handler {
 // and each load makes a new page key of DefaultLinkTTL. n 0 means the latest version. live
 // names the draft: its header says Live, it loads again from the SSE route, and its Export
 // control takes the draft folder. The header also gets the number of saved versions, the state
-// and the export route with the formats of the bundle.
-func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, n int, live bool) error {
+// and the export route with the formats of the bundle. viewer is "owner" for the pages of the
+// owner, or the share viewer of a share link (OVERSIRE-1005): a share page has no Share
+// control, and its export route is under /share/.
+func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, n int, live bool, viewer string) error {
 	id, state, reload := rec.ID, artifacts.HostSaved, ""
 	export := &artifacts.HostExport{URL: "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)}
 	if live {
@@ -263,17 +274,29 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 		n = latestVersion(rec)
 		export.URL = "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)
 	}
+	owner := viewer == "owner"
+	if shareID, ok := strings.CutPrefix(viewer, "share:"); ok {
+		// The export of a share page goes through the share link, not the owner link.
+		if share, ok := s.shares.ByID(shareID); ok {
+			export.URL = "/share/" + share.Token + "/export?v=" + strconv.Itoa(n)
+		}
+	}
 	if fsys := s.bundleFS(rec, n, live); fsys != nil {
 		export.Formats, _ = s.formatsOf(r.Context(), fsys)
 	}
-	l, err := s.host.Link(r.Context(), id, n, "owner", artifacts.DefaultLinkTTL)
+	l, err := s.host.Link(r.Context(), id, n, viewer, artifacts.DefaultLinkTTL)
 	if err != nil {
 		return err
 	}
 	cap := strings.TrimSuffix(strings.TrimPrefix(l.HostURL, "/h/"), "/")
 	// A reload makes a new cap, so no cache may keep the page of an old cap.
 	w.Header().Set("Cache-Control", "no-store")
-	return s.host.ServeHost(w, r, cap, artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export})
+	opts := artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
+	if owner {
+		// The owner page gets the Share popover: the scopes of the daemon and the share calls.
+		opts.Share = &artifacts.HostShare{URL: "/artifacts/" + rec.LinkToken + "/shares", Version: n, Scopes: s.hostScopes()}
+	}
+	return s.host.ServeHost(w, r, cap, opts)
 }
 
 // stableRoute serves the host page of the latest version in place. A record with no version
@@ -290,7 +313,7 @@ func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/artifacts/"+token+"/live", http.StatusSeeOther)
 		return
 	}
-	if err := s.servePage(w, r, rec, 0, false); err != nil {
+	if err := s.servePage(w, r, rec, 0, false, "owner"); err != nil {
 		http.NotFound(w, r)
 	}
 }
@@ -308,7 +331,7 @@ func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.servePage(w, r, rec, n, false); err != nil {
+	if err := s.servePage(w, r, rec, n, false, "owner"); err != nil {
 		http.NotFound(w, r)
 	}
 }
@@ -316,16 +339,6 @@ func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 func hasVersion(rec Record, n int) bool {
 	for _, v := range rec.Versions {
 		if v.N == n {
-			return true
-		}
-	}
-	return false
-}
-
-// isWebPath tells if a path is one of the public prefixes of the artifacts.
-func isWebPath(p string) bool {
-	for _, prefix := range []string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge"} {
-		if strings.HasPrefix(p, prefix) {
 			return true
 		}
 	}

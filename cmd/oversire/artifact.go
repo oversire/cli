@@ -51,6 +51,11 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
                                                        save the artifact as a file; the default format is the first of its kind (pdf)
   oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
+                                                       make a tailnet share link of the artifact (read-only); print the link
+  oversire artifact share ls <id|name> [--json]       list the share links of the artifact, with the revoked ones
+  oversire artifact share revoke <id|name> <share> [--json]
+                                                       revoke a share link; the link stops at the next load
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
 `
@@ -72,6 +77,9 @@ const artifactUsage = `usage:
   oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D] [--json]
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
   oversire artifact shared <id|name> [--json]
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
+  oversire artifact share ls <id|name> [--json]
+  oversire artifact share revoke <id|name> <share> [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
 the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
@@ -131,6 +139,13 @@ daemon, and the daemon makes one file at a time: an export that waits a minute f
 {"file", "bytes", "format"} with the path of the file. Each export writes artifact.exported.
 Exit 2 for a bad flag, format or board (400), 4 for no browser or an export that runs (503), with the reason on stderr.
 shared marks the Claude page as shared. A person confirms the share in claude.ai first; an agent gets 403.
+share makes and ends the share links of an artifact on the tailnet of this Mac (share is not the Claude page mark
+of shared). share new makes a read-only link: --version takes one saved version, else the latest; --label names
+the share; --reuse gives the active share of the same scope and version in place of a new one. share ls lists the
+shares with the revoked ones; share revoke ends one, and its link stops at the next load. An artifact with no
+version answers "Save a version first" (exit 2); a scope that is off answers 503 (exit 4): the tailnet when
+Tailscale is off on this Mac, and the public link until OverSire Cloud. Each new share writes
+artifact.share_created and each revoke artifact.share_revoked.
 tickets links the artifact to tickets (--add) or removes the links (--remove). A removed ticket keeps its tracker link:
 OverSire has no unlink.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
@@ -144,7 +159,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|export|shared|tickets>`.
+// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|export|shared|share|tickets>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -176,6 +191,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactExport(ctx, args[1:])
 	case "shared":
 		return c.artifactShared(ctx, args[1:])
+	case "share":
+		return c.artifactShare(ctx, args[1:])
 	case "tickets":
 		return c.artifactTickets(ctx, args[1:])
 	}
@@ -944,6 +961,107 @@ func (c *cli) artifactShared(ctx context.Context, args []string) error {
 	return nil
 }
 
+// artifactShare runs `oversire artifact share <new|ls|revoke>`: the share links of an artifact
+// on the tailnet of this Mac. share is not the Claude page mark of shared.
+func (c *cli) artifactShare(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(artifactUsage)}
+	}
+	switch args[0] {
+	case "new":
+		return c.artifactShareNew(ctx, args[1:])
+	case "ls":
+		return c.artifactShareLs(ctx, args[1:])
+	case "revoke":
+		return c.artifactShareRevoke(ctx, args[1:])
+	}
+	return &exitError{2, fmt.Errorf("unknown artifact share command %q\n%s", args[0], artifactUsage)}
+}
+
+// artifactShareNew runs `oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]`.
+// It prints the link of the share.
+func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact share new")
+	version := f.fs.Int("version", 0, "the saved version to share; the default is the latest")
+	label := f.fs.String("label", "", "a name for the share")
+	reuse := f.fs.Bool("reuse", false, "give the active share of the same scope and version in place of a new one")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || *version < 0 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	share, err := d.ArtifactShareNew(ctx, pos[0], wire.ArtifactShareNew{Version: *version, Label: *label, Reuse: *reuse})
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(share)
+	}
+	_, err = fmt.Fprintln(c.out, share.URL)
+	return err
+}
+
+// artifactShareLs runs `oversire artifact share ls <id|name> [--json]`: the shares of the
+// artifact with the revoked ones, in a table.
+func (c *cli) artifactShareLs(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact share ls")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	page, err := d.ArtifactShares(ctx, pos[0])
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(page)
+	}
+	fmt.Fprintf(c.out, "%d share(s) of %s\n", len(page.Shares), pos[0])
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSCOPE\tVERSION\tSTATE\tURL")
+	for _, s := range page.Shares {
+		state, version := "active", "latest"
+		if s.RevokedAt != nil {
+			state = "revoked"
+		}
+		if s.Version != 0 {
+			version = "v" + strconv.Itoa(s.Version)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.Scope, version, state, s.URL)
+	}
+	return tw.Flush()
+}
+
+// artifactShareRevoke runs `oversire artifact share revoke <id|name> <share> [--json]`: the
+// share ends, and its link stops at the next load.
+func (c *cli) artifactShareRevoke(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact share revoke")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 2 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	share, err := d.ArtifactShareRevoke(ctx, pos[0], pos[1])
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(share)
+	}
+	_, err = fmt.Fprintf(c.out, "Revoked %s (%s).\n", share.ID, share.URL)
+	return err
+}
+
 // artifactTickets runs `oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]...`.
 func (c *cli) artifactTickets(ctx context.Context, args []string) error {
 	f := newAppFlags("artifact tickets")
@@ -1116,6 +1234,28 @@ func (d daemonClient) ArtifactInstall(ctx context.Context, id string, in wire.Ar
 	var row wire.ArtifactRow
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(id)+"/systems", in, &row)
 	return row, err
+}
+
+// ArtifactShareNew posts POST /v1/artifacts/{id}/shares: a new share link, or the active one
+// that reuse gives.
+func (d daemonClient) ArtifactShareNew(ctx context.Context, ref string, in wire.ArtifactShareNew) (wire.ArtifactShare, error) {
+	var out wire.ArtifactShare
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shares", in, &out)
+	return out, err
+}
+
+// ArtifactShares gets GET /v1/artifacts/{id}/shares.
+func (d daemonClient) ArtifactShares(ctx context.Context, ref string) (wire.ArtifactSharesPage, error) {
+	var out wire.ArtifactSharesPage
+	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref)+"/shares", nil, &out)
+	return out, err
+}
+
+// ArtifactShareRevoke posts POST /v1/artifacts/{id}/shares/{share}/revoke.
+func (d daemonClient) ArtifactShareRevoke(ctx context.Context, ref, id string) (wire.ArtifactShare, error) {
+	var out wire.ArtifactShare
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/shares/"+url.PathEscape(id)+"/revoke", nil, &out)
+	return out, err
 }
 
 // ArtifactSettings gets GET /v1/artifact-settings.

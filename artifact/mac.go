@@ -12,10 +12,21 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+// HostParts are the parts that the daemon gives to the page host: the comments, the check of
+// a content link (the revoke of a share, OVERSIRE-1005), and the handlers of the capabilities
+// of the pages (OVERSIRE-1007).
+type HostParts struct {
+	Comments artifacts.Comments
+	// Allow checks a cap before the host serves its page, its content, or a call of its
+	// bridge. Nil allows each cap.
+	Allow    func(ctx context.Context, c artifacts.Cap) error
+	Handlers map[artifacts.Capability]artifacts.Handler
+}
+
 // NewHost makes the store, the drafts and the page host of This Mac under root. The store is
 // <root>/store, the drafts are <root>/drafts, the key of the content links is <root>/link.key,
 // and the host serves the pages through the committed elements.
-func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *DraftStore, error) {
+func NewHost(root string, p HostParts) (*artifacts.Host, *DraftStore, error) {
 	storeDir := filepath.Join(root, "store")
 	if err := os.MkdirAll(storeDir, 0o700); err != nil {
 		return nil, nil, err
@@ -38,7 +49,7 @@ func NewHost(root string, comments artifacts.Comments) (*artifacts.Host, *DraftS
 	}
 	ds := NewDraftStore(store, drafts, nil)
 	ds.SetStoreDir(storeDir)
-	host, err := artifacts.NewHost(ds, key, artifacts.HostOptions{Elements: lib, Builds: ds, Comments: comments})
+	host, err := artifacts.NewHost(ds, key, artifacts.HostOptions{Elements: lib, Builds: ds, Comments: p.Comments, Allow: p.Allow, Handlers: p.Handlers})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -140,7 +140,7 @@ func (s *Service) liveRoute(w http.ResponseWriter, r *http.Request) {
 		s.waitingPage(w, r, rec, token)
 		return
 	}
-	if err := s.servePage(w, r, rec, 1, true); err != nil {
+	if err := s.servePage(w, r, rec, 1, true, "owner"); err != nil {
 		var invalid *artifacts.InvalidError
 		if !errors.As(err, &invalid) {
 			http.Error(w, "the draft could not be read", http.StatusNotFound)

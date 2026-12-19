@@ -306,7 +306,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	comments := NewComments(filepath.Join(root, "comments.json"), func(string, int) {})
-	host, store, err := NewHost(root, comments)
+	host, store, err := NewHost(root, HostParts{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}

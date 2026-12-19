@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
+	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/agentaccount"
@@ -362,20 +363,33 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			artifactSvc.CommentAdded(id, count)
 		}
 	})
-	artHost, artStore, err := artifact.NewHost(artifactsDir, artComments)
+	shares, err := artifact.NewShareBook(filepath.Join(artifactsDir, "shares.json"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	artHost, artStore, err := artifact.NewHost(artifactsDir, artifact.HostParts{
+		Comments: artComments,
+		// The service is built after the host: the closure reads it at the first call.
+		Allow: func(ctx context.Context, c artifacts.Cap) error {
+			if artifactSvc == nil {
+				return nil
+			}
+			return artifactSvc.AllowCap(ctx, c)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now})
+		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares})
 	if err != nil {
 		return nil, err
 	}
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
-	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
+	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	srv.Handle(members.Routes()...)

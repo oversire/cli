@@ -362,9 +362,9 @@ func TestGuardRefusesBrowserFetchOnV1(t *testing.T) {
 func TestHandleWebIsPublicOnTailnet(t *testing.T) {
 	f := newFixture(t, true)
 	hit := http.HandlerFunc(webHit)
-	f.s.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/bridge", "/bridge/confirm"}, hit)
+	f.s.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/bridge", "/bridge/confirm"}, hit)
 	f.s.Handle(Route{"GET /v1/artifacts", Member, hit})
-	for _, path := range []string{"/a/abc/x.html", "/_t/t.css", "/h/abc/", "/artifacts/0123456789abcdef0123456789abcdef", "/bridge", "/bridge/confirm"} {
+	for _, path := range []string{"/a/abc/x.html", "/_t/t.css", "/h/abc/", "/artifacts/0123456789abcdef0123456789abcdef", "/share/abcdefghijklmnopqrstuvwxyz", "/share/abcdefghijklmnopqrstuvwxyz/export", "/bridge", "/bridge/confirm"} {
 		if code, b := call(t, "GET", f.net.URL+path, ""); code != 200 {
 			t.Errorf("%s with no credential: %d %s", path, code, b)
 		}

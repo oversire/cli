@@ -129,12 +129,21 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		}
 	})
 	e.comments = NewComments(filepath.Join(root, "comments.json"), func(id string, count int) { e.svc.CommentAdded(id, count) })
-	host, store, err := NewHost(root, e.comments)
+	shares, err := NewShareBook(filepath.Join(root, "shares.json"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, store, err := NewHost(root, HostParts{Comments: e.comments, Allow: func(ctx context.Context, c artifacts.Cap) error {
+		if e.svc == nil {
+			return nil
+		}
+		return e.svc.AllowCap(ctx, c)
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes})
+		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +512,9 @@ func TestRoutes(t *testing.T) {
 	want := map[string]server.Access{
 		"POST /v1/artifacts": server.HostOnly, "POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{id}": server.Member,
 		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
-		"GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+		"POST /v1/artifacts/{id}/shares": server.Member, "GET /v1/artifacts/{id}/shares": server.Member,
+		"POST /v1/artifacts/{id}/shares/{share}/revoke": server.Member,
+		"GET /v1/artifact-targets":                      server.Member, "PUT /v1/artifact-targets": server.Member,
 		"POST /v1/artifacts/move":      server.Member,
 		"POST /v1/artifacts/pull":      server.HostOnly,
 		"POST /v1/artifacts/{id}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,
