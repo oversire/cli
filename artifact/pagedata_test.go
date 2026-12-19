@@ -494,7 +494,8 @@ func TestDraftStoreAssetFallback(t *testing.T) {
 		}
 		raw, err := io.ReadAll(rc)
 		_ = rc.Close()
-		if err != nil || string(raw) != c.want || f.MIME != "image/png" || f.SizeBytes != int64(len(c.want)) || f.Path != got.Path {
+		// The store of the library gives the path with the separator of the platform (a backslash on Windows).
+		if err != nil || string(raw) != c.want || f.MIME != "image/png" || f.SizeBytes != int64(len(c.want)) || filepath.ToSlash(f.Path) != got.Path {
 			t.Fatalf("%s: %q, %+v, %v", c.id, raw, f, err)
 		}
 	}
