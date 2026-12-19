@@ -150,6 +150,7 @@ const (
 	KindReviewReady           = "review.ready"
 	KindArtifactWaiting       = "artifact.waiting"
 	KindArtifactShared        = "artifact.shared"
+	KindArtifactExported      = "artifact.exported"
 	KindArtifactMoved         = "artifact.moved"
 	KindArtifactTicketAdded   = "artifact.ticket_added"
 	KindArtifactTicketRemoved = "artifact.ticket_removed"

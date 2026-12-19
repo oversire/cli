@@ -165,15 +165,38 @@
       "additionalProperties": false
     },
     "ArtifactDetail": {
-      "description": "The answer of GET /v1/artifacts/{id}. versions lists each stored version, the newest first. copies lists the copies of the latest version.",
+      "description": "The answer of GET /v1/artifacts/{id}. versions lists each stored version, the newest first. copies lists the copies of the latest version. exportFormats lists the formats of the Export menu; the app shows only these.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
         "versions": { "type": "array", "items": { "$ref": "#/$defs/ArtifactVersion" } },
-        "copies": { "type": "array", "items": { "$ref": "#/$defs/ArtifactCopy" } }
+        "copies": { "type": "array", "items": { "$ref": "#/$defs/ArtifactCopy" } },
+        "exportFormats": { "type": "array", "items": { "$ref": "#/$defs/ArtifactExportFormat" } }
       },
       "required": ["artifact", "versions", "copies"],
       "additionalProperties": false
+    },
+    "ArtifactExportFormat": {
+      "description": "A format of an export of an artifact: pdf, png, html, md or docx.",
+      "type": "string",
+      "enum": ["pdf", "png", "html", "md", "docx"]
+    },
+    "ArtifactExport": {
+      "description": "The body of an export. format is the format of the file. version is the bundle version; absent means the latest. draft is true to export the draft folder; it does not go with version. board is the board path of a canvas, for png. paper is the paper of a pdf.",
+      "type": "object",
+      "properties": {
+        "format": { "$ref": "#/$defs/ArtifactExportFormat" },
+        "version": { "type": "integer", "minimum": 1 },
+        "draft": { "type": "boolean" },
+        "board": { "type": "string", "minLength": 1 },
+        "paper": { "type": "string", "enum": ["letter", "a4"] }
+      },
+      "required": ["format"],
+      "additionalProperties": false,
+      "not": {
+        "required": ["version", "draft"],
+        "properties": { "draft": { "const": true } }
+      }
     },
     "ArtifactPut": {
       "description": "The body of POST /v1/artifacts/put. With dir, the daemon stores that folder. dir is an absolute path on the machine of the daemon. With no dir, the daemon saves the draft of the artifact that id names, else of the artifact that name names. id, name or dir is needed. id names the artifact to add a version to; else the daemon takes the artifact that has name; else it makes a new artifact. title is the title of a new artifact. tickets are the keys of the tickets that the artifact links to. project is the project of a new artifact, else the project of the first ticket. to is the target that the flag names. session and harness come from the agent that put the bundle. agent is the agent header of the call.",

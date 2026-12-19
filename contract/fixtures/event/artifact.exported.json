@@ -1,0 +1,20 @@
+{
+  "seq": 4108,
+  "id": "artifact:acme-142:ui-preview:3:exported:pdf",
+  "at": "2026-12-17T12:42:00Z",
+  "seenAt": "2026-12-17T12:42:00Z",
+  "kind": "artifact.exported",
+  "item": "ACME-142",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app",
+  "summary": "Exported ui-preview v3 of ACME-142 as pdf.",
+  "payload": {
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "version": 3,
+    "format": "pdf"
+  }
+}

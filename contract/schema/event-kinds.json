@@ -2943,6 +2943,47 @@
       }
     },
     {
+      "kind": "artifact.exported",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the format",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$",
+            "description": "The id of the artifact."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "enum": ["pdf", "png", "html", "md", "docx"]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "format"
+        ]
+      }
+    },
+    {
       "kind": "artifact.moved",
       "domain": "tracker",
       "actorTypes": [

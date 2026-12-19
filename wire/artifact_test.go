@@ -9,6 +9,7 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactRow](t, "artifact-row")
 	roundTrip[ArtifactsPage](t, "artifacts-page")
 	roundTrip[ArtifactDetail](t, "artifact-detail")
+	roundTrip[ArtifactExport](t, "artifact-export")
 	roundTrip[ArtifactPut](t, "artifact-put")
 	roundTrip[ArtifactAnswer](t, "artifact-answer")
 	roundTrip[ArtifactFrame](t, "artifact-frame")

@@ -70,9 +70,30 @@ type ArtifactVersion struct {
 
 // ArtifactDetail is the answer of GET /v1/artifacts/{id}.
 type ArtifactDetail struct {
-	Artifact ArtifactRow       `json:"artifact"`
-	Versions []ArtifactVersion `json:"versions"`
-	Copies   []ArtifactCopy    `json:"copies"`
+	Artifact      ArtifactRow            `json:"artifact"`
+	Versions      []ArtifactVersion      `json:"versions"`
+	Copies        []ArtifactCopy         `json:"copies"`
+	ExportFormats []ArtifactExportFormat `json:"exportFormats,omitempty"`
+}
+
+// ArtifactExportFormat is a format of an export (artifact.json ArtifactExportFormat).
+type ArtifactExportFormat string
+
+const (
+	ArtifactExportPDF  ArtifactExportFormat = "pdf"
+	ArtifactExportPNG  ArtifactExportFormat = "png"
+	ArtifactExportHTML ArtifactExportFormat = "html"
+	ArtifactExportMD   ArtifactExportFormat = "md"
+	ArtifactExportDOCX ArtifactExportFormat = "docx"
+)
+
+// ArtifactExport is the body of an export (artifact.json ArtifactExport).
+type ArtifactExport struct {
+	Format  ArtifactExportFormat `json:"format"`
+	Version int                  `json:"version,omitempty"`
+	Draft   bool                 `json:"draft,omitempty"`
+	Board   string               `json:"board,omitempty"`
+	Paper   string               `json:"paper,omitempty"`
 }
 
 // ArtifactPut is the body of POST /v1/artifacts/put. Dir is an absolute path on the machine of the daemon.
