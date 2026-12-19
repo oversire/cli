@@ -50,8 +50,8 @@ github.com/trebi-ai/agent-visor v0.15.0 h1:n2h9/Tbsl2pEvZcKFoGI1NUwOhXgLxa8I8NL0
 github.com/trebi-ai/agent-visor v0.15.0/go.mod h1:/J8nkiPeNguMPhePvU/PtwKxOPKUmhpgLuBw20da+qU=
 github.com/trebi-ai/agent-wire v0.25.0 h1:+hfsviDw2nX+z/wlIY2PAJRuezsZYdrDhDT6I/eF/08=
 github.com/trebi-ai/agent-wire v0.25.0/go.mod h1:W+112KR78w3vXljho+0ELtwC+BnqvfnpGd2Z7pJ1ezA=
-github.com/trebi-ai/trebi-artifacts v1.19.0 h1:wvTbq+SblQm0OOyYg4po43ouY2RBiFD37RunxVluJ1E=
-github.com/trebi-ai/trebi-artifacts v1.19.0/go.mod h1:sslaNRvMdSR1vY9EJgFYtiyJEL108EEXA84fA7MvM8k=
+github.com/trebi-ai/trebi-artifacts v1.21.0 h1:5nD50b3IdufLzNjzQ6M7nuBAfQW+LxWL/WATFnUUswA=
+github.com/trebi-ai/trebi-artifacts v1.21.0/go.mod h1:sslaNRvMdSR1vY9EJgFYtiyJEL108EEXA84fA7MvM8k=
 github.com/urfave/cli/v3 v3.11.0 h1:P/euJp99kb9p0tlVY+iYTLYYTAQlfl0hR2gUO1Img1Q=
 github.com/urfave/cli/v3 v3.11.0/go.mod h1:ysVLtOEmg2tOy6PknnYVhDoouyC/6N42TMeoMzskhso=
 github.com/yuin/goldmark/v2 v2.1.6 h1:igy0q9JcqovoFXFx/XjtU8sHVhcUHavPj2sA3EoKJUE=

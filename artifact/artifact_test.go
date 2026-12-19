@@ -379,6 +379,22 @@ func TestPutReturnsCheckWarnings(t *testing.T) {
 	if err != nil || plain.Warnings != nil || strings.Contains(string(raw), "warnings") {
 		t.Fatalf("%v warnings %q %s", err, plain.Warnings, raw)
 	}
+	// A board that runs a script and does not say that it is interactive gets the warning of the board.
+	scripted := map[string]string{
+		"trebi.json":  `{"type":"canvas"}`,
+		"canvas.json": `{"v":3,"title":"Try","boards":{"t.html":{"x":0,"y":0,"w":400,"h":300}},"order":["t.html"]}`,
+		"t.html":      `<!doctype html><html><body><button>Go</button><script>document.querySelector("button").onclick = () => {};</script></body></html>`,
+	}
+	ans = e.put(wire.ArtifactPut{Dir: bundle(t, scripted), Name: "try", Tickets: []string{"ACME-142"}})
+	want := `t.html: the board has a script and no is_interactive. Set "is_interactive": true when its controls work.`
+	if len(ans.Warnings) != 1 || ans.Warnings[0] != want || ans.Version != 1 {
+		t.Fatalf("warnings %q, version %d", ans.Warnings, ans.Version)
+	}
+	// The same board with the flag gives no warning.
+	scripted["canvas.json"] = `{"v":3,"title":"Try","boards":{"t.html":{"x":0,"y":0,"w":400,"h":300,"is_interactive":true}},"order":["t.html"]}`
+	if ans = e.put(wire.ArtifactPut{Dir: bundle(t, scripted), Name: "try"}); ans.Version != 2 || len(ans.Warnings) != 0 {
+		t.Fatalf("warnings %q, version %d", ans.Warnings, ans.Version)
+	}
 }
 
 func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
