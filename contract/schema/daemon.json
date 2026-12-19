@@ -282,6 +282,7 @@
         "name": { "type": "string" },
         "home": { "description": "The member that keeps the home store.", "$ref": "#/$defs/MachineName" },
         "version": { "description": "Increases on each change.", "type": "integer", "minimum": 1 },
+        "homeEpoch": { "description": "Increases at each change of the home. In a merge, the roster with the higher homeEpoch gives home and homeEpoch. Thus an old home that comes back does not set its stale home again. Absent means 0.", "type": "integer", "minimum": 0, "default": 0 },
         "members": { "type": "array", "items": { "$ref": "#/$defs/GroupMember" } },
         "devices": { "type": "array", "items": { "$ref": "#/$defs/GroupDevice" } },
         "revoked": { "description": "The revoked device ids.", "type": "array", "items": { "type": "string" } },

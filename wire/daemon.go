@@ -377,6 +377,9 @@ type Group struct {
 	Revoked []string        `json:"revoked"`
 	Removed []RemovedMember `json:"removed"`
 	Cloud   *GroupCloud     `json:"cloud,omitempty"`
+	// HomeEpoch increases at each change of the home. A merge takes home and homeEpoch from the side with the higher
+	// homeEpoch, so an old home that comes back does not set its stale home again. Absent means 0.
+	HomeEpoch int `json:"homeEpoch,omitempty"`
 }
 
 // GroupInvite is a join code that a member made.

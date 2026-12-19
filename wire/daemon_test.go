@@ -75,6 +75,24 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[ProjectLinks](t, "project-links")
 }
 
+func TestGroupHomeEpochDecodes(t *testing.T) {
+	var g Group
+	if err := Decode(fixtures(t, "group")["home-epoch.json"], &g); err != nil {
+		t.Fatal(err)
+	}
+	if g.HomeEpoch != 2 {
+		t.Fatalf("homeEpoch %d, want 2", g.HomeEpoch)
+	}
+	// A roster without the field has epoch 0. The encoding leaves 0 out.
+	var old Group
+	if err := Decode(fixtures(t, "group")["two-members.json"], &old); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := json.Marshal(old); old.HomeEpoch != 0 || strings.Contains(string(out), "homeEpoch") {
+		t.Fatalf("two-members.json: homeEpoch %d, json %s", old.HomeEpoch, out)
+	}
+}
+
 func TestLeaseRequestLeavesOutTakeWhenFalse(t *testing.T) {
 	out, err := json.Marshal(LeaseRequest{Holder: "a", HolderName: "x", TTLSeconds: 90})
 	if err != nil {

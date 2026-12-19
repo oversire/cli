@@ -127,6 +127,38 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+// An old home that was cut off raises its own version. Its stale home does not win: the higher homeEpoch does.
+func TestMergeHigherHomeEpochWins(t *testing.T) {
+	now := t0.Add(48 * time.Hour)
+	base := []wire.GroupMember{mem("mbp", t0, "p"), mem("mini", t0, "m")}
+	old := roster(9, "mbp", base, nil) // the old home, cut off, with a higher version and the lower epoch
+	fresh := roster(4, "mini", base, nil)
+	fresh.HomeEpoch = 2
+
+	// A remote with a higher version and a lower epoch does not change the home.
+	out := merge(normalize(fresh, now), old, "mbp", "mini", now)
+	if out.Home != "mini" || out.HomeEpoch != 2 || out.Version != 10 {
+		t.Fatalf("got home %s epoch %d version %d", out.Home, out.HomeEpoch, out.Version)
+	}
+	// A remote with a higher epoch changes it.
+	back := merge(normalize(old, now), fresh, "mini", "mbp", now)
+	if back.Home != "mini" || back.HomeEpoch != 2 || back.Version != out.Version || !sameContent(back, out) {
+		t.Fatalf("the old home kept its home: %+v", back)
+	}
+
+	// On equal epochs, the higher version wins, as before.
+	low := roster(3, "mbp", base, nil)
+	low.HomeEpoch = 2
+	if out := merge(normalize(fresh, now), low, "mbp", "mini", now); out.Home != "mini" || out.HomeEpoch != 2 {
+		t.Fatalf("equal epochs: home %s epoch %d", out.Home, out.HomeEpoch)
+	}
+	high := roster(7, "mbp", base, nil)
+	high.HomeEpoch = 2
+	if out := merge(normalize(fresh, now), high, "mbp", "mini", now); out.Home != "mbp" || out.HomeEpoch != 2 {
+		t.Fatalf("equal epochs, higher remote version: home %s epoch %d", out.Home, out.HomeEpoch)
+	}
+}
+
 func TestMergeSelfEntry(t *testing.T) {
 	local := roster(3, "mbp", []wire.GroupMember{mem("mba", t0, "a"), mem("mbp", t0, "new")}, nil)
 	remote := roster(4, "mbp", []wire.GroupMember{mem("mba", t0, "a2"), mem("mbp", t0, "old")}, nil)

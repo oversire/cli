@@ -202,3 +202,201 @@ func TestMoveHomeWritesARow(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+// postRecover posts to /v1/group/recover-home on n, as the CLI does. It gives the status and the body.
+func postRecover(t *testing.T, n *node, from string, force bool) (int, []byte) {
+	t.Helper()
+	resp, err := http.Post(n.loop.URL+"/v1/group/recover-home", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"from":%q,"force":%t}`, from, force)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, body
+}
+
+func TestRecoverHomeRefusesWhenHomeAnswers(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	b.store.Seen("a")
+	clock.Add(time.Hour)
+	before := b.group(t)
+	taker := &fakeTaker{}
+	b.syncer.WithHomeTaker(taker)
+
+	code, body := postRecover(t, b, "a", false)
+	var e homeRefusal
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e != (homeRefusal{Error: "a answers. Use Make home on a.", Home: "a"}) {
+		t.Fatalf("a answers: %d %s", code, body)
+	}
+	if g := b.group(t); g.Version != before.Version || !sameContent(g, before) || taker.calls != 0 {
+		t.Fatalf("the roster changed: %+v, taker %+v", g, taker)
+	}
+}
+
+func TestRecoverHomeWaits15Min(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	a.net.Close()
+	b.store.Seen("a")
+	clock.Add(5 * time.Minute)
+	rows := &fakeRows{}
+	b.syncer.Rows = rows
+
+	// The old home was seen 5 min ago: the recovery waits.
+	code, body := postRecover(t, b, "a", false)
+	var e homeRefusal
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil ||
+		e != (homeRefusal{Error: "a was seen 5 min ago. Wait 10 min more, or use --force.", Home: "a"}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if g := b.group(t); g.Home != "a" || len(rows.all()) != 0 {
+		t.Fatalf("home %s, %d rows", g.Home, len(rows.all()))
+	}
+
+	// With force, the recovery goes on now.
+	var out homeRecovery
+	code, body = postRecover(t, b, "a", true)
+	if code != http.StatusOK || json.Unmarshal(body, &out) != nil || out != (homeRecovery{OK: true, SilentSeconds: 300}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	got := rows.all()
+	if len(got) != 1 {
+		t.Fatalf("%d rows", len(got))
+	}
+	var pl homeRecoveredPayload
+	_ = json.Unmarshal(got[0].Payload, &pl)
+	if pl != (homeRecoveredPayload{From: "a", To: "b", SilentSeconds: 300, Forced: true}) || got[0].Summary != "b is the home; a was offline for 5 min" {
+		t.Fatalf("%+v %s", got[0], got[0].Payload)
+	}
+}
+
+// sinceSeen wants a last seen time and recoverSilence. Force goes past each.
+func TestSinceSeen(t *testing.T) {
+	clock := newClock()
+	n := newNode(t, "a", clock)
+	seen := clock.Now().Add(-recoverSilence + time.Minute)
+	cases := []struct {
+		name   string
+		m      wire.GroupMember
+		force  bool
+		msg    string
+		silent time.Duration
+	}{
+		{"never seen", wire.GroupMember{Machine: "mbp"}, false,
+			"mbp was never seen by this machine. Wait, or use --force if mbp is lost.", 0},
+		{"never seen, force", wire.GroupMember{Machine: "mbp"}, true, "", 0},
+		{"seen too recently", wire.GroupMember{Machine: "mbp", LastSeen: &seen}, false,
+			"mbp was seen 14 min ago. Wait 1 min more, or use --force.", recoverSilence - time.Minute},
+		{"seen too recently, force", wire.GroupMember{Machine: "mbp", LastSeen: &seen}, true, "", recoverSilence - time.Minute},
+	}
+	for _, c := range cases {
+		silent, msg := n.syncer.sinceSeen(c.m, c.force)
+		if msg != c.msg || silent != c.silent {
+			t.Errorf("%s: got %q after %v, want %q after %v", c.name, msg, silent, c.msg, c.silent)
+		}
+	}
+	// Two minutes later, the old home is silent for long enough.
+	clock.Add(2 * time.Minute)
+	if silent, msg := n.syncer.sinceSeen(wire.GroupMember{Machine: "mbp", LastSeen: &seen}, false); msg != "" || silent != recoverSilence+time.Minute {
+		t.Fatalf("silent long enough: %v %q", silent, msg)
+	}
+}
+
+func TestRecoverHomeNeedsTheRightFrom(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	a.net.Close()
+	before := b.group(t)
+
+	code, body := postRecover(t, b, "zz", true)
+	var e homeRefusal
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e != (homeRefusal{Error: "a is the home, not zz.", Home: "a"}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if g := b.group(t); g.Version != before.Version || !sameContent(g, before) {
+		t.Fatalf("the roster changed: %+v", g)
+	}
+}
+
+func TestRecoverHomeOnTheHomeRefuses(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	before := a.group(t)
+
+	code, body := postRecover(t, a, "a", true)
+	var e homeRefusal
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil ||
+		e != (homeRefusal{Error: "a is the home. Run the command on a member that is not the home.", Home: "a"}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if g := a.group(t); g.Version != before.Version || !sameContent(g, before) {
+		t.Fatalf("the roster changed: %+v", g)
+	}
+}
+
+func TestRecoverHomeWithCloudRefuses(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	g := b.group(t)
+	g.Cloud, g.Version = &wire.GroupCloud{Hub: "hub.example", Account: "acct"}, g.Version+1
+	if _, err := b.store.Merge("a", g); err != nil {
+		t.Fatal(err)
+	}
+
+	var e errorBody
+	code, body := postRecover(t, b, "a", true)
+	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Error != "A group with a cloud recovers through the hub." {
+		t.Fatalf("%d %s", code, body)
+	}
+	if g := b.group(t); g.Home != "a" {
+		t.Fatalf("the home moved to %s", g.Home)
+	}
+}
+
+func TestRecoverHomeMovesHome(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	a.net.Close()
+	b.store.Seen("a")
+	clock.Add(20 * time.Minute)
+	rows := &fakeRows{}
+	taker := &fakeTaker{offline: true}
+	b.syncer.Rows = rows
+	b.syncer.WithHomeTaker(taker)
+	before := b.group(t)
+
+	var out homeRecovery
+	code, body := postRecover(t, b, "a", false)
+	if code != http.StatusOK || json.Unmarshal(body, &out) != nil || out != (homeRecovery{OK: true, SilentSeconds: 1200}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	g := b.group(t)
+	if g.Home != "b" || g.HomeEpoch != before.HomeEpoch+1 {
+		t.Fatalf("%+v", g)
+	}
+	// The old home does not answer: the taker ran against it and went on in offline mode.
+	if taker.calls != 1 || taker.base != "http://"+a.addr() || taker.token == "" {
+		t.Fatalf("the taker: %+v", taker)
+	}
+	got := rows.all()
+	if len(got) != 1 {
+		t.Fatalf("%d rows", len(got))
+	}
+	d := got[0]
+	var pl homeRecoveredPayload
+	_ = json.Unmarshal(d.Payload, &pl)
+	id, _ := b.store.Info()
+	if d.ID != fmt.Sprintf("group:%s:recovered:%d", id, clock.Now().UnixMilli()) || d.Kind != wire.KindGroupHomeRecovered || !d.At.Equal(clock.Now()) ||
+		pl != (homeRecoveredPayload{From: "a", To: "b", SilentSeconds: 1200}) || d.Summary != "b is the home; a was offline for 20 min" ||
+		d.ActorType != wire.ActorHuman || d.Via != "cli" {
+		t.Fatalf("%+v %s", d, d.Payload)
+	}
+}

@@ -665,6 +665,45 @@
       }
     },
     {
+      "kind": "group.home_recovered",
+      "domain": "human",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "<to> is the home; <from> was offline for <d>",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "silentSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "records": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "silentSeconds",
+          "forced",
+          "records"
+        ]
+      }
+    },
+    {
       "kind": "sweep.applied",
       "domain": "agent",
       "actorTypes": [

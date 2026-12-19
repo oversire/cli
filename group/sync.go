@@ -25,6 +25,13 @@ const (
 	// copyTimeout is the time limit of the order to a member to copy the stores of the old home. The member copies the
 	// whole home store before it answers.
 	copyTimeout = 2 * time.Minute
+	// recoverSilence is the time that the old home must be silent before a member recovers the home.
+	recoverSilence = 15 * time.Minute
+	// probeHomeTimeout is the time limit of all the probes of the old home in a recovery.
+	probeHomeTimeout = 5 * time.Second
+	// recoverTimeout is the time limit of the takers in a recovery. The old home does not answer, so each taker stops
+	// at once with offline.
+	recoverTimeout = 20 * time.Second
 )
 
 // Syncer keeps the roster the same on all members: it pulls GET /v1/group from each member, and pokes them after a local change.
@@ -165,7 +172,7 @@ func (s *Syncer) pull(ctx context.Context, m wire.GroupMember, cands []candidate
 				return c, err
 			}
 			s.store.Seen(m.Machine)
-			if _, err := s.store.Merge(m.Machine, g); err != nil && !errors.Is(err, ErrOtherGroup) {
+			if err := s.merge(m.Machine, g); err != nil && !errors.Is(err, ErrOtherGroup) {
 				return c, err
 			}
 			s.follow()
@@ -174,6 +181,19 @@ func (s *Syncer) pull(ctx context.Context, m wire.GroupMember, cands []candidate
 		return code, nil
 	})
 	return code == http.StatusUnauthorized, err
+}
+
+// merge takes the roster of from into the store. When the merge moves the home away from this machine, it logs that
+// this machine is a WORKER now.
+func (s *Syncer) merge(from string, remote wire.Group) error {
+	_, before := s.store.Info()
+	changed, err := s.store.Merge(from, remote)
+	out, ok := s.store.Snapshot()
+	if err == nil && changed && ok && before == s.store.Self().Machine && out.Home != before {
+		s.log.Info(fmt.Sprintf("%s is the home now (epoch %d). This machine is a WORKER.", out.Home, out.HomeEpoch),
+			"home", out.Home, "epoch", out.HomeEpoch)
+	}
+	return err
 }
 
 // reach calls each candidate in order, until one gives an HTTP answer. It returns that answer.
@@ -484,6 +504,151 @@ func (s *Syncer) homeMoved(r *http.Request, from, to string, records int) {
 		Kind: wire.KindGroupHomeChanged, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: payload})
 }
 
+// homeRecovery is the answer of POST /v1/group/recover-home. records is 0 in a recovery: the old home does not
+// answer, and the apps push their stores.
+type homeRecovery struct {
+	OK            bool `json:"ok"`
+	Records       int  `json:"records"`
+	SilentSeconds int  `json:"silentSeconds"`
+}
+
+// homeRecoveredPayload is the payload of the group.home_recovered row.
+type homeRecoveredPayload struct {
+	From          string `json:"from"`
+	To            string `json:"to"`
+	SilentSeconds int    `json:"silentSeconds"`
+	Forced        bool   `json:"forced"`
+	Records       int    `json:"records"`
+}
+
+// OfflineFor gives a duration as short text for a person: "3 h 4 min", "12 min", "45 s". A negative duration is 0.
+func OfflineFor(d time.Duration) string {
+	d = max(d, 0)
+	switch {
+	case d >= time.Hour:
+		return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	case d >= time.Minute:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	default:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	}
+}
+
+// recoverHome is POST /v1/group/recover-home. A WORKER runs it when the home machine is lost. The old home must not
+// answer, and must be silent for recoverSilence, else force must be true. The takers run: the old home does not
+// answer, so each gives offline. Then this machine is the home with the next homeEpoch, and the move writes the
+// group.home_recovered row. A guard that refuses answers 409 and changes nothing.
+func (s *Syncer) recoverHome(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		From  string `json:"from"`
+		Force bool   `json:"force"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	g, found := s.store.Snapshot()
+	if !found {
+		writeErr(w, ErrNoGroup)
+		return
+	}
+	self, home := s.store.Self().Machine, g.Home
+	refuse := func(msg string) { server.WriteJSON(w, http.StatusConflict, homeRefusal{Error: msg, Home: home}) }
+	isMember := slices.ContainsFunc(g.Members, func(m wire.GroupMember) bool { return m.Machine == self })
+	switch {
+	case home == self || !isMember:
+		refuse(home + " is the home. Run the command on a member that is not the home.")
+		return
+	case g.Cloud != nil:
+		server.WriteError(w, http.StatusConflict, "A group with a cloud recovers through the hub.")
+		return
+	case in.From != home:
+		refuse(home + " is the home, not " + in.From + ".")
+		return
+	}
+	old, _ := s.member(home)
+	if s.homeAnswers(r.Context(), old, probeHomeTimeout) {
+		refuse(home + " answers. Use Make home on " + home + ".")
+		return
+	}
+	silent, msg := s.sinceSeen(old, in.Force)
+	if msg != "" {
+		refuse(msg)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), recoverTimeout)
+	defer cancel()
+	move, err := s.takeHome(ctx, self)
+	if err != nil {
+		server.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if err := s.store.RecoverHome(home, self); err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.homeRecovered(r, home, self, silent, in.Force, move.Records)
+	server.WriteJSON(w, http.StatusOK, homeRecovery{OK: true, Records: move.Records, SilentSeconds: int(silent.Seconds())})
+}
+
+// homeAnswers tells if m answers GET /v1/whoami at one of its addresses. All the probes share limit.
+func (s *Syncer) homeAnswers(ctx context.Context, m wire.GroupMember, limit time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	answered := false
+	for _, c := range memberURLs(m, netip.Addr{}, s.livePeers(ctx)) {
+		wg.Go(func() {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/whoami", nil)
+			if err != nil {
+				return
+			}
+			resp, err := s.peers.http.Do(req)
+			if err != nil {
+				return
+			}
+			resp.Body.Close()
+			mu.Lock()
+			answered = true
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return answered
+}
+
+// sinceSeen gives the time since this machine saw m last. msg is not empty when the recovery must wait: m was seen
+// less than recoverSilence ago, or this machine has no last seen time of m, and force is false.
+func (s *Syncer) sinceSeen(m wire.GroupMember, force bool) (silent time.Duration, msg string) {
+	if m.LastSeen == nil {
+		if !force {
+			return 0, m.Machine + " was never seen by this machine. Wait, or use --force if " + m.Machine + " is lost."
+		}
+		return 0, ""
+	}
+	silent = max(s.store.clock().Sub(*m.LastSeen), 0)
+	if silent < recoverSilence && !force {
+		msg = fmt.Sprintf("%s was seen %s ago. Wait %s more, or use --force.", m.Machine, OfflineFor(silent), OfflineFor(recoverSilence-silent))
+	}
+	return silent, msg
+}
+
+// homeRecovered writes the group.home_recovered row of a recovery. from is the old home and to is this machine.
+// silent is the time since this machine saw from last. forced is true with force.
+func (s *Syncer) homeRecovered(r *http.Request, from, to string, silent time.Duration, forced bool, records int) {
+	if s.Rows == nil {
+		return
+	}
+	g, _ := s.store.Snapshot()
+	who := server.WhoCalls(r, s.store.Self().Machine)
+	at := s.store.clock()
+	payload, _ := json.Marshal(homeRecoveredPayload{From: from, To: to, SilentSeconds: int(silent.Seconds()), Forced: forced, Records: records})
+	s.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("group:%s:recovered:%d", g.ID, at.UnixMilli()), At: at,
+		Kind: wire.KindGroupHomeRecovered, ActorType: who.Type, Actor: who.Name, Via: who.Via,
+		Summary: fmt.Sprintf("%s is the home; %s was offline for %s", to, from, OfflineFor(silent)), Payload: payload})
+}
+
 // Discover probes GET /v1/whoami on each online peer, with a time limit of ProbeTimeout. It gives the daemons that answer.
 func (s *Syncer) Discover(ctx context.Context, peers []server.Peer) []wire.DaemonInfo {
 	port := s.store.Self().Port
@@ -641,6 +806,7 @@ func (s *Syncer) Routes() []server.Route {
 			}
 			server.WriteJSON(w, http.StatusOK, out)
 		}},
+		{Pattern: "POST /v1/group/recover-home", Access: server.HostOnly, Handle: s.recoverHome},
 		{Pattern: "POST /v1/group/rotate", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			reply(w, ok, s.store.Rotate())
 		}},

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -29,6 +30,7 @@ const groupUsage = `Usage:
   oversire group admit <machine> <code>      add the machine that shows code
   oversire group remove <machine|deviceId>   remove a machine, an app or a CLI
   oversire group home <machine>              move home to a member
+  oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
   oversire group rotate                      make a new group secret
   oversire group peers [--json]              list the daemons that answer on the tailnet
   oversire group ask <host>                  ask the member at host to add this machine
@@ -118,15 +120,11 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(1, "home <machine>"); err != nil {
 			return err
 		}
-		// The home daemon waits while the new home copies the stores: longer than the usual limit of 30 s.
-		slow, hc := d, *d.http
-		hc.Timeout = 150 * time.Second
-		slow.http = &hc
 		var move struct {
 			Records int  `json:"records"`
 			Offline bool `json:"offline"`
 		}
-		if err := slow.call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": rest[0]}, &move); err != nil {
+		if err := d.slow().call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": rest[0]}, &move); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "Home is now %s.", rest[0])
@@ -138,6 +136,8 @@ func (c *cli) group(ctx context.Context, args []string) error {
 			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
 		}
 		return nil
+	case "recover-home":
+		return c.groupRecoverHome(ctx, d, rest)
 	case "peers":
 		return c.groupPeers(ctx, d, rest)
 	case "ask":
@@ -188,6 +188,84 @@ func (c *cli) groupPeers(ctx context.Context, d daemonClient, args []string) err
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Machine, p.Version, dash(p.Group), dash(p.Listen.Tailscale))
 	}
 	return tw.Flush()
+}
+
+// homeTimeout is the HTTP limit of the routes that move the home: the daemon copies the stores before it answers,
+// longer than the usual limit of 30 s.
+const homeTimeout = 150 * time.Second
+
+// slow gives a copy of d with the HTTP limit homeTimeout.
+func (d daemonClient) slow() daemonClient {
+	hc := *d.http
+	hc.Timeout = homeTimeout
+	d.http = &hc
+	return d
+}
+
+// groupRecoverHome makes this machine the home when the home machine is lost (POST /v1/group/recover-home). The
+// command prints the old home, then the user types its name. --yes asks nothing and needs --from.
+func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []string) error {
+	fs := flag.NewFlagSet("group recover-home", flag.ContinueOnError)
+	from := fs.String("from", "", "the old home")
+	force := fs.Bool("force", false, "go on before the old home is silent for 15 min")
+	yes := fs.Bool("yes", false, "ask nothing")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New("usage: oversire group recover-home [--from <machine>] [--force] [--yes]")}
+	}
+	if *yes && *from == "" {
+		return &exitError{2, errors.New("usage: oversire group recover-home --yes needs --from <machine>")}
+	}
+	var g wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
+		return err
+	}
+	var me wire.DaemonInfo
+	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me); err != nil {
+		return err
+	}
+	old := wire.GroupMember{Machine: g.Home}
+	if i := slices.IndexFunc(g.Members, func(m wire.GroupMember) bool { return m.Machine == g.Home }); i >= 0 {
+		old = g.Members[i]
+	}
+	fmt.Fprintf(c.out, "%s is the home.", g.Home)
+	if old.LastSeen != nil {
+		fmt.Fprintf(c.out, " It has not answered since %s (%s).", old.LastSeen.Local().Format("2006-01-02 15:04"),
+			group.OfflineFor(time.Since(*old.LastSeen)))
+	} else {
+		fmt.Fprint(c.out, " This Mac has no last seen time of it.")
+	}
+	fmt.Fprintln(c.out)
+	fmt.Fprintf(c.out, "This Mac (%s) becomes the home. The apps send their stores to %s.\n", me.Machine, me.Machine)
+	fmt.Fprintf(c.out, "%s becomes a WORKER when it comes back.\n", g.Home)
+	if *from != "" && *from != g.Home {
+		return fmt.Errorf("%s is the home, not %s.", g.Home, *from)
+	}
+	if !*yes {
+		fmt.Fprint(c.out, "Type the name of the old home to continue: ")
+		line, err := bufio.NewReader(c.in).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if typed := strings.TrimSpace(line); typed != g.Home {
+			return &exitError{1, fmt.Errorf("Stopped: %q is not %s. The home does not change.", typed, g.Home)}
+		}
+	}
+	var res struct {
+		OK            bool `json:"ok"`
+		Records       int  `json:"records"`
+		SilentSeconds int  `json:"silentSeconds"`
+	}
+	if err := d.slow().call(ctx, http.MethodPost, "/v1/group/recover-home", map[string]any{"from": g.Home, "force": *force}, &res); err != nil {
+		return err
+	}
+	epoch := g.HomeEpoch + 1
+	var after wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &after); err == nil {
+		epoch = after.HomeEpoch
+	}
+	fmt.Fprintf(c.out, "%s is the home (home epoch %d). %s was offline for %s.\n", me.Machine, epoch, g.Home,
+		group.OfflineFor(time.Duration(res.SilentSeconds)*time.Second))
+	return nil
 }
 
 func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) error {
@@ -317,6 +395,7 @@ const groupHelp = `  oversire group show [--json]                         show t
   oversire group invite | requests | approve <id> | deny <id>
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
+  oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
   oversire group peers [--json] | ask <host>           list the daemons of the tailnet, or ask a member to add this machine
 `
 

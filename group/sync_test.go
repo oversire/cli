@@ -1,9 +1,11 @@
 package group
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -62,6 +65,9 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 		id, home := n.store.Info()
 		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home})
 	}})
+	// The lease routes answer 409 on a daemon that is not the home.
+	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)
+	routes = append(routes, lease.NewRoutes(leases, n.store).Routes()...)
 	for _, r := range routes {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
@@ -326,6 +332,7 @@ func TestRouteTable(t *testing.T) {
 		"DELETE /v1/group/devices/{id}":        server.HostOnly,
 		"POST /v1/group/home":                  server.HostOnly,
 		"POST /v1/group/take-home":             server.Member,
+		"POST /v1/group/recover-home":          server.HostOnly,
 		"POST /v1/group/rotate":                server.HostOnly,
 		"GET /v1/group/peers":                  server.HostOnly,
 	}
@@ -606,6 +613,69 @@ func TestSyncerHome(t *testing.T) {
 	join(t, a, b)
 	if !a.syncer.Home() || b.syncer.Home() {
 		t.Fatalf("home %v, member %v", a.syncer.Home(), b.syncer.Home())
+	}
+}
+
+// The old home comes back after a recovery. Its pull merges a roster with a higher homeEpoch: it logs that it is a
+// WORKER now, and its lease routes answer 409. Its own higher version does not bring its stale home back.
+func TestOldHomeStepsDown(t *testing.T) {
+	clock := newClock()
+	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+	join(t, a, b)
+	var logs bytes.Buffer
+	a.syncer.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// a is cut off and lost. b recovers the home.
+	a.net.Close()
+	b.store.Seen("a")
+	clock.Add(20 * time.Minute)
+	if code, body := postRecover(t, b, "a", false); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	// While it is cut off, a raises its own version.
+	before := a.group(t)
+	if _, err := a.store.SetSelfAddrs([]string{"127.0.0.1", "100.64.0.9"}); err != nil {
+		t.Fatal(err)
+	}
+	if g := a.group(t); g.Version <= before.Version || g.Home != "a" || g.HomeEpoch != 0 {
+		t.Fatalf("a is still the home with its old epoch: %+v", g)
+	}
+
+	// a comes back and pulls the roster of b: it steps down.
+	mb, ok := a.syncer.member("b")
+	if !ok {
+		t.Fatal("a has no member b")
+	}
+	if unauthorized, err := a.syncer.pull(t.Context(), mb, memberURLs(mb, netip.Addr{}, nil)); err != nil || unauthorized {
+		t.Fatalf("pull: %v %v", err, unauthorized)
+	}
+	if g := a.group(t); g.Home != "b" || g.HomeEpoch != 1 || a.store.Self().Machine != "a" {
+		t.Fatalf("a did not step down: %+v", g)
+	}
+	if s := logs.String(); !strings.Contains(s, "b is the home now (epoch 1). This machine is a WORKER.") {
+		t.Fatalf("no step-down in the log: %s", s)
+	}
+	// A second pull changes nothing and logs nothing more.
+	if unauthorized, err := a.syncer.pull(t.Context(), mb, memberURLs(mb, netip.Addr{}, nil)); err != nil || unauthorized {
+		t.Fatalf("pull: %v %v", err, unauthorized)
+	}
+	if s := logs.String(); strings.Count(s, "is the home now") != 1 {
+		t.Fatalf("the step-down is logged %d times: %s", strings.Count(s, "is the home now"), s)
+	}
+
+	// The old home is a WORKER: the app on it does not get the automations lease.
+	resp, err := http.Post(a.loop.URL+"/v1/leases/automations", "application/json",
+		strings.NewReader(`{"holder":"app-a","holderName":"OverSire on a","ttlSeconds":90}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), `"home":"b"`) {
+		t.Fatalf("a member that stepped down still serves the lease: %d %s", resp.StatusCode, body)
+	}
+	if b.group(t).Home != "b" {
+		t.Fatal("the new home changed:", b.group(t).Home)
 	}
 }
 

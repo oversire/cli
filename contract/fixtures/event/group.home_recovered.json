@@ -1,0 +1,19 @@
+{
+  "seq": 2413,
+  "id": "group:9c3f1e7a:recovered:1797519840000",
+  "at": "2026-12-17T15:04:00Z",
+  "seenAt": "2026-12-17T15:04:00Z",
+  "kind": "group.home_recovered",
+  "machine": "mini",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "mini is the home; mbp was offline for 3 h 4 min",
+  "payload": {
+    "from": "mbp",
+    "to": "mini",
+    "silentSeconds": 11040,
+    "forced": false,
+    "records": 0
+  }
+}

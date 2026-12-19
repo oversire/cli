@@ -47,6 +47,8 @@ var (
 	ErrSelf        = errors.New("group: this machine cannot remove itself")
 	ErrConflict    = errors.New("group: a rotate on a machine with a lower name wins")
 	ErrDaemonLeave = errors.New("group: a daemon leaves through group remove on a member")
+	// ErrNotHome: the machine is not the home of the group (RecoverHome).
+	ErrNotHome = errors.New("group: that machine is not the home")
 )
 
 // Times of DeviceSeen.
@@ -636,7 +638,8 @@ func (s *Store) Remove(machineOrDevice string) error {
 	return s.commitLocked(true)
 }
 
-// SetHome moves home to a member.
+// SetHome moves home to a member. A change of the home increases homeEpoch, so the roster fences an old home.
+// A call for the current home changes nothing.
 func (s *Store) SetHome(machine string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -649,7 +652,24 @@ func (s *Store) SetHome(machine string) error {
 	if s.g.Home == machine {
 		return nil
 	}
-	s.g.Home = machine
+	s.g.Home, s.g.HomeEpoch = machine, s.g.HomeEpoch+1
+	return s.commitLocked(true)
+}
+
+// RecoverHome makes to the home in place of from. from must be the home and to a member. The homeEpoch goes up.
+func (s *Store) RecoverHome(from, to string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		return ErrNoGroup
+	}
+	if s.g.Home != from {
+		return fmt.Errorf("%w: %s is the home", ErrNotHome, s.g.Home)
+	}
+	if !slices.ContainsFunc(s.g.Members, func(m wire.GroupMember) bool { return m.Machine == to }) {
+		return ErrNotFound
+	}
+	s.g.Home, s.g.HomeEpoch = to, s.g.HomeEpoch+1
 	return s.commitLocked(true)
 }
 

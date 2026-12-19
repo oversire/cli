@@ -448,3 +448,62 @@ func TestRoleOfMachines(t *testing.T) {
 		}
 	}
 }
+
+func TestSetHomeRaisesTheEpoch(t *testing.T) {
+	clock := newClock()
+	s, sec := newTestStore(t, clock, "mbp")
+	if _, err := s.Admit(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Snapshot()
+	if err := s.SetHome("mini"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.Snapshot()
+	if g.Home != "mini" || g.HomeEpoch != before.HomeEpoch+1 {
+		t.Fatalf("%+v", g)
+	}
+	// A call for the current home changes nothing.
+	if err := s.SetHome("mini"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.Snapshot(); again.Version != g.Version || again.HomeEpoch != g.HomeEpoch {
+		t.Fatalf("the same home changed the roster: %+v", again)
+	}
+	// The epoch is in group.json.
+	s2 := NewStore(s.path, sec, clock.Now, nil)
+	if err := s2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, _ := s2.Snapshot(); loaded.HomeEpoch != g.HomeEpoch || loaded.Home != "mini" {
+		t.Fatalf("loaded %+v", loaded)
+	}
+}
+
+func TestStoreRecoverHome(t *testing.T) {
+	clock := newClock()
+	s, _ := newTestStore(t, clock, "mbp")
+	if _, err := s.Admit(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	// Only the home can be replaced, and only by a member.
+	if err := s.RecoverHome("mini", "mbp"); !errors.Is(err, ErrNotHome) {
+		t.Fatal(err)
+	}
+	if g, _ := s.Snapshot(); g.Home != "mbp" || g.HomeEpoch != 0 {
+		t.Fatalf("the roster changed: %+v", g)
+	}
+	if err := s.RecoverHome("mbp", "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.RecoverHome("mbp", "mini"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.Snapshot(); g.Home != "mini" || g.HomeEpoch != 1 {
+		t.Fatalf("%+v", g)
+	}
+	empty := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), clock.Now, nil)
+	if err := empty.RecoverHome("mbp", "mini"); !errors.Is(err, ErrNoGroup) {
+		t.Fatal(err)
+	}
+}

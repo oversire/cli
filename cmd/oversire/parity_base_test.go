@@ -28,6 +28,7 @@ func init() {
 	coverRoutes("group request-code", "POST /v1/group/offers")
 	coverRoutes("group admit", "POST /v1/group/admit")
 	coverRoutes("group home", "POST /v1/group/home")
+	coverRoute("POST /v1/group/recover-home", "group recover-home")
 	coverRoutes("group rotate", "POST /v1/group/rotate")
 	coverRoutes("group remove", "DELETE /v1/group/members/{machine}", "DELETE /v1/group/devices/{id}")
 	coverRoutes("join", "POST /v1/group/enter")

@@ -179,6 +179,7 @@ const (
 	KindAutomationRan         = "automation.ran"
 	KindGroomApplied          = "groom.applied"
 	KindGroupHomeChanged      = "group.home_changed"
+	KindGroupHomeRecovered    = "group.home_recovered"
 	KindSweepApplied          = "sweep.applied"
 	KindWorkerStarted         = "worker.started"
 	KindWorkerAnswered        = "worker.answered"

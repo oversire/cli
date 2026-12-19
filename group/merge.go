@@ -12,7 +12,9 @@ import (
 
 // merge joins the local roster and the roster of the member from. self is this machine.
 //
-//   - Name, home and cloud: the higher version wins. On equal versions, the lower machine name of self and from wins.
+//   - Name and cloud: the higher version wins. On equal versions, the lower machine name of self and from wins.
+//   - Home and homeEpoch: the higher homeEpoch wins. On equal epochs, the winner side of name and cloud gives them.
+//     An old home that was cut off can raise its own version, but not its epoch: it does not set its home again.
 //   - Members and devices: a union, minus removed machines and revoked devices. A tombstone removes a member that joined before it.
 //   - Each member is the truth for its own entry. Else the later JoinedAt, then the winner side.
 //   - Revoked and removed: a union. A tombstone stays for TombstoneTTL.
@@ -24,7 +26,15 @@ func merge(local, remote wire.Group, from, self string, now time.Time) wire.Grou
 	if remoteWins {
 		win, lose = remote, local
 	}
-	out := wire.Group{ID: local.ID, Name: win.Name, Home: win.Home, Cloud: win.Cloud, Version: max(local.Version, remote.Version)}
+	home := win
+	switch {
+	case remote.HomeEpoch > local.HomeEpoch:
+		home = remote
+	case local.HomeEpoch > remote.HomeEpoch:
+		home = local
+	}
+	out := wire.Group{ID: local.ID, Name: win.Name, Home: home.Home, Cloud: win.Cloud, HomeEpoch: home.HomeEpoch,
+		Version: max(local.Version, remote.Version)}
 	out.Revoked = append(slices.Clone(local.Revoked), remote.Revoked...)
 	out.Removed = append(slices.Clone(local.Removed), remote.Removed...)
 

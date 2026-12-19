@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -269,5 +270,93 @@ func TestGroupNoDaemon(t *testing.T) {
 	_ = c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: port}})
 	if err := c.group(context.Background(), []string{"show"}); err == nil || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatal(err)
+	}
+}
+
+// A fake daemon for recover-home: mini is a WORKER, mbp is the lost home. A 409 from the route is an exit of 1.
+func TestGroupRecoverHomeCommand(t *testing.T) {
+	seen := time.Now().Add(-3*time.Hour - 4*time.Minute)
+	home, epoch, calls, refuse := "mbp", 1, 0, ""
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/group":
+			server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g1", Name: "My machines", Home: home, Version: 3, HomeEpoch: epoch,
+				Members: []wire.GroupMember{
+					{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen, LastSeen: &seen},
+					{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.2"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen}},
+				Devices: []wire.GroupDevice{}})
+		case "/v1/whoami":
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home})
+		case "/v1/group/recover-home":
+			calls++
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			if refuse != "" {
+				server.WriteJSON(w, http.StatusConflict, map[string]string{"error": refuse, "home": home})
+				return
+			}
+			home, epoch = "mini", epoch+1
+			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 0, "silentSeconds": 11040})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, out, _ := testCLI(t, "")
+	if err := c.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{Port: srv.Listener.Addr().(*net.TCPAddr).Port}}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(stdin string, args ...string) error {
+		t.Helper()
+		c.in = strings.NewReader(stdin)
+		out.Reset()
+		return c.group(context.Background(), args)
+	}
+
+	// A wrong typed name stops the command. The route is not called.
+	var e *exitError
+	if err := run("mba\n", "recover-home"); !errors.As(err, &e) || e.code != 1 || calls != 0 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	if s := out.String(); !strings.HasPrefix(s, "mbp is the home. It has not answered since ") || strings.Contains(s, "mini is the home") {
+		t.Fatalf("output:\n%s", s)
+	}
+	// --yes needs --from. A --from that is not the home stops the command.
+	if err := run("", "recover-home", "--yes"); !errors.As(err, &e) || e.code != 2 || calls != 0 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	if err := run("", "recover-home", "--yes", "--from", "zz"); err == nil || err.Error() != "mbp is the home, not zz." || calls != 0 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	// A 409 of the route gives the reason and exit 1.
+	refuse = "mbp answers. Use Make home on mbp."
+	if err := run("", "recover-home", "--yes", "--from", "mbp"); err == nil || err.Error() != refuse || calls != 1 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	refuse = ""
+
+	// --yes --from mbp calls the route one time and asks nothing.
+	if err := run("", "recover-home", "--yes", "--from", "mbp"); err != nil || calls != 2 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	if sent["from"] != "mbp" || sent["force"] != false {
+		t.Fatalf("the body: %v", sent)
+	}
+	if s := out.String(); !strings.Contains(s, "This Mac (mini) becomes the home. The apps send their stores to mini.\n") ||
+		!strings.Contains(s, "mbp becomes a WORKER when it comes back.\n") || strings.Contains(s, "Type the name") ||
+		!strings.HasSuffix(s, "mini is the home (home epoch 2). mbp was offline for 3 h 4 min.\n") {
+		t.Fatalf("output:\n%s", s)
+	}
+
+	// Without --yes, the typed name of the old home goes on. --force goes in the body.
+	home, epoch = "mbp", 3
+	if err := run("  mbp \n", "recover-home", "--force"); err != nil || calls != 3 {
+		t.Fatalf("%v, calls %d", err, calls)
+	}
+	if sent["from"] != "mbp" || sent["force"] != true {
+		t.Fatalf("the body: %v", sent)
+	}
+	if s := out.String(); !strings.Contains(s, "Type the name of the old home to continue: ") || !strings.HasSuffix(s, "mini is the home (home epoch 4). mbp was offline for 3 h 4 min.\n") {
+		t.Fatalf("output:\n%s", s)
 	}
 }

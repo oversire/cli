@@ -16,6 +16,7 @@ Usage:
   oversire group invite | requests | approve <id> | deny <id>
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
+  oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
   oversire join <host> <code>|-                        join the group of the member at host
   oversire client pair <host> [-] [--name M] [--port N]
                                                        pair this CLI with the daemon at host (a machine with no daemon)
