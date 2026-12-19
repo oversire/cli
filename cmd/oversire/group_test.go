@@ -110,7 +110,7 @@ func TestGroupCommands(t *testing.T) {
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
 		default:
-			server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 3, "offline": true})
 		}
 	}))
 	t.Cleanup(member.Close)
@@ -129,8 +129,8 @@ func TestGroupCommands(t *testing.T) {
 	if s := run("requests"); !strings.Contains(s, "No open") {
 		t.Fatal(s)
 	}
-	// The home asks mba to copy the stores, then it moves.
-	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba.") {
+	// The home asks mba to copy the stores, then it moves. The answer names the count of the copy.
+	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba. 3 records moved.\nThe old home was offline.") {
 		t.Fatal(s)
 	}
 	if _, home := store.Info(); home != "mba" {

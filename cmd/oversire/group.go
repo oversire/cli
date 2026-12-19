@@ -118,10 +118,25 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if err := need(1, "home <machine>"); err != nil {
 			return err
 		}
-		if err := d.call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": rest[0]}, nil); err != nil {
+		// The home daemon waits while the new home copies the stores: longer than the usual limit of 30 s.
+		slow, hc := d, *d.http
+		hc.Timeout = 150 * time.Second
+		slow.http = &hc
+		var move struct {
+			Records int  `json:"records"`
+			Offline bool `json:"offline"`
+		}
+		if err := slow.call(ctx, http.MethodPost, "/v1/group/home", map[string]string{"machine": rest[0]}, &move); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.out, "Home is now %s.\n", rest[0])
+		fmt.Fprintf(c.out, "Home is now %s.", rest[0])
+		if move.Records > 0 {
+			fmt.Fprintf(c.out, " %d records moved.", move.Records)
+		}
+		fmt.Fprintln(c.out)
+		if move.Offline {
+			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
+		}
 		return nil
 	case "peers":
 		return c.groupPeers(ctx, d, rest)
