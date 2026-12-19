@@ -190,10 +190,12 @@ type ArtifactNext struct {
 }
 
 // ArtifactAnswer is the answer of POST /v1/artifacts/put and of the publish route.
+// Warnings are the notes of the check of the bundle; they do not refuse the put.
 type ArtifactAnswer struct {
 	Artifact ArtifactRow  `json:"artifact"`
 	Version  int          `json:"version"`
 	Next     ArtifactNext `json:"next"`
+	Warnings []string     `json:"warnings,omitempty"`
 }
 
 // ArtifactFrame is the frame of the daemon after each change of an artifact.

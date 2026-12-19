@@ -356,7 +356,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	})
 	s.publishEvent(ctx, in, rec, rec.Tier, copy, reason)
 	s.changed(rec)
-	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: next}, nil
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: next, Warnings: rep.Warnings}, nil
 }
 
 // recordForPut picks the record of a put: in.ID (NotFound when unknown), else the record with

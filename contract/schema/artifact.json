@@ -320,12 +320,13 @@
       "additionalProperties": false
     },
     "ArtifactAnswer": {
-      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{id}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next.",
+      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{id}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next. warnings are the notes of the check of the bundle; they do not refuse the put.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
         "version": { "type": "integer", "minimum": 1 },
-        "next": { "$ref": "#/$defs/ArtifactNext" }
+        "next": { "$ref": "#/$defs/ArtifactNext" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["artifact", "version", "next"],
       "additionalProperties": false

@@ -1,0 +1,35 @@
+{
+  "artifact": {
+    "name": "onboarding-canvas",
+    "machine": "mbp",
+    "kind": "canvas",
+    "tier": "B",
+    "latest": 2,
+    "target": "mac",
+    "copy": {
+      "target": "mac",
+      "state": "published",
+      "version": 2,
+      "url": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
+      "at": "2026-12-18T12:05:00Z"
+    },
+    "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/onboarding-canvas-7k2q/2",
+    "comments": 0,
+    "updatedAt": "2026-12-18T12:05:00Z",
+    "id": "onboarding-canvas-7k2q",
+    "tickets": [
+      "ACME-142"
+    ],
+    "project": "ACME",
+    "title": "Onboarding flow"
+  },
+  "version": 2,
+  "next": {
+    "next": "done",
+    "link": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567"
+  },
+  "warnings": [
+    "dialog.html: the board has a script and no is_interactive. Set \"is_interactive\": true when its controls work."
+  ]
+}

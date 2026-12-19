@@ -347,6 +347,40 @@ func TestPutNotABundleStoresNothing(t *testing.T) {
 	}
 }
 
+// TestPutReturnsCheckWarnings: the answer of a put has the warnings of the check of the bundle. They do
+// not refuse the put: the version is saved. A bundle with no warning has no warnings in its answer.
+func TestPutReturnsCheckWarnings(t *testing.T) {
+	e := newEnv(t, 0)
+	canvas := map[string]string{
+		"trebi.json":  `{"type":"canvas"}`,
+		"canvas.json": `{"v":3,"title":"Flow","boards":{"b.html":{"x":0,"y":0,"w":400,"h":300}},"order":["b.html"],"notes":{"p":{"x":10,"y":10,"kind":"pen","points":[[0,0],[1,1]]}}}`,
+		"b.html":      plainHTML,
+	}
+	ans := e.put(wire.ArtifactPut{Dir: bundle(t, canvas), Name: "flow", Tickets: []string{"ACME-142"}})
+	if len(ans.Warnings) != 1 || ans.Warnings[0] != "canvas.notes.p: a pen note is not drawn" {
+		t.Fatalf("warnings %q", ans.Warnings)
+	}
+	if ans.Version != 1 || ans.Next.Next != "done" || ans.Artifact.Kind != "canvas" || ans.Artifact.Copy.State != wire.ArtifactPublished {
+		t.Fatalf("answer %+v", ans)
+	}
+	det, err := e.svc.Detail("flow")
+	if err != nil || len(det.Versions) != 1 || det.Versions[0].N != 1 || det.Artifact.Path != filepath.Join(e.root, "store", det.Artifact.ID, "1") {
+		t.Fatalf("%v versions %+v path %q", err, det.Versions, det.Artifact.Path)
+	}
+	if _, err := os.Stat(filepath.Join(det.Artifact.Path, "canvas.json")); err != nil {
+		t.Fatalf("the version is not in the store: %v", err)
+	}
+	raw, err := json.Marshal(ans)
+	if err != nil || !strings.Contains(string(raw), `"warnings":["canvas.notes.p: a pen note is not drawn"]`) {
+		t.Fatalf("%v %s", err, raw)
+	}
+	plain := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	raw, err = json.Marshal(plain)
+	if err != nil || plain.Warnings != nil || strings.Contains(string(raw), "warnings") {
+		t.Fatalf("%v warnings %q %s", err, plain.Warnings, raw)
+	}
+}
+
 func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
