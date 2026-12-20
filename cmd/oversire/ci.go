@@ -20,6 +20,7 @@ import (
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -772,7 +773,11 @@ func (w *ciWaiter) watch(ctx context.Context, deadline time.Time) {
 
 // notify queues the result for this agent session. If the CI has ended, it works as a wait.
 func (w *ciWaiter) notify(ctx context.Context, harness, session string) error {
-	target := &wire.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.env("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
+	target := &wire.CINotifyTarget{Session: w.c.env("OVERSIRE_SESSION"), PaneKey: w.c.orcaEnv("ORCA_PANE_KEY"), Harness: harness, HarnessSession: session}
+	if h := w.c.agentSession().harness; target.Session == "" && target.PaneKey == "" &&
+		(h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
+		return &exitError{exitCIUsage, errors.New("OpenCode does not give its Orca pane, so OverSire cannot type the result into this session. Use oversire ci wait without --notify.")}
+	}
 	if target.Session == "" && target.PaneKey == "" {
 		return &exitError{exitCIUsage, errors.New("This is not an agent session of OverSire. Use oversire ci wait without --notify.")}
 	}

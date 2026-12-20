@@ -522,9 +522,28 @@ func (c MergeCaller) Empty() bool {
 	return c.Session == "" && c.PaneKey == "" && c.HarnessSession == ""
 }
 
-// Find gives the book session of the caller. The pane comes first, then OVERSIRE_SESSION, as in Runner.Claim.
-// The harness session id is the last step: it finds a plain terminal session. A session with another harness session id is not the caller.
+// Find gives the book session of the caller. A harness session id comes first: one harness session can show in
+// two book entries (an OpenCode service books its hooks on the pane that started it). Then the pane, then
+// OVERSIRE_SESSION, as in Runner.Claim. The harness session id also finds a plain terminal session.
+// A session with another harness session id is not the caller.
 func (c MergeCaller) Find(all []DaemonSession) (DaemonSession, bool) {
+	if c.HarnessSession != "" {
+		for _, id := range []string{c.PaneKey, c.Session} {
+			if id == "" {
+				continue
+			}
+			for _, s := range all {
+				if s.ID == id && s.HarnessSession == c.HarnessSession {
+					return s, true
+				}
+			}
+		}
+		for _, s := range all {
+			if s.HarnessSession == c.HarnessSession {
+				return s, true
+			}
+		}
+	}
 	same := func(s DaemonSession) bool {
 		return c.HarnessSession == "" || s.HarnessSession == "" || s.HarnessSession == c.HarnessSession
 	}
@@ -538,14 +557,13 @@ func (c MergeCaller) Find(all []DaemonSession) (DaemonSession, bool) {
 			}
 		}
 	}
-	if c.HarnessSession != "" {
-		for _, s := range all {
-			if s.HarnessSession == c.HarnessSession {
-				return s, true
-			}
-		}
-	}
 	return DaemonSession{}, false
+}
+
+// Owns tells if s carries the harness session id of the caller. One harness session can show in two book entries:
+// an OpenCode service books its hooks on the pane that started it.
+func (c MergeCaller) Owns(s DaemonSession) bool {
+	return c.HarnessSession != "" && s.HarnessSession == c.HarnessSession
 }
 
 type MergeOutcome string

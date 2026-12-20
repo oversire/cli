@@ -521,6 +521,87 @@ func TestReviewMergeCodexSession(t *testing.T) {
 	}
 }
 
+// An OpenCode agent in Orca merges its own review: the service pane of the caller has another harness session.
+func TestReviewMergeOpenCodeSharedService(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	book, _ := reviewDaemonWith(t, c, nil)
+	root, wt := gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	working, rt, harness, h1, h2, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "S2", "work:APP-1"
+	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
+	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h2})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
+	c.wd = root
+	head := gitOut(t, wt, "rev-parse", "HEAD")
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main"); got != head {
+		t.Errorf("main is %s, want %s", got, head)
+	}
+}
+
+// The service pane of OpenCode holds the harness session id of the caller too, so both entries are the caller.
+func TestReviewMergeOpenCodeServicePaneHoldsCallerSession(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	book, _ := reviewDaemonWith(t, c, nil)
+	root, wt := gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	working, rt, harness, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S1", "work:APP-1"
+	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1, Key: &key, State: &working})
+	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
+	c.wd = root
+	head := gitOut(t, wt, "rev-parse", "HEAD")
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main"); got != head {
+		t.Errorf("main is %s, want %s", got, head)
+	}
+}
+
+// Another OpenCode session works on the item, so the merge waits.
+func TestReviewMergeOpenCodeAnotherSessionWorks(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	book, _ := reviewDaemonWith(t, c, nil)
+	root, wt := gitGroup(t)
+	c.wd = wt
+	if err := c.dispatch(context.Background(), []string{"review", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	working, rt, harness, h3, h1, key := wire.PhaseWorking, wire.RuntimeOrca, "opencode", "S3", "S1", "work:APP-1"
+	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h3, Key: &key, State: &working})
+	book.Apply(sessions.Patch{ID: "P2", Source: sessions.SourceOrca, Runtime: &rt, Harness: &harness, HarnessSession: &h1})
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
+	c.wd = root
+	old := gitOut(t, filepath.Join(root, "app"), "rev-parse", "main")
+	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
+	if err == nil || !strings.Contains(err.Error(), "The session of APP-1 works. Wait for its hand-off. Do not stop it.") {
+		t.Fatal(err)
+	}
+	if gitOut(t, filepath.Join(root, "app"), "rev-parse", "main") != old {
+		t.Fatal("merged")
+	}
+}
+
+// In OpenCode, the merge caller sends no pane key and sends its harness session id.
+func TestMergeCallerOpenCodeNoPane(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "P2", "OPENCODE_SESSION_ID": "S1"})
+	got := c.mergeCaller("S1")
+	want := &wire.MergeCaller{HarnessSession: "S1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestReviewMergeConflict(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.getenv = func(k string) string {

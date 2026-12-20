@@ -253,7 +253,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	if *session == "" {
-		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID.")}
+		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID.")}
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err

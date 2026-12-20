@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/digest"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/review"
@@ -322,7 +323,11 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 // claimSession gives the start key to the Orca or OverSire session of this terminal, so that Work in the app reuses it.
 // It never fails the bind: it prints one line.
 func (c *cli) claimSession(ctx context.Context, item, startKey, role, session string) {
-	pane, visor := c.env("ORCA_PANE_KEY"), c.env("OVERSIRE_SESSION")
+	pane, visor := c.orcaEnv("ORCA_PANE_KEY"), c.env("OVERSIRE_SESSION")
+	if h := c.agentSession().harness; visor == "" && (h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
+		fmt.Fprintf(c.out, "%s: OpenCode does not give its Orca pane, so Work in the app starts a new session.\n", item)
+		return
+	}
 	if pane == "" && visor == "" {
 		fmt.Fprintf(c.out, "%s: this terminal is not an Orca or OverSire session, so Work in the app starts a new session.\n", item)
 		return
@@ -679,7 +684,7 @@ func (c *cli) sweepRoot() string {
 }
 
 func (c *cli) ticketCaller(session string) ticket.Caller {
-	return ticket.Caller{PaneKey: c.env("ORCA_PANE_KEY"), Terminal: c.env("ORCA_TERMINAL_HANDLE"), Session: c.env("OVERSIRE_SESSION"),
+	return ticket.Caller{PaneKey: c.orcaEnv("ORCA_PANE_KEY"), Terminal: c.orcaEnv("ORCA_TERMINAL_HANDLE"), Session: c.env("OVERSIRE_SESSION"),
 		HarnessSession: session}
 }
 

@@ -769,6 +769,21 @@ func TestCIWaitNotifyNoSession(t *testing.T) {
 	}
 }
 
+func TestCIWaitNotifyOpenCodeRefused(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "OPENCODE_SESSION_ID": "ses_1"})
+	d, got := notifyDaemon(0, wire.CIWatchAnswer{Notify: "queued"}, "")
+	fakeDaemon(t, c, d)
+	err := c.ci(context.Background(), []string{"wait", "abc", "--repo", "o/r", "--notify"})
+	var ee *exitError
+	if !errors.As(err, &ee) || ee.code != exitCIUsage || !strings.Contains(err.Error(), "OpenCode does not give its Orca pane") {
+		t.Fatalf("err %v", err)
+	}
+	if len(*got) != 0 || d.count() != 0 {
+		t.Fatalf("notify requests %d, calls %d", len(*got), d.count())
+	}
+}
+
 func TestCIWaitNotifyRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	agentEnv(c, map[string]string{"OVERSIRE_SESSION": "s1"})

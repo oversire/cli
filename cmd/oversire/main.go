@@ -186,15 +186,26 @@ type harnessSession struct {
 }
 
 // harnessSessionOf reads the agent session from the env. Claude comes first: a nested agent can inherit its env.
+// The order is Claude, Codex, OpenCode, omp.
 func harnessSessionOf(getenv func(string) string) harnessSession {
 	for _, p := range []struct{ harness, key string }{
 		{hooks.Claude{}.Name(), "CLAUDE_CODE_SESSION_ID"},
 		{hooks.Codex{}.Name(), "CODEX_THREAD_ID"},
-		{"omp", "PI_SESSION_ID"},
 	} {
 		if id := getenv(p.key); id != "" {
 			return harnessSession{harness: p.harness, id: id}
 		}
+	}
+	if id := getenv("OPENCODE_SESSION_ID"); id != "" {
+		// The OpenCode plugin gives the harness name with the same rule.
+		harness := hooks.OpenCode{}.Name()
+		if getenv("ORCA_OPENCODE_AGENT") == "opencode2" {
+			harness = hooks.OpenCode{Agent: "opencode2"}.Name()
+		}
+		return harnessSession{harness: harness, id: id}
+	}
+	if id := getenv("PI_SESSION_ID"); id != "" {
+		return harnessSession{harness: "omp", id: id}
 	}
 	if raw := getenv("OMP_BASH_SESSION"); raw != "" {
 		if id, _, _ := strings.Cut(raw, "@"); id != "" {
@@ -206,6 +217,15 @@ func harnessSessionOf(getenv func(string) string) harnessSession {
 
 func (c *cli) agentSession() harnessSession {
 	return harnessSessionOf(c.env)
+}
+
+// orcaEnv gives the env value of key, or "" in an OpenCode shell. An OpenCode shell runs in the shared OpenCode
+// service, so its Orca values name the pane that started the service, not this session.
+func (c *cli) orcaEnv(key string) string {
+	if h := c.agentSession().harness; h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name() {
+		return ""
+	}
+	return c.env(key)
 }
 
 func (c *cli) stderr() io.Writer {

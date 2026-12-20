@@ -27,7 +27,7 @@ A finding is a pattern of CI waste that the home daemon found in 30 days of hist
 fix makes a tracker item for the finding. The mode session (default) also starts the Fix runbook. A human runs it, not an agent.
 show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix.
 The state inProgress needs --item or --session, or a link that the finding has.
---by agent marks a change as one of an agent. The default is agent in an agent session (CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID), else human.`
+--by agent marks a change as one of an agent. The default is agent in an agent session (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID), else human.`
 
 func findingsUsageErr() error { return &exitError{2, errors.New(findingsUsage)} }
 

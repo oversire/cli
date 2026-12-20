@@ -436,7 +436,7 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 // mergeCaller names the session of the caller from its env. A human in a terminal has only a pane key;
 // the daemon treats a pane key with no matching session as a human merge.
 func (c *cli) mergeCaller(session string) *wire.MergeCaller {
-	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: session}
+	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"), HarnessSession: session}
 	if m.Empty() {
 		return nil
 	}

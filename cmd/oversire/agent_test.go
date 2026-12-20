@@ -387,6 +387,23 @@ func TestAgentCallerCodex(t *testing.T) {
 	}
 }
 
+func TestAgentCallerOpenCode(t *testing.T) {
+	c, d, _ := agentCLI(t, "", map[string]string{"OPENCODE_SESSION_ID": "ses_1"})
+	seedAgents(d)
+	if err := runArgs(c, "agent", "set", "glm", "--model", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	for i, h := range d.agentHdr {
+		if h != "opencode/ses_1" {
+			t.Fatalf("call %s sent %q", d.calls[i], h)
+		}
+	}
+	n := len(d.calls)
+	if err := runArgs(c, "agent", "rm", "glm"); err == nil || !strings.Contains(err.Error(), "An agent cannot run oversire agent rm") || len(d.calls) != n {
+		t.Fatalf("err %v calls %v", err, d.calls)
+	}
+}
+
 func TestAgentTest(t *testing.T) {
 	c, d, out := agentCLI(t, "", nil)
 	d.test = wire.AgentTestResult{Agent: "glm", Account: "claude:zai", Machine: "mbp", OK: true, Model: "glm-4.6", MS: 4200, Text: "ok\n"}

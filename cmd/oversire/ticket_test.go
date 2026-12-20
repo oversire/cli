@@ -865,6 +865,24 @@ func TestTicketClaimRefusesAnotherCodexSession(t *testing.T) {
 	}
 }
 
+func TestTicketWorkOpenCodeDoesNotClaim(t *testing.T) {
+	c, out := ticketTest(t)
+	book := claimDaemon(t, c)
+	orcaPane(book, "t1:l1")
+	agentEnv(c, map[string]string{"ORCA_PANE_KEY": "t1:l1", "OPENCODE_SESSION_ID": "ses_1"})
+	if err := c.ticket([]string{"work", "A-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"this session (opencode ses_1) is bound", "OpenCode does not give its Orca pane"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out.String())
+		}
+	}
+	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); ok {
+		t.Fatalf("claimed %+v", s)
+	}
+}
+
 func TestTicketClaimTellsWhereTheKeyMoved(t *testing.T) {
 	c, out := ticketTest(t)
 	book := claimDaemon(t, c)

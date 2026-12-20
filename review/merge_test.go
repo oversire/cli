@@ -330,6 +330,42 @@ func TestMergeCallerStillWaitsForOthers(t *testing.T) {
 	}
 }
 
+// The OpenCode service books its hooks on the pane that started it, with the harness session of the agent.
+func TestMergeSkipsEachEntryOfCallerSession(t *testing.T) {
+	t.Parallel()
+	w, r, g := landRig(t)
+	svc := session("p-service", wire.PhaseWorking, r.clock.now(), t.TempDir())
+	svc.HarnessSession = "h-land"
+	r.book.put(svc)
+	ctx := context.Background()
+	res, err := r.Merge(ctx, "APP-1", wire.MergeRequest{Caller: &wire.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
+	if err != nil || !res.Merged {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if w.git(filepath.Join(w.root, "app"), "rev-parse", "main") != w.git(filepath.Join(g, "app"), "rev-parse", "HEAD") {
+		t.Fatal("main is not the branch head")
+	}
+}
+
+// The OpenCode service holds the pane key of the caller, and its book entry holds the caller's harness session id.
+func TestUpdatePRSkipsEachEntryOfCallerSession(t *testing.T) {
+	t.Parallel()
+	_, r, g, pr := prRig(t)
+	ctx := context.Background()
+	r.book.put(session("s-worker", wire.PhaseWaiting, r.clock.now(), filepath.Join(g, "app")))
+	caller := session("s-land", wire.PhaseWorking, r.clock.now(), r.Engine.allRoots(ctx)[0])
+	caller.Key, caller.HarnessSession = "work:APP-1", "h-land"
+	r.book.put(caller)
+	svc := session("p-service", wire.PhaseWorking, r.clock.now(), filepath.Join(g, "app"))
+	svc.HarnessSession = "h-land"
+	r.book.put(svc)
+	pr.State = wire.PRMerged
+	res, err := r.UpdatePR(ctx, "APP-1", wire.PRUpdate{PRs: []wire.ReviewPR{pr}, Cleanup: true, Caller: &wire.MergeCaller{PaneKey: "p-service", HarnessSession: "h-land"}})
+	if err != nil || !res.Removed {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
 func TestMergePaneCallerWithoutSessionIsHuman(t *testing.T) {
 	t.Parallel()
 	_, r, _ := codeRig(t)

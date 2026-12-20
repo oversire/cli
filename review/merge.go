@@ -98,7 +98,7 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 				return res, err
 			}
 		}
-		repos, err := e.checkMerge(ctx, parts[i].g, self.ID)
+		repos, err := e.checkMerge(ctx, parts[i].g, selfOf(m.Caller, self))
 		var rf *server.Refusal
 		if many && errors.As(err, &rf) {
 			err = server.Refuse(rf.Kind, "%s: %s", parts[i].key, rf.Text)
@@ -373,7 +373,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 		res.Removed = root != ""
 		return res, nil
 	}
-	if res.Kept = e.unsafeToRemove(ctx, g, prs, self.ID); res.Kept != "" {
+	if res.Kept = e.unsafeToRemove(ctx, g, prs, selfOf(u.Caller, self)); res.Kept != "" {
 		return res, nil
 	}
 	if err := e.removeGroup(ctx, g, true); err != nil {
@@ -384,7 +384,7 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 }
 
 // unsafeToRemove gives why the group g must stay (working, dirty or moved), or "" when it is safe to remove.
-func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewPR, self string) string {
+func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewPR, self func(wire.DaemonSession) bool) string {
 	if _, busy := e.workingSession(g.Key(), g.Dir(), self); busy {
 		return "working"
 	}
@@ -458,8 +458,19 @@ func (e *Engine) mergeOrder(ctx context.Context, parent string, items []string) 
 	return out, nil
 }
 
+// selfOf gives the match of the sessions of the caller: the session that Find gave, and each entry with its harness
+// session id. A nil caller matches nothing.
+func selfOf(c *wire.MergeCaller, found wire.DaemonSession) func(wire.DaemonSession) bool {
+	return func(s wire.DaemonSession) bool {
+		if c == nil {
+			return false
+		}
+		return found.ID != "" && s.ID == found.ID || c.Owns(s)
+	}
+}
+
 // workingSession gives a session of the code review of key that works and is not self. It takes all matches of sessionOf.
-func (e *Engine) workingSession(key, dir, self string) (wire.DaemonSession, bool) {
+func (e *Engine) workingSession(key, dir string, self func(wire.DaemonSession) bool) (wire.DaemonSession, bool) {
 	e.mu.Lock()
 	last, sentAt := "", e.sent[id(wire.ReviewCode, key)]
 	if r := e.recs[id(wire.ReviewCode, key)]; r != nil {
@@ -467,7 +478,7 @@ func (e *Engine) workingSession(key, dir, self string) (wire.DaemonSession, bool
 	}
 	e.mu.Unlock()
 	for _, s := range e.d.Sessions.All() {
-		if s.ID == self && self != "" {
+		if self != nil && self(s) {
 			continue
 		}
 		if s.Key == "work:"+key || s.ID == last || inside(s.Cwd, dir) || inside(s.Repo, dir) {
@@ -498,7 +509,7 @@ func (e *Engine) checkAgentMerge(key string) error {
 }
 
 // checkMerge gives the repos of g in merge order when the merge can start. The session self does not stop it.
-func (e *Engine) checkMerge(ctx context.Context, g group, self string) ([]wire.ReviewRepo, error) {
+func (e *Engine) checkMerge(ctx context.Context, g group, self func(wire.DaemonSession) bool) ([]wire.ReviewRepo, error) {
 	key := g.Key()
 	if _, busy := e.workingSession(key, g.Dir(), self); busy {
 		return nil, server.Refuse(server.Conflict, "The session of %s works. Wait for its hand-off. Do not stop it.", key)

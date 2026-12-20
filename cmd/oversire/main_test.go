@@ -346,6 +346,11 @@ func TestHarnessSessionOf(t *testing.T) {
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1", "CODEX_THREAD_ID": "x1"}, harnessSession{"claude", "c1"}},
 		{map[string]string{"CODEX_THREAD_ID": "x1", "PI_SESSION_ID": "o1"}, harnessSession{"codex", "x1"}},
 		{map[string]string{"CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "x1"}, harnessSession{"codex", "x1"}},
+		{map[string]string{"OPENCODE_SESSION_ID": "ses_1"}, harnessSession{"opencode", "ses_1"}},
+		{map[string]string{"OPENCODE_SESSION_ID": "ses_1", "ORCA_OPENCODE_AGENT": "opencode2"}, harnessSession{"opencode2", "ses_1"}},
+		{map[string]string{"CLAUDE_CODE_SESSION_ID": "c1", "OPENCODE_SESSION_ID": "ses_1"}, harnessSession{"claude", "c1"}},
+		{map[string]string{"CODEX_THREAD_ID": "x1", "OPENCODE_SESSION_ID": "ses_1"}, harnessSession{"codex", "x1"}},
+		{map[string]string{"OPENCODE_SESSION_ID": "ses_1", "PI_SESSION_ID": "o1"}, harnessSession{"opencode", "ses_1"}},
 	} {
 		if got := harnessSessionOf(func(k string) string { return tc.env[k] }); got != tc.want {
 			t.Errorf("%v: %+v, want %+v", tc.env, got, tc.want)
