@@ -292,6 +292,26 @@ func TestNotAnswerableSkips(t *testing.T) {
 	}
 }
 
+func TestOpenCodeIsNotAnswered(t *testing.T) {
+	for _, harness := range []string{"opencode", "opencode2"} {
+		r := newRig(t)
+		q := goOnQuestion("turn:s1:1")
+		r.askIn(wire.DaemonSession{ID: "s1", Harness: harness}, q)
+		p := r.d.Plan(q.ID)
+		if p == nil || p.State != wire.KeepGoingSkipped || p.Reason != wire.KeepReasonNotAnswerable {
+			t.Fatalf("%s: plan %+v", harness, p)
+		}
+	}
+	for _, harness := range []string{"claude", "codex"} {
+		r := newRig(t)
+		q := goOnQuestion("turn:s1:1")
+		r.askIn(wire.DaemonSession{ID: "s1", Harness: harness}, q)
+		if p := r.d.Plan(q.ID); p == nil || p.State != wire.KeepGoingPlanned {
+			t.Fatalf("%s: plan %+v", harness, p)
+		}
+	}
+}
+
 func TestNotGoOnSkips(t *testing.T) {
 	r := newRig(t)
 	q := goOnQuestion("turn:s1:1")

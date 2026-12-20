@@ -91,6 +91,11 @@ func NewDriver(s Settings, q Questions, b Sessions, ev EventAdder, sw *approve.S
 		plans: map[string]*plan{}, inRow: map[string]int{}, sent: map[string]string{}, inquiry: map[string]bool{}}
 }
 
+// untested are the harnesses that Keep going does not type into. Its typing is not tested with their terminal UI.
+var untested = []string{"opencode", "opencode2"}
+
+func typesInto(harness string) bool { return !slices.Contains(untested, harness) }
+
 // on tells if Keep going is on for the session: the global setting and the switch of the session.
 func (d *Driver) on(session string) bool {
 	return d.settings.Get().KeepGoing.On && !d.switches.Off(session)
@@ -152,7 +157,7 @@ func (d *Driver) Opened(s wire.DaemonSession, q wire.DaemonQuestion) {
 	p := &plan{session: s.ID, question: text, asked: q.AskedAt, KeepGoingPlan: wire.KeepGoingPlan{InRow: n, Limit: k.Limit}}
 	var skip wire.KeepGoingReason
 	switch ok, reason := GoOn(text, message); {
-	case !q.Answerable:
+	case !q.Answerable || !typesInto(s.Harness):
 		skip = wire.KeepReasonNotAnswerable
 	case !ok:
 		skip = reason
