@@ -63,7 +63,8 @@ func localPath(p string) bool {
 func goModLinks(f *os.File, add func(string)) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if m := goReplace.FindStringSubmatch(sc.Text()); m != nil && localPath(m[2]) {
+		line, _, _ := strings.Cut(sc.Text(), "//")
+		if m := goReplace.FindStringSubmatch(line); m != nil && localPath(m[2]) {
 			add(m[2])
 		}
 	}

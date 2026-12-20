@@ -12,11 +12,12 @@ func TestLinks(t *testing.T) {
 		file, body string
 		want       []string // relative to the parent of the root
 	}{
-		"go.mod":        {"go.mod", "module x\nreplace a => ../a\nreplace (\n\tb v1.0.0 => ../b\n\tc => c2 v1\n\td => ./inner\n)\n", []string{"a", "b"}},
-		"go.work":       {"go.work", "go 1.22\nuse ../w1\nuse (\n\t../w2 // c\n\t.\n\t./sub\n)\n", []string{"w1", "w2"}},
-		"package.json":  {"package.json", `{"dependencies":{"a":"file:../pa","b":"^1"},"devDependencies":{"c":"link:../pc"}}`, []string{"pa", "pc"}},
-		"Package.swift": {"Package.swift", `let p = Package(dependencies: [.package(path: "../sa"), .package(name: "N", path: "../sb"), .package(url: "https://x/y", from: "1.0.0")])`, []string{"sa", "sb"}},
-		"none":          {"go.mod", "module x\nrequire a v1\n", nil},
+		"go.mod":          {"go.mod", "module x\nreplace a => ../a\nreplace (\n\tb v1.0.0 => ../b\n\tc => c2 v1\n\td => ./inner\n)\n", []string{"a", "b"}},
+		"go.mod comments": {"go.mod", "module x\n// replace a => ../a\n// Local fork: replace b => ../b\nreplace c => ../c // was ../d\n", []string{"c"}},
+		"go.work":         {"go.work", "go 1.22\nuse ../w1\nuse (\n\t../w2 // c\n\t.\n\t./sub\n)\n", []string{"w1", "w2"}},
+		"package.json":    {"package.json", `{"dependencies":{"a":"file:../pa","b":"^1"},"devDependencies":{"c":"link:../pc"}}`, []string{"pa", "pc"}},
+		"Package.swift":   {"Package.swift", `let p = Package(dependencies: [.package(path: "../sa"), .package(name: "N", path: "../sb"), .package(url: "https://x/y", from: "1.0.0")])`, []string{"sa", "sb"}},
+		"none":            {"go.mod", "module x\nrequire a v1\n", nil},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
