@@ -562,7 +562,7 @@ A paired CLI is an `oversire` CLI on another machine with no daemon of its own (
 - the result of an app call `POST /v1/app-calls/{id}/result` (only the app of this Mac posts it);
 - the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
 
-A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. Its app calls carry `client` (see "App calls"). `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
+A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. Its app calls carry `client` (see "App calls"). A member daemon that forwards the call of its CLI to home also gets `client` in an app call (see "On a machine with no app"). `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
 
 The daemon looks for the tailnet addresses again each 30 s. It never binds `0.0.0.0`. `serve.tailscale: false` stops the Tailscale listener.
 
@@ -684,18 +684,49 @@ The `oversire epic`, `oversire project`, `oversire item`, `oversire intake`, `ov
 
 | Route | Access | What it does |
 |---|---|---|
-| `POST /v1/app-calls` | loopback, or a paired CLI | Body `{action, args, agent?, command?}`. For a paired CLI the daemon sets `client` `{machine, name, device}` from the credential. It always drops a `client` of the body. The daemon gives the call an id and sends the frame `{"type":"appCall","call":{id, action, args, agent?}}` to the loopback clients of `GET /v1/connect`. When no app is connected, it opens the app first (see below). It holds the request until the app posts the result, at most 60 s after the open. Answers 200 with the `AppCallResult` `{id, status, summary, data?}`. 400: a bad body, or `args` is not an object. 413: the body has more than 16 MiB ("The call is too large."). 503: no app is connected ("Open the OverSire app."), or the app did not take the frame, or the open failed ("The OverSire app did not connect in 30 s. Open it, then try again.", "The OverSire app did not open. Open it, then try again." and "The OverSire app is not on this Mac. Install it, then try again."). 504: the app did not answer in time. For a read action the text is "Try again.". For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry. |
+| `POST /v1/app-calls` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `{action, args, agent?, command?}`. For a paired CLI, and for a member daemon that forwards the call of its CLI, the daemon sets `client` `{machine, name, device}` from the credential. It always drops a `client` of the body. The daemon gives the call an id and sends the frame `{"type":"appCall","call":{id, action, args, agent?}}` to the loopback clients of `GET /v1/connect`. When no app is connected, it opens the app first (see below). It holds the request until the app posts the result, at most 60 s after the open. Answers 200 with the `AppCallResult` `{id, status, summary, data?}`. 400: a bad body, or `args` is not an object. 413: the body has more than 16 MiB ("The call is too large."). 503: no app is connected ("Open the OverSire app."), or the app did not take the frame, or the open failed ("The OverSire app did not connect in 30 s. Open it, then try again.", "The OverSire app did not open. Open it, then try again." and "The OverSire app is not on this Mac. Install it, then try again."). 504: the app did not answer in time. For a read action the text is "Try again.". For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry. On a machine with no app, 502, 503 and 504 can also be the answers of the home (see "On a machine with no app"). |
 | `POST /v1/app-calls/{id}/result` | host only | Body `AppCallResult`. The app posts it. Answers 204. 400: the id of the body is not the id of the path. 404: no call waits with this id (also after the 60 s). 409: the call has a result already. |
 
 The app runs only the actions of its allowed list: `item.get`, `item.list`, `item.markdown`, `item.setEpic`, `item.setStatus`, `item.setPriority`, `item.update`, `item.edit`, `item.comment`, `item.assignMe`, `item.assign`, `item.start`, `item.reopen`, `item.create`, `item.relate`, `item.link`, `item.attach`, `epic.list`, `epic.show`, `epic.plan`, `epic.create`, `epic.update`, `epic.close`, `epic.addItems`, `epic.removeItems`, `epic.autoClose`, `project.northStar`, `project.setNorthStar`, `project.statuses`, `project.labels`, `project.people`, `search.all`, `item.setLabels`, `item.setAreas`, `project.addLabel`, `project.refresh`, `intake.create`, `intake.list`, `intake.accept`, `intake.decline`, `intake.snooze`, `intake.merge`, `intake.edit`, `people.list`, `activity.list` and the CI writes `ci.rerun`, `ci.rerunJob`, `ci.cancel`, `ci.dispatch` and `ci.approve`. The CI writes change the CI provider. The app checks the agent rights first (Settings › Agents › CI). The list holds no other action that leaves the Mac (for example `item.closeSubItems` and `intake.delete`). `item status --sub-items` sets the sub-items through `item.setStatus`. Another action gives `notAllowed`. A change needs no confirm. The app names the agent as the actor of the rows of its writes (state, comment, create, field changes, areas, link, attach, intake, epics, north star).
 
-When no app is connected, the daemon opens the app for a call that comes from this Mac or from a paired CLI, if `app.autoOpen` in `config.json` is on (absent means on). It runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`. When neither path has the app, the daemon does not try to open it and writes no row. The daemon answers 503 `The OverSire app is not on this Mac. Install it, then try again.` at once, also when `app.autoOpen` is off. It waits 30 s for the app. Calls during the wait share one open. A test daemon (`OVERSIRE_DAEMON_HOME`) and a system that is not macOS never open the app. Each open writes one `app.opened` row. The summary names the command, never its args. For a call of a paired CLI, the payload has `client`, the machine of the CLI. The CLI prints "The OverSire app is closed. Opening it… (up to 30 s)" on stderr first. The setting is read at each call, so a change needs no restart. The feature `app-open` in `GET /v1/whoami` tells that the routes below exist.
+When no app is connected, the daemon opens the app for a call that comes from this Mac or from a paired CLI, if `app.autoOpen` in `config.json` is on (absent means on). It runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`. When neither path has the app, the daemon does not try to open it and writes no row. The daemon answers 503 `The OverSire app is not on this Mac. Install it, then try again.` at once, also when `app.autoOpen` is off. It waits 30 s for the app. Calls during the wait share one open. A test daemon (`OVERSIRE_DAEMON_HOME`) and a system that is not macOS never open the app. Each open writes one `app.opened` row. The summary names the command, never its args. For a call of a paired CLI, or of a member daemon that forwards the call of its CLI, the payload has `client`: the machine of the CLI, or of that daemon. The CLI prints "The OverSire app is closed. Opening it… (up to 30 s)" on stderr first. The setting is read at each call, so a change needs no restart. The feature `app-open` in `GET /v1/whoami` tells that the routes below exist.
 
 | Route | Access | What it does |
 | --- | --- | --- |
 | `GET /v1/app` | loopback | `AppOpenState`: `connected`, `canOpen`, `autoOpen`, `opening` and `last` (the last open, kept in memory). |
 | `PUT /v1/app/settings` | loopback | Body `AppOpenSettings` `{autoOpen, via?}`. Writes `app.autoOpen` to `config.json` and answers `AppOpenState`. A change writes a `settings.changed` row (section `startup`). |
 | `POST /v1/app/open` | loopback | Body `AppOpenRequest` `{command?, agent?}`, or no body. Opens the app also when `autoOpen` is off, and waits. Answers `AppOpenState`. 503 with the error text when the app does not connect, did not open, or is not on this Mac. |
+
+#### On a machine with no app
+
+A worker is a machine with a daemon and no OverSire app. When no app on this Mac can run the call, the daemon sends the call to the daemon on the home (OVERSIRE-1030). The app on the home runs it with its tokens and its rules.
+
+The order is:
+
+1. An app on this Mac comes first. It is connected, or the daemon opens it.
+2. The call goes to the home only when the open says that no app is here: `app.autoOpen` is off, the system is not macOS, or no app is at a known path. An open timeout stays on this Mac.
+
+The daemon sends the call to the home only when all of these are true:
+
+- No app is connected here, and the open answers "no app" or "not on this Mac".
+- The action is not about this Mac. These actions stay here (`thisMac` in `contract/schema/cli-access.json`): `app.loginItem`, `app.setLoginItem`, `cloud.login`, `cloud.logout`, `cloud.setEnabled`, `vendorAccount.add`, `vendorAccount.remove`, `vendor.install` and `vendor.remove`.
+- The call has no client. A forwarded call never goes on (no second hop), so a stale roster cannot make a loop. A call of a paired CLI also has a client, so it does not go to the home.
+- This machine is not the home and has a route to it.
+
+The daemon posts the call to `POST /v1/app-calls` on the home with the group credential and the headers `X-OverSire-Forwarded: 1`, `X-OverSire-Via: cli@<machine>` and `X-OverSire-Agent`. The call has no id and no client. The home gives the id and sets `client` from the credential. On the home, the daemon opens the app of the home when `app.autoOpen` is on there. The worker writes no row. The change rows on the home name the agent and the worker.
+
+The worker waits 95 s for the home: 30 s for an open of the app on the home, 60 s for the app and 5 s for the network. The CLI waits 100 s. There is no retry, because a change must not run two times.
+
+| Status | When | Text |
+|---|---|---|
+| 503 | The home does not take the connection. | `<home> (home) is offline.` |
+| 502 | This machine has no route to the home, the name of the home does not resolve, or the home refuses the credential. | `<self> cannot reach <home> (home).` |
+| 503 | The home runs an old `oversire` that takes no app calls from other machines. | `The daemon on <home> (home) does not take the app calls of other machines. Update it there: oversire update` |
+| The status of the home | The home refuses the call, for example when its app is closed. | `<home> (home): <text of the home>`, for example `mbp (home): Open the OverSire app.` |
+| 504 | The request left and the home gave no answer in 95 s. | `<home> (home) did not answer in time.` Then the text of a timeout, as above. |
+| 502 | The home sent an answer that is not a valid `AppCallResult`. | `<home> (home) sent an answer that is not valid.` |
+
+The CLI gives exit code 3 for 502 and 503: "cannot reach the home" has the same meaning as "no app". It gives exit code 1 for 504.
 
 The body limit of `POST /v1/app-calls` is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
 
@@ -711,7 +742,7 @@ The `cloud login`, `cloud logout`, `cloud on` and `cloud off` commands run the a
 
 `agent` is `<harness> <session>`. The commands take it from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OVERSIRE_SESSION` (harness `agent`). When both harness vars are set, Claude wins. With none of these, the agent is absent: a human ran the command.
 
-The text output is the summary of the app, then a table for `epic list`, `epic show` and `epic plan`. `item show` prints the Markdown after the summary. `--json` prints the whole `AppCallResult`, with `data` as the app sent it. `item show --json` prints only `data` of `item.get`, the item object. The exit code is 0 for `ok`, 1 for `failed` or `notAllowed` (and for a timeout), 2 for bad usage, and 3 when no daemon answers, no app is connected, or the daemon has no app calls.
+The text output is the summary of the app, then a table for `epic list`, `epic show` and `epic plan`. `item show` prints the Markdown after the summary. `--json` prints the whole `AppCallResult`, with `data` as the app sent it. `item show --json` prints only `data` of `item.get`, the item object. The exit code is 0 for `ok`, 1 for `failed` or `notAllowed` (and for a timeout), 2 for bad usage, and 3 when no daemon answers, no app is connected, the daemon cannot reach the home (see "On a machine with no app"), or the daemon has no app calls.
 
 ### Events
 

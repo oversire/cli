@@ -3940,7 +3940,7 @@
             "type": "integer"
           },
           "client": {
-            "description": "The machine of a paired CLI that sent the call.",
+            "description": "The machine of a paired CLI, or of a daemon with no app that sent the call of its CLI.",
             "type": "string"
           }
         },

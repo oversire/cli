@@ -210,6 +210,45 @@ func TestRefuseDaemonUnlessForwarded(t *testing.T) {
 	}
 }
 
+// TestLocalOrForwarded: loopback, a paired CLI, and a daemon that forwards the call of its CLI pass. Each other
+// caller gets 404, as on a LoopbackOnly route.
+func TestLocalOrForwarded(t *testing.T) {
+	daemon := Caller{DeviceID: "D7", Name: "oversire on mini", Kind: string(wire.DeviceDaemon), Machine: "mini"}
+	cli := Caller{DeviceID: "D3", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
+	app := Caller{DeviceID: "D2", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba"}
+	forwarded := map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}
+	for _, c := range []struct {
+		name   string
+		caller *Caller
+		header map[string]string
+		pass   bool
+	}{
+		{"loopback", &Caller{Loopback: true}, nil, true},
+		{"paired CLI", &cli, nil, true},
+		{"daemon that forwards", &daemon, forwarded, true},
+		{"no caller", nil, nil, false},
+		{"daemon with no via", &daemon, nil, false},
+		{"daemon with the via of another machine", &daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, false},
+		{"daemon with a via and no forwarded header", &daemon, map[string]string{ViaHeader: "cli@mini"}, false},
+		{"app", &app, forwarded, false},
+	} {
+		ran := false
+		h := LocalOrForwarded(func(http.ResponseWriter, *http.Request) { ran = true })
+		req := httptest.NewRequest("POST", "/", nil)
+		for k, v := range c.header {
+			req.Header.Set(k, v)
+		}
+		if c.caller != nil {
+			req = req.WithContext(WithCaller(req.Context(), *c.caller))
+		}
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if ran != c.pass || (!c.pass && rec.Code != http.StatusNotFound) {
+			t.Errorf("%s: ran %v, code %d", c.name, ran, rec.Code)
+		}
+	}
+}
+
 func TestWhoCalls(t *testing.T) {
 	daemon := Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
 	for _, c := range []struct {

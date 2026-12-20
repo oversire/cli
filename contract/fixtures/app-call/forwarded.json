@@ -1,0 +1,11 @@
+{
+  "id": "c-1a2b3c4d",
+  "action": "item.comment",
+  "args": {
+    "key": "OVERSIRE-1027",
+    "body": "Done."
+  },
+  "agent": "claude s3",
+  "command": "item comment",
+  "client": { "machine": "mini", "name": "oversire on mini", "device": "0A1B2C3D4E5F6071" }
+}

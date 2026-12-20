@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/oversire/cli/appcall"
 )
 
 // The CLI parity rule (OVERSIRE-652, "CLI parity" in the root AGENTS.md): each daemon route and each
@@ -199,14 +201,16 @@ func TestRouteParity(t *testing.T) {
 // cliAccess is Contract/schema/cli-access.json.
 type cliAccess struct {
 	Actions []struct {
-		ID     string `json:"id"`
-		Kind   string `json:"kind"`
-		CLI    string `json:"cli"`
-		Reason string `json:"reason"`
+		ID      string `json:"id"`
+		Kind    string `json:"kind"`
+		CLI     string `json:"cli"`
+		Reason  string `json:"reason"`
+		ThisMac bool   `json:"thisMac"`
 	} `json:"actions"`
 }
 
-func TestAppActionParity(t *testing.T) {
+func readCLIAccess(t *testing.T) cliAccess {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(moduleRoot, "contract/schema/cli-access.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +219,31 @@ func TestAppActionParity(t *testing.T) {
 	if err := json.Unmarshal(raw, &acc); err != nil {
 		t.Fatal(err)
 	}
+	return acc
+}
+
+// TestThisMacActionsMatchTheCatalog: appcall.ThisMac holds the actions that the catalog marks with thisMac. A daemon
+// with no app keeps these actions on its Mac.
+func TestThisMacActionsMatchTheCatalog(t *testing.T) {
+	var want []string
+	for _, a := range readCLIAccess(t).Actions {
+		if a.ThisMac {
+			want = append(want, a.ID)
+		}
+	}
+	got := make([]string, 0, len(appcall.ThisMac))
+	for id := range appcall.ThisMac {
+		got = append(got, id)
+	}
+	sort.Strings(want)
+	sort.Strings(got)
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("appcall.ThisMac %v, catalog %v", got, want)
+	}
+}
+
+func TestAppActionParity(t *testing.T) {
+	acc := readCLIAccess(t)
 	if len(acc.Actions) < 100 {
 		t.Fatalf("only %d actions in cli-access.json", len(acc.Actions))
 	}

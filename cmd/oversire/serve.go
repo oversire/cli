@@ -353,6 +353,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Connected:     func() bool { return srv.HasClient(true) },
 		WaitConnected: func(ctx context.Context) bool { return srv.WaitClient(ctx, true) }})
 	appCalls.Opener = appOpener
+	// The app calls of a machine with no app go to home. Home must answer "offline" in about 5 s, so the dial is
+	// short. The client has no Timeout: the forward sets the end of each call.
+	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
+	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	appCalls.Home = appcall.NewForward(store, &http.Client{Transport: homeTransport})
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.

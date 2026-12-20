@@ -173,6 +173,19 @@ func RefuseDaemonUnlessForwarded(msg string, next http.HandlerFunc) http.Handler
 	}
 }
 
+// LocalOrForwarded lets in a caller with the rights of loopback (Caller.Local) and a daemon that forwards the call
+// of its own CLI (ForwardedVia). Each other caller gets 404, as on a LoopbackOnly route.
+func LocalOrForwarded(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, _ := CallerFrom(r.Context())
+		if !c.Local() && ForwardedVia(r) == "" {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // maxAgentName is the longest agent name that Who keeps.
 const maxAgentName = 200
 

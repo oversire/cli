@@ -23,6 +23,10 @@
         },
         "reason": {
           "type": "string"
+        },
+        "thisMac": {
+          "description": "The action is about the app or the setup of the Mac where the command runs. A daemon with no app keeps it on its Mac (OVERSIRE-1027).",
+          "type": "boolean"
         }
       },
       "required": [
@@ -134,7 +138,8 @@
     {
       "cli": "allowed",
       "id": "app.loginItem",
-      "kind": "read"
+      "kind": "read",
+      "thisMac": true
     },
     {
       "cli": "excluded",
@@ -145,7 +150,8 @@
     {
       "cli": "humanOnly",
       "id": "app.setLoginItem",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -200,17 +206,20 @@
     {
       "cli": "humanOnly",
       "id": "cloud.login",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "humanOnly",
       "id": "cloud.logout",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "humanOnly",
       "id": "cloud.setEnabled",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -1003,7 +1012,8 @@
     {
       "cli": "allowed",
       "id": "vendor.install",
-      "kind": "change"
+      "kind": "change",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -1013,7 +1023,8 @@
     {
       "cli": "allowed",
       "id": "vendor.remove",
-      "kind": "change"
+      "kind": "change",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -1028,7 +1039,8 @@
     {
       "cli": "humanOnly",
       "id": "vendorAccount.add",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -1043,7 +1055,8 @@
     {
       "cli": "humanOnly",
       "id": "vendorAccount.remove",
-      "kind": "settings"
+      "kind": "settings",
+      "thisMac": true
     },
     {
       "cli": "allowed",
@@ -1056,7 +1069,7 @@
       "kind": "outward"
     }
   ],
-  "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1.",
+  "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1. thisMac marks an action that a daemon with no app keeps on its Mac (OVERSIRE-1027).",
   "properties": {
     "actions": {
       "items": {

@@ -1,6 +1,7 @@
 // Package appcall relays the app calls of the CLI (app-call.json): `oversire epic …` asks the app on this Mac
 // to run an action. The daemon sends the call on the WebSocket of the app and holds the request until the app
-// posts the result. When the app is closed, an Opener can open it first.
+// posts the result. When the app is closed, an Opener can open it first. When no app is on this Mac and this
+// daemon is not the home, a Forward sends the call to the home daemon.
 package appcall
 
 import (
@@ -38,16 +39,34 @@ var (
 	ErrAnswered = errors.New("the app call has a result")
 )
 
+// ThisMac holds the actions that stay on this Mac (thisMac in contract/schema/cli-access.json). A daemon with
+// no app does not send them to home.
+var ThisMac = map[string]bool{
+	"app.loginItem": true, "app.setLoginItem": true,
+	"cloud.login": true, "cloud.logout": true, "cloud.setEnabled": true,
+	"vendorAccount.add": true, "vendorAccount.remove": true,
+	"vendor.install": true, "vendor.remove": true,
+}
+
 // Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse
 // the open, ErrNotOnMac at once when no app is at a known path, or an error with the text for the CLI.
 type Opener interface {
 	OpenFor(ctx context.Context, call wire.AppCall) error
 }
 
+// HomeCaller sends a call to the home daemon (Forward). Home tells that this daemon is not the home and has a
+// route to it. Do gives the result of the app on home, or a *HomeError.
+type HomeCaller interface {
+	Home() (machine string, ok bool)
+	Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error)
+}
+
 type Relay struct {
 	Log *slog.Logger
 	// Opener opens the app for a call. Nil: no open, the call gets ErrNoApp.
 	Opener Opener
+	// Home gets the calls that no app on this Mac can run. Nil: no forward.
+	Home HomeCaller
 
 	notify func(loopbackOnly bool, msg any) int
 	hasApp func() bool
@@ -68,12 +87,19 @@ func New(notify func(loopbackOnly bool, msg any) int, hasApp func() bool, wait t
 
 // Do gives the call a new id, sends it to the app and waits for its result. The wait starts after an open.
 // The end of the wait gives context.DeadlineExceeded. An error of the Opener must not wrap it.
+// An app on this Mac comes first. The call goes to home only when the open answers that no app is here, and
+// the call has no client.
 func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error) {
 	if !r.hasApp() {
-		if r.Opener == nil {
-			return wire.AppCallResult{}, ErrNoApp
+		err := ErrNoApp
+		if r.Opener != nil {
+			err = r.Opener.OpenFor(ctx, c)
 		}
-		if err := r.Opener.OpenFor(ctx, c); err != nil {
+		if err != nil {
+			if home, ok := r.toHome(c, err); ok {
+				r.Log.Info("app call: sent to home", "id", c.ID, "action", c.Action, "home", home)
+				return r.Home.Do(ctx, c)
+			}
 			return wire.AppCallResult{}, err
 		}
 	}
@@ -105,6 +131,16 @@ func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, err
 	}
 }
 
+// toHome tells that the call goes to the home daemon, and names it. The open error must say that no app is on
+// this Mac: an open timeout stays here. Only a call with no client goes on, so a stale roster cannot make a loop.
+func (r *Relay) toHome(c wire.AppCall, err error) (string, bool) {
+	if r.Home == nil || c.Client != nil || ThisMac[c.Action] ||
+		!(errors.Is(err, ErrNoApp) || errors.Is(err, ErrNotOnMac)) {
+		return "", false
+	}
+	return r.Home.Home()
+}
+
 // Deliver gives the result of the app to the waiting call.
 func (r *Relay) Deliver(res wire.AppCallResult) error {
 	r.mu.Lock()
@@ -128,10 +164,11 @@ func (r *Relay) Deliver(res wire.AppCallResult) error {
 	return nil
 }
 
-// Routes gives the app-call routes. The CLI of this Mac or a paired CLI sends a call. Only the app of this Mac posts a result.
+// Routes gives the app-call routes. The CLI of this Mac, a paired CLI, or a member daemon that forwards the call of
+// its CLI sends a call. Only the app of this Mac posts a result.
 func (r *Relay) Routes() []server.Route {
 	return []server.Route{
-		{Pattern: "POST /v1/app-calls", Access: server.LoopbackOnly, Handle: r.serveCall},
+		{Pattern: "POST /v1/app-calls", Access: server.Member, Handle: server.LocalOrForwarded(r.serveCall)},
 		{Pattern: "POST /v1/app-calls/{id}/result", Access: server.HostOnly, Handle: r.serveResult},
 	}
 }
@@ -154,13 +191,17 @@ func (r *Relay) serveCall(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "args must be a JSON object")
 		return
 	}
-	// The credential names the client. A value of the body does not count.
+	// The credential names the client: a paired CLI, or the daemon of a machine that forwards the call of its CLI.
+	// A value of the body does not count.
 	c.Client = nil
-	if caller, _ := server.CallerFrom(req.Context()); caller.IsCLI() {
+	if caller, _ := server.CallerFrom(req.Context()); caller.IsCLI() || server.ForwardedVia(req) != "" {
 		c.Client = &wire.MemberCaller{Machine: caller.Machine, Name: caller.Name, Device: caller.DeviceID}
 	}
 	res, err := r.Do(req.Context(), c)
+	var homeErr *HomeError
 	switch {
+	case errors.As(err, &homeErr):
+		server.WriteError(w, homeErr.Status, homeErr.Text)
 	case errors.Is(err, ErrNoApp), errors.Is(err, ErrNotOnMac), errors.Is(err, ErrBusy):
 		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):

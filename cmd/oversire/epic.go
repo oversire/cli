@@ -61,7 +61,7 @@ The old artifacts stay: run oversire artifact move --project P --to T to move th
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 // appCallTimeout is longer than the open of the app (appopen.Wait) plus the wait of the daemon (appcall.Wait),
-// so the daemon answers first.
+// and than the wait for the home (appcall.HomeWait), so the daemon answers first.
 const appCallTimeout = 100 * time.Second
 
 // appFlags are the flags of each command that the app runs.
@@ -458,7 +458,8 @@ func (c *cli) showApp(f *appFlags, res wire.AppCallResult, show func(json.RawMes
 	return show(res.Data)
 }
 
-// appCall posts the call to POST /v1/app-calls. No daemon, no app, or a daemon without app calls gives exit code 3.
+// appCall posts the call to POST /v1/app-calls. No daemon, no app, a home that cannot be reached, or a daemon
+// without app calls gives exit code 3.
 func (d daemonClient) appCall(ctx context.Context, call wire.AppCall) (wire.AppCallResult, error) {
 	d.http = &http.Client{Timeout: appCallTimeout}
 	d.maxBody = appcall.MaxResultBody
@@ -466,7 +467,7 @@ func (d daemonClient) appCall(ctx context.Context, call wire.AppCall) (wire.AppC
 	err := d.call(ctx, http.MethodPost, "/v1/app-calls", call, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {
-		case 0, http.StatusServiceUnavailable:
+		case 0, http.StatusServiceUnavailable, http.StatusBadGateway:
 			return res, &exitError{3, err}
 		case http.StatusNotFound:
 			if d.target != "" {

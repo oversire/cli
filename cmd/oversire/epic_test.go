@@ -505,6 +505,19 @@ func TestNoAppExit3(t *testing.T) {
 	}
 }
 
+// TestHomeUnreachableExit3: a daemon with no app that cannot reach the home answers 502. That is "no app" for the CLI.
+func TestHomeUnreachableExit3(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":"mini cannot reach mbp (home)."}`))
+	}))
+	err := c.dispatch(context.Background(), []string{"epic", "list"})
+	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 3 || err.Error() != "mini cannot reach mbp (home)." {
+		t.Fatal(err)
+	}
+}
+
 func TestEpicShowText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)

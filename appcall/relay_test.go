@@ -112,8 +112,18 @@ func TestTimeout(t *testing.T) {
 // cliCaller is the paired CLI of the rig: the credential "Bearer cli" on Tailscale.
 var cliCaller = server.Caller{DeviceID: "D9", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
 
+// daemonCaller is the daemon of mini of the rig: the credential "Bearer daemon".
+var daemonCaller = server.Caller{DeviceID: "D7", Name: "oversire on mini", Kind: string(wire.DeviceDaemon), Machine: "mini"}
+
+// appCaller is an app of another Mac: the credential "Bearer app".
+var appCaller = server.Caller{DeviceID: "D2", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba"}
+
+// credentials is the verifier of the rig. "tok" is the group credential that a Forward sends.
+var credentials = map[string]server.Caller{"cli": cliCaller, "daemon": daemonCaller, "app": appCaller, "tok": daemonCaller}
+
 // rig serves the routes as the server does: all on loopback, the routes that are not HostOnly on Tailscale.
-// On Tailscale, a LoopbackOnly route takes only the cli credential.
+// On Tailscale, a Member route takes a good credential and answers 401 else. Then the handler of the route
+// decides for each caller.
 func rig(t *testing.T, r *Relay) (loop, net *httptest.Server) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
@@ -125,11 +135,12 @@ func rig(t *testing.T, r *Relay) (loop, net *httptest.Server) {
 			continue
 		}
 		netMux.HandleFunc(rt.Pattern, func(w http.ResponseWriter, req *http.Request) {
-			if req.Header.Get("Authorization") != "Bearer cli" {
-				http.NotFound(w, req)
+			c, ok := credentials[strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")]
+			if !ok {
+				server.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			rt.Handle(w, req.WithContext(server.WithCaller(req.Context(), cliCaller)))
+			rt.Handle(w, req.WithContext(server.WithCaller(req.Context(), c)))
 		})
 	}
 	loop, net = httptest.NewServer(loopMux), httptest.NewServer(netMux)
@@ -190,28 +201,33 @@ func TestRouteErrors(t *testing.T) {
 
 func TestResultRouteIsHostOnly(t *testing.T) {
 	r := newRelay(&fakeApp{}, true, time.Second)
-	want := map[string]server.Access{"POST /v1/app-calls": server.LoopbackOnly, "POST /v1/app-calls/{id}/result": server.HostOnly}
+	want := map[string]server.Access{"POST /v1/app-calls": server.Member, "POST /v1/app-calls/{id}/result": server.HostOnly}
 	for _, rt := range r.Routes() {
 		if want[rt.Pattern] != rt.Access {
 			t.Errorf("%s: access %d", rt.Pattern, rt.Access)
 		}
 	}
 	_, net := rig(t, r)
-	for _, p := range []string{"/v1/app-calls", "/v1/app-calls/c-1/result"} {
-		if code, _ := post(t, net.URL+p, `{}`); code != http.StatusNotFound {
-			t.Errorf("%s on Tailscale: %d", p, code)
-		}
+	// A Member route answers 401 with no credential. The result route is not on Tailscale.
+	if code, body := post(t, net.URL+"/v1/app-calls", `{}`); code != http.StatusUnauthorized {
+		t.Errorf("POST /v1/app-calls with no credential on Tailscale: %d %s", code, body)
+	}
+	if code, _ := post(t, net.URL+"/v1/app-calls/c-1/result", `{}`); code != http.StatusNotFound {
+		t.Errorf("a result on Tailscale: %d", code)
 	}
 	if code, _ := postAuth(t, net.URL+"/v1/app-calls/c-1/result", `{"id":"c-1","status":"ok","summary":""}`, "cli"); code != http.StatusNotFound {
 		t.Errorf("a result from a paired CLI: %d", code)
 	}
 }
 
-func postAuth(t *testing.T, url, body, token string) (int, string) {
+// postHeaders posts body as JSON with the headers.
+func postHeaders(t *testing.T, url, body string, headers map[string]string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +235,11 @@ func postAuth(t *testing.T, url, body, token string) (int, string) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
+}
+
+func postAuth(t *testing.T, url, body, token string) (int, string) {
+	t.Helper()
+	return postHeaders(t, url, body, map[string]string{"Authorization": "Bearer " + token})
 }
 
 // echoClient makes an app that answers each call with its client as the summary.
@@ -416,5 +437,205 @@ func TestNoOpenerKeepsNoApp(t *testing.T) {
 	r := newRelay(&fakeApp{}, false, time.Second)
 	if _, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"}); err == nil || err.Error() != "Open the OverSire app." {
 		t.Fatal(err)
+	}
+}
+
+// fakeHomeCaller is the home of the relay tests. ok is the answer of Home. reply is nil: the home answers ok.
+type fakeHomeCaller struct {
+	mu    sync.Mutex
+	calls []wire.AppCall
+	ok    bool
+	reply func(wire.AppCall) (wire.AppCallResult, error)
+}
+
+func (h *fakeHomeCaller) Home() (string, bool) { return "mbp", h.ok }
+
+func (h *fakeHomeCaller) Do(_ context.Context, c wire.AppCall) (wire.AppCallResult, error) {
+	h.mu.Lock()
+	h.calls = append(h.calls, c)
+	h.mu.Unlock()
+	if h.reply != nil {
+		return h.reply(c)
+	}
+	return wire.AppCallResult{ID: "c-home", Status: wire.AppCallOK, Summary: "from home."}, nil
+}
+
+func (h *fakeHomeCaller) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.calls)
+}
+
+// workerRelay is the relay of a machine with no app and a route to the home mbp.
+func workerRelay(app *fakeApp, opener Opener) (*Relay, *fakeHomeCaller) {
+	r := newRelay(app, false, time.Second)
+	r.Opener = opener
+	home := &fakeHomeCaller{ok: true}
+	r.Home = home
+	return r, home
+}
+
+func TestNoAppSendsTheCallToHome(t *testing.T) {
+	// No opener at all (a system that is not macOS), and an opener that refuses the open: both give ErrNoApp.
+	for _, opener := range []Opener{nil, &fakeOpener{err: ErrNoApp}} {
+		app := &fakeApp{}
+		r, home := workerRelay(app, opener)
+		res, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"})
+		if err != nil || res.ID != "c-home" || res.Summary != "from home." || home.count() != 1 || home.calls[0].Action != "epic.list" {
+			t.Fatal(res, err, home.count())
+		}
+		if app.count() != 0 {
+			t.Fatal("the local app got a frame")
+		}
+	}
+}
+
+func TestNotOnMacSendsTheCallToHome(t *testing.T) {
+	app := &fakeApp{}
+	r, home := workerRelay(app, &fakeOpener{err: ErrNotOnMac})
+	res, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"})
+	if err != nil || res.Summary != "from home." || home.count() != 1 || app.count() != 0 {
+		t.Fatal(res, err, home.count(), app.count())
+	}
+}
+
+func TestAppOnThisMacWinsOverHome(t *testing.T) {
+	app := &fakeApp{}
+	r := newRelay(app, true, time.Second)
+	r.Opener = &fakeOpener{err: ErrNoApp}
+	home := &fakeHomeCaller{ok: true}
+	r.Home = home
+	app.answer = func(c wire.AppCall) {
+		_ = r.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "local."})
+	}
+	res, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"})
+	if err != nil || res.Summary != "local." || home.count() != 0 {
+		t.Fatal(res, err, home.count())
+	}
+}
+
+func TestOpenTimeoutStaysHere(t *testing.T) {
+	// The app is on this Mac and did not connect in 30 s. The call stays here.
+	text := "The OverSire app did not connect in 30 s. Open it, then try again."
+	r, home := workerRelay(&fakeApp{}, &fakeOpener{err: errors.New(text)})
+	loop, _ := rig(t, r)
+	if code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list"}`); code != 503 || !strings.Contains(body, text) {
+		t.Fatal(code, body)
+	}
+	if home.count() != 0 {
+		t.Fatal("the call went to home")
+	}
+}
+
+func TestThisMacActionStaysHere(t *testing.T) {
+	r, home := workerRelay(&fakeApp{}, &fakeOpener{err: ErrNoApp})
+	for _, action := range []string{"app.loginItem", "cloud.login", "vendor.install", "vendorAccount.remove"} {
+		if _, err := r.Do(context.Background(), wire.AppCall{Action: action}); !errors.Is(err, ErrNoApp) {
+			t.Fatal(action, err)
+		}
+	}
+	if home.count() != 0 {
+		t.Fatal("an action of this Mac went to home")
+	}
+}
+
+func TestCallWithAClientNeverGoesHome(t *testing.T) {
+	// A forwarded call and a call of a paired CLI have a client. They do not go on: no second hop, no loop.
+	r, home := workerRelay(&fakeApp{}, &fakeOpener{err: ErrNoApp})
+	call := wire.AppCall{Action: "epic.list", Client: &wire.MemberCaller{Machine: "mini"}}
+	if _, err := r.Do(context.Background(), call); !errors.Is(err, ErrNoApp) || home.count() != 0 {
+		t.Fatal(err, home.count())
+	}
+}
+
+func TestOnHomeNoForward(t *testing.T) {
+	// On the home there is no route. The answer is ErrNoApp, as before.
+	r := newRelay(&fakeApp{}, false, time.Second)
+	r.Opener = &fakeOpener{err: ErrNoApp}
+	home := &fakeHomeCaller{ok: false}
+	r.Home = home
+	if _, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"}); !errors.Is(err, ErrNoApp) || home.count() != 0 {
+		t.Fatal(err, home.count())
+	}
+}
+
+func TestForwardedCallCarriesTheDaemonMachine(t *testing.T) {
+	app := &fakeApp{}
+	r := newRelay(app, true, time.Second)
+	echoClient(r, app)
+	_, net := rig(t, r)
+	// The client of the body does not count: the credential of the daemon of mini does.
+	fwd := map[string]string{"Authorization": "Bearer daemon", server.ForwardedHeader: "1", server.ViaHeader: "cli@mini"}
+	code, body := postHeaders(t, net.URL+"/v1/app-calls", `{"action":"epic.list","client":{"machine":"fake","name":"nope"}}`, fwd)
+	if code != 200 || !strings.Contains(body, `"summary":"mini|oversire on mini|D7"`) {
+		t.Fatal(code, body)
+	}
+}
+
+func TestForwardedCallWithAWrongViaIs404(t *testing.T) {
+	_, net := rig(t, newRelay(&fakeApp{}, true, time.Second))
+	for _, h := range []map[string]string{
+		{"Authorization": "Bearer daemon", server.ForwardedHeader: "1", server.ViaHeader: "cli@mba"},
+		{"Authorization": "Bearer daemon", server.ViaHeader: "cli@mini"},
+		{"Authorization": "Bearer app", server.ForwardedHeader: "1", server.ViaHeader: "cli@mba"},
+	} {
+		if code, _ := postHeaders(t, net.URL+"/v1/app-calls", `{"action":"epic.list"}`, h); code != http.StatusNotFound {
+			t.Errorf("%v: %d", h, code)
+		}
+	}
+	if code, _ := postAuth(t, net.URL+"/v1/app-calls", `{"action":"epic.list"}`, "old"); code != http.StatusUnauthorized {
+		t.Errorf("a bad credential: %d", code)
+	}
+}
+
+func TestHomeErrorKeepsItsStatus(t *testing.T) {
+	r, home := workerRelay(&fakeApp{}, &fakeOpener{err: ErrNoApp})
+	home.reply = func(wire.AppCall) (wire.AppCallResult, error) {
+		return wire.AppCallResult{}, &HomeError{Status: 502, Text: "x"}
+	}
+	loop, _ := rig(t, r)
+	if code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list"}`); code != 502 || strings.TrimSpace(body) != `{"error":"x"}` {
+		t.Fatal(code, body)
+	}
+}
+
+// TestCallRunsOnTheAppOfHome joins the two halves: the relay of a worker with no app, a real Forward, and the relay
+// of the home with its app.
+func TestCallRunsOnTheAppOfHome(t *testing.T) {
+	homeApp := &fakeApp{}
+	home := newRelay(homeApp, true, time.Second)
+	homeApp.answer = func(c wire.AppCall) {
+		s := "none"
+		if c.Client != nil {
+			s = c.Client.Machine + "|" + c.Client.Name + "|" + c.Client.Device
+		}
+		_ = home.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: s})
+	}
+	_, homeNet := rig(t, home)
+
+	app := &fakeApp{}
+	r := newRelay(app, false, time.Second)
+	r.Opener = &fakeOpener{err: ErrNoApp}
+	r.Home = NewForward(homeIs{machine: "mini", home: "mbp", base: homeNet.URL, token: "tok"}, http.DefaultClient)
+	loop, workerNet := rig(t, r)
+
+	code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list","agent":"claude s1","client":{"machine":"fake"}}`)
+	if code != 200 || !strings.Contains(body, `"summary":"mini|oversire on mini|D7"`) {
+		t.Fatal(code, body)
+	}
+	if app.count() != 0 || homeApp.count() != 1 {
+		t.Fatalf("%d frames on this Mac, %d on home", app.count(), homeApp.count())
+	}
+	if c := homeApp.frames[0].Call; c.Action != "epic.list" || c.Agent != "claude s1" || c.ID == "" || c.Client == nil || c.Client.Machine != "mini" {
+		t.Fatal(c)
+	}
+
+	// A call that another daemon forwards has a client. It does not go on from here, a member with no app.
+	fwd := map[string]string{"Authorization": "Bearer daemon", server.ForwardedHeader: "1", server.ViaHeader: "cli@mini"}
+	if code, body := postHeaders(t, workerNet.URL+"/v1/app-calls", `{"action":"epic.list"}`, fwd); code != 503 || !strings.Contains(body, "Open the OverSire app.") {
+		t.Fatal(code, body)
+	}
+	if homeApp.count() != 1 {
+		t.Fatal("a call with a client went to home")
 	}
 }
