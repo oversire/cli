@@ -703,6 +703,14 @@
             "pattern": "^[^@\\s]\\S*@[0-9]+\\.[0-9]+\\.[0-9]+$"
           }
         },
+        "wrappers": {
+          "description": "Test scripts of the repo, as paths from the repo root. The Verify gate refuses them like a test command.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^/]"
+          }
+        },
         "updatedAt": {
           "$ref": "#/$defs/Date"
         }

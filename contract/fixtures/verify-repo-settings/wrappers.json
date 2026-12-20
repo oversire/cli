@@ -1,0 +1,16 @@
+{
+  "repo": "oversire/cli",
+  "pushCheck": "block",
+  "jobs": [
+    {
+      "job": "test",
+      "commands": [
+        "scripts/test.sh"
+      ]
+    }
+  ],
+  "wrappers": [
+    "scripts/test.sh",
+    "scripts/ci/check.sh"
+  ]
+}

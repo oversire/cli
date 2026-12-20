@@ -299,8 +299,9 @@ type VerifyRepoSettings struct {
 	Env       []string         `json:"env,omitempty"`   // the names of env vars in the key
 	Links     []string         `json:"links,omitempty"` // extra linked repos: owner/name or ../path
 	RunOn     string           `json:"runOn,omitempty"`
-	Prepare   string           `json:"prepare,omitempty"` // a shell command that a member runs in the main checkout after the lockfiles install
-	Pins      []string         `json:"pins,omitempty"`    // tool@version with an exact version, installed with mise
+	Prepare   string           `json:"prepare,omitempty"`  // a shell command that a member runs in the main checkout after the lockfiles install
+	Pins      []string         `json:"pins,omitempty"`     // tool@version with an exact version, installed with mise
+	Wrappers  []string         `json:"wrappers,omitempty"` // test scripts of the repo, as paths from the repo root
 	UpdatedAt *time.Time       `json:"updatedAt,omitempty"`
 }
 

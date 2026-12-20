@@ -3201,7 +3201,8 @@
           "reason": {
             "enum": [
               "outdated",
-              "exe-missing"
+              "exe-missing",
+              "added"
             ]
           },
           "exe": {

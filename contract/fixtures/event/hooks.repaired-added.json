@@ -1,0 +1,16 @@
+{
+  "seq": 2042,
+  "id": "hooks:repaired:opencode:1796731260000",
+  "at": "2026-12-08T12:01:00Z",
+  "seenAt": "2026-12-08T12:01:00Z",
+  "kind": "hooks.repaired",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "oversire",
+  "via": "daemon",
+  "summary": "Installed the opencode hooks: the harness is new on this machine",
+  "payload": {
+    "harness": "opencode",
+    "reason": "added"
+  }
+}
