@@ -1,9 +1,13 @@
 // : oversire-hook=__OVERSIRE_VERSION__ written by oversire hooks install. Do not edit.
 const OVERSIRE_EXE = __OVERSIRE_EXE__;
 const TIMEOUT_MS = __OVERSIRE_TIMEOUT_MS__;
+const TICK_MS = __OVERSIRE_TICK_MS__;
 import { spawn } from "node:child_process";
 
 const HARNESS = process.env.ORCA_OPENCODE_AGENT === "opencode2" ? "opencode2" : "opencode";
+const INSTANCE = `${process.pid}-${Date.now()}`;
+const PENDING_MS = 10 * 60 * 1000;
+const MAX_BODY = 4096;
 const SHELL_TOOLS = new Set(["shell", "bash", "Bash"]);
 const MAX_DEPTH = 8;
 const MAX_CACHE = 128;
@@ -93,12 +97,43 @@ async function setup(ctx) {
   const roots = new Map();
   const refused = new Set();
   const idle = new Set();
+  const limited = new Set();
+  const own = new Set();
   let model = "";
+  let provider = "";
   const baseDir = () => ctx.location?.directory || process.cwd();
   const remember = (map, key, value) => {
     if (map.size >= MAX_CACHE) map.delete(map.keys().next().value);
     map.set(key, value);
   };
+  let tickTimer = null;
+  let ticking = false;
+  let pendingTimer = null;
+
+  function startTick() {
+    if (tickTimer) return;
+    tickTimer = setInterval(() => {
+      tick().catch(() => {});
+    }, TICK_MS);
+    tickTimer.unref?.();
+  }
+
+  function stopTick() {
+    if (!tickTimer) return;
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+
+  function addLimited(id) {
+    if (!id) return;
+    limited.add(id);
+    startTick();
+  }
+
+  function dropLimited(id) {
+    limited.delete(id);
+    if (limited.size === 0) stopTick();
+  }
 
   async function parentOf(id) {
     if (parents.has(id)) return parents.get(id);
@@ -137,7 +172,92 @@ async function setup(ctx) {
     const out = { hook_event_name: name, session_id: who.session_id, cwd: cwd || baseDir(), ...fields };
     if (who.agent_id) out.agent_id = who.agent_id;
     if (model) out.model = model;
+    if (provider) out.provider = provider;
     return out;
+  }
+
+  function limitError(error) {
+    const v1 = error?.data && typeof error.data === "object" ? error.data : null;
+    const type = error?.type ?? error?.name ?? "";
+    const message = error?.message ?? v1?.message ?? "";
+    const status = Number(error?.status ?? v1?.statusCode ?? 0) || 0;
+    let body = error?.response?.body ?? v1?.responseBody ?? "";
+    if (typeof body !== "string") {
+      try {
+        body = JSON.stringify(body);
+      } catch {
+        body = "";
+      }
+    }
+    return { type, message, status, body: body.slice(0, MAX_BODY) };
+  }
+
+  async function promptSession(sessionID, text) {
+    if (typeof ctx.session?.prompt === "function") {
+      await ctx.session.prompt({ sessionID, text, delivery: "queue" });
+      return;
+    }
+    if (typeof ctx.client?.session?.prompt === "function") {
+      await ctx.client.session.prompt({ sessionID, text, delivery: "queue" });
+      return;
+    }
+    if (typeof ctx.client?.session?.promptAsync === "function") {
+      await ctx.client.session.promptAsync({ sessionID, parts: [{ type: "text", text }] });
+      return;
+    }
+    throw new Error("no prompt API");
+  }
+
+  async function tick() {
+    if (ticking) return;
+    if (limited.size === 0) {
+      stopTick();
+      return;
+    }
+    ticking = true;
+    try {
+      for (const sessionID of [...limited]) {
+        if (!limited.has(sessionID)) continue;
+        const reply = await call({ hook_event_name: "LimitResume", session_id: sessionID, instance: INSTANCE });
+        const order = reply?.resume;
+        if (!order) continue;
+        if (order.drop) {
+          dropLimited(sessionID);
+          continue;
+        }
+        if (!order.go) continue;
+        let ok = true;
+        let error = "";
+        own.add(sessionID);
+        try {
+          await promptSession(order.sessionId || sessionID, order.text);
+        } catch (err) {
+          own.delete(sessionID);
+          ok = false;
+          error = String(err?.message ?? err);
+        }
+        send({
+          hook_event_name: "LimitResumed",
+          session_id: order.sessionId || sessionID,
+          resume_id: order.id,
+          ok,
+          ...(error ? { error } : {}),
+        });
+      }
+    } finally {
+      ticking = false;
+    }
+    if (limited.size === 0) stopTick();
+  }
+
+  async function refreshPending() {
+    const reply = await call({
+      hook_event_name: "LimitPending",
+      session_id: "",
+      instance: INSTANCE,
+      directory: baseDir(),
+    });
+    for (const id of reply?.sessions ?? []) addLimited(id);
   }
 
   const regs = await Promise.all([
@@ -194,10 +314,21 @@ async function setup(ctx) {
         const who = await identify(p?.sessionID);
         if (who.agent_id) return;
         idle.delete(p.sessionID);
+        if (own.delete(p.sessionID)) {
+          // The resume prompt of the plugin keeps the limit plan.
+        } else {
+          dropLimited(p.sessionID);
+        }
         send(payload("UserPromptSubmit", who, "", { prompt: p?.prompt?.text ?? p?.text ?? "" }));
       } catch {}
     }),
   ]);
+
+  refreshPending().catch(() => {});
+  pendingTimer = setInterval(() => {
+    refreshPending().catch(() => {});
+  }, PENDING_MS);
+  pendingTimer.unref?.();
 
   const controller = new AbortController();
   (async () => {
@@ -215,7 +346,10 @@ async function setup(ctx) {
     const id = data.sessionID ?? data.info?.sessionID ?? data.info?.id;
     if (type === "message.updated") {
       const info = data.info;
-      if (info?.role === "assistant") model = info.modelID ?? info.model?.modelID ?? model;
+      if (info?.role === "assistant") {
+        model = info.modelID ?? info.model?.modelID ?? model;
+        provider = info.providerID ?? info.provider?.providerID ?? info.model?.providerID ?? provider;
+      }
       return;
     }
     if (!id) return;
@@ -225,6 +359,12 @@ async function setup(ctx) {
       if (parent) return;
       const who = await identify(id);
       send(payload("SessionStart", who, data.directory ?? data.info?.directory, { source: "startup" }));
+      return;
+    }
+    if (type === "session.step.started") {
+      const m = data.model;
+      if (m?.id) model = m.id;
+      if (m?.providerID) provider = m.providerID;
       return;
     }
     const who = await identify(id);
@@ -257,7 +397,10 @@ async function setup(ctx) {
           return;
         }
         idle.add(id);
-        send(payload("StopFailure", who, "", {}));
+        const reply = await call(
+          payload("StopFailure", who, "", { limit_error: limitError(data.error), instance: INSTANCE }),
+        );
+        if (reply?.limited === true) addLimited(id);
         return;
       case "session.compacted":
         if (root) send(payload("PreCompact", who, "", { trigger: "auto" }));
@@ -275,6 +418,8 @@ async function setup(ctx) {
 
   return async () => {
     controller.abort();
+    stopTick();
+    if (pendingTimer) clearInterval(pendingTimer);
     for (const reg of regs) await reg?.dispose?.();
   };
 }

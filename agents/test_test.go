@@ -170,6 +170,15 @@ func TestAgentTestFailures(t *testing.T) {
 	}
 }
 
+func TestAgentTestLimitedFails(t *testing.T) {
+	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
+	f := newTestFixture(t, wire.DaemonSession{State: wire.PhaseLimited, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", ResetsAt: &resets, Resume: wire.LimitPlanned, Cap: 3}})
+	res, err := f.catalog.Test(context.Background(), "glm", wire.AgentTestRequest{Machine: "mbp"}, f.run)
+	if err != nil || res.OK || res.Error != "Usage limit; resets at 2026-12-20T17:44:03Z" || len(f.run.stopped) != 1 {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+}
+
 func TestAgentTestOtherMachine(t *testing.T) {
 	f := newTestFixture(t, turnEnd)
 	srv := serve(t, f.catalog, nil, loopback)

@@ -72,6 +72,7 @@ type Driver struct {
 	events    EventAdder
 	switches  *approve.Switches
 	clock     func() time.Time
+	resumer   *Resumer
 
 	// Every is the time between two checks of the plans.
 	Every time.Duration
@@ -89,6 +90,12 @@ func NewDriver(s Settings, q Questions, b Sessions, ev EventAdder, sw *approve.S
 	}
 	return &Driver{settings: s, questions: q, sessions: b, events: ev, switches: sw, clock: clock, Every: time.Second,
 		plans: map[string]*plan{}, inRow: map[string]int{}, sent: map[string]string{}, inquiry: map[string]bool{}}
+}
+
+// WithResumer sets the resumer that gets the switch changes of the sessions. nil turns it off.
+func (d *Driver) WithResumer(r *Resumer) *Driver {
+	d.resumer = r
+	return d
 }
 
 // untested are the harnesses that Keep going does not type into. Its typing is not tested with their terminal UI.
@@ -338,6 +345,9 @@ func (d *Driver) SetSession(id string, on bool) (wire.SessionAuto, error) {
 		}
 		d.mu.Unlock()
 		d.questions.Touch(id)
+	}
+	if d.resumer != nil {
+		d.resumer.Switched(id, on)
 	}
 	if s, ok := d.sessions.Get(id); ok && s.Auto != nil {
 		return *s.Auto, nil

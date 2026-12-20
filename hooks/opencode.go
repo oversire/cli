@@ -56,6 +56,15 @@ func (o OpenCode) Map(ev Event) (sessions.Patch, bool) {
 
 func (OpenCode) Reply() []byte { return []byte("{}\n") }
 
+// Asks tells that the call needs the answer of the daemon.
+func (OpenCode) Asks(event string) bool {
+	switch event {
+	case "StopFailure", LimitPending, LimitResume:
+		return true
+	}
+	return false
+}
+
 func (OpenCode) Deny(reason string) []byte { return denyReply(reason) }
 
 func (OpenCode) Normalize(payload []byte) []byte { return openCodePlugin.normalize(payload) }

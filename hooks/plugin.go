@@ -17,6 +17,9 @@ const pluginMarker = "// : oversire-hook="
 // pluginTimeout is how long a plugin waits for the hook command.
 const pluginTimeout = 5 * time.Second
 
+// pluginTick is the period of the OpenCode plugin check of a usage limit resume.
+const pluginTick = 30 * time.Second
+
 const exeLine = "const OVERSIRE_EXE = "
 
 // ErrForeignFile tells that a file of the user is at the plugin path.
@@ -31,11 +34,12 @@ type plugin struct {
 }
 
 // render fills the template. The exe is a JSON string on its own line.
-func (p plugin) render(exe string, timeout time.Duration) []byte {
+func (p plugin) render(exe string, timeout, tick time.Duration) []byte {
 	q, _ := json.Marshal(exe)
 	out := bytes.ReplaceAll(p.tmpl, []byte("__OVERSIRE_VERSION__"), []byte(strconv.Itoa(Version)))
 	out = bytes.ReplaceAll(out, []byte("__OVERSIRE_EXE__"), q)
-	return bytes.ReplaceAll(out, []byte("__OVERSIRE_TIMEOUT_MS__"), []byte(strconv.FormatInt(timeout.Milliseconds(), 10)))
+	out = bytes.ReplaceAll(out, []byte("__OVERSIRE_TIMEOUT_MS__"), []byte(strconv.FormatInt(timeout.Milliseconds(), 10)))
+	return bytes.ReplaceAll(out, []byte("__OVERSIRE_TICK_MS__"), []byte(strconv.FormatInt(tick.Milliseconds(), 10)))
 }
 
 func ours(cfg []byte) bool {
@@ -48,7 +52,7 @@ func (p plugin) install(cfg []byte, exe string) ([]byte, error) {
 	if len(cfg) > 0 && !ours(cfg) {
 		return nil, ErrForeignFile
 	}
-	return p.render(exe, pluginTimeout), nil
+	return p.render(exe, pluginTimeout, pluginTick), nil
 }
 
 // remove gives nil (delete the file) when the file is ours, else the file as it is.
@@ -64,7 +68,7 @@ func (p plugin) state(cfg []byte) wire.HookState {
 	if !ours(cfg) {
 		return wire.HooksMissing
 	}
-	if exe, ok := pluginExe(cfg); ok && bytes.Equal(cfg, p.render(exe, pluginTimeout)) {
+	if exe, ok := pluginExe(cfg); ok && bytes.Equal(cfg, p.render(exe, pluginTimeout, pluginTick)) {
 		return wire.HooksInstalled
 	}
 	return wire.HooksOutdated

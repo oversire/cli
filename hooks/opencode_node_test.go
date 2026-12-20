@@ -19,15 +19,37 @@ printf '%s\n' "$IN" >> "$LOG"
 case "$IN" in
 *slowcmd*) exec sleep 5 ;;
 *PreToolUse*"go test"*) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use verify"}}' ;;
-*) printf '%s\n' '{}' ;;
 esac
+if [ "$FAKE_LIMITED" = "1" ]; then
+  case "$IN" in
+  *'"hook_event_name":"StopFailure"'*) printf '%s\n' '{"limited":true}'; exit 0 ;;
+  esac
+fi
+if [ -n "$FAKE_SESSIONS" ]; then
+  case "$IN" in
+  *'"hook_event_name":"LimitPending"'*) printf '{"sessions":[%s]}\n' "$FAKE_SESSIONS"; exit 0 ;;
+  esac
+fi
+case "$IN" in
+*'"hook_event_name":"LimitResume"'*)
+  if [ "$FAKE_DROP" = "1" ]; then printf '%s\n' '{"resume":{"id":"plan-1","sessionId":"R","drop":true}}'; exit 0; fi
+  if [ "$FAKE_GO" = "1" ] && [ ! -f "$LOG.go" ]; then
+    touch "$LOG.go"
+    printf '%s\n' '{"resume":{"id":"plan-1","sessionId":"R","text":"continue","go":true}}'
+    exit 0
+  fi
+  printf '%s\n' '{"resume":{"id":"plan-1","sessionId":"R","go":false}}'
+  exit 0 ;;
+esac
+printf '%s\n' '{}'
 `
 
 const driverHead = `
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
 const plugin = (await import(process.env.PLUGIN)).default;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const lines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const allLines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const lines = () => allLines().filter((l) => l.hook_event_name !== "LimitPending");
 async function until(n) {
   for (let i = 0; i < 400 && lines().length < n; i++) await sleep(10);
   return lines().length >= n;
@@ -115,6 +137,12 @@ func runPlugin(t *testing.T, exe, driver string, v any) {
 // runPluginOf is runPlugin for any plugin.
 func runPluginOf(t *testing.T, p plugin, exe, driver string, v any) {
 	t.Helper()
+	runPluginEnv(t, p, exe, driver, v)
+}
+
+// runPluginEnv is runPluginOf with extra env for the node process and the fake exe.
+func runPluginEnv(t *testing.T, p plugin, exe, driver string, v any, extra ...string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil || runtime.GOOS == "windows" {
 		t.Skip("node is not on PATH")
@@ -128,7 +156,7 @@ func runPluginOf(t *testing.T, p plugin, exe, driver string, v any) {
 		t.Fatal(err)
 	}
 	plug := filepath.Join(dir, "p.mjs")
-	if err := os.WriteFile(plug, p.render(exe, time.Second), 0o644); err != nil {
+	if err := os.WriteFile(plug, p.render(exe, time.Second, 20*time.Millisecond), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	drv := filepath.Join(dir, "driver.mjs")
@@ -137,7 +165,7 @@ func runPluginOf(t *testing.T, p plugin, exe, driver string, v any) {
 	}
 	cmd := exec.Command(node, drv)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LOG=" + filepath.Join(dir, "log"), "PLUGIN=" + plug}
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LOG=" + filepath.Join(dir, "log"), "PLUGIN=" + plug}, extra...)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	done := make(chan error, 1)

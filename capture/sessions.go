@@ -35,7 +35,7 @@ func NewSessionRows(w *Writer) *SessionRows {
 
 // OnSend takes a change of the book (sessions.Book.OnSend). It runs under the lock of the book.
 func (r *SessionRows) OnSend(s wire.DaemonSession, action string, at time.Time) {
-	if slices.Contains(s.Sources, string(wire.SessionSourceHook)) || action == "question" || action == sessions.ActionAuto {
+	if slices.Contains(s.Sources, string(wire.SessionSourceHook)) || action == "question" || action == sessions.ActionAuto || action == sessions.ActionLimit {
 		return
 	}
 	r.mu.Lock()
@@ -145,7 +145,7 @@ func (r *SessionRows) rows(s wire.DaemonSession, action string, at time.Time) []
 		default:
 			startWait("input", false)
 		}
-	case wire.PhaseDone, wire.PhaseFailed:
+	case wire.PhaseDone, wire.PhaseFailed, wire.PhaseLimited:
 		endWait(wire.ActorAgent, wire.EndAgent)
 		endTurn(s.Reason == wire.ReasonInterrupted)
 		if s.Reason == wire.ReasonQuestion {

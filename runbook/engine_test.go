@@ -467,6 +467,35 @@ func TestSessionFollow(t *testing.T) {
 	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:starting")
 }
 
+func TestLimitedStepKeepsWorking(t *testing.T) {
+	g := newRig(t, "")
+	g.l.turn = false
+	r := g.start(t, linear())
+	expect(t, r, wire.RunRunning, "plan", "plan.1:starting")
+	g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited,
+		Limit: &wire.SessionLimit{Resume: wire.LimitPlanned, ResumeAt: &t0, InRow: 0, Cap: 3}})
+	g.e.check()
+	r = g.run(t, r.ID)
+	if r.Steps[0].State != wire.StepWorking || r.State != wire.RunRunning {
+		t.Fatalf("run %s, step %s", r.State, r.Steps[0].State)
+	}
+}
+
+func TestLimitedWithoutPlanPausesTheRun(t *testing.T) {
+	for _, limit := range []*wire.SessionLimit{nil, {Resume: wire.LimitUnknownReset}, {Resume: wire.LimitOff}, {Resume: wire.LimitStopped}, {Resume: wire.LimitFailed}} {
+		g := newRig(t, "")
+		g.l.turn = false
+		r := g.start(t, linear())
+		g.b.set(wire.DaemonSession{ID: "pane-1", Runtime: "orca", State: wire.PhaseLimited, Limit: limit})
+		g.e.check()
+		r = g.run(t, r.ID)
+		expect(t, r, wire.RunPaused, "plan", "plan.1:ended")
+		if r.Reason != reasonEnded {
+			t.Fatalf("reason %q", r.Reason)
+		}
+	}
+}
+
 // The Stop hook says done while a background sub-agent works. Orca then says working.
 func TestShortDoneKeepsTheStep(t *testing.T) {
 	g := newRig(t, "")

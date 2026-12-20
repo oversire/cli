@@ -173,7 +173,7 @@ func TestTurnEndedCountsRedirects(t *testing.T) {
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	ingest := func(payload string, redirect string) {
 		t.Helper()
-		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(payload), Redirected: redirect != "", Redirect: redirect}); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(payload), Redirected: redirect != "", Redirect: redirect}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestOldSpoolLineCountsAsCI(t *testing.T) {
 		{Payload: bashPayload("PreToolUse", "gh run watch 9"), Redirected: true},
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
-		if err := g.Ingest(context.Background(), "claude", c); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -238,7 +238,7 @@ func TestTurnEndedSplitsTestRuns(t *testing.T) {
 		{Payload: bashPayload("PreToolUse", "go test ./x"), Redirected: true, Redirect: "verify"},
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
-		if err := g.Ingest(context.Background(), "claude", c); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,7 +273,7 @@ func TestHookBypassCounts(t *testing.T) {
 		{Payload: bashPayload("PreToolUse", "go test ./x"), Redirected: true, Redirect: "verify"},
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
-		if err := g.Ingest(context.Background(), "claude", c); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -309,7 +309,7 @@ func turnEndedPayloads(t *testing.T, calls ...[]byte) []map[string]any {
 	r := &rows{}
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	for _, c := range calls {
-		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: c}); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: c}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -440,7 +440,7 @@ func TestIngestOpenCodeRefusalCounts(t *testing.T) {
 		{Payload: bashPayload("PreToolUse", "go test ./..."), Redirected: true, Redirect: "verify"},
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
-		if err := g.Ingest(context.Background(), "opencode", c); err != nil {
+		if _, err := g.Ingest(context.Background(), "opencode", c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -488,7 +488,7 @@ func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
 		{Payload: payload, Redirected: true, Redirect: "verify"},
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
-		if err := g.Ingest(context.Background(), "claude", c); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", c); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -7,7 +7,15 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/usagelimit"
 	"github.com/oversire/cli/wire"
+)
+
+// The hook names of the OpenCode usage limit events.
+const (
+	LimitPending = "LimitPending"
+	LimitResume  = "LimitResume"
+	LimitResumed = "LimitResumed"
 )
 
 // payload holds the hook fields that the mapping reads. Claude and Codex use the same names.
@@ -30,6 +38,9 @@ type payload struct {
 	Trigger      string          `json:"trigger"`
 	Reason       string          `json:"reason"`
 	AgentType    string          `json:"agent_type"`
+	// LimitError and Provider come from the OpenCode plugin.
+	LimitError *wire.HookError `json:"limit_error"`
+	Provider   string          `json:"provider"`
 }
 
 func readPayload(raw []byte) payload {
@@ -111,7 +122,20 @@ func (m eventMap) patch(ev Event) (sessions.Patch, bool) {
 	case "Interrupt":
 		set(&out, wire.PhaseDone, wire.ReasonInterrupted)
 	case "StopFailure":
-		set(&out, wire.PhaseDone, wire.ReasonError)
+		e := usagelimit.Error{Provider: p.Provider}
+		if p.LimitError != nil {
+			e.Type, e.Message, e.Body, e.Status = p.LimitError.Type, p.LimitError.Message, p.LimitError.Body, p.LimitError.Status
+		}
+		if f := usagelimit.Rules.Find(e); f.Limit {
+			set(&out, wire.PhaseLimited, "")
+			out.Limit = &wire.SessionLimit{Provider: f.Provider, Code: f.Code, Message: f.Message}
+			if !f.ResetsAt.IsZero() {
+				at := f.ResetsAt
+				out.Limit.ResetsAt = &at
+			}
+		} else {
+			set(&out, wire.PhaseDone, wire.ReasonError)
+		}
 	case "SessionEnd":
 		out.End = true
 	default:

@@ -53,7 +53,7 @@ func newIngest(t *testing.T) (*Ingest, *sessions.Book, *sink, *hints) {
 
 func ingest(t *testing.T, g *Ingest, harness, file string, env wire.HookEnv) {
 	t.Helper()
-	if err := g.Ingest(context.Background(), harness, server.HookCall{Env: env, Payload: read(t, filepath.Join("payloads", harness, file+".json"))}); err != nil {
+	if _, err := g.Ingest(context.Background(), harness, server.HookCall{Env: env, Payload: read(t, filepath.Join("payloads", harness, file+".json"))}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -112,10 +112,10 @@ func TestIngestIgnores(t *testing.T) {
 	if len(book.All()) != 0 || len(s.evs) != 0 {
 		t.Fatalf("%+v", book.All())
 	}
-	if err := g.Ingest(context.Background(), "cursor", server.HookCall{Payload: []byte(`{}`)}); err == nil {
+	if _, err := g.Ingest(context.Background(), "cursor", server.HookCall{Payload: []byte(`{}`)}); err == nil {
 		t.Fatal("an unknown harness must fail")
 	}
-	if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(`{`)}); err == nil {
+	if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(`{`)}); err == nil {
 		t.Fatal("bad JSON must fail")
 	}
 }
@@ -366,7 +366,7 @@ func TestIngestOpenCodeTurn(t *testing.T) {
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
 	post := func(raw []byte) {
 		t.Helper()
-		if err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: raw}); err != nil {
+		if _, err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: raw}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -418,7 +418,7 @@ func TestIngestOpenCodeTurn(t *testing.T) {
 func TestIngestOpenCode2Alias(t *testing.T) {
 	g, book, _, _ := newIngest(t)
 	raw := read(t, "payloads/opencode/UserPromptSubmit.json")
-	if err := g.Ingest(context.Background(), "opencode2", server.HookCall{Payload: raw}); err != nil {
+	if _, err := g.Ingest(context.Background(), "opencode2", server.HookCall{Payload: raw}); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := book.Get(cliOpenCode)

@@ -139,7 +139,7 @@ func TestSpoolKeepsApproval(t *testing.T) {
 	}
 	// The daemon reads the same line.
 	g, book, _, _ := newIngest(t)
-	if err := g.apply("claude", line.HookCall, time.Unix(2000, 0)); err != nil {
+	if _, err := g.apply("claude", line.HookCall, time.Unix(2000, 0)); err != nil {
 		t.Fatal(err)
 	}
 	s, ok := book.Get("cli:5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11")
@@ -152,7 +152,7 @@ func TestAllowedPermissionKeepsWorking(t *testing.T) {
 	g, book, s, _ := newIngest(t)
 	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{})
 	call := server.HookCall{Payload: permission(t), Approval: allowed()}
-	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", call); err != nil {
 		t.Fatal(err)
 	}
 	got := book.All()
@@ -167,7 +167,7 @@ func TestAllowedPermissionKeepsWorking(t *testing.T) {
 	}
 	// A held call waits as before and adds no count.
 	call.Approval = &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktreeBash, Group: wire.GroupDeleteWork}
-	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", call); err != nil {
 		t.Fatal(err)
 	}
 	got = book.All()
@@ -183,7 +183,7 @@ func TestAllowedSubagentPermissionWritesRow(t *testing.T) {
 	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{})
 	r.got = nil
 	call := server.HookCall{Payload: read(t, "payloads/claude/PermissionRequest-subagent.json"), Approval: allowed()}
-	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", call); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.got) != 1 || r.got[0].Kind != wire.KindApprovalAllowed || !bytes.Contains([]byte(r.got[0].Summary), []byte("(helper agent)")) {

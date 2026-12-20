@@ -576,21 +576,45 @@ func (s *Server) ack(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) sessionList(w http.ResponseWriter, _ *http.Request) {
-	all := s.sessions.All()
+// sessionSchema reads the schema of a session route. Empty is 2. Only the last two numbers, 2 and 3, are valid.
+func sessionSchema(w http.ResponseWriter, r *http.Request) (int, bool) {
+	switch q := r.URL.Query().Get("schema"); q {
+	case "", "2":
+		return 2, true
+	case "3":
+		return 3, true
+	default:
+		WriteError(w, http.StatusBadRequest, "unknown schema "+q)
+		return 0, false
+	}
+}
+
+func (s *Server) sessionList(w http.ResponseWriter, r *http.Request) {
+	schema, ok := sessionSchema(w, r)
+	if !ok {
+		return
+	}
+	all := append([]wire.DaemonSession(nil), s.sessions.All()...)
 	if all == nil {
 		all = []wire.DaemonSession{}
+	}
+	for i := range all {
+		all[i] = all[i].ForSchema(schema)
 	}
 	WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: all})
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	schema, ok := sessionSchema(w, r)
+	if !ok {
+		return
+	}
 	ses, ok := s.sessions.Get(r.PathValue("id"))
 	if !ok {
 		WriteError(w, http.StatusNotFound, "no session")
 		return
 	}
-	WriteJSON(w, http.StatusOK, ses)
+	WriteJSON(w, http.StatusOK, ses.ForSchema(schema))
 }
 
 func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
@@ -603,11 +627,12 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "bad hook call")
 		return
 	}
-	if err := s.hooks.Ingest(r.Context(), r.PathValue("harness"), call); err != nil {
+	answer, err := s.hooks.Ingest(r.Context(), r.PathValue("harness"), call)
+	if err != nil {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusOK, struct{}{})
+	WriteJSON(w, http.StatusOK, answer)
 }
 
 // connect is the WebSocket of the app. It speaks the frames of the cloud hub: "ping" gets "pong", and JSON frames

@@ -67,7 +67,7 @@ func TestOpenCodeForeignFile(t *testing.T) {
 
 func TestPluginExeQuotes(t *testing.T) {
 	for _, exe := range []string{"/Users/o'neil/bin/over sire", `C:\x\"y`, testExe} {
-		src := openCodePlugin.render(exe, pluginTimeout)
+		src := openCodePlugin.render(exe, pluginTimeout, pluginTick)
 		if got, ok := pluginExe(src); !ok || got != exe {
 			t.Errorf("%q: %q %v", exe, got, ok)
 		}

@@ -17,6 +17,8 @@ const (
 	PhaseWaiting  SessionPhase = "waiting"
 	PhaseDone     SessionPhase = "done"
 	PhaseFailed   SessionPhase = "failed"
+	// PhaseLimited: the session stopped at a usage limit of its provider. Limit tells the reset.
+	PhaseLimited SessionPhase = "limited"
 )
 
 // SessionReason tells why a session waits or stopped. ReasonMonitoring: the session works, but only a background shell runs.
@@ -38,6 +40,31 @@ const (
 	SessionViewChat     SessionView = "chat"     // the turns from agent-wire
 	SessionViewTerminal SessionView = "terminal" // the agent CLI in a terminal
 )
+
+// LimitResume is the state of the resume plan of a usage limit. Contract: daemon.json SessionLimit.resume.
+type LimitResume string
+
+const (
+	LimitPlanned      LimitResume = "planned"      // the daemon resumes at resumeAt
+	LimitUnknownReset LimitResume = "unknownReset" // the error has no reset time
+	LimitOutOfRange   LimitResume = "outOfRange"   // the reset time is past or too far ahead
+	LimitOff          LimitResume = "off"          // auto-resume is off or the session switch is off
+	LimitStopped      LimitResume = "stopped"      // the cap of resumes in a row is reached
+	LimitSent         LimitResume = "sent"         // the plugin sent the text
+	LimitFailed       LimitResume = "failed"       // the resume did not go through
+)
+
+// SessionLimit is the usage limit of a session and the plan to resume it. Contract: daemon.json.
+type SessionLimit struct {
+	Provider string      `json:"provider,omitempty"`
+	Code     string      `json:"code,omitempty"`
+	Message  string      `json:"message,omitempty"`
+	ResetsAt *time.Time  `json:"resetsAt,omitempty"` // absent: the reset time is not known
+	Resume   LimitResume `json:"resume"`
+	ResumeAt *time.Time  `json:"resumeAt,omitempty"` // only with planned
+	InRow    int         `json:"inRow"`
+	Cap      int         `json:"cap"`
+}
 
 // Values of DaemonSession.Sources.
 const (
@@ -83,8 +110,18 @@ type DaemonSession struct {
 	Account        string        `json:"account,omitempty"`        // the AgentAccount id; empty: not known
 	DefinedAccount string        `json:"definedAccount,omitempty"` // LaunchRequest.DefinedAccount of the start
 	Auto           *SessionAuto  `json:"auto,omitempty"`           // the auto-approve and Keep going counts; nil: no data
+	Limit          *SessionLimit `json:"limit,omitempty"`          // the usage limit and the resume plan; nil: no limit
 	// EnvKeys are the env keys of the start, for the session.started row. Not in the contract: the book keeps it in memory.
 	EnvKeys []string `json:"-"`
+}
+
+// ForSchema gives the session as a client of schema version n reads it.
+// For n < 3, a limited session is done with the error reason. The limit stays: an old reader ignores the key.
+func (s DaemonSession) ForSchema(n int) DaemonSession {
+	if n < 3 && s.State == PhaseLimited {
+		s.State, s.Reason = PhaseDone, ReasonError
+	}
+	return s
 }
 
 // AgentModel is one model of an agent CLI, as agent-wire ModelInfo gives it.
@@ -302,7 +339,38 @@ const (
 	FeatureAgentTimeTie     = "agent-time-tie"     // POST /v1/spans/ties and GET /v1/spans/untied
 	FeatureCLIClients       = "cli-clients"        // the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all
 	FeatureArtifacts        = "artifacts"          // the /v1/artifacts routes, /a/, /_t/, /h/, /artifacts/ and /bridge
+	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 )
+
+// ResumeRequest is the body of POST /v1/sessions/{id}/resume. At absent: now.
+type ResumeRequest struct {
+	At *time.Time `json:"at,omitempty"`
+}
+
+// HookError is the error that a hook reports in StopFailure. Not in the contract.
+type HookError struct {
+	Type    string `json:"type,omitempty"`
+	Message string `json:"message,omitempty"`
+	Body    string `json:"body,omitempty"`
+	Status  int    `json:"status,omitempty"`
+}
+
+// ResumeOrder tells the plugin to send the resume text of a session. Not in the contract.
+type ResumeOrder struct {
+	ID        string `json:"id"`
+	SessionID string `json:"sessionId"`
+	Text      string `json:"text"`
+	Go        bool   `json:"go"`
+	Drop      bool   `json:"drop"`
+}
+
+// HookAnswer is the answer of POST /v1/hooks/{harness} for the OpenCode limit events. Not in the contract.
+// An empty answer marshals to {}.
+type HookAnswer struct {
+	Limited  bool         `json:"limited,omitempty"`
+	Resume   *ResumeOrder `json:"resume,omitempty"`
+	Sessions []string     `json:"sessions,omitempty"`
+}
 
 // UpdateStatus is the last self-update check of a daemon.
 type UpdateStatus struct {

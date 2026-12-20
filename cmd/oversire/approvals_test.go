@@ -157,6 +157,72 @@ func TestApprovalsSetEachField(t *testing.T) {
 	}
 }
 
+func TestApprovalsSetLimitFields(t *testing.T) {
+	cases := []struct {
+		args []string
+		ok   func(*wire.AfterLimitSettings) bool
+	}{
+		{[]string{"limit-resume", "off"}, func(a *wire.AfterLimitSettings) bool { return !a.On }},
+		{[]string{"limit-wait", "5m"}, func(a *wire.AfterLimitSettings) bool {
+			return a.WaitSec == 300 && a.On && a.Cap == 3 && a.Text == "continue"
+		}},
+		{[]string{"limit-wait", "30s"}, func(a *wire.AfterLimitSettings) bool { return a.WaitSec == 30 }},
+		{[]string{"limit-text", "Go", "on."}, func(a *wire.AfterLimitSettings) bool { return a.Text == "Go on." }},
+		{[]string{"limit-cap", "1"}, func(a *wire.AfterLimitSettings) bool { return a.Cap == 1 }},
+		{[]string{"limit-cap", "5"}, func(a *wire.AfterLimitSettings) bool { return a.Cap == 5 }},
+	}
+	for _, tc := range cases {
+		c, out, _ := testCLI(t, "")
+		d := newApprovalsDaemon()
+		fakeDaemon(t, c, d)
+		if err := c.approvals(context.Background(), append([]string{"set"}, tc.args...)); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if len(d.puts) != 1 || d.puts[0].AfterLimit == nil || !tc.ok(d.puts[0].AfterLimit) {
+			t.Errorf("%v: put %+v", tc.args, d.puts)
+		}
+		if out.Len() == 0 {
+			t.Errorf("%v: no output", tc.args)
+		}
+	}
+	c, out, _ := testCLI(t, "")
+	d := newApprovalsDaemon()
+	fakeDaemon(t, c, d)
+	d.settings.AfterLimit = &wire.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 1}
+	if err := c.approvals(context.Background(), []string{"show"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Resume after a usage limit: off · wait 5m · "go on" · stop after 1`; !strings.Contains(out.String(), want) {
+		t.Fatalf("no %q in\n%s", want, out)
+	}
+	out.Reset()
+	d.settings.AfterLimit = nil
+	if err := c.approvals(context.Background(), []string{"show"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Resume after a usage limit: on · wait 1m · "continue" · stop after 3`; !strings.Contains(out.String(), want) {
+		t.Fatalf("no %q in\n%s", want, out)
+	}
+	n := len(d.puts)
+	c2, _, _ := testCLI(t, "")
+	d2 := newApprovalsDaemon()
+	fakeDaemon(t, c2, d2)
+	for _, args := range [][]string{
+		{"set", "limit-wait", "45s"},
+		{"set", "limit-wait"},
+		{"set", "limit-cap", "2"},
+		{"set", "limit-text", ""},
+		{"set", "limit-resume", "maybe"},
+	} {
+		if err := c2.approvals(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d, %v", args, exitCode(err), err)
+		}
+	}
+	if len(d2.puts) != 0 || n != len(d.puts) {
+		t.Fatal("a usage error made a PUT")
+	}
+}
+
 func TestApprovalsSetRetriesOnce409(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := newApprovalsDaemon()

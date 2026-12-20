@@ -230,6 +230,21 @@ func TestAskBusy(t *testing.T) {
 	}
 }
 
+func TestAskRefusesALimitedSession(t *testing.T) {
+	g := newRig(t)
+	resets := time.Date(2026, 12, 20, 14, 44, 3, 0, time.Local)
+	limited := wire.PhaseLimited
+	g.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceHook, Runtime: str(wire.RuntimeOrca), Harness: str("claude"),
+		Terminal: str("term-pane-1"), State: &limited, Limit: &wire.SessionLimit{ResetsAt: &resets, Resume: wire.LimitPlanned, Cap: 3}})
+	code, rep := g.post(t, g.loop.URL, "pane-1", `{"text":"Hello?"}`)
+	if code != http.StatusConflict || rep.Error != wire.AskBusy || !strings.Contains(rep.Message, "The session is limited until 14:44. Use oversire session resume.") {
+		t.Fatalf("%d %+v", code, rep)
+	}
+	if len(g.screen.texts()) != 0 {
+		t.Fatal("a limited session got the text")
+	}
+}
+
 func TestAskRefusals(t *testing.T) {
 	g := newRig(t)
 	g.book.Apply(sessions.Patch{ID: "cli:abc", Source: sessions.SourceHook, Runtime: str(wire.RuntimeCLI), State: phase(wire.PhaseDone)})

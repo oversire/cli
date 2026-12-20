@@ -145,7 +145,7 @@ func TestIngestOMPChangesNoSession(t *testing.T) {
 			Env:     wire.HookEnv{PaneKey: "tab1:leaf1", TerminalHandle: "term_1"},
 			Payload: openCodePayload(name, "bash", "ls"),
 		}
-		if err := g.Ingest(context.Background(), "omp", call); err != nil {
+		if _, err := g.Ingest(context.Background(), "omp", call); err != nil {
 			t.Fatal(err)
 		}
 	}

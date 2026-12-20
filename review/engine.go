@@ -552,7 +552,7 @@ func (e *Engine) sessionOf(kind wire.ReviewKind, key, dir string) (wire.DaemonSe
 func (e *Engine) reviewSession(s wire.DaemonSession, sentAt time.Time) wire.ReviewSession {
 	rs := wire.ReviewSession{ID: s.ID, Harness: s.Harness, Profile: s.Profile, CanSend: e.d.Sender != nil && e.d.Sender.CanSend(s)}
 	switch s.State {
-	case wire.PhaseWorking, wire.PhaseStarting:
+	case wire.PhaseWorking, wire.PhaseStarting, wire.PhaseLimited:
 		rs.State = wire.ReviewSessionWorking
 	case wire.PhaseWaiting:
 		rs.State = wire.ReviewSessionIdle

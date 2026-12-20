@@ -602,6 +602,13 @@ func (e *Engine) follow(r *wire.RunbookRun, now time.Time) bool {
 		if s.Reason == wire.ReasonQuestion || s.Reason == wire.ReasonPermission {
 			sr.State = wire.StepAsks
 		}
+	case wire.PhaseLimited:
+		if s.Limit != nil && s.Limit.Resume == wire.LimitPlanned {
+			sr.State = wire.StepWorking
+		} else {
+			e.end(r, sr, now)
+			return true
+		}
 	case wire.PhaseDone:
 		// A Claude session is done before its first prompt. Only a session with a prompt ended its turn.
 		switch {

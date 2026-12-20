@@ -33,6 +33,9 @@ type spoolLine struct {
 // Replying is a harness that needs a reply on stdout from each hook.
 type Replying interface{ Reply() []byte }
 
+// Asking is a harness whose hook call needs the answer of the daemon on stdout.
+type Asking interface{ Asks(event string) bool }
+
 func (Claude) Reply() []byte { return []byte("{}\n") }
 
 // Approving is a harness that takes an allow reply to a PermissionRequest.
@@ -120,33 +123,52 @@ func (h *Hook) Env() wire.HookEnv {
 }
 
 // Run reads the payload, prints the reply of the harness and sends the call. It spools the call when the daemon does not take it.
+// When the harness is Asking and asks for the event, it posts first and prints the answer of the daemon.
 func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Writer) {
 	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
 	valid := len(data) <= MaxPayload && json.Valid(data)
-	if hs, ok := Lookup(harness); ok && valid {
+	hs, known := Lookup(harness)
+	if known && valid {
 		if n, ok := hs.(Normalizing); ok {
 			data = n.Normalize(data)
 		}
 	}
 	reply, redirect, approval := h.reply(harness, data, valid)
-	_, _ = out.Write(reply)
 	if !valid {
+		_, _ = out.Write(reply)
 		return
 	}
+	event := readPayload(data).HookEventName
 	env := h.Env()
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
 	if h.Visor != nil {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
+			_, _ = out.Write(reply)
 			return
 		}
 	}
 	if env.OversireSession != "" {
+		_, _ = out.Write(reply)
 		return
 	}
 	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
+	if known {
+		if a, ok := hs.(Asking); ok && a.Asks(event) {
+			if answer, ok := h.ask(ctx, harness, call); ok {
+				_, _ = out.Write(append(answer, '\n'))
+				return
+			}
+			_, _ = out.Write(reply)
+			if event == "StopFailure" {
+				h.spool(harness, call)
+			}
+			return
+		}
+	}
+	_, _ = out.Write(reply)
 	if h.post(ctx, harness, call) {
 		return
 	}
@@ -220,6 +242,39 @@ func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) b
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	// A 4xx is a call that the daemon will never take. Only a daemon that is not ready gets the spool.
 	return resp.StatusCode < 500
+}
+
+// ask posts the call and gives the compact body when the daemon answers 200 with one JSON object of at most 64 KiB.
+func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) ([]byte, bool) {
+	body, err := json.Marshal(call)
+	if err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL+"/v1/hooks/"+harness, bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := h.Client.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	if err != nil || resp.StatusCode != http.StatusOK || len(data) > 64<<10 {
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return nil, false
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, trimmed) != nil {
+		return nil, false
+	}
+	return b.Bytes(), true
 }
 
 func (h *Hook) spool(harness string, call server.HookCall) {

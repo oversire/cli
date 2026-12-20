@@ -277,6 +277,17 @@ func live(id, key string) wire.DaemonSession {
 	return wire.DaemonSession{ID: id, Runtime: wire.RuntimeOversire, Harness: "codex", Key: key, State: wire.PhaseWorking, StateSince: t0}
 }
 
+func TestLimitedWakesNobody(t *testing.T) {
+	for _, s := range []wire.DaemonSession{
+		{State: wire.PhaseLimited},
+		{State: wire.PhaseLimited, Limit: &wire.SessionLimit{Resume: wire.LimitPlanned}},
+	} {
+		if got := wakeFor(s); got != WakeNone {
+			t.Errorf("%+v: %s", s, got)
+		}
+	}
+}
+
 func TestReadGivesTheTurnsAfterTheCursorOfTheReader(t *testing.T) {
 	r := newRig(t, turnsTo(6), live("s1", "work:OVERSIRE-12"))
 	ctx := context.Background()

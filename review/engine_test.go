@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
@@ -216,6 +217,14 @@ func TestEmptyGroupNotListed(t *testing.T) {
 	r := newRig(t, w.root)
 	if got := list(t, r); len(got) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLimitedSessionIsBusy(t *testing.T) {
+	r := newRig(t)
+	rs := r.Engine.reviewSession(wire.DaemonSession{ID: "s1", State: wire.PhaseLimited, StateSince: r.clock.now()}, time.Time{})
+	if rs.State != wire.ReviewSessionWorking {
+		t.Fatalf("%+v", rs)
 	}
 }
 

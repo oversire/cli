@@ -191,6 +191,8 @@ Usage:
   oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
+                                                       resume a limited session now, or plan a resume at a time
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
   oversire agent ls [--json]                           list the agents and their accounts
@@ -239,6 +241,10 @@ Usage:
   oversire approvals set answer-after now|2m|5m|10m    set the delay of Keep going
   oversire approvals set reply "<text>"                set the reply of Keep going
   oversire approvals set stop-after 1|3|5|none         set the replies in a row of Keep going
+  oversire approvals set limit-resume on|off           turn auto-resume after a usage limit on or off
+  oversire approvals set limit-wait 30s|1m|5m          set the wait after the reset
+  oversire approvals set limit-text "<text>"           set the message that resumes a limited session
+  oversire approvals set limit-cap 1|3|5               set the resumes in a row after a usage limit
   oversire approvals recent [--since today|24h] [--limit N] [--json]
                                                        list the latest automatic decisions
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"

@@ -40,6 +40,7 @@ const sessionUsage = `usage:
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
   oversire session keep-going <id|KEY> [on|off] [--json]
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
   oversire session account <id> [<name>]
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
@@ -48,6 +49,7 @@ ls takes the local daemon. With --machine M for another machine, the app on this
 start, send, reveal, history, tail and result are app actions: the app on this Mac runs them. start and send run
 only when a human runs the command.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
+resume resumes a limited session now, or plans a resume at a time.
 account records the Claude account of a session that no OverSire launch recorded, or shows it. The name is the
 part after claude:, for example btd.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
@@ -66,7 +68,7 @@ func (s sessionClient) call(ctx context.Context, method, path string, body, out 
 // lookup finds a session by id. A 404 for an item key gives the live session of that item, else the newest one.
 func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSession, error) {
 	var ses wire.DaemonSession
-	err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(ref), nil, &ses)
+	err := s.call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(ref)+"?schema=3", nil, &ses)
 	if de, ok := errors.AsType[*daemonError](err); !ok || de.Status != http.StatusNotFound {
 		return ses, err
 	}
@@ -75,7 +77,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 		return ses, err
 	}
 	var page wire.DaemonSessionsPage
-	if err := s.call(ctx, http.MethodGet, "/v1/sessions", nil, &page); err != nil {
+	if err := s.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
 		return ses, err
 	}
 	found := false
@@ -155,6 +157,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionResult(ctx, args[1:])
 	case "keep-going":
 		return c.sessionKeepGoing(ctx, args[1:])
+	case "resume":
+		return c.sessionResume(ctx, args[1:])
 	case "account":
 		return c.sessionAccount(ctx, args[1:])
 	}
@@ -201,7 +205,7 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 		return err
 	}
 	var page wire.DaemonSessionsPage
-	if err := s.call(ctx, http.MethodGet, "/v1/sessions", nil, &page); err != nil {
+	if err := s.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -222,6 +226,16 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 }
 
 func sessionState(s wire.DaemonSession) string {
+	if s.State == wire.PhaseLimited {
+		if l := s.Limit; l != nil && l.ResetsAt != nil {
+			out := "limited (resets " + l.ResetsAt.Local().Format("15:04")
+			if l.Resume == wire.LimitPlanned && l.ResumeAt != nil {
+				out += ", resumes " + l.ResumeAt.Local().Format("15:04")
+			}
+			return out + ")"
+		}
+		return "limited (reset unknown)"
+	}
 	if s.Reason != "" {
 		return string(s.State) + " (" + string(s.Reason) + ")"
 	}
@@ -298,6 +312,9 @@ func (c *cli) sessionShow(ctx context.Context, args []string) error {
 	row("Runtime:", x.Runtime)
 	row("Harness:", strings.TrimSpace(x.Harness+" "+x.Model))
 	row("State:", sessionState(x)+" since "+x.StateSince.Local().Format("2006-01-02 15:04"))
+	if x.Limit != nil {
+		row("Limit:", limitText(x.Limit))
+	}
 	row("View:", string(x.View))
 	row("Folder:", x.Cwd)
 	row("Repo:", x.Repo)
@@ -311,6 +328,29 @@ func (c *cli) sessionShow(ctx context.Context, args []string) error {
 }
 
 func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// limitText gives the limit block of `session show`.
+func limitText(l *wire.SessionLimit) string {
+	var parts []string
+	if l.Provider != "" {
+		parts = append(parts, "provider "+l.Provider)
+	}
+	if l.Code != "" {
+		parts = append(parts, "code "+l.Code)
+	}
+	if l.ResetsAt != nil {
+		parts = append(parts, "resets "+l.ResetsAt.Local().Format("2006-01-02 15:04:05"))
+	}
+	parts = append(parts, "resume "+string(l.Resume))
+	if l.ResumeAt != nil {
+		parts = append(parts, "resumes "+l.ResumeAt.Local().Format("2006-01-02 15:04:05"))
+	}
+	parts = append(parts, fmt.Sprintf("in a row %d of %d", l.InRow, l.Cap))
+	if l.Message != "" {
+		parts = append(parts, "message: "+oneLineText(l.Message))
+	}
+	return strings.Join(parts, ", ")
+}
 
 // sessionAsk sends a text to a session and prints the reply of its turn.
 func (c *cli) sessionAsk(ctx context.Context, args []string) error {
@@ -682,6 +722,73 @@ func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	return nil
 }
 
+// sessionResume resumes a limited session now, or plans a resume at a time.
+func (c *cli) sessionResume(ctx context.Context, args []string) error {
+	fs := sessionFlags("resume")
+	atText := fs.String("at", "", "HH:MM or RFC 3339; the default is now")
+	asJSON := fs.Bool("json", false, "print the raw session as JSON")
+	pos, err := workerParse(fs, args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) != 1 {
+		return sessionUsageErr(nil)
+	}
+	loc := time.Local
+	if c.zone != nil {
+		loc = c.zone
+	}
+	now := time.Now()
+	if c.clock != nil {
+		now = c.clock()
+	}
+	var req wire.ResumeRequest
+	if *atText != "" {
+		at, err := parseResumeAt(*atText, now, loc)
+		if err != nil {
+			return sessionUsageErr(err)
+		}
+		req.At = &at
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, err := s.lookup(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	var out wire.DaemonSession
+	if err := s.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(x.ID)+"/resume", req, &out); err != nil {
+		return err
+	}
+	if *asJSON {
+		return c.printJSON(out)
+	}
+	label := out.ID
+	if item, ok := ticket.ItemOf(out); ok {
+		label = item
+	}
+	resumeAt := now
+	if out.Limit != nil && out.Limit.ResumeAt != nil {
+		resumeAt = *out.Limit.ResumeAt
+	}
+	fmt.Fprintf(c.out, "Resumes %s at %s.\n", label, resumeAt.In(loc).Format("15:04"))
+	return nil
+}
+
+// parseResumeAt reads HH:MM in loc today, or an RFC 3339 time.
+func parseResumeAt(text string, now time.Time, loc *time.Location) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, text); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation("15:04", text, loc); err == nil {
+		n := now.In(loc)
+		return time.Date(n.Year(), n.Month(), n.Day(), t.Hour(), t.Minute(), 0, 0, loc), nil
+	}
+	return time.Time{}, errors.New("--at must be HH:MM or RFC 3339")
+}
+
 // sessionAccount records the explicit Claude account of a session, or shows the account of a
 // session. The session is a harness session id, as $CLAUDE_CODE_SESSION_ID gives it.
 func (c *cli) sessionAccount(ctx context.Context, args []string) error {
@@ -749,5 +856,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        act on the end-of-turn result of the session of an item
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
+                                                       resume a limited session now, or plan a resume at a time
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
 `

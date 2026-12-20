@@ -358,6 +358,8 @@ func wakeFor(s wire.DaemonSession) WakeReason {
 		return WakeDone
 	case wire.PhaseFailed:
 		return WakeFailed
+	case wire.PhaseLimited:
+		return WakeNone
 	case wire.PhaseWaiting:
 		switch s.Reason {
 		case wire.ReasonTurnEnd, wire.ReasonInterrupted:

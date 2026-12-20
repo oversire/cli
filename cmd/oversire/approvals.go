@@ -29,6 +29,10 @@ const approvalsUsage = `usage:
   oversire approvals set answer-after now|2m|5m|10m
   oversire approvals set reply "<text>"
   oversire approvals set stop-after 1|3|5|none
+  oversire approvals set limit-resume on|off
+  oversire approvals set limit-wait 30s|1m|5m
+  oversire approvals set limit-text "<text>"
+  oversire approvals set limit-cap 1|3|5
   oversire approvals recent [--since today|24h] [--limit N] [--json]
   oversire approvals check [--cwd DIR] [--tool Bash|Edit|Write|MultiEdit|NotebookEdit] [--json] -- "<command or path>"
 The home daemon keeps the settings. Each other daemon copies them in 30 seconds.
@@ -42,6 +46,10 @@ const approvalsHelp = `  oversire approvals show [--local] [--json]           sh
   oversire approvals set answer-after now|2m|5m|10m    set the delay of Keep going
   oversire approvals set reply "<text>"                set the reply of Keep going
   oversire approvals set stop-after 1|3|5|none         set the replies in a row of Keep going
+  oversire approvals set limit-resume on|off           turn auto-resume after a usage limit on or off
+  oversire approvals set limit-wait 30s|1m|5m          set the wait after the reset
+  oversire approvals set limit-text "<text>"           set the message that resumes a limited session
+  oversire approvals set limit-cap 1|3|5               set the resumes in a row after a usage limit
   oversire approvals recent [--since today|24h] [--limit N] [--json]
                                                        list the latest automatic decisions
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
@@ -64,6 +72,8 @@ var (
 	}
 	approvalAfter = map[string]int{"now": 0, "2m": 120, "5m": 300, "10m": 600}
 	approvalLimit = map[string]int{"none": 0, "1": 1, "3": 3, "5": 5}
+	approvalWait  = map[string]int{"30s": 30, "1m": 60, "5m": 300}
+	approvalCap   = map[string]int{"1": 1, "3": 3, "5": 5}
 )
 
 // approvals runs `oversire approvals <show|set|recent>`.
@@ -139,6 +149,9 @@ func (c *cli) printApprovals(s wire.ApprovalSettings) {
 	k := s.KeepGoing
 	fmt.Fprintf(c.out, "Keep going: %s\n  answer after  %s\n  stop after    %s\n  reply         %q\n",
 		onOff(k.On), approvalName(approvalAfter, k.AfterSec), approvalName(approvalLimit, k.Limit), k.Reply)
+	a := s.LimitResume()
+	fmt.Fprintf(c.out, "Resume after a usage limit: %s · wait %s · %q · stop after %d\n",
+		onOff(a.On), approvalName(approvalWait, a.WaitSec), a.Text, a.Cap)
 	by := ""
 	if s.UpdatedBy != "" {
 		by = " by " + s.UpdatedBy
@@ -241,8 +254,46 @@ func parseApprovalChange(args []string) (approvalChange, error) {
 			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
 		}
 		return approvalChange{func(s *wire.ApprovalSettings) { s.KeepGoing.Reply = text }, fmt.Sprintf("Keep going replies %q.", text)}, nil
+	case "limit-resume":
+		if len(rest) != 1 {
+			return approvalChange{}, bad
+		}
+		on, ok := parseOnOff(rest[0])
+		if !ok {
+			return approvalChange{}, bad
+		}
+		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).On = on }, "Resume after a usage limit is " + onOff(on) + "."}, nil
+	case "limit-wait":
+		sec, ok := approvalWait[strings.Join(rest, " ")]
+		if !ok || len(rest) != 1 {
+			return approvalChange{}, bad
+		}
+		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).WaitSec = sec }, "Resume after a usage limit waits " + rest[0] + " after the reset."}, nil
+	case "limit-text":
+		text := strings.TrimSpace(strings.Join(rest, " "))
+		probe := wire.DefaultApprovalSettings()
+		probe.AfterLimit = &wire.AfterLimitSettings{On: true, WaitSec: 60, Text: text, Cap: 3}
+		if err := probe.Validate(); err != nil {
+			return approvalChange{}, &exitError{2, fmt.Errorf("%w\n%s", err, approvalsUsage)}
+		}
+		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).Text = text }, fmt.Sprintf("Resume after a usage limit sends %q.", text)}, nil
+	case "limit-cap":
+		n, ok := approvalCap[strings.Join(rest, " ")]
+		if !ok || len(rest) != 1 {
+			return approvalChange{}, bad
+		}
+		return approvalChange{func(s *wire.ApprovalSettings) { afterLimit(s).Cap = n }, "Resume after a usage limit stops after " + rest[0] + " in a row."}, nil
 	}
 	return approvalChange{}, bad
+}
+
+// afterLimit gives the AfterLimit settings, or its defaults when it is nil, and makes them part of s.
+func afterLimit(s *wire.ApprovalSettings) *wire.AfterLimitSettings {
+	if s.AfterLimit == nil {
+		a := s.LimitResume()
+		s.AfterLimit = &a
+	}
+	return s.AfterLimit
 }
 
 // approvalsSet reads the settings, changes one field and writes them with the revision. A stale revision gets one more try.

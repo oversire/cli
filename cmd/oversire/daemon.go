@@ -195,7 +195,7 @@ func (d daemonClient) statusError(resp *http.Response, data []byte) *daemonError
 // Sessions reads GET /v1/sessions.
 func (d daemonClient) Sessions(ctx context.Context) ([]wire.DaemonSession, error) {
 	var p wire.DaemonSessionsPage
-	if err := d.call(ctx, http.MethodGet, "/v1/sessions", nil, &p); err != nil {
+	if err := d.call(ctx, http.MethodGet, "/v1/sessions?schema=3", nil, &p); err != nil {
 		return nil, err
 	}
 	return p.Sessions, nil

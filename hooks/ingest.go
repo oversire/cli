@@ -22,11 +22,17 @@ import (
 // Hinter gets the pane after each patch of an Orca pane.
 type Hinter interface{ HintPane(pane string) }
 
+// Answerer gives the answer of a hook call to the harness (POST /v1/hooks/{harness}).
+type Answerer interface {
+	Answer(ev Event) wire.HookAnswer
+}
+
 // Ingest turns hook calls into patches of the session book. It implements server.HookSink.
 type Ingest struct {
 	book      *sessions.Book
 	questions QuestionSink
 	sinks     []QuestionSink
+	answerer  Answerer
 	ownPrompt func(session, prompt string) bool
 	byName    map[string]Harness
 	clock     func() time.Time
@@ -102,6 +108,12 @@ func (g *Ingest) AlsoTo(s QuestionSink) *Ingest {
 	return g
 }
 
+// WithAnswerer sets the answerer of the hook calls. nil turns it off.
+func (g *Ingest) WithAnswerer(a Answerer) *Ingest {
+	g.answerer = a
+	return g
+}
+
 // WithPromptSource sets the check for a prompt that the daemon typed. The recorder writes no prompt row for it.
 // It stays set when WithEvents runs again.
 func (g *Ingest) WithPromptSource(f func(session, prompt string) bool) *Ingest {
@@ -115,7 +127,7 @@ func (g *Ingest) WithClock(c func() time.Time) *Ingest {
 	return g
 }
 
-func (g *Ingest) Ingest(_ context.Context, harness string, call server.HookCall) error {
+func (g *Ingest) Ingest(_ context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
 	return g.apply(harness, call, g.clock())
 }
 
@@ -126,20 +138,20 @@ func (g *Ingest) Transcript(session string) string {
 	return g.transcripts[session]
 }
 
-func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error {
+func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) (wire.HookAnswer, error) {
 	// Each call shows that the hook binary runs, also the calls of the oversire runtime.
 	g.watch.Call(harness, at)
 	env, payload := call.Env, call.Payload
 	// Sessions of the oversire runtime report through agent-wire.
 	if env.OversireSession != "" {
-		return nil
+		return wire.HookAnswer{}, nil
 	}
 	h, ok := g.byName[harness]
 	if !ok {
-		return fmt.Errorf("no hooks for the harness %q", harness)
+		return wire.HookAnswer{}, fmt.Errorf("no hooks for the harness %q", harness)
 	}
 	if !json.Valid(payload) {
-		return errors.New("the hook payload is not JSON")
+		return wire.HookAnswer{}, errors.New("the hook payload is not JSON")
 	}
 	p := readPayload(payload)
 	redirect := call.Redirect
@@ -154,7 +166,14 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 			g.rec.record(ev, p, patch.ID, "")
 		}
 		g.countAllowed(ev, patch.ID)
-		return nil
+		ev.Session = patch.ID
+		switch ev.Name {
+		case LimitPending, LimitResume, LimitResumed:
+			for _, s := range g.sinks {
+				s.OnHook(ev)
+			}
+		}
+		return g.answer(ev), nil
 	}
 	g.track(&patch, ev.Name, p, ev.Approval.Allowed())
 	if ev.Name == "Stop" {
@@ -190,7 +209,15 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) error
 	if env.PaneKey != "" && g.hinter != nil {
 		g.hinter.HintPane(env.PaneKey)
 	}
-	return nil
+	return g.answer(ev), nil
+}
+
+// answer gives the answer of the answerer with the session id of the call, or an empty answer.
+func (g *Ingest) answer(ev Event) wire.HookAnswer {
+	if g.answerer == nil {
+		return wire.HookAnswer{}
+	}
+	return g.answerer.Answer(ev)
 }
 
 // countAllowed adds one to the allowed count of the session for a call that a rule allowed.
@@ -250,7 +277,7 @@ func (g *Ingest) DrainSpool(path string) error {
 		if l.At.IsZero() {
 			l.At = g.clock()
 		}
-		_ = g.apply(l.Harness, l.HookCall, l.At)
+		_, _ = g.apply(l.Harness, l.HookCall, l.At)
 	}
 	err = sc.Err()
 	f.Close()

@@ -77,6 +77,34 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestValidateAfterLimit(t *testing.T) {
+	base := func() ApprovalSettings {
+		s := DefaultApprovalSettings()
+		s.AfterLimit = &AfterLimitSettings{On: true, WaitSec: 60, Text: "continue", Cap: 3}
+		return s
+	}
+	if err := base().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]func(*ApprovalSettings){
+		"wait": func(s *ApprovalSettings) { s.AfterLimit.WaitSec = 45 },
+		"cap":  func(s *ApprovalSettings) { s.AfterLimit.Cap = 2 },
+		"text": func(s *ApprovalSettings) { s.AfterLimit.Text = "a\nb" },
+		"long": func(s *ApprovalSettings) { s.AfterLimit.Text = strings.Repeat("é", 501) },
+		"none": func(s *ApprovalSettings) { s.AfterLimit.Text = "" },
+	}
+	for name, f := range bad {
+		s := base()
+		f(&s)
+		if s.Validate() == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if got := DefaultApprovalSettings().LimitResume(); !got.On || got.WaitSec != 60 || got.Text != "continue" || got.Cap != 3 {
+		t.Fatalf("defaults %+v", got)
+	}
+}
+
 func TestRuleAndGroupSwitches(t *testing.T) {
 	s := DefaultApprovalSettings()
 	if !s.Rules.On(RuleWorktreeBash) || s.Rules.On(RuleAllBash) || s.Rules.On("other") {

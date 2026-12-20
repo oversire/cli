@@ -64,6 +64,14 @@ func TestLive(t *testing.T) {
 	}
 }
 
+func TestLimitedIsLive(t *testing.T) {
+	for _, rt := range []string{wire.RuntimeCLI, wire.RuntimeOrca, wire.RuntimeOversire} {
+		if !Live(wire.DaemonSession{Runtime: rt, State: wire.PhaseLimited}) {
+			t.Errorf("%s: limited not live", rt)
+		}
+	}
+}
+
 func TestCaller(t *testing.T) {
 	c := Caller{PaneKey: "p1", Terminal: "t1", Session: "v1", HarnessSession: "h1"}
 	for _, ref := range []string{"p1", "t1", "v1", "h1"} {

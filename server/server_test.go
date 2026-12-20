@@ -55,18 +55,19 @@ func (f *fakeVerifier) DeviceSeen(id string) {
 }
 
 type fakeHooks struct {
-	mu    sync.Mutex
-	calls []string
+	mu     sync.Mutex
+	calls  []string
+	answer wire.HookAnswer
 }
 
-func (f *fakeHooks) Ingest(_ context.Context, harness string, call HookCall) error {
+func (f *fakeHooks) Ingest(_ context.Context, harness string, call HookCall) (wire.HookAnswer, error) {
 	if harness == "bad" {
-		return errors.New("unknown harness")
+		return wire.HookAnswer{}, errors.New("unknown harness")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, harness+" "+call.Env.PaneKey+" "+string(call.Payload))
-	return nil
+	return f.answer, nil
 }
 
 type fixture struct {
@@ -801,5 +802,62 @@ func TestWaitClientEndsWithContext(t *testing.T) {
 	defer cancel()
 	if f.s.WaitClient(ctx, true) {
 		t.Fatal("true with no client")
+	}
+}
+
+func TestHookRouteWritesTheAnswer(t *testing.T) {
+	f := newFixture(t, true)
+	f.hooks.answer = wire.HookAnswer{Limited: true, Resume: &wire.ResumeOrder{ID: "p1", SessionID: "ses_1", Text: "continue", Go: true}}
+	body, _ := json.Marshal(HookCall{Payload: json.RawMessage(`{}`)})
+	code, b := call(t, "POST", f.loop.URL+"/v1/hooks/opencode", string(body), "Content-Type", jsonCT)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, b)
+	}
+	var got wire.HookAnswer
+	if err := json.Unmarshal(b, &got); err != nil || !got.Limited || got.Resume == nil || !got.Resume.Go || got.Resume.ID != "p1" {
+		t.Fatalf("answer %s", b)
+	}
+	f.hooks.answer = wire.HookAnswer{}
+	code, b = call(t, "POST", f.loop.URL+"/v1/hooks/opencode", string(body), "Content-Type", jsonCT)
+	if code != http.StatusOK || strings.TrimSpace(string(b)) != "{}" {
+		t.Fatalf("%d %s", code, b)
+	}
+}
+
+func TestSessionListLowersLimitedForOldReaders(t *testing.T) {
+	f := newFixture(t, true)
+	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
+	f.s.sessions = fakeSessions{{ID: "s1", Machine: "mbp", Runtime: "cli", Harness: "opencode", State: wire.PhaseLimited, Cwd: "/work",
+		Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", ResetsAt: &resets, Resume: wire.LimitPlanned, InRow: 0, Cap: 3}}}
+	for _, scheme := range []string{"", "?schema=2"} {
+		code, b := call(t, "GET", f.loop.URL+"/v1/sessions"+scheme, "")
+		var page wire.DaemonSessionsPage
+		if code != 200 || json.Unmarshal(b, &page) != nil || len(page.Sessions) != 1 {
+			t.Fatalf("%s: %d %s", scheme, code, b)
+		}
+		s := page.Sessions[0]
+		if s.State != wire.PhaseDone || s.Reason != wire.ReasonError || s.Limit == nil || s.Limit.Provider != "zai-coding-plan" {
+			t.Fatalf("%s: %+v", scheme, s)
+		}
+		code, b = call(t, "GET", f.loop.URL+"/v1/sessions/s1"+scheme, "")
+		var one wire.DaemonSession
+		if code != 200 || json.Unmarshal(b, &one) != nil || one.State != wire.PhaseDone || one.Reason != wire.ReasonError {
+			t.Fatalf("single %s: %d %s", scheme, code, b)
+		}
+	}
+	code, b := call(t, "GET", f.loop.URL+"/v1/sessions?schema=3", "")
+	var page wire.DaemonSessionsPage
+	if code != 200 || json.Unmarshal(b, &page) != nil || len(page.Sessions) != 1 || page.Sessions[0].State != wire.PhaseLimited {
+		t.Fatalf("schema 3: %d %s", code, b)
+	}
+	code, _ = call(t, "GET", f.loop.URL+"/v1/sessions/s1?schema=3", "")
+	if code != 200 {
+		t.Fatalf("single schema 3: %d", code)
+	}
+	if code, _ := call(t, "GET", f.loop.URL+"/v1/sessions?schema=9", ""); code != 400 {
+		t.Fatalf("schema 9: %d", code)
+	}
+	if code, _ := call(t, "GET", f.loop.URL+"/v1/sessions/s1?schema=9", ""); code != 400 {
+		t.Fatalf("single schema 9: %d", code)
 	}
 }

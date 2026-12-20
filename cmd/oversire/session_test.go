@@ -28,6 +28,7 @@ func init() {
 	coverRoute("GET /v1/questions/{id}/given", "question show")
 	coverRoute("POST /v1/questions/{id}/hold", "question hold")
 	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
+	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
 	coverRoute("PUT /v1/session-accounts/{session}", "session account")
 	coverRoute("GET /v1/session-accounts/{session}", "session account")
 
@@ -179,6 +180,101 @@ func TestSessionShowByKey(t *testing.T) {
 	err := c.dispatch(context.Background(), []string{"session", "show", "OVERSIRE-99"})
 	if err == nil || !strings.Contains(err.Error(), "no session for OVERSIRE-99") {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionResume(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.zone = time.UTC
+	now := time.Date(2026, 12, 20, 17, 44, 0, 0, time.UTC)
+	c.clock = func() time.Time { return now }
+	resets := time.Date(2026, 12, 20, 17, 44, 3, 0, time.UTC)
+	base := wire.DaemonSession{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32",
+		Cwd: "/work", State: wire.PhaseLimited, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308", Resume: wire.LimitPlanned, ResetsAt: &resets, InRow: 0, Cap: 3}}
+	ats := []time.Time{now, time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC), time.Date(2026, 12, 20, 20, 15, 0, 0, time.UTC)}
+	calls := 0
+	d := &sesDaemon{sessions: []wire.DaemonSession{base}, routes: map[string]func(http.ResponseWriter, *http.Request){
+		"POST /v1/sessions/s1/resume": func(w http.ResponseWriter, r *http.Request) {
+			at := ats[calls]
+			if calls < len(ats)-1 {
+				calls++
+			}
+			s := base
+			l := *base.Limit
+			l.ResumeAt = &at
+			s.Limit = &l
+			json.NewEncoder(w).Encode(s)
+		},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "resume", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.last() != "POST /v1/sessions/s1/resume {}" || !strings.Contains(out.String(), "Resumes CAR-32 at 17:44.") {
+		t.Fatalf("last %q out %q", d.last(), out.String())
+	}
+	if prev := d.log[len(d.log)-2]; prev != "GET /v1/sessions/s1?schema=3 " {
+		t.Fatalf("lookup %q", prev)
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "resume", "s1", "--at", "18:00"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Resumes CAR-32 at 18:00.") {
+		t.Fatalf("out %q", out.String())
+	}
+	if d.last() != `POST /v1/sessions/s1/resume {"at":"2026-12-20T18:00:00Z"}` {
+		t.Fatalf("body %q", d.last())
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "resume", "s1", "--at", "2026-12-20T20:15:00Z", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var s wire.DaemonSession
+	if json.Unmarshal(out.Bytes(), &s) != nil || s.ID != "s1" || s.Limit == nil || s.Limit.ResumeAt == nil || !s.Limit.ResumeAt.Equal(ats[2]) {
+		t.Fatalf("json %q", out.String())
+	}
+	if d.last() != `POST /v1/sessions/s1/resume {"at":"2026-12-20T20:15:00Z"}` {
+		t.Fatalf("body %q", d.last())
+	}
+	n := len(d.log)
+	for _, args := range [][]string{{"session", "resume"}, {"session", "resume", "s1", "--at", "nope"}, {"session", "resume", "s1", "extra"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if len(d.log) != n {
+		t.Fatal("a usage error called the daemon")
+	}
+}
+
+func TestSessionShowLimited(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	resets := time.Date(2026, 12, 20, 14, 44, 3, 0, time.Local)
+	at := time.Date(2026, 12, 20, 14, 45, 3, 0, time.Local)
+	d := &sesDaemon{sessions: []wire.DaemonSession{
+		{ID: "s1", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Key: "work:CAR-32", Cwd: "/work",
+			State: wire.PhaseLimited, StateSince: resets, Limit: &wire.SessionLimit{Provider: "zai-coding-plan", Code: "1308",
+				Message: "Usage limit reached", ResetsAt: &resets, Resume: wire.LimitPlanned, ResumeAt: &at, InRow: 0, Cap: 3}},
+		{ID: "s2", Machine: "mbp", Runtime: wire.RuntimeCLI, Harness: "opencode", Cwd: "/work", State: wire.PhaseLimited,
+			Limit: &wire.SessionLimit{Resume: wire.LimitUnknownReset, InRow: 0, Cap: 3}},
+	}}
+	fakeDaemon(t, c, d)
+	if err := c.dispatch(context.Background(), []string{"session", "show", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{"limited (resets 14:44, resumes 14:45)", "Limit:", "provider zai-coding-plan", "code 1308", "resume planned", "in a row 0 of 3", "message: Usage limit reached"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	out.Reset()
+	if err := c.dispatch(context.Background(), []string{"session", "show", "s2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "limited (reset unknown)") || !strings.Contains(got, "resume unknownReset") {
+		t.Fatalf("got\n%s", got)
 	}
 }
 

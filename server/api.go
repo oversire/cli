@@ -22,9 +22,9 @@ type Sessions interface {
 	Get(id string) (wire.DaemonSession, bool)
 }
 
-// HookSink takes the payload of `oversire hook <harness>` (hooks.Ingest).
+// HookSink takes the payload of `oversire hook <harness>` (hooks.Ingest) and gives the answer.
 type HookSink interface {
-	Ingest(ctx context.Context, harness string, call HookCall) error
+	Ingest(ctx context.Context, harness string, call HookCall) (wire.HookAnswer, error)
 }
 
 // Verifier checks group credentials (group.Store).

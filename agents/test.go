@@ -137,6 +137,11 @@ func (c *Catalog) followTurn(ctx context.Context, id string) (s wire.DaemonSessi
 		switch {
 		case s.State == wire.PhaseFailed:
 			return s, "The session failed. " + wire.Clip(strings.TrimSpace(s.LastMessage), testTextMax)
+		case s.State == wire.PhaseLimited:
+			if s.Limit != nil && s.Limit.ResetsAt != nil {
+				return s, "Usage limit; resets at " + s.Limit.ResetsAt.Format(time.RFC3339)
+			}
+			return s, "Usage limit; reset time unknown"
 		case s.State == wire.PhaseWaiting && (s.Reason == wire.ReasonPermission || s.Reason == wire.ReasonQuestion):
 			return s, "The agent waits for an answer, so the test cannot finish."
 		case (s.State == wire.PhaseDone || s.State == wire.PhaseWaiting && s.Reason == wire.ReasonTurnEnd) && s.LastMessage != "":

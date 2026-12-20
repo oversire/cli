@@ -31,7 +31,7 @@ func TestRecordedClaudeSession(t *testing.T) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: append([]byte(nil), sc.Bytes()...)}); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: append([]byte(nil), sc.Bytes()...)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestAllowedRowHasAgentType(t *testing.T) {
 	r := &rows{}
 	g.WithEvents(r)
 	call := server.HookCall{Payload: read(t, "payloads/claude/PermissionRequest-subagent.json"), Approval: &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash}}
-	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", call); err != nil {
 		t.Fatal(err)
 	}
 	var pl map[string]any
@@ -188,7 +188,7 @@ func TestAllowedWritesApprovalRow(t *testing.T) {
 	g, _, _, _ := newIngest(t)
 	r := &rows{}
 	g.WithEvents(r)
-	if err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash})); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictAllowed, Rule: wire.RuleWorktreeBash})); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.got) != 1 {
@@ -217,7 +217,7 @@ func TestHeldWritesRowAndWait(t *testing.T) {
 	g, _, _, _ := newIngest(t)
 	r := &rows{}
 	g.WithEvents(r)
-	if err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktreeBash, Group: wire.GroupDeleteWork})); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, &wire.HookApproval{Verdict: wire.VerdictHeld, Rule: wire.RuleWorktreeBash, Group: wire.GroupDeleteWork})); err != nil {
 		t.Fatal(err)
 	}
 	var kinds []string
@@ -266,7 +266,7 @@ func TestIngestMarksTheOwnPrompt(t *testing.T) {
 	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { return now }).AlsoTo(sink).
 		WithPromptSource(func(_, prompt string) bool { return strings.TrimSpace(prompt) == "Add a health route." })
 	call := server.HookCall{Payload: read(t, "payloads/claude/UserPromptSubmit.json")}
-	if err := g.Ingest(context.Background(), "claude", call); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", call); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range r.got {
@@ -292,7 +292,7 @@ func TestSubagentStopRowHasAgentID(t *testing.T) {
 		`{"session_id":"s1","cwd":"/x","hook_event_name":"SubagentStop","agent_id":"a1","agent_type":"Explore"}`,
 		`{"session_id":"s1","cwd":"/x","hook_event_name":"SubagentStop","agent_id":"a2"}`,
 	} {
-		if err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(body)}); err != nil {
+		if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: []byte(body)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -423,7 +423,7 @@ func TestIngestSpansStayAfterWithEvents(t *testing.T) {
 	g, _, _, _ := newIngest(t)
 	s := &spanSink{}
 	g.WithSpans(s).WithEvents(&rows{})
-	if err := g.Ingest(context.Background(), "claude", permissionCall(t, held)); err != nil {
+	if _, err := g.Ingest(context.Background(), "claude", permissionCall(t, held)); err != nil {
 		t.Fatal(err)
 	}
 	g.Decided(BookID(wire.HookEnv{}, "5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11"), time.Unix(1010, 0))

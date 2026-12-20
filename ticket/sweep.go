@@ -363,7 +363,7 @@ func signal(r SweepRow, stale time.Duration, now time.Time) Signal {
 	for _, s := range r.Sessions {
 		if s.Live {
 			live = true
-			if s.State == wire.PhaseWorking || s.State == wire.PhaseWaiting || s.State == wire.PhaseStarting {
+			if s.State == wire.PhaseWorking || s.State == wire.PhaseWaiting || s.State == wire.PhaseStarting || s.State == wire.PhaseLimited {
 				working = true
 			}
 		}

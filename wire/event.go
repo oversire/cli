@@ -191,6 +191,10 @@ const (
 	KindDevicePaired          = "device.paired"
 	KindDeviceRevoked         = "device.revoked"
 	KindSettingsChanged       = "settings.changed"
+	KindSessionLimited        = "session.limited"
+	KindSessionResumed        = "session.resumed"
+	KindSessionResumePlanned  = "session.resume_planned"
+	KindSessionResumeCanceled = "session.resume_canceled"
 )
 
 // The agent and account kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.

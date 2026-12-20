@@ -99,7 +99,7 @@ func ItemOf(s wire.DaemonSession) (string, bool) {
 // sessions.CLIEndTTL, so it counts as live for that time. A done orca or oversire session does not.
 func Live(s wire.DaemonSession) bool {
 	switch s.State {
-	case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting:
+	case wire.PhaseStarting, wire.PhaseWorking, wire.PhaseWaiting, wire.PhaseLimited:
 		return true
 	case wire.PhaseDone:
 		return s.Runtime == wire.RuntimeCLI

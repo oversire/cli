@@ -66,6 +66,8 @@ type Patch struct {
 	View           *wire.SessionView
 	// Overseer is the session id of the overseer of the start.
 	Overseer *string
+	// Limit holds the facts of a usage limit: Provider, Code, Message and ResetsAt.
+	Limit *wire.SessionLimit
 }
 
 type Appender interface{ Append(e wire.ProviderEvent) }
@@ -204,19 +206,34 @@ func (e *entry) merge(p Patch) {
 	if p.LastMessage != nil {
 		e.s.LastMessage = wire.Clip(*p.LastMessage, wire.MaxSessionLastMessage)
 	}
+	if p.Limit != nil {
+		l := &wire.SessionLimit{Provider: p.Limit.Provider, Code: p.Limit.Code, Message: p.Limit.Message, Resume: wire.LimitUnknownReset}
+		if p.Limit.ResetsAt != nil {
+			t := *p.Limit.ResetsAt
+			l.ResetsAt = &t
+		}
+		if e.s.Limit != nil {
+			l.InRow, l.Cap = e.s.Limit.InRow, e.s.Limit.Cap
+		}
+		e.s.Limit = l
+	}
+	if p.End {
+		e.s.Limit = nil
+	}
 	if p.Source != "" && !slices.Contains(e.s.Sources, string(p.Source)) {
 		e.s.Sources = append(e.s.Sources, string(p.Source))
 		sort.Strings(e.s.Sources)
 	}
 
 	if e.ownsState(p) {
-		if p.State != nil {
+		keepLimited := p.Source == SourceOrca && e.s.State == wire.PhaseLimited && p.State != nil && *p.State != wire.PhaseWorking
+		if p.State != nil && !keepLimited {
 			e.s.State = *p.State
 			if p.Reason == nil {
 				e.s.Reason = ""
 			}
 		}
-		if p.Reason != nil && (*p.Reason != wire.ReasonMonitoring || p.Source == SourceOrca) {
+		if p.Reason != nil && !keepLimited && (*p.Reason != wire.ReasonMonitoring || p.Source == SourceOrca) {
 			e.s.Reason = *p.Reason
 		}
 	}
@@ -298,6 +315,8 @@ func (b *Book) send(s wire.DaemonSession, action string, now time.Time) {
 		id += "-removed"
 	case ActionAuto:
 		id += fmt.Sprintf("-auto-%d", now.UnixMilli())
+	case ActionLimit:
+		id += fmt.Sprintf("-limit-%d", now.UnixMilli())
 	}
 	b.log.Append(s.Event(id, b.machine, action, now))
 }
@@ -310,12 +329,16 @@ func (b *Book) Prune(now time.Time) {
 	defer b.mu.Unlock()
 	for _, e := range b.byID {
 		done := e.s.State == wire.PhaseDone || e.s.State == wire.PhaseFailed
+		limited := e.s.State == wire.PhaseLimited
 		since := e.s.StateSince
+		if limited && e.s.Limit != nil && e.s.Limit.ResetsAt != nil && e.s.Limit.ResetsAt.After(since) {
+			since = *e.s.Limit.ResetsAt
+		}
 		if e.lastOrca.After(since) {
 			since = e.lastOrca
 		}
 		unseen := len(e.s.Sources) == 0 && !now.Before(e.s.UpdatedAt.Add(UnseenTTL))
-		if done && !now.Before(since.Add(DoneTTL)) || !e.ended.IsZero() && !now.Before(e.ended.Add(CLIEndTTL)) || unseen {
+		if (done || limited) && !now.Before(since.Add(DoneTTL)) || !e.ended.IsZero() && !now.Before(e.ended.Add(CLIEndTTL)) || unseen {
 			b.remove(e, now)
 		}
 	}
@@ -421,6 +444,83 @@ func harnessSame(a, b string) bool {
 
 // ActionAuto is the send action of UpdateAuto. It is not a state change, so the row writers ignore it.
 const ActionAuto = "auto"
+
+// ActionLimit is the send action of UpdateLimit and ClearLimit. It is not a state change, so the row writers ignore it.
+const ActionLimit = "limit"
+
+// cloneLimit gives a deep copy of l. A nil l stays nil.
+func cloneLimit(l *wire.SessionLimit) *wire.SessionLimit {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	if l.ResetsAt != nil {
+		t := *l.ResetsAt
+		c.ResetsAt = &t
+	}
+	if l.ResumeAt != nil {
+		t := *l.ResumeAt
+		c.ResumeAt = &t
+	}
+	return &c
+}
+
+// sameLimit tells if two limits have the same values.
+func sameLimit(a, b *wire.SessionLimit) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Provider != b.Provider || a.Code != b.Code || a.Message != b.Message || a.Resume != b.Resume || a.InRow != b.InRow || a.Cap != b.Cap {
+		return false
+	}
+	if (a.ResetsAt == nil) != (b.ResetsAt == nil) || a.ResetsAt != nil && !a.ResetsAt.Equal(*b.ResetsAt) {
+		return false
+	}
+	return (a.ResumeAt == nil) == (b.ResumeAt == nil) && (a.ResumeAt == nil || a.ResumeAt.Equal(*b.ResumeAt))
+}
+
+// UpdateLimit changes the limit of an existing session with f and sends the change.
+// A session with no limit starts with a zero limit. It gives false for an unknown id or a session with no limit and no limited phase.
+func (b *Book) UpdateLimit(id string, f func(*wire.SessionLimit)) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	if !ok {
+		return false
+	}
+	if e.s.Limit == nil {
+		if e.s.State != wire.PhaseLimited {
+			return false
+		}
+		e.s.Limit = &wire.SessionLimit{}
+	}
+	l := cloneLimit(e.s.Limit)
+	was := cloneLimit(l)
+	f(l)
+	if sameLimit(was, l) {
+		return true
+	}
+	now := b.clock()
+	e.s.Limit, e.s.UpdatedAt = l, now
+	b.dirty = true
+	b.send(e.s, ActionLimit, now)
+	return true
+}
+
+// ClearLimit removes the limit of a session and sends the change. It gives false for an unknown id.
+func (b *Book) ClearLimit(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	if !ok {
+		return false
+	}
+	now := b.clock()
+	e.s.Limit, e.s.UpdatedAt = nil, now
+	b.dirty = true
+	b.send(e.s, ActionLimit, now)
+	return true
+}
 
 // UpdateAuto changes the auto counts of an existing session with f and sends the change.
 // A session with no counts starts with KeepGoing on. It gives false for an unknown id.
@@ -642,5 +742,6 @@ func copySession(s wire.DaemonSession) wire.DaemonSession {
 		a := *s.Auto
 		s.Auto = &a
 	}
+	s.Limit = cloneLimit(s.Limit)
 	return s
 }

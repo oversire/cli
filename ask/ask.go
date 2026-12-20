@@ -89,6 +89,14 @@ func (k *Asker) Ask(ctx context.Context, id string, a wire.SessionAsk) (code int
 		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskUnsupported,
 			Message: fmt.Sprintf("OverSire cannot type into the %s session %s.", before.Runtime, id)}
 	}
+	if before.State == wire.PhaseLimited {
+		until := "an unknown time"
+		if before.Limit != nil && before.Limit.ResetsAt != nil {
+			until = before.Limit.ResetsAt.Local().Format("15:04")
+		}
+		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskBusy,
+			Message: "The session is limited until " + until + ". Use oversire session resume."}
+	}
 	if before.State == wire.PhaseWorking && !steers(before) {
 		return http.StatusConflict, wire.SessionAskReply{Error: wire.AskBusy, ScreenTail: k.screenTail(ctx, before),
 			Message: "The agent is in a turn. Ask again when the turn ends."}

@@ -127,15 +127,32 @@ type KeepGoingSettings struct {
 	Limit    int    `json:"limit"` // 0, 1, 3 or 5. 0: no limit
 }
 
+// AfterLimitSettings resumes a session after a usage limit of its provider. Contract: approvals.json.
+type AfterLimitSettings struct {
+	On      bool   `json:"on"`
+	WaitSec int    `json:"waitSec"` // 30, 60 or 300
+	Text    string `json:"text"`
+	Cap     int    `json:"cap"` // 1, 3 or 5
+}
+
 // ApprovalSettings is the body of GET and PUT /v1/approvals/settings.
 type ApprovalSettings struct {
-	Revision    int               `json:"revision"`
-	UpdatedAt   *time.Time        `json:"updatedAt,omitempty"`
-	UpdatedBy   string            `json:"updatedBy,omitempty"`
-	AutoApprove bool              `json:"autoApprove"`
-	Rules       ApprovalRules     `json:"rules"`
-	AlwaysAsk   AlwaysAsk         `json:"alwaysAsk"`
-	KeepGoing   KeepGoingSettings `json:"keepGoing"`
+	Revision    int                 `json:"revision"`
+	UpdatedAt   *time.Time          `json:"updatedAt,omitempty"`
+	UpdatedBy   string              `json:"updatedBy,omitempty"`
+	AutoApprove bool                `json:"autoApprove"`
+	Rules       ApprovalRules       `json:"rules"`
+	AlwaysAsk   AlwaysAsk           `json:"alwaysAsk"`
+	KeepGoing   KeepGoingSettings   `json:"keepGoing"`
+	AfterLimit  *AfterLimitSettings `json:"afterLimit,omitempty"`
+}
+
+// LimitResume gives AfterLimit, or its defaults when it is nil: on, 60 s, "continue", cap 3.
+func (s ApprovalSettings) LimitResume() AfterLimitSettings {
+	if s.AfterLimit != nil {
+		return *s.AfterLimit
+	}
+	return AfterLimitSettings{On: true, WaitSec: 60, Text: "continue", Cap: 3}
 }
 
 // DefaultApprovalSettings gives the settings of a new install: auto-approve off.
@@ -166,6 +183,20 @@ func (s ApprovalSettings) Validate() error {
 		return errors.New("keepGoing.reply must be one line.")
 	case s.Revision < 0:
 		return errors.New("revision must not be negative.")
+	}
+	if a := s.AfterLimit; a != nil {
+		switch {
+		case !slices.Contains([]int{30, 60, 300}, a.WaitSec):
+			return errors.New("afterLimit.waitSec must be 30, 60 or 300.")
+		case !slices.Contains([]int{1, 3, 5}, a.Cap):
+			return errors.New("afterLimit.cap must be 1, 3 or 5.")
+		case a.Text == "":
+			return errors.New("afterLimit.text must not be empty.")
+		case utf8.RuneCountInString(a.Text) > MaxKeepGoingReply:
+			return errors.New("afterLimit.text must have at most 500 characters.")
+		case strings.ContainsAny(a.Text, "\r\n"):
+			return errors.New("afterLimit.text must be one line.")
+		}
 	}
 	return nil
 }
