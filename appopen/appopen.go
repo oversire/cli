@@ -1,5 +1,6 @@
 // Package appopen opens the OverSire app on this Mac for an app call and keeps the setting for it.
-// The daemon runs `open -g … --args --background`, so the app shows no window and takes no focus.
+// The daemon opens only an app in /Applications or ~/Applications. It runs `open -g <path> --args --background`,
+// so the app shows no window and takes no focus.
 package appopen
 
 import (
@@ -23,15 +24,15 @@ import (
 // Wait is how long the daemon waits until the app connects.
 const Wait = 30 * time.Second
 
-// BundleID is the bundle id of the app.
-const BundleID = "com.oversire.app"
-
 const maxSettingsBody = 4 << 10
 
 // The texts go to the CLI. ErrTimeout must not wrap context.DeadlineExceeded: the relay would answer 504.
 var (
-	ErrTimeout    = errors.New("The OverSire app did not connect in 30 s. Open it, then try again.")
-	ErrNotFound   = errors.New("The OverSire app is not on this Mac. Install it, then try again.")
+	ErrTimeout = errors.New("The OverSire app did not connect in 30 s. Open it, then try again.")
+	// ErrNotFound is the refusal when no app is at a known path. It is the same value as appcall.ErrNotOnMac.
+	ErrNotFound = appcall.ErrNotOnMac
+	// ErrOpenFailed is the error when `open` fails for an app that is at a known path.
+	ErrOpenFailed = errors.New("The OverSire app did not open. Open it, then try again.")
 	ErrCannotOpen = errors.New("This system cannot open the OverSire app.")
 )
 
@@ -55,7 +56,7 @@ type Options struct {
 	Machine       string
 	Wait          time.Duration
 	Now           func() time.Time
-	Apps          []string          // the app paths to try, in order. Nil: /Applications and ~/Applications
+	Apps          []string          // the app paths to try, in order. Nil: /Applications and ~/Applications. The daemon opens no other copy.
 	Exists        func(string) bool // nil: os.Stat
 }
 
@@ -109,12 +110,29 @@ func (o *Opener) config() config.Config {
 
 func (o *Opener) connected() bool { return o.o.Connected != nil && o.o.Connected() }
 
+// find gives the first path of o.o.Apps that exists, else "".
+func (o *Opener) find() string {
+	for _, p := range o.o.Apps {
+		if o.o.Exists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
 // OpenFor opens the app for an app call (appcall.Opener). It reads config.json at each call, so a change applies at once.
+// No app at a known path gives ErrNotFound at once, with no open and also when the setting is off.
 func (o *Opener) OpenFor(ctx context.Context, call wire.AppCall) error {
 	if o.connected() {
 		return nil
 	}
-	if o.o.GOOS != "darwin" || !o.config().AppAutoOpen() {
+	if o.o.GOOS != "darwin" {
+		return appcall.ErrNoApp
+	}
+	if o.find() == "" {
+		return ErrNotFound
+	}
+	if !o.config().AppAutoOpen() {
 		return appcall.ErrNoApp
 	}
 	w := who{trigger: "app-call", command: call.Command, agent: call.Agent}
@@ -129,13 +147,16 @@ func (o *Opener) Open(ctx context.Context, req wire.AppOpenRequest) (wire.AppOpe
 	return o.open(ctx, req, "")
 }
 
-// open is Open. client is the machine of a paired CLI.
+// open is Open. client is the machine of a paired CLI. No app at a known path gives ErrNotFound at once, with no open.
 func (o *Opener) open(ctx context.Context, req wire.AppOpenRequest, client string) (wire.AppOpenState, error) {
 	if o.connected() {
 		return o.State(), nil
 	}
 	if o.o.GOOS != "darwin" {
 		return o.State(), ErrCannotOpen
+	}
+	if o.find() == "" {
+		return o.State(), ErrNotFound
 	}
 	err := o.join(ctx, who{trigger: "command", command: req.Command, agent: req.Agent, client: client})
 	return o.State(), err
@@ -180,17 +201,15 @@ func (o *Opener) run(a *attempt, w who) {
 	close(a.done)
 }
 
-// start runs open. Any failure of open gives ErrNotFound.
+// start runs `open` on an app at a known path. The daemon never asks LaunchServices for the bundle id.
+// No app at a known path gives ErrNotFound. A failure of open gives ErrOpenFailed.
 func (o *Opener) start(ctx context.Context) error {
-	args := []string{"-g", "-b", BundleID, "--args", "--background"}
-	for _, p := range o.o.Apps {
-		if o.o.Exists(p) {
-			args = []string{"-g", p, "--args", "--background"}
-			break
-		}
-	}
-	if _, _, err := o.o.Run.Run(ctx, "open", args, nil); err != nil {
+	app := o.find()
+	if app == "" {
 		return ErrNotFound
+	}
+	if _, _, err := o.o.Run.Run(ctx, "open", []string{"-g", app, "--args", "--background"}, nil); err != nil {
+		return ErrOpenFailed
 	}
 	return nil
 }
@@ -214,7 +233,7 @@ func (o *Opener) record(at time.Time, w who, result string, waitMs int) {
 	case wire.AppOpenTimeout:
 		summary = fmt.Sprintf("The OverSire app did not connect in %d s%s.", int(o.o.Wait.Seconds()), for_)
 	default:
-		summary = fmt.Sprintf("The OverSire app is not on this Mac%s.", for_)
+		summary = fmt.Sprintf("The OverSire app did not open%s.", for_)
 	}
 	p := map[string]any{"trigger": w.trigger, "result": result}
 	if w.command != "" {
@@ -245,9 +264,11 @@ func (o *Opener) record(at time.Time, w who, result string, waitMs int) {
 	o.o.Rows.AddFor(wire.DaemonSession{}, d)
 }
 
-// State gives the answer of GET /v1/app.
+// State gives the answer of GET /v1/app. CanOpen is true only when an app is connected or an app is at a known path,
+// so the CLI tells that it opens the app only when the daemon can.
 func (o *Opener) State() wire.AppOpenState {
-	s := wire.AppOpenState{Connected: o.connected(), CanOpen: o.o.GOOS == "darwin", AutoOpen: o.config().AppAutoOpen()}
+	connected := o.connected()
+	s := wire.AppOpenState{Connected: connected, CanOpen: o.o.GOOS == "darwin" && (connected || o.find() != ""), AutoOpen: o.config().AppAutoOpen()}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	s.Opening = o.cur != nil

@@ -27,6 +27,7 @@ type appFake struct {
 	puts     []wire.AppOpenSettings
 	opens    []wire.AppOpenRequest
 	openCode int
+	openErr  string // the error text of POST /v1/app/open when openCode is not 200; empty: the timeout text
 	calls    []wire.AppCall
 	noApp    bool // answer 404 on the app routes, as an old daemon does
 }
@@ -57,7 +58,11 @@ func (a *appFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&q)
 		a.opens = append(a.opens, q)
 		if a.openCode != 0 && a.openCode != 200 {
-			reply(a.openCode, map[string]string{"error": "The OverSire app did not connect in 30 s. Open it, then try again."})
+			text := a.openErr
+			if text == "" {
+				text = "The OverSire app did not connect in 30 s. Open it, then try again."
+			}
+			reply(a.openCode, map[string]string{"error": text})
 			return
 		}
 		a.state.Connected = true
@@ -169,6 +174,24 @@ func TestAppOpenTimeoutExit3(t *testing.T) {
 	err := c.dispatch(context.Background(), []string{"app", "open"})
 	if exitCode(err) != 3 || err.Error() != "The OverSire app did not connect in 30 s. Open it, then try again." {
 		t.Fatal(err)
+	}
+}
+
+func TestAppOpenNotOnThisMacExit3(t *testing.T) {
+	c, _, _, f := newAppFake(t)
+	f.openCode = http.StatusServiceUnavailable
+	f.openErr = "The OverSire app is not on this Mac. Install it, then try again."
+	err := c.dispatch(context.Background(), []string{"app", "open"})
+	if exitCode(err) != 3 || err.Error() != "The OverSire app is not on this Mac. Install it, then try again." {
+		t.Fatal(err)
+	}
+}
+
+func TestLastOpenLineFailed(t *testing.T) {
+	at := time.Date(2026, 12, 9, 0, 17, 0, 0, time.UTC)
+	l := wire.AppOpenRecord{At: at, Command: "item create", Result: wire.AppOpenFailed}
+	if s := lastOpenLine(l); !strings.HasSuffix(s, " The app did not open.") {
+		t.Fatal(s)
 	}
 }
 

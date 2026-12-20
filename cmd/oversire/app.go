@@ -171,7 +171,7 @@ func lastOpenLine(l wire.AppOpenRecord) string {
 	case wire.AppOpenTimeout:
 		s += " The app did not connect."
 	default:
-		s += " The app was not found."
+		s += " The app did not open."
 	}
 	return s
 }

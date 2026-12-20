@@ -30,14 +30,16 @@ const MaxResultBody = 16 << 20
 const answeredKeep = 10 * time.Minute
 
 var (
-	ErrNoApp    = errors.New("Open the OverSire app.")
+	ErrNoApp = errors.New("Open the OverSire app.")
+	// ErrNotOnMac is the refusal when no OverSire app is at a known path of this Mac. The daemon opens no other copy.
+	ErrNotOnMac = errors.New("The OverSire app is not on this Mac. Install it, then try again.")
 	ErrBusy     = errors.New("The app did not take the call. Try again.")
 	ErrUnknown  = errors.New("no such app call")
 	ErrAnswered = errors.New("the app call has a result")
 )
 
 // Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse
-// the open, or an error with the text for the CLI.
+// the open, ErrNotOnMac at once when no app is at a known path, or an error with the text for the CLI.
 type Opener interface {
 	OpenFor(ctx context.Context, call wire.AppCall) error
 }
@@ -159,7 +161,7 @@ func (r *Relay) serveCall(w http.ResponseWriter, req *http.Request) {
 	}
 	res, err := r.Do(req.Context(), c)
 	switch {
-	case errors.Is(err, ErrNoApp), errors.Is(err, ErrBusy):
+	case errors.Is(err, ErrNoApp), errors.Is(err, ErrNotOnMac), errors.Is(err, ErrBusy):
 		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		server.WriteError(w, http.StatusGatewayTimeout, Action{Name: c.Action, Args: c.Args}.TimeoutMessage("The app"))

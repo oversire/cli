@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/cgi"
@@ -561,6 +562,14 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 	return func(ctx context.Context) (Prepared, error) {
 		slot, free := t.takeSlot(owner, name, len(parts) > 1)
 		cleanup := func() {
+			// The slot stays taken until its app bundles are gone. Thus no next run builds in the slot during the removal.
+			paths, err := dropAppBundles(slot)
+			switch {
+			case err != nil:
+				t.log.Warn("verify: cannot remove the app bundles from the slot", "slot", slot, "paths", paths, "err", err)
+			case len(paths) > 0:
+				t.log.Info("verify: removed app bundles from the slot", "slot", slot, "paths", paths)
+			}
 			free()
 			t.mu.Lock()
 			for i, p := range parts {
@@ -652,6 +661,39 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 		}
 		return p, nil
 	}
+}
+
+// dropAppBundles removes each folder below root whose name ends in ".app". It gives the removed paths, relative to root.
+// It does not follow a link, and it does not go into a ".app" folder, ".git", ".build" or "node_modules". A file or a
+// link named "*.app" stays. A missing root is no error. It goes on after an error and gives the first one.
+// Why each folder and not only the untracked ones: the slot is a build folder of the daemon. The next
+// `checkout --detach --force` puts back a tracked file.
+func dropAppBundles(root string) (removed []string, err error) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if !errors.Is(walkErr, fs.ErrNotExist) && err == nil {
+				err = walkErr
+			}
+			return nil
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".app") {
+			if rmErr := os.RemoveAll(p); rmErr != nil && err == nil {
+				err = rmErr
+			} else if rmErr == nil {
+				rel, _ := filepath.Rel(root, p)
+				removed = append(removed, rel)
+			}
+			return fs.SkipDir
+		}
+		if d.Name() == ".git" || d.Name() == ".build" || d.Name() == "node_modules" {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	return removed, err
 }
 
 // depsPlan gives the install steps of the checkouts of a run: the links by path, then the main repo.
@@ -948,7 +990,8 @@ func (t *Target) markRun(repo string) {
 	t.update(func(s *targetState) { s.LastRun[repo] = now })
 }
 
-// Prune deletes the hidden refs that are older than 24 h and runs git gc. It removes the slot folders of a repo that has not run for 14 days.
+// Prune deletes the hidden refs that are older than 24 h and runs git gc. It removes the slot folders of a repo that
+// has not run for 14 days, and the app bundles of each slot that no run holds.
 // The slots go first: then the worktree prune of each mirror also drops the checkouts of the linked repos in those slots.
 func (t *Target) Prune(ctx context.Context, now time.Time) error {
 	var firstErr error
@@ -958,6 +1001,7 @@ func (t *Target) Prune(ctx context.Context, now time.Time) error {
 		}
 	}
 	note(t.pruneSlots(now))
+	note(t.dropIdleSlotApps())
 	t.pruneDeps()
 	owners, _ := os.ReadDir(filepath.Join(t.dir, "repos"))
 	for _, o := range owners {
@@ -1042,6 +1086,37 @@ func (t *Target) pruneSlots(now time.Time) error {
 		}
 		if err := os.RemoveAll(slots); err != nil && firstErr == nil {
 			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// dropIdleSlotApps removes the app bundles of each slot folder that no run holds. It holds t.mu during the removal of
+// each slot, so takeSlot waits and no run builds in that slot at the same time. An old build of an app then cannot
+// start through LaunchServices.
+func (t *Target) dropIdleSlotApps() error {
+	var firstErr error
+	owners, _ := os.ReadDir(filepath.Join(t.dir, "slots"))
+	for _, o := range owners {
+		names, _ := os.ReadDir(filepath.Join(t.dir, "slots", o.Name()))
+		for _, n := range names {
+			entries, _ := os.ReadDir(filepath.Join(t.dir, "slots", o.Name(), n.Name()))
+			for _, e := range entries {
+				dir := filepath.Join(t.dir, "slots", o.Name(), n.Name(), e.Name())
+				t.mu.Lock()
+				if !t.inUse[dir] {
+					paths, err := dropAppBundles(dir)
+					switch {
+					case err != nil:
+						if firstErr == nil {
+							firstErr = err
+						}
+					case len(paths) > 0:
+						t.log.Info("verify: removed app bundles from an idle slot", "slot", dir, "paths", paths)
+					}
+				}
+				t.mu.Unlock()
+			}
 		}
 	}
 	return firstErr

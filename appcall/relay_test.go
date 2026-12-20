@@ -401,6 +401,17 @@ func TestOpenerErrorIs503(t *testing.T) {
 	}
 }
 
+func TestOpenerNotInstalledIs503(t *testing.T) {
+	r := newRelay(&fakeApp{}, false, time.Second)
+	// No app is at a known path: the opener refuses at once, and the text goes to the CLI with status 503.
+	r.Opener = &fakeOpener{err: ErrNotOnMac}
+	loop, _ := rig(t, r)
+	if code, body := post(t, loop.URL+"/v1/app-calls", `{"action":"epic.list"}`); code != 503 ||
+		!strings.Contains(body, "The OverSire app is not on this Mac. Install it, then try again.") {
+		t.Fatal(code, body)
+	}
+}
+
 func TestNoOpenerKeepsNoApp(t *testing.T) {
 	r := newRelay(&fakeApp{}, false, time.Second)
 	if _, err := r.Do(context.Background(), wire.AppCall{Action: "epic.list"}); err == nil || err.Error() != "Open the OverSire app." {

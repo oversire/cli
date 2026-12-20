@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -65,9 +66,11 @@ type rig struct {
 	nowMu     sync.Mutex
 }
 
+// newRig makes an opener with an app in /Applications. A test with no app clears r.exists.
 func newRig(t *testing.T, goos string) *rig {
 	t.Helper()
-	r := &rig{run: &fakeRun{}, rows: &fakeRows{}, paths: config.Paths{Dir: t.TempDir()}, exists: map[string]bool{}}
+	r := &rig{run: &fakeRun{}, rows: &fakeRows{}, paths: config.Paths{Dir: t.TempDir()},
+		exists: map[string]bool{"/Applications/OverSire.app": true}}
 	r.reaches.Store(true)
 	r.now = time.Date(2026, 12, 9, 0, 17, 0, 0, time.UTC)
 	r.op = New(Options{
@@ -179,37 +182,71 @@ func TestOpenForTimeout(t *testing.T) {
 	}
 }
 
-func TestOpenForNotFound(t *testing.T) {
+func TestOpenForOpenFails(t *testing.T) {
 	r := newRig(t, "darwin")
 	r.run.err = errors.New("exit 1")
 	err := r.op.OpenFor(context.Background(), itemCreate)
-	if !errors.Is(err, ErrNotFound) || err.Error() != "The OverSire app is not on this Mac. Install it, then try again." {
+	if !errors.Is(err, ErrOpenFailed) || errors.Is(err, ErrNotFound) || err.Error() != "The OverSire app did not open. Open it, then try again." {
 		t.Fatal(err)
 	}
 	var p map[string]any
 	json.Unmarshal(r.rows.rows[0].Payload, &p)
-	if p["result"] != "failed" {
-		t.Fatal(p)
+	if len(r.rows.rows) != 1 || p["result"] != "failed" || r.rows.rows[0].Summary != "The OverSire app did not open for oversire item create." {
+		t.Fatal(r.rows.rows)
+	}
+}
+
+func TestOpenForNoAppRefusesAtOnce(t *testing.T) {
+	r := newRig(t, "darwin")
+	r.exists = map[string]bool{}
+	err := r.op.OpenFor(context.Background(), itemCreate)
+	if !errors.Is(err, ErrNotFound) || !errors.Is(err, appcall.ErrNotOnMac) || err.Error() != "The OverSire app is not on this Mac. Install it, then try again." {
+		t.Fatal(err)
+	}
+	if s := r.op.State(); r.run.count() != 0 || len(r.rows.rows) != 0 || s.Last != nil || s.Opening {
+		t.Fatalf("%d runs, %d rows, %+v", r.run.count(), len(r.rows.rows), s)
+	}
+}
+
+func TestOpenForNoAppWinsOverAutoOpenOff(t *testing.T) {
+	r := newRig(t, "darwin")
+	r.exists = map[string]bool{}
+	r.setAuto(t, false)
+	err := r.op.OpenFor(context.Background(), itemCreate)
+	if !errors.Is(err, ErrNotFound) || errors.Is(err, appcall.ErrNoApp) || r.run.count() != 0 {
+		t.Fatal(err)
 	}
 }
 
 func TestOpenForPrefersApplications(t *testing.T) {
-	r := newRig(t, "darwin")
-	r.exists["/Applications/OverSire.app"] = true
-	r.op.OpenFor(context.Background(), itemCreate)
-	if got := strings.Join(r.run.calls[0], " "); got != "open -g /Applications/OverSire.app --args --background" {
-		t.Fatal(got)
+	var calls [][]string
+	for _, app := range []string{"/Applications/OverSire.app", "/Users/x/Applications/OverSire.app", ""} {
+		r := newRig(t, "darwin")
+		r.exists = map[string]bool{}
+		if app != "" {
+			r.exists[app] = true
+		}
+		err := r.op.OpenFor(context.Background(), itemCreate)
+		calls = append(calls, r.run.calls...)
+		if app == "" {
+			// No app at a known path: the daemon runs no open.
+			if !errors.Is(err, ErrNotFound) || r.run.count() != 0 {
+				t.Fatal(err, r.run.count())
+			}
+			continue
+		}
+		if err != nil || r.run.count() != 1 {
+			t.Fatal(app, err, r.run.count())
+		}
+		if got := strings.Join(r.run.calls[0], " "); got != "open -g "+app+" --args --background" {
+			t.Fatal(got)
+		}
 	}
-	r = newRig(t, "darwin")
-	r.exists["/Users/x/Applications/OverSire.app"] = true
-	r.op.OpenFor(context.Background(), itemCreate)
-	if got := strings.Join(r.run.calls[0], " "); got != "open -g /Users/x/Applications/OverSire.app --args --background" {
-		t.Fatal(got)
-	}
-	r = newRig(t, "darwin")
-	r.op.OpenFor(context.Background(), itemCreate)
-	if got := strings.Join(r.run.calls[0], " "); got != "open -g -b com.oversire.app --args --background" {
-		t.Fatal(got)
+	// No call asks LaunchServices for the bundle id.
+	for _, c := range calls {
+		if slices.Contains(c, "-b") {
+			t.Fatal(c)
+		}
 	}
 }
 
@@ -380,6 +417,47 @@ func TestRoutesLoopbackOnly(t *testing.T) {
 	r.reaches.Store(false)
 	if code, body := do("POST", "/v1/app/open", `{"command":"app open"}`); code != 503 || !strings.Contains(body, "did not connect in 30 s") {
 		t.Fatal(code, body)
+	}
+}
+
+func TestOpenRouteNoAppIs503(t *testing.T) {
+	r := newRig(t, "darwin")
+	r.exists = map[string]bool{}
+	mux := http.NewServeMux()
+	for _, rt := range r.op.Routes() {
+		mux.HandleFunc(rt.Pattern, rt.Handle)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/app/open", "application/json", strings.NewReader(`{"command":"app open"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "The OverSire app is not on this Mac.") {
+		t.Fatal(resp.StatusCode, string(body))
+	}
+	if r.run.count() != 0 || len(r.rows.rows) != 0 {
+		t.Fatalf("%d runs, %d rows", r.run.count(), len(r.rows.rows))
+	}
+}
+
+func TestStateCanOpenNeedsAnApp(t *testing.T) {
+	r := newRig(t, "darwin")
+	r.exists = map[string]bool{}
+	if r.op.State().CanOpen {
+		t.Fatal("canOpen with no app and no app connected")
+	}
+	r.exists["/Applications/OverSire.app"] = true
+	if !r.op.State().CanOpen {
+		t.Fatal("canOpen is false with an app in /Applications")
+	}
+	// A dev app outside Applications keeps the toggle on when it is connected.
+	r.exists = map[string]bool{}
+	r.connected.Store(true)
+	if !r.op.State().CanOpen {
+		t.Fatal("canOpen is false with an app connected")
 	}
 }
 

@@ -312,6 +312,65 @@ func TestSlotKeepsIgnoredFolders(t *testing.T) {
 	}
 }
 
+func TestDropAppBundles(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	write(t, root, "OverSire.app/Contents/MacOS/oversire", "bin")
+	write(t, root, "a/B.app/Contents", "bin")
+	write(t, root, "a/b/C.app/Contents", "bin")
+	write(t, root, ".build/D.app/Contents", "bin")
+	write(t, root, ".build/x", "warm")
+	write(t, root, "note.app", "a file, not a bundle")
+	write(t, outside, "Keep.app/Contents", "bin")
+	if err := os.Symlink(outside, filepath.Join(root, "Link.app")); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := dropAppBundles(root)
+	if err != nil || !slices.Equal(removed, []string{"OverSire.app", "a/B.app", "a/b/C.app"}) {
+		t.Fatalf("%v %v", removed, err)
+	}
+	for _, p := range []string{"OverSire.app", "a/B.app", "a/b/C.app"} {
+		if _, err := os.Lstat(filepath.Join(root, p)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", p, err)
+		}
+	}
+	// An ignored build folder, a link, a file and the target of the link stay.
+	for _, p := range []string{".build/D.app/Contents", "Link.app", "note.app", ".build/x"} {
+		if _, err := os.Lstat(filepath.Join(root, p)); err != nil {
+			t.Errorf("%s went: %v", p, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "Keep.app", "Contents")); err != nil {
+		t.Errorf("the target of the link went: %v", err)
+	}
+	// A missing root is no error: the fail path of a run can come before the slot folder exists.
+	if removed, err := dropAppBundles(filepath.Join(root, "none")); err != nil || removed != nil {
+		t.Fatalf("%v %v", removed, err)
+	}
+}
+
+func TestRunEndDropsAppBundlesInSlot(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_app", false, "sh", "-c", "mkdir -p OverSire.app/Contents/MacOS sub/Tool.app .build/warm"); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	// finish waits until the slot is free, and the cleanup runs before that.
+	run := r.finish(t, "vr_app")
+	if run.State != wire.VerifyPassed {
+		t.Fatalf("%+v", run)
+	}
+	for _, p := range []string{"OverSire.app", "sub/Tool.app"} {
+		if _, err := os.Stat(filepath.Join(run.Dir, filepath.FromSlash(p))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(run.Dir, ".build", "warm")); err != nil {
+		t.Errorf("the ignored folder went: %v", err)
+	}
+	if w := r.n.target.Warm(); !slices.Equal(w, []string{"o/r"}) {
+		t.Fatalf("%v", w)
+	}
+}
+
 func TestRemoteRefusesWhenTakeRemoteOff(t *testing.T) {
 	r := newTargetRig(t)
 	r.n.take.Store(false)
@@ -392,6 +451,57 @@ func TestTargetPruneDropsOldRefs(t *testing.T) {
 	}
 	if w := r.n.target.Warm(); len(w) != 0 {
 		t.Fatalf("%v", w)
+	}
+}
+
+// writeSlotBundle puts an old build of the app into a slot folder.
+func writeSlotBundle(t *testing.T, dir string) {
+	t.Helper()
+	write(t, dir, "OverSire.app/Contents/Info.plist", "<plist/>\n")
+}
+
+func TestTargetPruneDropsAppBundlesOfIdleSlots(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_papp", false); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	run := r.finish(t, "vr_papp")
+	writeSlotBundle(t, run.Dir)
+	if err := r.n.target.Prune(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(run.Dir, "OverSire.app")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the bundle stayed: %v", err)
+	}
+	if _, err := os.Stat(run.Dir); err != nil {
+		t.Errorf("the slot folder went: %v", err)
+	}
+	if w := r.n.target.Warm(); !slices.Equal(w, []string{"o/r"}) {
+		t.Fatalf("%v", w)
+	}
+}
+
+func TestTargetPruneKeepsAppBundlesOfABusySlot(t *testing.T) {
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_bapp", false); code != http.StatusAccepted {
+		t.Fatalf("%d", code)
+	}
+	run := r.finish(t, "vr_bapp")
+	writeSlotBundle(t, run.Dir)
+	// From here, no finish and no idle: both wait until no slot is in use.
+	r.n.target.mu.Lock()
+	r.n.target.inUse[run.Dir] = true
+	r.n.target.mu.Unlock()
+	defer func() {
+		r.n.target.mu.Lock()
+		delete(r.n.target.inUse, run.Dir)
+		r.n.target.mu.Unlock()
+	}()
+	if err := r.n.target.Prune(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(run.Dir, "OverSire.app")); err != nil {
+		t.Errorf("the bundle of a slot in use went: %v", err)
 	}
 }
 
