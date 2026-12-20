@@ -254,6 +254,31 @@ func TestLiveHostPageHasReload(t *testing.T) {
 	}
 }
 
+func TestOwnerPagesSwitchLiveAndStable(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "switch")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	token := rec(t, e, out).LinkToken
+	get := func(path string) string {
+		w := httptest.NewRecorder()
+		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w.Body.String()
+	}
+	// With no saved version, the stable link goes back to the draft: no Live control.
+	if body := get("/artifacts/" + token + "/live"); strings.Contains(body, `"switch"`) {
+		t.Fatalf("a switch with no version: %s", body)
+	}
+	if _, err := e.svc.Put(context.Background(), wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if body := get("/artifacts/" + token + "/live"); !strings.Contains(body, `"switch":"/artifacts/`+token+`"`) {
+		t.Fatalf("the live page has no switch to the stable link: %s", body)
+	}
+	if body := get("/artifacts/" + token); !strings.Contains(body, `"switch":"/artifacts/`+token+`/live"`) {
+		t.Fatalf("the stable page has no switch to the live page: %s", body)
+	}
+}
+
 func rec(t *testing.T, e *env, out wire.ArtifactCreated) Record {
 	t.Helper()
 	r, ok := e.svc.book.Get(out.Artifact.ID)

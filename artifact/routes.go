@@ -3,6 +3,7 @@ package artifact
 import (
 	"errors"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -295,8 +296,26 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 	if owner {
 		// The owner page gets the Share popover: the scopes of the daemon and the share calls.
 		opts.Share = &artifacts.HostShare{URL: "/artifacts/" + rec.LinkToken + "/shares", Version: n, Scopes: s.hostScopes()}
+		opts.Switch = s.switchOf(rec, live)
 	}
 	return s.host.ServeHost(w, r, cap, opts)
+}
+
+// switchOf gives the target of the Live control of an owner page: the live draft from a saved
+// version, the stable link from the draft. Empty hides the control when the target cannot show.
+func (s *Service) switchOf(rec Record, live bool) string {
+	stable := "/artifacts/" + rec.LinkToken
+	if live {
+		// With no saved version, the stable link goes back to the draft.
+		if len(rec.Versions) == 0 {
+			return ""
+		}
+		return stable
+	}
+	if _, err := os.Stat(s.draftDir(rec.ID)); err != nil {
+		return ""
+	}
+	return stable + "/live"
 }
 
 // stableRoute serves the host page of the latest version in place. A record with no version
