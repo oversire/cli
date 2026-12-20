@@ -1,6 +1,8 @@
 package hooks
 
 import (
+	"slices"
+
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/wire"
 )
@@ -37,4 +39,34 @@ func (s *Settings) Set(v wire.HookSettings) (wire.HookSettings, error) {
 	}
 	on := cfg.VerifyRedirect()
 	return wire.HookSettings{CIRedirect: v.CIRedirect, VerifyRedirect: &on}, nil
+}
+
+// Removed gives the harnesses whose hooks the user removed.
+func (s *Settings) Removed() ([]string, error) {
+	cfg, _, err := s.paths.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	return cfg.HooksRemoved(), nil
+}
+
+// SetRemoved records or clears the removal of the hooks of a harness. It keeps the other switches.
+func (s *Settings) SetRemoved(harness string, removed bool) error {
+	cfg, _, err := s.paths.LoadConfig()
+	if err != nil {
+		return err
+	}
+	list := cfg.HooksRemoved()
+	if slices.Contains(list, harness) == removed {
+		return nil
+	}
+	if cfg.Hooks == nil {
+		cfg.Hooks = &config.HooksConfig{}
+	}
+	if removed {
+		cfg.Hooks.Removed = append(slices.Clone(list), harness)
+	} else {
+		cfg.Hooks.Removed = slices.DeleteFunc(slices.Clone(list), func(n string) bool { return n == harness })
+	}
+	return s.paths.SaveConfig(cfg)
 }

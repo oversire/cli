@@ -240,3 +240,75 @@ func TestHooksStatusAsksTheDaemon(t *testing.T) {
 		t.Fatalf("%d %s", calls, s)
 	}
 }
+
+func TestHookCommandOpenCodeUsesConfig(t *testing.T) {
+	payload := `{"session_id":"ses_1","hook_event_name":"PreToolUse","tool_name":"shell","tool_input":{"command":"go test ./..."},"cwd":"/tmp"}`
+	for _, on := range []bool{true, false} {
+		c, out, _ := testCLI(t, payload)
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		cfg := config.Config{DataDir: t.TempDir(), Serve: &config.ServeConfig{Port: port}, Hooks: &config.HooksConfig{VerifyRedirect: &on}}
+		if err := c.paths.SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.hook(context.Background(), []string{"opencode"}); err != nil {
+			t.Fatal(err)
+		}
+		if on && !strings.Contains(out.String(), "oversire verify -- go test ./...") || !on && out.String() != "{}\n" {
+			t.Fatalf("verifyRedirect %v: stdout %q", on, out.String())
+		}
+	}
+}
+
+func TestHooksRemoveRecords(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	testExe(t, c)
+	if err := os.MkdirAll(filepath.Join(c.home, ".config", "opencode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(c.home, ".config", "opencode", "plugins", "oversire-hook.js")
+	restart := "OpenCode loads the plugin when a session starts. Restart the running sessions.\n"
+	run := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if err := c.hooks(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	removed := func() []string {
+		cfg, _, err := c.paths.LoadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.HooksRemoved()
+	}
+	if got := run("install", "--harness", "opencode"); !strings.Contains(got, "opencode installed") || !strings.HasSuffix(got, restart) {
+		t.Fatalf("install: %q", got)
+	}
+	if _, err := os.Stat(plugin); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("install", "--harness", "opencode"); strings.Contains(got, "Restart") {
+		t.Fatalf("a second install gave the note: %q", got)
+	}
+	run("remove", "--harness", "opencode")
+	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
+		t.Fatalf("the plugin stays: %v", err)
+	}
+	if got := removed(); len(got) != 1 || got[0] != "opencode" {
+		t.Fatalf("removed %v", got)
+	}
+	status := run("status")
+	if !strings.Contains(status, "opencode missing") || !strings.Contains(status, "You removed these hooks. The daemon does not install them again. Run `oversire hooks install --harness opencode` to add them.") {
+		t.Fatalf("status: %q", status)
+	}
+	if got := run("install", "--harness", "opencode"); !strings.HasSuffix(got, restart) {
+		t.Fatalf("install: %q", got)
+	}
+	if got := removed(); len(got) != 0 {
+		t.Fatalf("removed %v", got)
+	}
+}

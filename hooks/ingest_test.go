@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -355,5 +356,78 @@ func TestIngestTellsTheWatch(t *testing.T) {
 	}
 	if got := last(); !got.Equal(time.Unix(5000, 0)) {
 		t.Fatalf("spool: %v", got)
+	}
+}
+
+func TestIngestOpenCodeTurn(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	post := func(raw []byte) {
+		t.Helper()
+		if err := g.Ingest(context.Background(), "opencode", server.HookCall{Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh := func(command string) []byte {
+		in, _ := json.Marshal(map[string]string{"command": command})
+		raw := read(t, "payloads/opencode/PostToolUse-shell.json")
+		var p map[string]any
+		_ = json.Unmarshal(raw, &p)
+		p["tool_input"] = json.RawMessage(in)
+		b, _ := json.Marshal(p)
+		return b
+	}
+	post(read(t, "payloads/opencode/SessionStart.json"))
+	post(read(t, "payloads/opencode/UserPromptSubmit.json"))
+	post(sh("oversire verify -- go test ./..."))
+	post(sh("OVERSIRE_VERIFY=off go test ./..."))
+	post(read(t, "payloads/opencode/PostToolUse-edit.json"))
+	post(read(t, "payloads/opencode/Stop.json"))
+	post(read(t, "payloads/opencode/SessionEnd.json"))
+
+	cat, err := wire.LoadEventCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	var ended map[string]any
+	for _, d := range r.got {
+		if p := cat.Problems(d); len(p) > 0 {
+			t.Errorf("%s: %v", d.ID, p)
+		}
+		if d.Via != "hook" {
+			t.Errorf("%s via %q", d.ID, d.Via)
+		}
+		kinds = append(kinds, d.Kind)
+		if d.Kind == wire.KindTurnEnded {
+			_ = json.Unmarshal(d.Payload, &ended)
+		}
+	}
+	for _, k := range []string{wire.KindSessionStarted, wire.KindTurnStarted, wire.KindTurnEnded, wire.KindSessionEnded} {
+		if !slices.Contains(kinds, k) {
+			t.Errorf("no %s row in %v", k, kinds)
+		}
+	}
+	if ended["testsVerified"] != 1.0 || ended["testsLocal"] != 1.0 || ended["filesEdited"] != 1.0 || ended["tools"] != 3.0 {
+		t.Fatalf("turn.ended %v", ended)
+	}
+}
+
+func TestIngestOpenCode2Alias(t *testing.T) {
+	g, book, _, _ := newIngest(t)
+	raw := read(t, "payloads/opencode/UserPromptSubmit.json")
+	if err := g.Ingest(context.Background(), "opencode2", server.HookCall{Payload: raw}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := book.Get(cliOpenCode)
+	if !ok || got.Harness != "opencode2" || got.State != wire.PhaseWorking {
+		t.Fatalf("%+v", got)
+	}
+	for _, s := range NewInstaller("/h", testExe).WithFS(memFS{}).Status() {
+		if s.Name == "opencode2" {
+			t.Fatalf("status has %+v", s)
+		}
 	}
 }

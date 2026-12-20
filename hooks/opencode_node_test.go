@@ -1,0 +1,240 @@
+package hooks
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeExe records each payload that it gets on stdin and answers like the hook command.
+const fakeExe = `#!/bin/sh
+IN=$(cat)
+printf '%s\n' "$IN" >> "$LOG"
+case "$IN" in
+*slowcmd*) exec sleep 5 ;;
+*PreToolUse*"go test"*) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use verify"}}' ;;
+*) printf '%s\n' '{}' ;;
+esac
+`
+
+const driverHead = `
+import { appendFileSync, readFileSync, existsSync } from "node:fs";
+const plugin = (await import(process.env.PLUGIN)).default;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const lines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+async function until(n) {
+  for (let i = 0; i < 400 && lines().length < n; i++) await sleep(10);
+  return lines().length >= n;
+}
+function channel() {
+  const buf = [];
+  let wake = null;
+  return {
+    push(v) { buf.push(v); wake?.(); },
+    iter: { async *[Symbol.asyncIterator]() { for (;;) { if (buf.length) { yield buf.shift(); continue; } await new Promise((r) => { wake = r; }); wake = null; } } },
+  };
+}
+const tree = { R: "", C: "R" };
+function fake(chan, disposed) {
+  const reg = () => async (event, fn) => { hooks[event] = fn; return { dispose() { disposed.push(event); } }; };
+  return {
+    location: { directory: "/work" },
+    tool: { hook: reg() },
+    session: { hook: reg(), get: async ({ sessionID }) => ({ id: sessionID, parentID: tree[sessionID] || undefined }) },
+    event: { subscribe: () => chan.iter },
+  };
+}
+const hooks = {};
+`
+
+const gateDriver = driverHead + `
+const disposed = [];
+const ctx = fake(channel(), disposed);
+const dispose = await plugin.setup(ctx);
+const out = {};
+const before = async (cmd, id) => {
+  try { await hooks["execute.before"]({ tool: "shell", sessionID: "R", id, input: { command: cmd } }); return "resolved"; } catch (e) { return e.message; }
+};
+out.deny = await before("go test ./...", "c1");
+await hooks["execute.after"]({ tool: "shell", sessionID: "R", id: "c1", input: { command: "go test ./..." }, status: "error", error: new Error("x") });
+out.allow = await before("ls", "c2");
+await hooks["execute.after"]({ tool: "shell", sessionID: "R", id: "c2", input: { command: "ls" }, status: "completed", result: { content: [{ type: "text", text: "a.go" }] } });
+const t0 = Date.now();
+out.slow = await before("slowcmd", "c3");
+out.slowMs = Date.now() - t0;
+out.noop = typeof (await plugin.setup({})) === "function";
+await dispose();
+out.disposed = disposed;
+await until(4);
+out.lines = lines();
+console.log(JSON.stringify(out));
+`
+
+const missingDriver = driverHead + `
+const ctx = fake(channel(), []);
+await plugin.setup(ctx);
+let r = "resolved";
+try { await hooks["execute.before"]({ tool: "shell", sessionID: "R", id: "c1", input: { command: "go test ./..." } }); } catch (e) { r = e.message; }
+console.log(JSON.stringify({ r }));
+`
+
+const lifecycleDriver = driverHead + `
+const chan = channel();
+const ctx = fake(chan, []);
+const dispose = await plugin.setup(ctx);
+const ok = [];
+const step = async (n, fn) => { await fn(); ok.push(await until(n)); };
+await step(1, async () => chan.push({ type: "session.created", data: { sessionID: "R" } }));
+chan.push({ type: "session.created", data: { sessionID: "C", parentID: "R" } });
+await step(2, () => hooks.prompt({ sessionID: "R", prompt: { text: "hi" } }));
+await step(3, () => hooks["execute.before"]({ tool: "shell", sessionID: "R", id: "a", input: { command: "ls" } }));
+await step(4, () => hooks["execute.before"]({ tool: "shell", sessionID: "C", id: "b", input: { command: "ls" } }));
+await step(5, () => hooks["execute.after"]({ tool: "shell", sessionID: "R", id: "a", input: { command: "ls" }, status: "completed", result: { content: [{ type: "text", text: "x" }] } }));
+await step(6, () => hooks["execute.after"]({ tool: "edit", sessionID: "C", id: "b", input: { path: "/work/a.go" }, status: "completed", result: {} }));
+chan.push({ type: "session.status", data: { sessionID: "C", status: { type: "idle" } } });
+await step(7, async () => chan.push({ type: "session.status", data: { sessionID: "R", status: { type: "idle" } } }));
+chan.push({ type: "session.idle", data: { sessionID: "R" } });
+await step(8, async () => chan.push({ type: "session.deleted", data: { sessionID: "R" } }));
+await sleep(100);
+await dispose();
+console.log(JSON.stringify({ ok, lines: lines() }));
+`
+
+// runPlugin renders the plugin with the fake exe, runs the driver in node and gives its JSON output.
+func runPlugin(t *testing.T, exe, driver string, v any) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("node is not on PATH")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "oversire")
+	if exe == "" {
+		exe = fake
+	}
+	if err := os.WriteFile(fake, []byte(fakeExe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plug := filepath.Join(dir, "p.mjs")
+	if err := os.WriteFile(plug, openCodePlugin.render(exe, time.Second), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	drv := filepath.Join(dir, "driver.mjs")
+	if err := os.WriteFile(drv, []byte(driver), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, drv)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LOG=" + filepath.Join(dir, "log"), "PLUGIN=" + plug}
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("node: %v\n%s", err, stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("node timed out")
+	}
+	if err := json.Unmarshal(out.Bytes(), v); err != nil {
+		t.Fatalf("output %q: %v\n%s", out.String(), err, stderr.String())
+	}
+}
+
+func names(lines []map[string]any) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, l["hook_event_name"].(string))
+	}
+	return out
+}
+
+func TestOpenCodePluginGate(t *testing.T) {
+	var out struct {
+		Deny, Allow string
+		Slow        string
+		SlowMs      int
+		Noop        bool
+		Disposed    []string
+		Lines       []map[string]any
+	}
+	runPlugin(t, "", gateDriver, &out)
+	if out.Deny != "use verify" {
+		t.Errorf("deny: %q", out.Deny)
+	}
+	if out.Allow != "resolved" || out.Slow != "resolved" {
+		t.Errorf("allow %q slow %q", out.Allow, out.Slow)
+	}
+	if out.SlowMs < 900 || out.SlowMs > 4000 {
+		t.Errorf("the timeout took %d ms", out.SlowMs)
+	}
+	if !out.Noop {
+		t.Error("a context with no tool.hook must give a no-op disposer")
+	}
+	if len(out.Disposed) != 3 {
+		t.Errorf("disposed %v", out.Disposed)
+	}
+	// The gate calls and the post of the allowed call. The refused call has no post.
+	if got := strings.Join(names(out.Lines), " "); strings.Count(got, "PreToolUse") != 3 || strings.Count(got, "PostToolUse") != 1 {
+		t.Errorf("events %s", got)
+	}
+	first := out.Lines[0]
+	in, _ := first["tool_input"].(map[string]any)
+	if first["tool_name"] != "shell" || first["cwd"] != "/work" || first["session_id"] != "R" || in["command"] != "go test ./..." {
+		t.Errorf("first payload %v", first)
+	}
+}
+
+func TestOpenCodePluginExeMissing(t *testing.T) {
+	var out struct{ R string }
+	runPlugin(t, "/gone/oversire", missingDriver, &out)
+	if out.R != "resolved" {
+		t.Fatalf("a missing exe gave %q", out.R)
+	}
+}
+
+func TestOpenCodePluginLifecycle(t *testing.T) {
+	var out struct {
+		Ok    []bool
+		Lines []map[string]any
+	}
+	runPlugin(t, "", lifecycleDriver, &out)
+	for i, ok := range out.Ok {
+		if !ok {
+			t.Fatalf("step %d got no call in time", i+1)
+		}
+	}
+	want := "SessionStart UserPromptSubmit PreToolUse PreToolUse PostToolUse PostToolUse Stop SessionEnd"
+	if got := strings.Join(names(out.Lines), " "); got != want {
+		t.Fatalf("events\n got %s\nwant %s", got, want)
+	}
+	for i, l := range out.Lines {
+		if l["session_id"] != "R" {
+			t.Errorf("line %d: session_id %v", i, l["session_id"])
+		}
+		_, child := l["agent_id"]
+		if wantChild := i == 3 || i == 5; child != wantChild || (child && l["agent_id"] != "C") {
+			t.Errorf("line %d: agent_id %v", i, l["agent_id"])
+		}
+	}
+	if l := out.Lines[1]; l["prompt"] != "hi" {
+		t.Errorf("prompt %v", l)
+	}
+	post := out.Lines[5]
+	resp, _ := post["tool_response"].(map[string]any)
+	if post["tool_name"] != "edit" || resp["is_error"] != false {
+		t.Errorf("child post %v", post)
+	}
+}

@@ -234,6 +234,7 @@ type HookProblem string
 const (
 	HookExeMissing HookProblem = "exe-missing" // the hooks call a missing binary; Hooks is then outdated
 	HookStale      HookProblem = "stale"       // sessions ran, but no hook call came for 15 min
+	HookRemoved    HookProblem = "removed"     // the user removed these hooks; the daemon does not install them again
 )
 
 // HarnessHooks is the hook state of one harness. Exe is the missing binary with HookExeMissing.

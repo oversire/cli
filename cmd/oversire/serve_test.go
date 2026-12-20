@@ -54,7 +54,7 @@ func TestServeFeatures(t *testing.T) {
 	}
 	// The daemon must not touch the hooks of the user: it gets HOME and USERPROFILE (Windows) as dir, and its home override stops the hook upkeep.
 	settings := filepath.Join(dir, ".claude", "settings.json")
-	seed, err := hooks.Claude{}.Install(nil, func(h string) string { return hooks.Command("/gone/oversire", h) })
+	seed, err := hooks.Claude{}.Install(nil, "/gone/oversire")
 	if err != nil {
 		t.Fatal(err)
 	}

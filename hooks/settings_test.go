@@ -3,6 +3,7 @@ package hooks
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,5 +52,41 @@ func TestPutHookSettingsVerifyRedirect(t *testing.T) {
 	cfg, _, _ = config.Paths{Dir: dir}.LoadConfig()
 	if !cfg.CIRedirect() || cfg.VerifyRedirect() {
 		t.Fatalf("a missing verifyRedirect must keep the value: %+v", cfg)
+	}
+}
+
+func TestSettingsRemoved(t *testing.T) {
+	dir := t.TempDir()
+	s := NewSettings(config.Paths{Dir: dir})
+	if _, err := s.Set(wire.HookSettings{CIRedirect: false}); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		harness string
+		removed bool
+		want    []string
+	}{
+		{"opencode", true, []string{"opencode"}},
+		{"opencode", true, []string{"opencode"}},
+		{"omp", true, []string{"opencode", "omp"}},
+		{"opencode", false, []string{"omp"}},
+	} {
+		if err := s.SetRemoved(step.harness, step.removed); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Removed()
+		if err != nil || !slices.Equal(got, step.want) {
+			t.Fatalf("%+v: %v %v", step, got, err)
+		}
+	}
+	cfg, _, _ := config.Paths{Dir: dir}.LoadConfig()
+	if cfg.CIRedirect() || !slices.Equal(cfg.HooksRemoved(), []string{"omp"}) {
+		t.Fatalf("config %+v", cfg.Hooks)
+	}
+	if _, err := s.Set(wire.HookSettings{CIRedirect: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Removed(); !slices.Equal(got, []string{"omp"}) {
+		t.Fatalf("Set lost the record: %v", got)
 	}
 }

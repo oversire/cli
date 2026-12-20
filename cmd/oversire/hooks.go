@@ -21,14 +21,17 @@ import (
 )
 
 const hooksUsage = `Usage:
-  oversire hooks install [--harness claude,codex]   add or update the OverSire hooks in the agent configs
-  oversire hooks remove [--harness claude,codex]    remove only the OverSire hooks
+  oversire hooks install [--harness NAMES]          add or update the OverSire hooks in the agent configs
+  oversire hooks remove [--harness NAMES]           remove only the OverSire hooks
   oversire hooks status [--json]                    show the hook state of each harness
   oversire hooks ci-redirect [on|off]               show or set the refusal of gh and glab CI polls
   oversire hooks verify-redirect [on|off]           show or set the refusal of test and build commands
+  NAMES: claude, codex, opencode, omp (comma-separated)
 `
 
-func (c *cli) installer() *hooks.Installer { return hooks.NewInstaller(c.home, c.exe) }
+func (c *cli) installer() *hooks.Installer {
+	return hooks.NewInstaller(c.home, c.exe).WithRemoved(hooks.NewSettings(c.paths))
+}
 
 // hooks runs `oversire hooks <install|remove|status|ci-redirect|verify-redirect>`.
 func (c *cli) hooks(ctx context.Context, args []string) error {
@@ -52,11 +55,18 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 	i := c.installer()
 	switch sub {
 	case "install":
+		before := i.Status()
 		st, err := i.Install(names...)
 		if err != nil {
 			return err
 		}
-		return c.printHooks(st, c.hookSettings(), *asJSON)
+		if err := c.printHooks(st, c.hookSettings(), *asJSON); err != nil {
+			return err
+		}
+		if !*asJSON && newPlugin(before, st) {
+			fmt.Fprintln(c.out, "OpenCode loads the plugin when a session starts. Restart the running sessions.")
+		}
+		return nil
 	case "remove", "uninstall":
 		if err := i.Remove(names...); err != nil {
 			return err
@@ -70,6 +80,21 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 		return c.verifyRedirect(fs.Args())
 	}
 	return &exitError{2, fmt.Errorf("unknown hooks command %q\n\n%s", sub, hooksUsage)}
+}
+
+// newPlugin tells if the install made the hooks of a plugin harness (OpenCode): a running session does not load them.
+func newPlugin(before, after []wire.HarnessHooks) bool {
+	was := map[string]wire.HookState{}
+	for _, h := range before {
+		was[h.Name] = h.Hooks
+	}
+	for _, h := range after {
+		hs, ok := hooks.Lookup(h.Name)
+		if _, optional := hs.(hooks.Optional); ok && optional && h.Hooks == wire.HooksInstalled && was[h.Name] != wire.HooksInstalled {
+			return true
+		}
+	}
+	return false
 }
 
 // hookSettings reads the hook switches. A config that does not load gives the defaults.
@@ -162,6 +187,8 @@ func (c *cli) printHooks(st []wire.HarnessHooks, set wire.HookSettings, asJSON b
 			fmt.Fprintf(c.out, "         The hooks call %s, which is missing. Run `oversire hooks install`. The daemon also repairs this at start and each hour.\n", h.Exe)
 		case h.Problem == wire.HookStale:
 			fmt.Fprintf(c.out, "         No %s hook call for 15 min while %s sessions ran. The Verify gate does not run. Restart the sessions, or run `oversire hooks install`.\n", h.Name, h.Name)
+		case h.Problem == wire.HookRemoved:
+			fmt.Fprintf(c.out, "         You removed these hooks. The daemon does not install them again. Run `oversire hooks install --harness %s` to add them.\n", h.Name)
 		case h.Hooks == wire.HooksUntrusted:
 			fmt.Fprintf(c.out, "         Start %s and approve the new hooks when it asks. OverSire does not approve them for you.\n", h.Name)
 		case h.Hooks == wire.HooksOutdated:
@@ -219,11 +246,12 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 }
 
 // hooksHelp is the part of the main usage text for hooks.
-const hooksHelp = `  oversire hooks install [--harness claude,codex]      add or update the OverSire agent hooks
-  oversire hooks remove [--harness claude,codex]       remove only the OverSire agent hooks
+const hooksHelp = `  oversire hooks install [--harness NAMES]             add or update the OverSire agent hooks
+  oversire hooks remove [--harness NAMES]              remove only the OverSire agent hooks
   oversire hooks status [--json]                       show the hook state of each harness
   oversire hooks ci-redirect [on|off]                  show or set the refusal of gh and glab CI polls
   oversire hooks verify-redirect [on|off]              show or set the refusal of test and build commands
+                                                       NAMES: claude, codex, opencode, omp (comma-separated)
 `
 
 func init() {

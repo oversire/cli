@@ -153,3 +153,47 @@ func TestToolInputText(t *testing.T) {
 		t.Fatal("empty input")
 	}
 }
+
+const cliOpenCode = "cli:ses_2f9a1c7e5b0d"
+
+func TestOpenCodeMap(t *testing.T) {
+	cases := []struct {
+		file string
+		ok   bool
+		want view
+	}{
+		{"SessionStart", true, view{ID: cliOpenCode, Runtime: "cli", State: "done", Reason: "turnEnd"}},
+		{"UserPromptSubmit", true, view{ID: cliOpenCode, Runtime: "cli", State: "working", Reason: "", Prompt: "Add a health route."}},
+		{"PreToolUse-shell", true, view{ID: cliOpenCode, Runtime: "cli", State: "working", Reason: ""}},
+		{"PostToolUse-shell", true, view{ID: cliOpenCode, Runtime: "cli", State: "working", Reason: ""}},
+		{"PostToolUse-edit", true, view{ID: cliOpenCode, Runtime: "cli", State: "working", Reason: ""}},
+		{"PermissionRequest", true, view{ID: cliOpenCode, Runtime: "cli", State: "waiting", Reason: "permission", Tool: "Bash", ToolInput: "git push"}},
+		{"PreToolUse-question", true, view{ID: cliOpenCode, Runtime: "cli", State: "waiting", Reason: "question", Tool: "question",
+			ToolInput: `{"questions":[{"question":"Which database?","header":"Database","options":[{"label":"Postgres","description":""}]}]}`}},
+		{"PostToolUse-child", false, view{}},
+		{"Stop", true, view{ID: cliOpenCode, Runtime: "cli", State: "done", Reason: "turnEnd"}},
+		{"SessionEnd", true, view{ID: cliOpenCode, Runtime: "cli", State: none, Reason: none, End: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.file, func(t *testing.T) {
+			p, ok := OpenCode{}.Map(event(t, "opencode", c.file, wire.HookEnv{}))
+			if ok != c.ok {
+				t.Fatalf("ok = %v", ok)
+			}
+			if !ok {
+				return
+			}
+			fill(&c.want, appPath, none)
+			if got := viewOf(p); got != c.want {
+				t.Fatalf("\ngot  %+v\nwant %+v", got, c.want)
+			}
+			if *p.Harness != "opencode" || *p.HarnessSession != "ses_2f9a1c7e5b0d" {
+				t.Fatalf("identity: %+v", p)
+			}
+		})
+	}
+	p, _ := OpenCode{Agent: "opencode2"}.Map(event(t, "opencode", "Stop", wire.HookEnv{}))
+	if *p.Harness != "opencode2" {
+		t.Fatalf("alias: %s", *p.Harness)
+	}
+}

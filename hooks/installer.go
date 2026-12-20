@@ -21,6 +21,8 @@ type FS interface {
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
 	Executable(path string) bool
+	Remove(path string) error
+	IsDir(path string) bool
 }
 
 // OSFS writes through a temporary file and a rename, and keeps the mode of the old file.
@@ -32,6 +34,19 @@ func (OSFS) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
 func (OSFS) Executable(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0o111 != 0)
+}
+
+// Remove deletes the file. A missing file is no error.
+func (OSFS) Remove(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (OSFS) IsDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
 }
 
 func (OSFS) WriteFile(path string, data []byte) error {
@@ -49,6 +64,12 @@ func (OSFS) WriteFile(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
+// RemovedStore keeps the harnesses whose hooks the user removed. The daemon does not install them again.
+type RemovedStore interface {
+	Removed() ([]string, error)
+	SetRemoved(harness string, removed bool) error
+}
+
 // Installer adds and removes our entries in the hook configs of the harnesses. It never writes the Codex trust.
 type Installer struct {
 	home, exe string
@@ -56,9 +77,10 @@ type Installer struct {
 	fs        FS
 	watch     *Watch
 	events    EventAdder
+	removed   RemovedStore
 }
 
-// Repair is one harness that RefreshOutdated installed again. Reason is "outdated" or "exe-missing".
+// Repair is one harness that RefreshOutdated installed. Reason is "outdated", "exe-missing" or "added".
 // Exe is the missing binary, or "".
 type Repair struct {
 	Harness, Reason, Exe string
@@ -84,34 +106,89 @@ func (i *Installer) WithEvents(a EventAdder) *Installer {
 	return i
 }
 
+// WithRemoved keeps the record of the removed harnesses in r. nil turns it off.
+func (i *Installer) WithRemoved(r RemovedStore) *Installer {
+	i.removed = r
+	return i
+}
+
 // WithFS sets the file system, for tests.
 func (i *Installer) WithFS(f FS) *Installer {
 	i.fs = f
 	return i
 }
 
-func (i *Installer) command(harness string) string { return Command(i.exe, harness) }
-
-// Install adds or updates our entries. No names means all harnesses. It gives the status after the change.
+// Install adds or updates our entries. No names means all harnesses, but an Optional harness only when its agent is here.
+// It gives the status after the change.
 func (i *Installer) Install(names ...string) ([]wire.HarnessHooks, error) {
 	hs, err := i.pick(names)
 	if err != nil {
 		return nil, err
 	}
+	removed := i.removedSet()
 	for _, h := range hs {
-		if err := i.edit(h, func(cfg []byte) ([]byte, error) { return h.Install(cfg, i.command) }); err != nil {
+		if o, ok := h.(Optional); ok && len(names) == 0 && !i.fs.IsDir(o.AgentDir(i.home)) {
+			continue
+		}
+		if err := i.edit(h, func(cfg []byte) ([]byte, error) { return h.Install(cfg, i.exe) }); err != nil {
+			if errors.Is(err, ErrForeignFile) && len(names) == 0 {
+				continue
+			}
 			return nil, err
+		}
+		if removed[h.Name()] {
+			if err := i.removed.SetRemoved(h.Name(), false); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return i.Status(), nil
 }
 
+// removedSet gives the harnesses that the user removed.
+func (i *Installer) removedSet() map[string]bool {
+	out := map[string]bool{}
+	if i.removed == nil {
+		return out
+	}
+	list, _ := i.removed.Removed()
+	for _, n := range list {
+		out[n] = true
+	}
+	return out
+}
+
+// consented tells that the user uses the OverSire hooks: a harness that is not Optional has them.
+func (i *Installer) consented(st []wire.HarnessHooks) bool {
+	for _, s := range st {
+		h, ok := i.byName(s.Name)
+		if _, optional := h.(Optional); !ok || optional {
+			continue
+		}
+		if s.Hooks == wire.HooksInstalled || s.Hooks == wire.HooksOutdated || s.Hooks == wire.HooksUntrusted {
+			return true
+		}
+	}
+	return false
+}
+
+func (i *Installer) byName(name string) (Harness, bool) {
+	for _, h := range i.harnesses {
+		if h.Name() == name {
+			return h, true
+		}
+	}
+	return nil, false
+}
+
 // RefreshOutdated installs again the harnesses whose state is outdated: an old hook table or a missing binary.
 // So an update gets the new hook table, and the hooks call this binary again.
 // It skips a harness that needs the trust of the user (Codex): the user must approve the new entries there.
+// It also adds an Optional harness whose agent is on this machine, when the user uses the other hooks and did not remove it.
 func (i *Installer) RefreshOutdated() ([]Repair, error) {
 	var done []Repair
-	for _, st := range i.Status() {
+	status := i.Status()
+	for _, st := range status {
 		if st.Hooks != wire.HooksOutdated {
 			continue
 		}
@@ -129,6 +206,25 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 			done = append(done, r)
 			i.record(r)
 		}
+	}
+	if !i.consented(status) {
+		return done, nil
+	}
+	removed := i.removedSet()
+	for _, st := range status {
+		h, ok := i.byName(st.Name)
+		o, optional := h.(Optional)
+		if !ok || !optional || st.Hooks != wire.HooksMissing || removed[st.Name] || !i.fs.IsDir(o.AgentDir(i.home)) {
+			continue
+		}
+		if _, err := i.Install(st.Name); errors.Is(err, ErrForeignFile) {
+			continue
+		} else if err != nil {
+			return done, err
+		}
+		r := Repair{Harness: st.Name, Reason: "added"}
+		done = append(done, r)
+		i.record(r)
 	}
 	return done, nil
 }
@@ -157,18 +253,21 @@ func (i *Installer) record(r Repair) {
 	if i.events == nil {
 		return
 	}
-	why := "the hook table was old"
-	if r.Reason == string(wire.HookExeMissing) {
-		why = "the binary was missing"
+	summary := "Installed the " + r.Harness + " hooks again: the hook table was old"
+	switch r.Reason {
+	case string(wire.HookExeMissing):
+		summary = "Installed the " + r.Harness + " hooks again: the binary was missing"
+	case "added":
+		summary = "Installed the " + r.Harness + " hooks: the agent is on this machine and you use the OverSire hooks"
 	}
 	pl, _ := json.Marshal(map[string]string{"harness": r.Harness, "reason": r.Reason, "exe": i.exe})
 	now := time.Now()
 	i.events.Add("", wire.EventDraft{ID: "hooks:repaired:" + r.Harness + ":" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
 		Kind: wire.KindHooksRepaired, Via: "daemon", ActorType: wire.ActorSystem,
-		Summary: "Installed the " + r.Harness + " hooks again: " + why, Payload: pl})
+		Summary: summary, Payload: pl})
 }
 
-// Remove takes out only our entries. No names means all harnesses.
+// Remove takes out only our entries. No names means all harnesses. It records each harness as removed.
 func (i *Installer) Remove(names ...string) error {
 	hs, err := i.pick(names)
 	if err != nil {
@@ -176,23 +275,32 @@ func (i *Installer) Remove(names ...string) error {
 	}
 	for _, h := range hs {
 		path := h.ConfigPath(i.home)
-		if _, err := i.fs.ReadFile(path); errors.Is(err, fs.ErrNotExist) {
-			continue
+		if _, err := i.fs.ReadFile(path); !errors.Is(err, fs.ErrNotExist) {
+			if err := i.edit(h, h.Remove); err != nil {
+				return err
+			}
 		}
-		if err := i.edit(h, h.Remove); err != nil {
-			return err
+		if i.removed != nil {
+			if err := i.removed.SetRemoved(h.Name(), true); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// Status gives the hook state of each harness.
+// Status gives the hook state of each harness. An Optional harness is left out when its agent and its file are missing.
+// A missing harness that the user removed has the problem "removed".
 func (i *Installer) Status() []wire.HarnessHooks {
 	out := make([]wire.HarnessHooks, 0, len(i.harnesses))
+	removed := i.removedSet()
 	for _, h := range i.harnesses {
 		cfg, err := i.fs.ReadFile(h.ConfigPath(i.home))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			out = append(out, wire.HarnessHooks{Name: h.Name(), Hooks: wire.HooksMissing})
+			continue
+		}
+		if o, ok := h.(Optional); ok && err != nil && !i.fs.IsDir(o.AgentDir(i.home)) {
 			continue
 		}
 		var trust []byte
@@ -207,6 +315,8 @@ func (i *Installer) Status() []wire.HarnessHooks {
 					break
 				}
 			}
+		} else if removed[h.Name()] {
+			st.Problem = wire.HookRemoved
 		}
 		out = append(out, st)
 	}
@@ -225,6 +335,9 @@ func (i *Installer) edit(h Harness, change func([]byte) ([]byte, error)) error {
 	}
 	if bytes.Equal(out, cfg) {
 		return nil
+	}
+	if out == nil {
+		return i.fs.Remove(path)
 	}
 	return i.fs.WriteFile(path, out)
 }

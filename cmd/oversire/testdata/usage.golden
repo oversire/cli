@@ -7,8 +7,8 @@ Usage:
   oversire daemon status [--json]                      show the state (short form: oversire status)
   oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub (a runner or a reporter code)
   oversire hub pair - [--hub URL] [--name NAME]        read the code from stdin
-  oversire hooks install [--harness claude,codex]      add or update the OverSire agent hooks
-  oversire hooks remove [--harness claude,codex]       remove only the OverSire agent hooks
+  oversire hooks install [--harness NAMES]             add or update the OverSire agent hooks
+  oversire hooks remove [--harness NAMES]              remove only the OverSire agent hooks
   oversire hooks status [--json]                       show the hook state of each harness
   oversire hooks ci-redirect [on|off]                  show or set the refusal of gh and glab CI polls
   oversire hooks verify-redirect [on|off]              show or set the refusal of test and build commands

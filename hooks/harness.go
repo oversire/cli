@@ -17,7 +17,7 @@ import (
 type Harness interface {
 	Name() string
 	ConfigPath(home string) string
-	Install(cfg []byte, command func(harness string) string) ([]byte, error) // idempotent
+	Install(cfg []byte, exe string) ([]byte, error) // idempotent
 	Remove(cfg []byte) ([]byte, error)
 	Status(cfg []byte, codexTrust []byte) wire.HarnessHooks
 	Exes(cfg []byte) []string // the binaries that our hooks call
@@ -29,8 +29,28 @@ type Trusting interface {
 	TrustPath(home string) string
 }
 
+// Optional is a harness whose agent may not be on the machine. The Installer adds it only when AgentDir is a folder.
+type Optional interface {
+	AgentDir(home string) string
+}
+
 // Harnesses gives all supported harnesses.
-func Harnesses() []Harness { return []Harness{Claude{}, Codex{}} }
+func Harnesses() []Harness { return []Harness{Claude{}, Codex{}, OpenCode{}} }
+
+// Aliases gives the harnesses that have only a hook and an ingest, with no install.
+func Aliases() []Harness { return []Harness{OpenCode{Agent: "opencode2"}} }
+
+// Lookup finds a harness by name in Harnesses, then in Aliases.
+func Lookup(name string) (Harness, bool) {
+	for _, hs := range [][]Harness{Harnesses(), Aliases()} {
+		for _, h := range hs {
+			if h.Name() == name {
+				return h, true
+			}
+		}
+	}
+	return nil, false
+}
 
 // Claude hooks ~/.claude/settings.json.
 type Claude struct{}
@@ -55,8 +75,8 @@ func (Claude) Name() string { return "claude" }
 
 func (Claude) ConfigPath(home string) string { return filepath.Join(home, ".claude", "settings.json") }
 
-func (c Claude) Install(cfg []byte, command func(string) string) ([]byte, error) {
-	return claudeTable.install(cfg, command(c.Name()))
+func (c Claude) Install(cfg []byte, exe string) ([]byte, error) {
+	return claudeTable.install(cfg, Command(exe, c.Name()))
 }
 
 func (Claude) Remove(cfg []byte) ([]byte, error) { return claudeTable.remove(cfg) }
@@ -89,8 +109,8 @@ func (Codex) ConfigPath(home string) string { return filepath.Join(home, ".codex
 
 func (Codex) TrustPath(home string) string { return filepath.Join(home, ".codex", "config.toml") }
 
-func (c Codex) Install(cfg []byte, command func(string) string) ([]byte, error) {
-	return codexTable.install(cfg, command(c.Name()))
+func (c Codex) Install(cfg []byte, exe string) ([]byte, error) {
+	return codexTable.install(cfg, Command(exe, c.Name()))
 }
 
 func (Codex) Remove(cfg []byte) ([]byte, error) { return codexTable.remove(cfg) }

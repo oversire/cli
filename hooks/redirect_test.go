@@ -378,3 +378,78 @@ func TestSubagentCallInOpenTurnCounts(t *testing.T) {
 		t.Fatalf("rows %v", got)
 	}
 }
+
+// openCodePayload is a payload as the plugin sends it, with the OpenCode tool name.
+func openCodePayload(event, tool, command string) []byte {
+	in, _ := json.Marshal(map[string]string{"command": command})
+	b, _ := json.Marshal(map[string]any{"session_id": "ses_1", "cwd": "/tmp", "hook_event_name": event, "tool_name": tool, "tool_input": json.RawMessage(in)})
+	return b
+}
+
+func TestHookOpenCodeDeniesTests(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "go test ./...")), &out)
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") {
+		t.Fatalf("reason %q", r)
+	}
+	if got.Redirect != "verify" || !got.Redirected || readPayload(got.Payload).ToolName != "Bash" {
+		t.Fatalf("post %+v", got)
+	}
+}
+
+func TestHookOpenCodeFirstGateWins(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "gh run watch 9 && go test ./...")), &out)
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") || got.Redirect != "ci" {
+		t.Fatalf("reason %q post %+v", r, got)
+	}
+}
+
+func TestHookOpenCodeAllows(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "opencode", bytes.NewReader(openCodePayload("PreToolUse", "shell", "ls")), &out)
+	if out.String() != "{}\n" || got.Redirected || len(got.Payload) == 0 {
+		t.Fatalf("stdout %q post %+v", out.String(), got)
+	}
+}
+
+func TestHookOpenCode2Reply(t *testing.T) {
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "opencode2", bytes.NewReader(openCodePayload("PreToolUse", "bash", "go test ./...")), &out)
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire verify -- go test ./...") || got.Redirect != "verify" {
+		t.Fatalf("reason %q post %+v", r, got)
+	}
+}
+
+func TestIngestOpenCodeRefusalCounts(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	for _, c := range []server.HookCall{
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"UserPromptSubmit","prompt":"go"}`)},
+		{Payload: bashPayload("PreToolUse", "go test ./..."), Redirected: true, Redirect: "verify"},
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
+	} {
+		if err := g.Ingest(context.Background(), "opencode", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pl map[string]any
+	for _, d := range r.got {
+		if d.Kind == wire.KindTurnEnded {
+			_ = json.Unmarshal(d.Payload, &pl)
+		}
+	}
+	if pl["verifyRedirects"] != 1.0 || pl["tools"] != 1.0 {
+		t.Fatalf("payload %v", pl)
+	}
+}

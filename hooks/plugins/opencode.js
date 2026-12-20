@@ -1,0 +1,289 @@
+// : oversire-hook=__OVERSIRE_VERSION__ written by oversire hooks install. Do not edit.
+const OVERSIRE_EXE = __OVERSIRE_EXE__;
+const TIMEOUT_MS = __OVERSIRE_TIMEOUT_MS__;
+import { spawn } from "node:child_process";
+
+const HARNESS = process.env.ORCA_OPENCODE_AGENT === "opencode2" ? "opencode2" : "opencode";
+const SHELL_TOOLS = new Set(["shell", "bash", "Bash"]);
+const MAX_DEPTH = 8;
+const MAX_CACHE = 128;
+
+// call runs `oversire hook` for one payload. It gives the first stdout line as JSON, or null.
+function call(payload) {
+  return new Promise((resolve) => {
+    let child;
+    let timer;
+    let done = false;
+    let out = "";
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        child?.unref();
+        child?.stdout?.unref?.();
+        child?.stdin?.unref?.();
+      } catch {}
+      resolve(value);
+    };
+    const parse = (line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
+      }
+    };
+    try {
+      child = spawn(OVERSIRE_EXE, ["hook", HARNESS], { stdio: ["pipe", "pipe", "ignore"], env: process.env });
+      child.on("error", () => finish(null));
+      child.stdin.on("error", () => {});
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        const end = out.indexOf("\n");
+        if (end >= 0) finish(parse(out.slice(0, end)));
+      });
+      child.on("close", () => finish(parse(out.split("\n")[0])));
+      timer = setTimeout(() => {
+        finish(null);
+        try {
+          child.kill();
+        } catch {}
+      }, TIMEOUT_MS);
+      child.stdin.end(JSON.stringify(payload));
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+// One ordered queue sends the events that need no answer.
+let queue = Promise.resolve();
+function send(payload) {
+  queue = queue.then(() => call(payload)).catch(() => {});
+}
+
+// gate asks the Go gate about a shell call and throws its reason when it refuses.
+async function gate(sessionID, cwd, tool, input, extra = {}) {
+  if (!SHELL_TOOLS.has(tool) || typeof input?.command !== "string") return;
+  const reply = await call({
+    hook_event_name: "PreToolUse",
+    session_id: sessionID,
+    cwd,
+    tool_name: tool,
+    tool_input: input,
+    ...extra,
+  });
+  const out = reply?.hookSpecificOutput;
+  if (out?.permissionDecision === "deny") throw new Error(out.permissionDecisionReason);
+}
+
+function text(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part) => part?.type === "text" && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("\n");
+}
+
+async function setup(ctx) {
+  if (typeof ctx?.tool?.hook !== "function") return async () => {};
+
+  const parents = new Map();
+  const roots = new Map();
+  const refused = new Set();
+  const idle = new Set();
+  let model = "";
+  const baseDir = () => ctx.location?.directory || process.cwd();
+  const remember = (map, key, value) => {
+    if (map.size >= MAX_CACHE) map.delete(map.keys().next().value);
+    map.set(key, value);
+  };
+
+  async function parentOf(id) {
+    if (parents.has(id)) return parents.get(id);
+    try {
+      const reply = await ctx.session.get({ sessionID: id });
+      const record = reply?.data ?? reply;
+      if (record?.id !== id) return undefined;
+      remember(parents, id, record.parentID || "");
+      return record.parentID || "";
+    } catch {
+      return undefined;
+    }
+  }
+
+  // identify gives the root session and, for a child session, the child id.
+  async function identify(id) {
+    if (!id) return { session_id: "", agent_id: "" };
+    if (roots.has(id)) return roots.get(id);
+    let current = id;
+    let settled = true;
+    for (let step = 0; step < MAX_DEPTH; step++) {
+      const parent = await parentOf(current);
+      if (parent === undefined) {
+        settled = false;
+        break;
+      }
+      if (!parent) break;
+      current = parent;
+    }
+    const found = { session_id: current, agent_id: current === id ? "" : id };
+    if (settled) remember(roots, id, found);
+    return found;
+  }
+
+  function payload(name, who, cwd, fields) {
+    const out = { hook_event_name: name, session_id: who.session_id, cwd: cwd || baseDir(), ...fields };
+    if (who.agent_id) out.agent_id = who.agent_id;
+    if (model) out.model = model;
+    return out;
+  }
+
+  const regs = await Promise.all([
+    ctx.tool.hook("execute.before", async (c) => {
+      const tool = typeof c.tool === "string" ? c.tool : c.tool?.id;
+      const shell = SHELL_TOOLS.has(tool);
+      if (!shell && tool !== "question") return;
+      idle.delete(c.sessionID);
+      let who;
+      try {
+        who = await identify(c.sessionID);
+      } catch {
+        who = { session_id: c.sessionID, agent_id: "" };
+      }
+      const cwd = c.input?.workdir || baseDir();
+      if (!shell) {
+        send(payload("PreToolUse", who, cwd, { tool_name: tool, tool_input: c.input, tool_use_id: c.id }));
+        return;
+      }
+      try {
+        await gate(who.session_id, cwd, tool, c.input, {
+          ...(who.agent_id ? { agent_id: who.agent_id } : {}),
+          ...(model ? { model } : {}),
+          tool_use_id: c.id,
+        });
+      } catch (err) {
+        if (c.id) refused.add(c.id);
+        throw err;
+      }
+    }),
+    ctx.tool.hook("execute.after", async (c) => {
+      try {
+        const tool = typeof c.tool === "string" ? c.tool : c.tool?.id;
+        if (c.id && refused.delete(c.id)) return;
+        const who = await identify(c.sessionID);
+        idle.delete(c.sessionID);
+        const failed = c.status === "error";
+        send(
+          payload("PostToolUse", who, c.input?.workdir, {
+            tool_name: tool,
+            tool_input: c.input,
+            tool_use_id: c.id,
+            tool_response: {
+              stdout: failed ? "" : text(c.result?.content) || (typeof c.result?.output === "string" ? c.result.output : ""),
+              is_error: failed,
+              error: failed ? (c.error?.message ?? String(c.error ?? "")) : undefined,
+            },
+          }),
+        );
+      } catch {}
+    }),
+    ctx.session?.hook?.("prompt", async (p) => {
+      try {
+        const who = await identify(p?.sessionID);
+        if (who.agent_id) return;
+        idle.delete(p.sessionID);
+        send(payload("UserPromptSubmit", who, "", { prompt: p?.prompt?.text ?? p?.text ?? "" }));
+      } catch {}
+    }),
+  ]);
+
+  const controller = new AbortController();
+  (async () => {
+    for await (const input of ctx.event.subscribe({ signal: controller.signal })) {
+      if (controller.signal.aborted) break;
+      try {
+        await onEvent(input);
+      } catch {}
+    }
+  })().catch(() => {});
+
+  async function onEvent(input) {
+    const type = input?.type;
+    const data = input?.data ?? input?.properties ?? {};
+    const id = data.sessionID ?? data.info?.sessionID ?? data.info?.id;
+    if (type === "message.updated") {
+      const info = data.info;
+      if (info?.role === "assistant") model = info.modelID ?? info.model?.modelID ?? model;
+      return;
+    }
+    if (!id) return;
+    if (type === "session.created") {
+      const parent = data.parentID ?? data.info?.parentID ?? "";
+      remember(parents, id, parent);
+      if (parent) return;
+      const who = await identify(id);
+      send(payload("SessionStart", who, data.directory ?? data.info?.directory, { source: "startup" }));
+      return;
+    }
+    const who = await identify(id);
+    const root = !who.agent_id;
+    switch (type) {
+      case "permission.asked": {
+        const tool = data.permission ?? data.action ?? "";
+        const names = data.patterns ?? data.resources ?? [];
+        const key = SHELL_TOOLS.has(tool) ? "command" : "path";
+        send(payload("PermissionRequest", who, "", { tool_name: tool, tool_input: { [key]: names.join(" ") } }));
+        return;
+      }
+      case "session.status":
+        if (data.status?.type !== "idle") return;
+      // falls through
+      case "session.idle":
+      case "session.execution.succeeded":
+      case "session.execution.interrupted":
+        if (!root || idle.has(id)) return;
+        idle.add(id);
+        send(payload("Stop", who, "", { is_interrupt: type === "session.execution.interrupted" }));
+        return;
+      case "session.error":
+      case "session.execution.failed":
+        if (!root) return;
+        if (data.error?.name === "MessageAbortedError") {
+          if (idle.has(id)) return;
+          idle.add(id);
+          send(payload("Stop", who, "", { is_interrupt: true }));
+          return;
+        }
+        idle.add(id);
+        send(payload("StopFailure", who, "", {}));
+        return;
+      case "session.compacted":
+        if (root) send(payload("PreCompact", who, "", { trigger: "auto" }));
+        return;
+      case "session.deleted":
+        if (root) {
+          send(payload("SessionEnd", who, "", { reason: "other" }));
+          idle.delete(id);
+        }
+        roots.delete(id);
+        parents.delete(id);
+        return;
+    }
+  }
+
+  return async () => {
+    controller.abort();
+    for (const reg of regs) await reg?.dispose?.();
+  };
+}
+
+// The 1.x plugin API gives the gate only.
+function server(input) {
+  return {
+    "tool.execute.before": (i, o) => gate(i.sessionID, input?.directory, i.tool, o.args),
+  };
+}
+
+export default process.env.ORCA_OPENCODE_PLUGIN_API === "v1" ? server : { id: "oversire-hook", server, setup };

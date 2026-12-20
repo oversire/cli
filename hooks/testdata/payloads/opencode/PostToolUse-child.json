@@ -1,0 +1,15 @@
+{
+  "session_id": "ses_2f9a1c7e5b0d",
+  "cwd": "/Users/ada/Projects/app",
+  "agent_id": "ses_8a3d6e1f4c92",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_use_id": "call_4",
+  "tool_input": {
+    "command": "ls"
+  },
+  "tool_response": {
+    "stdout": "main.go",
+    "is_error": false
+  }
+}

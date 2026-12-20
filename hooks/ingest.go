@@ -45,7 +45,7 @@ type Ingest struct {
 // NewIngest takes all harnesses when hs is empty. questions can be nil.
 func NewIngest(book *sessions.Book, questions QuestionSink, hs ...Harness) *Ingest {
 	if len(hs) == 0 {
-		hs = Harnesses()
+		hs = append(Harnesses(), Aliases()...)
 	}
 	g := &Ingest{book: book, questions: questions, byName: map[string]Harness{}, clock: time.Now,
 		lastMessage: transcriptLastMessage, transcripts: map[string]string{}, asked: map[string]bool{}}

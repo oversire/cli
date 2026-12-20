@@ -16,8 +16,6 @@ var update = flag.Bool("update", false, "write the golden files")
 
 const testExe = "/usr/local/bin/oversire"
 
-func command(h string) string { return Command(testExe, h) }
-
 func read(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", path))
@@ -60,12 +58,12 @@ func TestClaudeInstallRemove(t *testing.T) {
 	if s := c.Status(orig, nil); s.Hooks != wire.HooksMissing {
 		t.Fatalf("status before: %s", s.Hooks)
 	}
-	got, err := c.Install(orig, command)
+	got, err := c.Install(orig, testExe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "claude/settings.installed.json", got)
-	again, err := c.Install(got, command)
+	again, err := c.Install(got, testExe)
 	if err != nil || !bytes.Equal(again, got) {
 		t.Fatalf("second install changed the file: %v", err)
 	}
@@ -88,7 +86,7 @@ func TestClaudeOutdated(t *testing.T) {
 	if s := (Claude{}).Status(old, nil); s.Hooks != wire.HooksOutdated {
 		t.Fatalf("status: %s", s.Hooks)
 	}
-	got, err := Claude{}.Install(old, command)
+	got, err := Claude{}.Install(old, testExe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +96,7 @@ func TestClaudeOutdated(t *testing.T) {
 }
 
 func TestClaudeEmptyConfig(t *testing.T) {
-	got, err := Claude{}.Install(nil, command)
+	got, err := Claude{}.Install(nil, testExe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +112,12 @@ func TestClaudeEmptyConfig(t *testing.T) {
 func TestCodexInstallRemove(t *testing.T) {
 	orig := read(t, "codex/hooks.json")
 	c := Codex{}
-	got, err := c.Install(orig, command)
+	got, err := c.Install(orig, testExe)
 	if err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "codex/hooks.installed.json", got)
-	if again, _ := c.Install(got, command); !bytes.Equal(again, got) {
+	if again, _ := c.Install(got, testExe); !bytes.Equal(again, got) {
 		t.Fatal("second install changed the file")
 	}
 	back, err := c.Remove(got)
@@ -162,6 +160,20 @@ func (m memFS) ReadFile(p string) ([]byte, error) {
 func (m memFS) WriteFile(p string, b []byte) error {
 	m[p] = b
 	return nil
+}
+
+func (m memFS) Remove(p string) error {
+	delete(m, p)
+	return nil
+}
+
+func (m memFS) IsDir(p string) bool {
+	for k := range m {
+		if strings.HasPrefix(k, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Executable is false only under /gone/.

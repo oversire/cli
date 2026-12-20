@@ -146,6 +146,16 @@ type HooksConfig struct {
 	CIRedirect *bool `json:"ciRedirect,omitempty"`
 	// VerifyRedirect turns the refusal of test and build commands on or off. nil is on.
 	VerifyRedirect *bool `json:"verifyRedirect,omitempty"`
+	// Removed lists the harnesses whose hooks the user removed. The daemon does not install them again.
+	Removed []string `json:"removed,omitempty"`
+}
+
+// HooksRemoved gives the harnesses whose hooks the user removed.
+func (c Config) HooksRemoved() []string {
+	if c.Hooks == nil {
+		return nil
+	}
+	return c.Hooks.Removed
 }
 
 // CIRedirect tells if the hooks refuse gh and glab CI polls. The default is on.

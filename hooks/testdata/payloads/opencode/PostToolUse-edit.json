@@ -1,0 +1,16 @@
+{
+  "session_id": "ses_2f9a1c7e5b0d",
+  "cwd": "/Users/ada/Projects/app",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_use_id": "call_2",
+  "tool_input": {
+    "file_path": "/Users/ada/Projects/app/main.go",
+    "oldString": "a",
+    "newString": "b"
+  },
+  "tool_response": {
+    "stdout": "Edit applied.",
+    "is_error": false
+  }
+}

@@ -24,7 +24,7 @@ type Watch struct {
 // NewWatch takes all harnesses when hs is empty.
 func NewWatch(now func() time.Time, hs ...Harness) *Watch {
 	if len(hs) == 0 {
-		hs = Harnesses()
+		hs = append(Harnesses(), Aliases()...)
 	}
 	w := &Watch{calls: map[string]time.Time{}, unhooked: map[string]time.Time{}, names: map[string]bool{}, now: now}
 	for _, h := range hs {

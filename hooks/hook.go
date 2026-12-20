@@ -65,6 +65,9 @@ type NamedGate struct {
 	Gate Gate
 }
 
+// Normalizing is a harness whose payloads need a change before the gates read them: Claude tool names.
+type Normalizing interface{ Normalize(payload []byte) []byte }
+
 // Denying is a harness that can refuse a PreToolUse call.
 type Denying interface{ Deny(reason string) []byte }
 
@@ -121,6 +124,11 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
 	valid := len(data) <= MaxPayload && json.Valid(data)
+	if hs, ok := Lookup(harness); ok && valid {
+		if n, ok := hs.(Normalizing); ok {
+			data = n.Normalize(data)
+		}
+	}
 	reply, redirect, approval := h.reply(harness, data, valid)
 	_, _ = out.Write(reply)
 	if !valid {
@@ -148,10 +156,7 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 // reply gives the stdout of the hook: a deny for a refused PreToolUse call, an allow for an approved PermissionRequest,
 // else the normal reply of the harness. redirect is the name of the gate that refused, or "".
 func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redirect string, approval *wire.HookApproval) {
-	for _, hs := range Harnesses() {
-		if hs.Name() != harness {
-			continue
-		}
+	if hs, ok := Lookup(harness); ok {
 		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
 			if p := readPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {

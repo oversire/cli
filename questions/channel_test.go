@@ -464,6 +464,17 @@ func TestHookFormOpensAndCloses(t *testing.T) {
 	}
 }
 
+func TestQuestionChannelIgnoresOpenCodeQuestion(t *testing.T) {
+	r := newRig(t)
+	r.session(wire.PhaseWaiting, "question", "")
+	data := []byte(`{"session_id":"ses_1","cwd":"/w","hook_event_name":"PreToolUse","tool_name":"question","tool_use_id":"call_3",` +
+		`"tool_input":{"questions":[{"question":"Which database?","header":"Database","options":[{"label":"Postgres","description":""}]}]}}`)
+	r.ch.OnHook(hooks.Event{Harness: "opencode", Name: "PreToolUse", Payload: data, At: t0.Add(time.Second), Session: pane})
+	if qs := r.ch.Open(); len(qs) != 0 {
+		t.Fatalf("a form opened: %+v", qs)
+	}
+}
+
 func TestHookFormStaysAfterItsPermissionRequest(t *testing.T) {
 	r := newRig(t)
 	r.session(wire.PhaseWaiting, "AskUserQuestion", "")
