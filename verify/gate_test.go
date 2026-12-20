@@ -224,7 +224,7 @@ func TestMatchAtWrapper(t *testing.T) {
 		{"bash scripts/test.changed.sh", main, "oversire verify -- bash scripts/test.changed.sh"},
 		{"sh -x scripts/test.changed.sh", main, "oversire verify -- sh -x scripts/test.changed.sh"},
 		{"cd main && scripts/test.changed.sh", parent, "oversire verify -- scripts/test.changed.sh"},
-		{filepath.Join(main, "scripts", "test.changed.sh"), parent, "oversire verify -- " + filepath.Join(main, "scripts", "test.changed.sh")},
+		{filepath.ToSlash(filepath.Join(main, "scripts", "test.changed.sh")), parent, "oversire verify -- " + filepath.ToSlash(filepath.Join(main, "scripts", "test.changed.sh"))},
 		{"../scripts/test.changed.sh", filepath.Join(main, "internal"), "oversire verify -- ../scripts/test.changed.sh"},
 		{"scripts/test.changed.sh", linked, "oversire verify -- scripts/test.changed.sh"},
 		{"FOO=1 scripts/test.changed.sh 2>&1 | tail", main, "oversire verify -- scripts/test.changed.sh"},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -116,7 +117,7 @@ func TestWrapperSyncWrites(t *testing.T) {
 	if len(w.Dirs) != 1 || !slices.Equal(w.For(common), []string{"scripts/test.changed.sh"}) || w.Dirs[common].Repo != "o/r" {
 		t.Fatalf("written %+v", w)
 	}
-	if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(file); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("mode %v %v", st, err)
 	}
 	set.mu.Lock()
