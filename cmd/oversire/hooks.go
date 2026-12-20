@@ -218,7 +218,7 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 		_, _ = io.Copy(io.Discard, c.in)
 		return nil
 	}
-	port, spool, home := config.DefaultPort, "", ""
+	port, spool, home, data := config.DefaultPort, "", "", ""
 	ciOn, verifyOn := true, true
 	if c.paths.Dir != "" {
 		cfg, _, err := c.paths.LoadConfig()
@@ -226,7 +226,8 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 			port = cfg.ServeOrDefault().ListenPort()
 			ciOn, verifyOn = cfg.CIRedirect(), cfg.VerifyRedirect()
 		}
-		if data, err := cfg.Data(); err == nil {
+		if d, err := cfg.Data(); err == nil {
+			data = d
 			spool, home = hooks.SpoolPath(data), filepath.Join(data, "visor")
 		}
 	}
@@ -236,7 +237,11 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 		h.Gates = append(h.Gates, hooks.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
 	}
 	if verifyOn {
-		h.Gates = append(h.Gates, hooks.NamedGate{Name: "verify", Gate: verify.NewGate(os.Getenv)})
+		g := verify.NewGate(os.Getenv)
+		if data != "" {
+			g.WithWrappers(func() verify.Wrappers { return verify.LoadWrappers(verify.WrappersPath(data)) })
+		}
+		h.Gates = append(h.Gates, hooks.NamedGate{Name: "verify", Gate: g})
 	}
 	if c.paths.Dir != "" {
 		h.Approver = approve.NewApprover(c.paths, os.Getenv)

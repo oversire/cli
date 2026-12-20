@@ -29,6 +29,7 @@ var (
 const (
 	maxJobs       = 50
 	maxPins       = 32
+	maxWrappers   = 32
 	keepRevisions = 100
 	keepSuspects  = 35 * 24 * time.Hour
 )
@@ -500,12 +501,35 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 	if s.Pins, err = normalizePins(s.Pins); err != nil {
 		return s, fmt.Errorf("%w %s", ErrInvalid, err)
 	}
+	if s.Wrappers, err = normalizeWrappers(s.Wrappers); err != nil {
+		return s, fmt.Errorf("%w %s", ErrInvalid, err)
+	}
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}
 	}
 	now := b.now().UTC()
 	s.UpdatedAt = &now
 	return s, b.saveSettings(s)
+}
+
+// normalizeWrappers cleans each path and gives the list sorted with no duplicates. An empty list is nil.
+func normalizeWrappers(paths []string) ([]string, error) {
+	if len(paths) > maxWrappers {
+		return nil, fmt.Errorf("Give at most %d test scripts.", maxWrappers)
+	}
+	var out []string
+	for _, p := range paths {
+		c := path.Clean(strings.TrimSpace(p))
+		switch {
+		case strings.TrimSpace(p) == "":
+			return nil, errors.New("A test script has an empty path.")
+		case path.IsAbs(c) || c == "." || c == ".." || strings.HasPrefix(c, "../"):
+			return nil, fmt.Errorf("The test script %q must be a path from the repo root.", p)
+		}
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // normalizePins checks each pin and gives the list as name@version, sorted by tool. An empty list is nil.

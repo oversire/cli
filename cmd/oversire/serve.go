@@ -542,7 +542,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	broker.OnRunEnd = attestor.OnRunEnd
 	gitRows.OnPush(attestor.OnPush)
 	hookInstaller := verify.NewHookInstaller(verify.NewGit(), c.log)
-	mapRoutes.SettingsSet = hookInstaller.Poke
+	wrapperSync := verify.NewWrapperSync(verify.NewGit(), verify.WrappersPath(data), c.log)
+	mapRoutes.SettingsSet = func() { hookInstaller.Poke(); wrapperSync.Poke() }
 	pushModes := func(ctx context.Context, repo string) (wire.VerifyPushCheck, error) {
 		s, err := verifyHome.RepoSettings(ctx, repo)
 		return s.PushCheck, err
@@ -582,6 +583,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
+		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
 	if logins != nil {

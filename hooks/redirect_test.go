@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestHookDeniesCIPoll(t *testing.T) {
 // stubGate refuses each Bash call that has the word.
 type stubGate string
 
-func (g stubGate) Refuse(tool string, input json.RawMessage) (string, bool) {
+func (g stubGate) Refuse(_, tool string, input json.RawMessage) (string, bool) {
 	return "refused by " + string(g), tool == "Bash" && strings.Contains(string(input), "go test")
 }
 
@@ -440,6 +441,54 @@ func TestIngestOpenCodeRefusalCounts(t *testing.T) {
 		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
 	} {
 		if err := g.Ingest(context.Background(), "opencode", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pl map[string]any
+	for _, d := range r.got {
+		if d.Kind == wire.KindTurnEnded {
+			_ = json.Unmarshal(d.Payload, &pl)
+		}
+	}
+	if pl["verifyRedirects"] != 1.0 || pl["tools"] != 1.0 {
+		t.Fatalf("payload %v", pl)
+	}
+}
+
+func TestTurnEndedCountsWrapperRedirect(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{".git", "scripts"} {
+		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := verify.Wrappers{Dirs: map[string]verify.WrapperRepo{filepath.Join(repo, ".git"): {Repo: "o/r", Paths: []string{"scripts/test.changed.sh"}}}}
+	h, got := postSpy(t)
+	h.Gates = []NamedGate{{"verify", verify.NewGate(func(string) string { return "" }).WithWrappers(func() verify.Wrappers { return list })}}
+	run := func(raw string) []byte {
+		in, _ := json.Marshal(map[string]string{"command": raw})
+		b, _ := json.Marshal(map[string]any{"session_id": "s1", "cwd": repo, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": json.RawMessage(in)})
+		var out bytes.Buffer
+		h.Run(context.Background(), "claude", bytes.NewReader(b), &out)
+		return b
+	}
+	payload := run("scripts/test.changed.sh --deps")
+	if !got.Redirected || got.Redirect != "verify" {
+		t.Fatalf("post %+v", got)
+	}
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	for _, c := range []server.HookCall{
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"UserPromptSubmit","prompt":"go"}`)},
+		{Payload: payload, Redirected: true, Redirect: "verify"},
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
+	} {
+		if err := g.Ingest(context.Background(), "claude", c); err != nil {
 			t.Fatal(err)
 		}
 	}

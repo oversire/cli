@@ -56,7 +56,7 @@ type Approver interface {
 
 // Gate decides if a tool call is refused. ciredirect.Gate and verify.Gate implement it.
 type Gate interface {
-	Refuse(tool string, input json.RawMessage) (reason string, refused bool)
+	Refuse(cwd, tool string, input json.RawMessage) (reason string, refused bool)
 }
 
 // NamedGate is a Gate with the name that the refusal carries ("ci" or "verify").
@@ -160,7 +160,7 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
 			if p := readPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {
-					if reason, refused := g.Gate.Refuse(p.ToolName, p.ToolInput); refused {
+					if reason, refused := g.Gate.Refuse(p.Cwd, p.ToolName, p.ToolInput); refused {
 						return d.Deny(reason), g.Name, nil
 					}
 				}

@@ -10,6 +10,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -169,13 +171,15 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.SetOutput(new(strings.Builder))
 	repoFlag := fs.String("repo", "", "")
 	push := fs.String("push-check", "", "")
-	var covers, uncovers, envs, links, pins, unpins stringList
+	var covers, uncovers, envs, links, pins, unpins, wraps, unwraps stringList
 	fs.Var(&covers, "cover", "")
 	fs.Var(&uncovers, "uncover", "")
 	fs.Var(&envs, "env", "")
 	fs.Var(&links, "link", "")
 	fs.Var(&pins, "pin", "")
 	fs.Var(&unpins, "unpin", "")
+	fs.Var(&wraps, "wrap", "")
+	fs.Var(&unwraps, "unwrap", "")
 	prepare := fs.String("prepare", "", "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
@@ -191,6 +195,12 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.Visit(func(f *flag.Flag) { prepareSet = prepareSet || f.Name == "prepare" })
 	if prepareSet && strings.TrimSpace(*prepare) == "" {
 		return verifyUsageErr()
+	}
+	if wraps, err = c.repoRelatives(ctx, wraps); err != nil {
+		return &exitError{exitVerifyUsage, err}
+	}
+	if unwraps, err = c.repoRelatives(ctx, unwraps); err != nil {
+		return &exitError{exitVerifyUsage, err}
 	}
 	repo, err := c.ciRepo(ctx, *repoFlag)
 	if err != nil {
@@ -209,7 +219,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.Visit(func(*flag.Flag) { changed = true })
 	if changed {
 		if err := applyRepoFlags(&s, repoFlags{push: wire.VerifyPushCheck(*push), covers: covers, uncovers: uncovers, envs: envs, links: links,
-			pins: pins, unpins: unpins, prepare: strings.TrimSpace(*prepare)}); err != nil {
+			pins: pins, unpins: unpins, wraps: wraps, unwraps: unwraps, prepare: strings.TrimSpace(*prepare)}); err != nil {
 			return &exitError{exitVerifyUsage, err}
 		}
 		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
@@ -243,19 +253,23 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if len(s.Pins) > 0 {
 		fmt.Fprintf(c.out, "  pins %s\n", strings.Join(s.Pins, ", "))
 	}
+	if len(s.Wrappers) > 0 {
+		fmt.Fprintf(c.out, "  wrappers %s\n", strings.Join(s.Wrappers, ", "))
+	}
 	return nil
 }
 
 // repoFlags are the values of the flags of `verify repo` that change the settings. A zero field changes nothing.
 type repoFlags struct {
-	push                                        wire.VerifyPushCheck
-	covers, uncovers, envs, links, pins, unpins []string
-	prepare                                     string
+	push                                                        wire.VerifyPushCheck
+	covers, uncovers, envs, links, pins, unpins, wraps, unwraps []string
+	prepare                                                     string
 }
 
 // applyRepoFlags changes s. --cover JOB=[DIR:]CMD adds a command to a job, --uncover JOB removes the job,
 // --env and --link replace their lists, and "--link none" clears the links. --prepare sets the prepare command, and "none" clears it.
 // --pin TOOL@VERSION sets the pin of a tool, --unpin TOOL removes it, and "--pin none" clears the pins.
+// --wrap PATH adds a test script (paths are from the repo root), "--wrap none" clears the list, and --unwrap PATH removes a script.
 func applyRepoFlags(s *wire.VerifyRepoSettings, f repoFlags) error {
 	if f.push != "" {
 		s.PushCheck = f.push
@@ -301,10 +315,69 @@ func applyRepoFlags(s *wire.VerifyRepoSettings, f repoFlags) error {
 		return err
 	}
 	s.Pins = pins
+	if slices.Contains(f.wraps, "none") {
+		s.Wrappers = nil
+	}
+	for _, w := range f.wraps {
+		if w != "none" && !slices.Contains(s.Wrappers, w) {
+			s.Wrappers = append(s.Wrappers, w)
+		}
+	}
+	for _, w := range f.unwraps {
+		s.Wrappers = slices.DeleteFunc(s.Wrappers, func(x string) bool { return x == w })
+	}
 	if s.Jobs == nil {
 		s.Jobs = []wire.VerifyJobCover{}
 	}
 	return nil
+}
+
+// repoRelatives gives each path as a slash path from the repo root. "none" stays as it is. A missing file gives a warning.
+func (c *cli) repoRelatives(ctx context.Context, paths []string) ([]string, error) {
+	g := c.gitDir()
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "none" {
+			out = append(out, p)
+			continue
+		}
+		rel, err := repoRelative(ctx, g, p)
+		if err != nil {
+			return nil, err
+		}
+		abs := p
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(g.dir, abs)
+		}
+		if _, err := os.Stat(abs); err != nil {
+			fmt.Fprintf(c.stderr(), "Warning: %s does not exist.\n", p)
+		}
+		out = append(out, rel)
+	}
+	return out, nil
+}
+
+// repoRelative gives p as a slash path from the root of the git repo of g. A bare name is a path in the folder of g.
+func repoRelative(ctx context.Context, g gitDir, p string) (string, error) {
+	root, err := g.run(ctx, g.dir, "rev-parse", "--show-toplevel")
+	if err != nil || root == "" {
+		return "", errors.New("Run this command in a git folder, to give the test script as a path of the repo.")
+	}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	wd := g.dir
+	if r, err := filepath.EvalSymlinks(wd); err == nil {
+		wd = r
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(wd, p)
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(p))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("The path %q is not in the repo %s.", p, root)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // applyPins reads the --pin values in order: "none" clears the list, TOOL@VERSION sets the pin of that tool.

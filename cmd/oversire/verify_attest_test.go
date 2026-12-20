@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -295,6 +298,84 @@ func TestApplyPins(t *testing.T) {
 		}
 	}
 	if _, err := applyPins(nil, []string{"node@22"}, nil); err == nil || !strings.Contains(err.Error(), "needs an exact version") {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyRepoWrap(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	errOut := &strings.Builder{}
+	c.errOut = errOut
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.git = func(_ context.Context, _ string, args ...string) (string, error) {
+		if strings.Join(args, " ") == "rev-parse --show-toplevel" {
+			return root, nil
+		}
+		return "", errors.New("unexpected git call")
+	}
+	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		s := stored
+		s.Repo = r.URL.Query().Get("repo")
+		_ = json.NewEncoder(w).Encode(s)
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		var s wire.VerifyRepoSettings
+		_ = json.NewDecoder(r.Body).Decode(&s)
+		stored = s
+		_ = json.NewEncoder(w).Encode(stored)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	run := func(wd string, args ...string) error {
+		c.wd = wd
+		return c.verify(context.Background(), append([]string{"repo", "--repo", "o/r"}, args...))
+	}
+	if err := run(root, "--wrap", "scripts/x.sh"); err != nil || !slices.Equal(stored.Wrappers, []string{"scripts/x.sh"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if !strings.Contains(errOut.String(), "does not exist") {
+		t.Fatalf("no warning: %q", errOut)
+	}
+	if !strings.Contains(out.String(), "  wrappers scripts/x.sh") {
+		t.Fatal(out.String())
+	}
+	// A subfolder: the path is relative to the folder. The same script is not added twice.
+	if err := run(filepath.Join(root, "sub"), "--wrap", "../scripts/x.sh", "--wrap", "t.sh"); err != nil ||
+		!slices.Equal(stored.Wrappers, []string{"scripts/x.sh", "sub/t.sh"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run(root, "--unwrap", "sub/t.sh"); err != nil || !slices.Equal(stored.Wrappers, []string{"scripts/x.sh"}) {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run(root, "--push-check", "block"); err != nil || len(stored.Wrappers) != 1 {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run(root, "--wrap", "none"); err != nil || len(stored.Wrappers) != 0 {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	stored.Wrappers = []string{"scripts/keep.sh"}
+	if err := run(filepath.Join(root, "sub"), "--wrap", "../../x.sh"); vExit(t, err) != exitVerifyUsage || stored.Wrappers[0] != "scripts/keep.sh" {
+		t.Fatalf("%v %+v", err, stored)
+	}
+}
+
+func TestVerifyRepoWrapNoGit(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	c.git = func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("not a git repository")
+	}
+	err := c.verify(context.Background(), []string{"repo", "--repo", "o/r", "--wrap", "x.sh"})
+	if vExit(t, err) != exitVerifyUsage {
 		t.Fatal(err)
 	}
 }

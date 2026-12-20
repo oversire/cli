@@ -8,7 +8,7 @@ type Gate struct{ rules Rules }
 func NewGate() *Gate { return &Gate{} }
 
 // Refuse gives the reason for a Bash call that polls CI. Another tool, or a bad input, is not refused.
-func (g *Gate) Refuse(tool string, input json.RawMessage) (reason string, refused bool) {
+func (g *Gate) Refuse(_, tool string, input json.RawMessage) (reason string, refused bool) {
 	if tool != "Bash" {
 		return "", false
 	}

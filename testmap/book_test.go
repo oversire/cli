@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -196,5 +197,32 @@ func TestBookSettingsPins(t *testing.T) {
 	var body string
 	if err := b.db.QueryRow(`SELECT body FROM settings WHERE repo = ?`, "o/m").Scan(&body); err != nil || strings.Contains(body, "pins") {
 		t.Fatalf("%s %v", body, err)
+	}
+}
+
+func TestPutSettingsWrappers(t *testing.T) {
+	b := openBook(t)
+	got, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Wrappers: []string{"./scripts/x.sh", "a/../scripts/b.sh", "scripts/x.sh"}}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"scripts/b.sh", "scripts/x.sh"}; !slices.Equal(got.Wrappers, want) {
+		t.Fatalf("wrappers %v", got.Wrappers)
+	}
+	back, err := b.Settings("o/m")
+	if err != nil || !slices.Equal(back.Wrappers, got.Wrappers) {
+		t.Fatalf("%+v %v", back, err)
+	}
+	many := make([]string, 33)
+	for i := range many {
+		many[i] = fmt.Sprintf("s%d.sh", i)
+	}
+	for _, bad := range [][]string{{"/abs"}, {"../x"}, {".."}, {""}, {"."}, {"a/../../x"}, many} {
+		if _, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Wrappers: bad}, human); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	if _, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", Wrappers: many[:32]}, human); err != nil {
+		t.Fatal(err)
 	}
 }

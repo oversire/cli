@@ -5,6 +5,7 @@ package verify
 import (
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -23,11 +24,28 @@ type Redirect struct {
 
 // Match finds the first test or build command in a shell line.
 // A line that does not parse never matches. A command whose program is oversire never matches.
-func Match(command string) (Redirect, bool) {
+func Match(command string) (Redirect, bool) { return MatchAt(command, "", Wrappers{}) }
+
+// MatchAt is Match, and it also finds the test scripts of w. cwd is the folder where the line starts.
+func MatchAt(command, cwd string, w Wrappers) (Redirect, bool) {
+	return matchAt(command, cwd, func() Wrappers { return w })
+}
+
+// matchAt calls load at most one time, and only when a command can be a script.
+func matchAt(command, cwd string, load func() Wrappers) (Redirect, bool) {
 	cmds, ok := shellcmd.Split(command)
 	if !ok {
 		return Redirect{}, false
 	}
+	var w *Wrappers
+	wrappers := func() Wrappers {
+		if w == nil {
+			l := load()
+			w = &l
+		}
+		return *w
+	}
+	dir, known := cwd, cwd != ""
 	for _, c := range cmds {
 		prog, escaped := shellcmd.Program(shellcmd.WithoutRedirects(c), Escape)
 		if escaped || len(prog) == 0 {
@@ -35,11 +53,22 @@ func Match(command string) (Redirect, bool) {
 		}
 		args := make([]string, len(prog))
 		quoted := make([]string, len(prog))
-		for i, w := range prog {
-			args[i], quoted[i] = w.Text, shellcmd.Quote(w.Text)
+		for i, pw := range prog {
+			args[i], quoted[i] = pw.Text, shellcmd.Quote(pw.Text)
 		}
 		name := path.Base(args[0])
-		if name == "oversire" || !heavy(name, args[1:]) {
+		if name == "cd" {
+			dir, known = cdTo(dir, known, prog[1:])
+			continue
+		}
+		if name == "oversire" {
+			continue
+		}
+		if !heavy(name, args[1:]) {
+			if known && wrapped(args, dir, wrappers) {
+				rep := "oversire verify -- " + strings.Join(quoted, " ")
+				return Redirect{Command: strings.Join(quoted, " "), Replacement: rep, Reason: reason(rep)}, true
+			}
 			continue
 		}
 		quoted[0] = name
@@ -49,6 +78,74 @@ func Match(command string) (Redirect, bool) {
 		return r, true
 	}
 	return Redirect{}, false
+}
+
+// cdTo gives the folder after a cd command. A word that the shell expands makes the folder unknown.
+func cdTo(dir string, known bool, args []shellcmd.Word) (string, bool) {
+	if len(args) != 1 || strings.ContainsAny(args[0].Text, "$~`") || strings.HasPrefix(args[0].Text, "-") {
+		return "", false
+	}
+	x := args[0].Text
+	switch {
+	case filepath.IsAbs(x):
+		return filepath.Clean(x), true
+	case known:
+		return filepath.Join(dir, x), true
+	}
+	return "", false
+}
+
+// wrapped tells if the command runs a test script of the repo, directly or through bash, sh or zsh.
+func wrapped(args []string, dir string, wrappers func() Wrappers) bool {
+	script := args[0]
+	switch path.Base(script) {
+	case "bash", "sh", "zsh":
+		script = ""
+		for i := 1; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "--":
+			case a == "-o" || a == "+o":
+				i++
+			case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c"):
+				return false
+			case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
+			default:
+				script = a
+			}
+			if script != "" {
+				break
+			}
+		}
+		if script == "" {
+			return false
+		}
+	default:
+		if !strings.Contains(script, "/") {
+			return false
+		}
+	}
+	if strings.ContainsAny(script, "$~`") {
+		return false
+	}
+	abs := script
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(dir, abs)
+	}
+	abs = filepath.Clean(abs)
+	real, ok := realDir(filepath.Dir(abs))
+	if !ok {
+		return false
+	}
+	root, common, ok := gitRoot(real)
+	if !ok {
+		return false
+	}
+	if c, err := filepath.EvalSymlinks(common); err == nil {
+		common = c
+	}
+	rel, err := filepath.Rel(root, filepath.Join(real, filepath.Base(abs)))
+	return err == nil && slices.Contains(wrappers().For(common), filepath.ToSlash(rel))
 }
 
 // Use tells how a shell line runs a test or build command.
@@ -237,12 +334,21 @@ func runnerAction(p []string) (string, bool) {
 }
 
 // Gate refuses the shell calls that run tests or builds. It implements hooks.Gate.
-type Gate struct{ getenv func(string) string }
+type Gate struct {
+	getenv func(string) string
+	load   func() Wrappers
+}
 
 func NewGate(getenv func(string) string) *Gate { return &Gate{getenv: getenv} }
 
+// WithWrappers makes the gate refuse the test scripts that load lists. The gate calls load at most one time for a call.
+func (g *Gate) WithWrappers(load func() Wrappers) *Gate {
+	g.load = load
+	return g
+}
+
 // Refuse gives the reason for a Bash call that runs a test or build command. Another tool, or a bad input, is not refused.
-func (g *Gate) Refuse(tool string, input json.RawMessage) (reason string, refused bool) {
+func (g *Gate) Refuse(cwd, tool string, input json.RawMessage) (reason string, refused bool) {
 	if tool != "Bash" || g.getenv != nil && g.getenv("OVERSIRE_VERIFY") == "off" {
 		return "", false
 	}
@@ -252,7 +358,11 @@ func (g *Gate) Refuse(tool string, input json.RawMessage) (reason string, refuse
 	if json.Unmarshal(input, &in) != nil {
 		return "", false
 	}
-	if r, ok := Match(in.Command); ok {
+	load := g.load
+	if load == nil {
+		load = func() Wrappers { return Wrappers{} }
+	}
+	if r, ok := matchAt(in.Command, cwd, load); ok {
 		return r.Reason, true
 	}
 	if skips, escaped := SkipsHooks(in.Command); skips && !escaped {

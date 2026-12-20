@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -310,5 +312,40 @@ func TestHooksRemoveRecords(t *testing.T) {
 	}
 	if got := removed(); len(got) != 0 {
 		t.Fatalf("removed %v", got)
+	}
+}
+
+func TestHookCommandRefusesWrapper(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, "scripts")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"scripts/test.changed.sh --deps"},"cwd":` +
+		strconv.Quote(repo) + `}`
+	for _, on := range []bool{true, false} {
+		c, out, _ := testCLI(t, payload)
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		data := t.TempDir()
+		list := verify.Wrappers{Dirs: map[string]verify.WrapperRepo{filepath.Join(repo, ".git"): {Repo: "o/r", Paths: []string{"scripts/test.changed.sh"}}}}
+		if err := config.WriteJSON(verify.WrappersPath(data), list); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Config{DataDir: data, Serve: &config.ServeConfig{Port: port}, Hooks: &config.HooksConfig{VerifyRedirect: &on}}
+		if err := c.paths.SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.hook(context.Background(), []string{"claude"}); err != nil {
+			t.Fatal(err)
+		}
+		if on && !strings.Contains(out.String(), "oversire verify -- scripts/test.changed.sh --deps") || !on && out.String() != "{}\n" {
+			t.Fatalf("verifyRedirect %v: stdout %q", on, out.String())
+		}
 	}
 }
