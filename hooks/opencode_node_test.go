@@ -109,6 +109,12 @@ console.log(JSON.stringify({ ok, lines: lines() }));
 // runPlugin renders the plugin with the fake exe, runs the driver in node and gives its JSON output.
 func runPlugin(t *testing.T, exe, driver string, v any) {
 	t.Helper()
+	runPluginOf(t, openCodePlugin, exe, driver, v)
+}
+
+// runPluginOf is runPlugin for any plugin.
+func runPluginOf(t *testing.T, p plugin, exe, driver string, v any) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil || runtime.GOOS == "windows" {
 		t.Skip("node is not on PATH")
@@ -122,7 +128,7 @@ func runPlugin(t *testing.T, exe, driver string, v any) {
 		t.Fatal(err)
 	}
 	plug := filepath.Join(dir, "p.mjs")
-	if err := os.WriteFile(plug, openCodePlugin.render(exe, time.Second), 0o644); err != nil {
+	if err := os.WriteFile(plug, p.render(exe, time.Second), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	drv := filepath.Join(dir, "driver.mjs")

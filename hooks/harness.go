@@ -35,7 +35,7 @@ type Optional interface {
 }
 
 // Harnesses gives all supported harnesses.
-func Harnesses() []Harness { return []Harness{Claude{}, Codex{}, OpenCode{}} }
+func Harnesses() []Harness { return []Harness{Claude{}, Codex{}, OpenCode{}, OMP{}} }
 
 // Aliases gives the harnesses that have only a hook and an ingest, with no install.
 func Aliases() []Harness { return []Harness{OpenCode{Agent: "opencode2"}} }
