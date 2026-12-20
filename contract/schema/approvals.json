@@ -14,8 +14,20 @@
       "description": "A group of risky commands that always wait for the user when the group is on. push: push and release (also npm publish and cargo publish). deploy. merge. deleteWork: delete work. system: system changes. secrets.",
       "enum": ["push", "deploy", "merge", "deleteWork", "system", "secrets"]
     },
+    "AfterLimitSettings": {
+      "description": "Resume a session after a usage limit of its provider.",
+      "type": "object",
+      "properties": {
+        "on": { "type": "boolean" },
+        "waitSec": { "description": "The wait after the reset.", "enum": [30, 60, 300] },
+        "text": { "description": "The text that the daemon sends. One line.", "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\n\\r]+$" },
+        "cap": { "description": "The resumes in a row.", "enum": [1, 3, 5] }
+      },
+      "required": ["on", "waitSec", "text", "cap"],
+      "additionalProperties": false
+    },
     "ApprovalSettings": {
-      "description": "The body of GET and PUT /v1/approvals/settings. The defaults: autoApprove false; worktreeBash and worktreeEdits on, testsBuilds and allBash off; all alwaysAsk groups on; keepGoing off, afterSec 120, reply \"Yes, continue.\", limit 3. A PUT with an old revision gives 409 with the current settings.",
+      "description": "The body of GET and PUT /v1/approvals/settings. The defaults: autoApprove false; worktreeBash and worktreeEdits on, testsBuilds and allBash off; all alwaysAsk groups on; keepGoing off, afterSec 120, reply \"Yes, continue.\", limit 3; afterLimit on, waitSec 60, text \"continue\", cap 3. A PUT with an old revision gives 409 with the current settings.",
       "type": "object",
       "properties": {
         "revision": { "description": "Grows with each change. A PUT must send the revision that it read.", "type": "integer", "minimum": 0 },
@@ -56,7 +68,8 @@
           },
           "required": ["on", "afterSec", "reply", "limit"],
           "additionalProperties": false
-        }
+        },
+        "afterLimit": { "description": "Resume a session after a usage limit. Absent: the defaults on, waitSec 60, text \"continue\", cap 3.", "$ref": "#/$defs/AfterLimitSettings" }
       },
       "required": ["revision", "autoApprove", "rules", "alwaysAsk", "keepGoing"],
       "additionalProperties": false

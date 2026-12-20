@@ -1,0 +1,21 @@
+{
+  "seq": 612,
+  "id": "limit:work:CAR-32:1797788643:planned:1797789000",
+  "at": "2026-12-20T17:20:00Z",
+  "seenAt": "2026-12-20T17:20:01Z",
+  "kind": "session.resume_planned",
+  "item": "OVERSIRE-1036",
+  "parentItem": "OVERSIRE-1035",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:CAR-32",
+  "actorType": "human",
+  "actor": "flarco",
+  "via": "app",
+  "summary": "Resume planned at 2026-12-20T17:50:00Z",
+  "payload": {
+    "resumeAt": "2026-12-20T17:50:00Z",
+    "by": "at"
+  }
+}

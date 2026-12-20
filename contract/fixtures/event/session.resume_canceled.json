@@ -1,0 +1,21 @@
+{
+  "seq": 613,
+  "id": "limit:work:CAR-32:1797788643:canceled",
+  "at": "2026-12-20T17:22:00Z",
+  "seenAt": "2026-12-20T17:22:01Z",
+  "kind": "session.resume_canceled",
+  "item": "OVERSIRE-1036",
+  "parentItem": "OVERSIRE-1035",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:CAR-32",
+  "actorType": "system",
+  "actor": "auto-resume",
+  "via": "daemon",
+  "summary": "Resume canceled: you sent a prompt",
+  "payload": {
+    "reason": "prompt",
+    "resetsAt": "2026-12-20T17:44:03Z"
+  }
+}

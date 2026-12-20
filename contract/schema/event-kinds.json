@@ -5301,6 +5301,151 @@
         "additionalProperties": false,
         "required": []
       }
+    },
+    {
+      "kind": "session.limited",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the provider, the reset time and the resume plan",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resumeAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resume": {
+            "enum": [
+              "planned",
+              "unknownReset",
+              "outOfRange",
+              "off",
+              "stopped"
+            ]
+          },
+          "inRow": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cap": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "resume"
+        ]
+      }
+    },
+    {
+      "kind": "session.resumed",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the reset time and the resume try",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "inRow": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cap": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waitedSec": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "inRow"
+        ]
+      }
+    },
+    {
+      "kind": "session.resume_planned",
+      "domain": "system",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the planned resume time and who planned it",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "resumeAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "enum": [
+              "now",
+              "at"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "resumeAt"
+        ]
+      }
+    },
+    {
+      "kind": "session.resume_canceled",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "why the planned resume was canceled and the reset time",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "enum": [
+              "prompt",
+              "off",
+              "sessionEnd",
+              "failed"
+            ]
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ]
+      }
     }
   ]
 }

@@ -3,7 +3,7 @@
   "$id": "https://oversire.dev/contract/daemon.json",
   "title": "OverSire daemon",
   "description": "The HTTP API of the oversire daemon on a machine, and the group of the machines of one user. Events use provider-event.json (kind session), the home store uses store.json and work orders use work-order.json.",
-  "x-oversire-schema": 2,
+  "x-oversire-schema": 3,
   "$defs": {
     "Date": { "type": "string", "format": "date-time" },
     "MachineName": {
@@ -13,8 +13,8 @@
     },
     "DaemonRole": { "description": "Open set.", "enum": ["serve", "runner"] },
     "SessionPhase": {
-      "description": "The same values as AgentSession.Phase.",
-      "enum": ["starting", "working", "waiting", "done", "failed"]
+      "description": "The same values as AgentSession.Phase. limited: the session stopped at a usage limit of its provider. `limit` tells the reset.",
+      "enum": ["starting", "working", "waiting", "done", "failed", "limited"]
     },
     "SessionView": {
       "description": "How a client shows a session. chat: the turns from agent-wire. terminal: the agent CLI in a terminal. Open set.",
@@ -34,6 +34,22 @@
         "inRow": { "description": "The Keep going replies in a row, with no answer of the user between them.", "type": "integer", "minimum": 0 }
       },
       "required": ["keepGoing"],
+      "additionalProperties": false
+    },
+    "SessionLimit": {
+      "description": "A usage limit of the provider of a session, and the plan to resume it. resume: planned: the daemon resumes at resumeAt. unknownReset: the error has no reset time. outOfRange: the reset time is past or too far ahead. off: auto-resume is off or the session switch is off. stopped: the cap of resumes in a row is reached. sent: the plugin sent the text. failed: the resume did not go through.",
+      "type": "object",
+      "properties": {
+        "provider": { "description": "The harness provider id, for example zai-coding-plan.", "type": "string" },
+        "code": { "description": "The vendor code, for example 1308.", "type": "string" },
+        "message": { "description": "The vendor text.", "type": "string", "maxLength": 300 },
+        "resetsAt": { "description": "The reset time. Absent: the reset time is not known.", "$ref": "#/$defs/Date" },
+        "resume": { "enum": ["planned", "unknownReset", "outOfRange", "off", "stopped", "sent", "failed"] },
+        "resumeAt": { "description": "Only with planned.", "$ref": "#/$defs/Date" },
+        "inRow": { "description": "Resumes in a row.", "type": "integer", "minimum": 0 },
+        "cap": { "description": "The cap of resumes in a row.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["resume", "inRow", "cap"],
       "additionalProperties": false
     },
     "DaemonSession": {
@@ -67,7 +83,8 @@
         "overseer": { "description": "LaunchRequest.overseer of the start: the session id of the Claude session that oversees this session.", "type": "string", "minLength": 1, "maxLength": 200 },
         "account": { "description": "The AgentAccount id of the session (agent-account.json). Absent: the daemon does not know the account yet, or the harness gives no account.", "$ref": "agent-account.json#/$defs/AgentAccountID" },
         "definedAccount": { "description": "LaunchRequest.definedAccount of the start: the defined account (store.json AgentAccountDef id). Absent for a session that OverSire did not start, or an agent with no account.", "$ref": "store.json#/$defs/AgentAccountDefID" },
-        "auto": { "description": "The auto-approve and Keep going state of the session (approvals.json). Absent: the daemon has no data for the session.", "$ref": "#/$defs/SessionAuto" }
+        "auto": { "description": "The auto-approve and Keep going state of the session (approvals.json). Absent: the daemon has no data for the session.", "$ref": "#/$defs/SessionAuto" },
+        "limit": { "description": "The usage limit of the session and the resume plan. Absent: the session did not stop at a usage limit.", "$ref": "#/$defs/SessionLimit" }
       },
       "required": ["id", "machine", "runtime", "harness", "cwd", "state", "stateSince", "updatedAt", "sources"],
       "additionalProperties": false
@@ -213,7 +230,7 @@
         "home": { "description": "The home machine of the group.", "$ref": "#/$defs/MachineName" },
         "device": { "description": "The device id of the credential of the call.", "type": "string" },
         "update": { "$ref": "#/$defs/UpdateStatus" },
-        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), app-open (the loopback routes GET /v1/app, PUT /v1/app/settings and POST /v1/app/open, AppOpenState), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all).", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), app-open (the loopback routes GET /v1/app, PUT /v1/app/settings and POST /v1/app/open, AppOpenState), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all), usage-limit (the phase limited, DaemonSession.limit, ?schema=3 on the session routes, POST /v1/sessions/{id}/resume, afterLimit settings).", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "listen": {
           "type": "object",
           "properties": {

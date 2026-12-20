@@ -1,0 +1,24 @@
+{
+  "seq": 611,
+  "id": "limit:work:CAR-32:1797788643:resumed:1",
+  "at": "2026-12-20T17:45:04Z",
+  "seenAt": "2026-12-20T17:45:05Z",
+  "kind": "session.resumed",
+  "item": "OVERSIRE-1036",
+  "parentItem": "OVERSIRE-1035",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:CAR-32",
+  "actorType": "system",
+  "actor": "auto-resume",
+  "via": "hook",
+  "summary": "Usage limit, resumed after 61 s",
+  "payload": {
+    "resetsAt": "2026-12-20T17:44:03Z",
+    "inRow": 1,
+    "cap": 3,
+    "waitedSec": 61,
+    "text": "continue"
+  }
+}

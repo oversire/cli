@@ -1,0 +1,32 @@
+{
+  "revision": 7,
+  "updatedAt": "2026-12-13T09:30:00Z",
+  "updatedBy": "app@mbp",
+  "autoApprove": true,
+  "rules": {
+    "worktreeBash": true,
+    "worktreeEdits": true,
+    "testsBuilds": true,
+    "allBash": true
+  },
+  "alwaysAsk": {
+    "push": true,
+    "deploy": true,
+    "merge": true,
+    "deleteWork": true,
+    "system": false,
+    "secrets": true
+  },
+  "keepGoing": {
+    "on": true,
+    "afterSec": 300,
+    "reply": "Yes, continue.",
+    "limit": 0
+  },
+  "afterLimit": {
+    "on": false,
+    "waitSec": 300,
+    "text": "go on",
+    "cap": 1
+  }
+}

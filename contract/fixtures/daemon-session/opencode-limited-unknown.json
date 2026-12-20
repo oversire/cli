@@ -1,0 +1,25 @@
+{
+  "id": "cli:openai-9a2c",
+  "machine": "mini",
+  "runtime": "cli",
+  "harness": "opencode",
+  "cwd": "/Users/dev/code/carromator",
+  "repo": "fritz/carromator",
+  "branch": "main",
+  "state": "limited",
+  "stateSince": "2026-12-20T15:10:00Z",
+  "updatedAt": "2026-12-20T15:10:00Z",
+  "sources": [
+    "hook"
+  ],
+  "key": "work:CAR-32",
+  "model": "gpt-5",
+  "limit": {
+    "provider": "openai",
+    "code": "rate_limit_exceeded",
+    "message": "You have reached your usage limit.",
+    "resume": "unknownReset",
+    "inRow": 0,
+    "cap": 3
+  }
+}

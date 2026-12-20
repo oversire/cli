@@ -1,0 +1,26 @@
+{
+  "seq": 610,
+  "id": "limit:work:CAR-32:1797788643:limited:0",
+  "at": "2026-12-20T17:05:00Z",
+  "seenAt": "2026-12-20T17:05:01Z",
+  "kind": "session.limited",
+  "item": "OVERSIRE-1036",
+  "parentItem": "OVERSIRE-1035",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "session": "work:CAR-32",
+  "actorType": "system",
+  "actor": "auto-resume",
+  "via": "hook",
+  "summary": "Usage limit of zai-coding-plan, resume planned at 2026-12-20T17:45:03Z",
+  "payload": {
+    "provider": "zai-coding-plan",
+    "code": "1308",
+    "resetsAt": "2026-12-20T17:44:03Z",
+    "resumeAt": "2026-12-20T17:45:03Z",
+    "resume": "planned",
+    "inRow": 0,
+    "cap": 3
+  }
+}

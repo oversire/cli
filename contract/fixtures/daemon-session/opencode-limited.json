@@ -1,0 +1,27 @@
+{
+  "id": "cli:zai-5f6a",
+  "machine": "mini",
+  "runtime": "cli",
+  "harness": "opencode",
+  "cwd": "/Users/dev/code/carromator",
+  "repo": "fritz/carromator",
+  "branch": "main",
+  "state": "limited",
+  "stateSince": "2026-12-20T14:56:40Z",
+  "updatedAt": "2026-12-20T14:56:40Z",
+  "sources": [
+    "hook"
+  ],
+  "key": "work:CAR-32",
+  "model": "glm-5.4",
+  "limit": {
+    "provider": "zai-coding-plan",
+    "code": "1308",
+    "message": "Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03",
+    "resetsAt": "2026-12-20T17:44:03Z",
+    "resume": "planned",
+    "resumeAt": "2026-12-20T17:45:03Z",
+    "inRow": 0,
+    "cap": 3
+  }
+}
