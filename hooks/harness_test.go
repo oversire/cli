@@ -169,7 +169,7 @@ func (m memFS) Remove(p string) error {
 
 func (m memFS) IsDir(p string) bool {
 	for k := range m {
-		if strings.HasPrefix(k, p+"/") {
+		if strings.HasPrefix(k, p+string(filepath.Separator)) {
 			return true
 		}
 	}
