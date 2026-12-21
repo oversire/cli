@@ -19,7 +19,7 @@ func TestBodyRendersEachVerb(t *testing.T) {
 			t.Errorf("main body has no %q", want)
 		}
 	}
-	if len(s.Verbs()) != 10 {
+	if len(s.Verbs()) != 11 {
 		t.Fatalf("verbs %v", s.Verbs())
 	}
 	for _, v := range s.Verbs() {
@@ -59,8 +59,78 @@ func TestBodyRendersEachVerb(t *testing.T) {
 	if !strings.Contains(nb, "- Epic:") || !strings.Contains(nb, "oversire epic add") {
 		t.Error("new has no epic step")
 	}
+	ab, _ := s.Body("autopilot", c)
+	for _, want := range []string{"oversire autopilot on --dry-run", "oversire autopilot pause", "Click Turn on"} {
+		if !strings.Contains(ab, want) {
+			t.Errorf("autopilot body has no %q", want)
+		}
+	}
+	if strings.Contains(ab, "{{") {
+		t.Error("autopilot body has an unrendered template action")
+	}
 	if !strings.Contains(main, "oversire project north-star") {
 		t.Error("main has no north star command")
+	}
+}
+
+// The autopilot body shows the dry run before the turn-on (OVERSIRE-1103).
+func TestAutopilotBodyRunsDryRunFirst(t *testing.T) {
+	b, err := NewSkill().Body("autopilot", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dry := strings.Index(b, "`oversire autopilot on --dry-run`")
+	on := strings.Index(b, "Run `oversire autopilot on`")
+	if dry < 0 || on < 0 {
+		t.Fatalf("dry run at %d, turn-on at %d in\n%s", dry, on, b)
+	}
+	if dry > on {
+		t.Fatalf("the dry run (%d) comes after the turn-on (%d)", dry, on)
+	}
+}
+
+// In pull request mode, autopilot refuses to turn on: the body stops before the dry run (OVERSIRE-1103).
+func TestAutopilotBodyStopsInPRMode(t *testing.T) {
+	b, err := NewSkill().Body("autopilot", reviewCtx("pr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(b, "Autopilot refuses to turn on for this project")
+	if i < 0 {
+		t.Fatalf("no refusal text in\n%s", b)
+	}
+	for _, step := range []string{"oversire autopilot on --dry-run", "Run `oversire autopilot on`", "## 4. The dry run"} {
+		if j := strings.Index(b[i:], step); j >= 0 {
+			t.Errorf("the PR body has %q after the refusal", step)
+		}
+	}
+	if strings.Contains(b, "{{") {
+		t.Error("the PR body has an unrendered template action")
+	}
+}
+
+// The main body maps the plain words of the user to autopilot (OVERSIRE-1103).
+func TestMainBodyMapsAutoMode(t *testing.T) {
+	b, err := NewSkill().Body("", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"auto mode, work on this project", "pause autopilot", "pause all projects", "`autopilot [PROJECT]`"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("main body has no %q", want)
+		}
+	}
+}
+
+func TestAutopilotBodyPausesAll(t *testing.T) {
+	b, err := NewSkill().Body("autopilot", Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"oversire autopilot pause --all", "oversire autopilot resume --all", "oversire autopilot off"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("autopilot body has no %q", want)
+		}
 	}
 }
 

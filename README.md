@@ -1663,7 +1663,7 @@ The layout:
 
 ## Ticket skill
 
-The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker tickets in the agent session: `/oversire new|epic|plan|work|delegate|ship|done`. Plain words ("create a ticket") also start it.
+The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker tickets in the agent session: `/oversire new|epic|plan|work|delegate|ship|done|autopilot`. Plain words ("create a ticket") also start it.
 
 - `oversire ticket skill --install` writes `~/.claude/skills/oversire/SKILL.md` (`--harness codex` writes `~/.codex/skills/oversire/SKILL.md`). The file is thin: it loads the body with `` !`oversire ticket skill` ``.
 - The body is in `ticket/skill/*.md`, embedded in the binary. Thus `oversire update` makes the skill fresh. Each run of `oversire ticket skill` also rewrites an old installed file that has the OverSire mark.
@@ -1677,6 +1677,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 - The skill prints a Review line in `This session`: the mode of the project (`local`, `pr` or unknown) and the base branch. In PR mode, `work`, `ship`, `delegate`, `done` and `sweep` use the pull request steps. In `sweep`, the table has a `PR` column.
 - `sweep` reads the facts from the daemon, the ledger and git. Each session row has `self: true` when it is the session of the caller (the `SELF` column in the table). The agent adds the Plane state, sorts the items into buckets and asks one time for each bucket. It does not merge. `stop` ends only the sessions of the `orca` and `oversire` runtimes. It refuses the session of the caller (`--force` overrides only that check).
 - `ship` plans (when the spec is thin), works, hands off, merges with `oversire review merge --sub-items --remove-group`, and runs `done`. It never pushes. It stops only for open design decisions, a failed test, a merge conflict, or a merge refusal outside its group.
+- `autopilot` runs `oversire autopilot on --dry-run`, shows the plan, and runs `oversire autopilot on`. The app asks for a yes. After the yes the session can end. Pause and off run at once.
 - `delegate` starts a background Overseer (model sonnet) with a fixed prompt. The Overseer drives a worker through `oversire worker` (see "Workers"): `worker start`, then `worker wait --timeout 8m` in a loop, then one action for each wake. It gives back `READY: ...` or `BLOCKED: ...`. `done` runs `oversire worker stop`, and `oversire ticket done` packs the turns of the worker as `<KEY>-worker-turns` beside the transcript.
 - The skill uses `oversire item`, `oversire project` and `oversire intake` for each tracker (Plane and Big Timer). It uses `oversire vendor run` for the list and delete of attachments. The CLI makes no tracker calls.
 - `TestSkillCommandsExist` fails when the body names an `oversire` command that is not in the usage.
