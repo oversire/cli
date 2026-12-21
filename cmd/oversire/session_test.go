@@ -746,3 +746,37 @@ func TestSessionStartIn(t *testing.T) {
 		t.Fatal("the usage does not name --in")
 	}
 }
+
+// OVERSIRE-1077: --model picks the model of the agent of one start.
+func TestSessionStartModel(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	}
+	ctx := context.Background()
+	args := []string{"session", "start", "OVERSIRE-12", "--agent", "orca:opencode", "--model", "opencode-go/deepseek-v4.1-flash"}
+	if err := c.dispatch(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.start" || string(call.Args) != `{"agent":"orca:opencode","key":"OVERSIRE-12","model":"opencode-go/deepseek-v4.1-flash"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	// The model goes alone too: it is for the default agent of the project.
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--model", "claude-opus-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"key":"OVERSIRE-12","model":"claude-opus-5-5"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	// No model: the arg stays out.
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"key":"OVERSIRE-12"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	if !strings.Contains(sessionUsage, "[--model M]") || !strings.Contains(sessionHelp, "[--model M]") {
+		t.Fatal("the usage does not name --model")
+	}
+}

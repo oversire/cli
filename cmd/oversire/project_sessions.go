@@ -13,12 +13,15 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// projectSessions runs `oversire project sessions`: it shows or sets where the sessions of a project open.
-// With no --open-in it reads the setting. `--open-in tab|workspace` sets it.
+// projectSessions runs `oversire project sessions`: it shows or sets where the sessions of a project open, and with
+// which agent and model. With no change flag it reads the setting. `--open-in tab|workspace` sets the place.
+// `--agent A` and `--model M` set the agent and its model; `default` sends an empty value.
 func (c *cli) projectSessions(ctx context.Context, args []string) error {
 	f := newAppFlags("project sessions")
-	var openIn string
+	var openIn, agent, model string
 	f.fs.StringVar(&openIn, "open-in", "", "where the sessions open: tab or workspace")
+	f.fs.StringVar(&agent, "agent", "", "the agent of the sessions: an agent name, orca:<id> for an agent kind of Orca, or default")
+	f.fs.StringVar(&model, "model", "", "the model of that agent, or default")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(projectUsage, err)
@@ -34,9 +37,25 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 		}
 		*f.project = pos[0]
 	}
+	change := map[string]any{}
 	if given["open-in"] {
 		if openIn = strings.ToLower(strings.TrimSpace(openIn)); openIn != "tab" && openIn != "workspace" {
 			return f.usage(projectUsage, errors.New("--open-in takes tab or workspace"))
+		}
+		change["openIn"] = openIn
+	}
+	for _, r := range []struct{ flag, arg, what string }{{"agent", agent, "an agent name"}, {"model", model, "a model id"}} {
+		if !given[r.flag] {
+			continue
+		}
+		v := strings.TrimSpace(r.arg)
+		switch {
+		case v == "":
+			return f.usage(projectUsage, fmt.Errorf("--%s takes %s, or default", r.flag, r.what))
+		case v == "default":
+			change[r.flag] = ""
+		default:
+			change[r.flag] = v
 		}
 	}
 	project := ""
@@ -54,7 +73,7 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 	if project != "" {
 		read["project"] = project
 	}
-	if !given["open-in"] {
+	if len(change) == 0 {
 		return c.runApp(ctx, f, "project.sessions", read, c.printProjectSessions)
 	}
 	if project == "" {
@@ -68,18 +87,21 @@ func (c *cli) projectSessions(ctx context.Context, args []string) error {
 		}
 		project = cur.Project
 	}
-	return c.runApp(ctx, f, "project.setSessions", map[string]any{"project": project, "openIn": openIn}, c.printProjectSessions)
+	change["project"] = project
+	return c.runApp(ctx, f, "project.setSessions", change, c.printProjectSessions)
 }
 
-// projectSessionsData is the answer of project.sessions and project.setSessions: {project, openIn, root, group}.
+// projectSessionsData is the answer of project.sessions and project.setSessions: {project, openIn, root, group, agent, model}.
 type projectSessionsData struct {
 	Project string  `json:"project"`
 	OpenIn  string  `json:"openIn"`
 	Root    *string `json:"root"`
 	Group   string  `json:"group"`
+	Agent   *string `json:"agent"`
+	Model   *string `json:"model"`
 }
 
-// printProjectSessions prints where the sessions of the project open, and the workspace and the folder of the code.
+// printProjectSessions prints where the sessions of the project open, the workspace, the folder of the code, and the agent and its model.
 func (c *cli) printProjectSessions(data json.RawMessage) error {
 	var s projectSessionsData
 	if err := json.Unmarshal(data, &s); err != nil || s.Project == "" {
@@ -96,6 +118,12 @@ func (c *cli) printProjectSessions(data json.RawMessage) error {
 		fmt.Fprintln(c.out, "Workspace: none. Set it with: oversire project links --root DIR")
 	} else {
 		fmt.Fprintln(c.out, "Workspace: "+*s.Root)
+	}
+	if s.Agent != nil && *s.Agent != "" {
+		fmt.Fprintln(c.out, "Agent: "+*s.Agent)
+	}
+	if s.Model != nil && *s.Model != "" {
+		fmt.Fprintln(c.out, "Model: "+*s.Model)
 	}
 	return nil
 }
