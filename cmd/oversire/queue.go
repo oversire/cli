@@ -15,7 +15,7 @@ import (
 
 const queueUsage = `usage:
   oversire queue ls [--project P] [--json]
-  oversire queue add KEY [--runbook ID]
+  oversire queue add KEY [KEY...] [--runbook ID]
   oversire queue rm KEY
   oversire queue pin KEY [--off]
   oversire queue move KEY [--by N]
@@ -24,6 +24,7 @@ const queueUsage = `usage:
   oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
 Each command takes --json, --harness H and --session ID.
 The entries of a lane follow the map order: pins first, then the critical items, then the least slack, then the items that unblock the most work.
+add keeps the order of the keys: the first goes to its priority place, the next ones right after it.
 pin puts the item at the top of the queue of its project, before the map order. --off removes the pin.
 move gives the steps: -1 (the default) is one up, 1 is one down. It moves a pinned entry among the pins. An entry with no pin follows the map order: pin it first.
 start runs the entry now, also when no slot is free. --root sets the Orca workspace of a project that has none.
@@ -44,7 +45,7 @@ The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed,
 
 // queueHelp is the part of the main usage text for queue and plan.
 const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots, pins and entries
-  oversire queue add KEY [--runbook ID]                put an item in the queue
+  oversire queue add KEY [KEY...] [--runbook ID]         put items in the queue, in the order of the keys
   oversire queue rm KEY                                take an item out of the queue
   oversire queue pin KEY [--off]                       pin an item to the top of the queue of its project (--off removes the pin)
   oversire queue move KEY [--by N]                     move a pinned entry up (-1) or down (1) among the pins
@@ -64,7 +65,7 @@ func init() {
 	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
 }
 
-// queue runs `oversire queue <ls|add|rm|pin|move|start|slots|rules>`.
+// queue runs `oversire queue <ls|add|rm|pin|move|start|slots|rules>`. add takes one or more keys.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(queueUsage)}
@@ -152,36 +153,49 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		}
 		action, a["project"] = "queue.setRules", p
 	default:
-		if len(pos) != 1 {
+		// add takes one or more keys. The other commands take one key.
+		if len(pos) == 0 || (sub != "add" && len(pos) != 1) {
 			return f.usage(queueUsage, nil)
 		}
-		key, err := ticket.NormalKey(pos[0])
-		if err != nil {
-			return f.usage(queueUsage, err)
+		keys := make([]string, len(pos))
+		for i, k := range pos {
+			n, err := ticket.NormalKey(k)
+			if err != nil {
+				return f.usage(queueUsage, err)
+			}
+			keys[i] = n
 		}
-		a["key"] = key
-		switch sub {
-		case "add":
+		if sub == "add" {
+			// More than one key goes as `keys`, in the given order. One key goes as `key`, as before.
+			if len(keys) == 1 {
+				a["key"] = keys[0]
+			} else {
+				a["keys"] = keys
+			}
 			action = "queue.add"
 			if runbook != "" {
 				a["runbook"] = runbook
 			}
-		case "rm":
-			action = "queue.remove"
-		case "pin":
-			action = "queue.pin"
-			if off {
-				a["off"] = true
-			}
-		case "move":
-			if by == 0 {
-				return f.usage(queueUsage, errors.New("--by is not 0"))
-			}
-			action, a["by"] = "queue.move", by
-		case "start":
-			action = "queue.start"
-			if root != "" {
-				a["root"] = root
+		} else {
+			a["key"] = keys[0]
+			switch sub {
+			case "rm":
+				action = "queue.remove"
+			case "pin":
+				action = "queue.pin"
+				if off {
+					a["off"] = true
+				}
+			case "move":
+				if by == 0 {
+					return f.usage(queueUsage, errors.New("--by is not 0"))
+				}
+				action, a["by"] = "queue.move", by
+			case "start":
+				action = "queue.start"
+				if root != "" {
+					a["root"] = root
+				}
 			}
 		}
 	}

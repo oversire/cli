@@ -62,6 +62,82 @@ func TestQueueAddMove(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1089: queue add takes many keys. The app gets them as `keys`, in the given order.
+func TestQueueAddManyKeys(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-2, SLING-3 and SLING-1 are in the queue of SLING with Ship.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-2", "--runbook", "ship", "SLING-3", "SLING-1"}); err != nil {
+		t.Fatal(err)
+	}
+	last := app.last(t)
+	if last.Action != "queue.add" || string(last.Args) != `{"keys":["SLING-2","SLING-3","SLING-1"],"runbook":"ship"}` {
+		t.Fatal(last, string(last.Args))
+	}
+	keys, _ := app.args(t)["keys"].([]any)
+	if len(keys) != 3 || keys[0] != "SLING-2" || keys[1] != "SLING-3" || keys[2] != "SLING-1" {
+		t.Fatal(app.args(t))
+	}
+	if _, ok := app.args(t)["key"]; ok {
+		t.Fatal("many keys send no key", app.args(t))
+	}
+	if !strings.Contains(out.String(), "are in the queue of SLING with Ship.") {
+		t.Fatal(out)
+	}
+	// An agent can add many keys: the call goes with its name.
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "SLING-1", "SLING-2", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Agent != "claude s1" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "add"}, {"queue", "add", "SLING-1", "nokey"}, {"queue", "add", "SLING-1", "--runbook"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
+// OVERSIRE-1089: one key still goes as `key`, as an app before OVERSIRE-1089 needs.
+func TestQueueAddOneKeySendsKey(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-1 is in the queue of SLING.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.last(t); last.Action != "queue.add" || string(last.Args) != `{"key":"SLING-1"}` {
+		t.Fatal(last, string(last.Args))
+	}
+}
+
+// OVERSIRE-1089: only add takes many keys. rm, pin, move and start take one.
+func TestQueueRmTakesOneKey(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-1 is out of the queue.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "rm", "sling-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.last(t); last.Action != "queue.remove" || string(last.Args) != `{"key":"SLING-1"}` {
+		t.Fatal(last, string(last.Args))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "rm", "SLING-1", "SLING-2"}, {"queue", "rm"}, {"queue", "pin", "SLING-1", "SLING-2"},
+		{"queue", "move", "SLING-1", "SLING-2"}, {"queue", "start", "SLING-1", "SLING-2"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
 func TestQueueLs(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
