@@ -246,3 +246,104 @@ func TestHookPaneSessionNotForwarded(t *testing.T) {
 		t.Fatalf("%d posts", calls.Load())
 	}
 }
+
+func TestIngestOpenCodeAskIsNotHeld(t *testing.T) {
+	now := time.Unix(1000, 0)
+	clock := func() time.Time { return now }
+	book := sessions.NewBook("mbp", "", nil, clock)
+	a := &fakeAnswerer{answ: wire.HookAnswer{Limited: true}}
+	g := NewIngest(book, nil).WithClock(clock).WithAnswerer(a)
+	addOrca(t, book, "P2", "opencode", "S2", "/svc", wire.PhaseWaiting, now)
+	raw := `{"hook_event_name":"StopFailure","session_id":"S9","cwd":"/work","provider":"zai-coding-plan","instance":"inst-1","limit_error":{"type":"provider.quota","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03","status":429,"body":"{\"error\":{\"code\":1308}}"}}`
+	ans, err := g.Ingest(context.Background(), "opencode", server.HookCall{Env: paneEnv("P2"), Payload: []byte(raw)})
+	if err != nil || !ans.Limited {
+		t.Fatalf("answer %+v err %v", ans, err)
+	}
+	if len(a.evs) != 1 || a.evs[0].Name != "StopFailure" || a.evs[0].Session != "cli:S9" {
+		t.Fatalf("events %+v", a.evs)
+	}
+	if s, ok := book.Get("cli:S9"); !ok || s.State != wire.PhaseLimited || s.Runtime != wire.RuntimeCLI {
+		t.Fatalf("cli:S9 %+v %v", s, ok)
+	}
+	if p2, _ := book.Get("P2"); p2.State != wire.PhaseWaiting || p2.HarnessSession != "S2" || p2.Cwd != "/svc" {
+		t.Fatalf("P2 %+v", p2)
+	}
+	g.bindMu.Lock()
+	held := len(g.held)
+	g.bindMu.Unlock()
+	if held != 0 {
+		t.Fatalf("held %d", held)
+	}
+}
+
+func TestIngestOpenCodeNoPaneStaysCLI(t *testing.T) {
+	g, book, _, _ := newIngest(t)
+	postHook(t, g, wire.HookEnv{}, `{"hook_event_name":"UserPromptSubmit","session_id":"S1","prompt":"Fix it"}`)
+	s, ok := book.Get("cli:S1")
+	if !ok || s.Runtime != wire.RuntimeCLI || s.HarnessSession != "S1" || s.State != wire.PhaseWorking || s.Prompt != "Fix it" {
+		t.Fatalf("cli:S1 %+v %v", s, ok)
+	}
+}
+
+func TestIngestOpenCodeBindMovesID(t *testing.T) {
+	now := time.Unix(1000, 0)
+	clock := func() time.Time { return now }
+	book := sessions.NewBook("mbp", "", nil, clock)
+	g := NewIngest(book, &sink{}).WithClock(clock)
+	addOrca(t, book, "P1", "opencode", "", "/work", wire.PhaseDone, now.Add(-time.Second))
+	addOrca(t, book, "P2", "opencode", "S1", "/svc", wire.PhaseWaiting, now.Add(-time.Second))
+	working := wire.PhaseWorking
+	book.Apply(sessions.Patch{ID: "cli:S1", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeCLI),
+		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &working})
+	postHook(t, g, paneEnv("P1"), `{"hook_event_name":"PaneSession","session_id":"S1"}`)
+	if p1, _ := book.Get("P1"); p1.HarnessSession != "S1" {
+		t.Fatalf("P1 %+v", p1)
+	}
+	if p2, _ := book.Get("P2"); p2.HarnessSession != "" {
+		t.Fatalf("P2 %+v", p2)
+	}
+	if _, ok := book.Get("cli:S1"); !ok {
+		t.Fatal("cli:S1 ended before the TTL")
+	}
+	book.Prune(now.Add(sessions.CLIEndTTL + time.Second))
+	if _, ok := book.Get("cli:S1"); ok {
+		t.Fatal("Prune kept cli:S1")
+	}
+}
+
+func TestIngestPaneSessionMakesNoRowAndKeepsOrcaState(t *testing.T) {
+	now := time.Unix(1000, 0)
+	clock := func() time.Time { return now }
+	book := sessions.NewBook("mbp", "", nil, clock)
+	r := &rows{}
+	w := NewWatch(clock, OpenCode{})
+	g := NewIngest(book, nil).WithEvents(r).WithWatch(w).WithClock(clock)
+	addOrca(t, book, "P1", "opencode", "", "/work", wire.PhaseWaiting, now)
+	postHook(t, g, paneEnv("P1"), `{"hook_event_name":"PaneSession","session_id":"S1"}`)
+	if len(r.got) != 0 {
+		t.Fatalf("rows %+v", r.got)
+	}
+	w.mu.Lock()
+	_, called := w.calls["opencode"]
+	w.mu.Unlock()
+	if called {
+		t.Fatal("PaneSession refreshed the watch")
+	}
+	working := wire.PhaseWorking
+	book.Apply(sessions.Patch{ID: "P1", Source: sessions.SourceOrca, At: now.Add(2 * time.Second), State: &working})
+	if s, _ := book.Get("P1"); s.State != wire.PhaseWorking || s.HarnessSession != "S1" {
+		t.Fatalf("P1 %+v", s)
+	}
+}
+
+func TestIngestClaudePaneUnchanged(t *testing.T) {
+	g, book, _, _ := newIngest(t)
+	ingest(t, g, "claude", "SessionStart", orcaEnv)
+	got, ok := book.Get(orcaEnv.PaneKey)
+	if !ok || got.Runtime != wire.RuntimeOrca || got.HarnessSession != "5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11" {
+		t.Fatalf("pane %+v %v", got, ok)
+	}
+	if _, ok := book.Get(cliClaude); ok {
+		t.Fatal("a cli session was booked")
+	}
+}

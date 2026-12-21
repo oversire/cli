@@ -48,7 +48,11 @@ func TestScreenConfigAddRemove(t *testing.T) {
 	if ok, err := screenConfigHas(back, entry); ok || err != nil {
 		t.Fatalf("removed config is not clean: %v %v", ok, err)
 	}
-	for _, in := range []string{"[]", "{", `{"plugin": {}}`, `{"plugin": "x"}`, `{"plugin": [}`} {
+	got2, err := screenConfigAdd(got, entry)
+	if err != nil || !bytes.Equal(got2, got) {
+		t.Fatalf("a second add changed the file: %q %v", got2, err)
+	}
+	for _, in := range []string{"[]", "[1]", "{", `{"plugin": {}}`, `{"plugin": "x"}`, `{"plugin": [}`} {
 		if _, err := screenConfigAdd([]byte(in), entry); !errors.Is(err, ErrBadScreenConfig) {
 			t.Errorf("add %q: %v", in, err)
 		}
@@ -214,5 +218,25 @@ func TestInstallerOpenCodeCompanions(t *testing.T) {
 	}
 	if w := k.Warnings(); len(w) != 1 || !strings.Contains(w[0], ErrBadScreenConfig.Error()) {
 		t.Fatalf("status warnings %v", w)
+	}
+
+	home := t.TempDir()
+	jsoncPath := filepath.Join(home, ".config", "opencode", "tui.jsonc")
+	if err := os.MkdirAll(filepath.Dir(jsoncPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jsoncPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jsoncFS := memFS{jsoncPath: []byte("{}")}
+	j2 := NewInstaller(home, testExe).WithFS(jsoncFS)
+	if _, err := j2.Install("opencode"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(jsoncFS[jsoncPath]); !strings.Contains(got, "file://"+filepath.ToSlash(filepath.Join(home, ".config", "opencode", "plugins", "oversire-hook-tui", "tui.js"))) {
+		t.Fatalf("tui.jsonc was not edited: %q", got)
+	}
+	if _, ok := jsoncFS[filepath.Join(home, ".config", "opencode", "tui.json")]; ok {
+		t.Fatal("tui.jsonc exists, but tui.json was written")
 	}
 }
