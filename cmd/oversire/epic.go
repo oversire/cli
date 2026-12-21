@@ -31,6 +31,7 @@ const epicUsage = `usage:
   oversire epic remove KEY... [--project P]
   oversire epic plan --project P
   oversire epic plan <epic> [--project P]
+  oversire epic scope <epic|KEY> [--project P] [--json]
   oversire epic auto-close [on|off] [--project P]
   oversire epic usage <epic> [--by item|phase|agent|model|day] [--since D] [--until D] [--cost] [--json]
 Each command takes --json, --harness H and --session ID. <epic> is the short ID, the id, the key or the title of the epic.
@@ -148,7 +149,7 @@ func (f *appFlags) usage(text string, err error) error {
 	return &exitError{2, fmt.Errorf("%w\n%s", err, text)}
 }
 
-// epic runs `oversire epic <list|show|create|update|close|add|remove|plan>`.
+// epic runs `oversire epic <list|show|create|update|close|add|remove|plan|scope>`.
 func (c *cli) epic(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(epicUsage)}
@@ -260,6 +261,17 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 			a["epic"] = pos[0]
 		}
 		show = c.printPlan
+	case "scope":
+		if len(pos) != 1 {
+			return f.usage(epicUsage, nil)
+		}
+		// A ticket key names the parent item. The rest names an epic.
+		if k, err := ticket.NormalKey(pos[0]); err == nil {
+			a["key"] = k
+		} else {
+			a["epic"] = pos[0]
+		}
+		show = c.printScope
 	default:
 		return f.usage(epicUsage, fmt.Errorf("unknown epic command %q", sub))
 	}
@@ -294,7 +306,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 		}
 	}
 	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
-		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan"}[sub]
+		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan", "scope": "epic.scope"}[sub]
 	return c.runApp(ctx, f, action, a, show)
 }
 
@@ -697,6 +709,42 @@ func days(n *int) string {
 	return fmt.Sprintf("%dd", *n)
 }
 
+// conductScopeData is the answer of epic.scope: the leaf tickets of a run of an epic or of a parent item.
+// conduct start reads it.
+type conductScopeData struct {
+	Kind, Project, Epic, ShortID, Key, Item, Title string
+	Relations                                      relations
+	Leaves                                         []scopeLeaf
+	Parents                                        []struct{ Key, Title string }
+}
+
+// scopeLeaf is one leaf ticket of a run scope. Blockers are open in the scope, External is open outside it.
+type scopeLeaf struct {
+	Key, Title, State, Status, Parent string
+	Blockers, External, Unknown       []string
+}
+
+func (c *cli) printScope(data json.RawMessage) error {
+	var s conductScopeData
+	if err := json.Unmarshal(data, &s); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	if len(s.Leaves) > 0 {
+		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "KEY\tSTATE\tPARENT\tBLOCKERS\tOUTSIDE\tTITLE")
+		for _, l := range s.Leaves {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", l.Key, l.State, dash(l.Parent), dash(strings.Join(l.Blockers, " ")), dash(strings.Join(l.External, " ")), l.Title)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if n := s.Relations.note(); n != "" {
+		fmt.Fprintln(c.out, n)
+	}
+	return nil
+}
+
 func dash(s string) string {
 	if s == "" {
 		return "-"
@@ -890,6 +938,7 @@ const epicHelp = `  oversire epic list [--project P]                     list th
   oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
   oversire epic plan --project P                       show the plan of the open epics
   oversire epic plan <epic> [--project P]              show the plan of one epic
+  oversire epic scope <epic|KEY> [--project P] [--json]   show the leaf tickets and blockers of a run scope
   oversire epic create --project P --title T [--goal G] [--start D] [--target D] [--lead ID]
   oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
                          [--health on_track|at_risk|off_track [--note-file F]]

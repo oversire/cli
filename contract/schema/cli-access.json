@@ -308,6 +308,11 @@
     },
     {
       "cli": "allowed",
+      "id": "epic.scope",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
       "id": "epic.show",
       "kind": "read"
     },

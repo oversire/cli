@@ -32,6 +32,7 @@ Usage:
   oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
   oversire epic plan --project P                       show the plan of the open epics
   oversire epic plan <epic> [--project P]              show the plan of one epic
+  oversire epic scope <epic|KEY> [--project P] [--json]   show the leaf tickets and blockers of a run scope
   oversire epic create --project P --title T [--goal G] [--start D] [--target D] [--lead ID]
   oversire epic update <epic> [--project P] [--title T] [--goal G] [--state S] [--start D] [--target D] [--lead ID]
                          [--health on_track|at_risk|off_track [--note-file F]]
