@@ -101,7 +101,8 @@ func validateStart(s wire.RunbookStart) []Problem {
 	case s.Place == wire.PlaceTab && s.Tab == nil:
 		out = append(out, Problem{Text: "place tab needs a tab."})
 	}
-	if s.WorkDir != "" && !filepath.IsAbs(s.WorkDir) {
+	// The app runs on macOS and sends Unix paths: a daemon on another OS still accepts them.
+	if s.WorkDir != "" && !filepath.IsAbs(s.WorkDir) && !strings.HasPrefix(s.WorkDir, "/") {
 		out = append(out, Problem{Text: "workDir is not an absolute path."})
 	}
 	if s.Tab != nil && (s.Tab.Key == "" || s.Tab.Title == "") {

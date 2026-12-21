@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +81,9 @@ func TestOpencodeConfigKeepsTheBase(t *testing.T) {
 }
 
 func TestStartScript(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Orca is on macOS. The shell and the file modes of Windows differ.")
+	}
 	o, r := setup()
 	if _, err := o.startScript(t.TempDir(), map[string]string{"K": "v"}, []string{"opencode"}); err == nil || !strings.Contains(err.Error(), "no folder for a start script") {
 		t.Fatalf("no folder: %v", err)
