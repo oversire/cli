@@ -508,10 +508,6 @@ func TestNotifierRoutes(t *testing.T) {
 	if code, body := post(`{"repo":"o/r","ref":"main","until":"x","notify":{"session":"s1"}}`); code != 400 || !strings.Contains(body, "Give until as job, run or all.") {
 		t.Fatalf("%d %s", code, body)
 	}
-	e.adder.fail(&HomeError{Status: 404, Text: "OverSire does not track o/r."})
-	if code, body := post(`{"repo":"o/r","ref":"dev","notify":{"session":"s1"}}`); code != 404 || !strings.Contains(body, "does not track") {
-		t.Fatalf("%d %s", code, body)
-	}
 	resp, err := http.Get(srv.URL + "/v1/ci/notify")
 	if err != nil {
 		t.Fatal(err)
@@ -520,6 +516,11 @@ func TestNotifierRoutes(t *testing.T) {
 	var jobs []NotifyJob
 	if err := json.NewDecoder(resp.Body).Decode(&jobs); err != nil || len(jobs) != 1 || jobs[0].Session != "s1" {
 		t.Fatalf("%v %+v", err, jobs)
+	}
+	// Last: the running job of s1 also gets this answer, and then it ends.
+	e.adder.fail(&HomeError{Status: 404, Text: "OverSire does not track o/r."})
+	if code, body := post(`{"repo":"o/r","ref":"dev","notify":{"session":"s1"}}`); code != 404 || !strings.Contains(body, "does not track") {
+		t.Fatalf("%d %s", code, body)
 	}
 }
 
