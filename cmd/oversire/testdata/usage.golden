@@ -254,6 +254,10 @@ Usage:
   oversire approvals check [--cwd DIR] [--tool T] [--json] -- "<command or path>"
                                                        show what the rules decide for a tool call
   oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
+  oversire pace [ACCOUNT] [--json]                     show the pace of each agent account: on pace, ahead, at the reserve, off, not read or read failed
+  oversire pace set [--account A] KIND=N... [--margin N] ...
+                                                       set the reserve, the margin, the action at the reserve, the wake or the works that pacing holds
+  oversire pace on|off [--account A]                   turn pacing on or off, for all accounts or for one
   oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
                                                        make an artifact, its draft folder and its link; --kind writes the starter files
   oversire artifact guide [design|canvas|page|doc|system|all]

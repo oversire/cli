@@ -71,8 +71,8 @@ func eventID(account, window string, resetsAt *time.Time, tail string) string {
 	return "limits:" + account + ":" + window + ":" + at + ":" + tail
 }
 
-// shortAccount gives … and the last 4 characters of the id, or scope/agent/KEY for an account with only secret origins.
-func shortAccount(a wire.AgentAccount) string {
+// ShortAccount gives … and the last 4 characters of the id, or scope/agent/KEY for an account with only secret origins.
+func ShortAccount(a wire.AgentAccount) string {
 	var secret *wire.AgentAccountOrigin
 	for i, o := range a.Origins {
 		if o.Kind != wire.OriginSecret {
@@ -96,22 +96,22 @@ func shortAccount(a wire.AgentAccount) string {
 // summary gives the text of a limits.* row. It holds no email, no token and no vendor account id.
 // level is the new level, or the level before the reset for limits.reset.
 func summary(kind string, a wire.AgentAccount, w wire.AgentLimitWindow, level wire.AgentLimitLevel) string {
-	name := title(a.Harness)
+	name := Title(a.Harness)
 	if kind != wire.KindLimitsAcknowledged && a.Plan != "" {
-		name += " " + title(a.Plan)
+		name += " " + Title(a.Plan)
 	}
-	name += " " + shortAccount(a)
+	name += " " + ShortAccount(a)
 	refused := a.Limits != nil && a.Limits.Rejected
 	switch kind {
 	case wire.KindLimitsReset:
-		return fmt.Sprintf("%s: %s window reset (was %s)", name, windowName(w), title(string(level)))
+		return fmt.Sprintf("%s: %s window reset (was %s)", name, WindowName(w), Title(string(level)))
 	case wire.KindLimitsAcknowledged:
-		return fmt.Sprintf("%s acknowledged: %s, %s window", title(string(level)), name, windowName(w))
+		return fmt.Sprintf("%s acknowledged: %s, %s window", Title(string(level)), name, WindowName(w))
 	}
 	if w.Key == rejectedRef {
-		return fmt.Sprintf("%s: the vendor refused a call (%s)", name, title(string(level)))
+		return fmt.Sprintf("%s: the vendor refused a call (%s)", name, Title(string(level)))
 	}
-	s := fmt.Sprintf("%s: %s window at %d%% (%s)", name, windowName(w), int(w.UsedPercent), title(string(level)))
+	s := fmt.Sprintf("%s: %s window at %d%% (%s)", name, WindowName(w), int(w.UsedPercent), Title(string(level)))
 	if kind == wire.KindLimitsReached && refused {
 		s += ", the vendor refused a call"
 	}
@@ -120,11 +120,12 @@ func summary(kind string, a wire.AgentAccount, w wire.AgentLimitWindow, level wi
 
 // undoSummary gives the text of a limits.acknowledged row for an undo.
 func undoSummary(a wire.AgentAccount, k wire.AgentAccountAck) string {
-	return fmt.Sprintf("%s acknowledge removed: %s, %s window", title(string(k.Level)),
-		strings.TrimSpace(title(a.Harness)+" "+shortAccount(a)), windowName(refWindow(k.Window)))
+	return fmt.Sprintf("%s acknowledge removed: %s, %s window", Title(string(k.Level)),
+		strings.TrimSpace(Title(a.Harness)+" "+ShortAccount(a)), WindowName(RefWindow(k.Window)))
 }
 
-func windowName(w wire.AgentLimitWindow) string {
+// WindowName gives "5 h" for five_hour, else the key with spaces, and " (scope)" for a scoped window.
+func WindowName(w wire.AgentLimitWindow) string {
 	name := map[string]string{"five_hour": "5 h"}[w.Key]
 	if name == "" {
 		name = strings.ReplaceAll(w.Key, "_", " ")
@@ -136,12 +137,13 @@ func windowName(w wire.AgentLimitWindow) string {
 }
 
 // refWindow gives the key and the scope of a window ref (key or key/scope).
-func refWindow(ref string) wire.AgentLimitWindow {
+func RefWindow(ref string) wire.AgentLimitWindow {
 	key, scope, _ := strings.Cut(ref, "/")
 	return wire.AgentLimitWindow{Key: key, Scope: scope}
 }
 
-func title(s string) string {
+// Title gives s with a capital first letter.
+func Title(s string) string {
 	if s == "" {
 		return s
 	}

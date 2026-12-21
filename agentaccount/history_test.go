@@ -48,6 +48,28 @@ func TestFullAtRisingUse(t *testing.T) {
 	}
 }
 
+// ReachAt gives the reserve time of a window: the use rises 0.5% each minute, so 90% is 20 min after the last sample.
+func TestReachAtGivesTheReserveTime(t *testing.T) {
+	at := func(hm string) time.Time {
+		v, err := time.Parse("2006-01-02 15:04", "2026-12-13 "+hm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	rising := []sample{{At: at("10:00"), Used: 70}, {At: at("10:20"), Used: 80}}
+	if got := ReachAt(rising, 90, nil, at("10:20")); got == nil || !got.Equal(at("10:40")) {
+		t.Fatalf("90%%: %v", got)
+	}
+	// The reserve is reached already, and a flat use reaches nothing.
+	if got := ReachAt(rising, 75, nil, at("10:20")); got != nil {
+		t.Fatalf("75%%: %v", got)
+	}
+	if got := ReachAt([]sample{{At: at("10:00"), Used: 80}, {At: at("10:20"), Used: 80}}, 90, nil, at("10:20")); got != nil {
+		t.Fatalf("flat: %v", got)
+	}
+}
+
 func TestWindowAdd(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	r1, r2 := t0.Add(5*time.Hour), t0.Add(10*time.Hour)

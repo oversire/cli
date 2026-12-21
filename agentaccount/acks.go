@@ -137,7 +137,7 @@ func (l *Ledger) account(id string) wire.AgentAccount {
 // ackRow gives the limits.acknowledged row of one added or removed record. A human row keeps the actor of the writer.
 func ackRow(a wire.AgentAccount, k wire.AgentAccountAck, action string, by Actor, now time.Time) wire.EventDraft {
 	tail := string(k.Level) + ":ack:"
-	text := summary(wire.KindLimitsAcknowledged, a, refWindow(k.Window), k.Level)
+	text := summary(wire.KindLimitsAcknowledged, a, RefWindow(k.Window), k.Level)
 	if action == ackActionUndo {
 		tail = string(k.Level) + ":unack:"
 		text = undoSummary(a, k)

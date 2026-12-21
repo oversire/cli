@@ -343,6 +343,9 @@ func (p Paths) Token() string   { return filepath.Join(p.Dir, "token") }
 // Approvals is the copy of the approval settings. The hook reads it with no network.
 func (p Paths) Approvals() string { return filepath.Join(p.Dir, "approvals.json") }
 
+// Pace holds the pace settings. Home owns them. The hook reads the file with no network.
+func (p Paths) Pace() string { return filepath.Join(p.Dir, "pace.json") }
+
 // ApprovalSwitches holds the session ids with Keep going off.
 func (p Paths) ApprovalSwitches() string { return filepath.Join(p.Dir, "approvals-sessions.json") }
 

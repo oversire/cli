@@ -24,7 +24,8 @@ const (
 	readPath      = "/v1/agent-accounts/read"
 )
 
-var accountIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+// AccountIDRE matches an agent account id (agent-account.json AgentAccountID).
+var AccountIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Group gives the roster of this machine (*group.Store).
 type Group interface {
@@ -129,7 +130,7 @@ func checkReport(rep wire.AgentAccountReport) error {
 		return fmt.Errorf("a report has at most %d accounts, not %d", maxReport, len(rep.Accounts))
 	}
 	for _, a := range rep.Accounts {
-		if !accountIDRE.MatchString(a.ID) {
+		if !AccountIDRE.MatchString(a.ID) {
 			return fmt.Errorf("the account id %q is not valid", a.ID)
 		}
 		if len(a.Origins) == 0 {

@@ -1,0 +1,181 @@
+{
+  "settings": {
+    "revision": 0,
+    "on": true,
+    "reserve": {
+      "fiveHour": 20,
+      "week": 10,
+      "month": 10
+    },
+    "margin": 5,
+    "atReserve": "park",
+    "wake": "pace",
+    "applies": {
+      "runs": true,
+      "autopilot": true,
+      "delegated": true
+    }
+  },
+  "accounts": [
+    {
+      "account": "omp-e3b9c4d7a1f05c62",
+      "harness": "omp",
+      "plan": "max",
+      "machines": [
+        "mini"
+      ],
+      "state": "at_reserve",
+      "worst": "monthly",
+      "line": 18.6,
+      "used": 92,
+      "headroom": -2,
+      "until": "2027-01-15T04:00:00Z",
+      "wakeAt": "2027-01-15T04:00:00Z",
+      "since": "2026-12-21T08:12:00Z",
+      "override": "follow",
+      "reserve": {
+        "fiveHour": 20,
+        "week": 10,
+        "month": 10
+      },
+      "windows": [
+        {
+          "ref": "five_hour",
+          "minutes": 300,
+          "used": 40,
+          "line": 46.8,
+          "reserve": 20,
+          "headroom": 40,
+          "state": "on_pace",
+          "resetsAt": "2026-12-21T11:10:00Z",
+          "reserveAt": "2026-12-21T11:51:00Z"
+        },
+        {
+          "ref": "monthly",
+          "minutes": 43200,
+          "used": 92,
+          "line": 18.6,
+          "reserve": 10,
+          "headroom": -2,
+          "state": "at_reserve",
+          "resetsAt": "2027-01-15T04:00:00Z",
+          "until": "2027-01-15T04:00:00Z"
+        }
+      ]
+    },
+    {
+      "account": "claude-7c1e9a40b25d3f8e3f2a",
+      "harness": "claude",
+      "plan": "max",
+      "machines": [
+        "mbp",
+        "mini"
+      ],
+      "state": "ahead",
+      "worst": "weekly",
+      "line": 23,
+      "used": 49,
+      "headroom": 41,
+      "until": "2026-12-23T09:38:00Z",
+      "wakeAt": "2026-12-23T09:38:00Z",
+      "since": "2026-12-21T07:55:00Z",
+      "override": "follow",
+      "reserve": {
+        "fiveHour": 20,
+        "week": 10,
+        "month": 10
+      },
+      "windows": [
+        {
+          "ref": "five_hour",
+          "minutes": 300,
+          "used": 10,
+          "line": 6.8,
+          "reserve": 20,
+          "headroom": 70,
+          "state": "on_pace",
+          "resetsAt": "2026-12-21T13:40:00Z"
+        },
+        {
+          "ref": "weekly",
+          "minutes": 10080,
+          "used": 49,
+          "line": 23,
+          "reserve": 10,
+          "headroom": 41,
+          "state": "ahead",
+          "resetsAt": "2026-12-26T14:10:00Z",
+          "until": "2026-12-23T09:38:00Z"
+        }
+      ]
+    },
+    {
+      "account": "opencode-9c4e7a1b3d5f2ad8",
+      "harness": "opencode",
+      "plan": "glm-coding-max",
+      "machines": [
+        "mbp"
+      ],
+      "state": "ahead",
+      "worst": "five_hour",
+      "line": 38,
+      "used": 75,
+      "headroom": 5,
+      "until": "2026-12-21T11:25:00Z",
+      "wakeAt": "2026-12-21T11:25:00Z",
+      "since": "2026-12-21T08:31:00Z",
+      "override": "follow",
+      "reserve": {
+        "fiveHour": 20,
+        "week": 10,
+        "month": 10
+      },
+      "windows": [
+        {
+          "ref": "five_hour",
+          "minutes": 300,
+          "used": 75,
+          "line": 38,
+          "reserve": 20,
+          "headroom": 5,
+          "state": "ahead",
+          "resetsAt": "2026-12-21T11:43:00Z",
+          "until": "2026-12-21T11:25:00Z",
+          "reserveAt": "2026-12-21T09:41:00Z"
+        },
+        {
+          "ref": "weekly",
+          "minutes": 10080,
+          "used": 30,
+          "line": 39.8,
+          "reserve": 10,
+          "headroom": 60,
+          "state": "on_pace",
+          "resetsAt": "2026-12-25T06:43:00Z"
+        }
+      ]
+    },
+    {
+      "account": "codex-4b8d0e6f1a2c9e7d5b31",
+      "harness": "codex",
+      "plan": "plus",
+      "machines": [
+        "mbp"
+      ],
+      "state": "unread",
+      "line": 0,
+      "used": 0,
+      "headroom": 0,
+      "since": "2026-12-21T06:00:00Z",
+      "override": "follow",
+      "reserve": {
+        "fiveHour": 20,
+        "week": 10,
+        "month": 10
+      },
+      "windows": []
+    }
+  ],
+  "home": "mbp",
+  "at": "2026-12-21T09:05:30Z"
+}

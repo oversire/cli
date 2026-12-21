@@ -1,0 +1,33 @@
+{
+  "revision": 3,
+  "updatedAt": "2026-12-21T09:12:00Z",
+  "updatedBy": "cli@mbp",
+  "on": true,
+  "reserve": {
+    "fiveHour": 20,
+    "week": 10,
+    "month": 10
+  },
+  "margin": 5,
+  "atReserve": "park",
+  "wake": "pace",
+  "applies": {
+    "runs": true,
+    "autopilot": true,
+    "delegated": true
+  },
+  "accounts": [
+    {
+      "account": "codex-4b8d0e6f1a2c9e7d5b31",
+      "off": true
+    },
+    {
+      "account": "claude-7c1e9a40b25d3f8e3f2a",
+      "reserve": {
+        "fiveHour": 40,
+        "week": 10,
+        "month": 10
+      }
+    }
+  ]
+}

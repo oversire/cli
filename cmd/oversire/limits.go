@@ -391,15 +391,20 @@ func percent(v float64) string {
 
 // clock gives a time of day, with the day when it is not today, and the time until it.
 func (p limitsPrinter) clock(t time.Time) string {
-	t, now := t.In(p.loc), p.now.In(p.loc)
-	text := t.Format("15:04")
-	if y, m, d := t.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
-		text = t.Format("Mon 2 Jan 15:04")
-	}
+	text := p.at(t)
 	if d := t.Sub(p.now); d > 0 {
 		text += " (in " + span(d) + ")"
 	}
 	return text
+}
+
+// at gives a time of day, with the day when it is not today.
+func (p limitsPrinter) at(t time.Time) string {
+	t, now := t.In(p.loc), p.now.In(p.loc)
+	if y, m, d := t.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
+		return t.Format("Mon 2 Jan 15:04")
+	}
+	return t.Format("15:04")
 }
 
 // span gives a short duration: 40m, 2h 5m or 3d 4h.

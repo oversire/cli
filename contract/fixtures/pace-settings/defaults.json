@@ -1,0 +1,17 @@
+{
+  "revision": 0,
+  "on": true,
+  "reserve": {
+    "fiveHour": 20,
+    "week": 10,
+    "month": 10
+  },
+  "margin": 5,
+  "atReserve": "park",
+  "wake": "pace",
+  "applies": {
+    "runs": true,
+    "autopilot": true,
+    "delegated": true
+  }
+}

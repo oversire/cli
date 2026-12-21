@@ -453,6 +453,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire approvals set limit-cap 1\|3\|5` | Set the resumes in a row after a usage limit. |
 | `oversire approvals recent [--since today\|24h] [--limit N] [--json]` | List the counts of automatic decisions and the latest rows (`approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped`), newest first. N is 1 to 50. |
 | `oversire approvals check [--cwd DIR] [--tool Bash\|Edit\|Write\|MultiEdit\|NotebookEdit] [--json] -- "<command or path>"` | Run the check of the hook on one tool call with the local settings, and print the verdict, the rule or group, and the reason. It makes no call and needs no daemon. `--cwd` defaults to this folder. |
+| `oversire pace [ACCOUNT] [--json]` | Show the pace of each agent account of the group (OVERSIRE-1144): the state (`● On pace`, `▲ Ahead`, `‖ At reserve`, `○ Off`, `? Not read`, `? Read failed`), the harness, the plan, the short id, the machines, and one line for each window with the use, the pace line, the reset time, when it is on pace again and when it reaches the reserve. The pace line is the part of the window that automatic work may use by now: (100% − reserve) × time gone ÷ window length. The last line counts the accounts on which new automatic starts wait. ACCOUNT filters the list as `oversire agent account limits` does. `--json` prints the page. Exit 1 on a member that is not home, 3 when no daemon answers. |
+| `oversire pace set [--account A] [--reserve] KIND=N... [--margin N] [--at-reserve park\|hold] [--wake pace\|reset] [--for runs,autopilot,delegated]` | Change the settings. KIND is `5h`, `week` or `month`, and N is 0 to 90: the reserve that automatic work keeps for you. The pairs can stand after `--reserve` or alone. `--margin` is 0 to 20 points: a window is ahead only when its use is over the line by more than the margin. `--at-reserve` is `park` (phase 2 parks the workers at the reserve) or `hold` (only new starts wait). `--wake` is `pace` or `reset`. `--for` lists the works that pacing holds; a work that is not listed is free. With `--account A`, only `--reserve` is allowed: the account keeps its own reserve. Exit 2 for a bad value. It tries once more after a 409. |
+| `oversire pace on\|off [--account A]` | Turn pacing on or off for all accounts, or for one account. `on` for an account removes its own setting: it follows the settings again. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire activity list [--project P] [--unread] [--limit N] [--json]` | List the tracker activity, newest first: AT, KEY, ACTOR and TEXT. A star marks an unread row. N is 1 to 200; the default is 30. |
 | `oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]` | List the loaded items as a table: KEY, STATUS, ASSIGNEES, TITLE. DUE and EST columns show when an item has them. `--created-since` keeps the items made on that day (YYYY-MM-DD) or later. It drops an item with no creation time. `--group` takes `todo`, `progress`, `review`, `blocked` or `done`, separated by commas. `--mine` keeps your items. |
@@ -1003,6 +1006,19 @@ A PUT must send the revision that it read. Home raises the revision and sets `up
 | `GET /v1/approvals/activity?since=&limit=` | Member; forwarded to home | Answers `ApprovalActivity`: the counts of `approval.allowed` by rule, the Keep going replies, and the latest rows of the four kinds (`limit` up to 50, newest first). `since` is an RFC 3339 time, default 24 h ago. |
 
 The daemon has the feature `approvals`.
+
+### Pacing
+
+The home daemon computes the pace of each agent account (`pace.json`): for each plan limit window it compares the use with a pace line, the part of the window that automatic work may use by now. `line = (100 − reserve) × time gone ÷ window length`. The worst window sets the state of the account: `on_pace`, `ahead`, `at_reserve`, `off`, `unread` or `failed`. A window is ahead when its use is over the line by more than the margin, and it is on pace again when its use is at or under the line. New automatic starts wait on `ahead`, `at_reserve` and `failed`. Work that runs goes on.
+
+The settings are in `<config>/pace.json` (0600), on home only. The defaults: pacing on; a reserve of 20 % for windows of up to 1 day and 10 % for week and month windows; margin 5; at the reserve park; wake on pace; each kind of work. An account can be off, or keep its own reserve. A PUT must send the revision that it read. An old revision gets 409 with the current settings. A change writes `settings.changed` with `section: pace`, `keys` and `from`. `pace.Load` reads the file with no network, so the hook gate of phase 2 can use it.
+
+The daemon keeps the last state of each account in `<data>/pace-state.json`. It evaluates each minute and on each read of the page. When the state of an account changes between `on_pace`, `ahead`, `at_reserve` and `failed`, it writes `pace.changed` (actor `pace`, type system, via `daemon`). The id is `pace:<account>:<new state>:<unix s>`. The start gate (OVERSIRE-1145) writes `pace.held` when it holds a new automatic start.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/pace[?account=ID]` | Member; a member daemon forwards it to home | Answers `PacePage`: the settings and the `PaceState` of each account, the worst first. `account` keeps one account id. 400 for a bad id. |
+| `PUT /v1/pace/settings[?by=cli]` | Member: loopback or an app (a daemon gets 403); forwarded to home | Body `PaceSettings`. Answers the new value. 409 `{error, current}` for an old revision, 400 for a value that is not allowed. |
 
 ### Keep going
 

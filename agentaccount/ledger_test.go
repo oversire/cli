@@ -398,6 +398,22 @@ func TestFullAtOnlyAtWarn(t *testing.T) {
 	}
 }
 
+// The ledger keeps the history of a window, so it answers the reserve time of the window.
+func TestLedgerReachAt(t *testing.T) {
+	tl := newTestLedger(t)
+	reset := ptr(t0.Add(3 * time.Hour))
+	tl.merge("mbp", loginRow("mbp", t0, fiveHour(60, reset)))
+	tl.now = t0.Add(40 * time.Minute)
+	tl.merge("mbp", loginRow("mbp", tl.now, fiveHour(80, reset)))
+	// 0.5% each minute: 90% is 20 min after the last sample.
+	if got := tl.ReachAt(acctID, "five_hour", 90); got == nil || !got.Equal(t0.Add(60*time.Minute)) {
+		t.Fatalf("reach %v", got)
+	}
+	if got := tl.ReachAt(acctID, "weekly", 90); got != nil {
+		t.Fatalf("no history: %v", got)
+	}
+}
+
 func TestSummaryHasNoEmailOrToken(t *testing.T) {
 	a := wire.AgentAccount{
 		ID: "claude-e2d4f6a8c0b1d3e5f7a9", Harness: "claude", Login: wire.AgentLoginToken, Plan: "pro",
@@ -411,7 +427,7 @@ func TestSummaryHasNoEmailOrToken(t *testing.T) {
 		t.Fatalf("summary %q has the id or an email", got)
 	}
 	a.Origins = append(a.Origins, wire.AgentAccountOrigin{Kind: wire.OriginLogin, Machine: "mbp", Home: "user"})
-	if got := shortAccount(a); got != "…f7a9" {
+	if got := ShortAccount(a); got != "…f7a9" {
 		t.Fatalf("short %q", got)
 	}
 	w := wire.AgentLimitWindow{Key: "weekly", Scope: "opus", UsedPercent: 91}

@@ -1,0 +1,23 @@
+{
+  "seq": 2140,
+  "id": "pace:opencode-9c4e7a1b3d5f2ad8:ahead:1797841860",
+  "at": "2026-12-21T08:31:00Z",
+  "seenAt": "2026-12-21T08:31:00Z",
+  "kind": "pace.changed",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "pace",
+  "via": "daemon",
+  "summary": "Opencode Glm-coding-max …2ad8: ahead, 5 h window at 75% (line 38%)",
+  "payload": {
+    "account": "opencode-9c4e7a1b3d5f2ad8",
+    "harness": "opencode",
+    "plan": "glm-coding-max",
+    "from": "on_pace",
+    "to": "ahead",
+    "window": "five_hour",
+    "usedPercent": 75,
+    "line": 38,
+    "until": "2026-12-21T11:25:00Z"
+  }
+}

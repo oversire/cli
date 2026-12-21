@@ -36,9 +36,14 @@ func (w *window) add(s sample, resetsAt *time.Time) {
 	}
 }
 
-// FullAt estimates when the window is full at the rate of the last 60 min. Nil without a rising use over 10 min
-// or more, or when the time is past resetsAt or before now.
+// FullAt estimates when the window is full at the rate of the last 60 min. It is ReachAt for 100%.
 func FullAt(s []sample, resetsAt *time.Time, now time.Time) *time.Time {
+	return ReachAt(s, 100, resetsAt, now)
+}
+
+// ReachAt estimates when the use reaches target percent at the rate of the last 60 min. Nil without a rising use
+// over 10 min or more, when target is at or below the last use, or when the time is past resetsAt or before now.
+func ReachAt(s []sample, target float64, resetsAt *time.Time, now time.Time) *time.Time {
 	var recent []sample
 	for _, x := range s {
 		if !x.At.Before(now.Add(-rateSpan)) {
@@ -54,7 +59,7 @@ func FullAt(s []sample, resetsAt *time.Time, now time.Time) *time.Time {
 		return nil
 	}
 	rate := (last.Used - first.Used) / float64(span)
-	at := last.At.Add(time.Duration((100 - last.Used) / rate))
+	at := last.At.Add(time.Duration((target - last.Used) / rate))
 	if t := at.Truncate(time.Minute); !t.Equal(at) {
 		at = t.Add(time.Minute)
 	}

@@ -5236,6 +5236,122 @@
       }
     },
     {
+      "kind": "pace.changed",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the harness, the plan, the short account, the new state and the worst window with its use and line",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "from": {
+            "enum": [
+              "on_pace",
+              "ahead",
+              "at_reserve",
+              "off",
+              "unread",
+              "failed"
+            ]
+          },
+          "to": {
+            "enum": [
+              "on_pace",
+              "ahead",
+              "at_reserve",
+              "off",
+              "unread",
+              "failed"
+            ]
+          },
+          "window": {
+            "type": "string"
+          },
+          "usedPercent": {
+            "type": "number"
+          },
+          "line": {
+            "type": "number"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "harness",
+          "from",
+          "to"
+        ]
+      }
+    },
+    {
+      "kind": "pace.held",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the item, the short account, the state and the time when starts go again",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "work": {
+            "enum": [
+              "run",
+              "autopilot",
+              "delegated"
+            ]
+          },
+          "state": {
+            "enum": [
+              "on_pace",
+              "ahead",
+              "at_reserve",
+              "off",
+              "unread",
+              "failed"
+            ]
+          },
+          "window": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "work",
+          "state"
+        ]
+      }
+    },
+    {
       "kind": "approval.allowed",
       "domain": "system",
       "actorTypes": [
