@@ -115,6 +115,21 @@ func validateStart(s wire.RunbookStart) []Problem {
 		if a.DefinedAccount != "" && !wire.ValidAccountID(a.DefinedAccount) {
 			out = append(out, Problem{Text: fmt.Sprintf("The agent %s: the account %q is not <harness>:<name>.", name, a.DefinedAccount)})
 		}
+		// An agent kind of the runtime starts itself: it takes no command, env or account.
+		if a.RuntimeAgent != "" {
+			var fields []string
+			for _, f := range []struct {
+				set  bool
+				name string
+			}{{a.Command != "", "command"}, {len(a.Env) > 0, "env"}, {len(a.EnvSecrets) > 0, "envSecrets"}, {a.DefinedAccount != "", "definedAccount"}} {
+				if f.set {
+					fields = append(fields, f.name)
+				}
+			}
+			if len(fields) > 0 {
+				out = append(out, Problem{Text: fmt.Sprintf("The agent %s: an agent kind of the runtime takes no %s.", name, strings.Join(fields, ", "))})
+			}
+		}
 	}
 	for _, st := range s.Runbook.Steps {
 		if _, ok := s.Agents[st.Agent]; !ok {

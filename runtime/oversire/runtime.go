@@ -349,8 +349,12 @@ func (rt *Runtime) all() []*session {
 // With r.Tab, the session works in the folder r.WorkDir, else r.Repo: the daemon made that group before the start,
 // and this runtime has no tabs, so it does not read Tab.Key. The agent starts when a slot is free.
 // A session that has no slot at o.ExpiresAt fails. agent-wire has no command line, so r.Command has no effect.
+// An agent kind of a runtime (r.RuntimeAgent) starts only in a runtime that lists agent kinds, for example Orca.
 func (rt *Runtime) Start(ctx context.Context, o runtime.Order, r wire.LaunchRequest) (wire.SessionRef, error) {
 	var none wire.SessionRef
+	if r.RuntimeAgent != "" {
+		return none, fmt.Errorf("%w: the oversire runtime cannot start the agent kind %s.", runtime.ErrUnsupported, r.RuntimeAgent)
+	}
 	key := r.Name
 	if r.Item != nil && r.Item.Key != "" {
 		key = r.Item.Key

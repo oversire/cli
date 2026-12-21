@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,6 +158,65 @@ func TestStartRefusesABadTab(t *testing.T) {
 	_, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents, Place: wire.PlaceTab})
 	var e *Error
 	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "place tab needs a tab." {
+		t.Fatalf("start: %v %+v", err, e)
+	}
+	if g.l.count() != 0 {
+		t.Fatal("a refused start launched a step")
+	}
+}
+
+func TestStartRefusesRuntimeAgentWithCommand(t *testing.T) {
+	ok := wire.AgentLaunch{CLI: "opencode", Profile: "orca:opencode", RuntimeAgent: "opencode", Model: "opencode-go/deepseek-v4.1-flash"}
+	start := func(a wire.AgentLaunch) wire.RunbookStart {
+		return wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: map[string]wire.AgentLaunch{"claude": {CLI: "claude"}, "claude-max": a}}
+	}
+	problems := func(s wire.RunbookStart) []string {
+		var out []string
+		for _, p := range validateStart(s) {
+			out = append(out, p.Text)
+		}
+		return out
+	}
+	if got := problems(start(ok)); len(got) != 0 {
+		t.Fatalf("an agent kind with a model is valid: %+v", got)
+	}
+	// Each field that the runtime cannot use is a problem. All together are one problem.
+	set := map[string]func(*wire.AgentLaunch){
+		"command": func(a *wire.AgentLaunch) { a.Command = "opencode" },
+		"env":     func(a *wire.AgentLaunch) { a.Env = map[string]string{"K": "v"} },
+		"envSecrets": func(a *wire.AgentLaunch) {
+			a.EnvSecrets = map[string]wire.AgentSecretRef{"S": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+		},
+		"definedAccount": func(a *wire.AgentLaunch) { a.DefinedAccount = "opencode:ada" },
+	}
+	for name, f := range set {
+		a := ok
+		f(&a)
+		if want := []string{"The agent claude-max: an agent kind of the runtime takes no " + name + "."}; !slices.Equal(problems(start(a)), want) {
+			t.Errorf("%s: %+v, want %q", name, problems(start(a)), want)
+		}
+	}
+	a := ok
+	for _, f := range set {
+		f(&a)
+	}
+	want := []string{"The agent claude-max: an agent kind of the runtime takes no command, env, envSecrets, definedAccount."}
+	if got := problems(start(a)); !slices.Equal(got, want) {
+		t.Fatalf("all fields: %+v, want %q", got, want)
+	}
+	// An OverSire agent keeps its command and its account: the rule is for an agent kind of the runtime only.
+	plain := ok
+	plain.RuntimeAgent, plain.CLI, plain.Command, plain.DefinedAccount = "", "gemini", "gemini-work", "gemini:ada"
+	if got := problems(start(plain)); len(got) != 0 {
+		t.Fatalf("an OverSire agent with a command is valid: %+v", got)
+	}
+	// The engine refuses the start and tells the problem.
+	g := newRig(t, "")
+	a = ok
+	set["command"](&a)
+	_, err := g.e.Start(context.Background(), start(a))
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "The agent claude-max: an agent kind of the runtime takes no command." {
 		t.Fatalf("start: %v %+v", err, e)
 	}
 	if g.l.count() != 0 {

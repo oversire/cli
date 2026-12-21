@@ -40,7 +40,7 @@ func (c *cli) registry(ov runtime.Runtime, local *localSessions) *runtime.Regist
 		rts = append(rts, ov)
 	}
 	if exe, ok := orca.FindCLI(); ok {
-		o := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json")))
+		o := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))
 		if local != nil {
 			local.useOrca(o)
 		}

@@ -23,6 +23,8 @@ const (
 	CapSessionStream   = "sessionStream"
 	CapSessionKey      = "sessionKey"
 	CapSessionHandover = "sessionHandover"
+	// CapAgentKinds is the part AgentKinds: the runtime lists the agent kinds that it detects, with their models.
+	CapAgentKinds = "agentKinds"
 	// CapRunbooks is not a part of the runtime: the daemon runs runbook steps on it (API.AddCapabilities).
 	CapRunbooks = "runbooks"
 	// CapReviews is not a part of the runtime: the review gate of the daemon starts sessions on it (OVERSIRE-365).
@@ -46,6 +48,9 @@ func Capabilities(rt Runtime) []string {
 	}
 	if _, ok := rt.(Handoverer); ok {
 		caps = append(caps, CapSessionHandover)
+	}
+	if _, ok := rt.(AgentKinds); ok {
+		caps = append(caps, CapAgentKinds)
 	}
 	return caps
 }
@@ -267,6 +272,44 @@ func (r *Registry) Reveal(ctx context.Context, s wire.SessionRef) error {
 		return ErrUnsupported
 	}
 	return rv.Reveal(ctx, s)
+}
+
+// Agents gives the agent kinds of the runtime id. An empty list has a reason.
+func (r *Registry) Agents(ctx context.Context, id string) (wire.RuntimeAgentsPage, error) {
+	k, err := r.agentKinds(id)
+	if err != nil {
+		return wire.RuntimeAgentsPage{}, err
+	}
+	agents, err := k.Agents(ctx)
+	if err != nil {
+		return wire.RuntimeAgentsPage{}, err
+	}
+	page := wire.RuntimeAgentsPage{Runtime: id, Agents: agents}
+	if len(agents) == 0 {
+		page.Agents, page.Reason = []wire.RuntimeAgent{}, "The runtime lists no agent."
+	}
+	return page, nil
+}
+
+// AgentModels gives the models of the agent kind agent on the runtime id. repo limits them to the workspace of that repo.
+func (r *Registry) AgentModels(ctx context.Context, id, agent, repo string) (wire.AgentModels, error) {
+	k, err := r.agentKinds(id)
+	if err != nil {
+		return wire.AgentModels{}, err
+	}
+	return k.AgentModels(ctx, agent, repo)
+}
+
+func (r *Registry) agentKinds(id string) (AgentKinds, error) {
+	rt, ok := r.byID[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNoRuntime, id)
+	}
+	k, ok := rt.(AgentKinds)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	return k, nil
 }
 
 // Get gives the runtime with the id.

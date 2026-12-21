@@ -46,7 +46,8 @@ type Started struct {
 	Session     wire.SessionRef
 	PaneKey     string // the DaemonSession id, when the runtime knows it
 	TurnStarted bool
-	Reused      bool // the live session of the start key, not a new one
+	Reused      bool   // the live session of the start key, not a new one
+	Note        string // for the user: why the session is not where the start asked for it
 }
 
 // The optional parts of a runtime. Registry.Status gives a capability only when the runtime has the part.
@@ -80,6 +81,13 @@ type Catalog interface {
 // WorkspaceRemover removes a workspace and its terminals.
 type WorkspaceRemover interface {
 	RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (wire.WorkspaceRemoval, error)
+}
+
+// AgentKinds lists the agent kinds that the runtime detects, with the models of each kind. A start with
+// a LaunchRequest.RuntimeAgent goes only to a runtime with this part.
+type AgentKinds interface {
+	Agents(ctx context.Context) ([]wire.RuntimeAgent, error)
+	AgentModels(ctx context.Context, agent, repo string) (wire.AgentModels, error)
 }
 
 // Revealer shows the terminal of a session to the user of this machine.
@@ -183,6 +191,11 @@ func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRes
 	}
 	switch p := o.Payload.(type) {
 	case wire.LaunchRequest:
+		if p.RuntimeAgent != "" {
+			if _, ok := rt.(AgentKinds); !ok {
+				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, o.Runtime, p.RuntimeAgent)
+			}
+		}
 		defer r.cache.Changed(o.Runtime)
 		order := Order{ID: o.ID, ExpiresAt: o.ExpiresAt}
 		if p.Tab != nil || p.WorkDir != "" {
@@ -203,7 +216,7 @@ func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRes
 			if err != nil {
 				return nil, err
 			}
-			return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted}, nil
+			return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
 		}
 		s, err := rt.Start(ctx, order, p)
 		if err != nil {

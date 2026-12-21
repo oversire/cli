@@ -118,7 +118,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if !ok {
 		exe = orca.MacPath // Reachable is false, and the watcher waits and tries again
 	}
-	orcaCLI := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json")))
+	orcaCLI := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))
 	// One driver for the registry, the watcher and the questions.
 	rt, hasOrca := reg.Get(orca.ID)
 	if o, ok := rt.(*orca.Orca); ok {

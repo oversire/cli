@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -40,9 +41,11 @@ type Runner interface {
 }
 
 // Error is an error answer of the Orca CLI. LeafID is the pane that a terminal split that timed out can still make.
+// OperationID is the launch that a lost reply can retry.
 type Error struct {
 	Code, Message string
 	LeafID        string
+	OperationID   string
 }
 
 func (e *Error) Error() string { return e.Message + " (" + e.Code + ")" }
@@ -108,6 +111,11 @@ type Orca struct {
 
 	slots chan struct{}             // the Orca processes that run now
 	reads *runtime.Shared[[]string] // the screen of each terminal, for readShare
+	// agents and models keep the agent kinds of Orca and the models of each (agent, repo) for 10 minutes.
+	agents *runtime.Shared[[]wire.RuntimeAgent]
+	models *runtime.Shared[wire.AgentModels]
+
+	scripts string // the folder of the start scripts with no visor (WithStartScripts)
 }
 
 // The limits of the Orca CLI calls (OVERSIRE-427). Each call starts a process that talks to the Orca app.
@@ -120,7 +128,10 @@ func New(exe string, run Runner) *Orca {
 	o := &Orca{exe: exe, run: run, stat: os.Stat, shellWait: 300 * time.Millisecond, sendWait: 3 * time.Second, digests: digest.ForUser, now: time.Now,
 		log: slog.Default(), slots: make(chan struct{}, maxCalls)}
 	o.cli = vorca.NewCLI(exe, visorRunner{o})
-	o.reads = runtime.NewShared[[]string](readShare, 30*time.Second, false, func() time.Time { return o.now() })
+	now := func() time.Time { return o.now() }
+	o.reads = runtime.NewShared[[]string](readShare, 30*time.Second, false, now)
+	o.agents = runtime.NewShared[[]wire.RuntimeAgent](agentsTTL, agentsWait, false, now)
+	o.models = runtime.NewShared[wire.AgentModels](agentsTTL, modelsWait, true, now)
 	return o
 }
 
@@ -176,6 +187,8 @@ func (o *Orca) Start(ctx context.Context, ord runtime.Order, r wire.LaunchReques
 // and the agent command goes into it. With InPlace, a new terminal opens in the folder Repo.
 // With Tab, the session is a new pane of the tab of the main workspace (tabTerminal), and the command
 // starts in WorkDir, else in Repo.
+// With RuntimeAgent, the agent kind of Orca starts through planAgent: in a pane when the driver can give
+// it its model, else in its own tab through launchAgent, and the note says why.
 func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
 	var none runtime.Started
 	name := r.WorkspaceName()
@@ -199,12 +212,30 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest
 		}
 		command = r.Command
 	}
-	command, err := withModel(r.Agent, command, r.Model, r.Effort)
-	if err != nil {
+	var env map[string]string
+	var err error
+	if r.RuntimeAgent != "" {
+		if err := checkRuntimeAgent(r); err != nil {
+			return none, err
+		}
+		plan := planAgent(r.RuntimeAgent, r.Model, r.Effort, os.Getenv(opencodeEnv))
+		if !plan.Pane {
+			if r.Title == "" {
+				title = name + " · " + r.RuntimeAgent
+			}
+			st, err := o.launchAgent(ctx, r, title)
+			if err != nil {
+				return none, err
+			}
+			st.Note = r.RuntimeAgent + " opens in its own tab: " + plan.Why
+			return st, nil
+		}
+		command, env = plan.Command, plan.Env
+	} else if command, err = withModel(r.Agent, command, r.Model, r.Effort); err != nil {
 		return none, err
 	}
 	if o.host != nil {
-		return o.launchInVisor(ctx, r, name, title, command)
+		return o.launchInVisor(ctx, r, name, title, command, env)
 	}
 	if r.DefinedAccount != "" {
 		return none, fmt.Errorf("This Orca driver has no visor, so it cannot start an agent with the account %s.", r.DefinedAccount)
@@ -216,14 +247,24 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest
 	var t terminal
 	switch {
 	case r.Tab != nil:
-		if t, err = o.tabTerminal(ctx, r, inDir(cmp.Or(r.WorkDir, r.Repo), command)); err != nil {
+		if command, err = o.paneCommand(cmp.Or(r.WorkDir, r.Repo), env, command); err != nil {
+			return none, err
+		}
+		if t, err = o.tabTerminal(ctx, r, command); err != nil {
 			return none, err
 		}
 	case r.InPlace:
+		// The terminal opens in the folder Repo, so the start script needs no cd.
+		if command, err = o.paneCommand("", env, command); err != nil {
+			return none, err
+		}
 		if t, err = o.createTerminal(ctx, "path:"+r.Repo, title, command); err != nil {
 			return none, err
 		}
 	default:
+		if command, err = o.paneCommand("", env, command); err != nil {
+			return none, err
+		}
 		if t, err = o.workspaceTerminal(ctx, r, name, title, command); err != nil {
 			return none, err
 		}
@@ -241,19 +282,104 @@ func (o *Orca) Launch(ctx context.Context, _ runtime.Order, r wire.LaunchRequest
 
 // inDir makes the command start in dir. The driver uses it after checkCommand, which refuses the operator.
 func inDir(dir, command string) string {
-	return "cd '" + strings.ReplaceAll(dir, "'", `'\''`) + "' && " + command
+	return "cd " + shellQuote(dir) + " && " + command
+}
+
+// launchWait is the timeout of `orca agent launch`: Orca makes the tab, starts the agent and sends the prompt.
+const launchWait = 120 * time.Second
+
+// launchAgent starts an agent kind of Orca in its own tab: the fall back of a start that the driver cannot
+// run in a pane. The tab gets the title. The tab book does not know the tab.
+func (o *Orca) launchAgent(ctx context.Context, r wire.LaunchRequest, title string) (runtime.Started, error) {
+	var none runtime.Started
+	id := r.RuntimeAgent
+	installed, err := o.Agents(ctx)
+	if err != nil {
+		return none, err
+	}
+	if !slices.ContainsFunc(installed, func(a wire.RuntimeAgent) bool { return a.ID == id }) {
+		return none, &Error{Code: "agent_not_installed", Message: "Orca does not list the agent " + id + "."}
+	}
+	sel, err := o.agentWorkspace(ctx, r, r.WorkspaceName())
+	if err != nil {
+		return none, err
+	}
+	args := []string{"agent", "launch", "--agent", id, "--worktree", sel, "--surface", "terminal"}
+	if r.Prompt != "" {
+		args = append(args, "--prompt", r.Prompt)
+	}
+	if r.Model != "" {
+		args = append(args, "--model", r.Model)
+	}
+	if r.Effort != "" {
+		args = append(args, "--effort", r.Effort)
+	}
+	raw, err := o.call(ctx, launchWait, args...)
+	var e *Error
+	if errors.As(err, &e) && e.Code == "agent_session_operation_unknown" && e.OperationID != "" {
+		// A lost reply does not mean that the launch failed: Orca runs the same launch again.
+		o.log.Info("orca: the reply of the launch was lost; wait for the launch", "operation", e.OperationID)
+		raw, err = o.call(ctx, launchWait, append(args, "--retry-launch", e.OperationID)...)
+	}
+	if err != nil {
+		return none, err
+	}
+	var made struct {
+		Outcome struct {
+			Kind    string `json:"kind"`
+			Handle  string `json:"handle"`
+			PaneKey string `json:"paneKey"`
+		} `json:"outcome"`
+		WorktreeID string `json:"worktreeId"`
+		Prompt     struct {
+			Outcome string `json:"outcome"`
+		} `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &made); err != nil {
+		return none, fmt.Errorf("orca agent launch: %w", err)
+	}
+	if made.Outcome.Kind != "terminal" || made.Outcome.Handle == "" {
+		return none, errors.New("Orca did not give the terminal of " + id + ".")
+	}
+	if _, err := o.call(ctx, 20*time.Second, "terminal", "rename", "--terminal", made.Outcome.Handle, "--title", title); err != nil {
+		o.log.Warn("orca: tab title", "terminal", made.Outcome.Handle, "err", err)
+	}
+	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: cmp.Or(made.WorktreeID, strings.TrimPrefix(sel, "id:"))}, ID: made.Outcome.Handle}
+	// handed-to-terminal: the prompt rode the launch command of the agent, so a turn starts.
+	turn := r.Prompt != "" && made.Prompt.Outcome == "handed-to-terminal"
+	return runtime.Started{Session: ref, PaneKey: made.Outcome.PaneKey, TurnStarted: turn}, nil
+}
+
+// agentWorkspace gives the Orca workspace of an own-tab start: the main workspace of the repo for a tab
+// start or an in-place start, else the card of the item, found or made as workspaceTerminal does.
+func (o *Orca) agentWorkspace(ctx context.Context, r wire.LaunchRequest, name string) (string, error) {
+	if r.Tab != nil || r.InPlace {
+		main, err := o.mainWorkspace(ctx, r.Repo)
+		return "id:" + main, err
+	}
+	card, err := o.findWorkspace(ctx, r.Repo, name)
+	if err == nil && card == "" {
+		card, err = o.createWorkspace(ctx, r)
+	}
+	return "id:" + card, err
 }
 
 // launchInVisor starts the session in the orca backend of the visor. The backend writes the
-// command into a start script, waits until the agent is idle and sends the prompt.
+// command into a start script, waits until the agent is idle and sends the prompt. env is the env of the
+// plan of an agent kind: it goes into the script too.
 // With Tab, the driver makes a shell pane of the tab, and the backend types the script into it.
-func (o *Orca) launchInVisor(ctx context.Context, r wire.LaunchRequest, name, title, command string) (runtime.Started, error) {
+func (o *Orca) launchInVisor(ctx context.Context, r wire.LaunchRequest, name, title, command string, env map[string]string) (runtime.Started, error) {
 	var none runtime.Started
 	spec := agentvisor.StartSpec{
 		Kind: vorca.Kind, Role: agentvisor.RoleAgent, Harness: r.Agent, Title: title, WorkingDir: r.Repo,
 		Prompt: r.Prompt, Command: []string{"sh", "-c", command}, Labels: map[string]string{},
 		// The backend writes the env into a 0700 start script that removes itself: no value in argv or in the terminal.
 		Env: r.Env,
+	}
+	if len(env) > 0 {
+		spec.Env = make(map[string]string, len(r.Env)+len(env))
+		maps.Copy(spec.Env, r.Env)
+		maps.Copy(spec.Env, env)
 	}
 	switch {
 	case r.Tab != nil:
@@ -565,7 +691,12 @@ var (
 
 // withModel adds the agent-wire model and effort flags of the base CLI to the command.
 // A flag that the command has already stays as it is: the command wins.
+// A harness whose CLI has no model flag (opencode) refuses a model: its agent kind of Orca takes one.
 func withModel(agent, command, model, effort string) (string, error) {
+	h := agentwire.Harness(agent)
+	if model != "" && slices.Contains(agentwire.Harnesses(), h) && len(agentwire.ModelArgs(h, model, "")) == 0 {
+		return "", fmt.Errorf("OverSire cannot give a model to %s. Pick %s (Orca) to use a model.", agent, agent)
+	}
 	words := strings.Fields(command)
 	var add []string
 	for _, v := range []struct {
@@ -573,8 +704,8 @@ func withModel(agent, command, model, effort string) (string, error) {
 		flags        []string
 		args         []string
 	}{
-		{model, "model", modelFlags, agentwire.ModelArgs(agentwire.Harness(agent), model, "")},
-		{effort, "effort", effortFlags, agentwire.ModelArgs(agentwire.Harness(agent), "", effort)},
+		{model, "model", modelFlags, agentwire.ModelArgs(h, model, "")},
+		{effort, "effort", effortFlags, agentwire.ModelArgs(h, "", effort)},
 	} {
 		if v.value == "" || len(v.args) == 0 || hasAnyFlag(words, v.flags) {
 			continue
@@ -583,10 +714,7 @@ func withModel(agent, command, model, effort string) (string, error) {
 			return "", fmt.Errorf("The %s %q is not valid.", v.label, v.value)
 		}
 		for _, a := range v.args {
-			if !plainValue.MatchString(a) {
-				a = "'" + a + "'"
-			}
-			add = append(add, a)
+			add = append(add, shellValue(a))
 		}
 	}
 	if len(add) == 0 {
@@ -836,6 +964,7 @@ func (o *Orca) call(ctx context.Context, timeout time.Duration, args ...string) 
 			e.Message = reply.Error.Message
 		}
 		e.LeafID = reply.Error.leafID()
+		e.OperationID = reply.Error.operationID()
 	}
 	return nil, e
 }
@@ -859,6 +988,24 @@ func (e *replyError) leafID() string {
 		return d.SplitID
 	}
 	if m := retryLeaf.FindStringSubmatch(e.Message); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// retryLaunch finds the operation id in the text of a lost launch reply. An operation id is the time in ms
+// and 32 hex digits of a uuid: "--retry-launch <operationId>.".
+var retryLaunch = regexp.MustCompile(`--retry-launch (\d{13}-[0-9a-f]{32})`)
+
+// operationID gives the launch that a lost reply can retry. Orca puts it in data.operationId and in the text.
+func (e *replyError) operationID() string {
+	var d struct {
+		OperationID string `json:"operationId"`
+	}
+	if json.Unmarshal(e.Data, &d) == nil && d.OperationID != "" {
+		return d.OperationID
+	}
+	if m := retryLaunch.FindStringSubmatch(e.Message); m != nil {
 		return m[1]
 	}
 	return ""

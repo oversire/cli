@@ -54,6 +54,8 @@ func (a *API) Routes() []server.Route {
 		{Pattern: "POST /v1/runtimes/{id}/retry", Access: server.Member, Handle: a.retry},
 		{Pattern: "POST /v1/runtimes/{id}/pair", Access: server.Member, Handle: a.pair},
 		{Pattern: "DELETE /v1/runtimes/{id}/pair", Access: server.Member, Handle: a.unpair},
+		{Pattern: "GET /v1/runtimes/{id}/agents", Access: server.Member, Handle: a.agents},
+		{Pattern: "GET /v1/runtimes/{id}/agents/{agent}/models", Access: server.Member, Handle: a.agentModels},
 		{Pattern: "GET /v1/repos", Access: server.Member, Handle: a.repos},
 		{Pattern: "GET /v1/workspaces", Access: server.Member, Handle: a.workspaces},
 		{Pattern: "DELETE /v1/workspaces/{id}", Access: server.Member, Handle: a.removeWorkspace},
@@ -116,6 +118,24 @@ func (a *API) unpair(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) repos(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, a.reg.Repos(r.Context()))
+}
+
+func (a *API) agents(w http.ResponseWriter, r *http.Request) {
+	page, err := a.reg.Agents(r.Context(), r.PathValue("id"))
+	if err != nil {
+		server.WriteError(w, status(err), err.Error())
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
+func (a *API) agentModels(w http.ResponseWriter, r *http.Request) {
+	m, err := a.reg.AgentModels(r.Context(), r.PathValue("id"), r.PathValue("agent"), r.URL.Query().Get("repo"))
+	if err != nil {
+		server.WriteError(w, status(err), err.Error())
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, m)
 }
 
 func (a *API) workspaces(w http.ResponseWriter, r *http.Request) {
