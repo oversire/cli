@@ -559,6 +559,55 @@
       },
       "required": ["result", "link"],
       "additionalProperties": false
+    },
+    "ArtifactDelivery": {
+      "description": "Where a batch of comments is on its way to the agent. state is queued: no session can take the batch now. reserved: a feedback wait will take it. sending: a runtime send or a plugin prompt runs. delivered: the agent got the batch. path is how the agent got the batch: wait, runtime, plugin, stop or prompt. session is the id in the session book of the session that got the batch. at is the time of the delivery. error is why the last try failed. label is one line for a person. Open: a reader keeps a state or a path that it does not know.",
+      "type": "object",
+      "properties": {
+        "state": { "type": "string", "pattern": "^[a-z]+$" },
+        "path": { "type": "string", "pattern": "^[a-z]+$" },
+        "session": { "type": "string", "minLength": 1 },
+        "at": { "type": "string", "format": "date-time" },
+        "error": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 }
+      },
+      "required": ["state", "label"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedback": {
+      "description": "One batch of comments on an artifact, with its delivery. batch is the id of the batch. artifact, name and version are the artifact and the version of its comments. count is the count of the comments of the batch. message is the text that the daemon gives to the agent. The message holds the text of the comments, so it is private. delivery says where the batch is on its way to the agent.",
+      "type": "object",
+      "properties": {
+        "batch": { "type": "string", "pattern": "^b[0-9]+$" },
+        "artifact": { "$ref": "#/$defs/ArtifactId" },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "count": { "type": "integer", "minimum": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "delivery": { "$ref": "#/$defs/ArtifactDelivery" }
+      },
+      "required": ["batch", "artifact", "name", "version", "count", "message", "delivery"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedbackPage": {
+      "description": "The answer of the feedback routes of the daemon. The wait route POST /v1/artifacts/{id}/feedback/wait gives zero batches or one batch. GET /v1/artifact-feedback/{batch} gives one batch. GET /v1/artifact-feedback with open=1 gives each batch that has open comments, oldest first.",
+      "type": "object",
+      "properties": {
+        "batches": { "type": "array", "items": { "$ref": "#/$defs/ArtifactFeedback" } }
+      },
+      "required": ["batches"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedbackWait": {
+      "description": "The body of POST /v1/artifacts/{id}/feedback/wait. session is the id of a session in the session book, or its harness session id. harness is the harness of that session. When the wait takes a batch, the daemon moves the link of the artifact to the session. With no session, a wait takes a batch and the link stays. max is the longest wait, as a Go duration such as 25s. The daemon accepts at most 25s. The daemon answers an empty page when no batch comes in that time.",
+      "type": "object",
+      "properties": {
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "max": { "type": "string", "minLength": 1 }
+      },
+      "required": [],
+      "additionalProperties": false
     }
   }
 }

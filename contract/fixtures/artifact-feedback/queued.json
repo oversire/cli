@@ -1,0 +1,12 @@
+{
+  "artifact": "onboarding-flow-7k2q",
+  "batch": "b3",
+  "count": 2,
+  "delivery": {
+    "label": "Waiting: no linked session",
+    "state": "queued"
+  },
+  "message": "Feedback b3 on artifact onboarding-flow-7k2q, v3 (2 comments, from fritz).\nc4 element board phone step list next button \"Continue\" [data-oid=next]\nMove this button below the text.\nc5 text board desktop step list intro \"Three steps\"\nSay how long each step takes.\nCrops: oversire artifact feedback show b3 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v4]",
+  "name": "onboarding-flow",
+  "version": 3
+}

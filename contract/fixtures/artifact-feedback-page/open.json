@@ -1,0 +1,33 @@
+{
+  "batches": [
+    {
+      "artifact": "onboarding-flow-7k2q",
+      "batch": "b7",
+      "count": 1,
+      "delivery": {
+        "error": "The session is in a turn.",
+        "label": "Queued: goes in at the next turn",
+        "session": "cli:9d8c7b6a-5f4e-4d3c-8b2a-1c0d9e8f7a6b",
+        "state": "queued"
+      },
+      "message": "Feedback b7 on artifact onboarding-flow-7k2q, v3 (1 comment, from fritz).\nc9 block board desktop step list\nAdd a step for the login.\nCrops: oversire artifact feedback show b7 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v4]",
+      "name": "onboarding-flow",
+      "version": 3
+    },
+    {
+      "artifact": "ui-preview-7k2q",
+      "batch": "b2",
+      "count": 2,
+      "delivery": {
+        "at": "2026-12-21T12:31:05Z",
+        "label": "Given to the waiting session",
+        "path": "wait",
+        "session": "cli:9d8c7b6a-5f4e-4d3c-8b2a-1c0d9e8f7a6b",
+        "state": "delivered"
+      },
+      "message": "Feedback b2 on artifact ui-preview-7k2q, v4 (2 comments, from fritz).\nc10 block board desktop footer links\nAdd a link to the docs.\nc11 text board desktop footer copyright\nName the company.\nCrops: oversire artifact feedback show b2 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v5]",
+      "name": "ui-preview",
+      "version": 4
+    }
+  ]
+}

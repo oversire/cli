@@ -3042,6 +3042,47 @@
       }
     },
     {
+      "kind": "artifact.feedback.delivered",
+      "domain": "tracker",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the artifact, the batch, the count of the comments and the path; never the text of a comment or of the message",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "version": {
+            "description": "The version of the comments of the batch.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "batch": {
+            "description": "The id of the batch. It is b and a number, for example b1.",
+            "type": "string",
+            "pattern": "^b[0-9]+$"
+          },
+          "count": {
+            "description": "The count of the comments of the batch.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "path": {
+            "description": "How the daemon gave the batch to the agent. wait: a feedback wait took it. runtime: the runtime sent it as a user turn. plugin: the OpenCode plugin prompted the session. stop: a Claude hook gave it at the end of a turn. prompt: a Claude hook added it to the next prompt.",
+            "enum": ["wait", "runtime", "plugin", "stop", "prompt"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "version", "batch", "count", "path"]
+      }
+    },
+    {
       "kind": "artifact.comment.replied",
       "domain": "tracker",
       "actorTypes": [
