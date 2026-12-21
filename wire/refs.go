@@ -59,6 +59,8 @@ type LaunchRequest struct {
 	// WorkDir is the absolute folder where the agent starts, only with Tab.
 	Tab     *LaunchTab `json:"tab,omitempty"`
 	WorkDir string     `json:"workDir,omitempty"`
+	// RuntimeAgent is an agent kind of the runtime (RuntimeAgent.ID). The runtime starts that kind itself. Agent holds the same id.
+	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
 // LaunchTab is a tab of the main workspace. Key names it. The runtime makes the tab with Title when no tab with Key is open.

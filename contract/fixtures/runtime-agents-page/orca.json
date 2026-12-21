@@ -1,0 +1,20 @@
+{
+  "runtime": "orca",
+  "agents": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "default": false
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "default": false
+    },
+    {
+      "id": "omp",
+      "name": "Oh My Pi",
+      "default": true
+    }
+  ]
+}

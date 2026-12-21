@@ -1,0 +1,15 @@
+{
+  "repo": "/Users/me/Projects/carromator",
+  "agent": "opencode",
+  "runtimeAgent": "opencode",
+  "prompt": "work on https://app.plane.so/ocral/browse/CAR-153/ in worktree group .wt/car-153",
+  "title": "CAR-153 · opencode",
+  "key": "work:CAR-153",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "effort": "high",
+  "profile": "orca:opencode",
+  "tab": {
+    "key": "epic:e1",
+    "title": "DIS · Discovery v0"
+  }
+}

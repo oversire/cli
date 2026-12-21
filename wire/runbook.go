@@ -57,6 +57,8 @@ type AgentLaunch struct {
 	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
 	Env        map[string]string         `json:"env,omitempty"`
 	EnvSecrets map[string]AgentSecretRef `json:"envSecrets,omitempty"`
+	// RuntimeAgent goes into LaunchRequest as it is: the runtime starts that agent kind itself.
+	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
 // Apply copies the fields of the agent into the launch request.
@@ -70,6 +72,7 @@ func (a AgentLaunch) Apply(r *LaunchRequest) {
 	r.Mode = a.Mode
 	r.Env = a.Env
 	r.EnvSecrets = a.EnvSecrets
+	r.RuntimeAgent = a.RuntimeAgent
 }
 
 // SessionPlace is where a run opens its sessions: panes of one tab of the main workspace, or an own workspace for each step.
