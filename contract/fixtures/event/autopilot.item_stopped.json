@@ -1,0 +1,21 @@
+{
+  "seq": 313,
+  "id": "autopilot:OVERSIRE-1093:stopped:merge-conflict:rb_0c31a9e2",
+  "at": "2026-12-20T17:42:00Z",
+  "seenAt": "2026-12-20T17:42:01Z",
+  "kind": "autopilot.item_stopped",
+  "item": "OVERSIRE-1093",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "autopilot",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot stopped OVERSIRE-1093 at Merge: a merge conflict",
+  "payload": {
+    "project": "OVERSIRE",
+    "step": "merge",
+    "reason": "merge-conflict",
+    "note": "cli/store/shape.go conflicts with main"
+  }
+}

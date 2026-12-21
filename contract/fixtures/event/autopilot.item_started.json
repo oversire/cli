@@ -1,0 +1,23 @@
+{
+  "seq": 312,
+  "id": "autopilot:OVERSIRE-1099:started:ship:rb_0d5e77b1",
+  "at": "2026-12-21T09:14:00Z",
+  "seenAt": "2026-12-21T09:14:01Z",
+  "kind": "autopilot.item_started",
+  "item": "OVERSIRE-1099",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "autopilot",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot started OVERSIRE-1099 at Ship (critical)",
+  "payload": {
+    "project": "OVERSIRE",
+    "step": "ship",
+    "runbook": "ship",
+    "run": "rb_0d5e77b1",
+    "why": "critical",
+    "slots": 2
+  }
+}

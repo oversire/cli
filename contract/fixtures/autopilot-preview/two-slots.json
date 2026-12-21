@@ -1,0 +1,26 @@
+{
+  "project": "OVERSIRE",
+  "name": "OverSire",
+  "slots": 2,
+  "plans": "auto",
+  "order": [
+    { "key": "OVERSIRE-1102", "critical": true, "unblocks": 3, "run": "ship", "place": "Autopilot and critical path" },
+    { "key": "OVERSIRE-1103", "slack": 2, "unblocks": 1, "run": "ship", "place": "Queue page" },
+    { "key": "OVERSIRE-1094", "run": "plan-ship", "place": ".wt/oversire-1094" }
+  ],
+  "moreReady": 2,
+  "later": 4,
+  "runbooks": {
+    "plan": { "id": "plan", "name": "Plan", "steps": 4 },
+    "ship": { "id": "ship", "name": "Ship", "steps": 3 }
+  },
+  "merge": { "mode": "local", "method": "rebase", "base": "main" },
+  "stops": [
+    "A decision at a gate",
+    "A failed test",
+    "Review gaps after 1 round",
+    "A merge conflict",
+    "An account limit"
+  ],
+  "forecastEnd": "2027-01-08"
+}

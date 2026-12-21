@@ -393,6 +393,54 @@
       "required": ["key", "machine", "root", "group", "branch", "mode", "source", "updatedAt"],
       "additionalProperties": false
     },
+    "QueueAutopilot": {
+      "description": "Collection queue-autopilot. The id is the project (ProjectRef.storeKey). The user and agents write it through the autopilot actions. The engine does not write it, except `scope-done` (see below).",
+      "type": "object",
+      "properties": {
+        "project": { "description": "The store key of the project, the same as QueueLane.project.", "type": "string", "minLength": 1 },
+        "identifier": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string" },
+        "mode": { "description": "on: autopilot takes the ready items in the slots. off: it starts nothing. A pause keeps the mode on.", "enum": ["on", "off"] },
+        "pausedUntil": { "description": "The end of the pause of the project. Absent or in the past: no pause.", "$ref": "#/$defs/Date" },
+        "scope": { "description": "The items that autopilot takes. Absent: the whole project, and it stays on. epic: the ready items of that epic. keys: only these items. A scope that is done turns the mode to off: the engine writes it (scope-done).", "type": "object", "properties": { "epic": { "type": "string" }, "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 } }, "additionalProperties": false },
+        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you. Absent: auto.", "enum": ["auto", "review"] },
+        "agentsMay": { "description": "Agents turn autopilot on for this project with no question. Absent: false.", "type": "boolean" },
+        "since": { "description": "The time of the last turn on.", "$ref": "#/$defs/Date" },
+        "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
+        "updatedAt": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["project", "identifier", "mode", "updatedAt"],
+      "additionalProperties": false
+    },
+    "QueueAutopilotItem": {
+      "description": "Collection queue-autopilot-items. The id is the item key. One record for each item that autopilot took. The automation owner writes it.",
+      "type": "object",
+      "properties": {
+        "key": { "description": "Item key, upper case, the same as the id.", "type": "string" },
+        "project": { "description": "The store key of the project.", "type": "string" },
+        "step": { "description": "The step of the item. plan: the Plan runbook (an item with no spec). ship: the Ship runbook. merge: the local merge and the close.", "enum": ["plan", "ship", "merge"] },
+        "state": { "description": "running: the step runs. waits: the item needs you. stopped: autopilot stopped the item (stop says why). merged: the merge and the close are done. skipped: you skipped the item until the next turn on.", "enum": ["running", "waits", "stopped", "merged", "skipped"] },
+        "stop": { "description": "Why autopilot stopped the item. Open set: decision (a gate waits for you), blocked (a failed test), review-gaps, step-ended (a step ended with no verdict), merge-conflict, account-limit, start-failed, plan-review (the plan stops for you).", "type": "string", "minLength": 1 },
+        "note": { "description": "A short note on the stop or the wait. No agent text.", "type": "string", "maxLength": 200 },
+        "run": { "description": "The RunbookRun id of the step.", "type": "string" },
+        "startedAt": { "$ref": "#/$defs/Date" },
+        "updatedAt": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["key", "project", "step", "state", "startedAt", "updatedAt"],
+      "additionalProperties": false
+    },
+    "QueueAutopilotGlobal": {
+      "description": "Collection queue-autopilot-global. One record with the id `all`. The global pause of autopilot in all projects. The user and agents write it through `autopilot.pauseAll` and `autopilot.resumeAll`. The engine does not write it.",
+      "type": "object",
+      "properties": {
+        "id": { "const": "all" },
+        "pausedUntil": { "description": "The end of the global pause. Absent or in the past: no global pause. The global pause wins over the state of each project, and the switches stay.", "$ref": "#/$defs/Date" },
+        "spec": { "description": "The pause spec that the user chose, for example `until mon`.", "type": "string" },
+        "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
+        "updatedAt": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["id", "updatedAt"],
+      "additionalProperties": false
+    },
     "StoreOp": {
       "description": "One write to a synced collection. The hub keeps an op log of them. Last write wins for each collection and id, by hlc.",
       "type": "object",

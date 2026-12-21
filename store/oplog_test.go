@@ -281,6 +281,7 @@ func TestRecordFixturesPass(t *testing.T) {
 		"snooze": "snoozes", "queue-lane": "queue-lanes", "agent-link": "agent-links", "ignored-failure": "ignored-failures",
 		"queue-trigger": "queue-triggers", "ai-output": "ai-outputs", "agent-def": "agents", "agent-account-def": "agent-accounts",
 		"worktree-binding": "worktree-bindings", "rate-card": "rate-cards", "account-pricing": "agent-prices",
+		"queue-autopilot": "queue-autopilot", "queue-autopilot-item": "queue-autopilot-items", "queue-autopilot-global": "queue-autopilot-global",
 	}
 	for kind, collection := range kinds {
 		paths, _ := filepath.Glob(filepath.Join("..", "contract", "fixtures", kind, "*.json"))
@@ -485,6 +486,43 @@ func TestShapeAgentPrices(t *testing.T) {
 	} {
 		if err := agentPut(t, "agent-prices", price(edit)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// OVERSIRE-1098: the three autopilot collections sync. Each record fixture passes, and the shapes refuse a bad record.
+func TestShapeQueueAutopilot(t *testing.T) {
+	put := func(collection, id string, record []byte) []byte {
+		op := wire.StoreOp{Schema: 2, Collection: collection, ID: id, Op: wire.StorePut, Record: record, HLC: hlc(1, 0, "mac"), Device: "mac"}
+		b, _ := json.Marshal(map[string]any{"ops": []wire.StoreOp{op}})
+		return b
+	}
+	for _, c := range []struct{ collection, id, kind, name string }{
+		{"queue-autopilot", "plane/ocral/b1f0c2d4", "queue-autopilot", "on"},
+		{"queue-autopilot-items", "OVERSIRE-1099", "queue-autopilot-item", "running-ship"},
+		{"queue-autopilot-global", "all", "queue-autopilot-global", "paused"},
+	} {
+		ops, err := DecodeOps(put(c.collection, c.id, fixture(t, c.kind, c.name+".json")))
+		if err != nil || len(ops) != 1 || ops[0].Collection != c.collection {
+			t.Errorf("%s: %v (%d ops)", c.collection, err, len(ops))
+		}
+	}
+	const item = `"key":"OVERSIRE-1099","project":"plane/ocral/b1f0c2d4","step":"ship","startedAt":"2026-12-21T09:14:00Z","updatedAt":"2026-12-21T09:14:00Z"`
+	for name, c := range map[string]struct{ collection, id, record, want string }{
+		"bad mode":      {"queue-autopilot", "plane/ocral/b1f0c2d4", `{"project":"plane/ocral/b1f0c2d4","identifier":"OVERSIRE","mode":"auto","updatedAt":"2026-12-21T09:12:00Z"}`, "mode: not one of on, off"},
+		"bad plans":     {"queue-autopilot", "plane/ocral/b1f0c2d4", `{"project":"plane/ocral/b1f0c2d4","identifier":"OVERSIRE","mode":"on","plans":"always","updatedAt":"2026-12-21T09:12:00Z"}`, "plans: not one of auto, review"},
+		"no updatedAt":  {"queue-autopilot", "plane/ocral/b1f0c2d4", `{"project":"plane/ocral/b1f0c2d4","identifier":"OVERSIRE","mode":"on"}`, "updatedAt: missing"},
+		"bad id":        {"queue-autopilot-global", "x", `{"id":"x","updatedAt":"2026-12-21T09:12:00Z"}`, "id: not one of all"},
+		"bad date":      {"queue-autopilot-global", "all", `{"id":"all","pausedUntil":"tomorrow","updatedAt":"2026-12-21T09:12:00Z"}`, "pausedUntil: not an ISO 8601 date-time"},
+		"bad state":     {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"done"}`, "state: not one of running, waits, stopped, merged, skipped"},
+		"bad step":      {"queue-autopilot-items", "OVERSIRE-1099", `{"key":"OVERSIRE-1099","project":"plane/ocral/b1f0c2d4","step":"close","state":"running","startedAt":"2026-12-21T09:14:00Z","updatedAt":"2026-12-21T09:14:00Z"}`, "step: not one of plan, ship, merge"},
+		"empty stop":    {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"stopped","stop":""}`, "stop: empty"},
+		"long note":     {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"stopped","note":"` + strings.Repeat("é", 201) + `"}`, "note: not 0 to 200 characters"},
+		"unknown field": {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"running","agent":"claude"}`, "agent: unknown field"},
+		"not a sync":    {"queue-autopilot-item", "OVERSIRE-1099", `{` + item + `,"state":"running"}`, "does not sync"},
+	} {
+		if _, err := DecodeOps(put(c.collection, c.id, []byte(c.record))); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
 	}
 }

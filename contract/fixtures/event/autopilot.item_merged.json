@@ -1,0 +1,23 @@
+{
+  "seq": 314,
+  "id": "autopilot:OVERSIRE-1090:merged:1797679200",
+  "at": "2026-12-19T11:20:00Z",
+  "seenAt": "2026-12-19T11:20:01Z",
+  "kind": "autopilot.item_merged",
+  "item": "OVERSIRE-1090",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "autopilot",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot merged OVERSIRE-1090: oversire, cli",
+  "payload": {
+    "project": "OVERSIRE",
+    "repos": [
+      "oversire",
+      "cli"
+    ],
+    "commits": 3
+  }
+}

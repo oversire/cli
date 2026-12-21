@@ -1,0 +1,49 @@
+{
+  "project": "OVERSIRE",
+  "name": "OverSire",
+  "state": "on",
+  "since": "2026-12-21T09:12:00Z",
+  "slots": 2,
+  "busy": 2,
+  "runsOn": "mbp",
+  "running": [
+    {
+      "key": "OVERSIRE-1099",
+      "step": "ship",
+      "runbook": "ship",
+      "position": 1,
+      "steps": 3,
+      "stepName": "Implement",
+      "agent": "claude",
+      "group": ".wt/oversire-1099",
+      "since": "2026-12-21T09:14:00Z"
+    },
+    {
+      "key": "OVERSIRE-1101",
+      "step": "plan",
+      "runbook": "plan",
+      "position": 2,
+      "steps": 4,
+      "stepName": "Review plan",
+      "agent": "codex",
+      "group": ".wt/oversire-1101",
+      "since": "2026-12-21T09:20:00Z"
+    }
+  ],
+  "mergedToday": [
+    {
+      "key": "OVERSIRE-1090",
+      "what": "plan+code",
+      "at": "2026-12-21T08:30:00Z",
+      "took": 9600
+    }
+  ],
+  "next": [
+    { "key": "OVERSIRE-1102", "why": "critical", "run": "ship" },
+    { "key": "OVERSIRE-1103", "why": "slack", "slack": 2, "run": "ship" },
+    { "key": "OVERSIRE-1094", "why": "pinned", "run": "plan-ship" }
+  ],
+  "ready": 3,
+  "waiting": 5,
+  "forecastEnd": "2027-01-08"
+}

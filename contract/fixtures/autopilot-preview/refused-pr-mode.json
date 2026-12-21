@@ -1,0 +1,7 @@
+{
+  "project": "CAR",
+  "name": "Carromator",
+  "slots": 2,
+  "order": [],
+  "refusal": "CAR is in pull request review mode. Autopilot merges locally and never pushes."
+}

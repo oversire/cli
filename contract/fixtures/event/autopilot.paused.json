@@ -1,0 +1,18 @@
+{
+  "seq": 305,
+  "id": "app:mbp:-:autopilot.pause:1797847920000",
+  "at": "2026-12-21T10:12:00Z",
+  "seenAt": "2026-12-21T10:12:01Z",
+  "kind": "autopilot.paused",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot of OVERSIRE paused until 14:12",
+  "payload": {
+    "project": "OVERSIRE",
+    "until": "2026-12-21T14:12:00Z",
+    "spec": "4h"
+  }
+}

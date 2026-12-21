@@ -1,0 +1,34 @@
+{
+  "allPausedUntil": "2026-12-22T09:00:00Z",
+  "allPauseSpec": "until mon",
+  "allPausedBy": "human",
+  "here": {
+    "project": "OVERSIRE",
+    "name": "OverSire",
+    "state": "paused",
+    "pausedBy": "all",
+    "until": "2026-12-22T09:00:00Z",
+    "allPausedUntil": "2026-12-22T09:00:00Z",
+    "since": "2026-12-21T09:12:00Z",
+    "slots": 2,
+    "busy": 1,
+    "runsOn": "mbp",
+    "note": "All projects are paused until Tue 09:00. The switch stays on.",
+    "running": [
+      {
+        "key": "OVERSIRE-1099",
+        "step": "merge",
+        "since": "2026-12-21T18:10:00Z"
+      }
+    ],
+    "next": [
+      { "key": "OVERSIRE-1102", "why": "critical", "run": "ship" }
+    ],
+    "ready": 4,
+    "waiting": 5
+  },
+  "projects": [
+    { "project": "OVERSIRE", "name": "OverSire", "state": "paused", "pausedBy": "all", "until": "2026-12-22T09:00:00Z", "slots": 2, "busy": 1, "needsYou": 2, "mergedToday": 1 },
+    { "project": "CAR", "name": "Carromator", "state": "off", "slots": 1 }
+  ]
+}

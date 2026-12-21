@@ -1,0 +1,12 @@
+{
+  "seq": 310,
+  "id": "app:mbp:-:autopilot.resume-all:1797885000000",
+  "at": "2026-12-21T20:30:00Z",
+  "seenAt": "2026-12-21T20:30:01Z",
+  "kind": "autopilot.resumed_all",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "All projects resumed"
+}

@@ -1,0 +1,10 @@
+{
+  "key": "OVERSIRE-1100",
+  "project": "plane/ocral/b1f0c2d4",
+  "step": "plan",
+  "state": "stopped",
+  "stop": "account-limit",
+  "note": "claude:btd is at its weekly limit",
+  "startedAt": "2026-12-21T08:50:00Z",
+  "updatedAt": "2026-12-21T08:51:00Z"
+}
