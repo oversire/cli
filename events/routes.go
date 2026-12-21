@@ -119,13 +119,30 @@ func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
 	server.WriteJSON(w, http.StatusOK, page)
 }
 
+// rows lists all rows in seq order. `project` keeps the rows of one project, with no regard to case. `since` (RFC 3339)
+// keeps the rows from that time. `at` is Unix milliseconds.
 func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	after, limit, ok := cursor(w, q.Get("after"), q.Get("limit"))
 	if !ok {
 		return
 	}
-	page, err := r.store.page(req.Context(), "1 = 1", nil, kindList(q.Get("kinds")), after, limit)
+	where := "1 = 1"
+	var args []any
+	if p := q.Get("project"); p != "" {
+		where += " AND LOWER(project) = LOWER(?)"
+		args = append(args, p)
+	}
+	if s := q.Get("since"); s != "" {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			server.WriteError(w, http.StatusBadRequest, "since must be an RFC 3339 time")
+			return
+		}
+		where += " AND at >= ?"
+		args = append(args, t.UnixMilli())
+	}
+	page, err := r.store.page(req.Context(), where, args, kindList(q.Get("kinds")), after, limit)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
