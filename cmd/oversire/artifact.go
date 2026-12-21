@@ -280,7 +280,7 @@ func (c *cli) artifactNew(ctx context.Context, args []string) error {
 // artifactSnapshot runs `oversire artifact snapshot <id|name> [--json]`: it saves the newest
 // state of the draft as a version with the label snapshot.
 func (c *cli) artifactSnapshot(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact snapshot")
+	f := c.newAppFlags("artifact snapshot")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
