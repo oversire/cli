@@ -351,7 +351,10 @@ func TestShipBodyOrder(t *testing.T) {
 		}
 		at += i + len(want)
 	}
-	for _, want := range []string{"--sub-items", "--remove-group", "Never push", "Exit 4", "Do not use `oversire ticket skill delegate`", "workspace root"} {
+	if strings.Contains(b, "--sub-items") {
+		t.Error("ship body still merges the sub-items: they merge into the parent branch")
+	}
+	for _, want := range []string{"--remove-group", "Never push", "Exit 4", "Do not use `oversire ticket skill delegate`", "workspace root"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("ship body has no %q", want)
 		}
@@ -410,7 +413,7 @@ func TestShipBodyStops(t *testing.T) {
 
 func TestMainBodyListsShip(t *testing.T) {
 	b, _ := NewSkill().Body("", Context{})
-	for _, want := range []string{"`ship <KEY>`", "ship OVERSIRE-12", "Only `ship` merges"} {
+	for _, want := range []string{"`ship <KEY> [--slots N]`", "`work <KEY> [--slots N]`", "ship OVERSIRE-12", "Only `ship` merges"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("main body has no %q", want)
 		}
@@ -464,7 +467,7 @@ func TestSkillShipPRVariant(t *testing.T) {
 		"a merged pull request and Done",
 		"Do not push by hand. Only `oversire review ready` pushes.",
 		"into main",
-		"oversire review merge <KEY> --sub-items --remove-group`. It waits for CI",
+		"oversire review merge <KEY> --remove-group`. It waits for CI",
 		"Exit 5: CI failed. Run `oversire ci why <run>`",
 		"at most three times, then stop S7",
 		"Exit 6: CI did not finish.",
@@ -488,7 +491,7 @@ func TestSkillShipPRVariant(t *testing.T) {
 	c := reviewCtx("pr")
 	c.Review.ShipMerges, c.Review.Cleanup = false, false
 	b, _ = s.Body("ship", c)
-	if !strings.Contains(b, "review merge <KEY> --sub-items --ci-only") || strings.Contains(b, "--remove-group`. It waits") ||
+	if !strings.Contains(b, "review merge <KEY> --ci-only") || strings.Contains(b, "--remove-group`. It waits") ||
 		!strings.Contains(b, "A person merges the PR on GitHub.") || !strings.Contains(b, "a person merges each PR on GitHub") {
 		t.Error(b)
 	}
@@ -496,7 +499,7 @@ func TestSkillShipPRVariant(t *testing.T) {
 	c = reviewCtx("pr")
 	c.Review.Cleanup = false
 	b, _ = s.Body("ship", c)
-	if !strings.Contains(b, "Run `oversire review merge <KEY> --sub-items`. It waits") {
+	if !strings.Contains(b, "Run `oversire review merge <KEY>`. It waits") {
 		t.Error(b)
 	}
 
@@ -525,7 +528,7 @@ func TestSkillLocalUnchanged(t *testing.T) {
 			"Goal: one run takes a ticket from its text to a local merge and Done.",
 			"- Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.\n",
 			"## 4. Hand off\n\n- Run `oversire review ready --key <KEY> --kind code --note \"<what changed>\"`. It names the root for the daemon and shows the review in OverSire.\n",
-			"- Go to the workspace root. Run `oversire review merge <KEY> --sub-items --remove-group`.\n- Read the exit code:\n  - Exit 0: the merge is done. Go on.\n  - Exit 4: stop S3.\n",
+			"- Go to the workspace root. Run `oversire review merge <KEY> --remove-group`.\n- Read the exit code:\n  - Exit 0: the merge is done. Go on.\n  - Exit 4: stop S3.\n",
 			"- OverSire does not set Done after `oversire review merge`. This step sets it.",
 			"- Give the URL, the merged head of each repo, and the \"Not pushed\" lines.\n",
 			"- S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.\n",
@@ -565,41 +568,54 @@ func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"If the ticket has one sub-item or no sub-items, start one subagent.",
-		"Run at most 3 subagents at one time.",
+		"If the ticket has no sub-items, start one subagent in the parent group with the full spec.",
+		"Run at most N subagents at one time. N is the `--slots N` of the arguments of the skill, else 3. N is 1 to 4.",
 		`"one at a time"`,
 		"oversire item context <SUB>",
 		"`blockers`",
 		"share no file",
 		"in the background",
 		"the names that they add",
-		"git commit -m <message> -- <paths>",
-		"Do not edit a file of another sub-item.",
+		"on the branch `<key>` from the base",
+		"cut the branch `<sub>` from the parent branch, not from the base",
+		"Run only the localized tests",
+		"oversire verify -- CMD",
+		"merge --no-ff <sub>",
+		"git merge --abort",
+		"worktree remove <root>/.wt/<sub>/<repo>",
+		"A blocker is Done only after its merge into the parent branch.",
+		"oversire verify --full -- CMD",
+		"This is the only full run.",
 		"cli-access.json",
 		"fake daemons",
 		"port 7690",
-		"read its diff and run the tests yourself",
+		"read its diff and run its localized tests yourself",
 		"make the shared generated files one time",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("work body has no %q", want)
 		}
 	}
-	for _, old := range []string{"Start one subagent at a time", "Two subagents in the same worktree make conflicts"} {
+	for _, old := range []string{"Start one subagent at a time", "Two subagents in the same worktree make conflicts",
+		"git commit -m <message> -- <paths>", "Run at most 3 subagents at one time."} {
 		if strings.Contains(b, old) {
 			t.Errorf("work body still has %q", old)
 		}
 	}
 }
 
-func TestShipBodyRunsThreeSubagents(t *testing.T) {
+func TestShipBodyRunsSlotsSubagents(t *testing.T) {
 	for _, mode := range []string{"local", "pr"} {
 		b, err := NewSkill().Body("ship", reviewCtx(mode))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"at most 3 subagents at one time on sub-items that are not blocked and share no file",
+			"At most N subagents at one time on sub-items that are not blocked and share no file. N is the `--slots N` of the arguments, else 3 (1 to 4)",
+			"One group `.wt/<sub>/` for each sub-item, on the branch `<sub>` from the parent branch.",
+			"Localized tests only in the group of each sub-item.",
+			"The full tests on the parent branch, one time",
+			"merge each sub-item branch into the parent branch `<key>`, in the parent group",
 			"oversire item relate <SUB> --blocked-by <OTHER>` for their relations",
 		} {
 			if !strings.Contains(b, want) {
