@@ -890,6 +890,264 @@
       }
     },
     {
+      "kind": "conduct.started",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the scope and the ticket count, for example Run started: 3 tickets on epic 4a44bd",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "epic",
+              "parent"
+            ]
+          },
+          "tickets": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workers": {
+            "enum": [
+              "subagent",
+              "session"
+            ]
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "scope"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.worker_started",
+      "domain": "agent",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the ticket and the kind of the worker, for example Worker started: OVERSIRE-1068 (subagent)",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "subagent",
+              "session"
+            ]
+          },
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "kind"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.worker_reported",
+      "domain": "agent",
+      "actorTypes": [
+        "agent"
+      ],
+      "private": false,
+      "summary": "the verdict and the test counts, for example Worker reported OVERSIRE-1071: done, 900 passed",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "done",
+              "blocked"
+            ]
+          },
+          "commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "differs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "verdict"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.merged",
+      "domain": "agent",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the ticket, the repos and gate 2, for example Ticket merged: OVERSIRE-1071 (cli, cloud, oversire), gate 2 passed",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20
+          },
+          "gate": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.paused",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "Run paused",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.resumed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "Run resumed",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run"
+        ]
+      }
+    },
+    {
+      "kind": "conduct.finished",
+      "domain": "agent",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the outcome and the tickets that merged, for example Run finished: merged to main, 3 of 3 tickets merged",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "merged",
+              "waiting",
+              "failed",
+              "stopped"
+            ]
+          },
+          "merged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tickets": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "outcome"
+        ]
+      }
+    },
+    {
       "kind": "prompt.submitted",
       "domain": "human",
       "actorTypes": [

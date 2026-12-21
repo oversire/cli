@@ -1,0 +1,17 @@
+{
+  "seq": 417,
+  "id": "conduct:r-4a44bd:conduct.resumed:-:1797889200000000000",
+  "at": "2026-12-21T21:40:00Z",
+  "seenAt": "2026-12-21T21:40:01Z",
+  "kind": "conduct.resumed",
+  "item": "EPIC-7C21B1F0C2D4",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "opencode/ses_d69f83e8",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Run resumed",
+  "payload": {
+    "run": "r-4a44bd"
+  }
+}

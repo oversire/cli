@@ -1,15 +1,19 @@
 package conduct
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -83,7 +87,7 @@ func homeEngine(t *testing.T, runs ...wire.ConductRun) *Engine {
 
 func TestRoutesGetAndList(t *testing.T) {
 	e := homeEngine(t, run("r-a", wire.ConductRunning, t0), run("r-b", wire.ConductDone, t2))
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp").Routes())
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	var list []wire.ConductRun
 	for _, c := range []struct{ query, ids string }{
 		{"", "r-b r-a"}, {"?open=1", "r-a"}, {"?worker=OVERSIRE-1068", "r-b r-a"}, {"?open=1&worker=OVERSIRE-1068", "r-a"}, {"?worker=OVERSIRE-9", ""},
@@ -103,7 +107,7 @@ func TestRoutesGetAndList(t *testing.T) {
 
 func TestRoutesRefuseADaemonWrite(t *testing.T) {
 	e := homeEngine(t, run("r-a", wire.ConductRunning, t0))
-	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp").Routes())
+	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
 	const no = `{"error":"Only an app or the CLI changes a run."}`
 	for _, verb := range []string{"pause", "resume", "stop"} {
 		if code, body := send(t, "POST", tailnet+"/v1/runs/r-a/"+verb, "", "Authorization", "Bearer peer"); code != 403 || body != no {
@@ -137,7 +141,7 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 
 	// The CLI on a member goes through the daemon of the member to home.
 	member := homeEngine(t)
-	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: loop}, http.DefaultClient), "mini").Routes())
+	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: loop}, http.DefaultClient), "mini", nil).Routes())
 	if code, body := send(t, "GET", memberLoop+"/v1/runs", ""); code != 200 || !strings.Contains(body, `"id":"r-a"`) {
 		t.Fatal("a member forwards a read", code, body)
 	}
@@ -146,5 +150,84 @@ func TestRoutesRefuseADaemonWrite(t *testing.T) {
 	}
 	if r, _ := e.Get("r-a"); r.State != wire.ConductStopped || len(member.runs) != 0 {
 		t.Fatalf("home %s, member runs %d", r.State, len(member.runs))
+	}
+}
+
+// usage is a usage row of a harness session, with input tokens only.
+func usage(id, session, sub string, at time.Time, input int64) wire.TokenUsage {
+	return wire.TokenUsage{ID: "claude:" + id, At: at, Machine: "mbp", Harness: "claude", Model: "m", Session: session, Subagent: sub,
+		Tokens: wire.TokenCounts{Input: input}}
+}
+
+func TestGetFillsTheTokens(t *testing.T) {
+	st, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r := run("r-a", wire.ConductRunning, t0)
+	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
+	r.Tickets = []wire.ConductWorker{
+		{Key: "OVERSIRE-1068", Kind: wire.ConductSubagent, State: wire.WorkerWorking, Subagent: "a1b2", Started: &t1},
+		{Key: "OVERSIRE-1091", Kind: wire.ConductSubagent, State: wire.WorkerWorking, Subagent: "ses_child", Started: &t2},
+		{Key: "OVERSIRE-1098", Kind: wire.ConductSession, State: wire.WorkerWorking, Session: "w-root", Started: &t1},
+		{Key: "OVERSIRE-1082", Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+	}
+	// The conductor session is ses_1. The rows of a child carry the root session in session and the child id in subagent.
+	// The rows before a start, and the rows of another session, are out of scope.
+	if _, err := st.AppendUsage(context.Background(), []wire.TokenUsage{
+		usage("main", "ses_1", "", t0.Add(10*time.Minute), 1000), usage("main-before", "ses_1", "", t0.Add(-time.Hour), 7),
+		usage("child-a1b2", "ses_1", "a1b2", t1.Add(time.Minute), 100), usage("child-a1b2-before", "ses_1", "a1b2", t1.Add(-time.Minute), 5),
+		usage("child-ses", "ses_1", "ses_child", t2.Add(time.Minute), 200),
+		usage("root-main", "w-root", "", t1.Add(time.Minute), 300), usage("root-sub", "w-root", "sub1", t1.Add(time.Minute), 30),
+		usage("other", "ses_9", "", t0.Add(time.Hour), 9999),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// r-b has a started worker that used no tokens. It is newer, so the list has it first.
+	quiet := run("r-b", wire.ConductRunning, t1)
+	quiet.Tickets[0].State, quiet.Tickets[0].Subagent = wire.WorkerWorking, "a9"
+	e := homeEngine(t, r, quiet)
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", st.UsageSum).Routes())
+	var one wire.ConductRun
+	var list []wire.ConductRun
+	if code, body := send(t, "GET", loop+"/v1/runs/r-a", ""); code != 200 || json.Unmarshal([]byte(body), &one) != nil {
+		t.Fatal(code, body)
+	}
+	if code, body := send(t, "GET", loop+"/v1/runs", ""); code != 200 || json.Unmarshal([]byte(body), &list) != nil || ids(list) != "r-b r-a" {
+		t.Fatal(code, body)
+	}
+	// The run counts the conductor and the three workers: 1000 + 100 + 200 + 300 + 30. The read fills the get and the list.
+	want := map[string]int64{"OVERSIRE-1068": 100, "OVERSIRE-1091": 200, "OVERSIRE-1098": 330}
+	for _, got := range []wire.ConductRun{one, list[1]} {
+		if got.Tokens == nil || got.Tokens.Input != 1630 || got.Tokens.Output != 0 {
+			t.Errorf("tokens of the run %+v", got.Tokens)
+		}
+		for _, w := range got.Tickets {
+			if n, started := want[w.Key]; started {
+				if w.Tokens == nil || w.Tokens.Input != n {
+					t.Errorf("%s: tokens %+v, want input %d", w.Key, w.Tokens, n)
+				}
+			} else if w.Tokens != nil {
+				t.Errorf("%s is not started and has tokens %+v", w.Key, w.Tokens)
+			}
+		}
+	}
+	if list[0].Tokens != nil || list[0].Tickets[0].Tokens != nil {
+		t.Errorf("a run with no usage rows has tokens %+v %+v", list[0].Tokens, list[0].Tickets[0].Tokens)
+	}
+	// The read fills a copy: the engine keeps no tokens.
+	if kept, _ := e.Get("r-a"); kept.Tokens != nil || kept.Tickets[0].Tokens != nil {
+		t.Errorf("the engine keeps tokens %+v", kept.Tokens)
+	}
+}
+
+func TestGetWithNoTokenReaderFillsNothing(t *testing.T) {
+	e := homeEngine(t, run("r-a", wire.ConductRunning, t0))
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	for _, path := range []string{"/v1/runs/r-a", "/v1/runs"} {
+		if code, body := send(t, "GET", loop+path, ""); code != 200 || strings.Contains(body, `"tokens"`) {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
 	}
 }

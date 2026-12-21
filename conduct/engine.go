@@ -85,7 +85,7 @@ func (e *Engine) Pause(id string, who server.Who) (wire.ConductRun, error) {
 			return server.Refuse(server.Conflict, "Only a running run can pause. The run is %s.", r.State)
 		}
 		r.State, r.Reason = wire.ConductPaused, "Paused "+by(who)+"."
-		e.log(r, "conduct.paused", "", "Run paused. No new start; the workers that run go on.", who)
+		e.log(r, wire.KindConductPaused, "", "Run paused. No new start; the workers that run go on.", who)
 		return nil
 	})
 }
@@ -97,7 +97,7 @@ func (e *Engine) Resume(id string, who server.Who) (wire.ConductRun, error) {
 			return server.Refuse(server.Conflict, "The run is not paused. It is %s.", r.State)
 		}
 		r.State, r.Reason = wire.ConductRunning, ""
-		e.log(r, "conduct.resumed", "", "Run resumed.", who)
+		e.log(r, wire.KindConductResumed, "", "Run resumed.", who)
 		return nil
 	})
 }
@@ -107,7 +107,7 @@ func (e *Engine) Stop(id string, who server.Who) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error {
 		now := e.now()
 		r.State, r.Reason, r.Ended = wire.ConductStopped, "Stopped "+by(who)+".", &now
-		e.log(r, "conduct.finished", "", "Run stopped.", who)
+		e.log(r, wire.KindConductFinished, "", "Run stopped.", who)
 		return nil
 	})
 }

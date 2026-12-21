@@ -1,0 +1,20 @@
+{
+  "seq": 420,
+  "id": "conduct:r-4a44bd:conduct.finished:-:1797898380000000000",
+  "at": "2026-12-22T00:13:00Z",
+  "seenAt": "2026-12-22T00:13:01Z",
+  "kind": "conduct.finished",
+  "item": "EPIC-7C21B1F0C2D4",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "opencode/ses_d69f83e8",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Run finished: merged to main, 3 of 4 tickets merged",
+  "payload": {
+    "run": "r-4a44bd",
+    "outcome": "merged",
+    "merged": 3,
+    "tickets": 4
+  }
+}

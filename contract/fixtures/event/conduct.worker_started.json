@@ -1,0 +1,21 @@
+{
+  "seq": 402,
+  "id": "conduct:r-4a44bd:conduct.worker_started:OVERSIRE-1068:1797884280000000000",
+  "at": "2026-12-21T20:18:00Z",
+  "seenAt": "2026-12-21T20:18:01Z",
+  "kind": "conduct.worker_started",
+  "item": "OVERSIRE-1068",
+  "parentItem": "OVERSIRE-1064",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "opencode/ses_d69f83e8",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Worker started: OVERSIRE-1068 (subagent)",
+  "payload": {
+    "run": "r-4a44bd",
+    "kind": "subagent",
+    "harness": "opencode",
+    "model": "glm-5.4"
+  }
+}
