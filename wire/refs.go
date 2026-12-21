@@ -55,6 +55,16 @@ type LaunchRequest struct {
 	EnvSecrets map[string]AgentSecretRef `json:"envSecrets,omitempty"`
 	// Overseer is the session id of the Claude session that oversees the agent.
 	Overseer string `json:"overseer,omitempty"`
+	// Tab is tab mode: a new pane in that tab of the main workspace of Repo. Title then names the pane.
+	// WorkDir is the absolute folder where the agent starts, only with Tab.
+	Tab     *LaunchTab `json:"tab,omitempty"`
+	WorkDir string     `json:"workDir,omitempty"`
+}
+
+// LaunchTab is a tab of the main workspace. Key names it. The runtime makes the tab with Title when no tab with Key is open.
+type LaunchTab struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
 }
 
 // AgentSecretRef is one secret value on the home daemon. Agent "*" is the env for all agents.

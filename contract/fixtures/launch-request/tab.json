@@ -1,0 +1,13 @@
+{
+  "repo": "/Users/me/Projects/carromator",
+  "branch": "car-146/add-the-adapter",
+  "agent": "claude",
+  "prompt": "work on https://app.plane.so/ocral/browse/CAR-146/ in worktree group .wt/car-146",
+  "title": "CAR-146 · claude",
+  "key": "work:CAR-146",
+  "tab": {
+    "key": "epic:e1",
+    "title": "DIS · Discovery v0"
+  },
+  "workDir": "/Users/me/Projects/carromator/.wt/car-146"
+}
