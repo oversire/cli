@@ -24,6 +24,7 @@ import (
 func init() {
 	coverRoute("POST /v1/artifacts", "artifact new")
 	coverRoute("POST /v1/artifacts/put", "artifact put")
+	coverRoute("POST /v1/artifacts/{id}/snapshot", "artifact snapshot")
 	coverRoute("GET /v1/artifacts", "artifact ls")
 	coverRoute("GET /v1/artifacts/{id}", "artifact ls")
 	coverRoute("POST /v1/artifacts/{id}/publish", "artifact publish")
@@ -100,7 +101,7 @@ func TestArtifactNewCommand(t *testing.T) {
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		_, _ = w.Write([]byte(`{"artifact":{"id":"onboarding-7k2q","name":"onboarding","tickets":["ACME-142"],"project":"ACME","machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z","live":"http://127.0.0.1:7690/artifacts/abc/live"},"draft":"/data/drafts/onboarding-7k2q","live":"http://127.0.0.1:7690/artifacts/abc/live"}`))
+		_, _ = w.Write([]byte(`{"artifact":{"id":"onboarding-7k2q","name":"onboarding","tickets":["ACME-142"],"project":"ACME","machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z","live":"http://127.0.0.1:7690/artifacts/abc"},"draft":"/data/drafts/onboarding-7k2q","live":"http://127.0.0.1:7690/artifacts/abc"}`))
 	}))
 	err := c.artifact(context.Background(), []string{"new", "--name", "onboarding", "--title", "Onboarding", "--ticket", "ACME-142", "--project", "ACME"})
 	if err != nil {
@@ -109,7 +110,7 @@ func TestArtifactNewCommand(t *testing.T) {
 	if got.Name != "onboarding" || got.Title != "Onboarding" || len(got.Tickets) != 1 || got.Tickets[0] != "ACME-142" || got.Project != "ACME" {
 		t.Fatalf("body %#v", got)
 	}
-	want := "Created onboarding (onboarding-7k2q).\nDraft: /data/drafts/onboarding-7k2q\nLive: http://127.0.0.1:7690/artifacts/abc/live\n"
+	want := "Created onboarding (onboarding-7k2q).\nDraft: /data/drafts/onboarding-7k2q\nLink: http://127.0.0.1:7690/artifacts/abc\n"
 	if out.String() != want {
 		t.Fatalf("out %q", out.String())
 	}
@@ -463,6 +464,73 @@ func TestArtifactPutUsage(t *testing.T) {
 		var e *exitError
 		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// TestArtifactPutUnchanged: a put with no change prints that the artifact stays at its version,
+// then the next object. The exit is 0.
+func TestArtifactPutUnchanged(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	errs := &bytes.Buffer{}
+	c.errOut = errs
+	artifactDaemon(t, c, "unchanged", &wire.ArtifactPut{})
+	if err := c.artifact(context.Background(), []string{"put", "ACME-142", t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	var next wire.ArtifactNext
+	if err := json.Unmarshal(out.Bytes(), &next); err != nil || next.Next != "done" || next.Link == "" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	if errs.String() != "No change: ui-preview stays at v3.\n" {
+		t.Fatalf("stderr %q", errs.String())
+	}
+}
+
+// TestArtifactSnapshot: snapshot posts to the route of the artifact with the agent header, and
+// prints the saved line or the line of no change. --json prints the answer. A usage error and
+// a 400 of the daemon exit 2.
+func TestArtifactSnapshot(t *testing.T) {
+	var e *exitError
+	c, out, _ := testCLI(t, "")
+	var path, agent string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, agent = r.URL.Path, r.Header.Get("X-OverSire-Agent")
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "done"))
+	}))
+	if err := c.artifact(context.Background(), []string{"snapshot", "ui-preview", "--session", "s9"}); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/artifacts/ui-preview/snapshot" || agent != "agent s9" || out.String() != "Saved ui-preview v3 (snapshot).\n" {
+		t.Fatalf("%s %q %q", path, agent, out.String())
+	}
+	out.Reset()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(artifactFixture(t, "artifact-answer", "unchanged"))
+	}))
+	if err := c.artifact(context.Background(), []string{"snapshot", "ui-preview"}); err != nil || out.String() != "No change: ui-preview stays at v3.\n" {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"snapshot", "ui-preview", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var ans wire.ArtifactAnswer
+	if err := json.Unmarshal(out.Bytes(), &ans); err != nil || !ans.Unchanged || ans.Version != 3 {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"The draft has no content yet."}`))
+	}))
+	if err := c.artifact(context.Background(), []string{"snapshot", "ui-preview"}); !errors.As(err, &e) || e.code != 2 || !strings.Contains(err.Error(), "The draft has no content yet.") {
+		t.Fatalf("400 gave %v", err)
+	}
+	for _, args := range [][]string{{"snapshot"}, {"snapshot", "a", "b"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v gave %v", args, err)
 		}
 	}
 }
@@ -917,7 +985,7 @@ func TestArtifactLsTable(t *testing.T) {
 	if err := c.artifact(context.Background(), []string{"ls", "ACME-142", "ui-preview"}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "/v1/artifacts/ui-preview" || !strings.Contains(squashSpaces(out.String()), "VERSION AT BY FILES BYTES TIER LOCAL") || !strings.Contains(squashSpaces(out.String()), "v3 ") {
+	if got != "/v1/artifacts/ui-preview" || !strings.Contains(squashSpaces(out.String()), "VERSION AT BY FILES BYTES TIER LABEL LOCAL") || !strings.Contains(squashSpaces(out.String()), "v3 ") {
 		t.Fatalf("%s\n%s", got, out.String())
 	}
 	out.Reset()
@@ -927,6 +995,24 @@ func TestArtifactLsTable(t *testing.T) {
 	var det wire.ArtifactDetail
 	if err := json.Unmarshal(out.Bytes(), &det); err != nil || len(det.Versions) != 3 {
 		t.Fatalf("%v %s", err, out.String())
+	}
+}
+
+// TestArtifactLsShowsLabel: ls of an artifact prints a LABEL column: the label of a version, or a
+// dash when the version has none.
+func TestArtifactLsShowsLabel(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(artifactFixture(t, "artifact-detail", "snapshot"))
+	}))
+	if err := c.artifact(context.Background(), []string{"ls", "ui-preview"}); err != nil {
+		t.Fatal(err)
+	}
+	got := squashSpaces(out.String())
+	for _, want := range []string{"VERSION AT BY FILES BYTES TIER LABEL LOCAL", "v5 ", " you 4 18240 A snapshot ", "v4 ", " claude 4 18000 A - "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
 	}
 }
 
@@ -957,6 +1043,10 @@ func TestArtifactOpenUsesBrowse(t *testing.T) {
 	}
 	if len(opened) != 2 || opened[1] != "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef" {
 		t.Fatalf("%v", opened)
+	}
+	// --live is an alias of --local.
+	if err := c.artifact(context.Background(), []string{"open", "ui-preview", "--live"}); err != nil || len(opened) != 3 || opened[2] != opened[1] {
+		t.Fatalf("%v %v", err, opened)
 	}
 	for _, args := range [][]string{{"open"}, {"open", "ui-preview", "a", "b"}} {
 		var e *exitError
@@ -991,7 +1081,7 @@ func TestArtifactPublish(t *testing.T) {
 }
 
 func TestArtifactNoDaemonExitsThree(t *testing.T) {
-	for _, args := range [][]string{{"put", "ACME-142", "."}, {"ls", "ACME-142"}, {"open", "ui-preview"}, {"publish", "ui-preview"},
+	for _, args := range [][]string{{"put", "ACME-142", "."}, {"snapshot", "ui-preview"}, {"ls", "ACME-142"}, {"open", "ui-preview"}, {"publish", "ui-preview"},
 		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}} {
 		c, _, _ := testCLI(t, "")
 		c.browse = func(string) error { return nil }
@@ -1371,7 +1461,7 @@ func TestArtifactNewNoSystem(t *testing.T) {
 	var got wire.ArtifactNew
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&got)
-		_, _ = w.Write([]byte(`{"artifact":{"id":"flow-7k2q","name":"flow","tickets":[],"machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z"},"draft":"/data/drafts/flow-7k2q","live":"http://127.0.0.1:7690/artifacts/abc/live"}`))
+		_, _ = w.Write([]byte(`{"artifact":{"id":"flow-7k2q","name":"flow","tickets":[],"machine":"mbp","latest":0,"target":"mac","local":"http://127.0.0.1:7690/artifacts/abc","comments":0,"updatedAt":"2026-12-18T12:00:00Z"},"draft":"/data/drafts/flow-7k2q","live":"http://127.0.0.1:7690/artifacts/abc"}`))
 	}))
 	if err := c.artifact(context.Background(), []string{"new", "--kind", "canvas", "--no-system"}); err != nil {
 		t.Fatal(err)

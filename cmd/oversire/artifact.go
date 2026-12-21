@@ -26,7 +26,7 @@ import (
 )
 
 const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
-                                                       make an artifact, its draft folder and its live link; --kind writes the starter files
+                                                       make an artifact, its draft folder and its link; --kind writes the starter files
   oversire artifact guide [design|canvas|page|doc|system|all]
                                                        print the craft guide; with no topic, design. It needs no daemon
   oversire artifact system ls [--json]                 list the design systems of the daemon
@@ -36,9 +36,10 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
                                                        install the latest version of a design system into the draft
   oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
                                                        store the folder as a new version of an artifact and publish it; with no folder, save the draft
+  oversire artifact snapshot <id|name> [--json]        save the newest state of the draft as a version with the label snapshot
   oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
                                                        list the newest artifacts; a filter or an id or name narrows the rows
-  oversire artifact open <id|name> [--local|--live]   open the published copy, the live draft or the This Mac link, in the browser
+  oversire artifact open <id|name> [--local|--live]   open the published copy, or the This Mac link (--live is an alias of --local)
   oversire artifact publish <id|name> [--json]        publish the latest version again to its target
   oversire artifact move --project P --to T [--json]
                                                        move each artifact of a project to another target
@@ -67,6 +68,7 @@ const artifactUsage = `usage:
   oversire artifact system default [<id|name>|none] [--json]
   oversire artifact system install <system> <id|name> [--json]
   oversire artifact put [<id|name>] <dir> [--to mac|claude|claude:<name>] [--name N] [--title T] [--ticket KEY]... [--project P] [--json]
+  oversire artifact snapshot <id|name> [--json]
   oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
   oversire artifact open <id|name> [--local|--live]
   oversire artifact publish <id|name> [--json]
@@ -83,11 +85,12 @@ const artifactUsage = `usage:
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
 the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
-new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the live link.
+new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the link.
+The link shows the newest state and changes in place.
 --kind page, canvas, doc or design-system makes the daemon write the starter files of that kind into the draft (a
 page and a canvas get house.css, the house style). A page and a canvas also get the default design system of the
 daemon, when there is one; --no-system leaves the draft without it. Write the files into the draft folder, one file
-at a time; the live link shows each file as it lands. For a canvas that starts empty, write trebi.json with
+at a time; the link shows each file as it lands. For a canvas that starts empty, write trebi.json with
 {"type":"canvas"} first, then the board entry in canvas.json, then the board file. A version is saved only by put.
 guide prints the craft guide of a topic: design (the default), canvas, page, doc, system, or all. It needs no daemon.
 Run "oversire artifact guide design" before the first page of a session, and "oversire artifact guide canvas" for a
@@ -103,16 +106,21 @@ that has the name, else a new artifact. With no <dir>, it saves the draft of the
 names as the new version. --name names it; the default is the name of the folder, and a taken name gets
 -2, -3, ... --ticket links the artifact to tickets; a ticket is optional. --to picks the target: mac (This Mac),
 claude, claude:<name> (a defined account of Claude). Without --to the daemon takes the target of the existing copy,
-the project setting, or This Mac. The daemon keeps each version. A paired CLI cannot run put: the daemon reads the
-folder. To a Claude account the daemon holds no token: put answers publish_with_mcp, the call that the agent of a
-Claude session makes with the claude-artifacts MCP (the files are on this Mac), then the agent runs the command in
-"then" (link) to report the page. Without a Claude session, put answers waiting; the next Claude session gets the
+the project setting, or This Mac. The daemon keeps each version. A put with no change makes no version: the answer
+says unchanged, and the command prints No change: <name> stays at v<n>. A paired CLI cannot run put: the daemon
+reads the folder. To a Claude account the daemon holds no token: put answers publish_with_mcp, the call that the agent
+of a Claude session makes with the claude-artifacts MCP (the files are on this Mac), then the agent runs the command
+in "then" (link) to report the page. Without a Claude session, put answers waiting; the next Claude session gets the
 offer from pending. The session of the agent comes only from --session or $CLAUDE_CODE_SESSION_ID.
 The old form stays: put <KEY> <dir> means put <dir> --ticket KEY --name <the base of dir>.
+snapshot saves the newest state of the draft of <id|name> as a version with the label snapshot. It publishes nothing:
+the copies stay on their versions. With no change, it prints No change: <name> stays at v<n>. A draft with no
+content yet is refused (exit 2).
 ls lists the artifacts, newest first. --ticket, --project and --state filter the rows; --limit caps the list (1-500).
-An id or a name lists the versions and the copies of that artifact. The old form stays: ls <KEY> [<name>] means
-ls --ticket KEY, or ls <name>.
-open opens the published copy in the browser; --local opens the stable This Mac link; --live opens the live draft.
+An id or a name lists the versions and the copies of that artifact. LABEL says how a version came: snapshot.
+The old form stays: ls <KEY> [<name>] means ls --ticket KEY, or ls <name>.
+open opens the published copy in the browser; --local opens the stable This Mac link, which shows the newest state;
+--live is an alias of --local.
 ls with an id or a name also prints a DRAFT line with the files, the bytes and the last change of the draft.
 publish publishes the latest version again to its target; to a Claude account it makes a new offer.
 move moves the artifacts of a project (--project), or one artifact (<id|name>), to another target: the daemon
@@ -163,7 +171,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|ls|open|publish|move|link|pending|pull|export|shared|share|tickets>`.
+// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -177,6 +185,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactSystem(ctx, args[1:])
 	case "put":
 		return c.artifactPut(ctx, args[1:])
+	case "snapshot":
+		return c.artifactSnapshot(ctx, args[1:])
 	case "ls":
 		return c.artifactLs(ctx, args[1:])
 	case "open":
@@ -263,7 +273,34 @@ func (c *cli) artifactNew(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "Created %s (%s).\n", out.Artifact.Name, out.Artifact.ID)
 	fmt.Fprintf(c.out, "Draft: %s\n", out.Draft)
-	fmt.Fprintf(c.out, "Live: %s\n", out.Live)
+	fmt.Fprintf(c.out, "Link: %s\n", out.Live)
+	return nil
+}
+
+// artifactSnapshot runs `oversire artifact snapshot <id|name> [--json]`: it saves the newest
+// state of the draft as a version with the label snapshot.
+func (c *cli) artifactSnapshot(ctx context.Context, args []string) error {
+	f := newAppFlags("artifact snapshot")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	ans, err := d.ArtifactSnapshot(ctx, pos[0], f.agent())
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(ans)
+	}
+	if ans.Unchanged {
+		fmt.Fprintf(c.out, "No change: %s stays at v%d.\n", ans.Artifact.Name, ans.Version)
+		return nil
+	}
+	fmt.Fprintf(c.out, "Saved %s v%d (snapshot).\n", ans.Artifact.Name, ans.Version)
 	return nil
 }
 
@@ -502,12 +539,16 @@ func (k *keyList) Set(v string) error {
 
 // artifactAnswer prints the saved or published line on stderr and the next object on stdout.
 // Exit 0 when the artifact is published or the agent has an MCP publish to make; exit 4 when
-// the daemon saved the version but did not publish it.
+// the daemon saved the version but did not publish it. A put with no change prints that.
 func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) error {
 	if asJSON {
 		return c.ciJSON(ans)
 	}
-	fmt.Fprintf(c.stderr(), "%s %s v%d of %s. Target: %s.\n", verb, ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
+	if ans.Unchanged {
+		fmt.Fprintf(c.stderr(), "No change: %s stays at v%d.\n", ans.Artifact.Name, ans.Version)
+	} else {
+		fmt.Fprintf(c.stderr(), "%s %s v%d of %s. Target: %s.\n", verb, ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
+	}
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
@@ -616,19 +657,21 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
 
 func (c *cli) printArtifactVersions(det wire.ArtifactDetail) {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "VERSION\tAT\tBY\tFILES\tBYTES\tTIER\tLOCAL")
+	fmt.Fprintln(tw, "VERSION\tAT\tBY\tFILES\tBYTES\tTIER\tLABEL\tLOCAL")
 	for _, v := range det.Versions {
-		_, _ = fmt.Fprintf(tw, "v%d\t%s\t%s\t%d\t%d\t%s\t%s\n", v.N, v.At.Local().Format("2006-01-02 15:04"), v.By, v.Files, v.Bytes, v.Tier, v.Local)
+		label := cmp.Or(v.Label, "-")
+		_, _ = fmt.Fprintf(tw, "v%d\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", v.N, v.At.Local().Format("2006-01-02 15:04"), v.By, v.Files, v.Bytes, v.Tier, label, v.Local)
 	}
 	tw.Flush()
 }
 
-// artifactOpen runs `oversire artifact open <id|name> [--local|--live]`.
+// artifactOpen runs `oversire artifact open <id|name> [--local|--live]`. --live is an alias of
+// --local: the stable link shows the newest state.
 func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("artifact open", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	local := fs.Bool("local", false, "open the stable This Mac link")
-	live := fs.Bool("live", false, "open the live draft")
+	local := fs.Bool("local", false, "open the stable This Mac link, which shows the newest state")
+	live := fs.Bool("live", false, "an alias of --local")
 	pos, err := workerParse(fs, args)
 	if err != nil || len(pos) != 1 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -641,14 +684,9 @@ func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 	if err != nil {
 		return artifactErr(err)
 	}
-	target := ""
-	if *live {
-		target = det.Artifact.Live
-	} else if det.Artifact.Copy != nil {
+	target := det.Artifact.Local
+	if !*local && !*live && det.Artifact.Copy != nil && det.Artifact.Copy.URL != "" {
 		target = det.Artifact.Copy.URL
-	}
-	if target == "" || *local {
-		target = det.Artifact.Local
 	}
 	if target == "" {
 		return &exitError{1, fmt.Errorf("%s has no published copy of %s. Run: oversire artifact publish %s", artifactOf(det.Artifact), det.Artifact.Name, det.Artifact.ID)}
@@ -1150,6 +1188,14 @@ func (d daemonClient) ArtifactPublish(ctx context.Context, ref, agent string) (w
 	var ans wire.ArtifactAnswer
 	d.agent = agent
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/publish", nil, &ans)
+	return ans, err
+}
+
+// ArtifactSnapshot posts POST /v1/artifacts/{id}/snapshot.
+func (d daemonClient) ArtifactSnapshot(ctx context.Context, ref, agent string) (wire.ArtifactAnswer, error) {
+	var ans wire.ArtifactAnswer
+	d.agent = agent
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/snapshot", nil, &ans)
 	return ans, err
 }
 

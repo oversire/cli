@@ -255,7 +255,7 @@ Usage:
                                                        show what the rules decide for a tool call
   oversire accounts [--json]                           list the vendor, cloud and agent accounts with their state (read only)
   oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
-                                                       make an artifact, its draft folder and its live link; --kind writes the starter files
+                                                       make an artifact, its draft folder and its link; --kind writes the starter files
   oversire artifact guide [design|canvas|page|doc|system|all]
                                                        print the craft guide; with no topic, design. It needs no daemon
   oversire artifact system ls [--json]                 list the design systems of the daemon
@@ -265,9 +265,10 @@ Usage:
                                                        install the latest version of a design system into the draft
   oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
                                                        store the folder as a new version of an artifact and publish it; with no folder, save the draft
+  oversire artifact snapshot <id|name> [--json]        save the newest state of the draft as a version with the label snapshot
   oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
                                                        list the newest artifacts; a filter or an id or name narrows the rows
-  oversire artifact open <id|name> [--local|--live]   open the published copy, the live draft or the This Mac link, in the browser
+  oversire artifact open <id|name> [--local|--live]   open the published copy, or the This Mac link (--live is an alias of --local)
   oversire artifact publish <id|name> [--json]        publish the latest version again to its target
   oversire artifact move --project P --to T [--json]
                                                        move each artifact of a project to another target
