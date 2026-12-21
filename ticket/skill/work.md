@@ -13,7 +13,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 
 - Set the ticket to In Progress: `oversire item start <KEY>`. It also assigns the ticket to you.
 - Never run `oversire ticket stop` on your own session. In-process sub-agents have no daemon session. If `oversire review merge` waits for the session of this ticket and it is this session, do not stop it: run `oversire review ready` and hand off.
-- Follow the rules of the root and of each repository: worktrees, build, tests, commits.
+- Follow the rules of the root and of each repository: worktrees, build, tests, commits. For the scope of the tests, follow "The tests of the parent branch" below. It replaces the rule of the root and of the repositories to run the full suite before the hand-off.
 
 ### Slots
 
@@ -28,7 +28,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 ### No sub-items
 
 - If the ticket has no sub-items, start one subagent in the parent group with the full spec. If you do not have the Agent tool, do the work yourself.
-- Then go to "The full tests".
+- Then go to "The tests of the parent branch".
 
 ### One group for each sub-item
 
@@ -45,24 +45,37 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
   - The absolute path of the group of the sub-item, the build and test commands, and the commit trailer `Item: <SUB>`.
   - The keys of the other sub-items that run, their files, and the names that they add (functions, methods, types, flags, commands). Do not add a name that another sub-item adds.
   - The rules: write the code and the tests of the spec, run the tests, commit, do not push or merge, do not use the tracker. Report the commits, the test result and each change from the spec.
-  - Run only the localized tests: the tests of the spec and the tests of the packages or targets that the change touches, through `oversire verify -- CMD` (for example `go test ./ticket/...` or `swift test --filter <Target>`). Do not run the full suites. The parent branch runs them.
+  - Run only the smallest test set that proves the sub-item, through `oversire verify -- CMD`: the tests of the spec and the tests that you changed, by name (for example `go test ./ticket/ -run 'TestA|TestB'` or `swift test --filter 'TestA|TestB'`), and a build of the changed Go packages (`go vet ./ticket/...`). Do not run a whole package, a whole test target or a full suite. The parent branch runs the wider tests.
   - Work only in the group of the sub-item. Do not edit a file in a linked entry.
   - Do not make a shared generated file again (for example `cli-access.json`). Report the command that makes it. Main runs it one time on the parent branch.
-  - Tests use only fake daemons. A test must not connect to the real daemon on port 7690.
+  - Tests use fakes for the services of this machine. A test must not connect to a real local service, for example the OverSire daemon on port 7690.
 
 ### Merge a sub-item into the parent branch
 
-- When a subagent ends, read its diff and run its localized tests yourself. If a test fails or the diff does not agree with the spec, send the subagent the problem, or fix it yourself in the group of the sub-item.
+- When a subagent ends, read its diff and its test result. Run its tests yourself only when the report shows no pass, or when you changed its code. If a test fails or the diff does not agree with the spec, send the subagent the problem, or fix it yourself in the group of the sub-item.
 - Then merge it in each repo of the sub-item: `git -C <root>/.wt/<key>/<repo> merge --no-ff <sub> -m "Merge branch '<sub>' into <key>" -m "Item: <SUB>"`.
-- On a conflict, fix it in the parent group, commit, and run the localized tests of the files of the conflict. If you cannot fix it, run `git merge --abort` and stop. Tell the user the repo and the files.
+- On a conflict, fix it in the parent group, commit, and run the tests of the packages of the conflict files. If you cannot fix it, run `git merge --abort` and stop. Tell the user the repo and the files.
 - Remove the group of the sub-item: `git -C <root>/<repo> worktree remove <root>/.wt/<sub>/<repo>` and `git -C <root>/<repo> branch -d <sub>` for each repo, then remove the links and the folder `.wt/<sub>/`.
 - Run `oversire item comment <SUB> --body-file -` with a comment that names the merge commit, then `oversire item done <SUB>`. The sub-items that it blocks can then start.
 
-### The full tests
+### The tests of the parent branch
 
 - When all sub-items are merged, make the shared generated files one time in the parent group and commit.
-- Run the full tests of each repo of the parent group, through `oversire verify --full -- CMD`. This is the only full run.
-- If a full test fails, fix it in the parent group and commit with the trailer `Item: <KEY>`.
+- Read the diff of the parent branch against the base in each repo (`git diff --stat <base>...<key>`). Then choose the scope. This rule is the same for each project and each language.
+- Localized tests are the default. Run them one time for each repo, through `oversire verify -- CMD`:
+  - The compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
+  - The tests of each package, module or target that the diff changes, and of each one that calls a changed exported name. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireAppTests`, or the test files of the changed modules.
+- Run the full suite of a repo only when its diff has one of these:
+  - A change of a wire contract, an API schema, a database schema or a migration.
+  - A changed exported name, interface or protocol with callers in more than three packages, modules or targets.
+  - A change of the build or of the tools: a manifest or a lock file (for example `go.mod`, `Package.swift`, `package.json`, `Cargo.toml`), a tool pin, a CI workflow.
+  - A change of shared test helpers, fixtures or fakes.
+  - More than five packages or modules, or more than two targets.
+  - A localized test that fails because of code outside the diff.
+- Run the full suite through `oversire verify -- CMD`, with no `--full`: `--full` stops the test selection of Verify. Use `--full` only when the user asks.
+- The rules files of a repository can name more cases that need the full suite. Follow them.
+- Write the scope and the reason in the hand-off note and in the result comment. For example: "Tests: localized (cli: ticket, cmd/oversire). No full run: no contract or shared API change."
+- If a test fails, fix it in the parent group and commit with the trailer `Item: <KEY>`.
 - Make sure that the tests of the spec exist.
 - If the code must be different from the spec, change the spec in the description and add a comment with the reason. The description must agree with the code.
 
