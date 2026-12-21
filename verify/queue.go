@@ -2,7 +2,6 @@ package verify
 
 import (
 	"container/list"
-	"context"
 	"sync"
 )
 
@@ -11,57 +10,78 @@ type Queue struct {
 	mu      sync.Mutex
 	slots   int
 	running int
-	waiting *list.List // of *waiter
+	waiting *list.List // of *Ticket
 }
 
-type waiter struct {
+// Ticket is one place in the queue. A held ticket keeps its place and gets no slot.
+type Ticket struct {
+	q       *Queue
+	el      *list.Element // nil: not in the queue
 	ready   chan struct{}
+	held    bool
 	granted bool
+	done    bool
 }
 
 // NewQueue makes a queue. Less than one slot is one.
 func NewQueue(slots int) *Queue { return &Queue{slots: max(1, slots), waiting: list.New()} }
 
-// Acquire waits for a slot. release gives it back; call it once or more, only the first call counts.
-// It gives ctx.Err() when the waiter leaves before it gets a slot.
-func (q *Queue) Acquire(ctx context.Context) (release func(), err error) {
+// Join adds a waiter at the end of the queue.
+func (q *Queue) Join(held bool) *Ticket {
 	q.mu.Lock()
-	if q.running < q.slots && q.waiting.Len() == 0 {
-		q.running++
-		q.mu.Unlock()
-		return q.releaser(), nil
+	defer q.mu.Unlock()
+	t := &Ticket{q: q, ready: make(chan struct{}), held: held}
+	t.el = q.waiting.PushBack(t)
+	q.dispatch()
+	return t
+}
+
+// Ready closes when the ticket has a slot.
+func (t *Ticket) Ready() <-chan struct{} { return t.ready }
+
+// Hold stops the grant. It gives false when the ticket already has a slot.
+func (t *Ticket) Hold() bool {
+	t.q.mu.Lock()
+	defer t.q.mu.Unlock()
+	if t.granted {
+		return false
 	}
-	w := &waiter{ready: make(chan struct{})}
-	el := q.waiting.PushBack(w)
-	q.mu.Unlock()
-	select {
-	case <-w.ready:
-		return q.releaser(), nil
-	case <-ctx.Done():
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		if w.granted {
-			q.running--
-			q.dispatch()
-		} else {
-			q.waiting.Remove(el)
-		}
-		return nil, ctx.Err()
+	t.held = true
+	return true
+}
+
+// Unhold lets the ticket get a slot again, at its old place.
+func (t *Ticket) Unhold() {
+	t.q.mu.Lock()
+	defer t.q.mu.Unlock()
+	t.held = false
+	t.q.dispatch()
+}
+
+// Release gives the slot back, or leaves the queue. Only the first call counts.
+func (t *Ticket) Release() {
+	t.q.mu.Lock()
+	defer t.q.mu.Unlock()
+	if t.done {
+		return
 	}
+	t.done = true
+	if t.granted {
+		t.q.running--
+	} else {
+		t.q.waiting.Remove(t.el)
+	}
+	t.q.dispatch()
 }
 
 // TryAcquire takes a slot at once, or gives ok false when no slot is free or someone waits.
 func (q *Queue) TryAcquire() (release func(), ok bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.running >= q.slots || q.waiting.Len() > 0 {
+	if q.running >= q.slots || q.queued() > 0 {
 		return nil, false
 	}
 	q.running++
-	return q.releaser(), true
-}
-
-func (q *Queue) releaser() func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -70,16 +90,30 @@ func (q *Queue) releaser() func() {
 			q.running--
 			q.dispatch()
 		})
-	}
+	}, true
 }
 
-// dispatch gives free slots to the first waiters. The caller holds the lock.
+// queued counts the waiters that are not held. The caller holds the lock.
+func (q *Queue) queued() (n int) {
+	for el := q.waiting.Front(); el != nil; el = el.Next() {
+		if !el.Value.(*Ticket).held {
+			n++
+		}
+	}
+	return n
+}
+
+// dispatch gives free slots to the first waiters that are not held. The caller holds the lock.
 func (q *Queue) dispatch() {
-	for q.running < q.slots && q.waiting.Len() > 0 {
-		w := q.waiting.Remove(q.waiting.Front()).(*waiter)
-		w.granted = true
-		q.running++
-		close(w.ready)
+	for el := q.waiting.Front(); el != nil && q.running < q.slots; {
+		t, next := el.Value.(*Ticket), el.Next()
+		if !t.held {
+			q.waiting.Remove(el)
+			t.granted = true
+			q.running++
+			close(t.ready)
+		}
+		el = next
 	}
 }
 
@@ -95,5 +129,5 @@ func (q *Queue) SetSlots(n int) {
 func (q *Queue) Load() (slots, running, queued int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.slots, q.running, q.waiting.Len()
+	return q.slots, q.running, q.queued()
 }

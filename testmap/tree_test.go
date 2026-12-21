@@ -2,6 +2,8 @@ package testmap
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/oversire/cli/wire"
@@ -39,5 +41,35 @@ func TestTreeOverlay(t *testing.T) {
 	}
 	if len(changed) != 3 {
 		t.Fatalf("changed %v", changed)
+	}
+}
+
+func TestTreeSymlinks(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t, map[string]string{"a/a.go": "package a\n"})
+	links := map[string]string{"folder": "a", "file": "a/a.go", "nothing": "gone"}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skip(err) // Windows without the right to make links
+		}
+	}
+	read := func() *Tree {
+		tr, err := ReadTree(ctx, execGit{}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	before := read()
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"}} {
+		if _, err := (execGit{}).Run(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := read()
+	for name := range links {
+		if !before.Has(name) || before.Hash(nil, []string{name}) != after.Hash(nil, []string{name}) {
+			t.Errorf("%s: the hash changed with the commit", name)
+		}
 	}
 }

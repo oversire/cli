@@ -71,7 +71,7 @@ func (r *Routes) ack(w http.ResponseWriter, req *http.Request) {
 // checkAck gives the 400 text of a bad ack body, or "".
 func checkAck(in wire.AgentAccountAckRequest) string {
 	switch {
-	case in.Account != "" && !accountIDRE.MatchString(in.Account):
+	case in.Account != "" && !AccountIDRE.MatchString(in.Account):
 		return "The account id " + in.Account + " is not valid."
 	case in.Window != "" && !windowRefRE.MatchString(in.Window):
 		return "The window " + in.Window + " is not valid. Use a key such as five_hour, or key/scope."

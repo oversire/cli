@@ -49,11 +49,14 @@ func (goList) Manifests(root string) []string {
 }
 
 type goPackage struct {
-	ImportPath   string
-	Dir          string
-	ForTest      string
-	Standard     bool
-	Module       *struct{ Path string }
+	ImportPath string
+	Dir        string
+	ForTest    string
+	Standard   bool
+	Module     *struct {
+		Path, Dir string
+		Main      bool
+	}
 	TestGoFiles  []string
 	XTestGoFiles []string
 	Imports      []string
@@ -89,14 +92,6 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 		}
 		pkgs = append(pkgs, p)
 	}
-	mod := ""
-	for _, p := range pkgs {
-		if p.Module != nil && !p.Standard && p.ForTest == "" {
-			mod = p.Module.Path
-			break
-		}
-	}
-	inModule := func(ip string) bool { return mod != "" && (ip == mod || strings.HasPrefix(ip, mod+"/")) }
 	rel := func(abs string) string {
 		r, err := filepath.Rel(dir, abs)
 		if err != nil || strings.HasPrefix(r, "..") {
@@ -104,6 +99,15 @@ func goGraph(data []byte, dir string) (wire.TestGraph, error) {
 		}
 		return filepath.ToSlash(r)
 	}
+	// Dependencies come first in the stream, and a workspace has more than one main module.
+	mod := ""
+	for _, p := range pkgs {
+		if p.Module != nil && p.Module.Main && rel(p.Module.Dir) == "." {
+			mod = p.Module.Path
+			break
+		}
+	}
+	inModule := func(ip string) bool { return mod != "" && (ip == mod || strings.HasPrefix(ip, mod+"/")) }
 	dirOf := map[string]string{} // import path -> folder from the root
 	plain := map[string]goPackage{}
 	for _, p := range pkgs {

@@ -711,6 +711,16 @@
             "pattern": "^[^/]"
           }
         },
+        "os": {
+          "description": "The systems on which a pass counts for all of them. Not set: only the platform of the machine that asks.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["mac", "linux", "windows"]
+          }
+        },
         "updatedAt": {
           "$ref": "#/$defs/Date"
         }

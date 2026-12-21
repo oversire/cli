@@ -65,11 +65,11 @@ func (c *cli) run(ctx context.Context) error {
 	}
 	reaper := proc.NewReaper(inherited, c.log)
 	go reaper.Run(ctx)
-	if goruntime.GOOS == "darwin" {
+	if goruntime.GOOS == "darwin" || goruntime.GOOS == "linux" {
 		if p := proc.LoginPath(ctx, os.Getenv("SHELL")); p != "" {
 			os.Setenv("PATH", proc.MergePath(p, os.Getenv("PATH")))
 		} else {
-			c.log.Warn("no PATH from the login shell; agent CLIs out of the PATH of launchd are not found")
+			c.log.Warn("no PATH from the login shell; tools out of the PATH of the service are not found")
 		}
 	}
 	cfg, err := c.setup(ctx)

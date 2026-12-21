@@ -47,6 +47,7 @@ import (
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/questions"
@@ -237,6 +238,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	// The pace of the agent accounts (OVERSIRE-1144). The settings and the last states are on home only.
+	paceSettings := pace.NewStore(c.paths.Pace(), time.Now)
+	paceBook, err := pace.NewBook(pace.BookOptions{Settings: paceSettings, Accounts: accLedger, Events: capt,
+		StatePath: filepath.Join(data, "pace-state.json"), Machine: cfg.Machine})
+	if err != nil {
+		return nil, err
+	}
 	accSecrets := agentaccount.NewSecretReader(secretValues, probe, logins, cfg.Machine, filepath.Join(data, "agent-accounts", "probe"), time.Now)
 	accSecrets.Log = c.log
 	secretHome.OnChange = accSecrets.Kick
@@ -352,6 +360,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
 	srv.Handle(accRoutes.Routes()...)
+	srv.Handle(pace.NewRoutes(paceBook, paceSettings, store, capt, time.Now).WithForward(ciFwd).Routes()...)
 	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
@@ -620,7 +629,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
-		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) }}
+		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
+		paceBook.Run}
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}

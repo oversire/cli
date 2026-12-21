@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -11,11 +12,14 @@ import (
 const pathMark = "__OVERSIRE_PATH__"
 
 // LoginPath gives the PATH of an interactive login shell, or "" on a failure.
-// launchd starts the daemon with a short PATH. Agent CLIs such as claude are often under nvm or Homebrew.
+// launchd and systemd start the daemon with a short PATH. Agent CLIs such as claude are often under nvm or Homebrew.
 // rc files can print text, so the value sits between two marks.
 func LoginPath(ctx context.Context, shell string) string {
 	if shell == "" {
-		shell = "/bin/zsh"
+		shell = "/bin/bash"
+		if runtime.GOOS == "darwin" {
+			shell = "/bin/zsh"
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

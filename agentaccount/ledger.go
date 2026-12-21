@@ -167,6 +167,14 @@ func (l *Ledger) Defined(observed string) (string, bool) {
 	return id, ok
 }
 
+// ReachAt estimates when the use of a window reaches target percent, from the kept history of the window (history.ReachAt).
+func (l *Ledger) ReachAt(account, ref string, target float64) *time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := l.st.History[historyKey(account, ref)]
+	return ReachAt(h.Samples, target, h.ResetsAt, l.clock())
+}
+
 // UsageVersion gives a hash of the links to the defined accounts (events.UsageVersioner). A new link makes the kept
 // usage answers old.
 func (l *Ledger) UsageVersion() string {

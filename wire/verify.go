@@ -3,6 +3,7 @@ package wire
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -303,6 +304,32 @@ type VerifyRepoSettings struct {
 	Pins      []string         `json:"pins,omitempty"`     // tool@version with an exact version, installed with mise
 	Wrappers  []string         `json:"wrappers,omitempty"` // test scripts of the repo, as paths from the repo root
 	UpdatedAt *time.Time       `json:"updatedAt,omitempty"`
+	OS        []string         `json:"os,omitempty"` // mac, linux, windows: the systems on which a pass counts for all of them
+}
+
+// ParseVerifyOS gives the systems sorted, with no duplicates. any is all of them.
+func ParseVerifyOS(names []string) ([]string, error) {
+	var out []string
+	for _, n := range names {
+		switch n {
+		case "any":
+			out = append(out, "linux", "mac", "windows")
+		case "linux", "mac", "windows":
+			out = append(out, n)
+		default:
+			return nil, fmt.Errorf("The system %q is not known. Use any, mac, linux or windows.", n)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// VerifyOSName gives the name of a GOOS in a system list.
+func VerifyOSName(goos string) string {
+	if goos == "darwin" {
+		return "mac"
+	}
+	return goos
 }
 
 // VerifyPushCheckAnswer is the answer to the pre-push hook.

@@ -235,6 +235,12 @@ const (
 	KindLimitsAcknowledged = "limits.acknowledged"
 )
 
+// The pace kinds. Contract: pace.json.
+const (
+	KindPaceChanged = "pace.changed"
+	KindPaceHeld    = "pace.held"
+)
+
 // The Verify kinds. Contract: verify-run.json.
 const (
 	KindVerifyRunEnded           = "verify.run.ended"

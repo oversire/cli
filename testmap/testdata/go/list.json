@@ -1,4 +1,18 @@
 {
+	"Dir": "/MODCACHE/example.org/dep@v1.0.0",
+	"ImportPath": "example.org/dep",
+	"Name": "dep",
+	"DepOnly": true,
+	"Module": {
+		"Path": "example.org/dep",
+		"Version": "v1.0.0",
+		"Dir": "/MODCACHE/example.org/dep@v1.0.0"
+	},
+	"GoFiles": [
+		"dep.go"
+	]
+}
+{
 	"Dir": "/ROOT/a",
 	"ImportPath": "example.com/m/a",
 	"Name": "a",
