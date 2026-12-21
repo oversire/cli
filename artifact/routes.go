@@ -3,7 +3,6 @@ package artifact
 import (
 	"errors"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +24,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts", Access: server.Member, Handle: s.listRoute},
 		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
+		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: s.snapshotRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.shareNewRoute},
 		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.sharesRoute},
@@ -149,6 +149,40 @@ func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, ans)
 }
 
+// snapshotRoute answers POST /v1/artifacts/{id}/snapshot: the draft of the artifact as a new
+// version with the label snapshot. The actor is an agent when the request has the agent header,
+// else a person.
+func (s *Service) snapshotRoute(w http.ResponseWriter, r *http.Request) {
+	ans, err := s.snapshot(r.Context(), r.PathValue("id"), exportActor(r, s.machine))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, ans)
+}
+
+// webSnapshotRoute answers POST /artifacts/{token}/snapshot from the owner page, where comment
+// mode freezes the view on a version. The link token is the right to save, as it is the right
+// to see the page. The person of the browser is the actor. An error is {error: {code, message}}.
+func (s *Service) webSnapshotRoute(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	rec, ok := s.book.ByToken(token)
+	if !ok || token == "" {
+		http.NotFound(w, r)
+		return
+	}
+	var in struct{}
+	if !server.Decode(w, r, maxPutBody, "artifact snapshot: ", &in) {
+		return
+	}
+	ans, err := s.snapshot(r.Context(), rec.ID, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"})
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, ans)
+}
+
 func (s *Service) moveRoute(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArtifactMove
 	if !server.Decode(w, r, maxPutBody, "artifact move", &in) {
@@ -239,8 +273,8 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, the share calls of its owner page, the share links of a share reader, and the page
-// host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share and snapshot calls of its owner page, the share links of a share reader,
+// and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -252,37 +286,51 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/shares", s.webSharesRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares", s.webShareNewRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", s.webShareRevokeRoute)
+	mux.HandleFunc("POST /artifacts/{token}/snapshot", s.webSnapshotRoute)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	mux.Handle("/", s.host.Handler())
 	return mux
 }
 
-// servePage serves the host page of a version in place: the address bar keeps the stable link,
-// and each load makes a new page key of DefaultLinkTTL. n 0 means the latest version. live
-// names the draft: its header says Live, it loads again from the SSE route, and its Export
-// control takes the draft folder. The header also gets the number of saved versions, the state
-// and the export route with the formats of the bundle. viewer is "owner" for the pages of the
-// owner, or the share viewer of a share link (OVERSIRE-1005): a share page has no Share
-// control, and its export route is under /share/.
-func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, n int, live bool, viewer string) error {
-	id, state, reload := rec.ID, artifacts.HostSaved, ""
-	export := &artifacts.HostExport{URL: "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)}
-	if live {
-		id, state, reload = rec.ID+DraftSuffix, artifacts.HostLive, "/artifacts/"+rec.LinkToken+"/events"
-		export.URL = "/artifacts/" + rec.LinkToken + "/export?draft=1"
-	} else if n == 0 {
+// pageView is what a host page shows. Draft frames the draft folder as version 1 of its id;
+// else the page shows version N (0 is the newest). Follow says that the page follows the newest
+// state, so the change stream patches it. A page that does not follow is a fixed view of one
+// version: it takes only the timeline events of the stream.
+type pageView struct {
+	N      int
+	Draft  bool
+	Follow bool
+}
+
+// servePage serves the host page in place: the address bar keeps its link, and each load makes
+// a new page key of DefaultLinkTTL. An owner page gets the version picker with the timeline,
+// the count of versions, and the change stream when the draft folder exists. Its Export control
+// takes the draft folder with ?draft=1, else the version with ?v=<n>. viewer is "owner" for the
+// pages of the owner, or the share viewer of a share link (OVERSIRE-1005): a share page has no
+// Share control, no picker and no stream, and its export route is under /share/.
+func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, v pageView, viewer string) error {
+	n := v.N
+	if n == 0 {
 		n = latestVersion(rec)
-		export.URL = "/artifacts/" + rec.LinkToken + "/export?v=" + strconv.Itoa(n)
 	}
-	owner := viewer == "owner"
-	if shareID, ok := strings.CutPrefix(viewer, "share:"); ok {
-		// The export of a share page goes through the share link, not the owner link.
-		if share, ok := s.shares.ByID(shareID); ok {
-			export.URL = "/share/" + share.Token + "/export?v=" + strconv.Itoa(n)
+	base := "/artifacts/" + rec.LinkToken
+	id, state := rec.ID, artifacts.HostSaved
+	export := &artifacts.HostExport{URL: base + "/export?v=" + strconv.Itoa(n)}
+	if v.Draft {
+		id, state = rec.ID+DraftSuffix, artifacts.HostLive
+		export.URL = base + "/export?draft=1"
+	}
+	reload := ""
+	if viewer == "owner" {
+		if s.hasDraft(rec.ID) {
+			reload = base + "/events"
 		}
+	} else if share, ok := s.shares.ByID(strings.TrimPrefix(viewer, "share:")); ok {
+		// The export of a share page goes through the share link, not the owner link.
+		export.URL = "/share/" + share.Token + "/export?v=" + strconv.Itoa(n)
 	}
-	if fsys := s.bundleFS(rec, n, live); fsys != nil {
+	if fsys := s.bundleFS(rec, n, v.Draft); fsys != nil {
 		export.Formats, _ = s.formatsOf(r.Context(), fsys)
 	}
 	l, err := s.host.Link(r.Context(), id, n, viewer, artifacts.DefaultLinkTTL)
@@ -293,33 +341,21 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 	// A reload makes a new cap, so no cache may keep the page of an old cap.
 	w.Header().Set("Cache-Control", "no-store")
 	opts := artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
-	if owner {
-		// The owner page gets the Share popover: the scopes of the daemon and the share calls.
-		opts.Share = &artifacts.HostShare{URL: "/artifacts/" + rec.LinkToken + "/shares", Version: n, Scopes: s.hostScopes()}
-		opts.Switch = s.switchOf(rec, live)
+	if viewer == "owner" {
+		// The owner page gets the version picker and the Share popover.
+		tl := s.timeline(rec)
+		opts.Timeline, opts.Follow = &tl, v.Follow
+		opts.VersionURL, opts.LatestURL, opts.Snapshot = base+"/v/{n}", base, base+"/snapshot"
+		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: latestVersion(rec), Scopes: s.hostScopes()}
 	}
 	return s.host.ServeHost(w, r, cap, opts)
 }
 
-// switchOf gives the target of the Live control of an owner page: the live draft from a saved
-// version, the stable link from the draft. Empty hides the control when the target cannot show.
-func (s *Service) switchOf(rec Record, live bool) string {
-	stable := "/artifacts/" + rec.LinkToken
-	if live {
-		// With no saved version, the stable link goes back to the draft.
-		if len(rec.Versions) == 0 {
-			return ""
-		}
-		return stable
-	}
-	if _, err := os.Stat(s.draftDir(rec.ID)); err != nil {
-		return ""
-	}
-	return stable + "/live"
-}
-
-// stableRoute serves the host page of the latest version in place. A record with no version
-// keeps the redirect to its live draft.
+// stableRoute serves the newest state in place, so the address bar keeps the stable link. A
+// valid draft gives the follow page. A draft that waits for its first edit gives the waiting
+// page. A draft that is not a bundle gives the waiting page before the first version, then the
+// fixed view of the newest version. A record with no draft folder follows its newest version,
+// with no stream.
 func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	rec, ok := s.book.ByToken(token)
@@ -327,17 +363,36 @@ func (s *Service) stableRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if len(rec.Versions) == 0 {
-		// A new artifact has no version yet: its stable link shows the draft while it grows.
-		http.Redirect(w, r, "/artifacts/"+token+"/live", http.StatusSeeOther)
+	newest := latestVersion(rec)
+	if !s.hasDraft(rec.ID) {
+		if err := s.servePage(w, r, rec, pageView{N: newest, Follow: true}, "owner"); err != nil {
+			http.NotFound(w, r)
+		}
 		return
 	}
-	if err := s.servePage(w, r, rec, 0, false, "owner"); err != nil {
+	if s.waiting(rec) {
+		s.waitingPage(w, r, rec, token)
+		return
+	}
+	err := s.servePage(w, r, rec, pageView{N: 1, Draft: true, Follow: true}, "owner")
+	if err == nil {
+		return
+	}
+	var invalid *artifacts.InvalidError
+	if !errors.As(err, &invalid) {
+		http.Error(w, "the draft could not be read", http.StatusNotFound)
+		return
+	}
+	if newest == 0 {
+		s.waitingPage(w, r, rec, token)
+		return
+	}
+	if err := s.servePage(w, r, rec, pageView{N: newest}, "owner"); err != nil {
 		http.NotFound(w, r)
 	}
 }
 
-// versionRoute serves the host page of version n of an artifact in place.
+// versionRoute serves the host page of version n of an artifact in place: a fixed view.
 func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 	token, raw := r.PathValue("token"), r.PathValue("n")
 	rec, ok := s.book.ByToken(token)
@@ -350,7 +405,7 @@ func (s *Service) versionRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.servePage(w, r, rec, n, false, "owner"); err != nil {
+	if err := s.servePage(w, r, rec, pageView{N: n}, "owner"); err != nil {
 		http.NotFound(w, r)
 	}
 }

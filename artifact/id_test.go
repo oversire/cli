@@ -374,8 +374,9 @@ func TestStableLinkServesHostPageInPlace(t *testing.T) {
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src") || !strings.Contains(csp, "/a/") {
 		t.Fatalf("csp %q", csp)
 	}
+	// The stable page frames the draft folder, which holds the files that the put copied.
 	a, n, x := capOf(t, page)
-	if a != rec.ID || n != 1 {
+	if a != rec.ID+DraftSuffix || n != 1 {
 		t.Fatalf("cap %s v%d", a, n)
 	}
 	// The page key lives DefaultLinkTTL: 12 h after now, plus or minus a minute.

@@ -345,11 +345,25 @@ func TestWebExportRoute(t *testing.T) {
 
 // hostCfg is the config of the host page that the daemon serves, as the header reads it.
 type hostCfg struct {
-	State  string `json:"state"`
-	N      int    `json:"n"`
-	Of     int    `json:"of"`
-	Reload string `json:"reload"`
-	Export *struct {
+	State    string `json:"state"`
+	N        int    `json:"n"`
+	Of       int    `json:"of"`
+	Reload   string `json:"reload"`
+	Cap      string `json:"cap"`
+	Follow   bool   `json:"follow"`
+	Switch   string `json:"switch"`
+	Timeline *struct {
+		Changed  int `json:"changed"`
+		Versions []struct {
+			N     int    `json:"n"`
+			By    string `json:"by"`
+			Label string `json:"label"`
+		} `json:"versions"`
+	} `json:"timeline"`
+	VersionURL string `json:"version_url"`
+	LatestURL  string `json:"latest_url"`
+	Snapshot   string `json:"snapshot"`
+	Export     *struct {
 		URL     string   `json:"url"`
 		Formats []string `json:"formats"`
 	} `json:"export"`
@@ -373,34 +387,40 @@ func hostConfig(t *testing.T, body string) hostCfg {
 	return cfg
 }
 
-// TestServePageHeaderConfig (OVERSIRE-1000): each link gives the header the state, the count of versions and the
-// export route: the stable link says saved with ?v=<latest>, a version link names its version, and the live link
-// says live with ?draft=1 and the SSE route.
+// pageConfig reads the config of the host page that the web handler of e serves at path.
+func pageConfig(t *testing.T, e *env, path string) hostCfg {
+	t.Helper()
+	w := get(t, e, path)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+	}
+	return hostConfig(t, w.Body.String())
+}
+
+// TestServePageHeaderConfig (OVERSIRE-1000): each link gives the header the state, the count of
+// versions and the export route. The stable link follows the draft: it says live, exports the
+// draft with ?draft=1 and takes the SSE route. A version link names its version with ?v=<n>. A
+// record with no draft folder follows its newest version with ?v=<latest>, and has no stream.
 func TestServePageHeaderConfig(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "two")
 	r, _ := e.svc.book.ByName("two")
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	token := r.LinkToken
-	get := func(path string) string {
-		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: %d", path, w.Code)
-		}
-		return w.Body.String()
-	}
-	cfg := hostConfig(t, get("/artifacts/"+token))
-	if cfg.State != "" || cfg.Of != 2 || cfg.Reload != "" || cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?v=2" || strings.Join(cfg.Export.Formats, ",") != "pdf,png,html" {
+	// A put from a folder copies the new version into the draft, so the stable link follows it.
+	cfg := pageConfig(t, e, "/artifacts/"+token)
+	if cfg.State != "live" || cfg.Of != 2 || cfg.Reload != "/artifacts/"+token+"/events" || !cfg.Follow || cfg.Export == nil ||
+		cfg.Export.URL != "/artifacts/"+token+"/export?draft=1" || strings.Join(cfg.Export.Formats, ",") != "pdf,png,html" {
 		t.Fatalf("stable %+v", cfg)
 	}
-	if cfg = hostConfig(t, get("/artifacts/"+token+"/v/1")); cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?v=1" || cfg.N != 1 {
+	if cfg = pageConfig(t, e, "/artifacts/"+token+"/v/1"); cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?v=1" || cfg.N != 1 || cfg.Follow {
 		t.Fatalf("v1 %+v", cfg)
 	}
-	// The draft has a page: the live link says live and exports the draft.
-	draftWrite(t, filepath.Join(e.root, "drafts", "two"), "index.html", plainHTML)
-	if cfg = hostConfig(t, get("/artifacts/"+token+"/live")); cfg.State != "live" || cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?draft=1" || cfg.Reload != "/artifacts/"+token+"/events" {
-		t.Fatalf("live %+v", cfg)
+	if err := os.RemoveAll(filepath.Join(e.root, "drafts", r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg = pageConfig(t, e, "/artifacts/"+token); cfg.State != "" || cfg.Reload != "" || !cfg.Follow || cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?v=2" {
+		t.Fatalf("no draft %+v", cfg)
 	}
 }
 

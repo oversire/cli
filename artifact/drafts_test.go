@@ -3,7 +3,7 @@ package artifact
 import (
 	"bufio"
 	"context"
-	"io"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +17,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts/dirstore"
 	"github.com/trebi-ai/trebi-artifacts/elements"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -204,13 +205,13 @@ func TestDraftStoreServesFolder(t *testing.T) {
 	}
 }
 
-func TestLiveWaitsForFirstFile(t *testing.T) {
+// TestStableLinkWaitsForFirstFile: with no version, the stable link answers the waiting page
+// until the draft is a bundle. The page listens to the stream and loads again.
+func TestStableLinkWaitsForFirstFile(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "waiting")
 	token := rec(t, e, out).LinkToken
-	web := e.svc.Web()
-	w := httptest.NewRecorder()
-	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	w := get(t, e, "/artifacts/"+token)
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, "Waiting for the first edit") || !strings.Contains(body, "Title waiting") {
 		t.Fatalf("%d %s", w.Code, body)
@@ -224,58 +225,44 @@ func TestLiveWaitsForFirstFile(t *testing.T) {
 	// Two HTML files and no index.html still wait.
 	draftWrite(t, out.Draft, "a.html", plainHTML)
 	draftWrite(t, out.Draft, "b.html", plainHTML)
-	w = httptest.NewRecorder()
-	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
+	if w = get(t, e, "/artifacts/"+token); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
-	// An index.html serves the host page.
+	// An index.html serves the host page in place.
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	w = httptest.NewRecorder()
-	web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+	if w = get(t, e, "/artifacts/"+token); w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestLiveHostPageHasReload(t *testing.T) {
+// TestStableLinkFollowsDraft: the stable link frames the draft folder and follows it. Its page
+// has follow, the events route, the timeline and the snapshot route, and no switch.
+func TestStableLinkFollowsDraft(t *testing.T) {
 	e := newEnv(t, 0)
-	out := newArtifact(t, e, "reload")
+	out := newArtifact(t, e, "follow")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	edited := plainHTML + "<p>An edit after v1.</p>"
+	draftWrite(t, out.Draft, "index.html", edited)
 	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	body := w.Body.String()
-	if !strings.Contains(body, `"reload":"/artifacts/`+token+`/events"`) {
-		t.Fatalf("no reload in the config: %s", body)
+	w := get(t, e, "/artifacts/"+token)
+	cfg := hostConfig(t, w.Body.String())
+	if !cfg.Follow || cfg.State != "live" || cfg.Reload != "/artifacts/"+token+"/events" || cfg.Switch != "" ||
+		cfg.VersionURL != "/artifacts/"+token+"/v/{n}" || cfg.LatestURL != "/artifacts/"+token || cfg.Snapshot != "/artifacts/"+token+"/snapshot" ||
+		cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?draft=1" {
+		t.Fatalf("follow: %+v", cfg)
 	}
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "/artifacts/"+token+"/events") {
-		t.Fatalf("csp %q", w.Header().Get("Content-Security-Policy"))
+	if cfg.Timeline == nil || cfg.Timeline.Changed != 1 || len(cfg.Timeline.Versions) != 1 || cfg.Timeline.Versions[0].N != 1 {
+		t.Fatalf("timeline: %+v", cfg.Timeline)
 	}
-}
-
-func TestOwnerPagesSwitchLiveAndStable(t *testing.T) {
-	e := newEnv(t, 0)
-	out := newArtifact(t, e, "switch")
-	draftWrite(t, out.Draft, "index.html", plainHTML)
-	token := rec(t, e, out).LinkToken
-	get := func(path string) string {
-		w := httptest.NewRecorder()
-		e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		return w.Body.String()
+	for _, want := range []string{"/artifacts/" + token + "/events", "/artifacts/" + token + "/snapshot"} {
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), want) {
+			t.Fatalf("the CSP lacks %s: %q", want, w.Header().Get("Content-Security-Policy"))
+		}
 	}
-	// With no saved version, the stable link goes back to the draft: no Live control.
-	if body := get("/artifacts/" + token + "/live"); strings.Contains(body, `"switch"`) {
-		t.Fatalf("a switch with no version: %s", body)
-	}
-	if _, err := e.svc.Put(context.Background(), wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"}); err != nil {
-		t.Fatal(err)
-	}
-	if body := get("/artifacts/" + token + "/live"); !strings.Contains(body, `"switch":"/artifacts/`+token+`"`) {
-		t.Fatalf("the live page has no switch to the stable link: %s", body)
-	}
-	if body := get("/artifacts/" + token); !strings.Contains(body, `"switch":"/artifacts/`+token+`/live"`) {
-		t.Fatalf("the stable page has no switch to the live page: %s", body)
+	// The frame shows the edit, not v1.
+	if got := get(t, e, "/a/"+cfg.Cap+"/index.html"); got.Code != 200 || got.Body.String() != edited {
+		t.Fatalf("the frame does not show the draft: %d %q", got.Code, got.Body.String())
 	}
 }
 
@@ -328,52 +315,68 @@ func TestLiveCapLastsTwelveHours(t *testing.T) {
 	}
 }
 
-func sseData(t *testing.T, r io.Reader) (string, string) {
+// sseReader reads the events of one SSE stream. A comment line (": connected") is not an event.
+type sseReader struct{ sc *bufio.Scanner }
+
+// next gives the name and the data of the next event of the stream.
+func (s *sseReader) next(t *testing.T) (string, string) {
 	t.Helper()
-	sc := bufio.NewScanner(r)
 	event := ""
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "event: ") {
-			event = strings.TrimPrefix(line, "event: ")
+	for s.sc.Scan() {
+		line := s.sc.Text()
+		if after, ok := strings.CutPrefix(line, "event: "); ok {
+			event = after
 		}
-		if strings.HasPrefix(line, "data: ") {
-			return event, strings.TrimPrefix(line, "data: ")
+		if after, ok := strings.CutPrefix(line, "data: "); ok {
+			return event, after
 		}
 	}
-	t.Fatal("no data line")
+	t.Fatal("the stream ended before an event")
 	return "", ""
 }
 
-func TestEventsStreamSendsChangedPaths(t *testing.T) {
-	e := newEnv(t, 0)
-	out := newArtifact(t, e, "stream")
-	token := rec(t, e, out).LinkToken
+// openEvents serves the web handler of e and opens the SSE stream of the draft of token. The
+// stream and the server close at the end of the test.
+func openEvents(t *testing.T, e *env, token string) *sseReader {
+	t.Helper()
 	srv := httptest.NewServer(e.svc.Web())
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/artifacts/"+token+"/events", nil)
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/artifacts/" + token + "/events")
 	if err != nil {
+		srv.Close()
 		t.Fatal(err)
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
+	t.Cleanup(func() { res.Body.Close() })
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("%d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	return &sseReader{sc: bufio.NewScanner(res.Body)}
+}
+
+// TestEventsStreamSendsTimeline: a stream gets the timeline first. A change of the draft sends
+// the paths, then a timeline that counts the change. A put sends the timeline with the new
+// version.
+func TestEventsStreamSendsTimeline(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "stream")
+	events := openEvents(t, e, rec(t, e, out).LinkToken)
+	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":0}` {
+		t.Fatalf("event %q data %q", event, data)
 	}
 	go func() {
 		time.Sleep(400 * time.Millisecond)
 		draftWrite(t, out.Draft, "b.html", plainHTML)
 	}()
-	event, data := sseData(t, res.Body)
-	if event != "files" || !strings.Contains(data, `"b.html"`) {
+	if event, data := events.next(t); event != "files" || !strings.Contains(data, `"b.html"`) {
 		t.Fatalf("event %q data %q", event, data)
 	}
-	cancel()
+	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":1}` {
+		t.Fatalf("event %q data %q", event, data)
+	}
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":1`) || !strings.Contains(data, `"changed":0`) {
+		t.Fatalf("event %q data %q", event, data)
+	}
 }
 
 func TestWatcherStopsWithoutClients(t *testing.T) {
@@ -500,14 +503,208 @@ func TestRowLiveIsStableLink(t *testing.T) {
 	}
 }
 
-func TestStableLinkWithoutVersionGoesLive(t *testing.T) {
+// TestStableLinkWithoutVersionShowsDraft: with no version, the stable link shows the draft in
+// place: 200, no redirect, and a timeline with no version.
+func TestStableLinkWithoutVersionShowsDraft(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "nover")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
 	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token, nil))
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/artifacts/"+token+"/live" {
+	w := get(t, e, "/artifacts/"+token)
+	if w.Code != 200 || w.Header().Get("Location") != "" {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if cfg := hostConfig(t, w.Body.String()); !cfg.Follow || cfg.Timeline == nil || len(cfg.Timeline.Versions) != 0 || cfg.Timeline.Changed != 1 {
+		t.Fatalf("config %+v", cfg)
+	}
+}
+
+// TestStableLinkBadDraftShowsNewestVersion: a draft that is not a bundle and one saved version
+// give the fixed view of the newest version, with the stream that counts the change.
+func TestStableLinkBadDraftShowsNewestVersion(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "broken")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if err := os.Remove(filepath.Join(out.Draft, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	// Two pages and no entry: the draft is not a bundle.
+	draftWrite(t, out.Draft, "a.html", plainHTML)
+	draftWrite(t, out.Draft, "b.html", plainHTML)
+	token := rec(t, e, out).LinkToken
+	cfg := pageConfig(t, e, "/artifacts/"+token)
+	if cfg.N != 1 || cfg.Follow || cfg.State != "" || cfg.Reload != "/artifacts/"+token+"/events" || cfg.Export == nil || cfg.Export.URL != "/artifacts/"+token+"/export?v=1" ||
+		cfg.Timeline == nil || cfg.Timeline.Changed != 3 {
+		t.Fatalf("%+v", cfg)
+	}
+}
+
+// TestLiveRedirectsToStable: the old live link goes to the stable link, and it keeps the query.
+// An unknown token is a 404.
+func TestLiveRedirectsToStable(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "old-link")
+	token := rec(t, e, out).LinkToken
+	w := get(t, e, "/artifacts/"+token+"/live?board=b.html")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/artifacts/"+token+"?board=b.html" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w = get(t, e, "/artifacts/nope/live"); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown token: %d", w.Code)
+	}
+}
+
+// TestVersionPageIsFixed: a version page is a fixed view with the timeline. It takes the stream
+// while the draft folder exists, and no stream after.
+func TestVersionPageIsFixed(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "fixed")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	token := rec(t, e, out).LinkToken
+	cfg := pageConfig(t, e, "/artifacts/"+token+"/v/1")
+	if cfg.N != 1 || cfg.Follow || cfg.Reload != "/artifacts/"+token+"/events" || cfg.VersionURL != "/artifacts/"+token+"/v/{n}" || cfg.LatestURL != "/artifacts/"+token ||
+		cfg.Timeline == nil || len(cfg.Timeline.Versions) != 1 {
+		t.Fatalf("%+v", cfg)
+	}
+	if err := os.RemoveAll(out.Draft); err != nil {
+		t.Fatal(err)
+	}
+	if cfg = pageConfig(t, e, "/artifacts/"+token+"/v/1"); cfg.Reload != "" {
+		t.Fatalf("a stream with no draft: %+v", cfg)
+	}
+}
+
+// TestWebSnapshotRoute: POST /artifacts/<token>/snapshot answers the save that the browser
+// makes. An unknown token is a 404, and a draft that waits answers the error envelope of the
+// host page.
+func TestWebSnapshotRoute(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newKindArtifact(t, e, "snap", "page")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	token := rec(t, e, out).LinkToken
+	w := post(t, e, "/artifacts/"+token+"/snapshot", `{}`)
+	var ans wire.ArtifactAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || ans.Version != 1 || ans.Unchanged ||
+		ans.Next.Next != "done" || ans.Next.Link != webBase+"/artifacts/"+token+"/v/1" {
+		t.Fatalf("%d %v %s", w.Code, err, w.Body)
+	}
+	if det, err := e.svc.Detail(out.Artifact.ID); err != nil || len(det.Versions) != 1 || det.Versions[0].By != "browser" || det.Versions[0].Label != "snapshot" {
+		t.Fatalf("%v %+v", err, det.Versions)
+	}
+	waiting := newKindArtifact(t, e, "snap-wait", "page")
+	w = post(t, e, "/artifacts/"+rec(t, e, waiting).LinkToken+"/snapshot", `{}`)
+	var envelope struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &envelope) != nil || envelope.Error.Code != "invalid" || envelope.Error.Message != "The draft has no content yet." {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w = post(t, e, "/artifacts/nope/snapshot", `{}`); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown token: %d", w.Code)
+	}
+}
+
+// TestSnapshotSavesDraft: a snapshot saves a changed draft as a version with the label
+// snapshot, by the caller. The copies do not move, one artifact.saved row names the caller and
+// the label, and an open stream gets the new timeline.
+func TestSnapshotSavesDraft(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "freeze")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
+	before := rec(t, e, out)
+	draftWrite(t, out.Draft, "index.html", plainHTML+"<p>A change after v1.</p>")
+	events := openEvents(t, e, before.LinkToken)
+	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":1`) || !strings.Contains(data, `"changed":1`) {
+		t.Fatalf("event %q data %q", event, data)
+	}
+	if w := post(t, e, "/artifacts/"+before.LinkToken+"/snapshot", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	got := rec(t, e, out)
+	if len(got.Versions) != 2 || got.Versions[0].N != 2 || got.Versions[0].Label != "snapshot" || got.Versions[0].By != "browser" ||
+		got.Versions[0].Local != webBase+"/artifacts/"+before.LinkToken+"/v/2" || got.Target != before.Target || got.Copies["mac"].Version != 1 || got.Copies["mac"].State != wire.ArtifactPublished {
+		t.Fatalf("record %+v", got)
+	}
+	rows := e.events.of("artifact.saved")
+	if len(rows) != 2 {
+		t.Fatalf("saved rows %+v", rows)
+	}
+	if row := rows[1]; row.ActorType != wire.ActorHuman || row.Actor != "browser" || row.Via != "web" || row.Summary != "Saved freeze v2 of ACME-142 (snapshot)" ||
+		string(row.Payload) != `{"from":"draft","id":"`+out.Artifact.ID+`","label":"snapshot","name":"freeze","target":"mac","tier":"A","version":2}` {
+		t.Fatalf("row %+v payload %s", row, row.Payload)
+	}
+	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":2`) || !strings.Contains(data, `"label":"snapshot"`) || !strings.Contains(data, `"changed":0`) {
+		t.Fatalf("event %q data %q", event, data)
+	}
+}
+
+// TestSnapshotWithNoChangeGivesNewest: a snapshot of a draft that is the newest version answers
+// that version with Unchanged, and writes no event.
+func TestSnapshotWithNoChangeGivesNewest(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "same")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	before := len(e.events.rows)
+	token := rec(t, e, out).LinkToken
+	w := post(t, e, "/artifacts/"+token+"/snapshot", `{}`)
+	var ans wire.ArtifactAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || !ans.Unchanged || ans.Version != 1 ||
+		ans.Next.Link != webBase+"/artifacts/"+token+"/v/1" || len(e.events.rows) != before {
+		t.Fatalf("%d %v %+v rows %d", w.Code, err, ans, len(e.events.rows)-before)
+	}
+}
+
+// TestSnapshotRefuses: each refusal answers with its status and its message.
+func TestSnapshotRefuses(t *testing.T) {
+	e := newEnv(t, 0)
+	waiting := newKindArtifact(t, e, "snap-wait", "page")
+	plain := newArtifact(t, e, "snap-plain")
+	draftWrite(t, plain.Draft, "a.txt", "not a bundle")
+	draftWrite(t, plain.Draft, "b.txt", "two files and no entry")
+	if err := e.svc.book.Put(Record{ID: "nodraft-7k2q", Name: "nodraft", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "nodraft-token"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, ref, message string }{
+		{"no artifact", "nope", "No artifact nope."},
+		{"no draft", "nodraft", "The artifact has no draft."},
+		{"waiting", waiting.Artifact.ID, "The draft has no content yet."},
+		{"not a bundle", plain.Artifact.ID, "index.html"},
+	} {
+		w := httptest.NewRecorder()
+		v1Mux(e).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+c.ref+"/snapshot", nil))
+		want := http.StatusBadRequest
+		if c.name == "no artifact" {
+			want = http.StatusNotFound
+		}
+		if w.Code != want || !strings.Contains(w.Body.String(), c.message) {
+			t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
+		}
+	}
+}
+
+// TestSnapshotRouteUsesCaller: POST /v1/artifacts/{id}/snapshot with the agent header saves the
+// version by the agent.
+func TestSnapshotRouteUsesCaller(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "agent-snap")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/"+out.Artifact.ID+"/snapshot", nil)
+	r.Header.Set(server.AgentHeader, "claude s1")
+	v1Mux(e).ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	det, err := e.svc.Detail(out.Artifact.ID)
+	if err != nil || len(det.Versions) != 1 || det.Versions[0].By != "claude s1" || det.Versions[0].Label != "snapshot" {
+		t.Fatalf("%v %+v", err, det.Versions)
+	}
+	if rows := e.events.of("artifact.saved"); len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Actor != "claude s1" || rows[0].Via == "" {
+		t.Fatalf("rows %+v", rows)
 	}
 }
 
@@ -541,60 +738,52 @@ func TestNewRecordsStarterSum(t *testing.T) {
 	}
 }
 
-func TestLiveStarterShowsWaiting(t *testing.T) {
+// TestStableLinkWaitingShowsWaitingPage: a starter draft gives the waiting page at the stable
+// address. Its chip says that the newest state is in progress.
+func TestStableLinkWaitingShowsWaitingPage(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newKindArtifact(t, e, "waiting-page", "page")
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken)
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, "Waiting for the first edit") || !strings.Contains(body, "Title waiting-page") ||
-		strings.Contains(body, "[YOUR HEADLINE]") {
+		!strings.Contains(body, "Latest · in progress") || strings.Contains(body, "[YOUR HEADLINE]") {
 		t.Fatalf("%d %s", w.Code, body)
 	}
 }
 
-func TestLiveAfterFirstEditShowsPage(t *testing.T) {
+func TestStableLinkAfterFirstEditShowsPage(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newKindArtifact(t, e, "first-edit", "page")
 	draftWrite(t, out.Draft, "index.html", plainHTML)
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestLiveDesignSystemInstallStaysWaiting(t *testing.T) {
+func TestStableLinkDesignSystemInstallStaysWaiting(t *testing.T) {
 	e := newEnv(t, 0)
 	sys := designSystem(t, e, "acme-ds")
 	out := newKindArtifact(t, e, "ds-wait", "page")
 	if _, err := e.svc.Install(context.Background(), out.Artifact.ID, wire.ArtifactInstall{System: sys.ID}, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestLiveCanvasStarterWaits(t *testing.T) {
+func TestStableLinkCanvasStarterWaits(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newKindArtifact(t, e, "canvas-starter", "canvas")
 	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
+	if w := get(t, e, "/artifacts/"+token); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for the first edit") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	draftWrite(t, out.Draft, "canvas.json", `{"v":3,"title":"Canvas starter","boards":{"Main.dc.html":{"x":0,"y":0,"w":400,"h":300}},"order":["Main.dc.html"],"notes":{}}`)
 	draftWrite(t, out.Draft, "Main.dc.html", plainHTML)
-	w = httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+	if w := get(t, e, "/artifacts/"+token); w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
@@ -628,8 +817,7 @@ func TestWaitingPageCSP(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newKindArtifact(t, e, "csp", "page")
 	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
+	w := get(t, e, "/artifacts/"+token)
 	csp := w.Header().Get("Content-Security-Policy")
 	for _, want := range []string{
 		"connect-src /artifacts/" + token + "/events /artifacts/" + token + "/state",
@@ -654,15 +842,12 @@ func TestWaitingPageCSP(t *testing.T) {
 func TestWaitingPageMarkAndTitle(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newKindArtifact(t, e, "mark", "page")
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	body := w.Body.String()
+	body := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken).Body.String()
 	for _, want := range []string{
 		"<title>Waiting · Title mark</title>",
 		`rel="icon"`,
 		artifacts.HostIcon(artifacts.HostWaiting),
-		"Live draft",
+		"Latest · in progress",
 		"Waiting for the first edit",
 		"The agent is writing <b>mark</b>. The page shows here as soon as it has content.",
 		`role="status"`,
@@ -680,10 +865,7 @@ func TestWaitingHTMLEscapesTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	body := w.Body.String()
+	body := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken).Body.String()
 	if !strings.Contains(body, "<title>Waiting · Title &lt;x&gt; &#34;y&#34;</title>") {
 		t.Fatalf("title %s", body)
 	}
@@ -699,10 +881,7 @@ func TestRecordWithoutStarterNeverWaits(t *testing.T) {
 	if r := rec(t, e, out); r.Starter != "" {
 		t.Fatalf("starter %q", r.Starter)
 	}
-	token := rec(t, e, out).LinkToken
-	w := httptest.NewRecorder()
-	e.svc.Web().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/artifacts/"+token+"/live", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
+	if w := get(t, e, "/artifacts/"+rec(t, e, out).LinkToken); w.Code != 200 || !strings.Contains(w.Body.String(), "trebi-host") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }

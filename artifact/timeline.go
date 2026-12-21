@@ -2,8 +2,11 @@ package artifact
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +16,9 @@ import (
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
 )
 
 // snapshotLabel is the label of a version that a snapshot made from the newest state.
@@ -189,4 +195,64 @@ func (s *Service) pushTimeline(rec Record) {
 	if e != nil {
 		e.hub.SendTimeline(s.timeline(rec))
 	}
+}
+
+// snapshot saves the draft folder of an artifact as a new version with the label snapshot and
+// by the caller, when the draft differs from the newest version. It does not publish: the
+// copies stay on their versions. With no change, it answers the newest version with Unchanged
+// and writes no event. Errors: Refuse NotFound for an unknown artifact; Refuse Invalid for no
+// draft, a draft that waits, or a draft that is not a bundle or is too big; the errors of the
+// store.
+func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.ArtifactAnswer, error) {
+	rec, ok := s.book.Resolve(ref)
+	if !ok {
+		return wire.ArtifactAnswer{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+	}
+	if !s.hasDraft(rec.ID) {
+		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The artifact has no draft.")
+	}
+	if s.waiting(rec) {
+		return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "The draft has no content yet.")
+	}
+	dir := s.draftDir(rec.ID)
+	rep, err := artifacts.Check(ctx, os.DirFS(dir), artifacts.CheckOptions{MaxBytes: s.max})
+	if err != nil {
+		var limit *artifacts.LimitError
+		var invalid *artifacts.InvalidError
+		if errors.As(err, &limit) || errors.As(err, &invalid) {
+			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", err)
+		}
+		return wire.ArtifactAnswer{}, err
+	}
+	if rec.Kind == KindDesignSystem {
+		if errs := CheckSystem(os.DirFS(dir)); len(errs) > 0 {
+			return wire.ArtifactAnswer{}, server.Refuse(server.Invalid, "%s", &artifacts.InvalidError{Fields: errs})
+		}
+	}
+	n := latestVersion(rec)
+	if changed, err := s.changedSince(rec, dir); err == nil && len(changed) == 0 {
+		return wire.ArtifactAnswer{
+			Artifact: s.row(rec), Version: n, Next: wire.ArtifactNext{Next: "done", Link: s.versionLink(rec.LinkToken, n)}, Unchanged: true,
+		}, nil
+	}
+	v, err := s.store.Put(ctx, rec.ID, os.DirFS(dir))
+	if err != nil {
+		return wire.ArtifactAnswer{}, err
+	}
+	now := s.now().UTC()
+	ver := wire.ArtifactVersion{N: v.N, At: now, By: by.Name, Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier), Label: snapshotLabel}
+	ver.Local = s.versionLink(rec.LinkToken, v.N)
+	rec.Versions = append(rec.Versions, ver)
+	slices.SortFunc(rec.Versions, func(a, b wire.ArtifactVersion) int { return cmp.Compare(b.N, a.N) })
+	rec.takeReport(v, rep)
+	rec.UpdatedAt = now
+	if err := s.book.Put(rec); err != nil {
+		return wire.ArtifactAnswer{}, err
+	}
+	s.event(ctx, rec, wire.ArtifactPut{}, "artifact.saved", by.Type, by.Name, by.Via,
+		fmt.Sprintf("Saved %s v%d of %s (%s)", rec.Name, v.N, firstTicket(rec), snapshotLabel),
+		map[string]any{"id": rec.ID, "name": rec.Name, "version": v.N, "target": rec.Target, "tier": rec.Tier, "from": "draft", "label": snapshotLabel})
+	s.changed(rec)
+	s.pushTimeline(rec)
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: ver.Local}}, nil
 }

@@ -379,8 +379,9 @@ func eventItem(rec Record) string {
 	return rec.ID
 }
 
-// writeWebShareError writes an error of the web share routes in the envelope of the host page,
-// {error: {code, message}}, so the Share popover shows the text of the server.
+// writeWebShareError writes an error of a web route of an owner page (a share call, a snapshot)
+// in the envelope of the host page, {error: {code, message}}, so the page shows the text of the
+// server.
 func writeWebShareError(w http.ResponseWriter, err error) {
 	code, status := "internal", http.StatusInternalServerError
 	var refusal *server.Refusal
@@ -515,7 +516,7 @@ func (s *Service) shareRoute(w http.ResponseWriter, r *http.Request) {
 		shareGone(w, http.StatusNotFound, "This link is not valid.", "The version of the share is gone.")
 		return
 	}
-	if err := s.servePage(w, r, rec, n, false, artifacts.ShareViewer(share.ID)); err != nil {
+	if err := s.servePage(w, r, rec, pageView{N: n}, artifacts.ShareViewer(share.ID)); err != nil {
 		shareGone(w, http.StatusNotFound, "This link is not valid.", "The page of the share could not be read.")
 	}
 }

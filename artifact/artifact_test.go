@@ -646,12 +646,21 @@ func TestPublishAgain(t *testing.T) {
 	}
 }
 
+// v1Mux routes the /v1 routes of the service through a mux, so the path values are set.
+func v1Mux(e *env) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, rt := range e.svc.Routes() {
+		mux.Handle(rt.Pattern, rt.Handle)
+	}
+	return mux
+}
+
 func TestRoutes(t *testing.T) {
 	e := newEnv(t, 0)
 	routes := e.svc.Routes()
 	want := map[string]server.Access{
 		"POST /v1/artifacts": server.HostOnly, "POST /v1/artifacts/put": server.HostOnly, "GET /v1/artifacts": server.Member, "GET /v1/artifacts/{id}": server.Member,
-		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
+		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/snapshot": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
 		"POST /v1/artifacts/{id}/shares": server.Member, "GET /v1/artifacts/{id}/shares": server.Member,
 		"POST /v1/artifacts/{id}/shares/{share}/revoke": server.Member,
 		"GET /v1/artifact-targets":                      server.Member, "PUT /v1/artifact-targets": server.Member,
@@ -670,11 +679,7 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	dir := bundle(t, map[string]string{"index.html": plainHTML})
-	// The routes through a mux, so the path values are set.
-	mux := http.NewServeMux()
-	for _, rt := range routes {
-		mux.Handle(rt.Pattern, rt.Handle)
-	}
+	mux := v1Mux(e)
 	body, _ := json.Marshal(wire.ArtifactPut{Dir: dir, Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "cli"})
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/artifacts/put", strings.NewReader(string(body)))
@@ -716,6 +721,15 @@ func TestRoutes(t *testing.T) {
 	ans = wire.ArtifactAnswer{}
 	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || ans.Next.Next != "done" {
 		t.Fatalf("%v %s", err, w.Body)
+	}
+	// Both snapshot routes answer. The draft holds the files of v1, so the snapshot has no change.
+	for path, h := range map[string]http.Handler{"/v1/artifacts/" + rec.ID + "/snapshot": mux, "/artifacts/" + rec.LinkToken + "/snapshot": e.svc.Web()} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+		ans = wire.ArtifactAnswer{}
+		if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK || !ans.Unchanged || ans.Version != 1 {
+			t.Fatalf("%s: %d %v %s", path, w.Code, err, w.Body)
+		}
 	}
 	// pending answers an empty list; link and shared refuse a copy that is not a Claude offer.
 	w = httptest.NewRecorder()

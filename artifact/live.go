@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -56,6 +57,8 @@ func (s *Service) get(rec Record) *liveEntry {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &liveEntry{hub: live.NewHub(), cancel: cancel, id: rec.ID, tickets: rec.Tickets}
 	s.hubs.entries[rec.ID] = e
+	// A stream that connects gets the last timeline first.
+	e.hub.SendTimeline(s.timeline(rec))
 	w := live.NewWatcher(s.draftDir(rec.ID), draftTick)
 	changes := make(chan live.Change, 8)
 	go func() { _ = w.Run(ctx, changes) }()
@@ -115,39 +118,25 @@ func (s *Service) publishDraft(e *liveEntry, c live.Change) {
 	})
 }
 
-// draftFrame sends the frame of a change of a draft.
+// draftFrame sends the frame of a change of a draft, and the timeline that counts the change.
 func (s *Service) draftFrame(e *liveEntry) {
 	if s.notify != nil {
 		s.notify(wire.ArtifactFrame{Type: "artifact", ID: e.id, Tickets: e.tickets, Draft: true})
 	}
+	if rec, ok := s.book.Get(e.id); ok {
+		s.pushTimeline(rec)
+	}
 }
 
-// liveRoute serves the host page of the draft of an artifact. A draft that still shows its
-// starter, and an empty or not yet valid draft, get a waiting page that loads again when the
-// first real file lands.
+// liveRoute sends the old live link to the stable link, which shows the newest state. The
+// query of the request stays. An unknown token is a 404.
 func (s *Service) liveRoute(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
-	rec, ok := s.book.ByToken(token)
-	if !ok || token == "" {
+	if _, ok := s.book.ByToken(token); !ok || token == "" {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := os.Stat(s.draftDir(rec.ID)); err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if s.waiting(rec) {
-		s.waitingPage(w, r, rec, token)
-		return
-	}
-	if err := s.servePage(w, r, rec, 1, true, "owner"); err != nil {
-		var invalid *artifacts.InvalidError
-		if !errors.As(err, &invalid) {
-			http.Error(w, "the draft could not be read", http.StatusNotFound)
-			return
-		}
-		s.waitingPage(w, r, rec, token)
-	}
+	http.Redirect(w, r, (&url.URL{Path: "/artifacts/" + token, RawQuery: r.URL.RawQuery}).String(), http.StatusSeeOther)
 }
 
 // stateRoute answers whether a draft still waits: its entry file is the starter, or the draft is
@@ -251,9 +240,9 @@ func stripImport(css []byte) []byte {
 	return out
 }
 
-// waitingHTML gives the waiting view of a draft: the header of the host page, the Live draft
-// chip, disabled Share and Export buttons, a spinner and two lines of text. The name and the
-// title are HTML-escaped by the caller.
+// waitingHTML gives the waiting view of a draft: the header of the host page, the chip that
+// says that the newest state is in progress, disabled Share and Export buttons, a spinner and
+// two lines of text. The name and the title are HTML-escaped by the caller.
 func waitingHTML(title, name, reload, state, nonce string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -279,7 +268,7 @@ html, body { margin: 0; height: 100%; background: var(--t-background); color: va
 </style></head><body>
 <header class="bar">
 <h1>` + title + `</h1>
-<span class="chip"><span class="live" aria-hidden="true"></span>Live draft</span>
+<span class="chip"><span class="live" aria-hidden="true"></span>Latest · in progress</span>
 <span class="spacer"></span>
 <button class="btn" type="button" disabled title="Available after the first edit">Share</button>
 <button class="btn" type="button" disabled title="Available after the first edit">Export</button>
