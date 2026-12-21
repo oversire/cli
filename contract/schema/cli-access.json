@@ -704,6 +704,11 @@
     },
     {
       "cli": "allowed",
+      "id": "project.sessions",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
       "id": "project.setArtifacts",
       "kind": "change"
     },
@@ -725,6 +730,11 @@
     {
       "cli": "allowed",
       "id": "project.setRunbooks",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setSessions",
       "kind": "change"
     },
     {

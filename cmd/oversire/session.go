@@ -33,7 +33,7 @@ const sessionUsage = `usage:
   oversire session handover <id|KEY> --view chat|terminal
   oversire session answer <id> --permission P --allow|--deny
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
-  oversire session start KEY [--root DIR] [--agent A]
+  oversire session start KEY [--root DIR] [--agent A] [--in tab|workspace]
   oversire session send KEY "<text>"
   oversire session reveal KEY
   oversire session history KEY [--json]
@@ -607,11 +607,13 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	f := newAppFlags("session " + sub)
 	var root, agent string
+	var place *string
 	var lines int
 	switch sub {
 	case "start":
 		f.fs.StringVar(&root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
 		f.fs.StringVar(&agent, "agent", "", "the agent CLI, for example claude; the default is the project default")
+		place = f.fs.String("in", "", "where the session opens: tab or workspace; the default is the setting of the project")
 	case "tail":
 		f.fs.IntVar(&lines, "lines", 0, "the number of lines, 200 at most")
 	}
@@ -641,6 +643,12 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 		}
 		if agent != "" {
 			a["agent"] = agent
+		}
+		if place != nil && *place != "" {
+			if *place != "tab" && *place != "workspace" {
+				return sessionUsageErr(errors.New("--in takes tab or workspace"))
+			}
+			a["in"] = *place
 		}
 	case "send":
 		action = "session.send"
@@ -847,7 +855,8 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        move a session to the chat or the terminal view
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
-  oversire session start KEY [--root DIR] [--agent A]  start an agent session for an item (the app runs it; a human only)
+  oversire session start KEY [--root DIR] [--agent A] [--in tab|workspace]
+                                                       start an agent session for an item (the app runs it; a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca
   oversire session history KEY [--json]                read the turns of the session of an item

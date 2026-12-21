@@ -351,3 +351,28 @@ func TestRunbookStepPatch(t *testing.T) {
 		t.Fatal("no error for a step that started")
 	}
 }
+
+// OVERSIRE-1073: --in picks the place of the steps of one run.
+func TestRunbookStartIn(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	ctx := context.Background()
+	answerWith(app, wire.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
+		{"id":"plan","name":"Plan","agent":"claude","state":"working"}]}`)
+	for _, place := range []string{"tab", "workspace"} {
+		if err := c.dispatch(ctx, []string{"runbook", "start", "oversire-12", "--in", place}); err != nil {
+			t.Fatal(err)
+		}
+		a := app.args(t)
+		if app.last(t).Action != "runbook.start" || a["key"] != "OVERSIRE-12" || a["in"] != place || len(a) != 2 {
+			t.Fatalf("%s %v", app.last(t).Action, a)
+		}
+	}
+	n := app.count()
+	if err := c.dispatch(ctx, []string{"runbook", "start", "OVERSIRE-12", "--in", "both"}); exitCode(err) != 2 || app.count() != n {
+		t.Fatalf("exit %d, calls %d", exitCode(err), app.count())
+	}
+	if !strings.Contains(runbookUsage, "[--in tab|workspace]") || !usageHas("runbook", "start") {
+		t.Fatal("the usage does not name --in")
+	}
+}
