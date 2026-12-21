@@ -319,6 +319,50 @@ func TestEpicPlanJSON(t *testing.T) {
 	}
 }
 
+func TestEpicScopePrintsTheLeaves(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Review desk: 2 leaf tickets, 1 with a blocker.", `{"kind":"epic","project":"OVERSIRE","epic":"e1","shortId":"bec97f",
+		"item":"EPIC-ABC","title":"Review desk","relations":{"loaded":3,"total":5,"failed":0},
+		"leaves":[{"key":"OVERSIRE-1","title":"Store schema","state":"ready","status":"Todo","blockers":[],"external":[],"unknown":[]},
+			{"key":"OVERSIRE-2","title":"Sync","state":"waits","status":"Backlog","parent":"OVERSIRE-9","blockers":["OVERSIRE-1"],"external":["TREBI-5"],"unknown":["SLING-7"]}],
+		"parents":[{"key":"OVERSIRE-9","title":"Store"}]}`)
+	if err := c.dispatch(context.Background(), []string{"epic", "scope", "Review desk", "--project", "oversire"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `Review desk: 2 leaf tickets, 1 with a blocker.
+KEY         STATE  PARENT      BLOCKERS    OUTSIDE  TITLE
+OVERSIRE-1  ready  -           -           -        Store schema
+OVERSIRE-2  waits  OVERSIRE-9  OVERSIRE-1  TREBI-5  Sync
+Relations 3 of 5 loaded: the order can change.
+`
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+	if call := app.last(t); call.Action != "epic.scope" || string(call.Args) != `{"epic":"Review desk","project":"OVERSIRE"}` || call.Command != "epic scope" {
+		t.Fatal(call)
+	}
+}
+
+func TestEpicScopeSendsAKeyAsKey(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	if err := c.dispatch(context.Background(), []string{"epic", "scope", "oversire-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(app.args(t)); string(b) != `{"key":"OVERSIRE-12"}` || out.String() != "ok.\n" {
+		t.Fatal(string(b), out)
+	}
+	for _, args := range [][]string{{"epic", "scope"}, {"epic", "scope", "OVERSIRE-12", "Review desk"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if app.count() != 1 {
+		t.Fatal("a bad call reached the app")
+	}
+}
+
 func jsonEqual(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)

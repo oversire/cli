@@ -8,7 +8,7 @@ import (
 
 func TestActionChanges(t *testing.T) {
 	for name, want := range map[string]bool{
-		"epic.list": false, "mirror.read": false, "runbook.status": false, "project.review": false,
+		"epic.list": false, "epic.scope": false, "mirror.read": false, "runbook.status": false, "project.review": false,
 		"item.create": true, "settings.patch": true, "x.y": true,
 		"project.setReview": true, "review.openPR": true, "review.mergePR": true,
 	} {

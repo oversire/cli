@@ -123,6 +123,7 @@ func init() {
 	coverAction("epic.list", "epic list")
 	coverAction("epic.plan", "epic plan")
 	coverAction("epic.removeItems", "epic remove")
+	coverAction("epic.scope", "epic scope")
 	coverAction("epic.show", "epic show")
 	coverAction("epic.update", "epic update")
 	coverAction("intake.accept", "intake accept")

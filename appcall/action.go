@@ -16,7 +16,7 @@ type Action struct {
 // Keep it the same as the actions of kind read in the app catalog that the CLI or a client app sends.
 var readActions = map[string]bool{
 	"item.get": true, "item.list": true, "item.history": true, "item.markdown": true,
-	"epic.list": true, "epic.show": true, "epic.plan": true,
+	"epic.list": true, "epic.show": true, "epic.plan": true, "epic.scope": true,
 	"project.northStar": true, "project.review": true, "project.statuses": true, "project.labels": true, "project.people": true,
 	"search.all":  true,
 	"mirror.read": true, "people.get": true, "people.list": true, "question.list": true,
