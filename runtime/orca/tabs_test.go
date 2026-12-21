@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestTabBookSurvivesARestart(t *testing.T) {
 	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the temporary file stayed: %v", err)
 	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(path); err != nil || (goruntime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("mode %v, %v", st, err)
 	}
 }

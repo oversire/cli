@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -177,10 +179,18 @@ func checkTab(r wire.LaunchRequest) error {
 	case r.Tab != nil && (r.Tab.Key == "" || r.Tab.Title == ""):
 		return errors.New("tab needs a key and a title.")
 	}
-	if r.WorkDir != "" && (!filepath.IsAbs(r.WorkDir) || filepath.Clean(r.WorkDir) != r.WorkDir) {
+	if r.WorkDir != "" && !absClean(r.WorkDir) {
 		return fmt.Errorf("workDir %q is not an absolute clean path.", r.WorkDir)
 	}
 	return nil
+}
+
+// absClean tells if p is an absolute clean path of this OS or of a Unix system. The app runs on macOS and sends Unix paths.
+func absClean(p string) bool {
+	if strings.HasPrefix(p, "/") {
+		return path.Clean(p) == p && !strings.Contains(p, "\\")
+	}
+	return filepath.IsAbs(p) && filepath.Clean(p) == p
 }
 
 // Do runs the op of o in its runtime. A launch with a workDir gets its worktree group before the start.

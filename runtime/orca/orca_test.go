@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -939,6 +940,9 @@ func TestInDirQuotesTheFolder(t *testing.T) {
 	if got := inDir(dir, "claude -n x"); got != `cd '/Users/ada/Projects/it'\''s app/.wt/car-146' && claude -n x` {
 		t.Fatalf("got %q", got)
 	}
+	if goruntime.GOOS == "windows" {
+		t.Skip("The shell of Windows prints the folder in another form.")
+	}
 	// A real shell reads the quoted folder as it is.
 	real, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -1086,6 +1090,9 @@ func TestOrcaAgentRunsInAPaneOfTheEpicTab(t *testing.T) {
 }
 
 func TestOpencodeModelGoesThroughAStartScript(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Orca is on macOS. The paths and the file modes of Windows differ.")
+	}
 	o, r := tabSetup(t)
 	scripts := filepath.Join(t.TempDir(), "orca-launch")
 	o.WithStartScripts(scripts)
