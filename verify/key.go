@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -38,6 +39,7 @@ type Input struct {
 	Env        map[string]string // name -> sha256 of the value; "" when not set
 	Full       bool              // true for each run in T2: no test selection yet
 	Linked     []LinkedRepo      // the linked repos, one for each Top, for a run on another machine; not in the key
+	OS         []string          // the system list of the repo settings; the daemon toolchain holds it in the key
 }
 
 // LinkState tells what a link points to.
@@ -143,8 +145,9 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 	if out, err := k.git.Run(ctx, root, nil, "branch", "--show-current"); err == nil {
 		in.Branch = strings.TrimSpace(out)
 	}
+	in.OS = settings.OS
 	if k.tools != nil {
-		in.Toolchains = k.tools.For(ctx, root, dir, req.Env, settingsPins(settings)...)
+		in.Toolchains = acrossOS(k.tools.For(ctx, root, dir, req.Env, settingsPins(settings)...), in.OS, req.Env)
 	}
 	in.Locks = k.locks(ctx, root, dir)
 	if in.Ignored, err = k.ignored(ctx, root, dir); err != nil {
@@ -164,6 +167,24 @@ func (k *Keyer) Input(ctx context.Context, req wire.VerifyRequest, envNames []st
 		in.Env[n] = hex.EncodeToString(sum[:])
 	}
 	return in, nil
+}
+
+// acrossOS makes the toolchains the same on all systems of the list, when this machine is in it.
+// A Go build for a set GOOS or GOARCH keeps its target.
+func acrossOS(ts []wire.VerifyToolchain, oses []string, env map[string]string) []wire.VerifyToolchain {
+	if !slices.Contains(oses, wire.VerifyOSName(runtime.GOOS)) {
+		return ts
+	}
+	cross := slices.ContainsFunc(crossEnv, func(n string) bool { return goEnv(env, n, "") != "" })
+	for i, t := range ts {
+		switch {
+		case t.Name == "daemon":
+			ts[i].Version = strings.Join(oses, ",")
+		case t.Name == "go" && (t.Source == "go.mod" || t.Source == "go.work") && !cross:
+			ts[i].Version, _, _ = strings.Cut(t.Version, " ")
+		}
+	}
+	return ts
 }
 
 // settingsPins reads the pins of the repo settings. It skips a pin that does not parse.

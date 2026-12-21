@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -232,6 +233,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 			b.log.Warn("verify: cannot make the key; the run has no cache", "dir", dir, "err", err)
 		}
 		run.Repo = filepath.Base(dir)
+	}
+	if here := wire.VerifyOSName(runtime.GOOS); !build && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
+		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
 	}
 	run.Item = runItem(dir, in.Branch, req.Item)
 	argv := req.Argv

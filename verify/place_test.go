@@ -177,6 +177,14 @@ func TestPickSkipsStaleMembers(t *testing.T) {
 	}
 }
 
+func daemonIn(version string) Input {
+	return Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: version}}}
+}
+
+func daemonLoad(version string) map[string]*wire.VerifyLoad {
+	return map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: daemonIn(version).Toolchains}}
+}
+
 func TestPickWhyNoMachine(t *testing.T) {
 	node22 := []wire.VerifyToolchain{{Name: "node", Version: "v22.19.0"}}
 	node25 := []wire.VerifyToolchain{{Name: "node", Version: "v25.4.0"}}
@@ -187,15 +195,19 @@ func TestPickWhyNoMachine(t *testing.T) {
 		in      Input
 		members map[string]*wire.VerifyLoad
 		want    string
+		fits    bool // mba gets the run
 	}{
-		{"no other member", in, nil, ""},
-		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs"},
-		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot"},
-		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0"},
-		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call"},
-		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist."},
-		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0"},
-		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, ""},
+		{"no other member", in, nil, "", false},
+		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs", false},
+		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot", false},
+		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0", false},
+		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call", false},
+		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist.", false},
+		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0", false},
+		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, "", true},
+		{"a listed system", daemonIn("linux,mac"), daemonLoad("linux/amd64"), "", true},
+		{"a system that is not listed", daemonIn("linux,mac"), daemonLoad("windows/amd64"), "mba: the toolchain differs: daemon linux,mac", false},
+		{"other platform, no list", daemonIn("darwin/arm64"), daemonLoad("linux/amd64"), "mba: the toolchain differs: daemon darwin/arm64", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -204,7 +216,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 				servers[n] = loadServer(t, l, 0)
 			}
 			got := pickChoice(t, c.in, servers)
-			if got.Why != c.want || (c.name == "a member fits") != (got.Machine == "mba") {
+			if got.Why != c.want || c.fits != (got.Machine == "mba") {
 				t.Fatalf("%+v", got)
 			}
 		})

@@ -367,6 +367,9 @@ func missingToolchains(have, want []wire.VerifyToolchain, installs []string) (mi
 func covers(have []wire.VerifyToolchain, w wire.VerifyToolchain) bool {
 	return slices.ContainsFunc(have, func(h wire.VerifyToolchain) bool {
 		switch {
+		case w.Name == "daemon" && !strings.Contains(w.Version, "/"): // a system list
+			goos, _, _ := strings.Cut(h.Version, "/")
+			return h.Name == w.Name && slices.Contains(strings.Split(w.Version, ","), wire.VerifyOSName(goos))
 		case isMisePin(w):
 			return h.Source == miseSource && h.Name == w.Name && h.Version == w.Version
 		case w.Name == "go" && (w.Source == "go.mod" || w.Source == "go.work"):

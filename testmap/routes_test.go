@@ -211,14 +211,21 @@ func TestPutRepoSettingsBadPins(t *testing.T) {
 }
 
 func TestRoutesSettingsPinsEvent(t *testing.T) {
-	r := newRoutesRig(t)
-	s := wire.VerifyRepoSettings{Repo: "o/m", PushCheck: wire.PushCheckWarn, Pins: []string{"node@22.19.0", "golangci-lint@2.14.0"}}
-	for i := 0; i < 2; i++ {
-		if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m&project=OVERSIRE", s, nil); code != http.StatusOK {
-			t.Fatalf("%d", code)
-		}
-	}
-	if len(r.events.rows) != 1 || !strings.Contains(r.events.rows[0].Summary, "verify.pins") {
-		t.Fatalf("rows %+v", r.events.rows)
+	for field, s := range map[string]wire.VerifyRepoSettings{
+		"verify.pins": {Pins: []string{"node@22.19.0", "golangci-lint@2.14.0"}},
+		"verify.os":   {OS: []string{"mac", "linux"}},
+	} {
+		t.Run(field, func(t *testing.T) {
+			r := newRoutesRig(t)
+			s.Repo, s.PushCheck = "o/m", wire.PushCheckWarn
+			for range 2 {
+				if code := r.call(t, "PUT", "/v1/verify/settings?repo=o/m&project=OVERSIRE", s, nil); code != http.StatusOK {
+					t.Fatalf("%d", code)
+				}
+			}
+			if len(r.events.rows) != 1 || !strings.Contains(r.events.rows[0].Summary, field) {
+				t.Fatalf("rows %+v", r.events.rows)
+			}
+		})
 	}
 }

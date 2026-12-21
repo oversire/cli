@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -299,6 +300,55 @@ func TestApplyPins(t *testing.T) {
 	}
 	if _, err := applyPins(nil, []string{"node@22"}, nil); err == nil || !strings.Contains(err.Error(), "needs an exact version") {
 		t.Fatal(err)
+	}
+}
+
+func TestVerifyRepoOS(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	errOut := &strings.Builder{}
+	c.errOut = errOut
+	stored := wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn, Jobs: []wire.VerifyJobCover{}}
+	puts := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		s := stored
+		s.Repo = r.URL.Query().Get("repo")
+		_ = json.NewEncoder(w).Encode(s)
+	})
+	mux.HandleFunc("PUT /v1/verify/settings", func(w http.ResponseWriter, r *http.Request) {
+		puts++
+		stored = wire.VerifyRepoSettings{}
+		_ = json.NewDecoder(r.Body).Decode(&stored)
+		_ = json.NewEncoder(w).Encode(stored)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
+	run := func(args ...string) error {
+		return c.verify(context.Background(), append([]string{"repo", "--repo", "o/r"}, args...))
+	}
+	if err := run("--os", "mac,linux"); err != nil || !slices.Equal(stored.OS, []string{"linux", "mac"}) || !strings.Contains(out.String(), "os linux, mac") {
+		t.Fatalf("%v %+v %q", err, stored, out.String())
+	}
+	if err := run("--push-check", "block"); err != nil || len(stored.OS) != 2 {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	if err := run("--os", "none"); err != nil || stored.OS != nil {
+		t.Fatalf("%v %+v", err, stored)
+	}
+	puts = 0
+	for _, bad := range []string{"bsd", " "} {
+		if err := run("--os", bad); vExit(t, err) != exitVerifyUsage || puts != 0 {
+			t.Fatalf("%q: %v puts %d", bad, err, puts)
+		}
+	}
+	other := "linux"
+	if runtime.GOOS == other {
+		other = "windows"
+	}
+	errOut.Reset()
+	if err := run("--os", other); err != nil || !strings.Contains(errOut.String(), "is not in the list. Verify refuses its test runs.") {
+		t.Fatalf("%v %q", err, errOut.String())
 	}
 }
 

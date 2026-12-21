@@ -34,7 +34,7 @@ const verifyUsage = `Usage:
   oversire verify stats [--days 7|30] [--org O] [--json]   show the use of Verify
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB]
                        [--env NAME]... [--link OWNER/NAME|../DIR|none]... [--prepare CMD|none]
-                       [--pin TOOL@VERSION|none]... [--unpin TOOL]... [--wrap PATH|none]... [--unwrap PATH]... [--json]   show or change the settings of a repo
+                       [--pin TOOL@VERSION|none]... [--unpin TOOL]... [--wrap PATH|none]... [--unwrap PATH]... [--os any|mac|linux|windows[,...]|none] [--json]   show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
   oversire verify push-check <remote> <url>   the pre-push hook: check for a full pass of each pushed tree
   oversire verify push-check status [--json]   show the pre-push hook of each repo
@@ -204,6 +204,10 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		return c.verifyDirect(ctx, argv)
 	}
 	if err != nil {
+		var de *daemonError
+		if errors.As(err, &de) && de.Status == http.StatusConflict {
+			return err // the repo settings refuse the run: Verify is not broken
+		}
 		return verifyBroken(err)
 	}
 	if a.Answer == wire.VerifyCached {
@@ -720,7 +724,7 @@ const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a
   oversire verify order [MACHINE...] [--clear] [--json]
                                                        show or set the machine order of the group for Verify runs
   oversire verify place [heavy|all|none] [--json]      show or set which runs go to other machines
-  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME|../DIR|none]... [--prepare CMD|none] [--pin TOOL@VERSION|none]... [--unpin TOOL]... [--wrap PATH|none]... [--unwrap PATH]... [--json]
+  oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME|../DIR|none]... [--prepare CMD|none] [--pin TOOL@VERSION|none]... [--unpin TOOL]... [--wrap PATH|none]... [--unwrap PATH]... [--os any|mac|linux|windows[,...]|none] [--json]
                                                        show or change the settings of a repo
   oversire verify statuses [REF] [--repo R] [--json]   list the commit statuses that OverSire posted
   oversire verify push-check <remote> <url> | status [--json]
