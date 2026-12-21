@@ -1,0 +1,22 @@
+{
+  "actor": "you",
+  "actorType": "human",
+  "at": "2026-12-21T12:31:00Z",
+  "id": "artifact:ui-preview-7k2q:feedback:submitted:b1",
+  "item": "ACME-142",
+  "kind": "artifact.feedback.submitted",
+  "machine": "mbp",
+  "payload": {
+    "batch": "b1",
+    "count": 3,
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "note": false,
+    "version": 4
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:31:00Z",
+  "seq": 4133,
+  "summary": "Submitted 3 comments on ui-preview v4 of ACME-142",
+  "via": "web"
+}

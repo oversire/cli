@@ -2915,7 +2915,7 @@
         "human"
       ],
       "private": false,
-      "summary": "the artifact and the count of the comments",
+      "summary": "the artifact and the count of the comments. The daemon no longer writes this kind. Old rows keep it.",
       "payload": {
         "type": "object",
         "properties": {
@@ -2952,6 +2952,162 @@
           "tier",
           "count"
         ]
+      }
+    },
+    {
+      "kind": "artifact.comment.added",
+      "domain": "tracker",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact, the version, the kind of the anchor and the state of the comment; never the text of the comment",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "version": {
+            "description": "The version that the comment is on.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "comment": {
+            "description": "The id of the comment. It is c and a number, for example c12.",
+            "type": "string",
+            "pattern": "^c[0-9]+$"
+          },
+          "anchor": {
+            "description": "The kind of the anchor: text (a quote), block, or element.",
+            "enum": ["text", "block", "element"]
+          },
+          "parent": {
+            "description": "The id of the root comment. Absent for a top-level comment.",
+            "type": "string",
+            "pattern": "^c[0-9]+$"
+          },
+          "state": {
+            "description": "pending: a person wrote it, and no submit sent it yet. open: an agent wrote it, or a submit sent it.",
+            "enum": ["pending", "open"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "version", "comment", "anchor", "state"]
+      }
+    },
+    {
+      "kind": "artifact.feedback.submitted",
+      "domain": "tracker",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the count of the comments; never the text of a comment or of the note",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "version": {
+            "description": "The version of the comments of the batch.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "batch": {
+            "description": "The id of the batch. It is b and a number, for example b1.",
+            "type": "string",
+            "pattern": "^b[0-9]+$"
+          },
+          "count": {
+            "description": "The count of the comments of the batch.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "description": "True when the batch has a note. The text of the note is not in the payload.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "version", "batch", "count", "note"]
+      }
+    },
+    {
+      "kind": "artifact.comment.replied",
+      "domain": "tracker",
+      "actorTypes": [
+        "agent"
+      ],
+      "private": false,
+      "summary": "the artifact, the comment that the agent answered, and the version that the answer names; never the text of the reply",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "comment": {
+            "description": "The id of the root comment that the agent answered. It is c and a number, for example c12.",
+            "type": "string",
+            "pattern": "^c[0-9]+$"
+          },
+          "reply": {
+            "description": "The id of the reply. It is c and a number, for example c15.",
+            "type": "string",
+            "pattern": "^c[0-9]+$"
+          },
+          "addressed": {
+            "description": "The version that the answer names. Absent when the answer names no version.",
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "comment", "reply"]
+      }
+    },
+    {
+      "kind": "artifact.comment.resolved",
+      "domain": "tracker",
+      "actorTypes": [
+        "human"
+      ],
+      "private": false,
+      "summary": "the artifact, the version and the comment that the user resolved",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "version": {
+            "description": "The version that the comment is on.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "comment": {
+            "description": "The id of the root comment. It is c and a number, for example c12.",
+            "type": "string",
+            "pattern": "^c[0-9]+$"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "version", "comment"]
       }
     },
     {
