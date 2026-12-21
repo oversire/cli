@@ -1,0 +1,112 @@
+{
+  "id": "rb_9c1d40e2",
+  "item": {
+    "project": {
+      "account": {
+        "provider": "plane",
+        "id": "ocral"
+      },
+      "id": "4e2a9b1c",
+      "key": "CAR"
+    },
+    "id": "b7d3e8f1",
+    "key": "CAR-146",
+    "url": "https://app.plane.so/ocral/browse/CAR-146/"
+  },
+  "title": "Add the adapter",
+  "machine": "mbp",
+  "runtime": "orca",
+  "repo": "/Users/me/Projects/carromator",
+  "place": "tab",
+  "tab": {
+    "key": "epic:e1",
+    "title": "DIS · Discovery v0"
+  },
+  "workDir": "/Users/me/Projects/carromator/.wt/car-146",
+  "runbook": {
+    "id": "ship",
+    "name": "Ship",
+    "steps": [
+      {
+        "id": "implement",
+        "name": "Implement",
+        "agent": "claude",
+        "prompt": "Implement {key} ({url}) in worktree group {group}. Then run {done} --verdict done --note \"<one line>\"."
+      },
+      {
+        "id": "review",
+        "name": "Review Implementation",
+        "agent": "claude-max",
+        "prompt": "Read {key} and check the work in {group} against the spec. Then run {done} --verdict pass or {done} --verdict gaps, with --note.",
+        "review": {
+          "fix": "fixes",
+          "rounds": 1
+        }
+      },
+      {
+        "id": "fixes",
+        "name": "Implement Fixes",
+        "agent": "claude-max",
+        "prompt": "Fix each gap of the last review comment on {key} in {group}. Then run {done} --verdict done."
+      }
+    ]
+  },
+  "agents": {
+    "claude": {
+      "cli": "claude",
+      "command": "claude -n CAR-146 --dangerously-skip-permissions",
+      "profile": "claude"
+    },
+    "claude-max": {
+      "cli": "claude",
+      "command": "claude -n CAR-146 --dangerously-skip-permissions",
+      "model": "claude-opus-5-5",
+      "effort": "max",
+      "profile": "claude-max"
+    }
+  },
+  "started": "2026-12-20T09:14:00Z",
+  "state": "running",
+  "current": "review",
+  "steps": [
+    {
+      "step": "implement",
+      "round": 1,
+      "state": "done",
+      "session": {
+        "workspace": {
+          "account": {
+            "provider": "orca",
+            "id": "mbp"
+          },
+          "id": "a26419f2"
+        },
+        "id": "term_1"
+      },
+      "daemonSession": "tab3:leaf1",
+      "terminal": "term_1",
+      "note": "The adapter and its tests are in the group.",
+      "started": "2026-12-20T09:14:02Z",
+      "ended": "2026-12-20T09:41:10Z"
+    },
+    {
+      "step": "review",
+      "round": 1,
+      "state": "working",
+      "session": {
+        "workspace": {
+          "account": {
+            "provider": "orca",
+            "id": "mbp"
+          },
+          "id": "a26419f2"
+        },
+        "id": "term_2"
+      },
+      "daemonSession": "tab3:leaf2",
+      "terminal": "term_2",
+      "started": "2026-12-20T09:41:12Z"
+    }
+  ],
+  "updated": "2026-12-20T09:58:02Z"
+}

@@ -85,10 +85,13 @@ func (r LaunchRequest) AgentName() string {
 // LogValue gives the env keys and never a value or the prompt.
 func (r LaunchRequest) LogValue() slog.Value {
 	attrs := []slog.Attr{slog.String("repo", r.Repo), slog.String("agent", r.Agent)}
-	for _, a := range []struct{ k, v string }{{"key", r.Key}, {"profile", r.Profile}, {"model", r.Model}} {
+	for _, a := range []struct{ k, v string }{{"key", r.Key}, {"profile", r.Profile}, {"model", r.Model}, {"workDir", r.WorkDir}} {
 		if a.v != "" {
 			attrs = append(attrs, slog.String(a.k, a.v))
 		}
+	}
+	if r.Tab != nil {
+		attrs = append(attrs, slog.String("tab", r.Tab.Key))
 	}
 	if keys := r.EnvKeys(); len(keys) > 0 {
 		attrs = append(attrs, slog.Any("envKeys", keys))
