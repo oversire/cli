@@ -38,6 +38,8 @@ func init() {
 	coverRoute("GET /v1/artifacts/{id}/shares", "artifact share ls")
 	coverRoute("POST /v1/artifacts/{id}/shares/{share}/revoke", "artifact share revoke")
 	coverRoute("POST /v1/artifacts/{id}/tickets", "artifact tickets")
+	coverRoute("GET /v1/artifacts/{id}/session", "artifact session")
+	coverRoute("POST /v1/artifacts/{id}/session", "artifact session")
 	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
 	coverRoute("GET /v1/artifact-settings", "artifact system default")
 	coverRoute("PUT /v1/artifact-settings", "artifact system default")
@@ -996,6 +998,18 @@ func TestArtifactLsTable(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &det); err != nil || len(det.Versions) != 3 {
 		t.Fatalf("%v %s", err, out.String())
 	}
+	// A row with a link prints the SESSION line before the versions: the state, the session and the reason.
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"artifact":` + string(artifactFixture(t, "artifact-row", "linked-queued")) +
+			`,"versions":[{"n":4,"at":"2026-12-18T12:00:00Z","by":"claude","files":3,"bytes":900,"tier":"A"}],"copies":[]}`))
+	}))
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"ls", "ui-preview"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(squashSpaces(out.String()), "SESSION Linked · queued · claude “Add the daemon schema to the contract.” · The agent works.\nVERSION AT BY") {
+		t.Errorf("no SESSION line before the versions in:\n%s", out.String())
+	}
 }
 
 // TestArtifactLsShowsLabel: ls of an artifact prints a LABEL column: the label of a version, or a
@@ -1082,7 +1096,7 @@ func TestArtifactPublish(t *testing.T) {
 
 func TestArtifactNoDaemonExitsThree(t *testing.T) {
 	for _, args := range [][]string{{"put", "ACME-142", "."}, {"snapshot", "ui-preview"}, {"ls", "ACME-142"}, {"open", "ui-preview"}, {"publish", "ui-preview"},
-		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}} {
+		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}, {"session", "ui-preview"}} {
 		c, _, _ := testCLI(t, "")
 		c.browse = func(string) error { return nil }
 		closedPort(t, c)
@@ -1344,6 +1358,205 @@ func TestArtifactTicketsCommand(t *testing.T) {
 	var e *exitError
 	if err := c.artifact(context.Background(), []string{"tickets", "x"}); !errors.As(err, &e) || e.code != 2 {
 		t.Fatalf("exit %v", err)
+	}
+}
+
+// sessionDaemon serves the session route: a GET answers the page linked-live, and a POST answers the
+// page none. A status that is not 200 answers each call with that status and the error of a session
+// that ended. Each call goes to calls as "METHOD path body".
+func sessionDaemon(t *testing.T, c *cli, calls *[]string, status int) {
+	t.Helper()
+	live := artifactFixture(t, "artifact-session-page", "linked-live")
+	none := artifactFixture(t, "artifact-session-page", "none")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*calls = append(*calls, r.Method+" "+r.URL.Path+" "+string(body))
+		switch {
+		case status != http.StatusOK:
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":"The session cli:s1 ended. Link a running session."}`))
+		case r.Method == http.MethodGet:
+			_, _ = w.Write(live)
+		default:
+			_, _ = w.Write(none)
+		}
+	}))
+}
+
+// localTime gives the time of a fixture as the CLI prints it: the local time of the machine.
+func localTime(t *testing.T, s string) string {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.Local().Format("2006-01-02 15:04")
+}
+
+// TestArtifactSessionShow: with no flag, session gets the page and prints the state line, the
+// closed links and the running sessions.
+func TestArtifactSessionShow(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.errOut = &bytes.Buffer{}
+	var calls []string
+	sessionDaemon(t, c, &calls, http.StatusOK)
+	if err := c.artifact(context.Background(), []string{"session", "ui-preview-7k2q"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "SESSION Linked · live · claude “Add the daemon schema to the contract.”\n" +
+		"LINKED AT UNTIL BY CAUSE VERSION SESSION\n" +
+		localTime(t, "2026-12-18T09:14:02Z") + " " + localTime(t, "2026-12-18T12:05:00Z") + " claude new v1 claude “Explain the Codex app-server handshake.”\n" +
+		"2 running session(s); link one with --set <id>\n" +
+		"ID HARNESS TITLE FOLDER\n" +
+		"tab-1:leaf-1 claude Add the daemon schema to the contract. /Users/dev/code/oversire/.wt/oversire-241\n" +
+		"cli:ses_5d4c3b2a1e9f opencode Fix the export of a canvas /Users/dev/code/oversire/.wt/oversire-260\n"
+	if got := squashSpaces(out.String()); got != squashSpaces(want) {
+		t.Errorf("out:\n%s\nwant:\n%s", got, squashSpaces(want))
+	}
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "GET /v1/artifacts/ui-preview-7k2q/session") {
+		t.Errorf("calls %q", calls)
+	}
+}
+
+// TestArtifactSessionHere: --here posts the session of the caller from the env of an OpenCode
+// session, with its harness. Out of an agent session it is a usage error, and no daemon is called.
+func TestArtifactSessionHere(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.errOut = &bytes.Buffer{}
+	var calls []string
+	sessionDaemon(t, c, &calls, http.StatusOK)
+	agentEnv(c, map[string]string{"OPENCODE_SESSION_ID": "ses_1", "ORCA_OPENCODE_AGENT": "opencode2", "OVERSIRE_SESSION": "v-1", "ORCA_PANE_KEY": "p-7"})
+	if err := c.artifact(context.Background(), []string{"session", "ui-preview-7k2q", "--here"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `POST /v1/artifacts/ui-preview-7k2q/session {"here":{"session":"v-1","paneKey":"p-7","harnessSession":"ses_1","harness":"opencode2"}}`
+	if len(calls) != 1 || calls[0] != want || !strings.HasPrefix(out.String(), "SESSION Not linked\n") {
+		t.Fatalf("calls %q out %q", calls, out.String())
+	}
+	c, _, _ = testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+	var e *exitError
+	if err := c.artifact(context.Background(), []string{"session", "ui-preview-7k2q", "--here"}); !errors.As(err, &e) || e.code != 2 ||
+		!strings.Contains(err.Error(), "Run --here in an agent session, or use --set.") {
+		t.Fatalf("exit %v", err)
+	}
+}
+
+// TestArtifactSessionSetAndClear: --set posts the session, --clear posts clear, and --json prints the page.
+func TestArtifactSessionSetAndClear(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.errOut = &bytes.Buffer{}
+	var calls []string
+	sessionDaemon(t, c, &calls, http.StatusOK)
+	base := "/v1/artifacts/ui-preview-7k2q/session "
+	for _, args := range [][]string{{"session", "ui-preview-7k2q", "--set", "tab-1:leaf-1"}, {"session", "ui-preview-7k2q", "--clear"}, {"session", "ui-preview-7k2q", "--json"}} {
+		if err := c.artifact(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"POST " + base + `{"session":"tab-1:leaf-1"}`, "POST " + base + `{"clear":true}`, "GET " + base}
+	// The two calls print their page; the JSON of the GET follows.
+	printed := "SESSION Not linked\nSESSION Not linked\n"
+	if !reflect.DeepEqual(calls, want) || !strings.HasPrefix(out.String(), printed) {
+		t.Fatalf("calls %q out %q", calls, out.String())
+	}
+	var page wire.ArtifactSessionPage
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(out.String(), printed)), &page); err != nil ||
+		page.Artifact != "ui-preview-7k2q" || page.Link.State != wire.ArtifactSessionLive || len(page.Sessions) != 2 {
+		t.Fatalf("%v %s", err, out.String())
+	}
+}
+
+// TestArtifactSessionUsage: no ref, or two of the flags, is exit 2 with no call. A 409 of the daemon is
+// exit 1 with the message of the daemon.
+func TestArtifactSessionUsage(t *testing.T) {
+	for _, args := range [][]string{{"session"}, {"session", "--set", "s1"}, {"session", "--clear"}, {"session", "x", "--set", "s1", "--clear"},
+		{"session", "x", "--here", "--clear"}, {"session", "x", "--set", "s1", "--clear", "--here"}, {"session", "x", "y"}} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	c, _, _ := testCLI(t, "")
+	var calls []string
+	sessionDaemon(t, c, &calls, http.StatusConflict)
+	err := c.artifact(context.Background(), []string{"session", "x", "--set", "cli:s1"})
+	var e *exitError
+	if err == nil || errors.As(err, &e) || err.Error() != "The session cli:s1 ended. Link a running session." || len(calls) != 1 {
+		t.Fatalf("a 409: %v", err)
+	}
+}
+
+// TestArtifactCallerOfNewPutPull: in a Claude session, new, put and pull send the caller of the link with
+// the harness. The put and the pull keep their session for the Claude account.
+func TestArtifactCallerOfNewPutPull(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, fixtures, answer string
+		args                         []string
+		session                      string
+	}{
+		{"new", "/v1/artifacts", "artifact-created", "canvas", []string{"new", "--name", "onboarding"}, ""},
+		{"put", "/v1/artifacts/put", "artifact-answer", "done", []string{"put", "ACME-142", t.TempDir()}, "s1"},
+		{"pull", "/v1/artifacts/pull", "artifact-answer", "read-with-mcp", []string{"pull", "https://claude.ai/artifact/9f2c"}, "s1"},
+	} {
+		c, _, _ := testCLI(t, "")
+		c.errOut = &bytes.Buffer{}
+		agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+		var path string
+		var got struct {
+			Caller  *wire.MergeCaller `json:"caller"`
+			Session string            `json:"session"`
+		}
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			_, _ = w.Write(artifactFixture(t, tc.fixtures, tc.answer))
+		}))
+		if err := c.artifact(context.Background(), tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if path != tc.path || got.Session != tc.session || got.Caller == nil || *got.Caller != (wire.MergeCaller{HarnessSession: "s1", Harness: "claude"}) {
+			t.Errorf("%s: %s session %q caller %+v", tc.name, path, got.Session, got.Caller)
+		}
+	}
+}
+
+// TestArtifactLinkNote: new, put and pull say on stderr what the call did to the link. The exit code
+// does not change.
+func TestArtifactLinkNote(t *testing.T) {
+	other := string(artifactFixture(t, "artifact-answer", "linked-other"))
+	linked := strings.Replace(other, `"result": "other"`, `"result": "linked"`, 1)
+	created := string(artifactFixture(t, "artifact-created", "linked"))
+	if linked == other {
+		t.Fatal("the fixture linked-other has no result other")
+	}
+	for _, tc := range []struct {
+		name, path, answer, stderr string
+		args                       []string
+	}{
+		{"put keeps the link of another session", "/v1/artifacts/put", other,
+			"Saved ui-preview v5 of ACME-142. Target: This Mac.\n" +
+				"Linked to another session: claude “Add the daemon schema to the contract.” (live). To take it, run: oversire artifact session ui-preview-7k2q --here\n",
+			[]string{"put", "ACME-142", t.TempDir()}},
+		{"put makes the link", "/v1/artifacts/put", linked, "Saved ui-preview v5 of ACME-142. Target: This Mac.\nLinked to this session.\n",
+			[]string{"put", "ACME-142", t.TempDir()}},
+		{"pull makes the link", "/v1/artifacts/pull", linked, "Pulled ui-preview v5 of ACME-142. Target: This Mac.\nLinked to this session.\n",
+			[]string{"pull", "https://claude.ai/artifact/9f2c"}},
+		{"new makes the link", "/v1/artifacts", created, "Linked to this session.\n", []string{"new", "--name", "onboarding-canvas"}},
+	} {
+		c, _, _ := testCLI(t, "")
+		errs := &bytes.Buffer{}
+		c.errOut = errs
+		var path string
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			_, _ = w.Write([]byte(tc.answer))
+		}))
+		if err := c.artifact(context.Background(), tc.args); err != nil || path != tc.path || errs.String() != tc.stderr {
+			t.Errorf("%s: %v %s stderr %q", tc.name, err, path, errs.String())
+		}
 	}
 }
 

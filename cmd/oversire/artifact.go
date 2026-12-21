@@ -59,6 +59,8 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
                                                        revoke a share link; the link stops at the next load
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
+  oversire artifact session <id|name> [--here | --set S | --clear] [--json]
+                                                       show the link of the artifact to an agent session, or change it
 `
 
 const artifactUsage = `usage:
@@ -83,6 +85,7 @@ const artifactUsage = `usage:
   oversire artifact share ls <id|name> [--json]
   oversire artifact share revoke <id|name> <share> [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
+  oversire artifact session <id|name> [--here | --set S | --clear] [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
 the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
 new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the link.
@@ -160,6 +163,13 @@ Tailscale is off on this Mac, and the public link until OverSire Cloud. Each new
 artifact.share_created and each revoke artifact.share_revoked.
 tickets links the artifact to tickets (--add) or removes the links (--remove). A removed ticket keeps its tracker link:
 OverSire has no unlink.
+session shows the link of the artifact to one agent session: its state (live, queued, broken or none), the
+session, the closed links before it, and the running sessions that a person can pick. --here links the artifact to
+the agent session that runs the command. Run it to take an artifact of another session, or an artifact whose link
+is broken: a live or queued link to another session stays, and the command says so. --set links the session of an
+id of the session book, or of a harness session id; --clear removes the link. new, put and pull link the artifact to
+the session of the caller when the artifact has no link, or its link is broken. Only Claude Code and OpenCode
+sessions link. Exit 2 for two of these flags, or for --here out of an agent session.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -171,7 +181,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets>`.
+// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets|session>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -209,6 +219,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactShare(ctx, args[1:])
 	case "tickets":
 		return c.artifactTickets(ctx, args[1:])
+	case "session":
+		return c.artifactSession(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -237,6 +249,18 @@ func artifactErr(err error) error {
 	return err
 }
 
+// linkCaller names the agent session of the caller for the link of an artifact: the harness and
+// its session id from the env, the OverSire session and the Orca pane. The pane key is safe here:
+// the daemon takes it only when its pane holds that harness session. Nil for a plain terminal.
+func (c *cli) linkCaller() *wire.MergeCaller {
+	as := c.agentSession()
+	m := wire.MergeCaller{Session: c.env("OVERSIRE_SESSION"), PaneKey: c.env("ORCA_PANE_KEY"), HarnessSession: as.id, Harness: as.harness}
+	if m.Empty() {
+		return nil
+	}
+	return &m
+}
+
 // artifactNew runs `oversire artifact new`. The daemon makes the draft folder on its machine, so
 // a paired client stops here.
 func (c *cli) artifactNew(ctx context.Context, args []string) error {
@@ -263,7 +287,7 @@ func (c *cli) artifactNew(ctx context.Context, args []string) error {
 	}
 	out, err := d.ArtifactNew(ctx, wire.ArtifactNew{
 		Name: *name, Title: *title, Tickets: tickets.keys, Project: *f.project, Kind: *kind, NoSystem: *noSystem,
-		Session: *f.session, Harness: *f.harness, Agent: f.agent(),
+		Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller(),
 	})
 	if err != nil {
 		return artifactErr(err)
@@ -274,6 +298,7 @@ func (c *cli) artifactNew(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "Created %s (%s).\n", out.Artifact.Name, out.Artifact.ID)
 	fmt.Fprintf(c.out, "Draft: %s\n", out.Draft)
 	fmt.Fprintf(c.out, "Link: %s\n", out.Live)
+	c.printLinkNote(out.SessionLink, out.Artifact.ID)
 	return nil
 }
 
@@ -486,7 +511,7 @@ func (c *cli) artifactPut(ctx context.Context, args []string) error {
 	default:
 		ref = pos[0]
 	}
-	in := wire.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent()}
+	in := wire.ArtifactPut{Dir: dir, Name: *name, Title: *title, Tickets: tickets.keys, To: *to, Session: *f.session, Harness: *f.harness, Agent: f.agent(), Caller: c.linkCaller()}
 	switch {
 	case ref == "":
 	case ticketKeyRe.MatchString(ref):
@@ -549,6 +574,7 @@ func (c *cli) artifactAnswer(ans wire.ArtifactAnswer, asJSON bool, verb string) 
 	} else {
 		fmt.Fprintf(c.stderr(), "%s %s v%d of %s. Target: %s.\n", verb, ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
 	}
+	c.printLinkNote(ans.SessionLink, ans.Artifact.ID)
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
@@ -572,6 +598,25 @@ func artifactOf(r wire.ArtifactRow) string {
 		return r.ID
 	}
 	return strings.Join(r.Tickets, ", ")
+}
+
+// printLinkNote says on stderr what a new, a put or a pull did to the link of an artifact id: a
+// new link, or a link that another live or queued session holds. Nothing for the same session
+// and for no link.
+func (c *cli) printLinkNote(n *wire.ArtifactLinkNote, id string) {
+	if n == nil {
+		return
+	}
+	switch n.Result {
+	case wire.ArtifactLinkLinked:
+		fmt.Fprintln(c.stderr(), "Linked to this session.")
+	case wire.ArtifactLinkOther:
+		who := string(n.Link.State)
+		if s := n.Link.Session; s != nil {
+			who = fmt.Sprintf("%s (%s)", sessionLabel(*s), n.Link.State)
+		}
+		fmt.Fprintf(c.stderr(), "Linked to another session: %s. To take it, run: oversire artifact session %s --here\n", who, id)
+	}
 }
 
 // artifactLs runs `oversire artifact ls [<id|name>]` or `ls <KEY> [<name>]`.
@@ -656,6 +701,9 @@ func (c *cli) printArtifactRows(rows []wire.ArtifactRow) {
 }
 
 func (c *cli) printArtifactVersions(det wire.ArtifactDetail) {
+	if s := det.Artifact.Session; s != nil {
+		fmt.Fprintln(c.out, sessionLine(*s))
+	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "VERSION\tAT\tBY\tFILES\tBYTES\tTIER\tLABEL\tLOCAL")
 	for _, v := range det.Versions {
@@ -947,7 +995,7 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 	if err := c.refuseFolder(); err != nil {
 		return err
 	}
-	in := wire.ArtifactPull{Link: pos[0], Name: *name, Tickets: tickets.keys, Dir: *dir}
+	in := wire.ArtifactPull{Link: pos[0], Name: *name, Tickets: tickets.keys, Dir: *dir, Caller: c.linkCaller()}
 	if s := c.env("CLAUDE_CODE_SESSION_ID"); s != "" {
 		in.Session, in.Harness = s, "claude"
 	}
@@ -968,6 +1016,7 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 	if ans.Version > 0 {
 		_, _ = fmt.Fprintf(c.stderr(), "Pulled %s v%d of %s. Target: %s.\n", ans.Artifact.Name, ans.Version, artifactOf(ans.Artifact), artifact.TargetTitle(ans.Artifact.Target))
 	}
+	c.printLinkNote(ans.SessionLink, ans.Artifact.ID)
 	if err := json.NewEncoder(c.out).Encode(ans.Next); err != nil {
 		return err
 	}
@@ -1134,6 +1183,105 @@ func (c *cli) artifactTickets(ctx context.Context, args []string) error {
 	return nil
 }
 
+// artifactSession runs `oversire artifact session <id|name> [--here | --set S | --clear] [--json]`.
+// With no flag it shows the link of the artifact. --here links the agent session that runs the
+// command, --set the session of an id, and --clear removes the link.
+func (c *cli) artifactSession(ctx context.Context, args []string) error {
+	f := c.newAppFlags("artifact session")
+	here := f.fs.Bool("here", false, "link the agent session that runs this command")
+	set := f.fs.String("set", "", "the id of the session to link: an id of the session book, or a harness session id")
+	clear := f.fs.Bool("clear", false, "remove the link")
+	pos, err := f.parse(args)
+	targets := 0
+	for _, on := range []bool{*here, *set != "", *clear} {
+		if on {
+			targets++
+		}
+	}
+	if err != nil || len(pos) != 1 || targets > 1 {
+		return f.usage(artifactUsage, err)
+	}
+	in := wire.ArtifactSessionSet{Session: *set, Clear: *clear}
+	if *here {
+		if in.Here = c.linkCaller(); in.Here == nil {
+			return &exitError{2, errors.New("Run --here in an agent session, or use --set.")}
+		}
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.agent = f.agent()
+	var page wire.ArtifactSessionPage
+	if targets == 1 {
+		page, err = d.SetArtifactSession(ctx, pos[0], in)
+	} else {
+		page, err = d.ArtifactSession(ctx, pos[0])
+	}
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(page)
+	}
+	c.printSessionPage(page)
+	return nil
+}
+
+// printSessionPage prints the link of an artifact, the closed links before it, and the running
+// sessions that a person can pick.
+func (c *cli) printSessionPage(page wire.ArtifactSessionPage) {
+	fmt.Fprintln(c.out, sessionLine(page.Link))
+	if len(page.History) > 0 {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "LINKED AT\tUNTIL\tBY\tCAUSE\tVERSION\tSESSION")
+		for _, h := range page.History {
+			until := "-"
+			if h.Until != nil {
+				until = h.Until.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\tv%d\t%s\n", h.LinkedAt.Local().Format("2006-01-02 15:04"), until, h.By, h.Cause, h.Version, sessionLabel(h.Session))
+		}
+		tw.Flush()
+	}
+	if len(page.Sessions) == 0 {
+		return
+	}
+	fmt.Fprintf(c.out, "%d running session(s); link one with --set <id>\n", len(page.Sessions))
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tHARNESS\tTITLE\tFOLDER")
+	for _, s := range page.Sessions {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.ID, s.Harness, s.Title, s.Folder)
+	}
+	tw.Flush()
+}
+
+// sessionLine gives the line of the link of an artifact: the state words of the chip, the
+// session, and the reason when the link is not live.
+func sessionLine(l wire.ArtifactSessionLink) string {
+	line := "Not linked"
+	if l.State == wire.ArtifactSessionBroken {
+		line = "Link broken"
+	} else if l.State != wire.ArtifactSessionNone {
+		line = "Linked · " + string(l.State)
+	}
+	if l.Session != nil {
+		line += " · " + sessionLabel(*l.Session)
+	}
+	if l.Reason != "" {
+		line += " · " + l.Reason
+	}
+	return "SESSION " + line
+}
+
+// sessionLabel names a session for a person: its harness and its title, else its id.
+func sessionLabel(s wire.ArtifactSession) string {
+	if s.Title == "" {
+		return cmp.Or(s.Harness, s.Runtime, "session") + " " + s.ID
+	}
+	return s.Harness + " “" + s.Title + "”"
+}
+
 // ArtifactNew posts POST /v1/artifacts.
 func (d daemonClient) ArtifactNew(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
 	var out wire.ArtifactCreated
@@ -1281,6 +1429,22 @@ func (d daemonClient) ArtifactTickets(ctx context.Context, ref string, in wire.A
 	var row wire.ArtifactRow
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/tickets", in, &row)
 	return row, err
+}
+
+// ArtifactSession gets GET /v1/artifacts/{id}/session: the link of the artifact, its history
+// and the sessions that a person can pick.
+func (d daemonClient) ArtifactSession(ctx context.Context, ref string) (wire.ArtifactSessionPage, error) {
+	var page wire.ArtifactSessionPage
+	err := d.call(ctx, http.MethodGet, "/v1/artifacts/"+url.PathEscape(ref)+"/session", nil, &page)
+	return page, err
+}
+
+// SetArtifactSession posts POST /v1/artifacts/{id}/session: it links the artifact to a session,
+// or clears the link.
+func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in wire.ArtifactSessionSet) (wire.ArtifactSessionPage, error) {
+	var page wire.ArtifactSessionPage
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/session", in, &page)
+	return page, err
 }
 
 // ArtifactInstall posts POST /v1/artifacts/{id}/systems. id and in.System are ids.
