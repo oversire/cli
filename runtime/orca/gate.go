@@ -217,7 +217,7 @@ func command(args []string) string {
 // writes tells if an Orca CLI call changes the workspaces or the terminals.
 func writes(args []string) bool {
 	switch command(args) {
-	case "terminal create", "terminal send", "terminal close", "terminal switch", "worktree create", "worktree rm":
+	case "terminal create", "terminal split", "terminal set-pane-title", "terminal send", "terminal close", "terminal switch", "worktree create", "worktree rm":
 		return true
 	}
 	return false
