@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -678,6 +679,10 @@ type homeStub struct {
 
 	placement *wire.VerifyPlacement // the placement in a claimed answer; nil is an old home
 	loads     atomic.Int32          // the load calls that the stub got
+	full      atomic.Bool           // the load has no free slot
+	hang      atomic.Bool           // the stub gives no answer to a follow call
+	claims    atomic.Int32
+	cancels   atomic.Int32
 }
 
 func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
@@ -685,7 +690,8 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	h := &homeStub{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/verify/ledger/claim", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: "vr_stub"}, Placement: h.placement})
+		id := fmt.Sprintf("vr_stub%d", h.claims.Add(1))
+		json.NewEncoder(w).Encode(wire.VerifyClaimAnswer{State: wire.VerifyClaimClaimed, Run: &wire.VerifyRun{ID: id}, Placement: h.placement})
 	})
 	mux.HandleFunc("PUT /v1/verify/ledger/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var run wire.VerifyRun
@@ -697,7 +703,11 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 	})
 	mux.HandleFunc("GET /v1/verify/load", func(w http.ResponseWriter, r *http.Request) {
 		h.loads.Add(1)
-		json.NewEncoder(w).Encode(wire.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true})
+		l := wire.VerifyLoad{Machine: "mbt", Slots: 2, TakeRemote: true}
+		if h.full.Load() {
+			l.Running = l.Slots
+		}
+		json.NewEncoder(w).Encode(l)
 	})
 	if remote != nil {
 		mux.HandleFunc("POST /v1/verify/remote", func(w http.ResponseWriter, r *http.Request) {
@@ -706,11 +716,23 @@ func newHomeStub(t *testing.T, remote http.HandlerFunc) *homeStub {
 			h.mu.Unlock()
 			remote(w, r)
 		})
+		mux.HandleFunc("GET /v1/verify/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+			if h.hang.Load() {
+				<-r.Context().Done()
+				return
+			}
+			json.NewEncoder(w).Encode(wire.VerifyRun{ID: r.PathValue("id"), State: wire.VerifyPassed, Machine: "mbt"})
+		})
+		mux.HandleFunc("POST /v1/verify/remote/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+			h.cancels.Add(1)
+		})
 	}
 	h.Server = httptest.NewServer(mux)
 	t.Cleanup(h.Close)
 	return h
 }
+
+func (h *homeStub) postCount() int { h.mu.Lock(); defer h.mu.Unlock(); return h.post }
 
 func (h *homeStub) putCount() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.puts) }
 
@@ -836,6 +858,239 @@ func TestHeavyRunRecordsWhyItStaysHere(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.Reason, "Ran here. No machine can take it. mbt: the toolchain differs: ") {
 		t.Fatalf("reason: %q", r.Reason)
+	}
+}
+
+// moveRig is a node B with one slot that the test holds, and a member mbt (the stub) that each run can go to.
+type moveRig struct {
+	*node
+	stub   *homeStub
+	runner *fakeRunner
+	git    *fakeGit
+	dir    string
+	free   func() // gives the slot of B back
+}
+
+func newMoveRig(t *testing.T, post http.HandlerFunc) *moveRig {
+	t.Helper()
+	stub := newHomeStub(t, post)
+	stub.placement = &wire.VerifyPlacement{Place: wire.VerifyPlaceAll}
+	g := &fakeGroup{self: "B", home: "A", homeBase: stub.URL, homeToken: "tok-B"}
+	g.addMember("mbt", stub.URL)
+	r := &moveRig{stub: stub, runner: newFakeRunner(), git: &fakeGit{tree: "headtree"}, dir: t.TempDir()}
+	fixed, _ := fixedClock(t0)
+	r.node = newNode(t, "B", newLateServer(t), g, r.runner, gitOK{r.git}, fixed)
+	r.b.queue.SetSlots(1)
+	r.free = r.b.queue.Join(false).Release
+	return r
+}
+
+// waiting starts a run and waits until it is in the queue of B and can move.
+func (r *moveRig) waiting(t *testing.T) string {
+	t.Helper()
+	_, _, before := r.b.queue.Load()
+	id := r.request(t, r.dir, false, "go", "test", "./...").Run.ID
+	r.queued(t, before+1)
+	waitFor(t, func() bool { return r.movable(id) })
+	return id
+}
+
+func (r *moveRig) movable(id string) bool {
+	r.b.mu.Lock()
+	defer r.b.mu.Unlock()
+	l := r.b.live[id]
+	return l != nil && l.movable
+}
+
+func (r *moveRig) queued(t *testing.T, n int) {
+	t.Helper()
+	waitFor(t, func() bool { return r.b.Load().Queued == n })
+}
+
+func (r *moveRig) ended(t *testing.T, id string) wire.VerifyRun {
+	t.Helper()
+	run, err := r.b.Wait(context.Background(), id, 10*time.Second)
+	if err != nil || !run.State.Done() {
+		t.Fatalf("%v %+v", err, run)
+	}
+	return run
+}
+
+func accept(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	w.Write([]byte(`{}`))
+}
+
+func refuse(text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprintf(w, `{"error":%q}`, text)
+	}
+}
+
+func TestWaitingRunMovesToAFreeMember(t *testing.T) {
+	r := newMoveRig(t, accept)
+	r.stub.full.Store(true)
+	id := r.waiting(t)
+	r.stub.full.Store(false)
+	r.b.offer(context.Background())
+	if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "mbt" {
+		t.Fatalf("%+v", run)
+	}
+	if r.stub.postCount() != 1 || r.runner.calls() != 0 {
+		t.Fatalf("%d posts, %d local runs", r.stub.postCount(), r.runner.calls())
+	}
+}
+
+func TestWaitingRunKeepsItsPlaceAfterARefusal(t *testing.T) {
+	for _, moves := range []bool{false, true} {
+		t.Run(fmt.Sprintf("moves later %v", moves), func(t *testing.T) {
+			var takes atomic.Bool
+			r := newMoveRig(t, func(w http.ResponseWriter, q *http.Request) {
+				if takes.Load() {
+					accept(w, q)
+					return
+				}
+				refuse("No free slot.")(w, q)
+			})
+			first := r.waiting(t)
+			newer := r.request(t, r.dir, false, "go", "build", "./...").Run.ID
+			r.queued(t, 2)
+			if moves {
+				takes.Store(true)
+				r.b.offer(context.Background())
+				if run := r.ended(t, first); run.Machine != "mbt" || r.stub.postCount() != 2 {
+					t.Fatalf("%+v, %d posts", run, r.stub.postCount())
+				}
+				r.free()
+				r.ended(t, newer)
+				return
+			}
+			r.runner.block = make(chan struct{})
+			r.free()
+			<-r.runner.started
+			r.runner.mu.Lock()
+			argv := r.runner.specs[0].Argv
+			r.runner.mu.Unlock()
+			if argv[1] != "test" {
+				t.Fatalf("first: %v", argv)
+			}
+			close(r.runner.block)
+			r.ended(t, first)
+			r.ended(t, newer)
+		})
+	}
+}
+
+func TestWaitingRunStaysHere(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		post  http.HandlerFunc
+		full  bool // the member is full at the request
+		argv  string
+		then  func(t *testing.T, r *moveRig)
+		posts int
+	}{
+		{"a build", accept, false, "build", func(*testing.T, *moveRig) {}, 0},
+		{"a changed tree", accept, true, "test", func(t *testing.T, r *moveRig) {
+			reads := func() int { r.git.mu.Lock(); defer r.git.mu.Unlock(); return r.git.treeRuns }
+			before := reads()
+			r.git.setTree("tree2")
+			r.stub.full.Store(false)
+			r.b.offer(context.Background())
+			waitFor(t, func() bool { return reads() > before })
+			r.queued(t, 1)
+		}, 0},
+		{"a refusal for another cause", refuse("The env differs."), false, "test", func(*testing.T, *moveRig) {}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newMoveRig(t, c.post)
+			r.stub.full.Store(c.full)
+			id := r.request(t, r.dir, false, "go", c.argv, "./...").Run.ID
+			r.queued(t, 1)
+			waitFor(t, func() bool { return r.stub.postCount() == c.posts })
+			c.then(t, r)
+			r.b.offer(context.Background())
+			r.free()
+			if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "B" {
+				t.Fatalf("%+v", run)
+			}
+			if r.stub.postCount() != c.posts || r.runner.calls() != 1 {
+				t.Fatalf("%d posts, %d local runs", r.stub.postCount(), r.runner.calls())
+			}
+		})
+	}
+}
+
+func TestOfferAsksEachMemberOnce(t *testing.T) {
+	r := newMoveRig(t, accept)
+	r.stub.full.Store(true)
+	ids := []string{r.waiting(t), r.waiting(t), r.waiting(t)}
+	r.stub.full.Store(false)
+	before := r.stub.loads.Load()
+	r.b.offer(context.Background())
+	if n := r.stub.loads.Load() - before; n != 1 {
+		t.Fatalf("%d load calls", n)
+	}
+	// The member has two slots: the two oldest runs go.
+	for _, id := range ids[:2] {
+		if run := r.ended(t, id); run.Machine != "mbt" {
+			t.Fatalf("%+v", run)
+		}
+	}
+	r.free()
+	if run := r.ended(t, ids[2]); run.Machine != "B" || r.stub.postCount() != 2 {
+		t.Fatalf("%+v, %d posts", run, r.stub.postCount())
+	}
+}
+
+func TestCancelDuringAMove(t *testing.T) {
+	r := newMoveRig(t, accept)
+	r.stub.full.Store(true)
+	r.stub.hang.Store(true)
+	id := r.waiting(t)
+	r.stub.full.Store(false)
+	r.b.offer(context.Background())
+	waitFor(t, func() bool { return r.stub.postCount() == 1 })
+	if err := r.b.Cancel(id); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.ended(t, id); run.State != wire.VerifyCancelled {
+		t.Fatalf("%+v", run)
+	}
+	r.free()
+	waitFor(t, func() bool { return r.stub.cancels.Load() > 0 })
+	if _, running, _ := r.b.queue.Load(); running != 0 || r.runner.calls() != 0 {
+		t.Fatalf("running %d, %d local runs", running, r.runner.calls())
+	}
+}
+
+func TestFallbackWritesTheRecord(t *testing.T) {
+	r := newMoveRig(t, refuse("No free slot."))
+	id := r.waiting(t)
+	const reason = "Ran here. mbt said: No free slot."
+	got, err := r.b.Get(context.Background(), id)
+	if err != nil || got.State != wire.VerifyQueued || got.Machine != "B" || got.Reason != reason {
+		t.Fatalf("%v %+v", err, got)
+	}
+	waitFor(t, func() bool {
+		r.stub.mu.Lock()
+		defer r.stub.mu.Unlock()
+		return slices.ContainsFunc(r.stub.puts, func(p wire.VerifyRun) bool { return p.ID == id && p.Machine == "B" && p.Reason == reason })
+	})
+}
+
+func TestLostPostCancelsTheTarget(t *testing.T) {
+	r := newMoveRig(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	r.free()
+	// The slot of B is free, so the order puts mbt first.
+	r.stub.placement.Order = []string{"mbt", "B"}
+	id := r.request(t, r.dir, false, "go", "test", "./...").Run.ID
+	if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "B" {
+		t.Fatalf("%+v", run)
+	}
+	if r.stub.cancels.Load() != 1 || r.runner.calls() != 1 {
+		t.Fatalf("%d cancels, %d local runs", r.stub.cancels.Load(), r.runner.calls())
 	}
 }
 

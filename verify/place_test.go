@@ -80,7 +80,7 @@ func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, or
 	}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	p.Timeout = 150 * time.Millisecond
-	return p.Pick(context.Background(), in, order, self)
+	return p.Pick(context.Background(), in, order, self, nil)
 }
 
 var goTool = []wire.VerifyToolchain{{Name: "go", Version: "1.24"}}
@@ -172,7 +172,7 @@ func TestPickSkipsStaleMembers(t *testing.T) {
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}); c.Machine != "" {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}, nil); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
 	}
 }
@@ -213,7 +213,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -450,7 +450,7 @@ func versionPick(t *testing.T, miniVer string, order []string, servers map[strin
 	}
 	g.setVersion("mini", miniVer)
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{})
+	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{}, nil)
 }
 
 func TestPickSkipsADifferentVersion(t *testing.T) {
@@ -482,11 +482,11 @@ func TestPickVersionMatchesAgain(t *testing.T) {
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	in := Input{Repo: "o/r", Toolchains: goTool}
 	order := []string{"mini", "mba"}
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mba" {
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mba" {
 		t.Fatalf("old version: %+v", c)
 	}
 	g.setVersion("mini", "0.3.53")
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mini" {
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mini" {
 		t.Fatalf("same version: %+v", c)
 	}
 }
@@ -527,7 +527,7 @@ func TestPickWaitsAfterAHandBack(t *testing.T) {
 	pick := func(repo string) Choice {
 		in := in
 		in.Repo = repo
-		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{})
+		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil)
 	}
 	if c := pick("o/r"); c.Machine != "mini" {
 		t.Fatalf("%+v", c)

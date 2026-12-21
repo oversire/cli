@@ -148,6 +148,14 @@ type Choice struct {
 
 const maxWhy = 400
 
+// loads holds the answers to the load calls of one pass, by machine.
+type loads map[string]loadAnswer
+
+type loadAnswer struct {
+	load *wire.VerifyLoad // nil: the call failed
+	note string
+}
+
 // ShouldPlace tells if a run goes through Pick. The place none keeps all runs here. The place all sends each run through Pick.
 // The place heavy (the default) sends only a heavy run.
 func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Input, full bool) bool {
@@ -166,7 +174,8 @@ func (p *Placer) ShouldPlace(ctx context.Context, place wire.VerifyPlace, in Inp
 // A member must take runs, have a free slot and have the toolchains of the key.
 // A run with linked repos stays here when slotLayout refuses the links. Then Why is its text.
 // When no member fits, Machine is empty and the run stays here.
-func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad) Choice {
+// seen gives the answers of earlier calls and gets each new one. nil: no memory.
+func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.VerifyLoad, seen loads) Choice {
 	id := p.g.Self()
 	me, mine, now := id.Machine, id.Version, p.clock()
 	var others []wire.GroupMember
@@ -196,8 +205,9 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 	ask := func(m string) bool {
 		return meAt < 0 || !meFree || slices.Index(listed, m) >= 0 && slices.Index(listed, m) < meAt
 	}
-	loads := make([]*wire.VerifyLoad, len(others))
+	got := make([]*wire.VerifyLoad, len(others))
 	notes := make([]string, len(others))
+	var asked []int
 	var wg sync.WaitGroup
 	for i, m := range others {
 		switch {
@@ -214,16 +224,26 @@ func (p *Placer) Pick(ctx context.Context, in Input, order []string, self wire.V
 			notes[i] = note
 			continue
 		}
+		if a, ok := seen[m.Machine]; ok {
+			got[i], notes[i] = a.load, a.note
+			continue
+		}
+		asked = append(asked, i)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			loads[i], notes[i] = p.load(ctx, m.Machine)
+			got[i], notes[i] = p.load(ctx, m.Machine)
 		}()
 	}
 	wg.Wait()
+	if seen != nil {
+		for _, i := range asked {
+			seen[others[i].Machine] = loadAnswer{got[i], notes[i]}
+		}
+	}
 	cands := map[string]candidate{}
 	note := map[string]string{}
-	for i, l := range loads {
+	for i, l := range got {
 		name := others[i].Machine
 		if l != nil {
 			missing, install := missingToolchains(l.Toolchains, in.Toolchains, l.Installs)
