@@ -16,7 +16,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 - Run `ship` from the workspace root. Before the merge, go to the root. If this session started in the group folder, do not give `--remove-group`. Tell the user that the group stays.
 - Ask only about open design decisions, in one prompt (use AskUserQuestion when it exists).
 - Never run `oversire ticket stop` on your own session. In-process sub-agents have no daemon session. If `oversire review merge` says the session of the ticket works and it is this session, do not stop it: run `oversire review ready` and hand off.
-- Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`.
+- Follow the rules of the root and of each repository: the worktree group `.wt/<key>/`, the build, the tests and the commit trailer `Item: <KEY>`. The test scope of `work` replaces their rule to run the full suite before the hand-off.
 
 ## 1. Load the ticket
 
@@ -36,9 +36,9 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - The parent group `.wt/<key>/` on the branch `<key>` from the base.
   - One group `.wt/<sub>/` for each sub-item, on the branch `<sub>` from the parent branch.
   - At most N subagents at one time on sub-items that are not blocked and share no file. N is the `--slots N` of the arguments, else 3 (1 to 4), or the number that the user gives.
-  - Localized tests only in the group of each sub-item.
+  - In the group of each sub-item, only the smallest test set: the tests of its spec by name, and a build of the changed packages. No whole package and no full suite.
   - A read of each diff, the merge of each sub-item into the parent branch, the removal of its group, and `oversire item done <SUB>`.
-  - The full tests on the parent branch, one time, when all sub-items are merged.
+  - The tests on the parent branch, one time, when all sub-items are merged: localized tests by default, the full suite only when the diff needs it ("The tests of the parent branch" of `work`).
 - Commit all changes in the parent group. The hand-off and the merge use only the parent group.
 - Stop S2 applies.
 
@@ -73,7 +73,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - Exit 0: the merge is done. Go on.
   - Exit 4: stop S3.
   - Exit 1: read the text. If it names a worktree of the group with changes that are not committed, commit them and run the merge one more time. Else stop S4.
-- For each repo with the result `rebased`, run the tests of that repo in its primary checkout `<root>/<repo>`. Stop S5 applies.
+- For each repo with the result `rebased`, run the test commands of the parent branch step again in its primary checkout `<root>/<repo>`. Run the full suite only when the new base commits change the same packages or targets. Stop S5 applies.
 {{end -}}
 
 ## 6. Close

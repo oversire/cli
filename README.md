@@ -1628,6 +1628,8 @@ Each put writes `artifact.saved` (the agent) and `artifact.published`, `artifact
 | Linux | systemd user unit `~/.config/systemd/user/oversire-daemon.service`. Read the log with `journalctl --user -u oversire-daemon`. To run without a login session, run `loginctl enable-linger $USER`. |
 | Windows | Logon task `OverSireDaemon`. |
 
+On macOS and Linux, the daemon reads the PATH of your login shell (`$SHELL`) at its start. Restart the daemon after you change the PATH.
+
 On macOS, `daemon install --keep-awake` keeps the Mac awake while the daemon runs (`caffeinate -s`). `daemon install` without the flag removes this setting.
 
 ## Log

@@ -2,6 +2,7 @@ package testmap
 
 import (
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -74,6 +75,15 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
 		if err != nil || info.IsDir() {
 			delete(t.blobs, p)
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			// git hash-object follows the link. The blob of a link is its target text.
+			target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(p)))
+			if err != nil {
+				return nil, err
+			}
+			t.blobs[p] = fmt.Sprintf("%x", sha1.Sum(fmt.Appendf(nil, "blob %d\x00%s", len(target), target)))
 			continue
 		}
 		present = append(present, p)

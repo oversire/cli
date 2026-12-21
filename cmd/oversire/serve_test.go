@@ -70,6 +70,14 @@ func TestServeFeatures(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
 	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir)
+	shellRan := filepath.Join(dir, "shell-ran")
+	if runtime.GOOS != "windows" {
+		shell := filepath.Join(dir, "sh")
+		if err := os.WriteFile(shell, []byte("#!/bin/sh\n: >\"$OVERSIRE_DAEMON_HOME/shell-ran\"\neval \"$4\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "SHELL="+shell)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +99,9 @@ func TestServeFeatures(t *testing.T) {
 			t.Fatalf("the daemon did not answer: %v", err)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := os.Stat(shellRan); err != nil && runtime.GOOS != "windows" {
+		t.Errorf("the daemon did not read the PATH of the login shell: %v", err)
 	}
 	if b, err := os.ReadFile(settings); err != nil || !bytes.Equal(b, seed) {
 		t.Errorf("the daemon changed the hooks: %v %s", err, b)
