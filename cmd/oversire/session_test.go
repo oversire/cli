@@ -183,6 +183,30 @@ func TestSessionShowByKey(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1087: a key finds the Plan session of many items that holds it.
+func TestSessionOfKeyFindsASharedPlanSession(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	d := &sesDaemon{sessions: []wire.DaemonSession{
+		{ID: "p1", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, UpdatedAt: at, StateSince: at, Terminal: "t1"},
+	}}
+	fakeDaemon(t, c, d)
+	for _, key := range []string{"car-2", "CAR-1"} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), []string{"session", "show", key, "--json"}); err != nil {
+			t.Fatal(err)
+		}
+		var s wire.DaemonSession
+		if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.ID != "p1" {
+			t.Fatalf("%s: %v %s", key, err, out)
+		}
+	}
+	err := c.dispatch(context.Background(), []string{"session", "show", "CAR-3"})
+	if err == nil || !strings.Contains(err.Error(), "no session for CAR-3") {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionResume(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.zone = time.UTC

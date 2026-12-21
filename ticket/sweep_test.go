@@ -157,6 +157,24 @@ func TestSweepDiscoversKeys(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1087: a key finds the Plan session of many items that holds it.
+func TestSweepFindsASharedPlanSession(t *testing.T) {
+	d := fakeSweepDaemon{sessions: []wire.DaemonSession{
+		{ID: "p1", Runtime: "orca", Key: "plan:A-1+A-2", State: wire.PhaseWorking},
+	}}
+	s, _ := sweepRig(t, d)
+	rep, err := s.Sweep(context.Background(), []string{"A-2", "A-3"}, "")
+	if err != nil || len(rep.Rows) != 2 {
+		t.Fatal(rep, err)
+	}
+	if r := rep.Rows[0]; len(r.Sessions) != 1 || r.Sessions[0].ID != "p1" || r.Sessions[0].Via != "key" || r.Sessions[0].Role != "plan" || r.Signal != SignalWorking {
+		t.Fatalf("%+v", r)
+	}
+	if r := rep.Rows[1]; len(r.Sessions) != 0 || r.Signal != SignalNone {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestSweepNoDaemon(t *testing.T) {
 	s, _ := sweepRig(t, fakeSweepDaemon{err: ErrNoDaemon})
 	s.Ledger.Add(SessionRecord{Key: "A-1", Session: "x", Role: "work", At: t0})

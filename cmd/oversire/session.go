@@ -82,7 +82,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 	}
 	found := false
 	for _, c := range page.Sessions {
-		if k, ok := ticket.ItemOf(c); !ok || k != key {
+		if !ticket.HasItem(c, key) {
 			continue
 		}
 		live, was := c.State != wire.PhaseDone && c.State != wire.PhaseFailed, ses.State != wire.PhaseDone && ses.State != wire.PhaseFailed

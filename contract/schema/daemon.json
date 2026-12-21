@@ -75,7 +75,7 @@
         "startedAt": { "description": "When the daemon first saw the session. A restart of the daemon keeps it.", "$ref": "#/$defs/Date" },
         "updatedAt": { "description": "The last change of any field.", "$ref": "#/$defs/Date" },
         "sources": { "description": "The sources that gave data.", "type": "array", "items": { "enum": ["hook", "orca", "wire"] } },
-        "key": { "description": "The start key of the sessionStart order that made the session (LaunchRequest.key).", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+$" },
+        "key": { "description": "The start key of the sessionStart order that made the session (LaunchRequest.key). A Plan session of many items has a key with `+` between the item keys, for example plan:CAR-165+CAR-166.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$" },
         "model": { "description": "LaunchRequest.model of the start. Absent for a session that OverSire did not start.", "type": "string", "minLength": 1, "maxLength": 200 },
         "effort": { "description": "LaunchRequest.effort of the start.", "type": "string", "minLength": 1, "maxLength": 40 },
         "profile": { "description": "LaunchRequest.profile of the start: the OverSire agent name.", "type": "string", "minLength": 1, "maxLength": 200 },

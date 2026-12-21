@@ -125,6 +125,27 @@ func TestKeyedOrderChecks(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1087: a plan: key holds many item keys with + between them.
+func TestStartKeyAllowsManyPlanItems(t *testing.T) {
+	r, rts, book := keyRig()
+	res, _ := r.Run(trusted(), keyed("wo-1", "plan:A-1+A-2"), Hooks{})
+	if res.State != wire.ResultDone || rts.count() != 1 {
+		t.Fatalf("many items: %+v, launches = %d", res.Result, rts.count())
+	}
+	if s, ok := book.ByKey("oversire", "plan:A-1+A-2"); !ok || s.ID != "s-1" {
+		t.Fatalf("book = %+v %v", s, ok)
+	}
+	for i, key := range []string{"plan:A-1+", "plan:+A-1", "plan:A 1", "plan:A-1++A-2"} {
+		res, _ = r.Run(trusted(), keyed(fmt.Sprintf("wo-bad-%d", i), key), Hooks{})
+		if res.State != wire.ResultFailed || res.Result.Error != fmt.Sprintf("The start key %q is not valid.", key) {
+			t.Errorf("%s: %+v", key, res.Result)
+		}
+	}
+	if rts.count() != 1 {
+		t.Fatalf("launches = %d, want 1", rts.count())
+	}
+}
+
 func TestKeyedOrderGivesTheTerminal(t *testing.T) {
 	r, rts, book := keyRig()
 	book.Apply(sessions.Patch{ID: "tab-1:leaf-1", Source: sessions.SourceOrca, Runtime: ptr(wire.RuntimeOrca), Workspace: ptr("wt-1"),
