@@ -30,7 +30,7 @@ The repro, the root cause and the decisions (from the brief).
 - Changed: `<old signature>`
   → `<new signature>`
   Why: <reason>. New behavior: <what it does or returns now>.
-  Callers to update: `<file:line>`, `<file:line>`.
+  Callers to update: `<file>` `<function>`, `<file>` `<function>`.
 - New: `<signature>`
   Does: <one line>. Errors: <the errors it returns>.
 - New: `type <Name> struct { <fields> }` (or the type in the language of the repository)
@@ -65,7 +65,7 @@ Rules for the Overview:
 
 Rules for the Technical plan:
 
-- Use the real names of the code. Use `file:line` for each caller.
+- Use the real names of the code. Name each caller by its file and its function. Give no line numbers.
 - Give the signatures in the language of the repository, with the types.
 - Give no function bodies. A short pseudo-code line is permitted when the logic is not clear from the signature.
 - Each change has a test, or a line that tells why it has no test.

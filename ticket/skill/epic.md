@@ -16,6 +16,8 @@ The OverSire app on this Mac reads and changes the epics: use the `oversire epic
 Write `brief.md` with the goal, the decisions of the user, and the code that you read. Then plan the parts.
 
 {{template "planning" .}}
+Give each part its own output folder. When several planners run, start the checker of a part when its planner ends.
+
 Each part is one ticket that can merge alone. Prefer three to eight tickets. If a part has its own parts, make sub-items of that ticket, not more tickets in the epic.
 
 ## 3. Make the tickets

@@ -22,9 +22,9 @@ If the ticket already has a full spec (Changes with signatures, and Tests), tell
 {{template "planning" .}}
 ### 4. Update the ticket
 
-- Write the new description: the spec (Overview, then Technical plan), then the old text under "## Original request". Keep the OverSire block at the end.
+- Write the new description: the spec (Overview, then Technical plan), then the old text under "## Original request". Keep the OverSire block at the end. Join the spec file and the old text with shell commands (`cat`). Do not type the spec again.
 - Write the description with `oversire item edit <KEY> --body-file <file>`.
-- Make the sub-items that the spec proposes, with `oversire item create --project <PROJECT> --title <T> --body-file <file> --status todo --parent <KEY>`. If the ticket has sub-items, update them with `oversire item edit`. Do not make a second copy of a sub-item.
+- Make the sub-items that the spec proposes, with `oversire item create --project <PROJECT> --title <T> --body-file <sub-n.md> --status todo --parent <KEY>`. If the ticket has sub-items, update them with `oversire item edit`. Do not make a second copy of a sub-item.
 - Add the blocked-by relations among the sub-items that the spec proposes: `oversire item relate <SUB> --blocked-by <OTHER>`. It takes keys.
 - Set the ticket to Todo if it is in Backlog or Triage: `oversire item status <KEY> todo`.
 - Move the existing sub-items in Backlog or Triage to Todo. Read `subItems` from `oversire item show <KEY> --json` and the group of each status from `oversire project statuses <PROJECT> --json`. Then run `oversire item status <SUB> todo` on each.
@@ -64,20 +64,19 @@ Run `oversire ticket plan <KEY> <KEY>...`. It binds this session to each key and
 
 Before the start, tell the user: "N tickets: about 2N agents, at most 5 at a time."
 
-Follow "Plan with a subagent" below, with these changes:
+Do "One ticket" step 3 for each item, with these changes:
 
-- Each planner also gets the shared part.
+- Each planner gets its own output folder and the shared part.
 - Tell each planner to name overlaps with the other items, and to propose `blocked_by` relations to keys of the batch.
-- Tell each planner to return its questions and not to ask them.
-- Run at most 5 planners at one time. Start the next planner when one ends.
-- Each item keeps its checker.
+- Run at most 5 agents at one time. Start the next agent when one ends.
+- Start the checker of an item when its planner ends. Do not wait for the other planners.
+- Do not ask the questions of each item. Step 6 asks them for all items.
 
-{{template "planning" .}}
 ### 6. Settle the open questions in one round
 
 - Combine the same questions of different items.
 - Ask with AskUserQuestion: at most 4 questions in one call, and more calls if necessary.
-- Put each answer into each spec that it touches.
+- Put each answer into each spec file that it touches.
 
 ### 7. Update the tickets
 

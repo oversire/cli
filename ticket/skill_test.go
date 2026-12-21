@@ -29,7 +29,7 @@ func TestBodyRendersEachVerb(t *testing.T) {
 		}
 	}
 	pb, _ := s.Body("plan", c)
-	for _, want := range []string{"## Many tickets", "all but 3", "at most 5"} {
+	for _, want := range []string{"## Many tickets", "all but 3", "at most 5", "model: sonnet", "spec.md"} {
 		if !strings.Contains(pb, want) {
 			t.Errorf("plan body has no %q", want)
 		}
