@@ -63,7 +63,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 	if !ok {
 		return &exitError{2, fmt.Errorf("unknown runbook command %q\n%s", sub, runbookUsage)}
 	}
-	f := newAppFlags("runbook " + sub)
+	f := c.newAppFlags("runbook " + sub)
 	var runbookID, at, step, file, patchFile, place *string
 	var pick *int
 	var all *bool
@@ -382,7 +382,7 @@ func roundText(n int) string {
 
 // runbookRuns runs `oversire runbook runs [RUN] [--item KEY] [--open]` on the daemon.
 func (c *cli) runbookRuns(ctx context.Context, args []string) error {
-	f := newAppFlags("runbook runs")
+	f := c.newAppFlags("runbook runs")
 	item := f.fs.String("item", "", "only the runs of this item")
 	open := f.fs.Bool("open", false, "only the runs that go on")
 	pos, err := f.parse(args)
@@ -466,7 +466,7 @@ func (c *cli) printRun(r wire.RunbookRun) error {
 
 // runbookStep runs `oversire runbook step RUN STEP`: it changes a step that did not start (PATCH).
 func (c *cli) runbookStep(ctx context.Context, args []string) error {
-	f := newAppFlags("runbook step")
+	f := c.newAppFlags("runbook step")
 	agent := f.fs.String("agent", "", "the agent name for the step")
 	promptFile := f.fs.String("prompt-file", "", "the new prompt: a file, or - for stdin")
 	launchFile := f.fs.String("launch-file", "", "the launch of the agent as JSON: a file, or - for stdin")

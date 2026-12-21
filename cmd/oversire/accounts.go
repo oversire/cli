@@ -33,7 +33,7 @@ type accountRow struct {
 
 // accounts runs `oversire accounts`. The daemon gives the agent accounts. The app gives the vendor accounts and the cloud state.
 func (c *cli) accounts(ctx context.Context, args []string) error {
-	f := newAppFlags("accounts")
+	f := c.newAppFlags("accounts")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(accountsUsage, err)

@@ -39,9 +39,6 @@ type prDaemon struct {
 
 func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 	t.Helper()
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	old := waitFloor
 	waitFloor = 5 * time.Millisecond
 	t.Cleanup(func() { waitFloor = old })

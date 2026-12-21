@@ -79,9 +79,6 @@ func (a *appFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newAppFake(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer, *appFake) {
 	t.Helper()
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	c, out, _ := testCLI(t, "")
 	errOut := &bytes.Buffer{}
 	c.errOut = errOut
@@ -126,7 +123,7 @@ func TestAppAutoOpenShowAndSet(t *testing.T) {
 
 func TestAppAutoOpenRefusesAgent(t *testing.T) {
 	c, _, _, f := newAppFake(t)
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	err := c.dispatch(context.Background(), []string{"app", "auto-open", "off"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot change this setting.") {
 		t.Fatal(err)

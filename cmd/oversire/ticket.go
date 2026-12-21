@@ -204,7 +204,7 @@ func (c *cli) skillReview(ctx context.Context, items []string) ticket.SkillRevie
 	}
 	ctx, cancel := context.WithTimeout(ctx, skillReviewWait)
 	defer cancel()
-	r := c.reviewMode(ctx, newAppFlags("ticket skill"), key, wd)
+	r := c.reviewMode(ctx, c.newAppFlags("ticket skill"), key, wd)
 	if r.Effective == "unknown" {
 		return ticket.SkillReview{Mode: "unknown", Line: ticket.UnknownReviewLine}
 	}

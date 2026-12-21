@@ -53,7 +53,7 @@ func (c *cli) app(ctx context.Context, args []string) error {
 
 // appRun runs `oversire app run <action> [json]`: any action of the allowed list of the app.
 func (c *cli) appRun(ctx context.Context, args []string) error {
-	f := newAppFlags("app run")
+	f := c.newAppFlags("app run")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(appUsage, err)
@@ -72,7 +72,7 @@ func (c *cli) appRun(ctx context.Context, args []string) error {
 
 // appOpen runs `oversire app open`. The daemon opens the app and waits until it connects.
 func (c *cli) appOpen(ctx context.Context, args []string) error {
-	f := newAppFlags("app open")
+	f := c.newAppFlags("app open")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {
 		return f.usage(appUsage, err)
@@ -104,7 +104,7 @@ func (c *cli) printAppOpen(f *appFlags, s wire.AppOpenState, text string) error 
 
 // appLoginItem runs `oversire app login-item [on|off]`. The app owns the login item.
 func (c *cli) appLoginItem(ctx context.Context, args []string) error {
-	f := newAppFlags("app login-item")
+	f := c.newAppFlags("app login-item")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 1 {
 		return f.usage(appUsage, err)
@@ -121,7 +121,7 @@ func (c *cli) appLoginItem(ctx context.Context, args []string) error {
 
 // appAutoOpen runs `oversire app auto-open [on|off]`. The daemon owns this setting.
 func (c *cli) appAutoOpen(ctx context.Context, args []string) error {
-	f := newAppFlags("app auto-open")
+	f := c.newAppFlags("app auto-open")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 1 {
 		return f.usage(appUsage, err)

@@ -44,9 +44,6 @@ func (d *writeDaemon) got() (string, wire.CIActionRequest) {
 
 func writeCLI(t *testing.T, res wire.CIActionResult) (*cli, *writeDaemon, *bytes.Buffer) {
 	t.Helper()
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	c, out, _ := testCLI(t, "")
 	d := &writeDaemon{res: res}
 	fakeDaemon(t, c, d)
@@ -201,7 +198,7 @@ func TestAgentFromHarness(t *testing.T) {
 	if _, in := d.got(); in.Agent != "claude s1" {
 		t.Fatalf("%+v", in)
 	}
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "5b6e")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
 	if err := c.ci(context.Background(), []string{"cancel", "123", "--repo", "o/r"}); err != nil {
 		t.Fatal(err)
 	}

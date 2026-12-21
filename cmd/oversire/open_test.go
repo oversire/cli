@@ -35,9 +35,6 @@ func (noEvents) AddFor(wire.DaemonSession, wire.EventDraft) {}
 // It gives the openRoute frames that the app gets.
 func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
 	t.Helper()
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -128,7 +128,7 @@ func (c *cli) worktreeBindings(ctx context.Context, key, dir string, asJSON bool
 
 // worktreeRemove runs the app action worktree.remove. It is humanOnly: the app refuses an agent.
 func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
-	f := newAppFlags("worktree rm")
+	f := c.newAppFlags("worktree rm")
 	force := f.fs.Bool("force", false, "remove also the lines that are not safe")
 	var lines []string
 	f.fs.Func("line", "a cleanup line id; repeat for more", func(s string) error {

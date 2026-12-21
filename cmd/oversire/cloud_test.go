@@ -152,7 +152,7 @@ func TestIsTimeout(t *testing.T) {
 
 func TestCloudAgentRefused(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	for _, args := range [][]string{{"login", "--url", "https://c.example"}, {"logout"}, {"on"}, {"off"}} {
 		err := c.dispatch(context.Background(), append([]string{"cloud"}, args...))
 		if exitCode(err) != 1 || !strings.HasPrefix(err.Error(), "An agent cannot run oversire cloud "+args[0]) {
@@ -221,9 +221,6 @@ func TestCloudNoDaemon(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	for _, args := range [][]string{{"logout"}, {"on"}, {"off"}, {"login"}, {"login", "--url", "https://c.example"}} {
 		if err := c.dispatch(context.Background(), append([]string{"cloud"}, args...)); exitCode(err) != 3 {
 			t.Errorf("%v: %v", args, err)

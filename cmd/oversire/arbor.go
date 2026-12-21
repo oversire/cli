@@ -70,7 +70,7 @@ func arborErr(err error) error {
 }
 
 func (c *cli) arborStatus(ctx context.Context, args []string) error {
-	f := newAppFlags("arbor status")
+	f := c.newAppFlags("arbor status")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {
 		return f.usage(arborUsage, err)
@@ -91,7 +91,7 @@ func (c *cli) arborSet(ctx context.Context, on bool, args []string) error {
 	if on {
 		word = "on"
 	}
-	f := newAppFlags("arbor " + word)
+	f := c.newAppFlags("arbor " + word)
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {
 		return f.usage(arborUsage, err)
@@ -116,7 +116,7 @@ func (c *cli) arborSet(ctx context.Context, on bool, args []string) error {
 }
 
 func (c *cli) arborSync(ctx context.Context, args []string) error {
-	f := newAppFlags("arbor sync")
+	f := c.newAppFlags("arbor sync")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {
 		return f.usage(arborUsage, err)

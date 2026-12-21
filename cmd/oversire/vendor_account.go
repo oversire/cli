@@ -70,7 +70,7 @@ func (c *cli) vendorAccount(ctx context.Context, args []string) error {
 }
 
 func (c *cli) vendorAccountList(ctx context.Context, args []string) error {
-	f := newAppFlags("vendor account ls")
+	f := c.newAppFlags("vendor account ls")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorAccountUsage, err)
@@ -83,7 +83,7 @@ func (c *cli) vendorAccountList(ctx context.Context, args []string) error {
 
 // vendorAccountAdd reads the token from stdin. The token never goes in the command line, a log or the output.
 func (c *cli) vendorAccountAdd(ctx context.Context, args []string) error {
-	f := newAppFlags("vendor account add")
+	f := c.newAppFlags("vendor account add")
 	workspace := f.fs.String("workspace", "", "the Plane workspace")
 	host := f.fs.String("host", "", "the Plane host URL")
 	server := f.fs.String("server", "", "the Big Timer server URL")
@@ -138,7 +138,7 @@ func (c *cli) vendorAccountRemove(ctx context.Context, args []string) error {
 }
 
 func (c *cli) vendorAccountOne(ctx context.Context, word, action string, args []string) error {
-	f := newAppFlags("vendor account " + word)
+	f := c.newAppFlags("vendor account " + word)
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorAccountUsage, err)

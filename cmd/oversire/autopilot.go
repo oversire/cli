@@ -92,7 +92,7 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 	if sub != "" {
 		name += " " + sub
 	}
-	f := newAppFlags(name)
+	f := c.newAppFlags(name)
 	var slots int
 	var epic, keys, plans, since string
 	var dryRun, all bool

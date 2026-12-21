@@ -24,7 +24,7 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 	if args[0] != "undo" {
 		return &exitError{2, fmt.Errorf("unknown groom command %q\n%s", args[0], groomUsage)}
 	}
-	f := newAppFlags("groom undo")
+	f := c.newAppFlags("groom undo")
 	pos, err := f.parse(args[1:])
 	if err != nil {
 		return f.usage(groomUsage, err)

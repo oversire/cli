@@ -269,7 +269,7 @@ func (c *cli) findingRun(ctx context.Context, args []string) error {
 
 // findingFix makes an item for a finding, and with --mode session starts the Fix runbook. The app refuses an agent.
 func (c *cli) findingFix(ctx context.Context, args []string) error {
-	f := newAppFlags("verify findings fix")
+	f := c.newAppFlags("verify findings fix")
 	mode := f.fs.String("mode", "session", "item or session")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 || *mode != "item" && *mode != "session" {

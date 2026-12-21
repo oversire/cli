@@ -44,7 +44,7 @@ func (c *cli) people(ctx context.Context, args []string) error {
 	if args[0] != "list" {
 		return &exitError{2, fmt.Errorf("unknown people command %q\n%s", args[0], peopleUsage)}
 	}
-	f := newAppFlags("people list")
+	f := c.newAppFlags("people list")
 	pos, err := f.parse(args[1:])
 	if err != nil {
 		return f.usage(peopleUsage, err)
@@ -65,7 +65,7 @@ func (c *cli) people(ctx context.Context, args []string) error {
 
 // peopleShow runs `oversire people show ID`.
 func (c *cli) peopleShow(ctx context.Context, args []string) error {
-	f := newAppFlags("people show")
+	f := c.newAppFlags("people show")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(peopleUsage, err)
@@ -119,7 +119,7 @@ func (c *cli) activity(ctx context.Context, args []string) error {
 	if args[0] != "list" {
 		return &exitError{2, fmt.Errorf("unknown activity command %q\n%s", args[0], activityUsage)}
 	}
-	f := newAppFlags("activity list")
+	f := c.newAppFlags("activity list")
 	unread := f.fs.Bool("unread", false, "only the unread rows")
 	limit := f.fs.Int("limit", 0, "at most this many rows: 1 to 200")
 	pos, err := f.parse(args[1:])

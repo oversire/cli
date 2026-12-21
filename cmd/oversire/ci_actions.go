@@ -63,8 +63,8 @@ type ciWriteFlags struct {
 	timeout *time.Duration
 }
 
-func newCIWriteFlags(name string, waits bool) ciWriteFlags {
-	f := ciWriteFlags{appFlags: newAppFlags("ci " + name)}
+func (c *cli) newCIWriteFlags(name string, waits bool) ciWriteFlags {
+	f := ciWriteFlags{appFlags: c.newAppFlags("ci " + name)}
 	f.repo = f.fs.String("repo", "", "owner/name")
 	if waits {
 		f.wait = f.fs.Bool("wait", false, "wait until the CI of the run ends")
@@ -84,7 +84,7 @@ func (c *cli) ciWriteSetup(ctx context.Context, f ciWriteFlags, urlRepo string) 
 
 // ciRunWrite parses `<cmd> RUN` and its flags. setup adds the flags of the command.
 func (c *cli) ciRunWrite(name string, waits bool, args []string, setup func(fs ciWriteFlags)) (ciWriteFlags, runArg, error) {
-	f := newCIWriteFlags(name, waits)
+	f := c.newCIWriteFlags(name, waits)
 	if setup != nil {
 		setup(f)
 	}
@@ -172,7 +172,7 @@ func (c *cli) ciApprove(ctx context.Context, args []string) error {
 }
 
 func (c *cli) ciDispatch(ctx context.Context, args []string) error {
-	f := newCIWriteFlags("dispatch", true)
+	f := c.newCIWriteFlags("dispatch", true)
 	ref := f.fs.String("ref", "", "the branch or tag (default: the branch with an upstream, else the default branch)")
 	var fields stringsFlag
 	f.fs.Var(&fields, "f", "an input key=value; repeat for more")

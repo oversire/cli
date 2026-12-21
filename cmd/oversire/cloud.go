@@ -46,7 +46,7 @@ func (c *cli) cloud(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "status":
-		f := newAppFlags("cloud status")
+		f := c.newAppFlags("cloud status")
 		pos, err := f.parse(args[1:])
 		if err != nil {
 			return f.usage(cloudUsage, err)
@@ -71,7 +71,7 @@ func msgAgentCloud(word string) string {
 
 // cloudPerson runs a cloud change that has no input. The app asks no confirm: it refuses an agent call itself.
 func (c *cli) cloudPerson(ctx context.Context, word, action string, call map[string]any, args []string) error {
-	f := newAppFlags("cloud " + word)
+	f := c.newAppFlags("cloud " + word)
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(cloudUsage, err)
@@ -90,7 +90,7 @@ func (c *cli) cloudPerson(ctx context.Context, word, action string, call map[str
 
 // cloudLogin reads the pairing code from stdin. The code never goes in the command line, a log or the output.
 func (c *cli) cloudLogin(ctx context.Context, args []string) error {
-	f := newAppFlags("cloud login")
+	f := c.newAppFlags("cloud login")
 	url := f.fs.String("url", "", "the URL of the cloud")
 	open := f.fs.Bool("open", false, "open the console in the browser")
 	pos, err := f.parse(args)

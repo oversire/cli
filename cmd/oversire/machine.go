@@ -39,7 +39,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return machineUsageErr(nil)
 	}
-	f := newAppFlags("machine " + args[0])
+	f := c.newAppFlags("machine " + args[0])
 	var run func(pos []string) error
 	switch args[0] {
 	case "sessions":

@@ -157,7 +157,7 @@ func TestArborOnOff(t *testing.T) {
 func TestArborOnOffRefusesAgent(t *testing.T) {
 	c, f, _ := newArborFake(t, wire.ArborState{State: wire.ArborOff, Enabled: false, MinVersion: "0.3.0",
 		Workspaces: []string{}, Folders: []string{}})
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	err := c.dispatch(context.Background(), []string{"arbor", "on"})
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot change this setting.") {
 		t.Fatal(err)

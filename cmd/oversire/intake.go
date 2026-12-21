@@ -49,7 +49,7 @@ func (c *cli) intake(ctx context.Context, args []string) error {
 
 // intakeTriageAll runs `oversire intake triage-all P`.
 func (c *cli) intakeTriageAll(ctx context.Context, args []string) error {
-	f := newAppFlags("intake triage-all")
+	f := c.newAppFlags("intake triage-all")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(intakeUsage, err)
@@ -71,7 +71,7 @@ func (c *cli) intakeTriageAll(ctx context.Context, args []string) error {
 }
 
 func (c *cli) intakeCreate(ctx context.Context, args []string) error {
-	f := newAppFlags("intake create")
+	f := c.newAppFlags("intake create")
 	title := f.fs.String("title", "", "the title")
 	bodyFile := f.fs.String("body-file", "", "the Markdown description: a file, or - for stdin")
 	priority := f.fs.String("priority", "", "a priority name")
@@ -138,7 +138,7 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 
 // intakeSub runs each intake command except create.
 func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
-	f := newAppFlags("intake " + sub)
+	f := c.newAppFlags("intake " + sub)
 	var it intakeFlags
 	it.register(f.fs, sub)
 	pos, err := f.parse(args)

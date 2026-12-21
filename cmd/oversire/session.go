@@ -248,7 +248,7 @@ func sessionState(s wire.DaemonSession) string {
 
 // sessionLsRemote lists the sessions of another machine of the group from the app.
 func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) error {
-	f := newAppFlags("session ls")
+	f := c.newAppFlags("session ls")
 	*f.json = asJSON
 	res, err := c.callApp(ctx, f, "session.list", map[string]any{})
 	if err != nil {
@@ -609,7 +609,7 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 
 // sessionApp runs the session actions of the app that take an item key: start, send, reveal, history and tail.
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
-	f := newAppFlags("session " + sub)
+	f := c.newAppFlags("session " + sub)
 	var root, agent, model string
 	var place *string
 	var lines int
@@ -680,7 +680,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 // sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
 // It runs the app action session.plan, so only a human can run it.
 func (c *cli) sessionPlan(ctx context.Context, args []string) error {
-	f := newAppFlags("session plan")
+	f := c.newAppFlags("session plan")
 	why := f.fs.String("why", "", "one sentence in the prompt, for example why the items are one chain")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -711,7 +711,7 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 	if len(args) == 0 || actions[args[0]] == "" {
 		return sessionUsageErr(nil)
 	}
-	f := newAppFlags("session result " + args[0])
+	f := c.newAppFlags("session result " + args[0])
 	pos, err := f.parse(args[1:])
 	if err != nil {
 		return sessionUsageErr(err)

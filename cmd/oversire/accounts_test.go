@@ -158,7 +158,7 @@ func TestAccountsJSON(t *testing.T) {
 
 func TestAccountsAgentMayRun(t *testing.T) {
 	c, _, _, app := accountsApp(t)
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	if err := c.dispatch(context.Background(), []string{"accounts"}); err != nil {
 		t.Fatal(err)
 	}

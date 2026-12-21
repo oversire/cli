@@ -621,11 +621,11 @@ func TestAutopilotNoApp(t *testing.T) {
 
 func TestAutopilotElsewhere(t *testing.T) {
 	c, _, _ := testCLI(t, "")
-	if c.autopilotElsewhere("") != "" || c.autopilotElsewhere("mbp") != "mbp" || c.autopilotElsewhere(config.ShortHost()) != "" {
+	if c.autopilotElsewhere("") != "" || c.autopilotElsewhere("far-host") != "far-host" || c.autopilotElsewhere(config.ShortHost()) != "" {
 		t.Fatal("the home is elsewhere")
 	}
 	c.paths.SaveConfig(config.Config{Name: "mba"})
-	if c.autopilotElsewhere("MBA") != "" || c.autopilotElsewhere("mbp") != "mbp" {
+	if c.autopilotElsewhere("MBA") != "" || c.autopilotElsewhere("far-host") != "far-host" {
 		t.Fatal("the home of the config is this machine")
 	}
 }

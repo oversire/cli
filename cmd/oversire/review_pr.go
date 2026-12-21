@@ -287,7 +287,7 @@ type prMergeLine struct {
 
 // reviewMergePR waits for CI on all PRs of the review, then merges them one after another in the merge order.
 func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o mergeOpts) error {
-	f := newAppFlags("review merge")
+	f := c.newAppFlags("review merge")
 	*f.session = o.session
 	keys := []string{key}
 	if o.subItems {
@@ -641,7 +641,7 @@ func (c *cli) printMergePR(res prMergeResult, asJSON bool) {
 // prReady does the hand-off of a code review in pull request mode. It gives no PRs when the review is local.
 // root is the folder of the group, b the binding of the working folder.
 func (c *cli) prReady(ctx context.Context, key, wd, root string, b wire.WorktreeBinding, isBound bool, note, title, bodyFile string) ([]wire.ReviewPR, error) {
-	f := newAppFlags("review ready")
+	f := c.newAppFlags("review ready")
 	mode := c.reviewMode(ctx, f, key, wd)
 	switch mode.Effective {
 	case "pr":
@@ -685,5 +685,5 @@ func (c *cli) mergesPR(ctx context.Context, d daemonClient, key string) bool {
 	if err != nil {
 		return false
 	}
-	return c.reviewMode(ctx, newAppFlags("review merge"), key, wd).Effective == "pr"
+	return c.reviewMode(ctx, c.newAppFlags("review merge"), key, wd).Effective == "pr"
 }

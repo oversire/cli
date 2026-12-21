@@ -759,7 +759,7 @@ func TestTicketDoneWithoutADaemonContinues(t *testing.T) {
 	}
 }
 
-// agentEnv sets the env of c: a terminal that Orca runs, for the harness session s1.
+// agentEnv sets the env of c, for example an agent session or a terminal that Orca runs.
 func agentEnv(c *cli, env map[string]string) {
 	c.getenv = func(k string) string { return env[k] }
 }

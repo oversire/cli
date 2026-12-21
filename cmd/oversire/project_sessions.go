@@ -17,7 +17,7 @@ import (
 // which agent and model. With no change flag it reads the setting. `--open-in tab|workspace` sets the place.
 // `--agent A` and `--model M` set the agent and its model; `default` sends an empty value.
 func (c *cli) projectSessions(ctx context.Context, args []string) error {
-	f := newAppFlags("project sessions")
+	f := c.newAppFlags("project sessions")
 	var openIn, agent, model string
 	f.fs.StringVar(&openIn, "open-in", "", "where the sessions open: tab or workspace")
 	f.fs.StringVar(&agent, "agent", "", "the agent of the sessions: an agent name, orca:<id> for an agent kind of Orca, or default")

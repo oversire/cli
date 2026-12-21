@@ -200,7 +200,7 @@ func TestVendorAccountAgentRefused(t *testing.T) {
 	}
 	// A session in the environment gets the same refusal, before the CLI reads stdin or calls the app.
 	c2, _, app2 := accountCLI(t, "tok\n")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	agentEnv(c2, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
 	for _, args := range [][]string{{"add", "plane", "--workspace", "acme"}, {"rm", "acme"}} {
 		err := c2.dispatch(context.Background(), append([]string{"vendor", "account"}, args...))
 		if exitCode(err) != 1 || !strings.HasPrefix(err.Error(), "An agent cannot run oversire vendor account "+args[0]) {
@@ -237,9 +237,6 @@ func TestVendorAccountNoDaemon(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}})
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	for _, args := range [][]string{{"ls"}, {"check", "acme"}, {"rm", "acme"}} {
 		if err := c.dispatch(context.Background(), append([]string{"vendor", "account"}, args...)); exitCode(err) != 3 {
 			t.Errorf("%v: %v", args, err)

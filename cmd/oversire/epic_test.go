@@ -60,9 +60,6 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 // and connects a fake app on /v1/connect.
 func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	t.Helper()
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	t.Setenv("CODEX_THREAD_ID", "")
-	t.Setenv("OVERSIRE_SESSION", "")
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +328,7 @@ func jsonEqual(a, b any) bool {
 func TestEpicUpdateNoneClears(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "5b6e")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
 	if err := c.dispatch(context.Background(), []string{"epic", "update", "Plan tab", "--target", "none", "--state", "paused", "--project", "OVERSIRE"}); err != nil {
 		t.Fatal(err)
 	}
@@ -351,12 +348,35 @@ func TestEpicUpdateNoneClears(t *testing.T) {
 func TestEpicUpdateCodexAgent(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	t.Setenv("CODEX_THREAD_ID", "x1")
+	agentEnv(c, map[string]string{"CODEX_THREAD_ID": "x1"})
 	if err := c.dispatch(context.Background(), []string{"epic", "update", "Plan tab", "--state", "paused", "--project", "OVERSIRE"}); err != nil {
 		t.Fatal(err)
 	}
 	if app.last(t).Agent != "codex x1" {
 		t.Fatal(app.last(t).Agent)
+	}
+}
+
+// The agent markers of the process that runs the tests do not reach the CLI under test.
+func TestAppCallIgnoresProcessAgentEnv(t *testing.T) {
+	for _, marker := range []string{"OPENCODE_SESSION_ID", "PI_SESSION_ID", "OMP_BASH_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OVERSIRE_SESSION"} {
+		t.Run(marker, func(t *testing.T) {
+			t.Setenv(marker, "x1")
+			c, _, app := accountCLI(t, "")
+			if err := c.dispatch(context.Background(), []string{"epic", "update", "Plan tab", "--state", "paused", "--project", "OVERSIRE"}); err != nil {
+				t.Fatal(err)
+			}
+			if a := app.last(t).Agent; a != "" {
+				t.Fatalf("epic update: agent %q", a)
+			}
+			answerWith(app, wire.AppCallOK, "Account plane:acme removed.", `{}`)
+			if err := c.dispatch(context.Background(), []string{"vendor", "account", "rm", "plane:acme"}); err != nil {
+				t.Fatal(err)
+			}
+			if a := app.last(t).Agent; a != "" {
+				t.Fatalf("vendor account rm: agent %q", a)
+			}
+		})
 	}
 }
 

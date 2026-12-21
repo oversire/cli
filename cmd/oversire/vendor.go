@@ -58,7 +58,7 @@ func (c *cli) vendor(ctx context.Context, args []string) error {
 }
 
 func (c *cli) vendorList(ctx context.Context, args []string) error {
-	f := newAppFlags("vendor ls")
+	f := c.newAppFlags("vendor ls")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorUsage, err)
@@ -70,7 +70,7 @@ func (c *cli) vendorList(ctx context.Context, args []string) error {
 }
 
 func (c *cli) vendorSkill(ctx context.Context, args []string) error {
-	f := newAppFlags("vendor skill")
+	f := c.newAppFlags("vendor skill")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorUsage, err)
@@ -92,7 +92,7 @@ func (c *cli) printVendorSkill(data json.RawMessage) error {
 
 // vendorChange runs `oversire vendor install|remove <vendor>`.
 func (c *cli) vendorChange(ctx context.Context, action string, args []string) error {
-	f := newAppFlags(strings.Replace(action, ".", " ", 1))
+	f := c.newAppFlags(strings.Replace(action, ".", " ", 1))
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorUsage, err)
@@ -112,7 +112,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	case len(rest) == 0:
 		return &exitError{2, fmt.Errorf("give the command of the vendor CLI after --\n%s", vendorUsage)}
 	}
-	f := newAppFlags("vendor run")
+	f := c.newAppFlags("vendor run")
 	account := f.fs.String("account", "", "the account, <provider>:<id> or <id>")
 	if err := f.fs.Parse(flags); err != nil {
 		return f.usage(vendorUsage, err)

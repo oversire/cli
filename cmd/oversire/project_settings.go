@@ -10,7 +10,7 @@ import (
 
 // projectSettings runs `oversire project settings`. The patch is a ProjectSettingsPatch: a missing key keeps the value, a null clears it.
 func (c *cli) projectSettings(ctx context.Context, args []string) error {
-	f := newAppFlags("project settings")
+	f := c.newAppFlags("project settings")
 	name := f.fs.String("name", "", "the new project name")
 	descFile := f.fs.String("description-file", "", "the new Markdown description: a file, or - for stdin")
 	lead := f.fs.String("lead", "", "the person id of the lead, or none")

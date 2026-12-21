@@ -546,7 +546,7 @@ func (c *cli) ciWhy(ctx context.Context, args []string) error {
 }
 
 func (c *cli) ciExplain(ctx context.Context, args []string) error {
-	f := newAppFlags("ci explain")
+	f := c.newAppFlags("ci explain")
 	repoFlag := f.fs.String("repo", "", "owner/name")
 	attempt := f.fs.Int("attempt", 0, "the attempt")
 	job := f.fs.String("job", "", "a job id")

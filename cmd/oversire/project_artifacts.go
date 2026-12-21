@@ -30,7 +30,7 @@ func checkArtifactTarget(to string) error {
 // projectArtifacts runs `oversire project artifacts [P] [--to T]`: where the new artifacts of a project go,
 // or the change of that target.
 func (c *cli) projectArtifacts(ctx context.Context, args []string) error {
-	f := newAppFlags("project artifacts")
+	f := c.newAppFlags("project artifacts")
 	var to string
 	f.fs.StringVar(&to, "to", "", "mac, claude:<name> or none; sets the target")
 	pos, err := f.parse(args)

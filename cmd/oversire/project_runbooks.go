@@ -16,7 +16,7 @@ import (
 // projectRunbooks runs `oversire project runbooks`: it shows or sets the runbooks of a project.
 // With no change flag it reads them. A change flag sets that value: `default` sends an empty value.
 func (c *cli) projectRunbooks(ctx context.Context, args []string) error {
-	f := newAppFlags("project runbooks")
+	f := c.newAppFlags("project runbooks")
 	var plan, ship, noSpec, agent string
 	f.fs.StringVar(&plan, "plan", "", "the runbook that plans an item, or default")
 	f.fs.StringVar(&ship, "ship", "", "the runbook that ships an item, or default")

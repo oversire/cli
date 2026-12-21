@@ -68,7 +68,7 @@ func questionText(q wire.DaemonQuestion) string {
 }
 
 func (c *cli) questionLs(ctx context.Context, args []string) error {
-	f := newAppFlags("question ls")
+	f := c.newAppFlags("question ls")
 	all := f.fs.Bool("all", false, "ask the app: all machines, also the answered questions")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -168,7 +168,7 @@ func (c *cli) questionShow(ctx context.Context, args []string) error {
 }
 
 func (c *cli) questionAnswer(ctx context.Context, args []string) error {
-	f := newAppFlags("question answer")
+	f := c.newAppFlags("question answer")
 	item := f.fs.String("item", "", "the id of the item to answer; needed when the question has more than one item")
 	note := f.fs.String("note", "", "a note for the agent")
 	viaApp := f.fs.Bool("app", false, "answer through the app, also for a question of another machine")
@@ -266,7 +266,7 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 }
 
 func (c *cli) questionDismiss(ctx context.Context, args []string) error {
-	f := newAppFlags("question dismiss")
+	f := c.newAppFlags("question dismiss")
 	pos, err := f.parse(args)
 	if err != nil {
 		return questionUsageErr(err)

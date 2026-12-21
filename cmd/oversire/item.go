@@ -251,7 +251,7 @@ func (c *cli) item(ctx context.Context, args []string) error {
 }
 
 func (c *cli) itemShow(ctx context.Context, args []string) error {
-	f := newAppFlags("item show")
+	f := c.newAppFlags("item show")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(itemUsage, err)
@@ -278,7 +278,7 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 
 // itemSub runs each item command except show.
 func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
-	f := newAppFlags("item " + sub)
+	f := c.newAppFlags("item " + sub)
 	var it itemFlags
 	it.register(f.fs, sub)
 	pos, err := f.parse(args)

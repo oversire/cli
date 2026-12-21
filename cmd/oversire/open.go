@@ -19,7 +19,7 @@ const openUsage = "usage: oversire open <KEY|route> [--on <machine>] [--json] [-
 
 // open sends a page to the OverSire app on the Mac where the user is, or on the machine of --on.
 func (c *cli) open(ctx context.Context, args []string) error {
-	f := newAppFlags("open")
+	f := c.newAppFlags("open")
 	on := f.fs.String("on", "", "the machine of the app")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {

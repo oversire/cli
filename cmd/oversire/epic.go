@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"text/tabwriter"
@@ -77,9 +76,10 @@ type appFlags struct {
 	harness *string
 	session *string
 	json    *bool
+	getenv  func(string) string
 }
 
-func newAppFlags(name string) *appFlags {
+func (c *cli) newAppFlags(name string) *appFlags {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	return &appFlags{
@@ -88,6 +88,7 @@ func newAppFlags(name string) *appFlags {
 		harness: fs.String("harness", "", "the harness of the agent that runs the command"),
 		session: fs.String("session", "", "the session id of the agent"),
 		json:    fs.Bool("json", false, "print the result as JSON"),
+		getenv:  c.env,
 	}
 }
 
@@ -110,11 +111,11 @@ func (f *appFlags) parse(args []string) ([]string, error) {
 func (f *appFlags) agent() string {
 	h, s := *f.harness, *f.session
 	if s == "" {
-		as := harnessSessionOf(os.Getenv)
+		as := harnessSessionOf(f.getenv)
 		s, h = as.id, cmp.Or(h, as.harness)
 	}
 	if s == "" {
-		s = os.Getenv("OVERSIRE_SESSION")
+		s = f.getenv("OVERSIRE_SESSION")
 	}
 	if h == "" && s != "" {
 		h = "agent"
@@ -159,7 +160,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 	if sub == "usage" {
 		return c.epicTokens(ctx, args[1:])
 	}
-	f := newAppFlags("epic " + sub)
+	f := c.newAppFlags("epic " + sub)
 	// The epic fields by flag name, with the arg name of the action.
 	type field struct {
 		arg string
@@ -299,7 +300,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 
 // epicAutoClose runs `oversire epic auto-close [on|off]`: it shows or sets the Epic auto-close setting of a project.
 func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
-	f := newAppFlags("epic auto-close")
+	f := c.newAppFlags("epic auto-close")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(epicUsage, err)
@@ -361,7 +362,7 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	if sub != "north-star" && sub != "refresh" && !isRead {
 		return &exitError{2, fmt.Errorf("unknown project command %q\n%s", sub, projectUsage)}
 	}
-	f := newAppFlags("project " + sub)
+	f := c.newAppFlags("project " + sub)
 	var set, addLabel, color string
 	switch sub {
 	case "north-star":
@@ -771,7 +772,7 @@ func reviewSwitch(v string) (bool, bool) {
 
 // projectReview runs `oversire project review`: it shows or sets how a project reviews code.
 func (c *cli) projectReview(ctx context.Context, args []string) error {
-	f := newAppFlags("project review")
+	f := c.newAppFlags("project review")
 	var mode, merge, shipMerge, cleanup string
 	var bases stringList
 	f.fs.StringVar(&mode, "mode", "", "auto, local or pr")

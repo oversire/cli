@@ -35,7 +35,7 @@ func projectLink(s string) (string, error) {
 
 // projectLinks runs `oversire project links`: it shows or sets the Links card of a project.
 func (c *cli) projectLinks(ctx context.Context, args []string) error {
-	f := newAppFlags("project links")
+	f := c.newAppFlags("project links")
 	var add, remove stringList
 	var set, root, branch string
 	var none bool

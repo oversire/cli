@@ -16,7 +16,7 @@ The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed,
 
 // insights runs `oversire insights`.
 func (c *cli) insights(ctx context.Context, args []string) error {
-	f := newAppFlags("insights")
+	f := c.newAppFlags("insights")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(insightsUsage, err)

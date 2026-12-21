@@ -60,7 +60,7 @@ func (c *cli) alerts(ctx context.Context, args []string) error {
 }
 
 func (c *cli) alertsShow(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts show")
+	f := c.newAppFlags("alerts show")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {
 		return f.usage(alertsUsage, err)
@@ -69,7 +69,7 @@ func (c *cli) alertsShow(ctx context.Context, args []string) error {
 }
 
 func (c *cli) alertsSet(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts set")
+	f := c.newAppFlags("alerts set")
 	on := f.fs.Bool("on", false, "send the alerts")
 	off := f.fs.Bool("off", false, "send no alerts")
 	after := f.fs.Int("after", 0, "the minutes that a request waits before the alert: 1 to 1440")
@@ -158,7 +158,7 @@ func (c *cli) webhookURL() (string, error) {
 }
 
 func (c *cli) alertsChannelAdd(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts channel add")
+	f := c.newAppFlags("alerts channel add")
 	if err := refuseURLArg(f, args); err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (c *cli) alertsChannelAdd(ctx context.Context, args []string) error {
 }
 
 func (c *cli) alertsChannelTest(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts channel test")
+	f := c.newAppFlags("alerts channel test")
 	if err := refuseURLArg(f, args); err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func (c *cli) alertsChannelTest(ctx context.Context, args []string) error {
 }
 
 func (c *cli) alertsChannelRemove(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts channel remove")
+	f := c.newAppFlags("alerts channel remove")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(alertsUsage, err)
@@ -211,7 +211,7 @@ func (c *cli) alertsChannelRemove(ctx context.Context, args []string) error {
 }
 
 func (c *cli) alertsHistory(ctx context.Context, args []string) error {
-	f := newAppFlags("alerts history")
+	f := c.newAppFlags("alerts history")
 	days := f.fs.Int("days", 0, "the days back: 1 to 7, default 7")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 0 {

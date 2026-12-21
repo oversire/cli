@@ -71,7 +71,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(queueUsage)}
 	}
 	sub := args[0]
-	f := newAppFlags("queue " + sub)
+	f := c.newAppFlags("queue " + sub)
 	var runbook, root, start, afterPlan string
 	var off bool
 	by := -1
@@ -273,7 +273,7 @@ func (c *cli) plan(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(planUsage)}
 	}
 	sub := args[0]
-	f := newAppFlags("plan " + sub)
+	f := c.newAppFlags("plan " + sub)
 	var drop string
 	switch sub {
 	case "accept":

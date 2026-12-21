@@ -230,7 +230,7 @@ func artifactErr(err error) error {
 // artifactNew runs `oversire artifact new`. The daemon makes the draft folder on its machine, so
 // a paired client stops here.
 func (c *cli) artifactNew(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact new")
+	f := c.newAppFlags("artifact new")
 	name := f.fs.String("name", "", "the name of the artifact")
 	title := f.fs.String("title", "", "the title of the artifact")
 	kind := f.fs.String("kind", "", "write the starter files of a kind into the draft: page, canvas, doc or design-system")
@@ -303,7 +303,7 @@ func (c *cli) artifactSystem(ctx context.Context, args []string) error {
 
 // artifactSystemLs runs `oversire artifact system ls`: the artifacts of the kind design-system.
 func (c *cli) artifactSystemLs(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact system ls")
+	f := c.newAppFlags("artifact system ls")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 0 {
 		return f.usage(artifactUsage, err)
@@ -327,7 +327,7 @@ func (c *cli) artifactSystemLs(ctx context.Context, args []string) error {
 // artifactSystemDefault runs `oversire artifact system default [<id|name>|none]`. With no positional it shows the
 // default; none clears it; an id or a name sets it.
 func (c *cli) artifactSystemDefault(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact system default")
+	f := c.newAppFlags("artifact system default")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 1 {
 		return f.usage(artifactUsage, err)
@@ -386,7 +386,7 @@ func (c *cli) artifactRefID(ctx context.Context, d daemonClient, ref string) (st
 // artifactSystemInstall runs `oversire artifact system install <system> <id|name>`. The install writes into a draft
 // on the machine of the daemon and sends no folder, so a paired CLI stops here with its own text.
 func (c *cli) artifactSystemInstall(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact system install")
+	f := c.newAppFlags("artifact system install")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 2 {
 		return f.usage(artifactUsage, err)
@@ -421,7 +421,7 @@ func (c *cli) artifactSystemInstall(ctx context.Context, args []string) error {
 // artifactPut runs `oversire artifact put [<id|name>] <dir>`. With no folder, it saves the
 // draft of the artifact. The daemon reads the folder, so a paired client stops here.
 func (c *cli) artifactPut(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact put")
+	f := c.newAppFlags("artifact put")
 	to := f.fs.String("to", "", "the target: mac, claude, claude:<name>")
 	name := f.fs.String("name", "", "the name of the artifact; the default is the name of the folder")
 	title := f.fs.String("title", "", "the title of the artifact")
@@ -535,7 +535,7 @@ func artifactOf(r wire.ArtifactRow) string {
 
 // artifactLs runs `oversire artifact ls [<id|name>]` or `ls <KEY> [<name>]`.
 func (c *cli) artifactLs(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact ls")
+	f := c.newAppFlags("artifact ls")
 	tickets := &keyList{}
 	f.fs.Var(tickets, "ticket", "a ticket to filter; use the flag once for each ticket")
 	state := f.fs.String("state", "", "the state of the copy: published, waiting, refused or failed")
@@ -666,7 +666,7 @@ func (c *cli) artifactOpen(ctx context.Context, args []string) error {
 
 // artifactPublish runs `oversire artifact publish <id|name>`.
 func (c *cli) artifactPublish(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact publish")
+	f := c.newAppFlags("artifact publish")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
@@ -684,7 +684,7 @@ func (c *cli) artifactPublish(ctx context.Context, args []string) error {
 
 // artifactMove runs `oversire artifact move --project P --to T` or `oversire artifact move <id|name> --to T`.
 func (c *cli) artifactMove(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact move")
+	f := c.newAppFlags("artifact move")
 	to := f.fs.String("to", "", "the new target: mac, claude:<name>")
 	pos, err := f.parse(args)
 	if err != nil || *to == "" || (len(pos) == 0) == (*f.project == "") || len(pos) > 1 {
@@ -726,7 +726,7 @@ func (c *cli) artifactMove(ctx context.Context, args []string) error {
 
 // artifactLink runs `oversire artifact link <id|name> --claude <slug|url> --version <v>`.
 func (c *cli) artifactLink(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact link")
+	f := c.newAppFlags("artifact link")
 	claude := f.fs.String("claude", "", "the slug of the claude.ai artifact, or its URL")
 	version := f.fs.String("version", "", "the version of the bundle that the publish used: v3 or 3")
 	account := f.fs.String("account", "", "the name of the Claude account that published")
@@ -773,7 +773,7 @@ var exportFormats = []string{"pdf", "png", "html", "md", "docx"}
 // [--paper letter|a4] [-o FILE] [--json]`. The daemon makes the file; the command writes it to -o, else to the
 // current folder under the name of the answer.
 func (c *cli) artifactExport(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact export")
+	f := c.newAppFlags("artifact export")
 	format := f.fs.String("format", "", "the format of the file: pdf, png, html, md or docx; the default is the first format of the kind")
 	version := f.fs.Int("version", 0, "the saved version to export; the default is the latest")
 	draft := f.fs.Bool("draft", false, "export the draft folder")
@@ -861,7 +861,7 @@ func (e pendingError) Error() string {
 // artifactPending runs `oversire artifact pending`. The offers are on the daemon of this Mac,
 // so a paired CLI stops here.
 func (c *cli) artifactPending(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact pending")
+	f := c.newAppFlags("artifact pending")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 0 {
 		return f.usage(artifactUsage, err)
@@ -897,7 +897,7 @@ func (c *cli) artifactPending(ctx context.Context, args []string) error {
 
 // artifactPull runs `oversire artifact pull <link> [--ticket KEY]... [--name N] [--dir D]`.
 func (c *cli) artifactPull(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact pull")
+	f := c.newAppFlags("artifact pull")
 	name := f.fs.String("name", "", "the name of the artifact; the default is the slug of the page")
 	dir := f.fs.String("dir", "", "the inbox folder where the agent saved the files of the page")
 	tickets := &keyList{}
@@ -945,7 +945,7 @@ func (c *cli) artifactPull(ctx context.Context, args []string) error {
 // artifactShared runs `oversire artifact shared <id|name>`. A person runs it; the daemon
 // answers 403 to an agent.
 func (c *cli) artifactShared(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact shared")
+	f := c.newAppFlags("artifact shared")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
@@ -989,7 +989,7 @@ func (c *cli) artifactShare(ctx context.Context, args []string) error {
 // artifactShareNew runs `oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]`.
 // It prints the link of the share.
 func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact share new")
+	f := c.newAppFlags("artifact share new")
 	version := f.fs.Int("version", 0, "the saved version to share; the default is the latest")
 	label := f.fs.String("label", "", "a name for the share")
 	reuse := f.fs.Bool("reuse", false, "give the active share of the same scope and version in place of a new one")
@@ -1015,7 +1015,7 @@ func (c *cli) artifactShareNew(ctx context.Context, args []string) error {
 // artifactShareLs runs `oversire artifact share ls <id|name> [--json]`: the shares of the
 // artifact with the revoked ones, in a table.
 func (c *cli) artifactShareLs(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact share ls")
+	f := c.newAppFlags("artifact share ls")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 1 {
 		return f.usage(artifactUsage, err)
@@ -1050,7 +1050,7 @@ func (c *cli) artifactShareLs(ctx context.Context, args []string) error {
 // artifactShareRevoke runs `oversire artifact share revoke <id|name> <share> [--json]`: the
 // share ends, and its link stops at the next load.
 func (c *cli) artifactShareRevoke(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact share revoke")
+	f := c.newAppFlags("artifact share revoke")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) != 2 {
 		return f.usage(artifactUsage, err)
@@ -1072,7 +1072,7 @@ func (c *cli) artifactShareRevoke(ctx context.Context, args []string) error {
 
 // artifactTickets runs `oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]...`.
 func (c *cli) artifactTickets(ctx context.Context, args []string) error {
-	f := newAppFlags("artifact tickets")
+	f := c.newAppFlags("artifact tickets")
 	add := &keyList{}
 	remove := &keyList{}
 	f.fs.Var(add, "add", "a ticket to link; use the flag once for each ticket")

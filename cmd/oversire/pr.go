@@ -41,7 +41,7 @@ func (c *cli) pr(ctx context.Context, args []string) error {
 	if !ok {
 		return &exitError{2, fmt.Errorf("unknown pr command %q\n%s", sub, prUsage)}
 	}
-	f := newAppFlags("pr " + sub)
+	f := c.newAppFlags("pr " + sub)
 	repo := f.fs.String("repo", "", "owner/name")
 	var bodyFile, method, state *string
 	var mine *bool
