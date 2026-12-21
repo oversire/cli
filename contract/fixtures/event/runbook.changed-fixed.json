@@ -1,0 +1,20 @@
+{
+  "seq": 262,
+  "id": "app:mbp:-:runbook.fixed:1795104300000",
+  "at": "2026-11-19T15:25:00Z",
+  "seenAt": "2026-11-19T15:25:01Z",
+  "kind": "runbook.changed",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude s1",
+  "via": "cli@mbp",
+  "summary": "Runbook ship fixed: Use claude-sonnet (steps)",
+  "payload": {
+    "runbook": "ship",
+    "action": "fixed",
+    "fields": [
+      "steps"
+    ],
+    "fix": "Use claude-sonnet"
+  }
+}

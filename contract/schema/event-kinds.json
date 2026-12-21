@@ -5446,6 +5446,48 @@
           "reason"
         ]
       }
+    },
+    {
+      "kind": "runbook.changed",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the runbook and the change",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "runbook": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "created",
+              "saved",
+              "deleted",
+              "restored",
+              "fixed",
+              "undone"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fix": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "runbook",
+          "action"
+        ]
+      }
     }
   ]
 }

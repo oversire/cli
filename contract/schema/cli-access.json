@@ -877,6 +877,11 @@
     },
     {
       "cli": "allowed",
+      "id": "runbook.fix",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
       "id": "runbook.get",
       "kind": "read"
     },
