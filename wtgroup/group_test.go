@@ -129,7 +129,10 @@ func TestEnsureReportsAGitFailure(t *testing.T) {
 }
 
 // TestEnsureMakesARealWorktree runs git: the worktree is on a new branch, and a second call uses the branch.
+// The test reads no global git config, so a hook of the user does not refuse its commit.
 func TestEnsureMakesARealWorktree(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	m := New(proc.Local{})
 	ctx := context.Background()
 	r := t.TempDir()
