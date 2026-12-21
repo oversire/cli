@@ -240,6 +240,8 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	}
 	run.Item = runItem(dir, in.Branch, req.Item)
 	argv := req.Argv
+	_, hidden := HidesExit(argv)
+	noCache := req.Fresh || hidden // an earlier exit code 0 proves nothing
 	if haveInput && !build && b.Selector != nil {
 		sel, err := b.Selector.Select(ctx, testmap.Request{Dir: runDir(in.Root, in.Dir), Root: in.Root, Repo: in.Repo, Head: in.Head,
 			Argv: req.Argv, Inputs: in.Globals(), Full: req.Full || req.Fresh})
@@ -259,6 +261,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 			run.Selection = &sel
 		}
 	}
+	if hidden {
+		run.Full = false
+	}
 	flight := ""
 	if run.Key != "" {
 		flight = run.Key
@@ -271,7 +276,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	viaHome := b.home != nil && run.Key != "" && !build
 	pl := DefaultPlacement() // an old home sends none
 	if viaHome {
-		ans, err := b.claim(ctx, wire.VerifyClaim{Key: run.Key, Repo: run.Repo, Machine: b.o.Machine, Tree: run.Tree, Full: req.Full, Fresh: req.Fresh})
+		ans, err := b.claim(ctx, wire.VerifyClaim{Key: run.Key, Repo: run.Repo, Machine: b.o.Machine, Tree: run.Tree, Full: req.Full, Fresh: noCache})
 		switch {
 		case err == nil:
 			if a, done := b.answerClaim(ans); done {
@@ -307,7 +312,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 
 	b.mu.Lock()
 	if flight != "" && !viaHome {
-		if !req.Fresh {
+		if !noCache {
 			pass, ok, err := b.ledger.Pass(ctx, run.Key)
 			if err != nil {
 				b.mu.Unlock()
@@ -945,6 +950,14 @@ func (b *Broker) end(l *liveRun, state wire.VerifyRunState, exit *int, reason st
 		run.DurationMs = now.Sub(*run.StartedAt).Milliseconds()
 	}
 	b.mu.Unlock()
+	if tool, hidden := HidesExit(l.argv); hidden && state == wire.VerifyPassed {
+		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
+			if names := hiddenFailures(tool, []byte(lg.Data)); len(names) > 0 {
+				run.State, run.FailedTests = wire.VerifyFailed, names
+				run.Reason = "The script exited with 0, but its output shows failures: " + strings.Join(names[:min(3, len(names))], ", ") + "."
+			}
+		}
+	}
 	if state == wire.VerifyFailed {
 		if lg, err := b.logs.Read(run.ID, 0, int(b.logs.max)); err == nil {
 			run.FailedTests = FailedTests(run.Tool, []byte(lg.Data))

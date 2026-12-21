@@ -305,6 +305,24 @@ func TestFailedIsNotCached(t *testing.T) {
 	}
 }
 
+func TestHiddenExitIsNotTrusted(t *testing.T) {
+	r := newRig(t, nil)
+	req := r.req("sh", "-c", "go test ./... | grep -v ok; echo EXIT=$?")
+	first := r.finish(t, r.request(t, req).Run.ID)
+	if first.State != wire.VerifyPassed || first.Full {
+		t.Fatalf("clean output %+v", first)
+	}
+	r.runner.output = "--- FAIL: TestA (0.01s)\nFAIL\tdemo/a\t0.1s\nEXIT=0\n"
+	again := r.request(t, req)
+	if again.Answer != wire.VerifyRan {
+		t.Fatalf("second answer %+v", again)
+	}
+	got := r.finish(t, again.Run.ID)
+	if got.State != wire.VerifyFailed || !slices.Equal(got.FailedTests, []string{"TestA"}) || !strings.Contains(got.Reason, "TestA") {
+		t.Fatalf("hidden failure %+v", got)
+	}
+}
+
 func TestBuildCachedOnlyInTheSameFolder(t *testing.T) {
 	for _, c := range []struct {
 		target string
