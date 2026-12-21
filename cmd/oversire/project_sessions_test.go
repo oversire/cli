@@ -111,3 +111,57 @@ func TestUsageHasProjectSessions(t *testing.T) {
 		t.Fatal("usage has no project sessions")
 	}
 }
+
+// OVERSIRE-1077: --agent and --model set the agent of the sessions of a project and its model.
+func TestProjectSessionsAgentModel(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.wd = "/w/sub"
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": "tab", "root": "/w/car", "group": ".wt/{key}",
+			"agent": "orca:opencode", "model": "opencode-go/deepseek-v4.1-flash"})
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "line", Data: b}
+	}
+	ctx := context.Background()
+	if err := c.dispatch(ctx, []string{"project", "sessions", "car", "--agent", "orca:opencode", "--model", "opencode-go/deepseek-v4.1-flash"}); err != nil {
+		t.Fatal(err)
+	}
+	call := app.last(t)
+	if call.Action != "project.setSessions" || app.count() != 1 ||
+		string(call.Args) != `{"agent":"orca:opencode","model":"opencode-go/deepseek-v4.1-flash","project":"CAR"}` {
+		t.Fatal(call.Action, app.count(), string(call.Args))
+	}
+	for _, want := range []string{"Agent: orca:opencode\n", "Model: opencode-go/deepseek-v4.1-flash\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in\n%s", want, out.String())
+		}
+	}
+	// default clears a value. The place flag goes in the same call.
+	if err := c.dispatch(ctx, []string{"project", "sessions", "--project", "CAR", "--agent", "default", "--open-in", "tab"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"agent":"","openIn":"tab","project":"CAR"}` || app.count() != 2 {
+		t.Fatal(string(app.last(t).Args), app.count())
+	}
+	// With no project, the folder picks it: a read, then the change.
+	if err := c.dispatch(ctx, []string{"project", "sessions", "--model", "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.count() != 4 || app.calls[2].Action != "project.sessions" || app.calls[3].Action != "project.setSessions" ||
+		string(app.calls[3].Args) != `{"model":"","project":"CAR"}` {
+		t.Fatal(app.calls)
+	}
+	// An empty value is a usage error. The app gets no call.
+	n := app.count()
+	for _, args := range [][]string{{"--agent", ""}, {"--model", ""}} {
+		if err := c.dispatch(ctx, append([]string{"project", "sessions", "car"}, args...)); exitCode(err) != 2 {
+			t.Fatalf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error reached the app")
+	}
+	if !strings.Contains(projectUsage, "[--agent A|default] [--model M|default]") || !strings.Contains(projectHelp, "[--agent A|default]") {
+		t.Fatal("the usage does not name --agent and --model")
+	}
+}
