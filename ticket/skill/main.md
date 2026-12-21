@@ -9,9 +9,9 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | `new [text]` | Make a planned ticket from the work of this session. |
 | `epic [goal]` | Make an epic (a Plane module) for one goal and break the goal into planned tickets. |
 | `plan [KEY...]` | Plan an existing ticket that has no full spec, or a batch of them (no key: choose by date). |
-| `work <KEY>` | Work a ticket, in this session or in a new session. |
+| `work <KEY> [--slots N]` | Work a ticket, in this session or in a new session. Each sub-item gets its own group from a parent branch. N subagents run at one time (default 3). |
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
-| `ship <KEY>` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
+| `ship <KEY> [--slots N]` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
 | `autopilot [PROJECT]` | Turn on, pause or turn off the autopilot of a project. The app plans, ships and merges the queue in map order. |
 | `groom [PROJECT] [--backlog]` | Groom the intake of the project: merge, close and fold items, after your yes. |
 | `sweep [--project P]` | Clean up started tickets: set Done what is merged, end the old sessions, fix wrong states. |

@@ -1,4 +1,4 @@
-# oversire ship <KEY>: plan, work, merge and close a ticket
+# oversire ship <KEY> [--slots N]: plan, work, merge and close a ticket
 
 Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merged pull request{{else}}a local merge{{end}} and Done. The user asked for the plan and the merge. Do not ask for approval. Stop only for the stops at the end of this text.
 
@@ -6,8 +6,10 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 
 {{if eq .Review.Mode "pr" -}}
 - Do not push by hand. Only `oversire review ready` pushes. Do not run `git push`, `git merge` into a base, `gh pr create`, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.
+- The one exception: in step 3, merge each sub-item branch into the parent branch `<key>`, in the parent group, as `oversire ticket skill work` tells.
 {{else -}}
 - Never push. Do not run `git push`, `git merge` into a base, `gh pr merge` or `git rebase` on a base. The only merge is `oversire review merge`.
+- The one exception: in step 3, merge each sub-item branch into the parent branch `<key>`, in the parent group, as `oversire ticket skill work` tells.
 {{end -}}
 - `oversire review ready` prints "Do not merge." That line is for the other commands. In `ship`, step 5 merges.
 - Work in this session. Do not use `oversire ticket skill delegate`. Subagents in this session are allowed.
@@ -29,9 +31,15 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 
 ## 3. Work
 
-- Run `oversire ticket skill work`. Do only its step 2: `oversire item start <KEY>`, the worktree group with the `worktree-groups` skill, at most 3 subagents at one time on sub-items that are not blocked and share no file (or the number that the user gives), a read of each diff, and the tests.
-- When the tests of a sub-item pass, run `oversire item comment <SUB> --body-file -` with a comment that names the commit. Then run `oversire item done <SUB>`.
-- Run the tests of the spec and of each repository. Commit all changes in the group.
+- Run `oversire ticket skill work`. Do only its step 2:
+  - `oversire item start <KEY>`.
+  - The parent group `.wt/<key>/` on the branch `<key>` from the base.
+  - One group `.wt/<sub>/` for each sub-item, on the branch `<sub>` from the parent branch.
+  - At most N subagents at one time on sub-items that are not blocked and share no file. N is the `--slots N` of the arguments, else 3 (1 to 4), or the number that the user gives.
+  - Localized tests only in the group of each sub-item.
+  - A read of each diff, the merge of each sub-item into the parent branch, the removal of its group, and `oversire item done <SUB>`.
+  - The full tests on the parent branch, one time, when all sub-items are merged.
+- Commit all changes in the parent group. The hand-off and the merge use only the parent group.
 - Stop S2 applies.
 
 ## 4. Hand off
@@ -48,7 +56,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 
 {{if eq .Review.Mode "pr" -}}
 {{if .Review.ShipMerges -}}
-- Go to the workspace root. Run `oversire review merge <KEY> --sub-items{{if .Review.Cleanup}} --remove-group{{end}}`. It waits for CI on each PR, then merges the PRs in order.
+- Go to the workspace root. Run `oversire review merge <KEY>{{if .Review.Cleanup}} --remove-group{{end}}`. It waits for CI on each PR, then merges the PRs in order.
 - Read the exit code:
   - Exit 0: the PRs are merged. Go on.
   - Exit 5: CI failed. Run `oversire ci why <run>`, fix the cause, commit, run `oversire review ready` again, and run this step again. Do this at most three times, then stop S7.
@@ -56,11 +64,11 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - Exit 4: stop S9.
   - Exit 1: stop.
 {{else -}}
-- Go to the workspace root. Run `oversire review merge <KEY> --sub-items --ci-only`. It waits for CI on each PR and does not merge.
+- Go to the workspace root. Run `oversire review merge <KEY> --ci-only`. It waits for CI on each PR and does not merge.
 - Read the exit code as above. When CI passes, tell the user "A person merges the PR on GitHub." and end here.
 {{end -}}
 {{else -}}
-- Go to the workspace root. Run `oversire review merge <KEY> --sub-items --remove-group`.
+- Go to the workspace root. Run `oversire review merge <KEY> --remove-group`.
 - Read the exit code:
   - Exit 0: the merge is done. Go on.
   - Exit 4: stop S3.
@@ -73,7 +81,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 - Run `oversire ticket skill done`. Do its steps 2 to 4:
   - Post the result comment: `oversire item comment <KEY> --body-file <file>`.
   - Set the ticket to Done: `oversire item done <KEY>`.
-  - For each sub-item, run `oversire item comment <SUB> --body-file -`, then `oversire item done <SUB>`.
+  - Each sub-item is Done since its merge into the parent branch. For a sub-item that is not Done, run `oversire item comment <SUB> --body-file -`, then `oversire item done <SUB>`.
   - Run `oversire ticket done <KEY>`. Delete the old transcript attachments with `oversire vendor run --project <PROJECT> -- wi attachment list|delete`. Upload the new files with `oversire item attach`.
 {{if eq .Review.Mode "pr" -}}
 - OverSire sets Done after the PR merge. Check the state with `oversire item show <KEY>`. Set Done only if it is not Done. Do not set Done for an open PR.
@@ -96,7 +104,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 ## Stops
 
 - S1. The planner returns open design questions. Ask them in one prompt. Put the answers into the spec. Then go on. This is the only question to the user.
-- S2. A test still fails after two fix rounds, or a test of the base fails before the change. Stop before the hand-off. Tell the user the test, the error and what you tried. The item stays In Progress.
+- S2. A test still fails after two fix rounds, a test of the base fails before the change, or a merge of a sub-item into the parent branch has a conflict that you cannot fix. Stop before the hand-off. Tell the user the test, the error and what you tried. The item stays In Progress.
 - S3. The merge has a conflict (exit 4). Nothing is merged. Tell the user the repo and the conflict files. Do not fix it with git on the base. The user picks "Fix with agent" in OverSire, or tells you to rebase the group.
 - S4. The daemon refuses the merge for a reason outside your group: another session works, the primary checkout has changes in files of the branch, no group, or an old daemon. Tell the user the text. Do not change the primary checkout. If the working session is your own session, do not stop it: run `oversire review ready` and hand off.
 - S5. The tests fail in the base after a rebased merge. Do not reset the base. Tell the user. The merge is local and not pushed.

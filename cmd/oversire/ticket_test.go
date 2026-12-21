@@ -1033,7 +1033,7 @@ func TestTicketSkillOldAppAnswer(t *testing.T) {
 	if err := c.ticket([]string{"skill", "ship"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "--sub-items --remove-group") || strings.Contains(out.String(), "--ci-only") {
+	if !strings.Contains(out.String(), "review merge <KEY> --remove-group") || strings.Contains(out.String(), "--ci-only") {
 		t.Fatal(out)
 	}
 }
