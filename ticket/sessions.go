@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/oversire/cli/wire"
@@ -67,7 +68,7 @@ func (c Caller) Self(ds wire.DaemonSession) bool {
 var itemPrefixes = []string{"work:", "plan:", "refine:", "enhance:"}
 
 // ItemOf gives the item of a session: from its start key, else from its worktree group.
-// An enhance: intake id stays as it is.
+// An enhance: intake id stays as it is. A plan: key of many items (plan:<KEY>+<KEY>) gives the first key.
 func ItemOf(s wire.DaemonSession) (string, bool) {
 	if s.Key != "" {
 		for _, p := range itemPrefixes {
@@ -77,6 +78,11 @@ func ItemOf(s wire.DaemonSession) (string, bool) {
 			}
 			if k, err := NormalKey(rest); err == nil {
 				return k, true
+			}
+			if p == "plan:" {
+				if items := PlanItems(s); len(items) > 0 {
+					return items[0], true
+				}
 			}
 			if p == "enhance:" {
 				return rest, true
@@ -93,6 +99,30 @@ func ItemOf(s wire.DaemonSession) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// PlanItems gives the item keys of a plan: start key of many items (plan:<KEY>+<KEY>), normal (NormalKey).
+// A part that is not a key drops out. Any other key gives none.
+func PlanItems(s wire.DaemonSession) []string {
+	rest, ok := strings.CutPrefix(s.Key, "plan:")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(rest, "+") {
+		if k, err := NormalKey(part); err == nil {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// HasItem tells if the session is a session of key. key is normal (NormalKey). A plan: key of many items holds each of its keys.
+func HasItem(s wire.DaemonSession, key string) bool {
+	if k, ok := ItemOf(s); ok && k == key {
+		return true
+	}
+	return slices.Contains(PlanItems(s), key)
 }
 
 // Live is true for a session that works or waits. An ended cli session stays in the list for

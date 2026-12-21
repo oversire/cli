@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,34 @@ func TestLaunchRequestFixtures(t *testing.T) {
 		}
 		out, _ := json.Marshal(r)
 		sameJSON(t, name, data, out)
+	}
+}
+
+// OVERSIRE-1087: the key of a plan session of many items decodes and matches the key pattern of the contract.
+func TestLaunchRequestPlanManyKey(t *testing.T) {
+	var r LaunchRequest
+	if err := Decode(fixtures(t, "launch-request")["plan-many.json"], &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Key != "plan:CAR-165+CAR-166+CAR-167+CAR-168" || !r.InPlace {
+		t.Fatalf("%+v", r)
+	}
+	for name, typ := range map[string]string{"actions.json": "LaunchRequest", "daemon.json": "DaemonSession"} {
+		schema, err := os.ReadFile(filepath.Join("..", "contract", "schema", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Defs map[string]struct {
+				Properties map[string]struct{ Pattern string } `json:"properties"`
+			} `json:"$defs"`
+		}
+		if err := json.Unmarshal(schema, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if pattern := doc.Defs[typ].Properties["key"].Pattern; !regexp.MustCompile("^(?:" + pattern + ")$").MatchString(r.Key) {
+			t.Errorf("%s: %q does not match %s", name, r.Key, pattern)
+		}
 	}
 }
 

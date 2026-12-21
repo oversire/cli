@@ -237,7 +237,7 @@ func (s Sweeper) row(ctx context.Context, f sweepFacts, key string, rep *SweepRe
 	r := SweepRow{Key: key}
 	seen := map[string]bool{}
 	for _, ds := range f.sessions {
-		if k, ok := ItemOf(ds); !ok || k != key {
+		if !HasItem(ds, key) {
 			continue
 		}
 		via, role := "worktree", ""

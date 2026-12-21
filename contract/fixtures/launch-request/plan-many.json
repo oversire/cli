@@ -1,0 +1,8 @@
+{
+  "repo": "/Users/me/Projects/carromator",
+  "agent": "claude",
+  "prompt": "Plan CAR-165, CAR-166, CAR-167 and CAR-168 together. Send one plan review for each item.",
+  "title": "Plan · CAR-165 +3",
+  "inPlace": true,
+  "key": "plan:CAR-165+CAR-166+CAR-167+CAR-168"
+}

@@ -50,8 +50,8 @@ type Env interface {
 	Fill(ctx context.Context, order string, r wire.LaunchRequest) (wire.LaunchRequest, error)
 }
 
-// startKey is the form of LaunchRequest.Key in the contract.
-var startKey = regexp.MustCompile(`^[a-z]+:[A-Za-z0-9._-]+$`)
+// startKey is the form of LaunchRequest.Key in the contract. A plan: key can hold many item keys with + between them.
+var startKey = regexp.MustCompile(`^[a-z]+:[A-Za-z0-9._-]+(\+[A-Za-z0-9._-]+)*$`)
 
 // Outcome tells what Run did with an order.
 type Outcome int
