@@ -119,7 +119,7 @@ func TestIngestOpenCodeBindRace(t *testing.T) {
 		_, _ = g.Ingest(context.Background(), "opencode", server.HookCall{Env: paneEnv("P1"), Payload: []byte(`{"hook_event_name":"PaneSession","session_id":"S1"}`)})
 	}()
 	start := make(chan struct{})
-	for range 50 {
+	for range maxHeldCalls {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -132,7 +132,7 @@ func TestIngestOpenCodeBindRace(t *testing.T) {
 	s.mu.Lock()
 	evs := append([]Event(nil), s.evs...)
 	s.mu.Unlock()
-	if len(evs) != 50 {
+	if len(evs) != maxHeldCalls {
 		t.Fatalf("sink events %d", len(evs))
 	}
 	for _, ev := range evs {

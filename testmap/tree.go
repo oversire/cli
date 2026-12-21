@@ -78,11 +78,12 @@ func ReadTree(ctx context.Context, git Git, root string) (*Tree, error) {
 			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			// git hash-object follows the link. The blob of a link is its target text.
+			// git hash-object follows the link. The blob of a link is its target text, with "/" on Windows too.
 			target, err := os.Readlink(filepath.Join(root, filepath.FromSlash(p)))
 			if err != nil {
 				return nil, err
 			}
+			target = filepath.ToSlash(target)
 			t.blobs[p] = fmt.Sprintf("%x", sha1.Sum(fmt.Appendf(nil, "blob %d\x00%s", len(target), target)))
 			continue
 		}
