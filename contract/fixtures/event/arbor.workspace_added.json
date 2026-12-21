@@ -1,0 +1,13 @@
+{
+  "seq": 3102,
+  "id": "arbor:workspace:mbp:1796730660000:0",
+  "at": "2026-12-20T18:01:00Z",
+  "seenAt": "2026-12-20T18:01:01Z",
+  "kind": "arbor.workspace_added",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "arbor-keeper",
+  "via": "daemon",
+  "summary": "Arbor added 1 workspace (0 taken in)",
+  "payload": { "root": "/Users/ada/Projects/sling-workspace", "took": 0 }
+}

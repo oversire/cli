@@ -1,0 +1,9 @@
+{
+  "state": "failed",
+  "enabled": true,
+  "error": "Port 7691 is in use by another program.",
+  "minVersion": "0.3.0",
+  "workspaces": [],
+  "folders": ["/Users/ada/Projects/sling-workspace"],
+  "checkedAt": "2026-12-20T18:00:00Z"
+}

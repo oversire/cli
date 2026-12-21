@@ -224,7 +224,7 @@ func (gt Git) has(ctx context.Context, dir, ref string) bool {
 func (gt Git) repo(ctx context.Context, g group, name string) (wire.ReviewRepo, time.Time, error) {
 	var at time.Time
 	wt, primary := g.worktree(name), g.primary(name)
-	r := wire.ReviewRepo{Name: name}
+	r := wire.ReviewRepo{Name: name, Path: wt}
 	var err error
 	if r.Branch, err = gt.Run(ctx, wt, "branch", "--show-current"); err != nil {
 		return r, at, err

@@ -1,0 +1,49 @@
+{
+  "base": "http://127.0.0.1:7691",
+  "summary": {
+    "key": "APP-1",
+    "kind": "code",
+    "machine": "mbp",
+    "state": "ready",
+    "round": 0,
+    "pending": 0,
+    "unanswered": 0,
+    "root": "/srv/my #100%? ws",
+    "repos": [
+      {
+        "name": "app",
+        "branch": "app",
+        "base": "main",
+        "ahead": 1,
+        "behind": 0,
+        "added": 3,
+        "removed": 1,
+        "files": 1,
+        "dirty": false,
+        "merge": "fastForward",
+        "path": "/srv/my #100%? ws/.wt/app-1/app"
+      }
+    ],
+    "subitems": [],
+    "updatedAt": "2026-12-20T12:00:00Z",
+    "group": ".wt/app-1"
+  },
+  "file": {
+    "repo": "app",
+    "path": "dir/a#b%c?.go",
+    "status": "M",
+    "added": 1,
+    "removed": 0,
+    "binary": false,
+    "viewed": false
+  },
+  "want": {
+    "changes": [
+      {
+        "title": "my #100%? ws on mbp",
+        "url": "http://127.0.0.1:7691/srv/my%20%23100%25%3F%20ws/-/changes?base=checkout&part=.wt%2Fapp-1"
+      }
+    ],
+    "file": "http://127.0.0.1:7691/srv/my%20%23100%25%3F%20ws/.wt/app-1/app/-/diff/dir/a%23b%25c%3F.go?base=checkout"
+  }
+}

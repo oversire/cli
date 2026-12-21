@@ -139,6 +139,8 @@ const (
 	KindTurnStarted           = "turn.started"
 	KindTurnEnded             = "turn.ended"
 	KindHooksRepaired         = "hooks.repaired"
+	KindArborStarted          = "arbor.started"
+	KindArborWorkspaceAdded   = "arbor.workspace_added"
 	KindDaemonMoved           = "daemon.moved"
 	KindDaemonUpdated         = "daemon.updated"
 	KindDaemonUpdateFailed    = "daemon.update_failed"

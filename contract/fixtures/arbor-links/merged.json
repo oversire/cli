@@ -1,0 +1,66 @@
+{
+  "base": "http://127.0.0.1:7691",
+  "summary": {
+    "key": "APP-9",
+    "kind": "code",
+    "machine": "mbp",
+    "state": "merged",
+    "round": 0,
+    "pending": 0,
+    "unanswered": 0,
+    "root": "/srv/ws",
+    "repos": [],
+    "subitems": [],
+    "updatedAt": "2026-12-20T12:00:00Z",
+    "group": ".wt/app-9",
+    "mergedAt": "2026-12-20T12:00:00Z",
+    "landed": [
+      {
+        "name": "app",
+        "path": "/srv/app",
+        "base": "main",
+        "branch": "app-9",
+        "from": "a1b2c3d",
+        "to": "c4d5e6f",
+        "commits": 2,
+        "files": 1,
+        "added": 1,
+        "removed": 0,
+        "mode": "fastForward",
+        "source": "merge",
+        "pushed": false
+      },
+      {
+        "name": "docs",
+        "path": "/srv/docs",
+        "base": "main",
+        "branch": "app-9",
+        "to": "d7e8f9a",
+        "commits": 1,
+        "files": 1,
+        "added": 1,
+        "removed": 0,
+        "mode": "fastForward",
+        "source": "none",
+        "pushed": false,
+        "reason": "The commits of this merge were not recorded."
+      }
+    ]
+  },
+  "file": {
+    "repo": "app",
+    "path": "docs/readme.md",
+    "status": "M",
+    "added": 1,
+    "removed": 0,
+    "binary": false,
+    "viewed": false
+  },
+  "want": {
+    "landed": [
+      "http://127.0.0.1:7691/srv/app/-/compare/a1b2c3d...c4d5e6f",
+      ""
+    ],
+    "file": "http://127.0.0.1:7691/srv/app/-/compare/a1b2c3d...c4d5e6f/docs/readme.md"
+  }
+}

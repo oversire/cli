@@ -35,6 +35,13 @@ type Prober interface {
 	Account(ctx context.Context, h agentwire.Harness, q agentwire.ModelQuery) (agentwire.Account, error)
 }
 
+// KeyQuotas reads the plan quota of an API key from its vendor (*zaiquota.Client).
+type KeyQuotas interface {
+	// Quota reads the quota of key. ok is false when the vendor of provider and baseURL has no quota read.
+	// The account has no ID.
+	Quota(ctx context.Context, provider, baseURL, key string) (a agentwire.Account, ok bool, err error)
+}
+
 // binaries finds the program of a harness on this machine (Logins).
 type binaries interface {
 	Binary(ctx context.Context, harness string) (path string, ok bool)
@@ -67,6 +74,7 @@ type SecretReader struct {
 	prober    Prober
 	bins      binaries
 	defs      AccountDefs
+	quotas    KeyQuotas
 	machine   func() string
 	probeHome string
 	clock     func() time.Time
@@ -98,6 +106,20 @@ func NewSecretReader(s Secrets, p Prober, logins binaries, machine func() string
 func (r *SecretReader) WithDefs(d AccountDefs) *SecretReader {
 	r.defs = d
 	return r
+}
+
+// WithQuotas makes the reads of an API key login ask the vendor quota.
+func (r *SecretReader) WithQuotas(q KeyQuotas) *SecretReader {
+	r.quotas = q
+	return r
+}
+
+// keyQuota reads the vendor quota of an API key account. ok is false when the vendor has no quota read.
+func (r *SecretReader) keyQuota(ctx context.Context, def wire.AgentAccountDef, key string) (agentwire.Account, bool, error) {
+	if r.quotas == nil || def.Login != wire.AccountLoginAPIKey {
+		return agentwire.Account{}, false, nil
+	}
+	return r.quotas.Quota(ctx, string(def.Provider), def.BaseURL, key)
 }
 
 // Rows gives one row for each token account that has a read: the secret origins and no machines.
@@ -225,7 +247,7 @@ func (r *SecretReader) read(ctx context.Context, refs []agentsecret.SecretAccoun
 func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount) (agentwire.Account, error) {
 	a := agentwire.Account{ID: ref.ID, Harness: agentwire.Harness(ref.Harness), Login: agentwire.LoginKind(ref.Login)}
 	if ref.Login == wire.AgentLoginAPIKey {
-		return a, agentwire.ErrLimitsUnavailable
+		return r.probeKey(ctx, ref, a)
 	}
 	var path string
 	ok := false
@@ -276,6 +298,28 @@ func (r *SecretReader) probe(ctx context.Context, ref agentsecret.SecretAccount)
 	return got, nil
 }
 
+// probeKey reads an API key secret: the vendor quota of a defined account, else no numbers.
+func (r *SecretReader) probeKey(ctx context.Context, ref agentsecret.SecretAccount, a agentwire.Account) (agentwire.Account, error) {
+	def, ok := r.defined(ref.Key)
+	if !ok || r.quotas == nil {
+		return a, agentwire.ErrLimitsUnavailable
+	}
+	k := ref.Key
+	value, ok := r.secrets.Value(ctx, k.Scope, k.Agent, k.Key)
+	if !ok {
+		return a, fmt.Errorf("%s has no value for %s of %s.", r.machine(), k.Key, k.Agent)
+	}
+	got, ok, err := r.keyQuota(ctx, def, value)
+	switch {
+	case !ok:
+		return a, agentwire.ErrLimitsUnavailable
+	case err != nil:
+		return a, errors.New(newScrubber([]string{k.Key + "=" + value}).line(err.Error()))
+	}
+	got.ID, got.Harness, got.Login = a.ID, a.Harness, a.Login
+	return got, nil
+}
+
 // set keeps the row of one read. An account that is gone since the read gets no row.
 func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 	now := r.clock()
@@ -293,7 +337,7 @@ func (r *SecretReader) set(id string, a agentwire.Account, err error) {
 }
 
 // Probe reads a defined account with its env in the env of the child: the plain rows and the secret values of home.
-// An API key login has no numbers and starts no child. The error holds no value. A nil row means that the account has no id.
+// An API key login starts no child: it gets the vendor quota, or no numbers. The error holds no value. A nil row means that the account has no id.
 func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wire.AgentAccount, *wire.AgentAccountError) {
 	now := r.clock()
 	env, values, err := r.accountEnv(ctx, def)
@@ -320,6 +364,14 @@ func (r *SecretReader) Probe(ctx context.Context, def wire.AgentAccountDef) (*wi
 		return nil, &wire.AgentAccountError{Code: wire.AccountErrFailed, Message: scrub.line(err.Error())}
 	}
 	if def.Login == wire.AccountLoginAPIKey {
+		got, ok, err := r.keyQuota(ctx, def, env[def.SecretKey])
+		switch {
+		case ok && err == nil:
+			got.ID, got.Harness, got.Login = a.ID, a.Harness, a.Login
+			return row(got, nil)
+		case ok:
+			return row(a, err)
+		}
 		out, e := row(a, agentwire.ErrLimitsUnavailable)
 		if out != nil {
 			out.Error.Message = "An API key login gets no limit numbers."

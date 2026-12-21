@@ -5779,6 +5779,66 @@
           "batch"
         ]
       }
+    },
+    {
+      "kind": "arbor.started",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the Arbor version and the machine",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "trigger": {
+            "enum": [
+              "boot",
+              "retry",
+              "sync",
+              "takeover"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "trigger"
+        ]
+      }
+    },
+    {
+      "kind": "arbor.workspace_added",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the folder count that the hub added, never the path",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": "string"
+          },
+          "took": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "root"
+        ]
+      }
     }
+
   ]
 }

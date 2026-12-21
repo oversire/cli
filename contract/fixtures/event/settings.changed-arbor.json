@@ -1,0 +1,13 @@
+{
+  "seq": 3103,
+  "id": "arbor-setting:mbp:1796730720000",
+  "at": "2026-12-20T18:02:00Z",
+  "seenAt": "2026-12-20T18:02:01Z",
+  "kind": "settings.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Arbor settings changed from mbp",
+  "payload": { "section": "arbor", "keys": ["enabled"], "from": "mbp" }
+}

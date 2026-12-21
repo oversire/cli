@@ -20,7 +20,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true, "wait.started-turn-end.json": true, "agent.changed-cli.json": true, "account.changed-imported.json": true, "secret.resolved-account.json": true, "session.started-defined-account.json": true, "price.changed-account.json": true, "price.changed-removed.json": true, "account.changed-vendor.json": true, "account.removed-vendor.json": true, "account.changed-cloud.json": true, "settings.changed-cloud.json": true, "artifact.saved-draft.json": true, "hooks.repaired-added.json": true, "project.settings_changed-runbooks.json": true, "runbook.changed-fixed.json": true, "autopilot.turned_on-agent.json": true, "autopilot.turned_off-scope-done.json": true, "autopilot.resumed-pause-ended.json": true, "autopilot.resumed_all-pause-ended.json": true, "queue.added-batch.json": true, "plan.started-together.json": true}
+	special := map[string]bool{"parent-unknown.json": true, "private-prompt.json": true, "provider-human.json": true, "system-reopen.json": true, "epic.updated-health-poll.json": true, "epic.closed-auto.json": true, "settings.changed-verify.json": true, "verify.toolchain.installed-settings.json": true, "wait.started-turn-end.json": true, "agent.changed-cli.json": true, "account.changed-imported.json": true, "secret.resolved-account.json": true, "session.started-defined-account.json": true, "price.changed-account.json": true, "price.changed-removed.json": true, "account.changed-vendor.json": true, "account.removed-vendor.json": true, "account.changed-cloud.json": true, "settings.changed-cloud.json": true, "artifact.saved-draft.json": true, "hooks.repaired-added.json": true, "project.settings_changed-runbooks.json": true, "runbook.changed-fixed.json": true, "autopilot.turned_on-agent.json": true, "autopilot.turned_off-scope-done.json": true, "autopilot.resumed-pause-ended.json": true, "autopilot.resumed_all-pause-ended.json": true, "queue.added-batch.json": true, "plan.started-together.json": true, "settings.changed-arbor.json": true}
 	seen := map[string]bool{}
 	for name, data := range fixtures(t, "event") {
 		var e Event
@@ -48,7 +48,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindRunbookStepStarted,
 		KindRunbookStepEnded, KindAutomationRan, KindGroupHomeChanged, KindGroupHomeRecovered, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
-		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindDevicePaired, KindDeviceRevoked, KindSettingsChanged,
+		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindDevicePaired, KindDeviceRevoked, KindSettingsChanged, KindArborStarted, KindArborWorkspaceAdded,
 		KindAlertSent, KindAlertSkipped, KindAlertChannelAdded, KindAlertChannelRemoved, KindAlertChannelTested, KindAlertChannelPaused,
 		KindLimitsWarned, KindLimitsReached, KindLimitsReset, KindLimitsAcknowledged, KindPriceChanged} {
 		if _, ok := cat[k]; !ok {

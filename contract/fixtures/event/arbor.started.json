@@ -1,0 +1,13 @@
+{
+  "seq": 3101,
+  "id": "arbor:started:mbp:1796730600000",
+  "at": "2026-12-20T18:00:00Z",
+  "seenAt": "2026-12-20T18:00:01Z",
+  "kind": "arbor.started",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "arbor-keeper",
+  "via": "daemon",
+  "summary": "Arbor 0.3.0 hub started on mbp",
+  "payload": { "version": "0.3.0", "pid": 4821, "trigger": "boot" }
+}

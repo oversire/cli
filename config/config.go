@@ -127,6 +127,32 @@ type Config struct {
 	Hooks   *HooksConfig  `json:"hooks,omitempty"`
 	Verify  *VerifyConfig `json:"verify,omitempty"`
 	App     *AppConfig    `json:"app,omitempty"`
+	Arbor   *ArborConfig  `json:"arbor,omitempty"`
+}
+
+// ArborConfig sets the Arbor hub of this machine.
+type ArborConfig struct {
+	// Enabled turns the Arbor hub on or off. nil is on, but off for a test daemon with no own home.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Home is an absolute ARBOR_HOME for an own hub (a test daemon). Empty: the shared hub of the user.
+	Home string `json:"home,omitempty"`
+}
+
+// ArborOn tells if the Arbor hub is on. override is true for a daemon with an own config home.
+// An explicit Enabled wins. Else it is on, but off for an override with no Arbor home.
+func (c Config) ArborOn(override bool) bool {
+	if c.Arbor != nil && c.Arbor.Enabled != nil {
+		return *c.Arbor.Enabled
+	}
+	return !override || c.ArborHome() != ""
+}
+
+// ArborHome gives the ARBOR_HOME of an own hub. Empty: the shared hub of the user.
+func (c Config) ArborHome() string {
+	if c.Arbor == nil {
+		return ""
+	}
+	return c.Arbor.Home
 }
 
 // AppConfig sets how the daemon treats the OverSire app on this Mac.
