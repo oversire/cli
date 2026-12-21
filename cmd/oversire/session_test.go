@@ -697,3 +697,28 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 		t.Fatalf("extra: exit %d", exitCode(err))
 	}
 }
+
+// OVERSIRE-1073: --in picks the place of one start.
+func TestSessionStartIn(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	}
+	ctx := context.Background()
+	for _, place := range []string{"tab", "workspace"} {
+		if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--in", place}); err != nil {
+			t.Fatal(err)
+		}
+		if call := app.last(t); call.Action != "session.start" || string(call.Args) != `{"in":"`+place+`","key":"OVERSIRE-12"}` {
+			t.Fatal(call.Action, string(call.Args))
+		}
+	}
+	n := app.count()
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--in", "card"}); exitCode(err) != 2 || app.count() != n {
+		t.Fatalf("exit %d, calls %d", exitCode(err), app.count())
+	}
+	if !strings.Contains(sessionUsage, "[--in tab|workspace]") || !usageHas("session", "start") {
+		t.Fatal("the usage does not name --in")
+	}
+}
