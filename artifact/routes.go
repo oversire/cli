@@ -257,7 +257,7 @@ func (s *Service) ticketsRoute(w http.ResponseWriter, r *http.Request) {
 // sessionRoute answers GET /v1/artifacts/{id}/session: the link of the artifact, the links
 // before it and the sessions that a person can pick.
 func (s *Service) sessionRoute(w http.ResponseWriter, r *http.Request) {
-	page, err := s.SessionPage(r.PathValue("id"))
+	page, err := s.pageOf(r.PathValue("id"))
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -281,7 +281,7 @@ func (s *Service) setSessionRoute(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(a.Via, "app@"):
 		cause = "app"
 	}
-	page, err := s.SetSession(r.Context(), r.PathValue("id"), in, a, cause)
+	page, err := s.setLink(r.Context(), r.PathValue("id"), in, a, cause)
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -373,7 +373,7 @@ func (s *Service) webSetSessionRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := wire.ArtifactSessionSet{Session: set.Session, Clear: set.Session == ""}
-	page, err := s.SetSession(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
+	page, err := s.setLink(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
 	if err != nil {
 		writeWebShareError(w, err)
 		return

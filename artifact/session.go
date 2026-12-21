@@ -209,7 +209,7 @@ func (l *sessionLinks) resolve(in wire.ArtifactSessionSet) (wire.DaemonSession, 
 
 // SessionPage gives the link of an artifact, the links before it and the sessions that a person
 // can pick. ref is an id or a unique name. Errors: NotFound for an unknown artifact.
-func (s *Service) SessionPage(ref string) (wire.ArtifactSessionPage, error) {
+func (s *Service) pageOf(ref string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return wire.ArtifactSessionPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
@@ -229,7 +229,7 @@ func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
 // It closes the entry of the old link, writes the book and artifact.session.linked, and sends the
 // frame. The same session again changes nothing and writes no event. cause says how the link
 // came. Errors: the errors of resolve; NotFound for an unknown artifact; the error of Book.Put.
-func (s *Service) SetSession(ctx context.Context, ref string, in wire.ArtifactSessionSet, a Actor, cause string) (wire.ArtifactSessionPage, error) {
+func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessionSet, a Actor, cause string) (wire.ArtifactSessionPage, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return wire.ArtifactSessionPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)

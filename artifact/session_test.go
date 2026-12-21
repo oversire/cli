@@ -295,12 +295,12 @@ func TestSetSession(t *testing.T) {
 			e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 10)
 			e.bookSession("cli:h2", wire.RuntimeCLI, "opencode", "h2", wire.PhaseWorking, "", 10)
 			if tc.first != nil {
-				if _, err := e.svc.SetSession(context.Background(), "ui-preview", *tc.first, you, "set"); err != nil {
+				if _, err := e.svc.setLink(context.Background(), "ui-preview", *tc.first, you, "set"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			before := len(e.frames.got)
-			page, err := e.svc.SetSession(context.Background(), "ui-preview", tc.in, you, tc.cause)
+			page, err := e.svc.setLink(context.Background(), "ui-preview", tc.in, you, tc.cause)
 			// A new link sends one frame. The same session again, and a clear with no link, send none.
 			frames := 0
 			if tc.first == nil && tc.want != "" {
@@ -341,14 +341,14 @@ func TestSetSessionRefusals(t *testing.T) {
 		{"unknown session", wire.ArtifactSessionSet{Session: "nope"}, server.NotFound, "does not see the session nope"},
 		{"ended session", wire.ArtifactSessionSet{Session: "cli:old"}, server.Conflict, "The session cli:old ended"},
 	} {
-		if _, err := e.svc.SetSession(context.Background(), "ui-preview", tc.in, you, "set"); !tc.kind.Of(err) || !strings.Contains(err.Error(), tc.text) {
+		if _, err := e.svc.setLink(context.Background(), "ui-preview", tc.in, you, "set"); !tc.kind.Of(err) || !strings.Contains(err.Error(), tc.text) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
 	if rec, _ := e.svc.book.ByName("ui-preview"); rec.Session != nil || len(e.events.rows) != before {
 		t.Fatalf("a refusal changed the record: %+v", rec.Session)
 	}
-	if _, err := e.svc.SetSession(context.Background(), "nope", wire.ArtifactSessionSet{Session: "cli:cx"}, you, "set"); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
+	if _, err := e.svc.setLink(context.Background(), "nope", wire.ArtifactSessionSet{Session: "cli:cx"}, you, "set"); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
 		t.Errorf("unknown artifact: %v", err)
 	}
 }
@@ -360,7 +360,7 @@ func TestSetSessionClear(t *testing.T) {
 	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseWorking, "", 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Caller: claudeCaller("h1")})
 	e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseWorking, "", 10)
-	page, err := e.svc.SetSession(context.Background(), "ui-preview", wire.ArtifactSessionSet{Clear: true}, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
+	page, err := e.svc.setLink(context.Background(), "ui-preview", wire.ArtifactSessionSet{Clear: true}, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
 	if err != nil || page.Link.State != wire.ArtifactSessionNone || len(page.History) != 1 || page.History[0].Until == nil ||
 		page.History[0].Cause != "put" || page.History[0].Session.HarnessSession != "h1" || len(page.Sessions) != 2 {
 		t.Fatalf("%v page %+v", err, page)
@@ -375,7 +375,7 @@ func TestSetSessionClear(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 	before := len(e.events.rows)
-	if _, err = e.svc.SetSession(context.Background(), "ui-preview", wire.ArtifactSessionSet{Clear: true}, you, "clear"); err != nil || len(e.events.rows) != before {
+	if _, err = e.svc.setLink(context.Background(), "ui-preview", wire.ArtifactSessionSet{Clear: true}, you, "clear"); err != nil || len(e.events.rows) != before {
 		t.Fatalf("a second clear wrote a row: %v %d", err, len(e.events.rows)-before)
 	}
 }
@@ -386,11 +386,11 @@ func TestHistoryKeepsTwenty(t *testing.T) {
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
 	for i := range 25 {
 		e.bookSession(fmt.Sprintf("cli:s%d", i), wire.RuntimeCLI, "claude", fmt.Sprintf("s%d", i), wire.PhaseDone, wire.ReasonTurnEnd, time.Duration(i))
-		if _, err := e.svc.SetSession(context.Background(), "ui-preview", wire.ArtifactSessionSet{Session: fmt.Sprintf("cli:s%d", i)}, you, "set"); err != nil {
+		if _, err := e.svc.setLink(context.Background(), "ui-preview", wire.ArtifactSessionSet{Session: fmt.Sprintf("cli:s%d", i)}, you, "set"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	page, err := e.svc.SessionPage("ui-preview")
+	page, err := e.svc.pageOf("ui-preview")
 	if err != nil || len(page.History) != 20 || page.History[0].Session.HarnessSession != "s4" || page.History[19].Session.HarnessSession != "s23" ||
 		page.History[0].Version != 1 || page.Link.Session.HarnessSession != "s24" {
 		t.Fatalf("%v %d %+v", err, len(page.History), page.Link)
