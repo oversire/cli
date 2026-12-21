@@ -65,10 +65,13 @@ type AutopilotNeedsYou struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// AutopilotLimited is an agent at its account limit. Autopilot starts no run that uses it until the reset.
+// AutopilotLimited is an agent that holds the new starts: its account is at its limit, or the pace holds it
+// (OVERSIRE-1145). Autopilot starts no run that uses it until the end of the hold. Why is limit (absent), ahead,
+// reserve or failed.
 type AutopilotLimited struct {
 	Agent    string     `json:"agent"`
-	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	ResetsAt *time.Time `json:"resetsAt,omitempty"` // the end of the hold: the reset, or the time when the account is back on pace
+	Why      string     `json:"why,omitempty"`
 }
 
 // AutopilotMerged is one item that autopilot merged today. What is code or plan+code. Took is in seconds.

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
@@ -397,6 +398,54 @@ func TestWorkerStartRefusesBadUsage(t *testing.T) {
 		if err := c.worker(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
 			t.Fatalf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestWorkerStartHeldExits4(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(worker.HeldReply{Error: "Claude Max …3f2a is ahead of its pace.", Held: wire.PaceHold{
+			Account: "claude-0a1b2c3d4e5f60718293", State: wire.PaceAhead, Text: "Claude Max …3f2a is ahead of its pace."}})
+	}))
+	var e *exitError
+	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"})
+	if !errors.As(err, &e) || e.code != exitPaceHeld || !errors.Is(err, errSilent) || out.String() != "Held by the pace: Claude Max …3f2a is ahead of its pace. Start again later.\n" {
+		t.Fatalf("err %v, output %q", err, out)
+	}
+	// A hold with a time names it. A 409 with no hold is the error of the daemon.
+	now := time.Date(2026, 12, 21, 23, 0, 0, 0, time.Local)
+	until, tomorrow := now.Add(12*time.Minute), now.Add(2*time.Hour)
+	for _, c := range []struct {
+		until *time.Time
+		want  string
+	}{
+		{&until, "Held by the pace: Ahead. Start again after 23:12."},
+		{&tomorrow, "Held by the pace: Ahead. Start again after Tue 22 Dec 01:00."},
+		{nil, "Held by the pace: Ahead. Start again later."},
+	} {
+		if got := heldMessage(wire.PaceHold{Text: "Ahead.", Until: c.until}, now); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+	rec := &recorder{status: http.StatusConflict}
+	fakeDaemon(t, c, rec)
+	out.Reset()
+	var de *daemonError
+	if err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"}); !errors.As(err, &de) || de.Status != 409 {
+		t.Fatalf("a 409 with no hold is the error of the daemon: %v", err)
+	}
+}
+
+func TestWorkerStartNoDaemonExits3(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	closedPort(t, c)
+	var e *exitError
+	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"})
+	if !errors.As(err, &e) || e.code != exitNoDaemon || !errors.Is(err, ticket.ErrNoDaemon) {
+		t.Fatalf("err %v", err)
 	}
 }
 

@@ -205,7 +205,7 @@ func TestDelegateBodyHasTheRulesAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sonnet", "round", "3", "READY", "BLOCKED", "worker wait", "--timeout 8m", "worker brief", "[you]", "[overseer]", "[daemon]", "main-1", "worker escalate", "oversire review reply"} {
+	for _, want := range []string{"sonnet", "round", "3", "Exit 4", "READY", "BLOCKED", "worker wait", "--timeout 8m", "worker brief", "[you]", "[overseer]", "[daemon]", "main-1", "worker escalate", "oversire review reply"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("delegate body has no %q", want)
 		}

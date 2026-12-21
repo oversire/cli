@@ -66,18 +66,12 @@ func (l *Linker) account(ctx context.Context, s wire.DaemonSession) (string, boo
 			return id, true
 		}
 	}
-	switch s.Runtime {
-	case wire.RuntimeOversire:
-		if l.visor != nil {
-			if id, ok := l.visor.SessionAccount(ctx, s.ID); ok {
-				return id, true
-			}
+	if s.Runtime == wire.RuntimeOversire && l.visor != nil {
+		if id, ok := l.visor.SessionAccount(ctx, s.ID); ok {
+			return id, true
 		}
-		return l.accounts.visorLoginAccount(s.Harness)
-	case wire.RuntimeOrca, wire.RuntimeCLI:
-		return l.accounts.LoginAccount(s.Harness, wire.OriginHomeUser)
 	}
-	return "", false
+	return l.accounts.StartAccount(s.Runtime, s.Harness, s.DefinedAccount)
 }
 
 // Kick asks Run for one Link. It never blocks.
@@ -145,4 +139,22 @@ func (b *Book) visorLoginAccount(harness string) (string, bool) {
 		return "", false
 	}
 	return b.LoginAccount(harness, home)
+}
+
+// StartAccount gives the account that a new start on a runtime uses. defined is the defined account of the start, as
+// DaemonSession.DefinedAccount. It follows the rules of Linker.account for a session that has no token of its own:
+// the secret of the defined account, else the visor login of the harness (oversire), or the user's login (orca and cli).
+func (b *Book) StartAccount(runtime, harness, defined string) (string, bool) {
+	if defined != "" {
+		if id, ok := b.secretAccount(defined); ok {
+			return id, true
+		}
+	}
+	switch runtime {
+	case wire.RuntimeOversire:
+		return b.visorLoginAccount(harness)
+	case wire.RuntimeOrca, wire.RuntimeCLI:
+		return b.LoginAccount(harness, wire.OriginHomeUser)
+	}
+	return "", false
 }

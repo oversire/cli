@@ -46,7 +46,7 @@ Facts
 
 Start
 1. Run `oversire worker brief <KEY>`. The error "no such session" is normal for a new run. If it prints a run, read it: you replace an earlier Overseer.
-2. Run `oversire worker start <KEY> --harness <harness> --dir <group> --plan <plan> --session <session>`. If the worker is live, the command says so and you oversee it now.
+2. Run `oversire worker start <KEY> --harness <harness> --dir <group> --plan <plan> --session <session>`. If the worker is live, the command says so and you oversee it now. Exit 4: the pace holds the start. Return BLOCKED with the time from the message. Main tells the user.
 
 Loop
 Run `oversire worker wait <KEY> --timeout 8m`. It prints the new turns of the worker and moves your cursor. Exit code 0 is a wake, 3 is a timeout (it prints only the header), and 1 is an error.

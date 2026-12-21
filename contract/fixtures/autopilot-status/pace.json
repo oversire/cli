@@ -1,0 +1,41 @@
+{
+  "project": "OVERSIRE",
+  "name": "OverSire",
+  "state": "on",
+  "since": "2026-12-21T09:12:00Z",
+  "slots": 2,
+  "busy": 1,
+  "plans": "auto",
+  "scope": {
+    "epic": "OVERSIRE-1097"
+  },
+  "agentsMay": true,
+  "runsOn": "mbp",
+  "note": "claude is ahead of the pace until 23:12. A new start that uses it waits.",
+  "running": [
+    {
+      "key": "OVERSIRE-1101",
+      "step": "plan",
+      "runbook": "plan",
+      "position": 1,
+      "steps": 4,
+      "stepName": "Draft plan",
+      "agent": "codex",
+      "group": ".wt/oversire-1101",
+      "since": "2026-12-21T09:20:00Z"
+    }
+  ],
+  "limited": [
+    { "agent": "claude", "resetsAt": "2026-12-21T23:12:00Z", "why": "ahead" }
+  ],
+  "mergedToday": [
+    { "key": "OVERSIRE-1090", "what": "plan+code", "at": "2026-12-21T08:30:00Z", "took": 9600 }
+  ],
+  "next": [
+    { "key": "OVERSIRE-1102", "why": "critical", "run": "ship" },
+    { "key": "OVERSIRE-1103", "why": "slack", "slack": 3, "run": "plan-ship" }
+  ],
+  "ready": 2,
+  "waiting": 4,
+  "forecastEnd": "2027-01-08"
+}
