@@ -32,6 +32,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
@@ -479,6 +480,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now)
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
+	// The conductor runs live on home; a member forwards the /v1/runs routes.
+	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), func(r wire.ConductRun) {
+		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
+	}, time.Now)
+	conducts.Log = c.log
+	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine()).Routes()...)
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
 		return nil, err

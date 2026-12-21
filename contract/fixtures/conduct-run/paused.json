@@ -1,0 +1,140 @@
+{
+  "id": "r-4a44bd",
+  "scope": {
+    "kind": "epic",
+    "project": "OVERSIRE",
+    "epic": "4a44bd3c-1e9f-4c2a-9a7e-0b5c1d2e3f40",
+    "shortId": "4a44bd",
+    "item": "EPIC-7C21B1F0C2D4",
+    "title": "Critical path, agent tabs and autopilot"
+  },
+  "machine": "mbp",
+  "root": "/Users/fritz/Projects/oversire-workspace",
+  "repos": ["oversire", "cli", "cloud"],
+  "branch": "epic-4a44bd",
+  "worktree": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd",
+  "base": {"oversire": "1600f40", "cli": "0fb933f", "cloud": "d9c5084"},
+  "files": "/Users/fritz/.config/oversire/conduct-files/r-4a44bd",
+  "slots": 4,
+  "workers": "subagent",
+  "gates": {"merge": "touched", "finish": "merge", "extra": []},
+  "conductor": {"session": "ses_d69f83e8", "harness": "opencode", "model": "glm-5.4", "account": "opencode:glm"},
+  "state": "paused",
+  "reason": "Paused by you.",
+  "tickets": [
+    {
+      "key": "OVERSIRE-1071",
+      "title": "Runbook runs page",
+      "parent": "OVERSIRE-1070",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire", "cli", "cloud"],
+      "kind": "subagent",
+      "state": "merged",
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1071",
+      "branch": "oversire-1071",
+      "subagent": "ses_d69e0177",
+      "harness": "opencode",
+      "model": "glm-5.4",
+      "account": "opencode:glm",
+      "report": {
+        "verdict": "done",
+        "note": "The runs page reads the frames of the daemon.",
+        "commits": {"oversire": "4042809", "cli": "e2f3107", "cloud": "5dfcb52"},
+        "tests": [
+          {"cmd": "swift test --filter ContractTests", "passed": 25, "failed": 0},
+          {"cmd": "go test ./wire/", "passed": 875, "failed": 0}
+        ],
+        "differs": [],
+        "shots": 2,
+        "open": []
+      },
+      "merge": {
+        "state": "merged",
+        "commits": {"oversire": "9a1c7e2", "cli": "b03d91a", "cloud": "77e0f4c"},
+        "conflicts": [],
+        "gate": {
+          "gate": 2,
+          "state": "passed",
+          "runs": [
+            {
+              "repo": "cli",
+              "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/cli",
+              "cmd": ["go", "test", "./wire/", "./runbook/"],
+              "verify": "vr_5c1e0a9f",
+              "state": "passed",
+              "passed": 912,
+              "failed": 0
+            },
+            {
+              "repo": "oversire",
+              "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/oversire",
+              "cmd": ["swift", "test", "--filter", "ContractTests"],
+              "verify": "vr_8d2b41c7",
+              "state": "cached",
+              "passed": 25,
+              "failed": 0
+            }
+          ],
+          "trees": {"oversire": "c1d9e30fa2", "cli": "7b4e2d19ac", "cloud": "0f3a88b5e1"},
+          "at": "2026-12-21T21:20:00Z"
+        },
+        "at": "2026-12-21T21:19:00Z"
+      },
+      "tokens": {"input": 1204500, "output": 96300, "cacheRead": 4301200, "cacheWrite5m": 210400, "cacheWrite1h": 0, "reasoning": 31800},
+      "started": "2026-12-21T20:20:00Z",
+      "reported": "2026-12-21T21:04:00Z",
+      "merged": "2026-12-21T21:20:00Z"
+    },
+    {
+      "key": "OVERSIRE-1068",
+      "title": "Map canvas",
+      "parent": "OVERSIRE-1064",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire"],
+      "kind": "subagent",
+      "state": "working",
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1068",
+      "branch": "oversire-1068",
+      "subagent": "ses_d69e0185",
+      "harness": "opencode",
+      "model": "glm-5.4",
+      "account": "opencode:glm",
+      "tokens": {"input": 612300, "output": 58400, "cacheRead": 2712500, "cacheWrite5m": 120210, "cacheWrite1h": 0, "reasoning": 16400},
+      "started": "2026-12-21T20:18:00Z"
+    },
+    {
+      "key": "OVERSIRE-1091",
+      "title": "Queue map order",
+      "parent": "OVERSIRE-1090",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire"],
+      "kind": "subagent",
+      "state": "parked",
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1091",
+      "branch": "oversire-1091",
+      "subagent": "ses_d69e0201",
+      "harness": "opencode",
+      "model": "glm-5.4",
+      "account": "opencode:glm",
+      "until": "2026-12-22T00:23:00Z",
+      "tokens": {"input": 288100, "output": 21300, "cacheRead": 980400, "cacheWrite5m": 41000, "cacheWrite1h": 0, "reasoning": 6100},
+      "started": "2026-12-21T20:52:00Z"
+    }
+  ],
+  "log": [
+    {"at": "2026-12-21T20:10:00Z", "kind": "conduct.started", "text": "Run started: 3 leaf tickets on epic-4a44bd, from main in oversire, cli, cloud.", "actorType": "human"},
+    {"at": "2026-12-21T20:18:00Z", "kind": "conduct.worker_started", "key": "OVERSIRE-1068", "text": "1068 started (subagent ses_d69e0185).", "actorType": "agent", "actor": "opencode/ses_d69f83e8"},
+    {"at": "2026-12-21T20:20:00Z", "kind": "conduct.worker_started", "key": "OVERSIRE-1071", "text": "1071 started (subagent ses_d69e0177).", "actorType": "agent", "actor": "opencode/ses_d69f83e8"},
+    {"at": "2026-12-21T20:52:00Z", "kind": "conduct.worker_started", "key": "OVERSIRE-1091", "text": "1091 started (1065 merged).", "actorType": "agent", "actor": "opencode/ses_d69f83e8"},
+    {"at": "2026-12-21T21:04:00Z", "kind": "conduct.worker_reported", "key": "OVERSIRE-1071", "text": "1071 reported: done, 3 commits, gate 1: 900 passed.", "actorType": "agent", "actor": "opencode/ses_d69e0177"},
+    {"at": "2026-12-21T21:12:00Z", "text": "1091 parked before its tests: the account is at the reserve. Wake at 01:23.", "actorType": "system", "actor": "oversire"},
+    {"at": "2026-12-21T21:20:00Z", "kind": "conduct.merged", "key": "OVERSIRE-1071", "text": "1071 merged into epic-4a44bd: oversire 9a1c7e2, cli b03d91a, cloud 77e0f4c. Gate 2 passed (912 + 25 tests).", "actorType": "agent", "actor": "opencode/ses_d69f83e8"},
+    {"at": "2026-12-21T21:26:00Z", "kind": "conduct.paused", "text": "Run paused. No new start; the running workers go on.", "actorType": "human"}
+  ],
+  "tokens": {"input": 2104900, "output": 176000, "cacheRead": 7994100, "cacheWrite5m": 371610, "cacheWrite1h": 0, "reasoning": 54300},
+  "started": "2026-12-21T20:10:00Z",
+  "updated": "2026-12-21T21:26:00Z"
+}

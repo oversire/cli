@@ -325,6 +325,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runbook retry\|skip KEY [--step STEP]` | Run a step again, or skip it. The default is the current step. |
 | `oversire runbook runs [RUN] [--item KEY] [--open] [--json]` | List the runs of the daemon, or show one run (`GET /v1/runbook-runs`). |
 | `oversire runbook step RUN STEP [--agent A] [--prompt-file F\|-] [--launch-file F\|-]` | Change a step that did not start (`PATCH /v1/runbook-runs/{id}/steps/{step}`). |
+| `oversire conduct status [RUN] [--json]` | Show a conductor run: its scope, branch, workers, gates, tickets and the last 10 log lines. With no RUN: the open run of this session, else the only open run. With many open runs, it lists them. See "Conductor runs". |
+| `oversire conduct pause\|resume\|stop [RUN]` | Hold the new starts of a run, let it start again, or end the run (`POST /v1/runs/{id}/pause`, `resume`, `stop`). The workers that run go on. |
 | `oversire epic list [--project P]` | List the epics of a project, or of all projects, with the short ID, the progress, the late days and the next items. The app on this Mac runs each `epic` command. See "App calls". |
 | `oversire epic show <epic> [--project P]` | Show an epic: the short ID, the state, the progress, the dates, the forecast, the goal, the URL and the numbered steps. `<epic>` is the short ID, the id, the key or the title. Without `--project`, the search covers all projects. |
 | `oversire epic plan --project P`, `oversire epic plan <epic> [--project P]` | Show the plan of all open epics of a project, or of one epic: the ordered steps with the dates and the slack, and the critical path (`*`). |
@@ -1393,6 +1395,26 @@ How a run goes:
 The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY and go through the app, which writes the events. The daemon routes by run id do the same work. Only `runbook runs` and `runbook step` call the daemon.
 
 `oversire step done` calls the loopback API. It prints `Step <n> of <m> <Step name>: <verdict>. Next: <next step, or done, or the run state>.` The note is cut to 300 characters. On a refusal it writes the error of the daemon to stderr and exits with 1.
+
+### Conductor runs
+
+A conductor run is many leaf tickets of one epic or of one parent on one integration branch (OVERSIRE-1149). A conductor session drives the run with the `oversire conduct` commands. The home daemon keeps one record for each run in `<data>/conduct/<run>.json`, so a run goes on after a restart. The record is `ConductRun` in `contract/schema/conduct.json`. The start, next, merge, finish and report routes come with OVERSIRE-1154 to OVERSIRE-1156.
+
+All routes need member access and run on home: a member daemon forwards the call. A daemon credential only reads: a change gets 403. A daemon passes when it forwards the call of the CLI of its machine.
+
+| Route | What it does |
+|---|---|
+| `GET /v1/runs?open=1&worker=<KEY>` | The runs as a JSON array, newest first. `open=1` keeps the runs that go on. `worker` keeps the runs with that ticket. |
+| `GET /v1/runs/{id}` | One `ConductRun`. 404: no such run. |
+| `POST /v1/runs/{id}/pause` | Pauses a running run: no new start, and the workers that run go on. 409: the run is not running. |
+| `POST /v1/runs/{id}/resume` | Lets a paused run start again. 409: the run is not paused. |
+| `POST /v1/runs/{id}/stop` | Ends the run for good. 409: the run ended already. |
+
+A change answers the new `ConductRun` and adds a line to the log of the run. The kind of the line is `conduct.paused`, `conduct.resumed` or `conduct.finished`. The actor of the line is the caller: the agent header names an agent. A refused call answers `{"error":"<text>"}` with 404 or 409.
+
+Each change of a run sends the frame `{"type":"conductRun","run":<ConductRun>}` on `GET /v1/connect`.
+
+A `conduct` command takes a run id. Without it, the command takes the open run of the session that runs the command (the conductor), else the only open run. With no open run or many, it exits with 2. The log of a run keeps the newest 500 lines.
 
 ### Reviews
 

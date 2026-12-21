@@ -199,6 +199,8 @@ Usage:
                                                        resume a limited session now, or plan a resume at a time
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
+  oversire conduct status [RUN] [--json]              show a run, or list the open runs
+  oversire conduct pause|resume|stop [RUN]            hold the new starts of a run, go on, or end the run
   oversire agent ls [--json]                           list the agents and their accounts
   oversire agent show NAME [--json]                    show an agent, its command and the keys of its env
   oversire agent set NAME [--harness H] [--account ID|--no-account] [--model M] [--effort E] [--mode ask|plan|acceptEdits|skip]
