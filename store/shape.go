@@ -442,6 +442,13 @@ var recordShapes = map[string]shape{
 	"worktree-bindings": object(fields{"key": itemKey, "machine": nonEmpty, "root": text(1, 1024), "group": groupDir,
 		"branch": text(0, 250), "parent?": itemKey, "mode": oneOf("own", "parent"),
 		"source": oneOf("create", "intake", "session", "auto", "link"), "updatedAt": date, "updatedBy?": text(1, 200)}),
+	"queue-autopilot": object(fields{"project": nonEmpty, "identifier": str, "mode": oneOf("on", "off"), "pausedUntil?": date,
+		"scope?": object(fields{"epic?": str, "keys?": maxItems(50, str)}), "plans?": oneOf("auto", "review"), "agentsMay?": boolean,
+		"since?": date, "by?": str, "updatedAt": date}),
+	"queue-autopilot-items": object(fields{"key": nonEmpty, "project": nonEmpty, "step": oneOf("plan", "ship", "merge"),
+		"state": oneOf("running", "waits", "stopped", "merged", "skipped"), "stop?": nonEmpty, "note?": text(0, 200), "run?": str,
+		"startedAt": date, "updatedAt": date}),
+	"queue-autopilot-global": object(fields{"id": oneOf("all"), "pausedUntil?": date, "spec?": str, "by?": str, "updatedAt": date}),
 }
 
 func subject(kind string, ref shape) shape {

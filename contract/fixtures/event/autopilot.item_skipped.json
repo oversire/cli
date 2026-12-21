@@ -1,0 +1,17 @@
+{
+  "seq": 315,
+  "id": "app:mbp:OVERSIRE-1104:autopilot.skip:1797846600000",
+  "at": "2026-12-21T09:50:00Z",
+  "seenAt": "2026-12-21T09:50:01Z",
+  "kind": "autopilot.item_skipped",
+  "item": "OVERSIRE-1104",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "OVERSIRE-1104 skipped until the next turn on",
+  "payload": {
+    "project": "OVERSIRE"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "seq": 303,
+  "id": "app:mbp:-:autopilot.off:1797876000000",
+  "at": "2026-12-21T18:00:00Z",
+  "seenAt": "2026-12-21T18:00:01Z",
+  "kind": "autopilot.turned_off",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot of OVERSIRE off",
+  "payload": {
+    "project": "OVERSIRE"
+  }
+}
