@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,7 @@ func init() {
 	coverAction("question.answer", "question answer")
 	coverAction("question.dismiss", "question dismiss")
 	coverAction("session.start", "session start")
+	coverAction("session.plan", "session plan")
 	coverAction("session.send", "session send")
 	coverAction("session.reveal", "session reveal")
 	coverAction("session.history", "session history")
@@ -778,5 +780,63 @@ func TestSessionStartModel(t *testing.T) {
 	}
 	if !strings.Contains(sessionUsage, "[--model M]") || !strings.Contains(sessionHelp, "[--model M]") {
 		t.Fatal("the usage does not name --model")
+	}
+}
+
+// OVERSIRE-1088: session plan sends the keys in the given order, in upper case, with the reason line.
+func TestSessionPlanSendsKeysInOrder(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
+	}
+	ctx := context.Background()
+	if err := c.dispatch(ctx, []string{"session", "plan", "oversire-12", "OVERSIRE-13", "--why", "They ship together."}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.plan" || string(call.Args) != `{"keys":["OVERSIRE-12","OVERSIRE-13"],"why":"They ship together."}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	if out.String() != "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo.\n" {
+		t.Fatal(out.String())
+	}
+	// No --why: the arg stays out.
+	if err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"keys":["OVERSIRE-12"]}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	// A refusal of the app is a failure of the command.
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
+	}
+	err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12", "OVERSIRE-13"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "not an item of the same project") {
+		t.Fatal(err)
+	}
+}
+
+// The usage names session plan, and a bad count or a bad key is a usage error.
+func TestSessionPlanUsage(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "One Plan session for OVERSIRE-12 starts in repo.", `null`)
+	ctx := context.Background()
+	n := app.count()
+	many := []string{"session", "plan"}
+	for i := 1; i <= 21; i++ {
+		many = append(many, "OVERSIRE-"+strconv.Itoa(i))
+	}
+	for _, args := range [][]string{{"session", "plan"}, many, {"session", "plan", "nope"}, {"session", "plan", "OVERSIRE-12", "--why"}} {
+		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	if !usageHas("session", "plan") || !strings.Contains(sessionUsage, "oversire session plan KEY [KEY...] [--why TEXT]") || !strings.Contains(sessionHelp, "[--why TEXT]") {
+		t.Fatal("the usage does not name session plan")
 	}
 }

@@ -1028,6 +1028,11 @@
       "reason": "copy of `session ls`"
     },
     {
+      "cli": "humanOnly",
+      "id": "session.plan",
+      "kind": "outward"
+    },
+    {
       "cli": "allowed",
       "id": "session.read",
       "kind": "read"

@@ -1159,6 +1159,16 @@
           },
           "run": {
             "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20
+          },
+          "step": {
+            "type": "string"
           }
         },
         "additionalProperties": false
