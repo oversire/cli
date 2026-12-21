@@ -5744,6 +5744,31 @@
           "on"
         ]
       }
+    },
+    {
+      "kind": "queue.added",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the item, the lane and the runbook",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "lane": { "description": "The identifier of the project of the lane, for example OVERSIRE.", "type": "string" },
+          "runbook": { "description": "The id of the runbook that starts the item. Absent: one session.", "type": "string" },
+          "position": { "description": "The place of the entry in its lane. 0 is the first.", "type": "integer", "minimum": 0 },
+          "batch": { "description": "The count of keys of the call that added the entry.", "type": "integer", "minimum": 1 }
+        },
+        "additionalProperties": false,
+        "required": [
+          "lane",
+          "position",
+          "batch"
+        ]
+      }
     }
   ]
 }

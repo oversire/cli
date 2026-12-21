@@ -1,0 +1,15 @@
+{
+  "seq": 264,
+  "id": "app:mba:OVERSIRE-166:add:1795104500000",
+  "at": "2026-11-19T15:28:20Z",
+  "seenAt": "2026-11-19T15:28:21Z",
+  "kind": "queue.added",
+  "item": "OVERSIRE-166",
+  "project": "oversire",
+  "machine": "mba",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mba",
+  "summary": "Added OVERSIRE-166 to the queue of OVERSIRE with Ship",
+  "payload": { "lane": "OVERSIRE", "runbook": "ship", "position": 1, "batch": 4 }
+}
