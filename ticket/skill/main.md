@@ -12,6 +12,7 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | `work <KEY>` | Work a ticket, in this session or in a new session. |
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
 | `ship <KEY>` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
+| `autopilot [PROJECT]` | Turn on, pause or turn off the autopilot of a project. The app plans, ships and merges the queue in map order. |
 | `groom [PROJECT] [--backlog]` | Groom the intake of the project: merge, close and fold items, after your yes. |
 | `sweep [--project P]` | Clean up started tickets: set Done what is merged, end the old sessions, fix wrong states. |
 | `done [KEY]` | Close the ticket and attach the transcript of this session. |
@@ -26,6 +27,9 @@ Find the command in the arguments of the skill. With no command:
 - The user asks to plan more items ("plan the new items", "plan these"): use `plan`.
 - The user asks to "groom the intake", "clean up the intake" or "combine the intake items": use `groom`.
 - The user asks to "clean up the tickets", asks "what is done", or asks to "check the tickets in progress": use `sweep`.
+- The user asks to work on a project with no stops ("auto mode, work on this project", "autopilot carromator", "run the queue"): use `autopilot`.
+- The user asks to pause or stop autopilot ("pause autopilot", "pause until Monday", "pause all projects", "autopilot off"): use `autopilot`.
+- The user asks what autopilot does now ("autopilot status"): use `autopilot`.
 - The user asks for a UI preview, a page, a report or an artifact: follow the "Artifacts" section below. No `oversire ticket skill <command>` step is needed.
 - Else show the table above and stop.
 
@@ -59,6 +63,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
 {{else -}}
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
+- Autopilot merges in the app, not in the session.
 {{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.
 - In commit messages, add the trailer line `Item: <KEY>`, unless the repository has a different rule.
