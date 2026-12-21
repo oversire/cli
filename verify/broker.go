@@ -210,7 +210,8 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		return wire.VerifyRunAnswer{}, server.Refuse(server.Invalid, "The folder %s does not exist.", req.Dir)
 	}
 	req.Dir = dir
-	tool, build := Describe(req.Argv)
+	tool, compiles := Describe(req.Argv)
+	build := leavesProduct(req.Argv)
 	run := wire.VerifyRun{
 		ID: newID("vr_"), Dir: dir, Command: joinArgv(req.Argv), Tool: tool, Full: true, Machine: b.o.Machine, Requester: b.o.Machine,
 		Session: req.Session, State: wire.VerifyQueued, QueuedAt: b.clock(),
@@ -234,7 +235,7 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 		}
 		run.Repo = filepath.Base(dir)
 	}
-	if here := wire.VerifyOSName(runtime.GOOS); !build && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
+	if here := wire.VerifyOSName(runtime.GOOS); !compiles && len(in.OS) > 0 && !slices.Contains(in.OS, here) {
 		return wire.VerifyRunAnswer{}, server.Refuse(server.Conflict, "Verify runs the tests of %s only on %s. This machine is %s.", in.Repo, strings.Join(in.OS, ", "), here)
 	}
 	run.Item = runItem(dir, in.Branch, req.Item)

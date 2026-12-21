@@ -101,13 +101,13 @@ func (p *Placer) Heavy(ctx context.Context, in Input, full bool) bool {
 // fullSuite tells if a command runs all tests. Go has a `...` package. Swift has no --filter or --skip.
 // Other known test commands have no argument after the tool words. A flag value counts as an argument, so the answer is false then.
 func fullSuite(argv []string) bool {
-	tool, build := Describe(argv)
-	if build || len(argv) == 0 {
+	tool, _ := Describe(argv)
+	if len(argv) == 0 || leavesProduct(argv) {
 		return false
 	}
 	args := argv[1:]
 	switch tool {
-	case "go test", "go vet":
+	case "go test", "go vet", "go build":
 		return slices.ContainsFunc(args, func(a string) bool { return strings.HasSuffix(a, "...") })
 	case "swift test":
 		return !slices.ContainsFunc(args, func(a string) bool {

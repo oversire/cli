@@ -216,6 +216,20 @@ func Describe(argv []string) (tool string, build bool) {
 	return prog, false
 }
 
+// leavesProduct tells if the command is a build whose product stays in the folder.
+// `go build` with a pattern that ends in "..." and no -o is only a compile check, as `go vet` is.
+func leavesProduct(argv []string) bool {
+	tool, build := Describe(argv)
+	if tool != "go build" {
+		return build
+	}
+	output := func(a string) bool {
+		return a == "-o" || a == "--o" || strings.HasPrefix(a, "-o=") || strings.HasPrefix(a, "--o=")
+	}
+	pattern := func(a string) bool { return !strings.HasPrefix(a, "-") && strings.HasSuffix(a, "...") }
+	return slices.ContainsFunc(argv, output) || !slices.ContainsFunc(argv, pattern)
+}
+
 // IsTestOrBuild tells if argv is a test or build command: a known tool, `oversire verify -- <such a command>`, or build.sh.
 func IsTestOrBuild(argv []string) bool {
 	if len(argv) == 0 {

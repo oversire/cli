@@ -306,20 +306,29 @@ func TestFailedIsNotCached(t *testing.T) {
 }
 
 func TestBuildCachedOnlyInTheSameFolder(t *testing.T) {
-	r := newRig(t, nil)
-	a := r.request(t, r.req("go", "build", "./..."))
-	r.finish(t, a.Run.ID)
-	if b := r.request(t, r.req("go", "build", "./...")); b.Answer != wire.VerifyCached {
-		t.Fatalf("same folder %+v", b)
-	}
-	other := r.req("go", "build", "./...")
-	other.Dir = filepath.Join(r.dir, "other")
-	if err := os.Mkdir(other.Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	c := r.request(t, other)
-	if c.Answer != wire.VerifyRan || c.Run.ID == a.Run.ID {
-		t.Fatalf("other folder %+v", c)
+	for _, c := range []struct {
+		target string
+		other  wire.VerifyAnswer
+	}{
+		{".", wire.VerifyRan},
+		{"./...", wire.VerifyCached}, // a compile check leaves no product
+	} {
+		t.Run(c.target, func(t *testing.T) {
+			r := newRig(t, nil)
+			a := r.request(t, r.req("go", "build", c.target))
+			r.finish(t, a.Run.ID)
+			if b := r.request(t, r.req("go", "build", c.target)); b.Answer != wire.VerifyCached {
+				t.Fatalf("same folder %+v", b)
+			}
+			other := r.req("go", "build", c.target)
+			other.Dir = filepath.Join(r.dir, "other", filepath.Base(r.dir)) // the same repo name, so the same key
+			if err := os.MkdirAll(other.Dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.request(t, other); got.Answer != c.other {
+				t.Fatalf("other folder %+v", got)
+			}
+		})
 	}
 }
 
@@ -929,16 +938,21 @@ func refuse(text string) http.HandlerFunc {
 }
 
 func TestWaitingRunMovesToAFreeMember(t *testing.T) {
-	r := newMoveRig(t, accept)
-	r.stub.full.Store(true)
-	id := r.waiting(t)
-	r.stub.full.Store(false)
-	r.b.offer(context.Background())
-	if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "mbt" {
-		t.Fatalf("%+v", run)
-	}
-	if r.stub.postCount() != 1 || r.runner.calls() != 0 {
-		t.Fatalf("%d posts, %d local runs", r.stub.postCount(), r.runner.calls())
+	for _, action := range []string{"test", "build"} {
+		t.Run(action, func(t *testing.T) {
+			r := newMoveRig(t, accept)
+			r.stub.full.Store(true)
+			id := r.request(t, r.dir, false, "go", action, "./...").Run.ID
+			waitFor(t, func() bool { return r.movable(id) })
+			r.stub.full.Store(false)
+			r.b.offer(context.Background())
+			if run := r.ended(t, id); run.State != wire.VerifyPassed || run.Machine != "mbt" {
+				t.Fatalf("%+v", run)
+			}
+			if r.stub.postCount() != 1 || r.runner.calls() != 0 {
+				t.Fatalf("%d posts, %d local runs", r.stub.postCount(), r.runner.calls())
+			}
+		})
 	}
 }
 
@@ -954,7 +968,7 @@ func TestWaitingRunKeepsItsPlaceAfterARefusal(t *testing.T) {
 				refuse("No free slot.")(w, q)
 			})
 			first := r.waiting(t)
-			newer := r.request(t, r.dir, false, "go", "build", "./...").Run.ID
+			newer := r.request(t, r.dir, false, "go", "build", ".").Run.ID
 			r.queued(t, 2)
 			if moves {
 				takes.Store(true)
@@ -987,12 +1001,12 @@ func TestWaitingRunStaysHere(t *testing.T) {
 		name  string
 		post  http.HandlerFunc
 		full  bool // the member is full at the request
-		argv  string
+		argv  []string
 		then  func(t *testing.T, r *moveRig)
 		posts int
 	}{
-		{"a build", accept, false, "build", func(*testing.T, *moveRig) {}, 0},
-		{"a changed tree", accept, true, "test", func(t *testing.T, r *moveRig) {
+		{"a build", accept, false, []string{"go", "build", "."}, func(*testing.T, *moveRig) {}, 0},
+		{"a changed tree", accept, true, []string{"go", "test", "./..."}, func(t *testing.T, r *moveRig) {
 			reads := func() int { r.git.mu.Lock(); defer r.git.mu.Unlock(); return r.git.treeRuns }
 			before := reads()
 			r.git.setTree("tree2")
@@ -1001,12 +1015,12 @@ func TestWaitingRunStaysHere(t *testing.T) {
 			waitFor(t, func() bool { return reads() > before })
 			r.queued(t, 1)
 		}, 0},
-		{"a refusal for another cause", refuse("The env differs."), false, "test", func(*testing.T, *moveRig) {}, 1},
+		{"a refusal for another cause", refuse("The env differs."), false, []string{"go", "test", "./..."}, func(*testing.T, *moveRig) {}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newMoveRig(t, c.post)
 			r.stub.full.Store(c.full)
-			id := r.request(t, r.dir, false, "go", c.argv, "./...").Run.ID
+			id := r.request(t, r.dir, false, c.argv...).Run.ID
 			r.queued(t, 1)
 			waitFor(t, func() bool { return r.stub.postCount() == c.posts })
 			c.then(t, r)
