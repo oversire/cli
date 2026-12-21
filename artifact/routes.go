@@ -35,6 +35,8 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "POST /v1/artifacts/pull", Access: server.HostOnly, Handle: s.pullRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shared", Access: server.Member, Handle: s.sharedRoute},
 		{Pattern: "POST /v1/artifacts/{id}/tickets", Access: server.Member, Handle: s.ticketsRoute},
+		{Pattern: "GET /v1/artifacts/{id}/session", Access: server.Member, Handle: s.sessionRoute},
+		{Pattern: "POST /v1/artifacts/{id}/session", Access: server.Member, Handle: s.setSessionRoute},
 		{Pattern: "POST /v1/artifacts/{id}/systems", Access: server.HostOnly, Handle: s.installRoute},
 		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: s.settingsGet},
 		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
@@ -252,6 +254,41 @@ func (s *Service) ticketsRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, row)
 }
 
+// sessionRoute answers GET /v1/artifacts/{id}/session: the link of the artifact, the links
+// before it and the sessions that a person can pick.
+func (s *Service) sessionRoute(w http.ResponseWriter, r *http.Request) {
+	page, err := s.SessionPage(r.PathValue("id"))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
+// setSessionRoute answers POST /v1/artifacts/{id}/session. The actor is the agent of the agent
+// header, else a person. The cause is here for the session of the caller, clear for a clear, app
+// for the app, and set for the rest.
+func (s *Service) setSessionRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactSessionSet
+	if !server.Decode(w, r, maxPutBody, "artifact session: ", &in) {
+		return
+	}
+	a := exportActor(r, s.machine)
+	cause := "set"
+	switch {
+	case in.Here != nil:
+		cause = "here"
+	case strings.HasPrefix(a.Via, "app@"):
+		cause = "app"
+	}
+	page, err := s.SetSession(r.Context(), r.PathValue("id"), in, a, cause)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
 func (s *Service) targetsGet(w http.ResponseWriter, _ *http.Request) {
 	server.WriteJSON(w, http.StatusOK, s.Targets())
 }
@@ -273,8 +310,8 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, the share and snapshot calls of its owner page, the share links of a share reader,
-// and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share, snapshot and session calls of its owner page, the share links of a share
+// reader, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -287,10 +324,76 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("POST /artifacts/{token}/shares", s.webShareNewRoute)
 	mux.HandleFunc("POST /artifacts/{token}/shares/{share}/revoke", s.webShareRevokeRoute)
 	mux.HandleFunc("POST /artifacts/{token}/snapshot", s.webSnapshotRoute)
+	mux.HandleFunc("GET /artifacts/{token}/session", s.webSessionRoute)
+	mux.HandleFunc("GET /artifacts/{token}/session/sessions", s.webSessionsRoute)
+	mux.HandleFunc("POST /artifacts/{token}/session", s.webSetSessionRoute)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	mux.Handle("/", s.host.Handler())
 	return mux
+}
+
+// webSessionRoute answers GET /artifacts/{token}/session for the session chip of the owner
+// page. The link token is the right to read the link, as it is the right to see the page.
+func (s *Service) webSessionRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, hostSessionLink(s.links.view(rec.Session)))
+}
+
+// webSessionsRoute answers GET /artifacts/{token}/session/sessions: the sessions that a person
+// can pick in the session chip of the owner page.
+func (s *Service) webSessionsRoute(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.book.ByToken(r.PathValue("token")); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	c := s.links.candidates()
+	list := make([]artifacts.HostAgentSession, len(c))
+	for i, v := range c {
+		list[i] = hostAgentSession(v)
+	}
+	server.WriteJSON(w, http.StatusOK, artifacts.HostSessionList{Sessions: list})
+}
+
+// webSetSessionRoute answers POST /artifacts/{token}/session from the session chip of the owner
+// page: a session id links the artifact to that session, and an empty id clears the link. The
+// person of the browser is the actor. An error is {error: {code, message}}.
+func (s *Service) webSetSessionRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var set artifacts.HostSessionSet
+	if !server.Decode(w, r, maxPutBody, "artifact session: ", &set) {
+		return
+	}
+	in := wire.ArtifactSessionSet{Session: set.Session, Clear: set.Session == ""}
+	page, err := s.SetSession(r.Context(), rec.ID, in, Actor{Type: wire.ActorHuman, Name: "browser", Via: "web"}, "web")
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, hostSessionLink(page.Link))
+}
+
+// hostSessionLink and hostAgentSession change the wire types of a link to the types of the
+// library that its host page reads.
+func hostSessionLink(v wire.ArtifactSessionLink) artifacts.HostSessionLink {
+	l := artifacts.HostSessionLink{State: artifacts.HostSessionState(v.State), Reason: v.Reason}
+	if v.Session != nil {
+		s := hostAgentSession(*v.Session)
+		l.Session = &s
+	}
+	return l
+}
+
+func hostAgentSession(v wire.ArtifactSession) artifacts.HostAgentSession {
+	return artifacts.HostAgentSession{ID: v.ID, Agent: v.Harness, Title: v.Title, Folder: v.Folder, LastTurn: v.LastTurn}
 }
 
 // pageView is what a host page shows. Draft frames the draft folder as version 1 of its id;
@@ -342,11 +445,12 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 	w.Header().Set("Cache-Control", "no-store")
 	opts := artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
 	if viewer == "owner" {
-		// The owner page gets the version picker and the Share popover.
+		// The owner page gets the version picker, the Share popover and the session chip.
 		tl := s.timeline(rec)
 		opts.Timeline, opts.Follow = &tl, v.Follow
 		opts.VersionURL, opts.LatestURL, opts.Snapshot = base+"/v/{n}", base, base+"/snapshot"
 		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: latestVersion(rec), Scopes: s.hostScopes()}
+		opts.Session = &artifacts.HostSession{URL: base + "/session"}
 	}
 	return s.host.ServeHost(w, r, cap, opts)
 }

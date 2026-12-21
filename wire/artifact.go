@@ -393,6 +393,18 @@ type ArtifactLinkNote struct {
 	Link   ArtifactSessionLink `json:"link"`
 }
 
+// The results of an ArtifactLinkNote: the call made the link, the link already names the session
+// of the caller, a live or queued link names another session, or the call makes no link.
+const (
+	ArtifactLinkLinked = "linked"
+	ArtifactLinkSame   = "same"
+	ArtifactLinkOther  = "other"
+	ArtifactLinkNone   = "none"
+)
+
+// Linked tells if a note says that the call made the link. A nil note says no.
+func (n *ArtifactLinkNote) Linked() bool { return n != nil && n.Result == ArtifactLinkLinked }
+
 // SessionAccount is the Claude account of a Claude session.
 type SessionAccount struct {
 	Session string    `json:"session"`

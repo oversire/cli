@@ -136,13 +136,20 @@ func TestPutClaudeUnknownSessionUnchecked(t *testing.T) {
 	}
 }
 
+// TestPutClaudeNoSessionWaits: a put with no Claude session waits for the next Claude session. The
+// caller of the link is not a Claude session: it links the artifact and changes nothing else.
 func TestPutClaudeNoSessionWaits(t *testing.T) {
 	e := newEnv(t, 0)
 	e.svc.accounts = fakeAccounts{"h1": "btd"}
-	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Harness: "codex"})
+	e.bookSession("cli:oc1", wire.RuntimeCLI, "opencode", "oc1", wire.PhaseWorking, "", 0)
+	ans := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", To: "claude:btd", Harness: "codex",
+		Caller: &wire.MergeCaller{HarnessSession: "oc1", Harness: "opencode"}})
 	n := ans.Next
 	if n.Next != "waiting" || n.Reason != "No Claude session runs this put. Run oversire artifact pending in a Claude session." || n.Stored != "v1" || len(n.Files) != 0 {
 		t.Fatalf("next %+v", n)
+	}
+	if !ans.SessionLink.Linked() || ans.SessionLink.Link.Session.ID != "cli:oc1" {
+		t.Fatalf("note %+v", ans.SessionLink)
 	}
 	if ans.Artifact.Copy.State != wire.ArtifactWaiting || ans.Artifact.Copy.Reason != "No Claude session runs this put." {
 		t.Fatalf("copy %+v", ans.Artifact.Copy)

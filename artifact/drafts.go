@@ -216,7 +216,8 @@ func (s *Service) draftInfo(id string) *wire.ArtifactDraft {
 
 // New makes an artifact, its draft folder and its link token. Live is the stable link, which
 // shows the newest state. With a kind, Scaffold writes the starter files of that kind into the
-// draft. It writes artifact.created and sends the frame.
+// draft. A caller links the artifact to the session of the caller, as Put does. It writes
+// artifact.created and sends the frame.
 // Errors: Conflict for a taken name; Invalid for a bad or reserved name, a bad ticket or an
 // unknown kind; I/O errors.
 func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
@@ -276,12 +277,16 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 			rec.Starter = sum
 		}
 	}
-	if err := s.book.Put(rec); err != nil {
-		return wire.ArtifactCreated{}, err
-	}
 	actorType, actor := wire.ActorHuman, "you"
 	if in.Agent != "" {
 		actorType, actor = wire.ActorAgent, in.Agent
+	}
+	prev, note := s.autoLink(&rec, in.Caller, actor, "new")
+	if err := s.book.Put(rec); err != nil {
+		return wire.ArtifactCreated{}, err
+	}
+	if note.Linked() {
+		s.linkEvent(ctx, rec, prev, Actor{Type: actorType, Name: actor, Via: "cli"})
 	}
 	created := map[string]any{"id": rec.ID, "name": rec.Name}
 	if in.Kind != "" {
@@ -301,7 +306,7 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 		rec = updated
 	}
 	s.changed(rec)
-	return wire.ArtifactCreated{Artifact: s.row(rec), Draft: dir, Live: s.stableLocal(rec)}, nil
+	return wire.ArtifactCreated{Artifact: s.row(rec), Draft: dir, Live: s.stableLocal(rec), SessionLink: note}, nil
 }
 
 // putRef gives the reference that a put without a folder names: the id, else the name.
