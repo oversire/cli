@@ -243,6 +243,7 @@ func (l *Ledger) rebuild(now time.Time) {
 		accounts = append(accounts, l.mergeRows(rows, now, used))
 	}
 	maps.DeleteFunc(l.st.History, func(k string, _ window) bool { return !used[k] })
+	accounts = foldZAI(accounts)
 	slices.SortFunc(accounts, func(a, b wire.AgentAccount) int {
 		return cmp.Or(cmp.Compare(b.Level.Rank(), a.Level.Rank()), cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.ID, b.ID))
 	})
@@ -286,10 +287,7 @@ func (l *Ledger) mergeRows(rows []wire.AgentAccount, now time.Time, used map[str
 			}
 		}
 	}
-	slices.SortFunc(acc.Origins, func(a, b wire.AgentAccountOrigin) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Home, b.Home),
-			cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Key, b.Key))
-	})
+	slices.SortFunc(acc.Origins, compareOrigins)
 	slices.Sort(acc.Machines)
 	if limits == nil {
 		return acc
@@ -313,6 +311,11 @@ func (l *Ledger) mergeRows(rows []wire.AgentAccount, now time.Time, used map[str
 	acc.Limits = &wire.AgentLimits{Rejected: limits.Limits.Rejected, Windows: windows}
 	acc.Level = level
 	return acc
+}
+
+func compareOrigins(a, b wire.AgentAccountOrigin) int {
+	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Home, b.Home),
+		cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Key, b.Key))
 }
 
 // windows gives the windows of a, or one window "rejected" for a refused call with no window.

@@ -64,6 +64,7 @@ import (
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
+	"github.com/oversire/cli/zaiquota"
 )
 
 // spoolInterval is how often the daemon reads the hook spool.
@@ -106,7 +107,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if logins != nil {
 		local.OnVisorEvent(logins.Tap)
 	}
-	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: logins, Sessions: book, Log: c.log})
+	zai := zaiquota.New(nil)
+	var bookLogins agentaccount.Logins
+	if logins != nil {
+		bookLogins = agentaccount.NewZAILogins(logins, zai, agentaccount.OpenCodeAuthFile())
+	}
+	accBook := agentaccount.NewBook(agentaccount.BookOptions{Machine: cfg.Machine(), Logins: bookLogins, Sessions: book, Log: c.log})
 	linker := agentaccount.NewLinker(book, accBook, local.SessionAccounts(), c.log)
 	book.OnSend(func(s wire.DaemonSession, action string, at time.Time) {
 		sessionRows.OnSend(s, action, at)
@@ -251,7 +257,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	selfMachine := func() string { return store.Self().Machine }
 	accDefs := agentaccount.NewDefs(oplog, secretValues, accLedger, capt, device, time.Now).WithChecks(accSecrets, accRoutes, selfMachine)
 	accLedger.SetDefined(accDefs)
-	accSecrets.WithDefs(accDefs)
+	accSecrets.WithDefs(accDefs).WithQuotas(zai)
 	agentCatalog := agents.NewCatalog(oplog, accDefs, capt, device, time.Now).WithSessions(book).WithTests(runner, book, store, linker.Kick)
 	pricesBook := prices.NewBook(oplog, accDefs, agentCatalog, rows, accLedger, capt, func() *time.Location { return time.Local }, time.Now, device)
 	bindings := binding.NewIndex(cfg.Machine(), c.log)
