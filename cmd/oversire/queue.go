@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,11 +20,14 @@ const queueUsage = `usage:
   oversire queue move KEY [--by N]
   oversire queue start KEY [--root DIR]
   oversire queue slots P N
+  oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
 Each command takes --json, --harness H and --session ID.
 move gives the steps: -1 (the default) is one up, 1 is one down.
 start runs the entry now, also when no slot is free. --root sets the Orca workspace of a project that has none.
 slots sets how many sessions of project P run at a time (1 to 4).
-A human runs start and slots. An agent gets a refusal.
+rules sets the queue rules of project P. --start is when the next item of the lane starts: it wins over the start condition of each entry.
+--after-plan is what happens to a plan that passes its review: ship goes on to Ship, stop waits for you. Give at least one.
+A human runs start, slots and rules. An agent gets a refusal.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const planUsage = `usage:
@@ -42,6 +46,8 @@ const queueHelp = `  oversire queue ls [--project P] [--json]             list t
   oversire queue move KEY [--by N]                     move an entry up (-1) or down (1) in its lane
   oversire queue start KEY [--root DIR]                start an entry now (a human only)
   oversire queue slots P N                             set the sessions of a project that run at a time (a human only)
+  oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
+                                                      set when the next item starts and what a reviewed plan does (a human only)
 `
 
 const planHelp = `  oversire plan ls [--json]                            list the open Planner changes with their line numbers
@@ -54,14 +60,14 @@ func init() {
 	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
 }
 
-// queue runs `oversire queue <ls|add|rm|move|start|slots>`.
+// queue runs `oversire queue <ls|add|rm|move|start|slots|rules>`.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(queueUsage)}
 	}
 	sub := args[0]
 	f := newAppFlags("queue " + sub)
-	var runbook, root string
+	var runbook, root, start, afterPlan string
 	by := -1
 	switch sub {
 	case "add":
@@ -70,6 +76,9 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 		f.fs.IntVar(&by, "by", -1, "the steps: -1 is one up, 1 is one down")
 	case "start":
 		f.fs.StringVar(&root, "root", "", "the Orca workspace path of a project that has none")
+	case "rules":
+		f.fs.StringVar(&start, "start", "", "when the next item starts: slot, ci, done or tonight")
+		f.fs.StringVar(&afterPlan, "after-plan", "", "what happens to a plan that passes its review: ship or stop")
 	case "ls", "rm", "slots":
 	default:
 		return f.usage(queueUsage, fmt.Errorf("unknown queue command %q", sub))
@@ -107,6 +116,34 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			return f.usage(queueUsage, errors.New("N is a number from 1 to 4"))
 		}
 		action, a["project"], a["slots"] = "queue.setSlots", p, n
+	case "rules":
+		if len(pos) != 1 {
+			return f.usage(queueUsage, nil)
+		}
+		p, err := ticket.NormalProject(pos[0])
+		if err != nil {
+			return f.usage(queueUsage, err)
+		}
+		given := map[string]bool{}
+		f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+		if !given["start"] && !given["after-plan"] {
+			return f.usage(queueUsage, errors.New("give --start or --after-plan"))
+		}
+		if given["start"] {
+			// The app knows the condition as ciPassed.
+			when, ok := map[string]string{"slot": "slot", "ci": "ciPassed", "done": "done", "tonight": "tonight"}[start]
+			if !ok {
+				return f.usage(queueUsage, errors.New("--start takes slot, ci, done or tonight"))
+			}
+			a["startWhen"] = when
+		}
+		if given["after-plan"] {
+			if afterPlan != "ship" && afterPlan != "stop" {
+				return f.usage(queueUsage, errors.New("--after-plan takes ship or stop"))
+			}
+			a["afterPlan"] = afterPlan
+		}
+		action, a["project"] = "queue.setRules", p
 	default:
 		if len(pos) != 1 {
 			return f.usage(queueUsage, nil)
