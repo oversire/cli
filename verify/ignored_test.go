@@ -193,6 +193,29 @@ func TestPackFilesAddsIgnoredFiles(t *testing.T) {
 	}
 }
 
+func TestPackFilesSkipsOutsideNodeModules(t *testing.T) {
+	src := repo(t)
+	for name, target := range map[string]string{"node_modules": "../deps", "other": "../deps", "web/node_modules": "../a.txt"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(src, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(src, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	b := newNode(t, "mba", newLateServer(t), &fakeGroup{self: "mba", home: "mba"}, newFakeRunner(), NewGit(), nil).b
+	p, err := b.packFiles(context.Background(), src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(p)
+	names, _, _ := tarNames(t, p)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"other", "web/node_modules"}) {
+		t.Fatalf("%v", names)
+	}
+}
+
 // ignoredTar is a tar with ignored files that carry the ignored mark.
 func ignoredTar(t *testing.T, files map[string]string) []byte {
 	t.Helper()

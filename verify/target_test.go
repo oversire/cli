@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -849,6 +850,91 @@ func (r *targetRig) sendLinkFiles(t *testing.T, id, link string, body []byte) in
 }
 
 func (r *targetRig) slots() string { return filepath.Join(r.n.dir, "target", "slots", "o", "r") }
+
+func TestSlotDropsStaleLocks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lock func(r *targetRig, gitDir string) string
+		age  time.Duration
+		back bool
+	}{
+		{"index.lock in the slot", func(_ *targetRig, dir string) string { return filepath.Join(dir, "index.lock") }, 0, false},
+		{"old ref lock", func(r *targetRig, _ string) string { return filepath.Join(r.bare(), "refs/heads/main.lock") }, time.Hour, false},
+		{"new ref lock", func(r *targetRig, _ string) string { return filepath.Join(r.bare(), "refs/heads/main.lock") }, 0, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTargetRig(t)
+			r.pushHead(t)
+			if err := rawPush(t, r.src, r.url(), "tok-mba", r.head+":"+baseRef(hiddenPrefix+testKey)); err != nil {
+				t.Fatal(err)
+			}
+			run := func(id string) {
+				t.Helper()
+				rem := wire.VerifyRemote{Run: wire.VerifyRun{ID: id, Key: testKey, Repo: "o/r", Dir: ".", Tool: "sh", QueuedAt: time.Now()},
+					Argv: []string{"sh", "-c", "true"}, Head: r.head, Base: "main", BaseHead: r.head}
+				if code, text := r.postRemote(t, rem); code != http.StatusAccepted {
+					t.Fatalf("%d %s", code, text)
+				}
+			}
+			run("vr_warm")
+			r.finish(t, "vr_warm")
+			lock := c.lock(r, git(t, filepath.Join(r.slots(), "1"), "rev-parse", "--absolute-git-dir"))
+			write(t, filepath.Dir(lock), filepath.Base(lock), "")
+			at := time.Now().Add(-c.age)
+			if err := os.Chtimes(lock, at, at); err != nil {
+				t.Fatal(err)
+			}
+			run("vr_next")
+			if c.back {
+				r.handedBack(t, "vr_next")
+			} else if got := r.finish(t, "vr_next"); got.State != wire.VerifyPassed {
+				t.Fatalf("%+v", got)
+			}
+			if _, err := os.Stat(lock); os.IsNotExist(err) == c.back {
+				t.Fatalf("lock: %v", err)
+			}
+		})
+	}
+}
+
+// The smudge filter holds the checkout while git has index.lock.
+func TestGitCancelLeavesNoLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGTERM")
+	}
+	r := newTargetRig(t)
+	if code := r.send(t, "vr_warm", false); code != http.StatusAccepted {
+		t.Fatal(code)
+	}
+	r.finish(t, "vr_warm")
+	mark := filepath.Join(t.TempDir(), "mark")
+	git(t, r.bare(), "config", "filter.slow.smudge", "test -e '"+mark+"' || { : >'"+mark+"'; exec sleep 3; }; cat")
+	write(t, r.src, ".gitattributes", "b.txt filter=slow\n")
+	write(t, r.src, "b.txt", "other\n")
+	git(t, r.src, "add", "-A")
+	git(t, r.src, "commit", "-q", "-m", "slow")
+	r.head = git(t, r.src, "rev-parse", "HEAD")
+	gitDir := git(t, filepath.Join(r.slots(), "1"), "rev-parse", "--absolute-git-dir")
+	if code := r.send(t, "vr_cancel", false); code != http.StatusAccepted {
+		t.Fatal(code)
+	}
+	waitFor(t, func() bool { _, err := os.Stat(mark); return err == nil })
+	if err := r.n.b.Cancel("vr_cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.finish(t, "vr_cancel"); got.State != wire.VerifyCancelled {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(gitDir, "index.lock")); !os.IsNotExist(err) {
+		t.Fatalf("index.lock: %v", err)
+	}
+	if code := r.send(t, "vr_next", false); code != http.StatusAccepted {
+		t.Fatal(code)
+	}
+	if got := r.finish(t, "vr_next"); got.State != wire.VerifyPassed {
+		t.Fatalf("%+v", got)
+	}
+}
 
 func TestPushLinkToItsRef(t *testing.T) {
 	r := newTargetRig(t)

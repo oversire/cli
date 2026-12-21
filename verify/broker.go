@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/ci"
@@ -85,6 +87,7 @@ const (
 	sweepInterval = time.Second
 	expireEvery   = 30 * time.Second
 	beatEvery     = 30 * time.Second
+	offerEvery    = 10 * time.Second // then each waiting run gets a new choice of machine
 )
 
 // Broker runs the test commands of all agents on this machine. It has one queue, one run for each key and a ledger.
@@ -155,6 +158,10 @@ type liveRun struct {
 	changed    chan struct{} // closed and replaced at each log write
 	watch      stallWatch    // the stall state of the command
 	ending     bool          // finish or handBack writes the last record; no stall mark after it
+
+	movable bool        // the run waits for a slot here and can go to another machine
+	order   []string    // the placement order of the request
+	move    chan Choice // a new choice of machine; buffer of 1
 }
 
 // NewBroker makes a broker. rows, sessions, notify, home, place and outbox can be nil. With no home, the ledger is local only.
@@ -279,8 +286,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 
 	machine := ""
 	var install []wire.VerifyToolchain
-	if viaHome && b.place != nil && haveInput && in.Head != "" && b.place.ShouldPlace(ctx, pl.Place, in, req.Full) {
-		c := b.place.Pick(ctx, in, pl.Order, b.Load())
+	picked := viaHome && b.place != nil && haveInput && in.Head != "" && b.place.ShouldPlace(ctx, pl.Place, in, req.Full)
+	if picked {
+		c := b.place.Pick(ctx, in, pl.Order, b.Load(), nil)
 		machine, install = c.Machine, c.Install
 		switch {
 		case machine != "":
@@ -336,8 +344,9 @@ func (b *Broker) Request(ctx context.Context, req wire.VerifyRequest) (wire.Veri
 	rctx, cancel := context.WithCancel(b.base)
 	l := &liveRun{run: run, flight: flight, argv: argv, env: envList(req.Env, run.ID), root: root, build: build, remote: machine,
 		waiters: map[string]bool{waiter: true}, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
-	if machine != "" {
-		l.in, l.remoteEnv, l.install, l.fresh = in, b.remoteEnv(req.Env), install, req.Fresh
+	if picked {
+		l.in, l.remoteEnv, l.install, l.fresh, l.order = in, b.remoteEnv(req.Env), install, req.Fresh, pl.Order
+		l.movable, l.move = machine == "", make(chan Choice, 1)
 	}
 	b.live[run.ID] = l
 	if flight != "" {
@@ -545,29 +554,16 @@ func envList(env map[string]string, run string) []string {
 // A run for another machine goes there first. When that fails, it runs here.
 func (b *Broker) execute(ctx context.Context, l *liveRun) {
 	defer b.wg.Done()
-	if l.remote != "" {
-		err := b.runRemote(ctx, l)
-		if err == nil {
-			return
-		}
-		if ctx.Err() != nil {
-			b.end(l, wire.VerifyCancelled, nil, "")
-			return
-		}
-		b.log.Info("verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
-		b.mu.Lock()
-		l.remote, l.run.Machine, l.run.Reason, l.run.Stall = "", b.o.Machine, err.Error(), nil
-		b.mu.Unlock()
-	}
 	release := l.slot
+	var t *Ticket // nil: the target took the slot already
 	if release == nil {
-		var err error
-		if release, err = b.queue.Acquire(ctx); err != nil {
-			b.end(l, wire.VerifyCancelled, nil, "")
-			return
-		}
+		t = b.queue.Join(l.remote != "") // a held ticket keeps the place for a refused run
+		release = t.Release
 	}
 	defer release()
+	if t != nil && !b.waitSlot(ctx, l, t) {
+		return
+	}
 	// A placed run goes back to its requester. A local run ends as an error.
 	fail := func(fault, why string) {
 		if l.placed {
@@ -684,6 +680,123 @@ func (b *Broker) execute(ctx context.Context, l *liveRun) {
 		b.end(l, wire.VerifyPassed, &exit, "")
 	default:
 		b.end(l, wire.VerifyFailed, &exit, "")
+	}
+}
+
+// waitSlot waits for a slot here. It runs the run on another machine when the first choice or a new one is one.
+// false means that the run has ended.
+func (b *Broker) waitSlot(ctx context.Context, l *liveRun, t *Ticket) bool {
+	for {
+		if l.remote != "" {
+			err := b.runRemote(ctx, l)
+			if err == nil {
+				return false
+			}
+			if ctx.Err() == nil {
+				b.log.Info("verify: the run stays here", "run", l.run.ID, "machine", l.remote, "why", err)
+				b.setPlace(ctx, l, "", err.Error())
+				t.Unhold()
+				// Each other error ends the new tries, so an accepted run never goes out again.
+				b.setMovable(l, errors.Is(err, errNoFreeSlot))
+			}
+		}
+		if ctx.Err() != nil {
+			t.Release() // leave the queue before the run shows as ended
+			b.end(l, wire.VerifyCancelled, nil, "")
+			return false
+		}
+		select {
+		case <-ctx.Done():
+		case <-t.Ready():
+			if ctx.Err() == nil {
+				b.setMovable(l, false)
+				return true
+			}
+		case c := <-l.move:
+			b.setMovable(l, false)
+			if !t.Hold() {
+				continue // the slot came first
+			}
+			if !b.unchanged(ctx, l.in, l.run.Dir) {
+				t.Unhold()
+				continue
+			}
+			l.install = c.Install
+			b.setPlace(ctx, l, c.Machine, "")
+		}
+	}
+}
+
+// setMovable sets if the run can get a new choice. false drops a choice that is not read.
+func (b *Broker) setMovable(l *liveRun, movable bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l.movable = movable
+	if !movable {
+		select {
+		case <-l.move:
+		default:
+		}
+	}
+}
+
+// setPlace records that a run waits on a machine, "" for this one.
+func (b *Broker) setPlace(ctx context.Context, l *liveRun, machine, reason string) {
+	ctx = context.WithoutCancel(ctx)
+	b.mu.Lock()
+	l.remote = machine
+	l.run.Machine, l.run.Reason = cmp.Or(machine, b.o.Machine), reason
+	l.run.State, l.run.StartedAt, l.run.Stall = wire.VerifyQueued, nil, nil
+	run := l.run
+	b.mu.Unlock()
+	if err := b.ledger.Update(ctx, run); err != nil {
+		b.log.Warn("verify: cannot write the run", "run", run.ID, "err", err)
+	}
+	b.publish(ctx, run)
+	if b.notify != nil {
+		b.notify(wire.VerifyFrame{Type: "verify", Run: run.Summary()})
+	}
+	b.poke(l)
+}
+
+// unchanged tells if the files of dir are still the input of the run.
+// An old commit with new files is a wrong input for another machine.
+func (b *Broker) unchanged(ctx context.Context, in Input, dir string) bool {
+	now, err := b.keyer.Input(ctx, wire.VerifyRequest{Argv: in.Argv, Dir: dir}, b.envNames())
+	return err == nil && now.Head == in.Head && now.Tree == in.Tree && maps.Equal(now.Links, in.Links) && maps.Equal(now.Ignored, in.Ignored)
+}
+
+// offer picks a machine again for each waiting run that can move, the oldest first. One pass asks each member one time.
+func (b *Broker) offer(ctx context.Context) {
+	type waiting struct {
+		l  *liveRun
+		at time.Time
+		id string
+	}
+	var runs []waiting
+	b.mu.Lock()
+	for id, l := range b.live {
+		if l.movable {
+			runs = append(runs, waiting{l, l.run.QueuedAt, id})
+		}
+	}
+	b.mu.Unlock()
+	slices.SortFunc(runs, func(x, y waiting) int { return cmp.Or(x.at.Compare(y.at), cmp.Compare(x.id, y.id)) })
+	seen := loads{}
+	for _, w := range runs {
+		c := b.place.Pick(ctx, w.l.in, w.l.order, b.Load(), seen)
+		if c.Machine == "" || ctx.Err() != nil {
+			continue
+		}
+		b.mu.Lock()
+		if w.l.movable {
+			select {
+			case w.l.move <- c:
+				seen[c.Machine].load.Running++
+			default:
+			}
+		}
+		b.mu.Unlock()
 	}
 }
 
@@ -1110,7 +1223,8 @@ func (b *Broker) Run(ctx context.Context) error {
 	}
 	tick := time.NewTicker(sweepInterval)
 	defer tick.Stop()
-	var pruned, expired, watched time.Time
+	var pruned, expired, watched, offered time.Time
+	var offering atomic.Bool // the load calls must not stop the sweep
 	for {
 		select {
 		case <-ctx.Done():
@@ -1126,6 +1240,15 @@ func (b *Broker) Run(ctx context.Context) error {
 			if now.Sub(watched) >= stallEvery {
 				watched = now
 				b.watchStalls(ctx)
+			}
+			if now.Sub(offered) >= offerEvery && offering.CompareAndSwap(false, true) {
+				offered = now
+				b.wg.Add(1)
+				go func() {
+					defer b.wg.Done()
+					defer offering.Store(false)
+					b.offer(ctx)
+				}()
 			}
 			if now.Sub(pruned) >= time.Hour {
 				pruned = now
