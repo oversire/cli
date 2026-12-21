@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,9 +13,11 @@ func init() {
 	coverAction("queue.list", "queue ls")
 	coverAction("queue.add", "queue add")
 	coverAction("queue.remove", "queue rm")
+	coverAction("queue.pin", "queue pin")
 	coverAction("queue.move", "queue move")
 	coverAction("queue.start", "queue start")
 	coverAction("queue.setSlots", "queue slots")
+	coverAction("queue.setRules", "queue rules")
 	coverAction("plan.list", "plan ls")
 	coverAction("plan.accept", "plan accept")
 	coverAction("plan.dismiss", "plan dismiss")
@@ -59,6 +62,82 @@ func TestQueueAddMove(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1089: queue add takes many keys. The app gets them as `keys`, in the given order.
+func TestQueueAddManyKeys(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-2, SLING-3 and SLING-1 are in the queue of SLING with Ship.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-2", "--runbook", "ship", "SLING-3", "SLING-1"}); err != nil {
+		t.Fatal(err)
+	}
+	last := app.last(t)
+	if last.Action != "queue.add" || string(last.Args) != `{"keys":["SLING-2","SLING-3","SLING-1"],"runbook":"ship"}` {
+		t.Fatal(last, string(last.Args))
+	}
+	keys, _ := app.args(t)["keys"].([]any)
+	if len(keys) != 3 || keys[0] != "SLING-2" || keys[1] != "SLING-3" || keys[2] != "SLING-1" {
+		t.Fatal(app.args(t))
+	}
+	if _, ok := app.args(t)["key"]; ok {
+		t.Fatal("many keys send no key", app.args(t))
+	}
+	if !strings.Contains(out.String(), "are in the queue of SLING with Ship.") {
+		t.Fatal(out)
+	}
+	// An agent can add many keys: the call goes with its name.
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "SLING-1", "SLING-2", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Agent != "claude s1" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "add"}, {"queue", "add", "SLING-1", "nokey"}, {"queue", "add", "SLING-1", "--runbook"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
+// OVERSIRE-1089: one key still goes as `key`, as an app before OVERSIRE-1089 needs.
+func TestQueueAddOneKeySendsKey(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-1 is in the queue of SLING.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "add", "sling-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.last(t); last.Action != "queue.add" || string(last.Args) != `{"key":"SLING-1"}` {
+		t.Fatal(last, string(last.Args))
+	}
+}
+
+// OVERSIRE-1089: only add takes many keys. rm, pin, move and start take one.
+func TestQueueRmTakesOneKey(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-1 is out of the queue.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "rm", "sling-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if last := app.last(t); last.Action != "queue.remove" || string(last.Args) != `{"key":"SLING-1"}` {
+		t.Fatal(last, string(last.Args))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "rm", "SLING-1", "SLING-2"}, {"queue", "rm"}, {"queue", "pin", "SLING-1", "SLING-2"},
+		{"queue", "move", "SLING-1", "SLING-2"}, {"queue", "start", "SLING-1", "SLING-2"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+}
+
 func TestQueueLs(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
@@ -74,6 +153,75 @@ func TestQueueLs(t *testing.T) {
 	for _, want := range []string{"SLING: 3 slots, running: SLING-1", "SLING-3", "Waits for SLING-1", "Open plan changes: s1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+}
+
+// OVERSIRE-1091: queue pin puts an item at the top of the queue of its project. --off removes the pin.
+func TestQueuePin(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-3 is first in the queue of SLING.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "sling-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.pin" || string(app.last(t).Args) != `{"key":"SLING-3"}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	if !strings.Contains(out.String(), "is first in the queue") {
+		t.Fatal(out)
+	}
+	answerWith(app, wire.AppCallOK, "SLING-3 is not pinned.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "--off", "SLING-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.pin" || string(app.last(t).Args) != `{"key":"SLING-3","off":true}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	// An agent can pin: the call goes with its name.
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "SLING-3", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Agent != "claude s1" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "pin"}, {"queue", "pin", "nokey"}, {"queue", "pin", "A-1", "A-2"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	// A move of an entry with no pin gets the hint of the app.
+	answerWith(app, wire.AppCallNotAllowed, "SLING-3 follows the map order. Pin it first: oversire queue pin SLING-3.", "")
+	err := c.dispatch(context.Background(), []string{"queue", "move", "SLING-3"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Pin it first: oversire queue pin SLING-3.") {
+		t.Fatal(err, out)
+	}
+}
+
+// OVERSIRE-1091: the table of a lane shows the pin of an entry and why it has its place.
+func TestQueueListPrintsPinAndWhy(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "3 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":[],"startWhen":"slot","afterPlan":"ship",
+		"pins":["SLING-5","SLING-2"],"ready":["SLING-2"],"entries":[
+		{"key":"SLING-2","title":"Store schema","condition":"slot","source":"you","pinned":true,"why":"pinned"},
+		{"key":"SLING-1","title":"Fix sync","condition":"slot","source":"you","pinned":false,"why":"critical"},
+		{"key":"SLING-3","title":"Docs","condition":"slot","source":"label","pinned":false,"why":"slack 4 d"}]}],"plans":[]}`)
+	if err := c.dispatch(context.Background(), []string{"queue", "ls", "--project", "sling"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"KEY", "PIN", "WHY", "Pins: SLING-5 SLING-2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+	for _, row := range []string{`SLING-2\s+2\s+pinned`, `SLING-1\s+-\s+critical`, `SLING-3\s+-\s+slack 4 d`} {
+		if !regexp.MustCompile(row).MatchString(out.String()) {
+			t.Fatalf("no %q in %q", row, out)
 		}
 	}
 }
@@ -109,6 +257,53 @@ func TestQueueSlotsHumanOnly(t *testing.T) {
 		t.Fatal(err, app.last(t))
 	}
 	_ = out
+}
+
+// OVERSIRE-1092: queue rules sets the start rule and the plan review rule of a project.
+func TestQueueRules(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING starts the next item after the one above passes CI. A plan that passes its review goes on to Ship.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "ci"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.setRules" || string(app.last(t).Args) != `{"project":"SLING","startWhen":"ciPassed"}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	if !strings.Contains(out.String(), "after the one above passes CI") {
+		t.Fatal(out)
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "--after-plan", "stop", "SLING", "--start", "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"afterPlan":"stop","project":"SLING","startWhen":"done"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--after-plan", "ship"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"afterPlan":"ship","project":"SLING"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	n := app.count()
+	for _, bad := range [][]string{
+		{"queue", "rules", "sling"}, {"queue", "rules", "sling", "--start", "later"}, {"queue", "rules", "sling", "--start", ""},
+		{"queue", "rules", "sling", "--after-plan", "maybe"}, {"queue", "rules", "sling", "--after-plan", ""}, {"queue", "rules"},
+		{"queue", "rules", "SLING", "OTHER"}, {"queue", "rules", "s-l-i-n-g", "--start", "slot"},
+	} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	// The app refuses an agent call.
+	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.setRules. Ask the user to run it.", "")
+	err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "slot", "--harness", "claude", "--session", "s1"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run") || app.last(t).Agent != "claude s1" {
+		t.Fatal(err, app.last(t))
+	}
 }
 
 func TestPlanAcceptDrop(t *testing.T) {

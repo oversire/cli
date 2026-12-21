@@ -71,7 +71,7 @@ func TestInstallListsDelegate(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
-	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|", "Bash(oversire worker:*)", "Bash(oversire ticket:*)"} {
+	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|", "Bash(oversire worker:*)", "Bash(oversire ticket:*)", "Bash(oversire autopilot:*)"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("no %q in\n%s", want, b)
 		}
@@ -84,7 +84,7 @@ func TestInstallListsShip(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
-	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|ship|done|groom|sweep", "ship OVERSIRE-12"} {
+	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot [KEY, PROJECT or text]", "ship OVERSIRE-12", "autopilot <PROJECT>", "auto mode, work on this project", "pause autopilot"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("no %q in\n%s", want, b)
 		}

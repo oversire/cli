@@ -1,0 +1,804 @@
+{
+  "id": "196cc60d-7865-4b1b-b5cd-986ade10eb16",
+  "ok": true,
+  "result": {
+    "agent": "opencode",
+    "origin": "probe",
+    "models": [
+      {
+        "id": "anthropic/claude-fable-5",
+        "label": "Anthropic / Claude Fable 5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-fable-5-1",
+        "label": "Anthropic / Claude Fable 5.1",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-fable-5-2",
+        "label": "Anthropic / Claude Fable 5.2",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-fable-5-2-fast",
+        "label": "Anthropic / Claude Fable 5.2 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-haiku-4-5-20251001",
+        "label": "Anthropic / Claude Haiku 4.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-haiku-4-5",
+        "label": "Anthropic / Claude Haiku 4.5 (latest)",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-haiku-5-5",
+        "label": "Anthropic / Claude Haiku 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-4-6",
+        "label": "Anthropic / Claude Opus 4.6",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-4-7",
+        "label": "Anthropic / Claude Opus 4.7",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-4-8",
+        "label": "Anthropic / Claude Opus 4.8",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-5",
+        "label": "Anthropic / Claude Opus 5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-5-fast",
+        "label": "Anthropic / Claude Opus 5 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-5-5",
+        "label": "Anthropic / Claude Opus 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-opus-5-5-fast",
+        "label": "Anthropic / Claude Opus 5.5 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-sonnet-4-6",
+        "label": "Anthropic / Claude Sonnet 4.6",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-sonnet-5",
+        "label": "Anthropic / Claude Sonnet 5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "anthropic/claude-sonnet-5-5",
+        "label": "Anthropic / Claude Sonnet 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/amazon-ergo-1.0",
+        "label": "OpenCode API / Amazon Ergo 1.0",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/big-pickle",
+        "label": "OpenCode API / Big Pickle",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/claude-fable-5-1",
+        "label": "OpenCode API / Claude Fable 5.1",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/claude-fable-5-2",
+        "label": "OpenCode API / Claude Fable 5.2",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/claude-haiku-5-5",
+        "label": "OpenCode API / Claude Haiku 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/claude-opus-5-5",
+        "label": "OpenCode API / Claude Opus 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/claude-sonnet-5-5",
+        "label": "OpenCode API / Claude Sonnet 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/deepseek-v4.1-flash",
+        "label": "OpenCode API / DeepSeek V4.1 Flash 1214",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/deepseek-v4.1-flash-fast",
+        "label": "OpenCode API / DeepSeek V4.1 Flash 1214 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/deepseek-v4.1-flash-free",
+        "label": "OpenCode API / DeepSeek V4.1 Flash 1214 Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/deepseek-v4.1-flash-ultra-fast",
+        "label": "OpenCode API / DeepSeek V4.1 Flash 1214 Ultra Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/flint-v1.1-free",
+        "label": "OpenCode API / Flint 1.1 Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gemini-4-argon",
+        "label": "OpenCode API / Gemini 4 Argon",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gemini-4-carbon",
+        "label": "OpenCode API / Gemini 4 Carbon",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gemini-4-hydrogen",
+        "label": "OpenCode API / Gemini 4 Hydrogen",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gemini-4-neon",
+        "label": "OpenCode API / Gemini 4 Neon",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gemini-helium",
+        "label": "OpenCode API / Gemini Helium",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/glm-5.3",
+        "label": "OpenCode API / GLM-5.3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/glm-5.3-fast",
+        "label": "OpenCode API / GLM-5.3 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/glm-5.3-flash",
+        "label": "OpenCode API / GLM-5.3-Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gpt-6-astra",
+        "label": "OpenCode API / GPT-6 Astra",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gpt-6.1-sol",
+        "label": "OpenCode API / GPT-6.1 Sol",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gpt-6.2-astra",
+        "label": "OpenCode API / GPT-6.2 Astra",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gpt-6.2-sol",
+        "label": "OpenCode API / GPT-6.2 Sol",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/gpt-6.3-astra",
+        "label": "OpenCode API / GPT-6.3 Astra",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/grok-4.7",
+        "label": "OpenCode API / Grok 4.7",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/hy4",
+        "label": "OpenCode API / Hy4",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/hy4-flash-free",
+        "label": "OpenCode API / Hy4 flash Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/iceman-free",
+        "label": "OpenCode API / Iceman Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/kimi-k3",
+        "label": "OpenCode API / Kimi K3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/kimi-k3.1-pro",
+        "label": "OpenCode API / Kimi K3.1 Pro",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/kimi-k3.1-pro-fast",
+        "label": "OpenCode API / Kimi K3.1 Pro Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/mimo-v2.6-flash-free",
+        "label": "OpenCode API / MiMo-V2.6-Flash Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/minimax-m3.1-flash",
+        "label": "OpenCode API / MiniMax M3.1 Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/minimax-m3",
+        "label": "OpenCode API / MiniMax-M3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/mistral-large-4",
+        "label": "OpenCode API / Mistral Large 4",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/muse-ember-1.0",
+        "label": "OpenCode API / Muse Ember 1.0",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/muse-ember-1.1",
+        "label": "OpenCode API / Muse Ember 1.1",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/muse-ember-1.1-free",
+        "label": "OpenCode API / Muse Ember 1.1 Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/muse-spark-1.3",
+        "label": "OpenCode API / Muse Spark 1.3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/muse-wonder-1.0",
+        "label": "OpenCode API / Muse Wonder",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/nemotron-3.5-lightning-free",
+        "label": "OpenCode API / Nemotron 3.5 Lightning Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/nemotron-3.5-super-vl",
+        "label": "OpenCode API / Nemotron 3.5 Super VL",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/nemotron-3.5-super-vl-free",
+        "label": "OpenCode API / Nemotron 3.5 Super VL Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/qwen3.6-plus",
+        "label": "OpenCode API / Qwen3.6 Plus",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/qwen3.8-flash",
+        "label": "OpenCode API / Qwen3.8 Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/qwen3.8-max",
+        "label": "OpenCode API / Qwen3.8 Max",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/qwen3.8-omni-flash",
+        "label": "OpenCode API / Qwen3.8 Omni Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode/subq-savant-1.4-free",
+        "label": "OpenCode API / SubQ Savant 1.4 Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/beam-contributor",
+        "label": "OpenCode Go / Beam Contributor",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/claude-haiku-5-5",
+        "label": "OpenCode Go / Claude Haiku 5.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/deepseek-v4-pro",
+        "label": "OpenCode Go / DeepSeek V4 Pro",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/deepseek-v4.1-flash",
+        "label": "OpenCode Go / DeepSeek V4.1 Flash 1214",
+        "isDefault": false,
+        "efforts": [
+          {
+            "value": "low",
+            "label": "Low"
+          },
+          {
+            "value": "high",
+            "label": "High"
+          },
+          {
+            "value": "max",
+            "label": "Max"
+          },
+          {
+            "value": "default",
+            "label": "Default"
+          }
+        ]
+      },
+      {
+        "id": "opencode-go/deepseek-v4.1-flash-fast",
+        "label": "OpenCode Go / DeepSeek V4.1 Flash 1214 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/gemini-4-argon",
+        "label": "OpenCode Go / Gemini 4 Argon",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/glm-5.3",
+        "label": "OpenCode Go / GLM-5.3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/glm-5.3-fast",
+        "label": "OpenCode Go / GLM-5.3 Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/glm-5.3-flash",
+        "label": "OpenCode Go / GLM-5.3-Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/glm-5.4",
+        "label": "OpenCode Go / GLM-5.4",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/gpt-5.6-luna",
+        "label": "OpenCode Go / GPT-5.6 Luna",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/gpt-6-luna",
+        "label": "OpenCode Go / GPT-6 Luna",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/grok-4.7",
+        "label": "OpenCode Go / Grok 4.7",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/hy4",
+        "label": "OpenCode Go / Hy4",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/hy4-flash",
+        "label": "OpenCode Go / Hy4 flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/iceman-contributor-free",
+        "label": "OpenCode Go / Iceman Contributor Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/kimi-k3",
+        "label": "OpenCode Go / Kimi K3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/kimi-k3.1-pro",
+        "label": "OpenCode Go / Kimi K3.1 Pro",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/kimi-k3.1-pro-fast",
+        "label": "OpenCode Go / Kimi K3.1 Pro Fast",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/longcat-2.5",
+        "label": "OpenCode Go / LongCat-2.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/mimo-v2.6-flash",
+        "label": "OpenCode Go / MiMo-V2.6-Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/mimo-v2.6-pro",
+        "label": "OpenCode Go / MiMo-V2.6-Pro",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/minimax-m3.1-flash",
+        "label": "OpenCode Go / MiniMax M3.1 Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/minimax-m4",
+        "label": "OpenCode Go / MiniMax M4",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/minimax-m3",
+        "label": "OpenCode Go / MiniMax-M3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/muse-ember-1.1",
+        "label": "OpenCode Go / Muse Ember 1.1",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/qwen3.7-plus",
+        "label": "OpenCode Go / Qwen3.7 Plus",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/qwen3.8-flash",
+        "label": "OpenCode Go / Qwen3.8 Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/qwen3.8-max",
+        "label": "OpenCode Go / Qwen3.8 Max",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/qwen4-max",
+        "label": "OpenCode Go / Qwen4 Max",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/step-5",
+        "label": "OpenCode Go / Step 5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "opencode-go/subq-savant-1.4-free",
+        "label": "OpenCode Go / SubQ Savant 1.4 Free",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.20-0309-non-reasoning",
+        "label": "SpaceXSI / Grok 4.20 (Non-Reasoning)",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.20-0309-reasoning",
+        "label": "SpaceXSI / Grok 4.20 (Reasoning)",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.20-multi-agent-0309",
+        "label": "SpaceXSI / Grok 4.20 Multi-Agent",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.3",
+        "label": "SpaceXSI / Grok 4.3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.5",
+        "label": "SpaceXSI / Grok 4.5",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.6",
+        "label": "SpaceXSI / Grok 4.6",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "xai/grok-4.7",
+        "label": "SpaceXSI / Grok 4.7",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "zai-coding-plan/glm-5.3",
+        "label": "Z.AI Coding Plan / GLM-5.3",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "zai-coding-plan/glm-5.3-flash",
+        "label": "Z.AI Coding Plan / GLM-5.3-Flash",
+        "isDefault": false,
+        "efforts": [],
+        "effortsKnown": false
+      },
+      {
+        "id": "zai-coding-plan/glm-5.4",
+        "label": "Z.AI Coding Plan / GLM-5.4",
+        "isDefault": false,
+        "efforts": [
+          {
+            "value": "low",
+            "label": "Low"
+          },
+          {
+            "value": "high",
+            "label": "High"
+          },
+          {
+            "value": "max",
+            "label": "Max"
+          },
+          {
+            "value": "default",
+            "label": "Default"
+          }
+        ]
+      }
+    ],
+    "fetchedAt": 1797817069434,
+    "listingNamesConfiguredModel": false,
+    "modelsDifferByWorkspace": true
+  },
+  "_meta": {
+    "runtimeId": "71622551-2aee-49eb-9411-00c8c889282e"
+  }
+}

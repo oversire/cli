@@ -1,12 +1,16 @@
 package runbook
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -111,6 +115,112 @@ func TestValidateStart(t *testing.T) {
 	data, _ := json.Marshal(Problem{Text: "x"})
 	if string(data) != `{"step":"","text":"x"}` {
 		t.Fatal(string(data))
+	}
+}
+
+func TestStartRefusesABadTab(t *testing.T) {
+	tab := &wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+	cases := []struct {
+		name  string
+		set   func(s *wire.RunbookStart)
+		wants []string
+	}{
+		{"tab", func(s *wire.RunbookStart) { s.Place, s.Tab, s.WorkDir = wire.PlaceTab, tab, "/r/app/.wt/oversire-341" }, nil},
+		{"workspace", func(s *wire.RunbookStart) { s.Place = wire.PlaceWorkspace }, nil},
+		{"bad place", func(s *wire.RunbookStart) { s.Place = "pane" }, []string{`The place "pane" is not tab or workspace.`}},
+		{"tab with no place", func(s *wire.RunbookStart) { s.Tab = tab }, []string{"tab and workDir need the place tab."}},
+		{"workDir with no place", func(s *wire.RunbookStart) { s.WorkDir = "/r/app/.wt/oversire-341" }, []string{"tab and workDir need the place tab."}},
+		{"tab in a workspace", func(s *wire.RunbookStart) { s.Place, s.Tab = wire.PlaceWorkspace, tab }, []string{"tab and workDir need the place tab."}},
+		{"tab place with no tab", func(s *wire.RunbookStart) { s.Place = wire.PlaceTab }, []string{"place tab needs a tab."}},
+		{"relative workDir", func(s *wire.RunbookStart) { s.Place, s.Tab, s.WorkDir = wire.PlaceTab, tab, "r/.wt/oversire-341" }, []string{"workDir is not an absolute path."}},
+		{"tab with no key", func(s *wire.RunbookStart) { s.Place, s.Tab = wire.PlaceTab, &wire.LaunchTab{Title: "DIS"} }, []string{"tab needs a key and a title."}},
+		{"tab with no title", func(s *wire.RunbookStart) { s.Place, s.Tab = wire.PlaceTab, &wire.LaunchTab{Key: "epic:e1"} }, []string{"tab needs a key and a title."}},
+	}
+	for _, c := range cases {
+		s := wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: map[string]wire.AgentLaunch{"claude": {CLI: "claude"}, "claude-max": {CLI: "claude"}}}
+		c.set(&s)
+		var got []string
+		for _, p := range validateStart(s) {
+			got = append(got, p.Text)
+		}
+		if len(got) != len(c.wants) {
+			t.Errorf("%s: %+v, want %q", c.name, got, c.wants)
+			continue
+		}
+		for i, w := range c.wants {
+			if got[i] != w {
+				t.Errorf("%s: %q, want %q", c.name, got[i], w)
+			}
+		}
+	}
+	// The engine refuses the start and tells the problems.
+	g := newRig(t, "")
+	_, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents, Place: wire.PlaceTab})
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "place tab needs a tab." {
+		t.Fatalf("start: %v %+v", err, e)
+	}
+	if g.l.count() != 0 {
+		t.Fatal("a refused start launched a step")
+	}
+}
+
+func TestStartRefusesRuntimeAgentWithCommand(t *testing.T) {
+	ok := wire.AgentLaunch{CLI: "opencode", Profile: "orca:opencode", RuntimeAgent: "opencode", Model: "opencode-go/deepseek-v4.1-flash"}
+	start := func(a wire.AgentLaunch) wire.RunbookStart {
+		return wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: map[string]wire.AgentLaunch{"claude": {CLI: "claude"}, "claude-max": a}}
+	}
+	problems := func(s wire.RunbookStart) []string {
+		var out []string
+		for _, p := range validateStart(s) {
+			out = append(out, p.Text)
+		}
+		return out
+	}
+	if got := problems(start(ok)); len(got) != 0 {
+		t.Fatalf("an agent kind with a model is valid: %+v", got)
+	}
+	// Each field that the runtime cannot use is a problem. All together are one problem.
+	set := map[string]func(*wire.AgentLaunch){
+		"command": func(a *wire.AgentLaunch) { a.Command = "opencode" },
+		"env":     func(a *wire.AgentLaunch) { a.Env = map[string]string{"K": "v"} },
+		"envSecrets": func(a *wire.AgentLaunch) {
+			a.EnvSecrets = map[string]wire.AgentSecretRef{"S": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+		},
+		"definedAccount": func(a *wire.AgentLaunch) { a.DefinedAccount = "opencode:ada" },
+	}
+	for name, f := range set {
+		a := ok
+		f(&a)
+		if want := []string{"The agent claude-max: an agent kind of the runtime takes no " + name + "."}; !slices.Equal(problems(start(a)), want) {
+			t.Errorf("%s: %+v, want %q", name, problems(start(a)), want)
+		}
+	}
+	a := ok
+	for _, f := range set {
+		f(&a)
+	}
+	want := []string{"The agent claude-max: an agent kind of the runtime takes no command, env, envSecrets, definedAccount."}
+	if got := problems(start(a)); !slices.Equal(got, want) {
+		t.Fatalf("all fields: %+v, want %q", got, want)
+	}
+	// An OverSire agent keeps its command and its account: the rule is for an agent kind of the runtime only.
+	plain := ok
+	plain.RuntimeAgent, plain.CLI, plain.Command, plain.DefinedAccount = "", "gemini", "gemini-work", "gemini:ada"
+	if got := problems(start(plain)); len(got) != 0 {
+		t.Fatalf("an OverSire agent with a command is valid: %+v", got)
+	}
+	// The engine refuses the start and tells the problem.
+	g := newRig(t, "")
+	a = ok
+	set["command"](&a)
+	_, err := g.e.Start(context.Background(), start(a))
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != server.Invalid || len(e.Problems) != 1 || e.Problems[0].Text != "The agent claude-max: an agent kind of the runtime takes no command." {
+		t.Fatalf("start: %v %+v", err, e)
+	}
+	if g.l.count() != 0 {
+		t.Fatal("a refused start launched a step")
 	}
 }
 

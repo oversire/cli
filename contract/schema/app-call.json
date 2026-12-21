@@ -236,6 +236,19 @@
       "required": ["project", "github", "missing"],
       "additionalProperties": false
     },
+    "ProjectRunbooks": {
+      "description": "The data of the app calls project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "minLength": 1 },
+        "plan": { "description": "The id of the runbook that plans an item.", "type": "string", "minLength": 1 },
+        "ship": { "description": "The id of the runbook that ships an item.", "type": "string", "minLength": 1 },
+        "noSpec": { "description": "What happens to an item with no spec: plan it first, or hold it.", "enum": ["plan", "hold"] },
+        "agent": { "description": "The agent of one session of the project.", "type": "string", "minLength": 1 }
+      },
+      "required": ["project", "noSpec"],
+      "additionalProperties": false
+    },
     "ProjectReview": {
       "description": "The data of the app call project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
       "type": "object",
@@ -266,6 +279,218 @@
         "line": { "type": "string" }
       },
       "required": ["project", "mode", "effective", "detected", "repos", "merge", "shipMerges", "cleanup", "line"],
+      "additionalProperties": false
+    },
+    "AutopilotStatus": {
+      "description": "The data of the app calls autopilot.get, autopilot.set, autopilot.pause and autopilot.resume (OVERSIRE-1097): the Autopilot switch of one project and what runs. state is on, paused or off. When state is paused, pausedBy names the pause that holds: the pause of the project (project) or the global pause (all). The global pause wins over the state of the project.",
+      "type": "object",
+      "properties": {
+        "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
+        "name": { "description": "The name of the project.", "type": "string" },
+        "state": { "description": "on: autopilot takes the ready items. paused: a pause holds, no new item starts. off: the switch is off.", "enum": ["on", "paused", "off"] },
+        "pausedBy": { "description": "Which pause holds when state is paused: the pause of the project, or the global pause.", "enum": ["project", "all"] },
+        "until": { "description": "The end of the pause that holds.", "type": "string", "format": "date-time" },
+        "allPausedUntil": { "description": "The end of the global pause, also when the project is off.", "type": "string", "format": "date-time" },
+        "since": { "description": "The time of the last turn on.", "type": "string", "format": "date-time" },
+        "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
+        "busy": { "description": "The slots in use.", "type": "integer", "minimum": 0 },
+        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.", "enum": ["auto", "review"] },
+        "scope": { "description": "The items that autopilot takes, as store.json QueueAutopilot.scope.", "type": "object", "properties": { "epic": { "type": "string" }, "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 } }, "additionalProperties": false },
+        "agentsMay": { "description": "Agents turn autopilot on for this project with no question.", "type": "boolean" },
+        "runsOn": { "description": "The machine of the home daemon, where autopilot runs.", "type": "string" },
+        "note": { "description": "Why autopilot waits, for example \"OverSire is closed on mbp, the home.\"", "type": "string" },
+        "ask": {
+          "description": "The ask of an agent to turn autopilot on, while it waits or just after you answered.",
+          "type": "object",
+          "properties": {
+            "state": { "description": "waits: you did not answer. confirmed: you confirmed. declined: you declined.", "enum": ["waits", "confirmed", "declined"] },
+            "agent": { "description": "The agent that asked.", "type": "string" },
+            "at": { "description": "The time of the ask.", "type": "string", "format": "date-time" }
+          },
+          "required": ["state", "agent"],
+          "additionalProperties": false
+        },
+        "running": {
+          "description": "The items in the slots.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "step": { "description": "The step of the item: plan, ship or merge.", "enum": ["plan", "ship", "merge"] },
+              "runbook": { "description": "The Runbook id of the step.", "type": "string" },
+              "position": { "description": "The number of the step in the runbook, from 1.", "type": "integer", "minimum": 1 },
+              "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 },
+              "stepName": { "description": "The name of the step.", "type": "string" },
+              "agent": { "description": "The agent of the step.", "type": "string" },
+              "group": { "description": "The worktree group of the item.", "type": "string" },
+              "since": { "description": "The start of the step.", "type": "string", "format": "date-time" }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          }
+        },
+        "needsYou": {
+          "description": "The items that wait for you.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "step": { "description": "The step of the item: plan, ship or merge.", "enum": ["plan", "ship", "merge"] },
+              "reason": { "description": "Why the item waits: a stop of store.json QueueAutopilotItem.stop.", "type": "string", "minLength": 1 },
+              "note": { "description": "A short note on the reason.", "type": "string", "maxLength": 200 }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          }
+        },
+        "limited": {
+          "description": "The agents at their account limit. Autopilot starts no run that uses them until the reset.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent": { "type": "string" },
+              "resetsAt": { "description": "The time when the limit resets.", "type": "string", "format": "date-time" }
+            },
+            "required": ["agent"],
+            "additionalProperties": false
+          }
+        },
+        "mergedToday": {
+          "description": "The items that autopilot merged today.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "what": { "description": "code: the item had a spec. plan+code: autopilot made the plan too.", "enum": ["code", "plan+code"] },
+              "at": { "description": "The time of the merge.", "type": "string", "format": "date-time" },
+              "took": { "description": "Seconds from the start to the merge.", "type": "integer", "minimum": 0 }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          }
+        },
+        "next": {
+          "description": "The items that start when a slot is free, in the map order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "why": { "description": "Why the item is at this place: it is on the critical path, it has the least slack, or it is pinned.", "enum": ["critical", "slack", "pinned"] },
+              "slack": { "description": "The slack of the item in days, when why is slack.", "type": "integer" },
+              "run": { "description": "The steps of the item: plan then ship (an item with no spec), or ship only.", "enum": ["plan-ship", "ship"] }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          }
+        },
+        "ready": { "description": "The number of items that can start now.", "type": "integer", "minimum": 0 },
+        "waiting": { "description": "The number of items that wait for a blocker.", "type": "integer", "minimum": 0 },
+        "forecastEnd": { "description": "The day when the work of the order ends, YYYY-MM-DD.", "type": "string", "format": "date" },
+        "refusal": { "description": "Why on does not apply, for example the project is in pull request review mode.", "type": "string" }
+      },
+      "required": ["project", "state", "slots"],
+      "additionalProperties": false
+    },
+    "AutopilotPreview": {
+      "description": "The data of the app call autopilot.preview (autopilot on --dry-run, OVERSIRE-1097): the order, the runbooks, the merge rule, the stop rules and the forecast of a project. The call changes nothing. A refusal says why on does not apply.",
+      "type": "object",
+      "properties": {
+        "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
+        "name": { "description": "The name of the project.", "type": "string" },
+        "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
+        "plans": { "description": "auto: a plan that passes its review goes on to Ship. review: it stops for you.", "enum": ["auto", "review"] },
+        "order": {
+          "description": "The items that start first, in the map order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string" },
+              "critical": { "description": "The item is on the critical path.", "type": "boolean" },
+              "slack": { "description": "The slack of the item in days.", "type": "integer" },
+              "unblocks": { "description": "The number of items that wait on this item.", "type": "integer", "minimum": 0 },
+              "run": { "description": "The steps of the item: plan then ship (an item with no spec), or ship only.", "enum": ["plan-ship", "ship"] },
+              "place": { "description": "Where the session opens: the title of the Orca tab, or the worktree group.", "type": "string" }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          }
+        },
+        "moreReady": { "description": "The ready items after the slots that the order does not list.", "type": "integer", "minimum": 0 },
+        "later": { "description": "The items that join the order when their blockers merge.", "type": "integer", "minimum": 0 },
+        "runbooks": {
+          "description": "The runbooks of the project. Absent: the project has no such runbook.",
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "object",
+              "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string" }, "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 } },
+              "required": ["id"],
+              "additionalProperties": false
+            },
+            "ship": {
+              "type": "object",
+              "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string" }, "steps": { "description": "The number of steps in the runbook.", "type": "integer", "minimum": 1 } },
+              "required": ["id"],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "merge": {
+          "description": "The merge rule of the project.",
+          "type": "object",
+          "properties": {
+            "mode": { "description": "local: autopilot merges on this Mac and never pushes.", "enum": ["local"] },
+            "method": { "description": "The local merge method of the project, for example fast-forward or rebase.", "type": "string" },
+            "base": { "description": "The base branch of the merge, for example main.", "type": "string" }
+          },
+          "required": ["mode"],
+          "additionalProperties": false
+        },
+        "stops": { "description": "The stop rules, one line each.", "type": "array", "items": { "type": "string" } },
+        "allPausedUntil": { "description": "The end of the global pause. A global pause holds the first start.", "type": "string", "format": "date-time" },
+        "forecastEnd": { "description": "The day when the work of the order ends, YYYY-MM-DD.", "type": "string", "format": "date" },
+        "refusal": { "description": "Why on does not apply, for example the project is in pull request review mode.", "type": "string" }
+      },
+      "required": ["project", "slots", "order"],
+      "additionalProperties": false
+    },
+    "AutopilotOverview": {
+      "description": "The data of the app calls autopilot.list, autopilot.pauseAll and autopilot.resumeAll (OVERSIRE-1097): the global pause and one line for each project that has a switch. here is the status of the project of the folders of the call, when one matches.",
+      "type": "object",
+      "properties": {
+        "allPausedUntil": { "description": "The end of the global pause. Absent or in the past: no global pause.", "type": "string", "format": "date-time" },
+        "allPauseSpec": { "description": "The pause spec that the user chose, for example `until mon`.", "type": "string" },
+        "allPausedBy": { "description": "human, or the name of the agent, of the last change of the global pause.", "type": "string" },
+        "here": { "description": "The status of the project of the folders of the call.", "$ref": "#/$defs/AutopilotStatus" },
+        "projects": {
+          "description": "One line for each project that has a switch.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "project": { "description": "The identifier of the project, for example OVERSIRE.", "type": "string", "minLength": 1 },
+              "name": { "description": "The name of the project.", "type": "string" },
+              "state": { "description": "on, paused or off, as AutopilotStatus.state.", "enum": ["on", "paused", "off"] },
+              "pausedBy": { "description": "Which pause holds when state is paused: the pause of the project, or the global pause.", "enum": ["project", "all"] },
+              "until": { "description": "The end of the pause that holds.", "type": "string", "format": "date-time" },
+              "slots": { "description": "The number of items that run at the same time.", "type": "integer", "minimum": 1, "maximum": 4 },
+              "busy": { "description": "The slots in use.", "type": "integer", "minimum": 0 },
+              "needsYou": { "description": "The number of items that wait for you.", "type": "integer", "minimum": 0 },
+              "mergedToday": { "description": "The number of items that autopilot merged today.", "type": "integer", "minimum": 0 }
+            },
+            "required": ["project", "state"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["projects"],
       "additionalProperties": false
     }
   }

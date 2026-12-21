@@ -1,0 +1,20 @@
+{
+  "seq": 302,
+  "id": "app:mbp:-:autopilot.on:1797846300000",
+  "at": "2026-12-21T09:45:00Z",
+  "seenAt": "2026-12-21T09:45:01Z",
+  "kind": "autopilot.turned_on",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude s1",
+  "via": "cli@mbp",
+  "summary": "Autopilot of OVERSIRE on, 2 slots (the agent asked, you confirmed)",
+  "payload": {
+    "project": "OVERSIRE",
+    "slots": 2,
+    "plans": "auto",
+    "asked": true,
+    "confirmed": true
+  }
+}

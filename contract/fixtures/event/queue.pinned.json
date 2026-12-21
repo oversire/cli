@@ -1,0 +1,15 @@
+{
+  "seq": 262,
+  "id": "app:mbp:OVERSIRE-1091:pin:1795104300000",
+  "at": "2026-11-19T15:25:00Z",
+  "seenAt": "2026-11-19T15:25:01Z",
+  "kind": "queue.pinned",
+  "item": "OVERSIRE-1091",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mba",
+  "summary": "Pinned OVERSIRE-1091 first in the queue of OVERSIRE",
+  "payload": { "on": true }
+}

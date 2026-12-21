@@ -49,8 +49,12 @@ Usage:
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
                                                        show or set the GitHub links, workspace folder and branch template
+  oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default]
+                                                       show or set where the sessions of a project open, and with which agent and model
   oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
+  oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
+                                                       show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items (the app on this Mac runs each item command)
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
@@ -141,7 +145,7 @@ Usage:
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
   oversire visor ls | session | workdir | project | harness | status
                                                        show and control the agent sessions of the daemon
-  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|spec] [--install|--refresh] [--harness claude,codex]
+  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)

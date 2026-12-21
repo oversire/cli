@@ -19,6 +19,7 @@ import (
 
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -523,8 +524,8 @@ func (e *Engine) remember(r *record, s wire.DaemonSession) bool {
 }
 
 // sessionOf gives the newest session of key in the book: for code, a session in the group folder dir or with the
-// start key work:<KEY>; for a plan, a session with the start key plan:<KEY> or refine:<KEY>. The last known session
-// counts too. ok in the ReviewSession is false when there is none.
+// start key work:<KEY>; for a plan, a session with the start key plan:<KEY> or refine:<KEY>, or a plan: key of many
+// items that holds KEY. The last known session counts too. ok in the ReviewSession is false when there is none.
 func (e *Engine) sessionOf(kind wire.ReviewKind, key, dir string) (wire.DaemonSession, wire.ReviewSession) {
 	keys := []string{"work:" + key}
 	if kind == wire.ReviewPlan {
@@ -538,7 +539,8 @@ func (e *Engine) sessionOf(kind wire.ReviewKind, key, dir string) (wire.DaemonSe
 	}
 	e.mu.Unlock()
 	for _, s := range e.d.Sessions.All() {
-		if slices.Contains(keys, s.Key) || s.ID == last || dir != "" && (inside(s.Cwd, dir) || inside(s.Repo, dir)) {
+		if slices.Contains(keys, s.Key) || s.ID == last || kind == wire.ReviewPlan && slices.Contains(ticket.PlanItems(s), key) ||
+			dir != "" && (inside(s.Cwd, dir) || inside(s.Repo, dir)) {
 			return s, e.reviewSession(s, sentAt)
 		}
 	}

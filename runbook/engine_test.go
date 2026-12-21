@@ -320,6 +320,9 @@ func TestLaunchRequest(t *testing.T) {
 		t.Fatalf("item %+v", req.Item)
 	}
 	req.Item = want.Item
+	if req.Tab != nil || req.WorkDir != "" {
+		t.Fatalf("a workspace start has no tab fields: %+v", req)
+	}
 	if !reflect.DeepEqual(req, want) {
 		t.Fatalf("request\n%+v\nwant\n%+v", req, want)
 	}
@@ -337,6 +340,74 @@ func TestLaunchRequest(t *testing.T) {
 	if req.Title != "OVERSIRE-341 · 2 Review Implementation · r2" || req.Key != "runbook:"+r.ID+".review.2" ||
 		!strings.Contains(req.Prompt, "round 2. Notes: Implement: Store first.; Review Implementation: No test.; Implement Fixes: Added the test..") {
 		t.Fatalf("round 2 request %q %q %q", req.Title, req.Key, req.Prompt)
+	}
+}
+
+// TestLaunchRequestInATab: a run with the place tab sends the tab and the group folder with each step,
+// and the pane title is the runbook name, the step number and the item key.
+func TestLaunchRequestInATab(t *testing.T) {
+	g := newRig(t, "")
+	tab := &wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+	r, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: small(1), Agents: agents,
+		Place: wire.PlaceTab, Tab: tab, WorkDir: "/r/app/.wt/oversire-341"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = g.run(t, r.ID)
+	if r.Place != wire.PlaceTab || r.Tab == nil || *r.Tab != *tab || r.WorkDir != "/r/app/.wt/oversire-341" {
+		t.Fatalf("run place %q, tab %+v, workDir %q", r.Place, r.Tab, r.WorkDir)
+	}
+	req := g.l.last()
+	if req.Tab == nil || *req.Tab != *tab || req.WorkDir != "/r/app/.wt/oversire-341" || req.Title != "Small 1/3 · OVERSIRE-341" || req.Key != "runbook:"+r.ID+".implement.1" {
+		t.Fatalf("request tab %+v, workDir %q, title %q", req.Tab, req.WorkDir, req.Title)
+	}
+	// The run owns its copy of the tab: a change of the start does not change the run.
+	tab.Title = "changed"
+	g.done(t, r.ID, "implement", wire.VerdictDone, "")
+	if req := g.l.last(); req.Title != "Small 2/3 · OVERSIRE-341" || req.Tab == nil || req.Tab.Title != "DIS · Discovery v0" {
+		t.Fatalf("review request title %q, tab %+v", req.Title, req.Tab)
+	}
+	g.done(t, r.ID, "review", wire.VerdictGaps, "No test.")
+	g.done(t, r.ID, "fixes", wire.VerdictDone, "Added the test.")
+	if req := g.l.last(); req.Title != "Small 2/3 · OVERSIRE-341 · r2" || req.WorkDir != "/r/app/.wt/oversire-341" {
+		t.Fatalf("round 2 request title %q, workDir %q", req.Title, req.WorkDir)
+	}
+	car := item
+	car.Key = "CAR-146"
+	ship := &wire.RunbookRun{Item: car, Runbook: wire.Runbook{Name: "Ship", Steps: []wire.RunbookStep{{ID: "plan"}, {ID: "implement"}, {ID: "review"}, {ID: "release"}}}}
+	if got := paneTitle(ship, "implement", 1); got != "Ship 2/4 · CAR-146" {
+		t.Fatalf("pane title %q", got)
+	}
+	if got := paneTitle(ship, "implement", 3); got != "Ship 2/4 · CAR-146 · r3" {
+		t.Fatalf("pane title %q", got)
+	}
+}
+
+// TestTabStepSessionStopsWhenTheStepEnds: in tab mode the pane of a finished step closes, on the Orca runtime too.
+func TestTabStepSessionStopsWhenTheStepEnds(t *testing.T) {
+	g := newRig(t, "")
+	r, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: linear(), Agents: agents,
+		Place: wire.PlaceTab, Tab: &wire.LaunchTab{Key: "item:OVERSIRE-341", Title: "OVERSIRE-341"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = g.run(t, r.ID)
+	r = g.done(t, r.ID, "plan", wire.VerdictDone, "")
+	expect(t, r, wire.RunRunning, "build", "plan.1:done build.1:working")
+	if len(g.l.stops) != 1 || g.l.stops[0].ID != "term-1" {
+		t.Fatalf("stops %+v", g.l.stops)
+	}
+	r = g.done(t, r.ID, "build", wire.VerdictDone, "")
+	expect(t, r, wire.RunDone, "", "plan.1:done build.1:done")
+	if len(g.l.stops) != 2 || g.l.stops[1].ID != "term-2" {
+		t.Fatalf("stops %+v", g.l.stops)
+	}
+	// A verdict on a step that is not live stops nothing.
+	if _, err := g.e.Done(r.ID, "build", wire.StepDone{Verdict: wire.VerdictDone}); kind(err) != server.Conflict {
+		t.Fatalf("done on a done run: %v", err)
+	}
+	if len(g.l.stops) != 2 {
+		t.Fatalf("stops %+v", g.l.stops)
 	}
 }
 

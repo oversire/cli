@@ -75,7 +75,7 @@
         "startedAt": { "description": "When the daemon first saw the session. A restart of the daemon keeps it.", "$ref": "#/$defs/Date" },
         "updatedAt": { "description": "The last change of any field.", "$ref": "#/$defs/Date" },
         "sources": { "description": "The sources that gave data.", "type": "array", "items": { "enum": ["hook", "orca", "wire"] } },
-        "key": { "description": "The start key of the sessionStart order that made the session (LaunchRequest.key).", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+$" },
+        "key": { "description": "The start key of the sessionStart order that made the session (LaunchRequest.key). A Plan session of many items has a key with `+` between the item keys, for example plan:CAR-165+CAR-166.", "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-z]+:[A-Za-z0-9._-]+(\\+[A-Za-z0-9._-]+)*$" },
         "model": { "description": "LaunchRequest.model of the start. Absent for a session that OverSire did not start.", "type": "string", "minLength": 1, "maxLength": 200 },
         "effort": { "description": "LaunchRequest.effort of the start.", "type": "string", "minLength": 1, "maxLength": 40 },
         "profile": { "description": "LaunchRequest.profile of the start: the OverSire agent name.", "type": "string", "minLength": 1, "maxLength": 200 },
@@ -96,21 +96,44 @@
         "id": { "description": "The value of LaunchRequest.model.", "type": "string", "minLength": 1 },
         "name": { "type": "string" },
         "description": { "type": "string" },
-        "isDefault": { "type": "boolean" }
+        "isDefault": { "type": "boolean" },
+        "efforts": { "description": "The reasoning efforts that the model takes, for example low, high, max. Absent: the source does not list them.", "type": "array", "items": { "type": "string", "minLength": 1 } }
       },
       "required": ["id", "isDefault"],
       "additionalProperties": false
     },
     "AgentModels": {
-      "description": "The answer of GET /v1/agents/{agent}/models (Member): the models of one CLI on the machine. HTTP 404: the daemon does not know the agent. A CLI that cannot list gives an empty list and a reason.",
+      "description": "The answer of GET /v1/agents/{agent}/models (Member): the models of one CLI on the machine. Also the answer of GET /v1/runtimes/{id}/agents/{agent}/models?repo= (Member): the models of one agent kind of a runtime, with the source orca. HTTP 404: the daemon does not know the agent or the runtime. HTTP 501: the runtime does not list agent kinds. A source that cannot list gives an empty list and a reason.",
       "type": "object",
       "properties": {
-        "agent": { "description": "The base CLI: an agent-wire or AgentBinder harness name.", "type": "string", "minLength": 1 },
+        "agent": { "description": "The base CLI: an agent-wire or AgentBinder harness name, or the id of a runtime agent kind (RuntimeAgent.id).", "type": "string", "minLength": 1 },
         "models": { "type": "array", "items": { "$ref": "#/$defs/AgentModel" } },
-        "source": { "description": "wire: the CLI gave the list through agent-wire. none: no list. Open set.", "type": "string", "minLength": 1 },
+        "source": { "description": "wire: the CLI gave the list through agent-wire. orca: Orca gave the list for an agent kind. none: no list. Open set.", "type": "string", "minLength": 1 },
         "reason": { "description": "Why the list is empty.", "type": "string" }
       },
       "required": ["agent", "models", "source"],
+      "additionalProperties": false
+    },
+    "RuntimeAgent": {
+      "description": "An agent kind that a runtime detects and can start, for example opencode in Orca.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "The id of the agent kind in the runtime. The value of LaunchRequest.runtimeAgent.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "name": { "description": "Text for the user, for example OpenCode.", "type": "string", "minLength": 1 },
+        "default": { "description": "The runtime marks the kind as its default agent.", "type": "boolean" }
+      },
+      "required": ["id", "name", "default"],
+      "additionalProperties": false
+    },
+    "RuntimeAgentsPage": {
+      "description": "The answer of GET /v1/runtimes/{id}/agents (Member): the agent kinds that a runtime detects. HTTP 404: the daemon has no runtime with this id. HTTP 501: the runtime does not list agent kinds. An empty list has a reason.",
+      "type": "object",
+      "properties": {
+        "runtime": { "description": "The runtime id, for example orca.", "type": "string", "minLength": 1 },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/RuntimeAgent" } },
+        "reason": { "description": "Why the list is empty, for example Orca is not running.", "type": "string" }
+      },
+      "required": ["runtime", "agents"],
       "additionalProperties": false
     },
     "DaemonSessionsPage": {
@@ -230,7 +253,7 @@
         "home": { "description": "The home machine of the group.", "$ref": "#/$defs/MachineName" },
         "device": { "description": "The device id of the credential of the call.", "type": "string" },
         "update": { "$ref": "#/$defs/UpdateStatus" },
-        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), app-open (the loopback routes GET /v1/app, PUT /v1/app/settings and POST /v1/app/open, AppOpenState), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), arbor (DaemonInfo.arbor and the /v1/arbor routes, arbor.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all), usage-limit (the phase limited, DaemonSession.limit, ?schema=3 on the session routes, POST /v1/sessions/{id}/resume, afterLimit settings).", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "features": { "description": "The features of this daemon version. Open set: launch-env (LaunchRequest.env on the session), agent-secrets (the /v1/agent-secrets routes and LaunchRequest.envSecrets), app-calls (the oversire commands that the app runs, app-call.json), mirror (the /v1/mirror routes, mirror.json), member-calls (the /v1/member-calls routes, app-call.json), mirror-ci (the mirror kinds ciJobs, ciChecks, ciState and the with=ci filter, mirror.json), ci (the /v1/ci routes, ci.json), ci-history (the mirror kind ciHistory, mirror.json), verify-findings (the /v1/verify/findings routes and the frame verifyFinding, verify-finding.json), verify-findings-ai (POST /v1/verify/findings/ai and GET /v1/verify/note, verify-findings-ai.json), ci-actions (the ci.rerun, ci.rerunJob, ci.cancel, ci.dispatch and ci.approve app calls), ci-redirect (the /v1/hooks/settings routes, HookSettings), verify (the /v1/verify routes and verifyRedirect, verify-run.json), verify-placement (GET and PUT /v1/verify/placement, VerifyClaimAnswer.placement and the frame verifyPlacement, verify-run.json), links (the routes /go/, /v1/presence and /v1/open, and the frame openRoute, link.json), test-maps (the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap, test-map.json), app-open (the loopback routes GET /v1/app, PUT /v1/app/settings and POST /v1/app/open, AppOpenState), cloud-alerts (POST /v1/alerts/link and DaemonInfo.alerts, alerts.json), agent-accounts (the /v1/agent-accounts routes, agent-account.json), approvals (the /v1/approvals routes, approvals.json), arbor (DaemonInfo.arbor and the /v1/arbor routes, arbor.json), keep-going (KeepGoingPlan, SessionAuto, POST /v1/questions/{id}/hold and PUT /v1/sessions/{id}/keep-going, approvals.json), usage (the /v1/usage routes: GET /v1/usage, GET and POST /v1/usage/rows, token-usage.json), agent-defs (the fields account, mode and flags of AgentDef, the collection agent-accounts, the /v1/agents routes, the /v1/agent-accounts/{id} routes and LaunchRequest.definedAccount, agents.json), prices (the collections rate-cards and agent-prices, the /v1/prices routes, /v1/agent-accounts/{id}/price, and cost=1 on GET /v1/usage, prices.json), cli-clients (the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all), usage-limit (the phase limited, DaemonSession.limit, ?schema=3 on the session routes, POST /v1/sessions/{id}/resume, afterLimit settings), launch-tabs (LaunchRequest.tab and workDir; RunbookStart.place, tab and workDir).", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "listen": {
           "type": "object",
           "properties": {
@@ -501,7 +524,7 @@
         "reachable": { "description": "The runtime answered its last status call.", "type": "boolean" },
         "version": { "type": "string" },
         "error": { "description": "Why the runtime is not reachable. Text for the user.", "type": "string" },
-        "capabilities": { "description": "The same raw values as Capability of the app, for example sessionInput, reveal, hostFiles. sessionStream: GET /v1/sessions/{id}/stream works for the sessions of this runtime. sessionKey: a start with a key gives the live session of the key. sessionHandover: POST /v1/sessions/{id}/handover works. Open set.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "capabilities": { "description": "The same raw values as Capability of the app, for example sessionInput, reveal, hostFiles. sessionStream: GET /v1/sessions/{id}/stream works for the sessions of this runtime. sessionKey: a start with a key gives the live session of the key. sessionHandover: POST /v1/sessions/{id}/handover works. agentKinds: GET /v1/runtimes/{id}/agents lists the agent kinds of the runtime, and a start with runtimeAgent names one. Open set.", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "stream": { "$ref": "#/$defs/RuntimeStream" }
       },
       "required": ["id", "name", "installed", "reachable", "capabilities"],

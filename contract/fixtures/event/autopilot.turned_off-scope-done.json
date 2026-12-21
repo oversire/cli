@@ -1,0 +1,18 @@
+{
+  "seq": 304,
+  "id": "autopilot:oversire:off:scope:1797840000",
+  "at": "2026-12-21T16:30:00Z",
+  "seenAt": "2026-12-21T16:30:01Z",
+  "kind": "autopilot.turned_off",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "autopilot",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot of OVERSIRE off: the scope is done",
+  "payload": {
+    "project": "OVERSIRE",
+    "reason": "scope-done"
+  }
+}

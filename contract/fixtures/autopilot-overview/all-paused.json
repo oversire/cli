@@ -1,0 +1,9 @@
+{
+  "allPausedUntil": "2026-12-22T09:00:00Z",
+  "allPauseSpec": "until mon",
+  "allPausedBy": "human",
+  "projects": [
+    { "project": "OVERSIRE", "name": "OverSire", "state": "paused", "pausedBy": "all", "until": "2026-12-22T09:00:00Z", "slots": 2, "busy": 1, "needsYou": 2, "mergedToday": 1 },
+    { "project": "CAR", "name": "Carromator", "state": "off", "slots": 1 }
+  ]
+}

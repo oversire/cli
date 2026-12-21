@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,6 +331,55 @@ func TestRoutes(t *testing.T) {
 	}
 	if resp, _ := http.Get(srv.URL + "/v1/events/rows?limit=5000"); resp.StatusCode != 400 {
 		t.Fatalf("limit %d", resp.StatusCode)
+	}
+}
+
+func TestRowsFilterByProjectAndSince(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	yesterday := t0.AddDate(0, 0, -1)
+	row := func(id, project string, at time.Time) wire.EventDraft {
+		d := draft("app:"+id, "item.shipped", "K-1")
+		d.Project, d.At = project, at
+		return d
+	}
+	s.Append(ctx, []wire.EventDraft{row("a", "CAR", yesterday), row("b", "CAR", t0), row("c", "sling", yesterday), row("d", "sling", t0)})
+	srv := serve(t, s)
+	get := func(query string) wire.EventPage {
+		resp, err := http.Get(srv.URL + "/v1/events/rows?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var p wire.EventPage
+		json.NewDecoder(resp.Body).Decode(&p)
+		return p
+	}
+	since := t0.UTC().Format(time.RFC3339)
+	for query, want := range map[string]string{
+		"":                           "app:a app:b app:c app:d",
+		"project=car":                "app:a app:b",
+		"project=SLING":              "app:c app:d",
+		"since=" + since:             "app:b app:d",
+		"project=CAR&since=" + since: "app:b",
+		"kinds=queue.*":              "",
+	} {
+		if got := ids(get(query)); got != want {
+			t.Errorf("%s: %q, want %q", query, got, want)
+		}
+	}
+}
+
+func TestRowsBadSinceIs400(t *testing.T) {
+	srv := serve(t, open(t))
+	for _, since := range []string{"yesterday", "2026-10-30", "2026-10-30 09:00:00"} {
+		resp, err := http.Get(srv.URL + "/v1/events/rows?" + url.Values{"since": {since}}.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 400 {
+			t.Errorf("since %q: %d", since, resp.StatusCode)
+		}
 	}
 }
 

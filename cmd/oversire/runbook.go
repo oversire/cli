@@ -23,8 +23,9 @@ const runbookUsage = `usage:
   oversire runbook update ID --file F|- | --patch-file F|-
   oversire runbook default PROJECT ID
   oversire runbook undo
+  oversire runbook fix ID [--step STEP [--pick N] | --all]
   oversire runbook rm ID
-  oversire runbook start KEY [--runbook ID] [--at STEP]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
   oversire runbook status KEY
   oversire runbook approve|pause|resume|stop KEY
   oversire runbook retry|skip KEY [--step STEP]
@@ -33,6 +34,7 @@ const runbookUsage = `usage:
 Each command takes --json, --harness H and --session ID. KEY is the key of an item. ID is a runbook id. RUN is a run id.
 A runbook file is JSON: {"name", "steps": [{"name", "agent", "prompt", "pauseBefore", "review": {"fix", "rounds"}}]}.
 A patch file is a JSON array of ops. Run oversire runbook show ID to see the format and the agent names.
+fix takes --step STEP, with --pick N for the second fix, or --all for the first fix of each problem. Run oversire runbook check ID to see the fixes.
 retry and skip take the current step when you give no --step. - reads the file from stdin.
 The app on this Mac runs each command, except runs and step: the daemon runs those. Only a human runs rm, start and stop.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
@@ -40,7 +42,7 @@ Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 // runbookActions maps a command to its app action.
 var runbookActions = map[string]string{
 	"ls": "runbook.list", "show": "runbook.get", "check": "runbook.validate", "create": "runbook.create",
-	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "rm": "runbook.delete",
+	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "fix": "runbook.fix", "rm": "runbook.delete",
 	"start": "runbook.start", "status": "runbook.status", "approve": "runbook.approve", "pause": "runbook.pause",
 	"resume": "runbook.resume", "stop": "runbook.stop", "retry": "runbook.retry", "skip": "runbook.skip",
 }
@@ -62,13 +64,20 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown runbook command %q\n%s", sub, runbookUsage)}
 	}
 	f := newAppFlags("runbook " + sub)
-	var runbookID, at, step, file, patchFile *string
+	var runbookID, at, step, file, patchFile, place *string
+	var pick *int
+	var all *bool
 	switch sub {
 	case "start":
 		runbookID = f.fs.String("runbook", "", "the runbook id; default: the default of the project")
 		at = f.fs.String("at", "", "the first step; the steps before are skipped")
+		place = f.fs.String("in", "", "where each step opens: tab or workspace; the default is the setting of the project")
 	case "retry", "skip":
 		step = f.fs.String("step", "", "the step id; default: the current step")
+	case "fix":
+		step = f.fs.String("step", "", "the step id: fix a problem of that step")
+		pick = f.fs.Int("pick", 0, "the index of the fix of the step, from 0")
+		all = f.fs.Bool("all", false, "apply the first fix of each problem that has one")
 	case "check", "create", "update":
 		file = f.fs.String("file", "", "the runbook as JSON: a file, or - for stdin")
 	}
@@ -79,7 +88,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(runbookUsage, err)
 	}
-	want := map[string][2]int{"ls": {0, 0}, "undo": {0, 0}, "default": {2, 2}, "check": {0, 1}, "create": {0, 0}}
+	want := map[string][2]int{"ls": {0, 0}, "undo": {0, 0}, "default": {2, 2}, "check": {0, 1}, "create": {0, 0}, "fix": {1, 1}}
 	lo, hi := 1, 1
 	if w, ok := want[sub]; ok {
 		lo, hi = w[0], w[1]
@@ -112,7 +121,22 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		if len(pos) == 1 {
 			a["id"] = pos[0]
 		}
-		show = func(data json.RawMessage) error { return runbookValid(data) }
+	case "fix":
+		a["id"] = pos[0]
+		switch {
+		case (*step != "") == *all:
+			return f.usage(runbookUsage, errors.New("give --step or --all"))
+		case *pick < 0:
+			return f.usage(runbookUsage, errors.New("--pick is 0 or more"))
+		case *step == "" && *pick != 0:
+			return f.usage(runbookUsage, errors.New("give --step with --pick"))
+		}
+		if *all {
+			a["all"] = true
+		}
+		if *pick != 0 {
+			a["pick"] = *pick
+		}
 	case "create":
 		if *file == "" {
 			return f.usage(runbookUsage, errors.New("give --file"))
@@ -139,6 +163,12 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 	if at != nil && *at != "" {
 		a["at"] = *at
 	}
+	if place != nil && *place != "" {
+		if *place != "tab" && *place != "workspace" {
+			return f.usage(runbookUsage, errors.New("--in takes tab or workspace"))
+		}
+		a["in"] = *place
+	}
 	if step != nil && *step != "" {
 		a["step"] = *step
 	}
@@ -155,6 +185,9 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 			return err
 		}
 		a["patch"] = v
+	}
+	if sub == "check" {
+		return c.runbookCheck(ctx, f, a)
 	}
 	return c.runApp(ctx, f, action, a, show)
 }
@@ -227,13 +260,89 @@ func (c *cli) printRunbook(data json.RawMessage) error {
 	return nil
 }
 
-// runbookValid ends with exit code 1 when the check finds problems. The summary lists them.
+// runbookValid ends with exit code 1 only when the check finds an error. A warning keeps the exit code 0.
 func runbookValid(data json.RawMessage) error {
 	var r struct {
 		Valid bool `json:"valid"`
 	}
 	if json.Unmarshal(data, &r) == nil && !r.Valid {
 		return &exitError{1, errSilent}
+	}
+	return nil
+}
+
+// runbookCheck runs `oversire runbook check`. The summary of the app lists the problems, so the lines of the problems
+// and of their fixes take their place. With no problem, the summary prints.
+func (c *cli) runbookCheck(ctx context.Context, f *appFlags, args map[string]any) error {
+	res, err := c.callApp(ctx, f, "runbook.validate", args)
+	if err != nil {
+		return err
+	}
+	if *f.json {
+		if err := c.printJSON(res); err != nil {
+			return err
+		}
+		if res.Status != wire.AppCallOK {
+			return &exitError{1, errSilent}
+		}
+		return nil
+	}
+	if res.Status != wire.AppCallOK {
+		return &exitError{1, errors.New(res.Summary)}
+	}
+	var r struct {
+		Problems []checkProblem `json:"problems"`
+	}
+	if err := json.Unmarshal(res.Data, &r); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	if len(r.Problems) == 0 {
+		fmt.Fprintln(c.out, res.Summary)
+	} else if err := c.printRunbookCheck(res.Data, args["id"]); err != nil {
+		return err
+	}
+	return runbookValid(res.Data)
+}
+
+// checkProblem is one problem of the answer of runbook.validate.
+type checkProblem struct {
+	Step  string   `json:"step"`
+	Text  string   `json:"text"`
+	Level string   `json:"level"`
+	Fixes []string `json:"fixes"`
+}
+
+// printRunbookCheck prints one line for each problem, "!" for an error and "▲" for a warning. Under a warning about an
+// agent name, each fix prints with the command that applies it.
+func (c *cli) printRunbookCheck(data json.RawMessage, id any) error {
+	var r struct {
+		Problems []checkProblem `json:"problems"`
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	mark := map[string]string{"warning": "▲"}
+	for _, p := range r.Problems {
+		m, ok := mark[p.Level]
+		if !ok {
+			m = "!"
+		}
+		fmt.Fprintf(c.out, "%s %s\n", m, p.Text)
+		if p.Step == "" {
+			continue
+		}
+		for i, fix := range p.Fixes {
+			hint := ""
+			if key, _ := id.(string); key != "" {
+				hint = fmt.Sprintf(" (oversire runbook fix %s --step %s", key, p.Step)
+				if i > 0 {
+					hint += fmt.Sprintf(" --pick %d)", i)
+				} else {
+					hint += ")"
+				}
+			}
+			fmt.Fprintf(c.out, "  fix: %s%s\n", fix, hint)
+		}
 	}
 	return nil
 }
@@ -408,10 +517,13 @@ const runbookHelp = `  oversire runbook ls                                  list
   oversire runbook create --file F|-                   make a runbook from a JSON file
   oversire runbook update ID --file F|- | --patch-file F|-
                                                        change a runbook
-  oversire runbook default PROJECT ID                  set the runbook that a start in the project uses
+  oversire runbook default PROJECT ID                  set the runbook that a project ships with
   oversire runbook undo                                undo the last runbook change
+  oversire runbook fix ID [--step STEP [--pick N] | --all]
+                                                       fix the agent name of a step, or make the strong agent
+                                                       (--all: the first fix of each problem)
   oversire runbook rm ID                               delete a runbook (only a human runs it)
-  oversire runbook start KEY [--runbook ID] [--at STEP]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
                                                        start a run on an item (only a human runs it)
   oversire runbook status KEY                          show the last run of an item
   oversire runbook approve|pause|resume KEY            open the gate of a run, pause it, or go on

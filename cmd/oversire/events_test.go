@@ -67,8 +67,29 @@ func TestEventsLsItemTree(t *testing.T) {
 	}
 }
 
+func TestEventsListProjectAndSince(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var got string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + "?" + r.URL.RawQuery
+		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(9, "queue.picked", "SLING-3", "queue", "Queue started SLING-3")}, Next: 9, Head: 9})
+	}))
+	args := []string{"ls", "--kinds", "queue.picked", "--project", "sling", "--since", "2026-10-30T09:00:00Z", "--limit", "10"}
+	if err := c.events(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	if got != "/v1/events/rows?kinds=queue.picked&limit=10&project=sling&since=2026-10-30T09%3A00%3A00Z" {
+		t.Fatalf("%s", got)
+	}
+	if !strings.Contains(out.String(), "queue.picked  SLING-3") {
+		t.Fatalf("%s", out.String())
+	}
+}
+
 func TestEventsLsUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"x"}, {"ls", "--tree"}, {"ls", "extra"}, {"ls", "--limit", "5000"}, {"ls", "--after", "-1"}} {
+	cases := [][]string{nil, {"x"}, {"ls", "--tree"}, {"ls", "extra"}, {"ls", "--limit", "5000"}, {"ls", "--after", "-1"},
+		{"ls", "--since", "yesterday"}, {"ls", "--item", "X-1", "--project", "CAR"}, {"ls", "--item", "X-1", "--since", "2026-10-30T09:00:00Z"}}
+	for _, args := range cases {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
 		var e *exitError

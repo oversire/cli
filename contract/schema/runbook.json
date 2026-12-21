@@ -47,6 +47,7 @@
       "type": "object",
       "properties": {
         "cli": { "description": "LaunchRequest.agent: the base CLI.", "type": "string", "minLength": 1 },
+        "runtimeAgent": { "description": "LaunchRequest.runtimeAgent: an agent kind of the runtime (daemon.json RuntimeAgent). The runtime starts the kind itself. Not with `command`, `env`, `envSecrets` or `definedAccount`.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
         "command": { "description": "LaunchRequest.command: the resolved start command.", "type": "string" },
         "model": { "type": "string", "minLength": 1 },
         "effort": { "type": "string", "minLength": 1 },
@@ -59,6 +60,16 @@
       "required": ["cli", "profile"],
       "additionalProperties": false
     },
+    "LaunchTab": {
+      "description": "A tab of the main workspace. `key` names it (for example `epic:<id>` or `item:CAR-140`). The runtime makes the tab with `title` when no tab with `key` is open.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 }
+      },
+      "required": ["key", "title"],
+      "additionalProperties": false
+    },
     "RunbookStart": {
       "description": "The body of POST /v1/runbook-runs. HTTP 400: the runbook is not valid, with the problems. HTTP 409: the item has an open run.",
       "type": "object",
@@ -67,6 +78,9 @@
         "title": { "description": "The item title, for {title}.", "type": "string" },
         "repo": { "description": "LaunchRequest.repo of each step.", "type": "string", "minLength": 1 },
         "runtime": { "description": "The runtime of the daemon, for example orca. Absent: the first runtime that runs and has workspaces.", "type": "string", "minLength": 1 },
+        "place": { "description": "Where the sessions open. tab: each step is a new pane in the tab `tab` of the main workspace of `repo`, and the pane of a finished step closes. workspace: each step gets its own workspace. Missing: workspace. Only a daemon with the feature launch-tabs (daemon.json) runs tab. An old daemon refuses the field (HTTP 400).", "enum": ["tab", "workspace"] },
+        "tab": { "description": "The tab of the steps. Only with the place tab.", "$ref": "#/$defs/LaunchTab" },
+        "workDir": { "description": "Only with the place tab. The absolute folder where each step starts (LaunchRequest.workDir of each step). When the folder does not exist and is `<repo>/.wt/<name>`, the daemon makes it as a worktree group. Missing: each agent starts in `repo`.", "type": "string", "minLength": 1, "maxLength": 1024 },
         "runbook": { "$ref": "#/$defs/Runbook" },
         "agents": { "description": "Each agent that a step names.", "type": "object", "additionalProperties": { "$ref": "#/$defs/AgentLaunch" } },
         "startAt": { "description": "The first step. The steps before it are skipped.", "$ref": "#/$defs/StepID" },
@@ -110,6 +124,9 @@
         "machine": { "$ref": "daemon.json#/$defs/MachineName" },
         "runtime": { "type": "string", "minLength": 1 },
         "repo": { "type": "string", "minLength": 1 },
+        "place": { "description": "Where the sessions open, as in RunbookStart. Missing: workspace.", "enum": ["tab", "workspace"] },
+        "tab": { "description": "The tab of the steps. Only with the place tab.", "$ref": "#/$defs/LaunchTab" },
+        "workDir": { "description": "The absolute folder where each step starts. Only with the place tab.", "type": "string", "minLength": 1, "maxLength": 1024 },
         "runbook": { "$ref": "#/$defs/Runbook" },
         "agents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/AgentLaunch" } },
         "notes": { "type": "string" },

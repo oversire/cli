@@ -1,0 +1,6 @@
+{
+  "projects": [
+    { "project": "OVERSIRE", "name": "OverSire", "state": "off", "slots": 2 },
+    { "project": "CAR", "name": "Carromator", "state": "off", "slots": 1 }
+  ]
+}

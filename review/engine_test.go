@@ -278,6 +278,53 @@ func TestSessionLookup(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1087: a plan comment goes to the Plan session of many items that holds the key.
+func TestPlanReviewFindsASessionOfManyItems(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	root := t.TempDir()
+	ctx := context.Background()
+	for _, key := range []string{"CAR-1", "CAR-2", "CAR-3"} {
+		r.PutPlan(key, wire.PlanDoc{Root: root, Blocks: []wire.PlanBlock{{ID: "goal", Heading: "Goal", Markdown: "x"}}})
+	}
+	r.book.put(wire.DaemonSession{ID: "p1", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", Cwd: root,
+		State: wire.PhaseWaiting, Reason: wire.ReasonTurnEnd, StateSince: r.clock.now()})
+	for _, key := range []string{"CAR-2", "CAR-1"} {
+		r.AddComment(ctx, key, wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say why."})
+		round, err := r.Submit(ctx, key, wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges})
+		if err != nil || round.Delivery != wire.DeliverySent || round.Session != "p1" {
+			t.Fatalf("%s: %v %+v", key, err, round)
+		}
+	}
+	// A key that the shared session does not hold gets its own session.
+	r.AddComment(ctx, "CAR-3", wire.CommentDraft{Anchor: wire.Anchor{Block: "goal"}, Text: "Say who."})
+	round, _ := r.Submit(ctx, "CAR-3", wire.SubmitReview{Kind: wire.ReviewPlan, Verdict: wire.VerdictRequestChanges, Launch: &wire.AgentLaunch{CLI: "claude"}})
+	if round.Delivery != wire.DeliveryNewSession || round.Error != "" || len(r.launch.reqs) != 1 || r.launch.reqs[0].Key != "plan:CAR-3" {
+		t.Fatalf("%+v %+v", round, r.launch.reqs)
+	}
+}
+
+func TestPlanReviewPrefersTheNewestSession(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	now := r.clock.now()
+	r.book.put(wire.DaemonSession{ID: "shared", Runtime: wire.RuntimeOversire, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, StateSince: now})
+	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "shared" || rs.State != wire.ReviewSessionWorking {
+		t.Fatalf("%+v", rs)
+	}
+	// A one-item plan session that is newer wins.
+	r.book.put(wire.DaemonSession{ID: "p2", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-2", State: wire.PhaseWaiting, StateSince: now})
+	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-2", ""); rs.ID != "p2" || rs.State != wire.ReviewSessionIdle {
+		t.Fatalf("%+v", rs)
+	}
+	if _, rs := r.sessionOf(wire.ReviewPlan, "CAR-1", ""); rs.ID != "shared" {
+		t.Fatalf("the shared session still takes CAR-1: %+v", rs)
+	}
+	if _, rs := r.sessionOf(wire.ReviewCode, "CAR-1", ""); rs.State != wire.ReviewSessionNone {
+		t.Fatalf("a code review takes no plan session: %+v", rs)
+	}
+}
+
 func list(t *testing.T, r *rig) []wire.ReviewSummary {
 	t.Helper()
 	page, err := r.List(context.Background(), wire.ReviewCode, Fold{})

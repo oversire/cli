@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,7 @@ func init() {
 	coverAction("question.answer", "question answer")
 	coverAction("question.dismiss", "question dismiss")
 	coverAction("session.start", "session start")
+	coverAction("session.plan", "session plan")
 	coverAction("session.send", "session send")
 	coverAction("session.reveal", "session reveal")
 	coverAction("session.history", "session history")
@@ -179,6 +181,30 @@ func TestSessionShowByKey(t *testing.T) {
 	}
 	err := c.dispatch(context.Background(), []string{"session", "show", "OVERSIRE-99"})
 	if err == nil || !strings.Contains(err.Error(), "no session for OVERSIRE-99") {
+		t.Fatal(err)
+	}
+}
+
+// OVERSIRE-1087: a key finds the Plan session of many items that holds it.
+func TestSessionOfKeyFindsASharedPlanSession(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
+	d := &sesDaemon{sessions: []wire.DaemonSession{
+		{ID: "p1", Machine: "mbp", Runtime: wire.RuntimeOrca, Harness: "claude", Key: "plan:CAR-1+CAR-2", State: wire.PhaseWorking, UpdatedAt: at, StateSince: at, Terminal: "t1"},
+	}}
+	fakeDaemon(t, c, d)
+	for _, key := range []string{"car-2", "CAR-1"} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), []string{"session", "show", key, "--json"}); err != nil {
+			t.Fatal(err)
+		}
+		var s wire.DaemonSession
+		if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.ID != "p1" {
+			t.Fatalf("%s: %v %s", key, err, out)
+		}
+	}
+	err := c.dispatch(context.Background(), []string{"session", "show", "CAR-3"})
+	if err == nil || !strings.Contains(err.Error(), "no session for CAR-3") {
 		t.Fatal(err)
 	}
 }
@@ -695,5 +721,122 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 	}
 	if err := c.dispatch(context.Background(), []string{"session", "account", "h1", "btd", "extra"}); exitCode(err) != 2 {
 		t.Fatalf("extra: exit %d", exitCode(err))
+	}
+}
+
+// OVERSIRE-1073: --in picks the place of one start.
+func TestSessionStartIn(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	}
+	ctx := context.Background()
+	for _, place := range []string{"tab", "workspace"} {
+		if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--in", place}); err != nil {
+			t.Fatal(err)
+		}
+		if call := app.last(t); call.Action != "session.start" || string(call.Args) != `{"in":"`+place+`","key":"OVERSIRE-12"}` {
+			t.Fatal(call.Action, string(call.Args))
+		}
+	}
+	n := app.count()
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--in", "card"}); exitCode(err) != 2 || app.count() != n {
+		t.Fatalf("exit %d, calls %d", exitCode(err), app.count())
+	}
+	if !strings.Contains(sessionUsage, "[--in tab|workspace]") || !usageHas("session", "start") {
+		t.Fatal("the usage does not name --in")
+	}
+}
+
+// OVERSIRE-1077: --model picks the model of the agent of one start.
+func TestSessionStartModel(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
+	}
+	ctx := context.Background()
+	args := []string{"session", "start", "OVERSIRE-12", "--agent", "orca:opencode", "--model", "opencode-go/deepseek-v4.1-flash"}
+	if err := c.dispatch(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.start" || string(call.Args) != `{"agent":"orca:opencode","key":"OVERSIRE-12","model":"opencode-go/deepseek-v4.1-flash"}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	// The model goes alone too: it is for the default agent of the project.
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12", "--model", "claude-opus-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"key":"OVERSIRE-12","model":"claude-opus-5-5"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	// No model: the arg stays out.
+	if err := c.dispatch(ctx, []string{"session", "start", "OVERSIRE-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"key":"OVERSIRE-12"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	if !strings.Contains(sessionUsage, "[--model M]") || !strings.Contains(sessionHelp, "[--model M]") {
+		t.Fatal("the usage does not name --model")
+	}
+}
+
+// OVERSIRE-1088: session plan sends the keys in the given order, in upper case, with the reason line.
+func TestSessionPlanSendsKeysInOrder(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
+	}
+	ctx := context.Background()
+	if err := c.dispatch(ctx, []string{"session", "plan", "oversire-12", "OVERSIRE-13", "--why", "They ship together."}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "session.plan" || string(call.Args) != `{"keys":["OVERSIRE-12","OVERSIRE-13"],"why":"They ship together."}` {
+		t.Fatal(call.Action, string(call.Args))
+	}
+	if out.String() != "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo.\n" {
+		t.Fatal(out.String())
+	}
+	// No --why: the arg stays out.
+	if err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"keys":["OVERSIRE-12"]}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	// A refusal of the app is a failure of the command.
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
+	}
+	err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12", "OVERSIRE-13"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "not an item of the same project") {
+		t.Fatal(err)
+	}
+}
+
+// The usage names session plan, and a bad count or a bad key is a usage error.
+func TestSessionPlanUsage(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "One Plan session for OVERSIRE-12 starts in repo.", `null`)
+	ctx := context.Background()
+	n := app.count()
+	many := []string{"session", "plan"}
+	for i := 1; i <= 21; i++ {
+		many = append(many, "OVERSIRE-"+strconv.Itoa(i))
+	}
+	for _, args := range [][]string{{"session", "plan"}, many, {"session", "plan", "nope"}, {"session", "plan", "OVERSIRE-12", "--why"}} {
+		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	if !usageHas("session", "plan") || !strings.Contains(sessionUsage, "oversire session plan KEY [KEY...] [--why TEXT]") || !strings.Contains(sessionHelp, "[--why TEXT]") {
+		t.Fatal("the usage does not name session plan")
 	}
 }

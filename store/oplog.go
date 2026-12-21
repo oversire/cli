@@ -36,6 +36,7 @@ var Synced = []string{
 	"queue-lanes", "queue-triggers", "ignored-failures", "pins", "snoozes", "notes", "agent-links", "memory", "jobs", "suggestions",
 	"item-areas", "work-orders", "billing", "runners", "runner-sessions", "planner-settings", "area-catalog", "area-claims",
 	"area-candidates", "changed-paths", "ai-outputs", "agents", "agent-accounts", "rate-cards", "agent-prices", "worktree-bindings",
+	"queue-autopilot", "queue-autopilot-items", "queue-autopilot-global",
 }
 
 // HubOnly are the synced collections that only the cloud hub writes. A daemon refuses them.

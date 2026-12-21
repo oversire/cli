@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/oversire/cli/wire"
@@ -42,6 +43,55 @@ func TestItemOf(t *testing.T) {
 		got, ok := ItemOf(c.s)
 		if got != c.want || ok != c.ok {
 			t.Errorf("%+v: %q %v", c.s, got, ok)
+		}
+	}
+}
+
+// OVERSIRE-1087: a plan: key of many items names one Plan session of many items.
+func TestItemOfPlanManyGivesFirst(t *testing.T) {
+	for key, want := range map[string]string{"plan:car-1+CAR-2": "CAR-1", "plan:A-1": "A-1", "plan:bad+A-2": "A-2", "plan:bad+": "", "plan:": ""} {
+		got, ok := ItemOf(wire.DaemonSession{Key: key})
+		if got != want || ok != (want != "") {
+			t.Errorf("%s: %q %v, want %q %v", key, got, ok, want, want != "")
+		}
+	}
+}
+
+func TestPlanItems(t *testing.T) {
+	for key, want := range map[string][]string{
+		"plan:car-1+CAR-2": {"CAR-1", "CAR-2"},
+		"plan:A-1":         {"A-1"},
+		"plan:A-1++A-2":    {"A-1", "A-2"},
+		"plan:A-1+":        {"A-1"},
+		"plan:bad+A-2":     {"A-2"},
+		"plan:":            nil,
+		"refine:A-1+A-2":   nil,
+		"":                 nil,
+	} {
+		if got := PlanItems(wire.DaemonSession{Key: key}); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestHasItem(t *testing.T) {
+	for _, c := range []struct {
+		s    wire.DaemonSession
+		key  string
+		want bool
+	}{
+		{wire.DaemonSession{Key: "plan:car-1+CAR-2"}, "CAR-2", true},
+		{wire.DaemonSession{Key: "plan:CAR-1+CAR-2"}, "CAR-1", true},
+		{wire.DaemonSession{Key: "plan:CAR-1"}, "CAR-1", true},
+		{wire.DaemonSession{Key: "plan:CAR-1+CAR-2"}, "CAR-3", false},
+		{wire.DaemonSession{Key: "refine:CAR-1"}, "CAR-1", true},
+		{wire.DaemonSession{Key: "work:CAR-1"}, "CAR-1", true},
+		{wire.DaemonSession{Key: "work:CAR-1"}, "CAR-2", false},
+		{wire.DaemonSession{Cwd: filepath.FromSlash("/r/.wt/car-1/app")}, "CAR-1", true},
+		{wire.DaemonSession{}, "CAR-1", false},
+	} {
+		if got := HasItem(c.s, c.key); got != c.want {
+			t.Errorf("%+v holds %s = %v, want %v", c.s, c.key, got, c.want)
 		}
 	}
 }

@@ -1,0 +1,26 @@
+{
+  "id": "52c44c98-66d8-4f61-bdeb-2a179962efc4",
+  "ok": true,
+  "result": {
+    "agents": [
+      {
+        "id": "claude",
+        "name": "Claude",
+        "default": false
+      },
+      {
+        "id": "opencode",
+        "name": "OpenCode",
+        "default": false
+      },
+      {
+        "id": "omp",
+        "name": "OMP",
+        "default": true
+      }
+    ]
+  },
+  "_meta": {
+    "runtimeId": "71622551-2aee-49eb-9411-00c8c889282e"
+  }
+}

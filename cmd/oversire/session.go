@@ -33,7 +33,8 @@ const sessionUsage = `usage:
   oversire session handover <id|KEY> --view chat|terminal
   oversire session answer <id> --permission P --allow|--deny
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
-  oversire session start KEY [--root DIR] [--agent A]
+  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
+  oversire session plan KEY [KEY...] [--why TEXT]
   oversire session send KEY "<text>"
   oversire session reveal KEY
   oversire session history KEY [--json]
@@ -46,8 +47,9 @@ const sessionUsage = `usage:
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
-start, send, reveal, history, tail and result are app actions: the app on this Mac runs them. start and send run
+start, send, plan, reveal, history, tail and result are app actions: the app on this Mac runs them. start, send and plan run
 only when a human runs the command.
+plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
 resume resumes a limited session now, or plans a resume at a time.
 account records the Claude account of a session that no OverSire launch recorded, or shows it. The name is the
@@ -82,7 +84,7 @@ func (s sessionClient) lookup(ctx context.Context, ref string) (wire.DaemonSessi
 	}
 	found := false
 	for _, c := range page.Sessions {
-		if k, ok := ticket.ItemOf(c); !ok || k != key {
+		if !ticket.HasItem(c, key) {
 			continue
 		}
 		live, was := c.State != wire.PhaseDone && c.State != wire.PhaseFailed, ses.State != wire.PhaseDone && ses.State != wire.PhaseFailed
@@ -131,7 +133,7 @@ func (s sessionClient) ask(ctx context.Context, id string, a wire.SessionAsk) (w
 	return r, nil
 }
 
-// session runs `oversire session <ls|show|ask|turns|watch|handover|answer|start|send|reveal|history|tail|result>`.
+// session runs `oversire session <ls|show|ask|turns|watch|handover|answer|start|plan|send|reveal|history|tail|result>`.
 func (c *cli) session(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(sessionUsage)}
@@ -153,6 +155,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionAnswer(ctx, args[1:])
 	case "start", "send", "reveal", "history", "tail":
 		return c.sessionApp(ctx, args[0], args[1:])
+	case "plan":
+		return c.sessionPlan(ctx, args[1:])
 	case "result":
 		return c.sessionResult(ctx, args[1:])
 	case "keep-going":
@@ -606,12 +610,15 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 // sessionApp runs the session actions of the app that take an item key: start, send, reveal, history and tail.
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	f := newAppFlags("session " + sub)
-	var root, agent string
+	var root, agent, model string
+	var place *string
 	var lines int
 	switch sub {
 	case "start":
 		f.fs.StringVar(&root, "root", "", "the Orca workspace folder; the default is the saved workspace of the project")
-		f.fs.StringVar(&agent, "agent", "", "the agent CLI, for example claude; the default is the project default")
+		f.fs.StringVar(&agent, "agent", "", "the agent: a CLI such as claude, or orca:<id> for an agent kind of Orca; the default is the project default")
+		f.fs.StringVar(&model, "model", "", "the model of the agent, for example a model of an Orca agent; the default is the model of the agent")
+		place = f.fs.String("in", "", "where the session opens: tab or workspace; the default is the setting of the project")
 	case "tail":
 		f.fs.IntVar(&lines, "lines", 0, "the number of lines, 200 at most")
 	}
@@ -642,6 +649,15 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 		if agent != "" {
 			a["agent"] = agent
 		}
+		if model != "" {
+			a["model"] = model
+		}
+		if place != nil && *place != "" {
+			if *place != "tab" && *place != "workspace" {
+				return sessionUsageErr(errors.New("--in takes tab or workspace"))
+			}
+			a["in"] = *place
+		}
 	case "send":
 		action = "session.send"
 		if strings.TrimSpace(pos[1]) == "" {
@@ -659,6 +675,33 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 		}
 	}
 	return c.runApp(ctx, f, action, a, show)
+}
+
+// sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
+// It runs the app action session.plan, so only a human can run it.
+func (c *cli) sessionPlan(ctx context.Context, args []string) error {
+	f := newAppFlags("session plan")
+	why := f.fs.String("why", "", "one sentence in the prompt, for example why the items are one chain")
+	pos, err := f.parse(args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if len(pos) == 0 || len(pos) > 20 {
+		return sessionUsageErr(errors.New("plan takes 1 to 20 keys"))
+	}
+	keys := make([]string, 0, len(pos))
+	for _, p := range pos {
+		key, err := ticket.NormalKey(p)
+		if err != nil {
+			return sessionUsageErr(err)
+		}
+		keys = append(keys, key)
+	}
+	a := map[string]any{"keys": keys}
+	if s := strings.TrimSpace(*why); s != "" {
+		a["why"] = s
+	}
+	return c.runApp(ctx, f, "session.plan", a, nil)
 }
 
 // sessionResult acts on the end-of-turn result of the session of an item.
@@ -847,7 +890,9 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        move a session to the chat or the terminal view
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
-  oversire session start KEY [--root DIR] [--agent A]  start an agent session for an item (the app runs it; a human only)
+  oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
+                                                       start an agent session for an item (the app runs it; a human only)
+  oversire session plan KEY [KEY...] [--why TEXT]      start one Plan session for many items of one project, in the given order (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca
   oversire session history KEY [--json]                read the turns of the session of an item

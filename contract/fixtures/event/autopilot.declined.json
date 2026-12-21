@@ -1,0 +1,17 @@
+{
+  "seq": 308,
+  "id": "app:mbp:-:autopilot.decline:1797846060000",
+  "at": "2026-12-21T09:41:00Z",
+  "seenAt": "2026-12-21T09:41:01Z",
+  "kind": "autopilot.declined",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot of OVERSIRE declined for claude s1",
+  "payload": {
+    "project": "OVERSIRE",
+    "agent": "claude s1"
+  }
+}

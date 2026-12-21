@@ -1,0 +1,13 @@
+{
+  "seq": 261,
+  "id": "app:mbp:-:runbook.saved:1795103600000",
+  "at": "2026-11-19T15:20:00Z",
+  "seenAt": "2026-11-19T15:20:01Z",
+  "kind": "runbook.changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "app@mba",
+  "summary": "Runbook ship saved: steps",
+  "payload": { "runbook": "ship", "action": "saved", "fields": ["steps"] }
+}

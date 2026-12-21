@@ -57,6 +57,8 @@ type AgentLaunch struct {
 	// Env and EnvSecrets go into LaunchRequest as they are. EnvSecrets holds refs, never values.
 	Env        map[string]string         `json:"env,omitempty"`
 	EnvSecrets map[string]AgentSecretRef `json:"envSecrets,omitempty"`
+	// RuntimeAgent goes into LaunchRequest as it is: the runtime starts that agent kind itself.
+	RuntimeAgent string `json:"runtimeAgent,omitempty"`
 }
 
 // Apply copies the fields of the agent into the launch request.
@@ -70,14 +72,27 @@ func (a AgentLaunch) Apply(r *LaunchRequest) {
 	r.Mode = a.Mode
 	r.Env = a.Env
 	r.EnvSecrets = a.EnvSecrets
+	r.RuntimeAgent = a.RuntimeAgent
 }
 
+// SessionPlace is where a run opens its sessions: panes of one tab of the main workspace, or an own workspace for each step.
+type SessionPlace string
+
+const (
+	PlaceTab       SessionPlace = "tab"
+	PlaceWorkspace SessionPlace = "workspace"
+)
+
 // RunbookStart is the body of POST /v1/runbook-runs.
+// Place, Tab and WorkDir are for tab mode: each step is a pane of the tab. Empty Place is PlaceWorkspace.
 type RunbookStart struct {
 	Item    ItemRef                `json:"item"`
 	Title   string                 `json:"title,omitempty"`
 	Repo    string                 `json:"repo"`
 	Runtime string                 `json:"runtime,omitempty"` // empty: the first runtime that runs and has workspaces
+	Place   SessionPlace           `json:"place,omitempty"`
+	Tab     *LaunchTab             `json:"tab,omitempty"`
+	WorkDir string                 `json:"workDir,omitempty"`
 	Runbook Runbook                `json:"runbook"`
 	Agents  map[string]AgentLaunch `json:"agents"`
 	StartAt string                 `json:"startAt,omitempty"`
@@ -140,6 +155,9 @@ type RunbookRun struct {
 	Machine string                 `json:"machine"`
 	Runtime string                 `json:"runtime"`
 	Repo    string                 `json:"repo"`
+	Place   SessionPlace           `json:"place,omitempty"` // as in RunbookStart
+	Tab     *LaunchTab             `json:"tab,omitempty"`
+	WorkDir string                 `json:"workDir,omitempty"`
 	Runbook Runbook                `json:"runbook"`
 	Agents  map[string]AgentLaunch `json:"agents"`
 	Notes   string                 `json:"notes,omitempty"`

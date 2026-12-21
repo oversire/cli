@@ -10,21 +10,24 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
 const eventsUsage = `usage:
-  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]
+  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
 The list has the rows of the events table, oldest first. Without --item it has the rows of all items.
 --tree adds the rows of the sub-items of KEY. --kinds is a comma list; git.* takes a domain.
+--project P keeps the rows of one project, with no regard to case. --since T keeps the rows from the RFC 3339 time T.
+The two need the list of all items: they do not go with --item.
 N of --limit is 1 to 1000. The default is 500. When more rows exist, the output tells the --after value for the next page.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 `
 
 func init() {
-	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--after N] [--limit N] [--json]
+	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
                                                        list the rows of the events table
 `})
 }
@@ -49,6 +52,8 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	item := fs.String("item", "", "item key")
 	tree := fs.Bool("tree", false, "add the sub-items")
 	kinds := fs.String("kinds", "", "comma list of kinds")
+	project := fs.String("project", "", "the rows of one project")
+	since := fs.String("since", "", "the rows from an RFC 3339 time")
 	after := fs.Int64("after", 0, "seq of the last row that you have")
 	limit := fs.Int("limit", 0, "most rows")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -56,15 +61,25 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	if err != nil {
 		return eventsUsageErr(err)
 	}
+	var from time.Time
 	switch {
 	case len(pos) > 0:
 		return eventsUsageErr(nil)
 	case *tree && *item == "":
 		return eventsUsageErr(errors.New("--tree needs --item"))
+	case (*project != "" || *since != "") && *item != "":
+		return eventsUsageErr(errors.New("--project and --since do not go with --item"))
 	case *after < 0:
 		return eventsUsageErr(errors.New("--after must be 0 or more"))
 	case *limit < 0 || *limit > 1000:
 		return eventsUsageErr(errors.New("--limit must be 1 to 1000"))
+	}
+	if *since != "" {
+		t, err := time.Parse(time.RFC3339, *since)
+		if err != nil {
+			return eventsUsageErr(errors.New("--since must be an RFC 3339 time, for example 2026-10-30T00:00:00Z"))
+		}
+		from = t
 	}
 	q := url.Values{}
 	path := "/v1/events/rows"
@@ -76,6 +91,12 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	}
 	if *kinds != "" {
 		q.Set("kinds", *kinds)
+	}
+	if *project != "" {
+		q.Set("project", *project)
+	}
+	if *since != "" {
+		q.Set("since", from.UTC().Format(time.RFC3339))
 	}
 	if *after > 0 {
 		q.Set("after", strconv.FormatInt(*after, 10))

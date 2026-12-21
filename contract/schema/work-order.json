@@ -215,6 +215,7 @@
         "paneKey": { "description": "With sessionStart: the DaemonSession id of the new session, when the runtime knows it.", "type": "string" },
         "turnStarted": { "description": "With sessionStart and sessionSend: the agent started a turn on the prompt.", "type": "boolean" },
         "reused": { "description": "With sessionStart: the daemon gave back the live session of the start key, and started no session.", "type": "boolean" },
+        "note": { "description": "With sessionStart: a note for the user, for example why the session opened in its own tab.", "type": "string" },
         "error": { "description": "Why the order failed.", "type": "string" }
       },
       "additionalProperties": false

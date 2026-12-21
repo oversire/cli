@@ -89,6 +89,7 @@ type WorkOrderResult struct {
 	PaneKey     string         `json:"paneKey,omitempty"`     // sessionStart: the DaemonSession id
 	TurnStarted bool           `json:"turnStarted,omitempty"` // sessionStart, sessionSend
 	Reused      bool           `json:"reused,omitempty"`      // sessionStart: the live session of the start key, not a new one
+	Note        string         `json:"note,omitempty"`        // sessionStart: a note for the user, for example why the session opened in its own tab
 	Error       string         `json:"error,omitempty"`
 }
 

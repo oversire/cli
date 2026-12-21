@@ -20,10 +20,15 @@ const runtimeUsage = `usage:
   oversire runtime ls [--json]
   oversire runtime repos [--json]
   oversire runtime retry <id>
-  oversire runtime models <agent> [--json]
+  oversire runtime models <agent> [--runtime R] [--repo DIR] [--json]
+  oversire runtime agents [<runtime>] [--json]
 The daemon of this machine answers. A runtime is an agent runtime on this machine, for example orca or oversire.
 retry connects the live view of the runtime again, and shows its new state.
-models lists the models that the agent CLI gives (for example claude or codex). An empty list has a reason.`
+models lists the models that the agent CLI gives (for example claude or codex). An empty list has a reason.
+  --runtime R lists the models that the runtime R gives for an agent kind of R, for example opencode in Orca.
+  --repo DIR lists them for the Orca workspace of that repo. It needs --runtime.
+agents lists the agent kinds that a runtime detects and can start, for example opencode or omp in Orca.
+  The default runtime is orca. An empty list has a reason.`
 
 const workspaceUsage = `usage:
   oversire workspace ls [--json]
@@ -64,19 +69,29 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-// runtime runs `oversire runtime <ls|repos|retry|models>`.
+// runtime runs `oversire runtime <ls|repos|retry|models|agents>`.
 func (c *cli) runtime(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(runtimeUsage)}
 	}
 	sub := args[0]
-	pos, asJSON, err := c.runtimeFlags("runtime "+sub, runtimeUsage, args[1:], nil)
+	var rt, repo string
+	pos, asJSON, err := c.runtimeFlags("runtime "+sub, runtimeUsage, args[1:], func(fs *flag.FlagSet) {
+		if sub == "models" {
+			fs.StringVar(&rt, "runtime", "", "the runtime that lists the models of an agent kind")
+			fs.StringVar(&repo, "repo", "", "the repo whose Orca workspace lists the models")
+		}
+	})
 	if err != nil {
 		return err
 	}
-	wantArgs := map[string]int{"ls": 0, "repos": 0, "retry": 1, "models": 1}
-	if n, ok := wantArgs[sub]; !ok || len(pos) != n {
+	// agents takes no runtime or one: the default is orca.
+	want, fixed := map[string]int{"ls": 0, "repos": 0, "retry": 1, "models": 1}[sub]
+	if fixed && len(pos) != want || !fixed && (sub != "agents" || len(pos) > 1) {
 		return &exitError{2, errors.New(runtimeUsage)}
+	}
+	if sub == "models" && repo != "" && rt == "" {
+		return &exitError{2, errors.New("--repo needs --runtime.\n" + runtimeUsage)}
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -105,13 +120,47 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 			return err
 		}
 		return c.printRepos(page, asJSON)
+	case "agents":
+		id := "orca"
+		if len(pos) == 1 {
+			id = pos[0]
+		}
+		var page wire.RuntimeAgentsPage
+		if err := d.call(ctx, "GET", "/v1/runtimes/"+url.PathEscape(id)+"/agents", nil, &page); err != nil {
+			return err
+		}
+		return c.printRuntimeAgents(page, asJSON)
 	default:
+		// With --runtime, the models come from the runtime: the agent is then an agent kind of that runtime.
+		path := "/v1/agents/" + url.PathEscape(pos[0]) + "/models"
+		if rt != "" {
+			path = "/v1/runtimes/" + url.PathEscape(rt) + "/agents/" + url.PathEscape(pos[0]) + "/models"
+			if repo != "" {
+				path += "?" + url.Values{"repo": {repo}}.Encode()
+			}
+		}
 		var m wire.AgentModels
-		if err := d.call(ctx, "GET", "/v1/agents/"+url.PathEscape(pos[0])+"/models", nil, &m); err != nil {
+		if err := d.call(ctx, "GET", path, nil, &m); err != nil {
 			return err
 		}
 		return c.printModels(m, asJSON)
 	}
+}
+
+func (c *cli) printRuntimeAgents(page wire.RuntimeAgentsPage, asJSON bool) error {
+	if asJSON {
+		return encodeIndent(c.out, page)
+	}
+	if len(page.Agents) == 0 {
+		fmt.Fprintf(c.out, "No agent kinds for %s. %s\n", page.Runtime, page.Reason)
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tDEFAULT")
+	for _, a := range page.Agents {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", a.ID, a.Name, yesNo(a.Default))
+	}
+	return tw.Flush()
 }
 
 func (c *cli) printRuntimes(page wire.DaemonRuntimesPage, asJSON bool) error {
@@ -265,7 +314,8 @@ func (c *cli) printWorkspaces(page wire.DaemonWorkspacesPage, asJSON bool) error
 // runtimeHelp is the part of the main usage text for runtime and workspace.
 const runtimeHelp = `  oversire runtime ls | repos [--json]                 list the agent runtimes or the repos of this machine
   oversire runtime retry <id>                          connect the live view of a runtime again
-  oversire runtime models <agent> [--json]             list the models of an agent CLI
+  oversire runtime models <agent> [--json]             list the models of an agent CLI, or of an agent kind with --runtime
+  oversire runtime agents [<runtime>] [--json]         list the agent kinds that a runtime can start, for example in Orca
 `
 
 const workspaceHelp = `  oversire workspace ls [--json]                       list the workspaces of the runtimes

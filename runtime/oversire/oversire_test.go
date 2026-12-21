@@ -462,6 +462,8 @@ func TestStartRefuses(t *testing.T) {
 		"agent":         {Repo: f.repo, Name: "A-1", Agent: "vim", Prompt: "go"},
 		"native":        {Repo: f.repo, Name: "A-1", Agent: "native", Prompt: "go"},
 		"not a git dir": {Repo: t.TempDir(), Name: "A-1", Agent: "fake", Prompt: "go"},
+		// An agent kind of a runtime starts only in a runtime that lists agent kinds, for example Orca.
+		"runtime agent": {Repo: f.repo, Name: "A-1", Agent: "fake", RuntimeAgent: "opencode", Prompt: "go"},
 	}
 	for name, r := range cases {
 		if _, err := f.rt.Start(ctx, runtime.Order{ID: "o"}, r); err == nil {
@@ -609,6 +611,49 @@ func TestInPlaceUsesTheFolder(t *testing.T) {
 	}
 	if out := gitOut(t, f.repo, "worktree", "list"); strings.Count(out, "\n") > 0 {
 		t.Fatalf("a worktree: %s", out)
+	}
+}
+
+// TestStartTabWithWorkDir starts a tab session in its group folder: no worktree, the group is the working dir.
+func TestStartTabWithWorkDir(t *testing.T) {
+	t.Parallel()
+	f := setup(t, chat, Options{})
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := filepath.Join(dir, ".wt", "app-9")
+	if err := os.MkdirAll(group, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tab := &wire.LaunchTab{Key: "item:APP-9", Title: "APP-9"}
+	ref, err := f.rt.Start(ctx, runtime.Order{ID: "o1"}, wire.LaunchRequest{Repo: dir, Name: "APP-9", Agent: "fake", Prompt: "go", Tab: tab, WorkDir: group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	if s.Repo != dir || s.Branch != "" || s.Item != nil {
+		t.Fatalf("session %#v", s)
+	}
+	vs, err := f.visor.Sessions(ctx, agentvisor.Filter{})
+	if err != nil || len(vs) != 1 || vs[0].WorkingDir != group {
+		t.Fatalf("visor sessions %#v %v", vs, err)
+	}
+	// With no WorkDir, the session works in the repo folder itself.
+	ref, err = f.rt.Start(ctx, runtime.Order{ID: "o2"}, wire.LaunchRequest{Repo: group, Name: "APP-10", Agent: "fake", Prompt: "go", Tab: tab})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rec.wait(t, ref.ID, wire.SessionWaitingInput)
+	vs, err = f.visor.Sessions(ctx, agentvisor.Filter{})
+	if err != nil || len(vs) != 2 {
+		t.Fatalf("visor sessions %#v %v", vs, err)
+	}
+	for _, v := range vs {
+		if v.WorkingDir != group {
+			t.Fatalf("working dir %q", v.WorkingDir)
+		}
 	}
 }
 

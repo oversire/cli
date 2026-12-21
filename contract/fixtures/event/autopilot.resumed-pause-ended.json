@@ -1,0 +1,18 @@
+{
+  "seq": 307,
+  "id": "autopilot:oversire:resumed:1797862320",
+  "at": "2026-12-21T14:12:00Z",
+  "seenAt": "2026-12-21T14:12:01Z",
+  "kind": "autopilot.resumed",
+  "project": "oversire",
+  "machine": "mbp",
+  "actorType": "system",
+  "actor": "autopilot",
+  "onBehalf": "flarco@gmail.com",
+  "via": "app@mbp",
+  "summary": "Autopilot of OVERSIRE resumed: the pause ended",
+  "payload": {
+    "project": "OVERSIRE",
+    "reason": "pause-ended"
+  }
+}

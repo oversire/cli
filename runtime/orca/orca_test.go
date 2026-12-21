@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -477,7 +482,11 @@ func TestWithModel(t *testing.T) {
 		{"codex", "codex -c model_reasoning_effort=low", "", "high", "codex -c model_reasoning_effort=low", ""},
 		{"codex", "codex -m o3", "gpt-5.5", "", "codex -m o3", ""},
 		{"gemini", "gemini", "gemini-2.5-pro", "high", "gemini --model gemini-2.5-pro", ""},
-		{"opencode", "opencode", "anthropic/claude", "high", "opencode", ""},
+		// The opencode TUI has no model flag: its agent kind of Orca takes a model.
+		{"opencode", "opencode", "anthropic/claude", "high", "", "opencode (Orca)"},
+		{"opencode", "opencode", "opencode-go/deepseek-v4.1-flash", "", "", "cannot give a model to opencode"},
+		{"opencode2", "opencode2", "m", "", "", "opencode2 (Orca)"},
+		{"opencode", "opencode", "", "low", "opencode", ""},
 		{"cursor", "cursor", "claude-opus-4-8[effort=high]", "", "cursor --model 'claude-opus-4-8[effort=high]'", ""},
 		{"gemini-work", "gemini-work", "m", "high", "gemini-work", ""},
 		{"claude", "claude", "m; rm -rf ~", "", "", "The model"},
@@ -622,5 +631,729 @@ func TestReadsOfOneTerminalShareACall(t *testing.T) {
 	mu.Unlock()
 	if lines, _ := o.Read(context.Background(), s, 5); len(lines) != 2 || run.calls.Load() != 3 {
 		t.Fatal(lines, run.calls.Load())
+	}
+}
+
+// The tab starts of the main workspace /Users/ada/Projects/app. main is its Orca id. The folder card
+// has the same path as the main row.
+const (
+	appRepo = "/Users/ada/Projects/app"
+	main    = "r1::" + appRepo
+	appPS   = `{"ok":true,"result":{"worktrees":[` +
+		`{"worktreeId":"` + main + `","path":"` + appRepo + `","displayName":"app","isMainWorktree":true},` +
+		`{"worktreeId":"r1::` + appRepo + `::workspace:folder","path":"` + appRepo + `","displayName":"app folder","isMainWorktree":false}]}}`
+	tabCommand = `cd '` + appRepo + `/.wt/car-146' && claude -n 'CAR-146'`
+)
+
+var appTab = wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+
+// tabSetup is setup with a book of tabs and a silent log.
+func tabSetup(t *testing.T) (*Orca, *replay) {
+	t.Helper()
+	o, r := setup()
+	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	o.WithTabs(NewTabBook(filepath.Join(t.TempDir(), "orca-tabs.json")))
+	return o, r
+}
+
+func tabRequest() wire.LaunchRequest {
+	return wire.LaunchRequest{Repo: appRepo, Name: "CAR-146", Agent: "claude", Prompt: "go", Title: "CAR-146 · claude",
+		Tab: &wire.LaunchTab{Key: appTab.Key, Title: appTab.Title}, WorkDir: appRepo + "/.wt/car-146"}
+}
+
+// tabReplies answers the calls after the pane is made: the pane title, the wait and the prompt.
+func tabReplies(r *replay) {
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
+	r.on("terminal send", `{"ok":true,"result":{"send":{"prompt":{"stages":["typed","turn_started"]}}}}`)
+}
+
+func listArgs() []string {
+	return []string{"terminal", "list", "--worktree", "id:" + main, "--include-visual-layouts", "--json"}
+}
+
+func TestTabStartMakesTheTab(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	if st.Session != want || st.PaneKey != "t1:l1" || !st.TurnStarted {
+		t.Fatalf("started %#v", st)
+	}
+	if got := r.args("terminal list"); len(got) != 1 || !slices.Equal(got[0], listArgs()) {
+		t.Fatalf("terminal list %q", got)
+	}
+	tc := r.args("terminal create")[0]
+	if !slices.Equal(tc, []string{"terminal", "create", "--worktree", "id:" + main, "--title", "DIS · Discovery v0", "--command", tabCommand, "--json"}) {
+		t.Fatalf("terminal create %q", tc)
+	}
+	if pt := r.args("terminal set-pane-title")[0]; !slices.Equal(pt, []string{"terminal", "set-pane-title", "--terminal", "h1", "--title", "CAR-146 · claude", "--json"}) {
+		t.Fatalf("set-pane-title %q", pt)
+	}
+	e, ok := o.tabs.get("epic:e1")
+	if !ok || e != (tabEntry{Worktree: main, TabID: "t1", Title: "DIS · Discovery v0"}) {
+		t.Fatalf("book entry %+v %v", e, ok)
+	}
+	if len(r.args("worktree create")) != 0 {
+		t.Fatal("a tab start makes no workspace")
+	}
+	// The prompt goes to the pane of the main workspace.
+	if send := r.args("terminal send")[0]; !slices.Equal(send, []string{"terminal", "send", "--terminal", "h1", "--text", "go", "--enter", "--wait-submit", "15", "--json"}) {
+		t.Fatalf("prompt %q", send)
+	}
+	noEnvironment(t, r)
+}
+
+func TestTabStartWithoutWorkDirStartsInTheRepo(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.WorkDir = ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if tc := r.args("terminal create")[0]; tc[7] != "cd '"+appRepo+"' && claude -n 'CAR-146'" {
+		t.Fatalf("terminal create %q", tc)
+	}
+}
+
+func TestTabStartSplitsAnOpenTab(t *testing.T) {
+	o, r := tabSetup(t)
+	if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+		t.Fatal(err)
+	}
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","worktreeId":"`+main+`","tabId":"t1","leafId":"l9","title":"zsh"}]}}`)
+	r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.Title = "Ship 2/4 · CAR-146"
+	st, err := o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Session.ID != "h2" || st.Session.Workspace.ID != main || st.PaneKey != "t1:l2" || !st.TurnStarted {
+		t.Fatalf("started %#v", st)
+	}
+	if len(r.args("terminal create")) != 0 {
+		t.Fatal("an open tab gets no new tab")
+	}
+	sp := r.args("terminal split")[0]
+	if !slices.Equal(sp, []string{"terminal", "split", "--terminal", "h9", "--direction", "vertical", "--command", tabCommand, "--keep-open", "--json"}) {
+		t.Fatalf("terminal split %q", sp)
+	}
+	if pt := r.args("terminal set-pane-title")[0]; !slices.Equal(pt, []string{"terminal", "set-pane-title", "--terminal", "h2", "--title", "Ship 2/4 · CAR-146", "--json"}) {
+		t.Fatalf("set-pane-title %q", pt)
+	}
+}
+
+func TestTabStartFindsTheTabByTitle(t *testing.T) {
+	// The stored tab id is gone. A tab with the title is open: the layout is a tab, or a split of tabs.
+	for name, root := range map[string]string{
+		"tab":        `{"tabId":"t-new","title":"DIS · Discovery v0","activeLeafId":"l9","panes":{"type":"terminal","handle":"h9","tabId":"t-new","leafId":"l9"}}`,
+		"split tabs": `{"type":"split","direction":"horizontal","first":{"tabId":"t-x","title":"Other","panes":{}},"second":{"tabId":"t-new","title":"DIS · Discovery v0","panes":{}}}`,
+	} {
+		o, r := tabSetup(t)
+		if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t-old", Title: appTab.Title}); err != nil {
+			t.Fatal(err)
+		}
+		r.on("worktree ps", appPS)
+		r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","tabId":"t-new","leafId":"l9"}],"visualLayouts":[{"worktreeId":"`+main+`","root":`+root+`}]}}`)
+		r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t-new","leafId":"l2"}}}`)
+		tabReplies(r)
+		if _, err := o.Launch(context.Background(), runtime.Order{}, tabRequest()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if sp := r.args("terminal split")[0]; sp[3] != "h9" || len(r.args("terminal create")) != 0 {
+			t.Fatalf("%s: split %q", name, sp)
+		}
+		if e, _ := o.tabs.get("epic:e1"); e.TabID != "t-new" {
+			t.Fatalf("%s: the book kept %+v", name, e)
+		}
+	}
+}
+
+func TestTabStartAfterTheTabClosed(t *testing.T) {
+	o, r := tabSetup(t)
+	if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+		t.Fatal(err)
+	}
+	r.on("worktree ps", appPS)
+	// The tab is gone: no pane of it, and no tab with its title. Another tab of the same title is not taken before the list says so.
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h7","tabId":"t7","leafId":"l7"}],"visualLayouts":[{"worktreeId":"`+main+`","root":{"tabId":"t7","title":"CAR-140 · Add the adapter","panes":{}}}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t8","leafId":"l1"}}}`)
+	tabReplies(r)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, tabRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.args("terminal split")) != 0 || len(r.args("terminal create")) != 1 {
+		t.Fatalf("split %q, create %q", r.args("terminal split"), r.args("terminal create"))
+	}
+	if e, _ := o.tabs.get("epic:e1"); e.TabID != "t8" {
+		t.Fatalf("the book kept %+v", e)
+	}
+}
+
+func TestTabStartIgnoresAFolderCardWithTheSamePath(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[`+
+		`{"worktreeId":"r1::`+appRepo+`::workspace:folder","path":"`+appRepo+`","displayName":"app","isMainWorktree":false},`+
+		`{"worktreeId":"`+main+`","path":"`+appRepo+`","displayName":"app","isMainWorktree":true}]}}`)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tc := r.args("terminal create")[0]; tc[3] != "id:"+main || st.Session.Workspace.ID != main {
+		t.Fatalf("create %q, session %#v", tc, st.Session)
+	}
+	// A main row that is archived is no main workspace.
+	o, r = tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"`+main+`","path":"`+appRepo+`","isMainWorktree":true,"isArchived":true}]}}`)
+	_, err = o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "repo_not_found" {
+		t.Fatalf("an archived main row: %v", err)
+	}
+}
+
+func TestTabStartNeedsTheMainWorkspace(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"r1::`+appRepo+`::workspace:folder","path":"`+appRepo+`","displayName":"app folder","isMainWorktree":false}]}}`)
+	_, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "repo_not_found" || e.Message != "Orca has no main workspace at "+appRepo+". Add the folder to Orca." {
+		t.Fatalf("got %v", err)
+	}
+	if len(r.args("terminal list"))+len(r.args("terminal create"))+len(r.args("terminal split")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// A driver with no book of tabs cannot open a tab.
+	o, r = setup()
+	_, err = o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err == nil || !strings.Contains(err.Error(), "no book of tabs") || len(r.calls) != 0 {
+		t.Fatalf("no book: %v, calls %q", err, r.calls)
+	}
+}
+
+func TestTabStartsOfOneTabRunOneAtATime(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	// The first start sees no tab and makes it. The second start sees the pane of the new tab and splits it.
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`,
+		`{"ok":true,"result":{"terminals":[{"handle":"h1","tabId":"t1","leafId":"l1"}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+	tabReplies(r)
+	var wg sync.WaitGroup
+	started := make(chan string, 2)
+	for range 2 {
+		wg.Go(func() {
+			st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			started <- st.Session.ID
+		})
+	}
+	wg.Wait()
+	close(started)
+	var panes []string
+	for p := range started {
+		panes = append(panes, p)
+	}
+	slices.Sort(panes)
+	if !slices.Equal(panes, []string{"h1", "h2"}) || len(r.args("terminal create")) != 1 || len(r.args("terminal split")) != 1 {
+		t.Fatalf("panes %q, create %d, split %d", panes, len(r.args("terminal create")), len(r.args("terminal split")))
+	}
+	if len(o.tabs.locks) != 0 {
+		t.Fatalf("locks stay: %d", len(o.tabs.locks))
+	}
+}
+
+func TestSplitRetriesAfterATimeout(t *testing.T) {
+	timeout := `{"ok":false,"error":{"code":"runtime_error","message":"Timed out waiting for split pane handle: pane 1111-1111 in tab t1 may still open and run its command. Do not split again. With an orca CLI that has --retry-split, re-run the same command with --retry-split 1111-1111 to wait for this pane and get its handle.","data":{"splitId":"%s","tabId":"t1","splitMayStillComplete":true}}}`
+	// The leaf id is in the data of the error, or only in its text.
+	for name, leaf := range map[string]string{"data": "2222-2222", "text": ""} {
+		o, r := tabSetup(t)
+		r.on("terminal split", fmt.Sprintf(timeout, leaf), `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+		tr, err := o.splitPane(context.Background(), "h9", "codex")
+		if err != nil || tr.Handle != "h2" || tr.TabID != "t1" {
+			t.Fatalf("%s: pane %+v, %v", name, tr, err)
+		}
+		calls := r.args("terminal split")
+		want := "2222-2222"
+		if leaf == "" {
+			want = "1111-1111"
+		}
+		if len(calls) != 2 || slices.Contains(calls[0], "--retry-split") || !slices.Equal(calls[1], []string{"terminal", "split", "--terminal", "h9", "--direction", "vertical", "--command", "codex", "--keep-open", "--retry-split", want, "--json"}) {
+			t.Fatalf("%s: calls %q", name, calls)
+		}
+	}
+	// Other errors and a result with no pane fail.
+	o, r := tabSetup(t)
+	var e *Error
+	r.on("terminal split", `{"ok":false,"error":{"code":"terminal_exited","message":"gone"}}`)
+	if _, err := o.splitPane(context.Background(), "h9", ""); !errors.As(err, &e) || e.Code != "terminal_exited" || len(r.calls) != 1 {
+		t.Fatalf("err %v, calls %q", err, r.calls)
+	}
+	r.on("terminal split", `{"ok":true,"result":{"split":{}}}`)
+	if _, err := o.splitPane(context.Background(), "h9", ""); err == nil || err.Error() != "Orca made no pane." {
+		t.Fatalf("no pane: %v", err)
+	}
+	if sp := r.calls[len(r.calls)-1]; slices.Contains(sp, "--command") {
+		t.Fatalf("an empty command sends no --command: %q", sp)
+	}
+}
+
+func TestPaneTitleErrorDoesNotStopTheStart(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca desktop is not running"}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil || st.Session.ID != "h1" || !st.TurnStarted {
+		t.Fatalf("started %#v, %v", st, err)
+	}
+	if len(r.args("terminal close")) != 0 {
+		t.Fatal("a pane title error closed the pane")
+	}
+}
+
+func TestInDirQuotesTheFolder(t *testing.T) {
+	dir := "/Users/ada/Projects/it's app/.wt/car-146"
+	if got := inDir(dir, "claude -n x"); got != `cd '/Users/ada/Projects/it'\''s app/.wt/car-146' && claude -n x` {
+		t.Fatalf("got %q", got)
+	}
+	// A real shell reads the quoted folder as it is.
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real = filepath.Join(real, "it's app")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", inDir(real, "pwd")).Output()
+	if err != nil || strings.TrimSpace(string(out)) != real {
+		t.Fatalf("pwd %q, %v, want %q", out, err, real)
+	}
+}
+
+func TestStopForgetsAnEmptyTab(t *testing.T) {
+	o, r := tabSetup(t)
+	for key, id := range map[string]string{"epic:e1": "t1", "epic:e2": "t2"} {
+		if err := o.tabs.put(key, tabEntry{Worktree: main, TabID: id, Title: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.on("terminal close", `{"ok":true,"result":{}}`)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","tabId":"t2","leafId":"l9"}]}}`)
+	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	if err := o.Stop(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.args("terminal close")[0]; !slices.Equal(c, []string{"terminal", "close", "--terminal", "h1", "--json"}) {
+		t.Fatalf("close %q", c)
+	}
+	if l := r.args("terminal list")[0]; !slices.Equal(l, []string{"terminal", "list", "--worktree", "id:" + main, "--json"}) {
+		t.Fatalf("list %q", l)
+	}
+	if _, ok := o.tabs.get("epic:e1"); ok {
+		t.Fatal("the tab with no live pane stayed in the book")
+	}
+	if e, ok := o.tabs.get("epic:e2"); !ok || e.TabID != "t2" {
+		t.Fatal("the tab with a live pane left the book")
+	}
+	// A pane of a tab that still has a pane keeps the tab: the close and the list of the workspace.
+	n := len(r.calls)
+	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: s.Workspace, ID: "h9"}); err != nil || len(r.calls) != n+2 {
+		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
+	}
+	if e, ok := o.tabs.get("epic:e2"); !ok || e.TabID != "t2" {
+		t.Fatal("the tab with a live pane left the book")
+	}
+	// A workspace with no tab in the book lists no terminals.
+	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: wire.WorkspaceRef{ID: "r1::/other"}, ID: "hx"}); err != nil || len(r.calls) != n+3 {
+		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
+	}
+}
+
+func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
+	o, r := tabSetup(t)
+	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
+	abs, err := filepath.Abs("../../contract/fixtures/session-digest/claude/basic.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := json.Marshal(abs)
+	r.on("terminal show", `{"ok":true,"result":{"terminal":{"handle":"h1","title":"✳ CAR-146","worktreePath":"`+appRepo+`","agentIdentity":"claude"}}}`)
+	// The agent works in the group folder, so the path of the main workspace finds nothing.
+	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[]}}`,
+		`{"ok":true,"result":{"kind":"results","hits":[{"agent":"claude","sessionId":"y","title":"CAR-146","source":{"presence":"present","filePath":"`+strings.Trim(string(q), `"`)+`"}}]}}`)
+	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: main}, ID: "h1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Source != wire.DigestFromRunner || d.Turns == 0 {
+		t.Fatal(d, err)
+	}
+	got := r.args("search --query")
+	want := [][]string{
+		{"search", "--query", "CAR-146", "--agent", "claude", "--path", appRepo, "--sort", "newest", "--limit", "100", "--json"},
+		{"search", "--query", "CAR-146", "--agent", "claude", "--sort", "newest", "--limit", "100", "--json"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("search args %q", got)
+	}
+}
+
+// agentRequest is a tab start of the Orca agent kind opencode with a model and an effort: the driver cannot
+// give the effort, so the kind opens in its own tab.
+func agentRequest() wire.LaunchRequest {
+	req := tabRequest()
+	req.Name, req.Title = "CAR-153", "CAR-153 · opencode"
+	req.Agent, req.RuntimeAgent = opencodeID, opencodeID
+	req.Model, req.Effort = "opencode-go/deepseek-v4.1-flash", "high"
+	return req
+}
+
+// agentLaunchArgs are the arguments of the launch of agentRequest.
+var agentLaunchArgs = []string{"agent", "launch", "--agent", "opencode", "--worktree", "id:" + main, "--surface", "terminal", "--prompt", "go",
+	"--model", "opencode-go/deepseek-v4.1-flash", "--effort", "high", "--json"}
+
+// launchHandle and launchPane are the terminal of testdata/agent-launch.json.
+const (
+	launchHandle = "term_5b1e0c7a-9f3d-4c26-8a14-2e6d9f0b7c53"
+	launchPane   = "c407c664:2be092f9"
+	launchWork   = "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app"
+)
+
+func launchReplies(t *testing.T, r *replay, launch ...string) {
+	t.Helper()
+	r.on("agent installed", recorded(t, "agent-installed.json"))
+	r.on("worktree ps", appPS)
+	r.on("agent launch", launch...)
+	r.on("terminal rename", `{"ok":true,"result":{}}`)
+}
+
+func TestOrcaAgentRunsInAPaneOfTheEpicTab(t *testing.T) {
+	// The open tab of the epic gets a split. Each case is a start of an Orca agent kind that the driver can
+	// run in the pane: the command of the plan, in the group folder.
+	cases := []struct{ id, model, command string }{
+		{"omp", "pi/gpt-5.5", "omp --model pi/gpt-5.5"},
+		{"opencode", "", "opencode"},
+		{"openclaude", "", "openclaude"},
+	}
+	for _, c := range cases {
+		o, r := tabSetup(t)
+		if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+			t.Fatal(err)
+		}
+		r.on("worktree ps", appPS)
+		r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","worktreeId":"`+main+`","tabId":"t1","leafId":"l9","title":"zsh"}]}}`)
+		r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+		tabReplies(r)
+		req := tabRequest()
+		req.Agent, req.RuntimeAgent, req.Model = c.id, c.id, c.model
+		st, err := o.Launch(context.Background(), runtime.Order{}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		if st.Session.ID != "h2" || st.Session.Workspace.ID != main || st.PaneKey != "t1:l2" || !st.TurnStarted || st.Note != "" {
+			t.Fatalf("%s: started %#v", c.id, st)
+		}
+		if sp := r.args("terminal split")[0]; sp[7] != "cd '"+appRepo+"/.wt/car-146' && "+c.command {
+			t.Fatalf("%s: terminal split %q", c.id, sp)
+		}
+		if len(r.args("terminal create")) != 0 || len(r.args("agent launch")) != 0 || len(r.args("agent installed")) != 0 {
+			t.Fatalf("%s: calls %q", c.id, r.calls)
+		}
+		noEnvironment(t, r)
+	}
+}
+
+func TestOpencodeModelGoesThroughAStartScript(t *testing.T) {
+	o, r := tabSetup(t)
+	scripts := filepath.Join(t.TempDir(), "orca-launch")
+	o.WithStartScripts(scripts)
+	t.Setenv(opencodeEnv, `{"mcp":{"fs":{}}}`)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.Agent, req.RuntimeAgent = opencodeID, opencodeID
+	req.Model = "opencode-go/deepseek-v4.1-flash"
+	st, err := o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Session.ID != "h1" || st.PaneKey != "t1:l1" || !st.TurnStarted || st.Note != "" {
+		t.Fatalf("started %#v", st)
+	}
+	// The pane runs a start script: the model is in no argument and in no terminal.
+	tc := r.args("terminal create")[0]
+	if !strings.HasPrefix(tc[7], "sh '"+scripts+"/start-") || !strings.HasSuffix(tc[7], ".sh'") {
+		t.Fatalf("terminal create %q", tc)
+	}
+	script := strings.TrimSuffix(strings.TrimPrefix(tc[7], "sh '"), "'")
+	if st, err := os.Stat(script); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("script %q: %v", script, err)
+	}
+	b, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "#!/bin/sh\nrm -f -- \"$0\"\nexport OPENCODE_CONFIG_CONTENT='{\"mcp\":{\"fs\":{}},\"model\":\"opencode-go/deepseek-v4.1-flash\"}'\n" +
+		"cd '" + appRepo + "/.wt/car-146' || exit 1\nexec 'sh' '-c' 'opencode'\n"
+	if string(b) != want {
+		t.Fatalf("script:\n%s\nwant:\n%s", b, want)
+	}
+	for _, c := range r.calls {
+		if slices.Contains(c, "deepseek") || c[0] == "agent" {
+			t.Fatalf("the model or an agent command is in a call: %q", c)
+		}
+	}
+	if send := r.args("terminal send")[0]; !slices.Equal(send, []string{"terminal", "send", "--terminal", "h1", "--text", "go", "--enter", "--wait-submit", "15", "--json"}) {
+		t.Fatalf("prompt %q", send)
+	}
+	// With no folder for the scripts, the start refuses the model. It does not start the agent in another way.
+	o, r = tabSetup(t)
+	r.on("worktree ps", appPS)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "no folder for a start script") {
+		t.Fatalf("no folder: %v", err)
+	}
+	if len(r.args("terminal split"))+len(r.args("terminal create"))+len(r.args("agent launch")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+}
+
+func TestLaunchAgentRunsAgentLaunch(t *testing.T) {
+	o, r := tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: launchWork}, ID: launchHandle}
+	note := "opencode opens in its own tab: OverSire cannot give opencode the effort high."
+	if st.Session != want || st.PaneKey != launchPane || !st.TurnStarted || st.Note != note {
+		t.Fatalf("started %#v", st)
+	}
+	if got := r.args("agent launch"); len(got) != 1 || !slices.Equal(got[0], agentLaunchArgs) {
+		t.Fatalf("agent launch %q", got)
+	}
+	if got := r.args("terminal rename"); len(got) != 1 || !slices.Equal(got[0], []string{"terminal", "rename", "--terminal", launchHandle, "--title", "CAR-153 · opencode", "--json"}) {
+		t.Fatalf("terminal rename %q", got)
+	}
+	// The tab book does not know the tab, and the driver makes no pane and sends no text.
+	if _, ok := o.tabs.get("epic:e1"); ok {
+		t.Fatal("the tab of the agent is in the book")
+	}
+	for _, c := range []string{"terminal split", "terminal create", "terminal send", "terminal wait", "worktree create"} {
+		if len(r.args(c)) != 0 {
+			t.Fatalf("%s: %q", c, r.args(c))
+		}
+	}
+	noEnvironment(t, r)
+
+	// With no title, the tab is "<name> · <kind>". With no prompt, no --prompt and no turn.
+	o, r = tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	req := agentRequest()
+	req.Title, req.Prompt = "", ""
+	st, err = o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("terminal rename")[0]; got[5] != "CAR-153 · opencode" {
+		t.Fatalf("terminal rename %q", got)
+	}
+	if got := r.args("agent launch")[0]; slices.Contains(got, "--prompt") || !slices.Contains(got, "--effort") || !slices.Contains(got, "--model") {
+		t.Fatalf("agent launch %q", got)
+	}
+	// The fixture says that the prompt was handed to the terminal, but this launch sent no prompt.
+	if st.TurnStarted {
+		t.Fatalf("a launch with no prompt starts no turn: %#v", st)
+	}
+	// A title that Orca does not take is no reason to fail: the agent runs.
+	o, r = tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	r.on("terminal rename", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca desktop is not running"}}`)
+	if st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err != nil || st.Session.ID != launchHandle {
+		t.Fatalf("started %#v, %v", st, err)
+	}
+	// Orca gives no terminal: an error, and no retry.
+	o, r = tabSetup(t)
+	launchReplies(t, r, `{"ok":true,"result":{"outcome":{"kind":"terminal"},"worktreeId":"`+launchWork+`"}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err == nil || !strings.Contains(err.Error(), "Orca did not give the terminal of opencode.") {
+		t.Fatalf("no terminal: %v", err)
+	}
+	if len(r.args("agent launch")) != 1 || len(r.args("terminal rename")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// The Orca error is the error of the start.
+	o, r = tabSetup(t)
+	launchReplies(t, r, `{"ok":false,"error":{"code":"invalid_argument","message":"Agent opencode model opencode-go/deepseek-v4.1-flash does not support effort high."}}`)
+	_, err = o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "invalid_argument" || !strings.Contains(err.Error(), "does not support effort high") {
+		t.Fatalf("orca error: %v", err)
+	}
+}
+
+func TestLaunchAgentRetriesALostReply(t *testing.T) {
+	const op = "1797817069434-5f1c2a9e7d3b4a68c0e1f2d3a4b5c697"
+	lost := `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted. Re-issue the exact same command from the same directory against the same execution host with --retry-launch ` + op + `. Keep that ID on every retry; never retry as a fresh launch.","data":{"launchOutcome":"unknown","retrySafe":true,"operationId":"` + op + `"}}}`
+	lostText := `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome. Re-issue with --retry-launch ` + op + `."}}`
+	for name, first := range map[string]string{"data": lost, "text": lostText} {
+		o, r := tabSetup(t)
+		launchReplies(t, r, first, recorded(t, "agent-launch.json"))
+		st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+		if err != nil || st.Session.ID != launchHandle {
+			t.Fatalf("%s: started %#v, %v", name, st, err)
+		}
+		calls := r.args("agent launch")
+		if len(calls) != 2 {
+			t.Fatalf("%s: calls %d", name, len(calls))
+		}
+		if !slices.Equal(calls[0], agentLaunchArgs) {
+			t.Fatalf("%s: first call %q", name, calls[0])
+		}
+		if !slices.Equal(calls[1], append(slices.Clone(agentLaunchArgs[:len(agentLaunchArgs)-1]), "--retry-launch", op, "--json")) {
+			t.Fatalf("%s: retry %q", name, calls[1])
+		}
+		if len(r.args("terminal rename")) != 1 {
+			t.Fatalf("%s: rename %q", name, r.args("terminal rename"))
+		}
+	}
+	// Two lost replies are an error: the third call would be a new guess. So is a lost reply with no operation id.
+	for name, second := range map[string]string{"again": lost, "no id": `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome. Inspect the workspace."}}`} {
+		o, r := tabSetup(t)
+		launchReplies(t, r, second)
+		_, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+		var e *Error
+		if !errors.As(err, &e) || e.Code != "agent_session_operation_unknown" {
+			t.Fatalf("%s: err %v", name, err)
+		}
+		if want := map[string]int{"again": 2, "no id": 1}[name]; len(r.args("agent launch")) != want || len(r.args("terminal rename")) != 0 {
+			t.Fatalf("%s: calls %q", name, r.calls)
+		}
+	}
+	// Other errors get no retry.
+	o, r := tabSetup(t)
+	launchReplies(t, r, `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running."}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err == nil || len(r.args("agent launch")) != 1 {
+		t.Fatalf("other error: %v, calls %q", err, r.calls)
+	}
+}
+
+func TestLaunchAgentRefusesCommandEnvAndAccount(t *testing.T) {
+	cases := map[string]func(*wire.LaunchRequest){
+		"command": func(r *wire.LaunchRequest) { r.Command = "opencode" },
+		"env":     func(r *wire.LaunchRequest) { r.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"} },
+		"envSecrets": func(r *wire.LaunchRequest) {
+			r.EnvSecrets = map[string]wire.AgentSecretRef{"K": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+		},
+		"account": func(r *wire.LaunchRequest) { r.DefinedAccount = "opencode:ada" },
+	}
+	for name, set := range cases {
+		o, r := tabSetup(t)
+		req := agentRequest()
+		set(&req)
+		if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "starts itself, so it takes no") {
+			t.Errorf("%s: err %v", name, err)
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("%s: a refused start calls Orca: %q", name, r.calls)
+		}
+	}
+}
+
+func TestLaunchAgentRefusesEffortWithoutModel(t *testing.T) {
+	o, r := tabSetup(t)
+	req := agentRequest()
+	req.Model = ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || err.Error() != "The effort of opencode needs a model." {
+		t.Fatalf("err %v", err)
+	}
+	req = agentRequest()
+	req.Model = "m; rm -rf ~"
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "is not valid") {
+		t.Fatalf("err %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("a refused start calls Orca: %q", r.calls)
+	}
+}
+
+func TestLaunchAgentNotInstalled(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("agent installed", `{"ok":true,"result":{"agents":[{"id":"omp","name":"OMP","default":true}]}}`)
+	_, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "agent_not_installed" || !strings.Contains(err.Error(), "Orca does not list the agent opencode.") {
+		t.Fatalf("err %v", err)
+	}
+	if len(r.args("agent launch")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// Orca is off: the error of the list.
+	o, r = tabSetup(t)
+	r.on("agent installed", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running."}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); !errors.As(err, &e) || e.Code != "runtime_unavailable" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLaunchAgentFindsTheItemWorkspace(t *testing.T) {
+	// With no tab, the agent starts in the card of the item, found or made as a normal start does.
+	const card = "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app::workspace:0717323b"
+	o, r := setup()
+	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"`+card+`","path":"`+appRepo+`","displayName":"CAR-153"}]}}`)
+	req := agentRequest()
+	req.Tab, req.WorkDir = nil, ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[0]; got[5] != "id:"+card {
+		t.Fatalf("agent launch %q", got)
+	}
+	if len(r.args("worktree create")) != 0 {
+		t.Fatal("the card of the item exists")
+	}
+	// No card: the launch makes the workspace.
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[]}}`)
+	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"c9"}}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[1]; got[5] != "id:c9" {
+		t.Fatalf("agent launch %q", got)
+	}
+	// In place: the main workspace.
+	req.InPlace = true
+	r.on("worktree ps", appPS)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[2]; got[5] != "id:"+main {
+		t.Fatalf("agent launch %q", got)
 	}
 }

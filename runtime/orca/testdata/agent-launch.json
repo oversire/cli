@@ -1,0 +1,26 @@
+{
+  "id": "3f6a9c51-2d7e-4b80-9f2a-1c5d8e7b3a64",
+  "ok": true,
+  "result": {
+    "outcome": {
+      "kind": "terminal",
+      "handle": "term_5b1e0c7a-9f3d-4c26-8a14-2e6d9f0b7c53",
+      "paneKey": "c407c664:2be092f9"
+    },
+    "worktreeId": "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app",
+    "receipt": {
+      "mode": "terminal",
+      "preferred": "terminal",
+      "reason": "requested",
+      "detail": "Started a terminal agent, as requested."
+    },
+    "prompt": {
+      "delivery": "submit",
+      "outcome": "handed-to-terminal"
+    },
+    "operationId": "1797817069434-5f1c2a9e7d3b4a68c0e1f2d3a4b5c697"
+  },
+  "_meta": {
+    "runtimeId": "98867dfb-a6e6-49f0-8541-4c24cfce3c6d"
+  }
+}

@@ -25,26 +25,28 @@ import (
 	"github.com/oversire/cli/service"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/wtgroup"
 )
 
 // stopWait is the wait after a refused token or hello, so that the service does not retry fast.
 const stopWait = time.Hour
 
 // registry has ov when it is not nil, and orca when its CLI is on this machine. local gives the
-// visor to the orca driver; nil keeps the driver on the Orca CLI only.
+// visor to the orca driver; nil keeps the driver on the Orca CLI only. The registry makes the worktree
+// groups, and the orca driver keeps the book of the tabs of the main workspaces.
 func (c *cli) registry(ov runtime.Runtime, local *localSessions) *runtime.Registry {
 	var rts []runtime.Runtime
 	if ov != nil {
 		rts = append(rts, ov)
 	}
 	if exe, ok := orca.FindCLI(); ok {
-		o := orca.New(exe, c.cmds)
+		o := orca.New(exe, c.cmds).WithLog(c.log).WithTabs(orca.NewTabBook(filepath.Join(c.paths.Dir, "orca-tabs.json"))).WithStartScripts(filepath.Join(c.paths.Dir, "orca-launch"))
 		if local != nil {
 			local.useOrca(o)
 		}
 		rts = append(rts, o)
 	}
-	return runtime.NewRegistry(rts...)
+	return runtime.NewRegistry(rts...).WithGroups(wtgroup.New(proc.Local{}))
 }
 
 // errRestart ends run after an update, so that its deferred closes run before the new binary replaces it.

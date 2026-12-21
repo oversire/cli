@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -45,7 +46,8 @@ type Started struct {
 	Session     wire.SessionRef
 	PaneKey     string // the DaemonSession id, when the runtime knows it
 	TurnStarted bool
-	Reused      bool // the live session of the start key, not a new one
+	Reused      bool   // the live session of the start key, not a new one
+	Note        string // for the user: why the session is not where the start asked for it
 }
 
 // The optional parts of a runtime. Registry.Status gives a capability only when the runtime has the part.
@@ -79,6 +81,13 @@ type Catalog interface {
 // WorkspaceRemover removes a workspace and its terminals.
 type WorkspaceRemover interface {
 	RemoveWorkspace(ctx context.Context, id string, force, runHooks bool) (wire.WorkspaceRemoval, error)
+}
+
+// AgentKinds lists the agent kinds that the runtime detects, with the models of each kind. A start with
+// a LaunchRequest.RuntimeAgent goes only to a runtime with this part.
+type AgentKinds interface {
+	Agents(ctx context.Context) ([]wire.RuntimeAgent, error)
+	AgentModels(ctx context.Context, agent, repo string) (wire.AgentModels, error)
 }
 
 // Revealer shows the terminal of a session to the user of this machine.
@@ -118,9 +127,15 @@ var ErrConflict = errors.New("the session cannot do this now")
 // ErrUnsupported is the error of a call that the runtime cannot do.
 var ErrUnsupported = errors.New("the runtime cannot do this")
 
+// GroupMaker makes the worktree group of a launch with a workDir (wtgroup.Maker).
+type GroupMaker interface {
+	Ensure(ctx context.Context, root, dir, branch, base string) (bool, error)
+}
+
 type Registry struct {
-	byID  map[string]Runtime
-	cache *CatalogCache
+	byID   map[string]Runtime
+	cache  *CatalogCache
+	groups GroupMaker
 }
 
 func NewRegistry(rs ...Runtime) *Registry {
@@ -146,7 +161,29 @@ func (r *Registry) Has(id string) bool {
 	return ok
 }
 
-// Do runs the op of o in its runtime.
+// WithGroups sets the maker of the worktree groups of the launches with a workDir.
+func (r *Registry) WithGroups(g GroupMaker) *Registry {
+	r.groups = g
+	return r
+}
+
+// checkTab refuses tab fields that do not go together.
+func checkTab(r wire.LaunchRequest) error {
+	switch {
+	case r.Tab != nil && r.InPlace:
+		return errors.New("tab and inPlace do not go together.")
+	case r.Tab == nil && r.WorkDir != "":
+		return errors.New("workDir needs a tab.")
+	case r.Tab != nil && (r.Tab.Key == "" || r.Tab.Title == ""):
+		return errors.New("tab needs a key and a title.")
+	}
+	if r.WorkDir != "" && (!filepath.IsAbs(r.WorkDir) || filepath.Clean(r.WorkDir) != r.WorkDir) {
+		return fmt.Errorf("workDir %q is not an absolute clean path.", r.WorkDir)
+	}
+	return nil
+}
+
+// Do runs the op of o in its runtime. A launch with a workDir gets its worktree group before the start.
 func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
 	rt, ok := r.byID[o.Runtime]
 	if !ok {
@@ -154,14 +191,32 @@ func (r *Registry) Do(ctx context.Context, o wire.WorkOrder) (*wire.WorkOrderRes
 	}
 	switch p := o.Payload.(type) {
 	case wire.LaunchRequest:
+		if p.RuntimeAgent != "" {
+			if _, ok := rt.(AgentKinds); !ok {
+				return nil, fmt.Errorf("%w: the runtime %s cannot start the agent kind %s.", ErrUnsupported, o.Runtime, p.RuntimeAgent)
+			}
+		}
 		defer r.cache.Changed(o.Runtime)
 		order := Order{ID: o.ID, ExpiresAt: o.ExpiresAt}
+		if p.Tab != nil || p.WorkDir != "" {
+			if err := checkTab(p); err != nil {
+				return nil, err
+			}
+			if p.WorkDir != "" {
+				if r.groups == nil {
+					return nil, fmt.Errorf("%w: make the group %s.", ErrUnsupported, p.WorkDir)
+				}
+				if _, err := r.groups.Ensure(ctx, p.Repo, p.WorkDir, p.Branch, p.BaseBranch); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if l, ok := rt.(Launcher); ok {
 			st, err := l.Launch(ctx, order, p)
 			if err != nil {
 				return nil, err
 			}
-			return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted}, nil
+			return &wire.WorkOrderResult{Session: &st.Session, PaneKey: st.PaneKey, TurnStarted: st.TurnStarted, Note: st.Note}, nil
 		}
 		s, err := rt.Start(ctx, order, p)
 		if err != nil {
