@@ -74,7 +74,7 @@ The daemon keeps the shared Arbor hub of the machine and gives its addresses to 
 | `PUT /v1/arbor/settings` | loopback | Body `ArborSettings` `{enabled, via?}`. Writes `arbor.enabled` to `config.json` and answers `ArborState`. A change writes a `settings.changed` row (section `arbor`) and kicks the keeper. |
 | `POST /v1/arbor/sync` | loopback | Runs one keeper pass now: starts the hub when none runs and adds the review folders. Answers `ArborState`. 502 with the error text when the pass fails. |
 
-`oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. Each command has `--json`, and the commands act on the local machine in client mode.
+`oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]` prints the Arbor address of the changes of a review, or of one file at a line. Each command has `--json`, and the commands act on the local machine in client mode.
 
 ## Pair with the hub
 
