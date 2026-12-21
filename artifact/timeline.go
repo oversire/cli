@@ -110,9 +110,12 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 			sum, hit = old.sum, true
 		}
 		if !hit {
-			if sum, err = fileSumOf(p); err != nil {
+			raw, err := os.ReadFile(p)
+			if err != nil {
 				return err
 			}
+			h := sha256.Sum256(raw)
+			sum = hex.EncodeToString(h[:])
 			if cache != nil {
 				cache[p] = fileSum{size: info.Size(), mtime: info.ModTime(), sum: sum}
 			}
@@ -125,16 +128,6 @@ func (t *treeSums) read(dir string, cache map[string]fileSum) (map[string]string
 		return nil, nil, err
 	}
 	return sums, seen, nil
-}
-
-// fileSumOf gives the SHA-256 of the file at p.
-func fileSumOf(p string) (string, error) {
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // diffSums gives the sorted paths that a and b do not share with the same sum: added, removed
