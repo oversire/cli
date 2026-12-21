@@ -124,26 +124,42 @@ func (s DaemonSession) ForSchema(n int) DaemonSession {
 	return s
 }
 
-// AgentModel is one model of an agent CLI, as agent-wire ModelInfo gives it.
+// AgentModel is one model of an agent CLI, as agent-wire ModelInfo or Orca gives it.
 type AgentModel struct {
-	ID          string `json:"id"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	IsDefault   bool   `json:"isDefault"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	IsDefault   bool     `json:"isDefault"`
+	Efforts     []string `json:"efforts,omitempty"` // the reasoning efforts of the model, as Orca lists them
 }
 
 // Values of AgentModels.Source. Open set.
 const (
 	ModelSourceWire = "wire"
 	ModelSourceNone = "none"
+	ModelSourceOrca = "orca" // GET /v1/runtimes/{id}/agents/{agent}/models
 )
 
-// AgentModels is the answer of GET /v1/agents/{agent}/models.
+// AgentModels is the answer of GET /v1/agents/{agent}/models and of GET /v1/runtimes/{id}/agents/{agent}/models.
 type AgentModels struct {
 	Agent  string       `json:"agent"`
 	Models []AgentModel `json:"models"`
 	Source string       `json:"source"`
 	Reason string       `json:"reason,omitempty"` // why the list is empty
+}
+
+// RuntimeAgent is an agent kind that a runtime detects and can start, for example opencode in Orca.
+type RuntimeAgent struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`    // text for the user
+	Default bool   `json:"default"` // the runtime marks the kind as its default agent
+}
+
+// RuntimeAgentsPage is the answer of GET /v1/runtimes/{id}/agents. An empty list has a reason.
+type RuntimeAgentsPage struct {
+	Runtime string         `json:"runtime"`
+	Agents  []RuntimeAgent `json:"agents"`
+	Reason  string         `json:"reason,omitempty"`
 }
 
 // Limits of DaemonSession text fields, in characters.

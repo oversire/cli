@@ -1,0 +1,48 @@
+{
+  "runner": "mini",
+  "runtime": "orca",
+  "suggestion": "s-start",
+  "createdAt": "2026-10-01T09:10:00Z",
+  "expiresAt": "2026-10-01T21:10:00Z",
+  "id": "o15",
+  "op": "sessionStart",
+  "payload": {
+    "repo": "/Users/me/Projects/carromator",
+    "item": {
+      "project": {
+        "account": {
+          "provider": "plane",
+          "id": "ocral"
+        },
+        "id": "4e2a9b1c",
+        "key": "CAR"
+      },
+      "id": "c3a9d2e7",
+      "key": "CAR-153",
+      "url": "https://app.plane.so/ocral/browse/CAR-153/"
+    },
+    "agent": "opencode",
+    "runtimeAgent": "opencode",
+    "prompt": "work on https://app.plane.so/ocral/browse/CAR-153/ in worktree group .wt/car-153",
+    "title": "CAR-153 · opencode",
+    "key": "work:CAR-153",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "effort": "high",
+    "profile": "orca:opencode"
+  },
+  "state": "done",
+  "result": {
+    "session": {
+      "workspace": {
+        "account": {
+          "provider": "orca",
+          "id": "mini"
+        },
+        "id": "r-carromator::/Users/me/Projects/carromator"
+      },
+      "id": "tab-7:leaf-1"
+    },
+    "paneKey": "tab-7:leaf-1",
+    "note": "opencode opens in its own tab: OverSire cannot give it the effort high."
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "item": {
+    "project": {
+      "account": {
+        "provider": "plane",
+        "id": "ocral"
+      },
+      "id": "4e2a9b1c",
+      "key": "CAR"
+    },
+    "id": "c3a9d2e7",
+    "key": "CAR-153",
+    "url": "https://app.plane.so/ocral/browse/CAR-153/"
+  },
+  "title": "Show the Orca agents",
+  "repo": "/Users/me/Projects/carromator",
+  "runtime": "orca",
+  "place": "tab",
+  "tab": {
+    "key": "epic:e1",
+    "title": "DIS · Discovery v0"
+  },
+  "runbook": {
+    "id": "orca",
+    "name": "Orca",
+    "steps": [
+      {
+        "id": "implement",
+        "name": "Implement",
+        "agent": "orca:opencode",
+        "prompt": "Implement {key} ({url}). The worktree group is {group}. Then run {done} --verdict done --note \"<one line>\"."
+      }
+    ]
+  },
+  "agents": {
+    "orca:opencode": {
+      "cli": "opencode",
+      "profile": "orca:opencode",
+      "runtimeAgent": "opencode",
+      "model": "opencode-go/deepseek-v4.1-flash"
+    }
+  }
+}

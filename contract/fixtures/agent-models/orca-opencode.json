@@ -1,0 +1,8 @@
+{
+  "agent": "opencode",
+  "models": [
+    { "id": "opencode-go/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "isDefault": false, "efforts": ["low", "high", "max", "default"] },
+    { "id": "opencode-go/claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "isDefault": false, "efforts": ["low", "high"] }
+  ],
+  "source": "orca"
+}

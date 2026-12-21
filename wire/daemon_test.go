@@ -49,6 +49,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[SessionHandover](t, "session-handover")
 	roundTrip[SessionAskReply](t, "session-ask-reply")
 	roundTrip[DaemonRuntimesPage](t, "daemon-runtimes-page")
+	roundTrip[RuntimeAgentsPage](t, "runtime-agents-page")
 	roundTrip[DaemonReposPage](t, "daemon-repos-page")
 	roundTrip[DaemonWorkspacesPage](t, "daemon-workspaces-page")
 	roundTrip[WorkspaceRemove](t, "workspace-remove")
