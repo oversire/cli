@@ -1,0 +1,14 @@
+{
+  "project": "plane/ocral/b1f0c2d4",
+  "identifier": "TOWERTAIL",
+  "entries": [
+    {
+      "key": "TOWERTAIL-3",
+      "title": "Fix the build",
+      "condition": "slot",
+      "added": "2026-10-01T09:05:00Z",
+      "source": "you"
+    }
+  ],
+  "pins": ["TOWERTAIL-5", "TOWERTAIL-3"]
+}

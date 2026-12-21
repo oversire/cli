@@ -5488,6 +5488,28 @@
           "action"
         ]
       }
+    },
+    {
+      "kind": "queue.pinned",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "what was pinned",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "on"
+        ]
+      }
     }
   ]
 }

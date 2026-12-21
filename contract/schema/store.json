@@ -25,7 +25,8 @@
       "properties": {
         "project": { "description": "The store key of the project.", "type": "string" },
         "identifier": { "type": "string" },
-        "entries": { "type": "array", "items": { "$ref": "#/$defs/QueueEntry" } }
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/QueueEntry" } },
+        "pins": { "description": "Pinned item keys, first first. A pin can name a ready item that is no entry. Absent: none.", "type": "array", "items": { "type": "string" } }
       },
       "required": ["project", "identifier", "entries"],
       "additionalProperties": false
