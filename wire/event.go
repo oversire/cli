@@ -158,6 +158,7 @@ const (
 	KindArtifactMoved         = "artifact.moved"
 	KindArtifactTicketAdded   = "artifact.ticket_added"
 	KindArtifactTicketRemoved = "artifact.ticket_removed"
+	KindArtifactSessionLinked = "artifact.session.linked"
 	KindPromptSubmitted       = "prompt.submitted"
 	KindQuestionAnswered      = "question.answered"
 	KindReviewSubmitted       = "review.submitted"

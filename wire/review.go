@@ -513,11 +513,14 @@ type MergeRequest struct {
 }
 
 // MergeCaller names the session of a merge by its env. The merge check skips this session only.
-// A pane key with no matching session is a human merge.
+// A pane key with no matching session is a human merge. An artifact link uses the same caller.
 type MergeCaller struct {
 	Session        string `json:"session,omitempty"`        // OVERSIRE_SESSION
 	PaneKey        string `json:"paneKey,omitempty"`        // ORCA_PANE_KEY
 	HarnessSession string `json:"harnessSession,omitempty"` // the harness session id
+	// Harness is the harness of HarnessSession: claude, opencode, opencode2. The link of an
+	// artifact needs it when the book does not know the session yet.
+	Harness string `json:"harness,omitempty"`
 }
 
 func (c MergeCaller) Empty() bool {

@@ -31,25 +31,26 @@ type ArtifactCopy struct {
 
 // ArtifactRow is one artifact of one machine (artifact.json ArtifactRow).
 type ArtifactRow struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Title     string         `json:"title,omitempty"`
-	Tickets   []string       `json:"tickets"`
-	Project   string         `json:"project,omitempty"`
-	Machine   string         `json:"machine"`
-	Kind      string         `json:"kind,omitempty"`
-	Tier      string         `json:"tier,omitempty"`
-	Uses      []string       `json:"uses,omitempty"`
-	Latest    int            `json:"latest"`
-	Target    string         `json:"target"`
-	Copy      *ArtifactCopy  `json:"copy,omitempty"`
-	Local     string         `json:"local"`
-	Path      string         `json:"path,omitempty"`
-	Comments  int            `json:"comments"`
-	UpdatedAt time.Time      `json:"updatedAt"`
-	Draft     *ArtifactDraft `json:"draft,omitempty"`
-	Live      string         `json:"live,omitempty"`
-	Systems   []string       `json:"systems,omitempty"`
+	ID        string               `json:"id"`
+	Name      string               `json:"name"`
+	Title     string               `json:"title,omitempty"`
+	Tickets   []string             `json:"tickets"`
+	Project   string               `json:"project,omitempty"`
+	Machine   string               `json:"machine"`
+	Kind      string               `json:"kind,omitempty"`
+	Tier      string               `json:"tier,omitempty"`
+	Uses      []string             `json:"uses,omitempty"`
+	Latest    int                  `json:"latest"`
+	Target    string               `json:"target"`
+	Copy      *ArtifactCopy        `json:"copy,omitempty"`
+	Local     string               `json:"local"`
+	Path      string               `json:"path,omitempty"`
+	Comments  int                  `json:"comments"`
+	UpdatedAt time.Time            `json:"updatedAt"`
+	Draft     *ArtifactDraft       `json:"draft,omitempty"`
+	Live      string               `json:"live,omitempty"`
+	Systems   []string             `json:"systems,omitempty"`
+	Session   *ArtifactSessionLink `json:"session,omitempty"`
 }
 
 // ArtifactsPage is the answer of GET /v1/artifacts.
@@ -154,6 +155,9 @@ type ArtifactPut struct {
 	Session string   `json:"session,omitempty"`
 	Harness string   `json:"harness,omitempty"`
 	Agent   string   `json:"agent,omitempty"`
+	// Caller is the agent session of the caller. The daemon links the artifact to it. Session
+	// keeps its meaning for the Claude account.
+	Caller *MergeCaller `json:"caller,omitempty"`
 }
 
 // ArtifactFile is one file of the MCP publish that the agent makes on claude.ai.
@@ -200,6 +204,8 @@ type ArtifactAnswer struct {
 	Next      ArtifactNext `json:"next"`
 	Warnings  []string     `json:"warnings,omitempty"`
 	Unchanged bool         `json:"unchanged,omitempty"`
+	// SessionLink says what the call did to the link of the artifact.
+	SessionLink *ArtifactLinkNote `json:"sessionLink,omitempty"`
 }
 
 // ArtifactFrame is the frame of the daemon after each change of an artifact.
@@ -228,6 +234,8 @@ type ArtifactNew struct {
 	Session  string   `json:"session,omitempty"`
 	Harness  string   `json:"harness,omitempty"`
 	Agent    string   `json:"agent,omitempty"`
+	// Caller is the agent session of the caller. The daemon links the artifact to it.
+	Caller *MergeCaller `json:"caller,omitempty"`
 }
 
 // ArtifactInstall is the body of POST /v1/artifacts/{id}/systems (artifact.json ArtifactInstall).
@@ -252,6 +260,8 @@ type ArtifactCreated struct {
 	Artifact ArtifactRow `json:"artifact"`
 	Draft    string      `json:"draft"`
 	Live     string      `json:"live"`
+	// SessionLink says what the call did to the link of the artifact.
+	SessionLink *ArtifactLinkNote `json:"sessionLink,omitempty"`
 }
 
 // ArtifactTargets is the map of the project targets that the app pushes to each daemon.
@@ -299,12 +309,88 @@ type ArtifactPull struct {
 	Dir     string   `json:"dir,omitempty"`
 	Session string   `json:"session,omitempty"`
 	Harness string   `json:"harness,omitempty"`
+	// Caller is the agent session of the caller. The daemon links the artifact to it.
+	Caller *MergeCaller `json:"caller,omitempty"`
 }
 
 // ArtifactTickets is the body of POST /v1/artifacts/{id}/tickets.
 type ArtifactTickets struct {
 	Add    []string `json:"add,omitempty"`
 	Remove []string `json:"remove,omitempty"`
+}
+
+// ArtifactSessionState is the state of the link of an artifact to one agent session
+// (artifact.json ArtifactSessionState). live: the session is at rest, and the daemon can type
+// into it. queued: the session works, waits or is limited, or the daemon cannot type into it.
+// broken: the session ended or failed, or the daemon does not see it. none: the artifact has no link.
+type ArtifactSessionState string
+
+const (
+	ArtifactSessionLive   ArtifactSessionState = "live"
+	ArtifactSessionQueued ArtifactSessionState = "queued"
+	ArtifactSessionBroken ArtifactSessionState = "broken"
+	ArtifactSessionNone   ArtifactSessionState = "none"
+)
+
+// ArtifactSession is an agent session of the daemon: the linked session of an artifact, or one
+// that a person can pick (artifact.json ArtifactSession). ID is the id in the session book.
+type ArtifactSession struct {
+	ID             string     `json:"id"`
+	Machine        string     `json:"machine,omitempty"`
+	Harness        string     `json:"harness,omitempty"`
+	Runtime        string     `json:"runtime,omitempty"`
+	HarnessSession string     `json:"harnessSession,omitempty"`
+	Title          string     `json:"title,omitempty"`
+	Folder         string     `json:"folder,omitempty"`
+	LastTurn       *time.Time `json:"lastTurn,omitempty"`
+}
+
+// ArtifactSessionLink is the link of an artifact to one agent session, as the daemon reads it
+// now (artifact.json ArtifactSessionLink). A broken link keeps the name of its session.
+type ArtifactSessionLink struct {
+	State    ArtifactSessionState `json:"state"`
+	Session  *ArtifactSession     `json:"session,omitempty"`
+	Reason   string               `json:"reason,omitempty"`
+	LinkedAt *time.Time           `json:"linkedAt,omitempty"`
+	By       string               `json:"by,omitempty"`
+	Cause    string               `json:"cause,omitempty"`
+}
+
+// ArtifactSessionLinkEntry is one link in the history of an artifact (artifact.json
+// ArtifactSessionLinkEntry). Until is set when a new link or a clear closed it.
+type ArtifactSessionLinkEntry struct {
+	Session  ArtifactSession `json:"session"`
+	LinkedAt time.Time       `json:"linkedAt"`
+	Until    *time.Time      `json:"until,omitempty"`
+	By       string          `json:"by,omitempty"`
+	Cause    string          `json:"cause,omitempty"`
+	Version  int             `json:"version"`
+}
+
+// ArtifactSessionPage is the answer of GET and POST /v1/artifacts/{id}/session (artifact.json
+// ArtifactSessionPage). History is each link, oldest first, at most 20. Sessions are the running
+// sessions that a person can pick, the newest first, at most 30.
+type ArtifactSessionPage struct {
+	Artifact string                     `json:"artifact"`
+	Link     ArtifactSessionLink        `json:"link"`
+	History  []ArtifactSessionLinkEntry `json:"history"`
+	Sessions []ArtifactSession          `json:"sessions"`
+}
+
+// ArtifactSessionSet is the body of POST /v1/artifacts/{id}/session (artifact.json
+// ArtifactSessionSet). Send one of the three: Session is an id in the session book or a harness
+// session id, Here is the session of the caller, and Clear removes the link.
+type ArtifactSessionSet struct {
+	Session string       `json:"session,omitempty"`
+	Here    *MergeCaller `json:"here,omitempty"`
+	Clear   bool         `json:"clear,omitempty"`
+}
+
+// ArtifactLinkNote says what a new, a put or a pull did to the link of an artifact (artifact.json
+// ArtifactLinkNote). Result is linked, same, other or none.
+type ArtifactLinkNote struct {
+	Result string              `json:"result"`
+	Link   ArtifactSessionLink `json:"link"`
 }
 
 // SessionAccount is the Claude account of a Claude session.
