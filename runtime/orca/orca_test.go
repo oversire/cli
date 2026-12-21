@@ -482,7 +482,11 @@ func TestWithModel(t *testing.T) {
 		{"codex", "codex -c model_reasoning_effort=low", "", "high", "codex -c model_reasoning_effort=low", ""},
 		{"codex", "codex -m o3", "gpt-5.5", "", "codex -m o3", ""},
 		{"gemini", "gemini", "gemini-2.5-pro", "high", "gemini --model gemini-2.5-pro", ""},
-		{"opencode", "opencode", "anthropic/claude", "high", "opencode", ""},
+		// The opencode TUI has no model flag: its agent kind of Orca takes a model.
+		{"opencode", "opencode", "anthropic/claude", "high", "", "opencode (Orca)"},
+		{"opencode", "opencode", "opencode-go/deepseek-v4.1-flash", "", "", "cannot give a model to opencode"},
+		{"opencode2", "opencode2", "m", "", "", "opencode2 (Orca)"},
+		{"opencode", "opencode", "", "low", "opencode", ""},
 		{"cursor", "cursor", "claude-opus-4-8[effort=high]", "", "cursor --model 'claude-opus-4-8[effort=high]'", ""},
 		{"gemini-work", "gemini-work", "m", "high", "gemini-work", ""},
 		{"claude", "claude", "m; rm -rf ~", "", "", "The model"},
@@ -1013,5 +1017,343 @@ func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("search args %q", got)
+	}
+}
+
+// agentRequest is a tab start of the Orca agent kind opencode with a model and an effort: the driver cannot
+// give the effort, so the kind opens in its own tab.
+func agentRequest() wire.LaunchRequest {
+	req := tabRequest()
+	req.Name, req.Title = "CAR-153", "CAR-153 · opencode"
+	req.Agent, req.RuntimeAgent = opencodeID, opencodeID
+	req.Model, req.Effort = "opencode-go/deepseek-v4.1-flash", "high"
+	return req
+}
+
+// agentLaunchArgs are the arguments of the launch of agentRequest.
+var agentLaunchArgs = []string{"agent", "launch", "--agent", "opencode", "--worktree", "id:" + main, "--surface", "terminal", "--prompt", "go",
+	"--model", "opencode-go/deepseek-v4.1-flash", "--effort", "high", "--json"}
+
+// launchHandle and launchPane are the terminal of testdata/agent-launch.json.
+const (
+	launchHandle = "term_5b1e0c7a-9f3d-4c26-8a14-2e6d9f0b7c53"
+	launchPane   = "c407c664:2be092f9"
+	launchWork   = "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app"
+)
+
+func launchReplies(t *testing.T, r *replay, launch ...string) {
+	t.Helper()
+	r.on("agent installed", recorded(t, "agent-installed.json"))
+	r.on("worktree ps", appPS)
+	r.on("agent launch", launch...)
+	r.on("terminal rename", `{"ok":true,"result":{}}`)
+}
+
+func TestOrcaAgentRunsInAPaneOfTheEpicTab(t *testing.T) {
+	// The open tab of the epic gets a split. Each case is a start of an Orca agent kind that the driver can
+	// run in the pane: the command of the plan, in the group folder.
+	cases := []struct{ id, model, command string }{
+		{"omp", "pi/gpt-5.5", "omp --model pi/gpt-5.5"},
+		{"opencode", "", "opencode"},
+		{"openclaude", "", "openclaude"},
+	}
+	for _, c := range cases {
+		o, r := tabSetup(t)
+		if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+			t.Fatal(err)
+		}
+		r.on("worktree ps", appPS)
+		r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","worktreeId":"`+main+`","tabId":"t1","leafId":"l9","title":"zsh"}]}}`)
+		r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+		tabReplies(r)
+		req := tabRequest()
+		req.Agent, req.RuntimeAgent, req.Model = c.id, c.id, c.model
+		st, err := o.Launch(context.Background(), runtime.Order{}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		if st.Session.ID != "h2" || st.Session.Workspace.ID != main || st.PaneKey != "t1:l2" || !st.TurnStarted || st.Note != "" {
+			t.Fatalf("%s: started %#v", c.id, st)
+		}
+		if sp := r.args("terminal split")[0]; sp[7] != "cd '"+appRepo+"/.wt/car-146' && "+c.command {
+			t.Fatalf("%s: terminal split %q", c.id, sp)
+		}
+		if len(r.args("terminal create")) != 0 || len(r.args("agent launch")) != 0 || len(r.args("agent installed")) != 0 {
+			t.Fatalf("%s: calls %q", c.id, r.calls)
+		}
+		noEnvironment(t, r)
+	}
+}
+
+func TestOpencodeModelGoesThroughAStartScript(t *testing.T) {
+	o, r := tabSetup(t)
+	scripts := filepath.Join(t.TempDir(), "orca-launch")
+	o.WithStartScripts(scripts)
+	t.Setenv(opencodeEnv, `{"mcp":{"fs":{}}}`)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.Agent, req.RuntimeAgent = opencodeID, opencodeID
+	req.Model = "opencode-go/deepseek-v4.1-flash"
+	st, err := o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Session.ID != "h1" || st.PaneKey != "t1:l1" || !st.TurnStarted || st.Note != "" {
+		t.Fatalf("started %#v", st)
+	}
+	// The pane runs a start script: the model is in no argument and in no terminal.
+	tc := r.args("terminal create")[0]
+	if !strings.HasPrefix(tc[7], "sh '"+scripts+"/start-") || !strings.HasSuffix(tc[7], ".sh'") {
+		t.Fatalf("terminal create %q", tc)
+	}
+	script := strings.TrimSuffix(strings.TrimPrefix(tc[7], "sh '"), "'")
+	if st, err := os.Stat(script); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("script %q: %v", script, err)
+	}
+	b, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "#!/bin/sh\nrm -f -- \"$0\"\nexport OPENCODE_CONFIG_CONTENT='{\"mcp\":{\"fs\":{}},\"model\":\"opencode-go/deepseek-v4.1-flash\"}'\n" +
+		"cd '" + appRepo + "/.wt/car-146' || exit 1\nexec 'sh' '-c' 'opencode'\n"
+	if string(b) != want {
+		t.Fatalf("script:\n%s\nwant:\n%s", b, want)
+	}
+	for _, c := range r.calls {
+		if slices.Contains(c, "deepseek") || c[0] == "agent" {
+			t.Fatalf("the model or an agent command is in a call: %q", c)
+		}
+	}
+	if send := r.args("terminal send")[0]; !slices.Equal(send, []string{"terminal", "send", "--terminal", "h1", "--text", "go", "--enter", "--wait-submit", "15", "--json"}) {
+		t.Fatalf("prompt %q", send)
+	}
+	// With no folder for the scripts, the start refuses the model. It does not start the agent in another way.
+	o, r = tabSetup(t)
+	r.on("worktree ps", appPS)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "no folder for a start script") {
+		t.Fatalf("no folder: %v", err)
+	}
+	if len(r.args("terminal split"))+len(r.args("terminal create"))+len(r.args("agent launch")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+}
+
+func TestLaunchAgentRunsAgentLaunch(t *testing.T) {
+	o, r := tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: launchWork}, ID: launchHandle}
+	note := "opencode opens in its own tab: OverSire cannot give opencode the effort high."
+	if st.Session != want || st.PaneKey != launchPane || !st.TurnStarted || st.Note != note {
+		t.Fatalf("started %#v", st)
+	}
+	if got := r.args("agent launch"); len(got) != 1 || !slices.Equal(got[0], agentLaunchArgs) {
+		t.Fatalf("agent launch %q", got)
+	}
+	if got := r.args("terminal rename"); len(got) != 1 || !slices.Equal(got[0], []string{"terminal", "rename", "--terminal", launchHandle, "--title", "CAR-153 · opencode", "--json"}) {
+		t.Fatalf("terminal rename %q", got)
+	}
+	// The tab book does not know the tab, and the driver makes no pane and sends no text.
+	if _, ok := o.tabs.get("epic:e1"); ok {
+		t.Fatal("the tab of the agent is in the book")
+	}
+	for _, c := range []string{"terminal split", "terminal create", "terminal send", "terminal wait", "worktree create"} {
+		if len(r.args(c)) != 0 {
+			t.Fatalf("%s: %q", c, r.args(c))
+		}
+	}
+	noEnvironment(t, r)
+
+	// With no title, the tab is "<name> · <kind>". With no prompt, no --prompt and no turn.
+	o, r = tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	req := agentRequest()
+	req.Title, req.Prompt = "", ""
+	st, err = o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("terminal rename")[0]; got[5] != "CAR-153 · opencode" {
+		t.Fatalf("terminal rename %q", got)
+	}
+	if got := r.args("agent launch")[0]; slices.Contains(got, "--prompt") || !slices.Contains(got, "--effort") || !slices.Contains(got, "--model") {
+		t.Fatalf("agent launch %q", got)
+	}
+	// The fixture says that the prompt was handed to the terminal, but this launch sent no prompt.
+	if st.TurnStarted {
+		t.Fatalf("a launch with no prompt starts no turn: %#v", st)
+	}
+	// A title that Orca does not take is no reason to fail: the agent runs.
+	o, r = tabSetup(t)
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	r.on("terminal rename", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca desktop is not running"}}`)
+	if st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err != nil || st.Session.ID != launchHandle {
+		t.Fatalf("started %#v, %v", st, err)
+	}
+	// Orca gives no terminal: an error, and no retry.
+	o, r = tabSetup(t)
+	launchReplies(t, r, `{"ok":true,"result":{"outcome":{"kind":"terminal"},"worktreeId":"`+launchWork+`"}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err == nil || !strings.Contains(err.Error(), "Orca did not give the terminal of opencode.") {
+		t.Fatalf("no terminal: %v", err)
+	}
+	if len(r.args("agent launch")) != 1 || len(r.args("terminal rename")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// The Orca error is the error of the start.
+	o, r = tabSetup(t)
+	launchReplies(t, r, `{"ok":false,"error":{"code":"invalid_argument","message":"Agent opencode model opencode-go/deepseek-v4.1-flash does not support effort high."}}`)
+	_, err = o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "invalid_argument" || !strings.Contains(err.Error(), "does not support effort high") {
+		t.Fatalf("orca error: %v", err)
+	}
+}
+
+func TestLaunchAgentRetriesALostReply(t *testing.T) {
+	const op = "1797817069434-5f1c2a9e7d3b4a68c0e1f2d3a4b5c697"
+	lost := `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted. Re-issue the exact same command from the same directory against the same execution host with --retry-launch ` + op + `. Keep that ID on every retry; never retry as a fresh launch.","data":{"launchOutcome":"unknown","retrySafe":true,"operationId":"` + op + `"}}}`
+	lostText := `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome. Re-issue with --retry-launch ` + op + `."}}`
+	for name, first := range map[string]string{"data": lost, "text": lostText} {
+		o, r := tabSetup(t)
+		launchReplies(t, r, first, recorded(t, "agent-launch.json"))
+		st, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+		if err != nil || st.Session.ID != launchHandle {
+			t.Fatalf("%s: started %#v, %v", name, st, err)
+		}
+		calls := r.args("agent launch")
+		if len(calls) != 2 {
+			t.Fatalf("%s: calls %d", name, len(calls))
+		}
+		if !slices.Equal(calls[0], agentLaunchArgs) {
+			t.Fatalf("%s: first call %q", name, calls[0])
+		}
+		if !slices.Equal(calls[1], append(slices.Clone(agentLaunchArgs[:len(agentLaunchArgs)-1]), "--retry-launch", op, "--json")) {
+			t.Fatalf("%s: retry %q", name, calls[1])
+		}
+		if len(r.args("terminal rename")) != 1 {
+			t.Fatalf("%s: rename %q", name, r.args("terminal rename"))
+		}
+	}
+	// Two lost replies are an error: the third call would be a new guess. So is a lost reply with no operation id.
+	for name, second := range map[string]string{"again": lost, "no id": `{"ok":false,"error":{"code":"agent_session_operation_unknown","message":"Orca could not confirm the launch outcome. Inspect the workspace."}}`} {
+		o, r := tabSetup(t)
+		launchReplies(t, r, second)
+		_, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+		var e *Error
+		if !errors.As(err, &e) || e.Code != "agent_session_operation_unknown" {
+			t.Fatalf("%s: err %v", name, err)
+		}
+		if want := map[string]int{"again": 2, "no id": 1}[name]; len(r.args("agent launch")) != want || len(r.args("terminal rename")) != 0 {
+			t.Fatalf("%s: calls %q", name, r.calls)
+		}
+	}
+	// Other errors get no retry.
+	o, r := tabSetup(t)
+	launchReplies(t, r, `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running."}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); err == nil || len(r.args("agent launch")) != 1 {
+		t.Fatalf("other error: %v, calls %q", err, r.calls)
+	}
+}
+
+func TestLaunchAgentRefusesCommandEnvAndAccount(t *testing.T) {
+	cases := map[string]func(*wire.LaunchRequest){
+		"command": func(r *wire.LaunchRequest) { r.Command = "opencode" },
+		"env":     func(r *wire.LaunchRequest) { r.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"} },
+		"envSecrets": func(r *wire.LaunchRequest) {
+			r.EnvSecrets = map[string]wire.AgentSecretRef{"K": {Agent: "opencode", Scope: wire.AgentSecretShared}}
+		},
+		"account": func(r *wire.LaunchRequest) { r.DefinedAccount = "opencode:ada" },
+	}
+	for name, set := range cases {
+		o, r := tabSetup(t)
+		req := agentRequest()
+		set(&req)
+		if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "starts itself, so it takes no") {
+			t.Errorf("%s: err %v", name, err)
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("%s: a refused start calls Orca: %q", name, r.calls)
+		}
+	}
+}
+
+func TestLaunchAgentRefusesEffortWithoutModel(t *testing.T) {
+	o, r := tabSetup(t)
+	req := agentRequest()
+	req.Model = ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || err.Error() != "The effort of opencode needs a model." {
+		t.Fatalf("err %v", err)
+	}
+	req = agentRequest()
+	req.Model = "m; rm -rf ~"
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err == nil || !strings.Contains(err.Error(), "is not valid") {
+		t.Fatalf("err %v", err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("a refused start calls Orca: %q", r.calls)
+	}
+}
+
+func TestLaunchAgentNotInstalled(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("agent installed", `{"ok":true,"result":{"agents":[{"id":"omp","name":"OMP","default":true}]}}`)
+	_, err := o.Launch(context.Background(), runtime.Order{}, agentRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "agent_not_installed" || !strings.Contains(err.Error(), "Orca does not list the agent opencode.") {
+		t.Fatalf("err %v", err)
+	}
+	if len(r.args("agent launch")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// Orca is off: the error of the list.
+	o, r = tabSetup(t)
+	r.on("agent installed", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca is not running."}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, agentRequest()); !errors.As(err, &e) || e.Code != "runtime_unavailable" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLaunchAgentFindsTheItemWorkspace(t *testing.T) {
+	// With no tab, the agent starts in the card of the item, found or made as a normal start does.
+	const card = "88171858-3683-42ea-90f2-bb9e46c8a73e::/Users/ada/Projects/app::workspace:0717323b"
+	o, r := setup()
+	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	launchReplies(t, r, recorded(t, "agent-launch.json"))
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"`+card+`","path":"`+appRepo+`","displayName":"CAR-153"}]}}`)
+	req := agentRequest()
+	req.Tab, req.WorkDir = nil, ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[0]; got[5] != "id:"+card {
+		t.Fatalf("agent launch %q", got)
+	}
+	if len(r.args("worktree create")) != 0 {
+		t.Fatal("the card of the item exists")
+	}
+	// No card: the launch makes the workspace.
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[]}}`)
+	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"c9"}}}`)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[1]; got[5] != "id:c9" {
+		t.Fatalf("agent launch %q", got)
+	}
+	// In place: the main workspace.
+	req.InPlace = true
+	r.on("worktree ps", appPS)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.args("agent launch")[2]; got[5] != "id:"+main {
+		t.Fatalf("agent launch %q", got)
 	}
 }

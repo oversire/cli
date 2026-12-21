@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -403,6 +404,94 @@ func TestAPIHandover(t *testing.T) {
 		m.err = c.err
 		if code := call(t, srv, "POST", "/v1/sessions/"+c.id+"/handover", c.body, nil); code != c.code {
 			t.Errorf("%s %v %v: %d, want %d", c.id, c.body, c.err, code, c.code)
+		}
+	}
+}
+
+// kinds is a fake with AgentKinds. Its lists come from the fields.
+type kinds struct {
+	catalog
+	agents []wire.RuntimeAgent
+	err    error
+	models wire.AgentModels
+	asked  [2]string // the agent and the repo of the last AgentModels
+}
+
+func (k *kinds) ID() string { return "kinds" }
+func (k *kinds) Agents(context.Context) ([]wire.RuntimeAgent, error) {
+	return k.agents, k.err
+}
+func (k *kinds) AgentModels(_ context.Context, agent, repo string) (wire.AgentModels, error) {
+	k.asked = [2]string{agent, repo}
+	return k.models, k.err
+}
+
+func TestAPIRuntimeAgents(t *testing.T) {
+	k := &kinds{agents: []wire.RuntimeAgent{{ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}}
+	srv, _ := newAPI(t, k, &fake{})
+	var page wire.RuntimeAgentsPage
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents", nil, &page); code != 200 || page.Runtime != "kinds" || len(page.Agents) != 2 || page.Reason != "" {
+		t.Fatalf("%d %+v", code, page)
+	}
+	// An empty list is a list, with a reason.
+	k.agents = nil
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents", nil, &page); code != 200 || page.Agents == nil || len(page.Agents) != 0 || page.Reason == "" {
+		t.Fatalf("%d %+v", code, page)
+	}
+	// An error of the runtime is an error of the route.
+	k.err = errors.New("Orca is not running.")
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents", nil, &page); code != 502 {
+		t.Fatal(code)
+	}
+	// Only the runtime with the part has the capability.
+	var runtimes wire.DaemonRuntimesPage
+	_ = call(t, srv, "GET", "/v1/runtimes", nil, &runtimes)
+	for _, r := range runtimes.Runtimes {
+		if slices.Contains(r.Capabilities, CapAgentKinds) != (r.ID == "kinds") {
+			t.Fatalf("%s: %v", r.ID, r.Capabilities)
+		}
+	}
+}
+
+func TestAPIRuntimeAgentModels(t *testing.T) {
+	k := &kinds{models: wire.AgentModels{Agent: "opencode", Source: wire.ModelSourceOrca,
+		Models: []wire.AgentModel{{ID: "opencode-go/deepseek-v4.1-flash", Efforts: []string{"low", "high", "max", "default"}}}}}
+	srv, _ := newAPI(t, k, &fake{})
+	var m wire.AgentModels
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents/opencode/models?repo=%2Fr%2Fapp", nil, &m); code != 200 || m.Source != wire.ModelSourceOrca || len(m.Models) != 1 {
+		t.Fatalf("%d %+v", code, m)
+	}
+	if k.asked != [2]string{"opencode", "/r/app"} {
+		t.Fatal(k.asked)
+	}
+	_ = call(t, srv, "GET", "/v1/runtimes/kinds/agents/opencode/models", nil, &m)
+	if k.asked != [2]string{"opencode", ""} {
+		t.Fatal(k.asked)
+	}
+	// An agent kind that the runtime does not list is not found.
+	k.err = fmt.Errorf("%w: Orca does not list the agent openclaude", ErrNotFound)
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents/openclaude/models", nil, &m); code != 404 {
+		t.Fatal(code)
+	}
+	k.err = errors.New("model_catalog_timeout")
+	if code := call(t, srv, "GET", "/v1/runtimes/kinds/agents/opencode/models", nil, &m); code != 502 {
+		t.Fatal(code)
+	}
+}
+
+func TestAPIRuntimeAgentsUnsupported(t *testing.T) {
+	srv, _ := newAPI(t, &fake{})
+	for _, c := range []struct {
+		path string
+		code int
+	}{
+		{"/v1/runtimes/fake/agents", 501},
+		{"/v1/runtimes/fake/agents/opencode/models", 501},
+		{"/v1/runtimes/nope/agents", 404},
+		{"/v1/runtimes/nope/agents/opencode/models", 404},
+	} {
+		if code := call(t, srv, "GET", c.path, nil, nil); code != c.code {
+			t.Errorf("%s: %d, want %d", c.path, code, c.code)
 		}
 	}
 }

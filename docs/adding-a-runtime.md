@@ -43,6 +43,7 @@ Enhance needs only a start and `History`: it starts one keyed session and reads 
 | `Catalog` | `workspaces` | `GET /v1/repos`, `GET /v1/workspaces` |
 | `WorkspaceRemover` | `removeWorkspace` | `DELETE /v1/workspaces/{id}` |
 | `Revealer` | `reveal` | `POST /v1/reveal` (loopback only) |
+| `AgentKinds` | `agentKinds` | `GET /v1/runtimes/{id}/agents`, `GET /v1/runtimes/{id}/agents/{agent}/models` |
 | `Launcher`, `Submitter`, `ScrollbackReader` | none; better results for start, send and read | direct orders |
 | `Oversight` | none; the worker engine of the daemon uses it | none; `Registry.Inspect` and `Registry.Escalate` |
 

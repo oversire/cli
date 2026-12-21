@@ -18,6 +18,8 @@ func init() {
 	coverRoute("POST /v1/runtimes/{id}/retry", "runtime retry")
 	coverRoute("GET /v1/repos", "runtime repos")
 	coverRoute("GET /v1/agents/{agent}/models", "runtime models")
+	coverRoute("GET /v1/runtimes/{id}/agents", "runtime agents")
+	coverRoute("GET /v1/runtimes/{id}/agents/{agent}/models", "runtime models")
 	coverRoute("GET /v1/workspaces", "workspace ls")
 	coverRoute("DELETE /v1/workspaces/{id}", "workspace rm")
 }
@@ -142,6 +144,75 @@ func TestRuntimeModels(t *testing.T) {
 		t.Fatal(out)
 	}
 	if err := c.runtime(context.Background(), []string{"models"}); codeOf(err) != 2 {
+		t.Fatalf("no agent: %v", err)
+	}
+}
+
+func TestRuntimeAgents(t *testing.T) {
+	page := wire.RuntimeAgentsPage{Runtime: "orca", Agents: []wire.RuntimeAgent{{ID: "opencode", Name: "OpenCode"}, {ID: "omp", Name: "OMP", Default: true}}}
+	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents": page})
+	ctx := context.Background()
+	// The default runtime is orca.
+	if err := c.runtime(ctx, []string{"agents"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := d.last(); r != "GET /v1/runtimes/orca/agents" {
+		t.Fatal(r)
+	}
+	for _, want := range []string{"ID", "opencode", "OpenCode", "omp", "yes"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	out.Reset()
+	if err := c.runtime(ctx, []string{"agents", "orca", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var got wire.RuntimeAgentsPage
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || len(got.Agents) != 2 || got.Runtime != "orca" {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	// An empty list shows its reason. An unknown runtime is an error. Two runtimes are a usage error.
+	out.Reset()
+	c, out, _ = rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents": wire.RuntimeAgentsPage{Runtime: "orca", Reason: "Orca is not running."}})
+	if err := c.runtime(ctx, []string{"agents"}); err != nil || !strings.Contains(out.String(), "No agent kinds for orca. Orca is not running.") {
+		t.Fatalf("empty: %v\n%s", err, out)
+	}
+	if err := c.runtime(ctx, []string{"agents", "nope"}); err == nil || !strings.Contains(err.Error(), "no route") {
+		t.Fatalf("unknown runtime: %v", err)
+	}
+	if err := c.runtime(ctx, []string{"agents", "a", "b"}); codeOf(err) != 2 {
+		t.Fatalf("two runtimes: %v", err)
+	}
+}
+
+func TestRuntimeModelsWithRuntime(t *testing.T) {
+	m := wire.AgentModels{Agent: "opencode", Source: wire.ModelSourceOrca, Models: []wire.AgentModel{
+		{ID: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Efforts: []string{"low", "high", "max", "default"}}}}
+	c, out, d := rtSetup(t, map[string]any{"GET /v1/runtimes/orca/agents/opencode/models": m})
+	ctx := context.Background()
+	if err := c.runtime(ctx, []string{"models", "opencode", "--runtime", "orca"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := d.last(); r != "GET /v1/runtimes/orca/agents/opencode/models" || !strings.Contains(out.String(), "deepseek-v4.1-flash") {
+		t.Fatal(r, out)
+	}
+	out.Reset()
+	if err := c.runtime(ctx, []string{"models", "--runtime", "orca", "--repo", "/Users/ada/Projects/app", "opencode", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := d.last(); r != "GET /v1/runtimes/orca/agents/opencode/models?repo=%2FUsers%2Fada%2FProjects%2Fapp" {
+		t.Fatal(r)
+	}
+	var got wire.AgentModels
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || got.Source != "orca" || len(got.Models) != 1 || len(got.Models[0].Efforts) != 4 {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	// --repo needs --runtime. A model with no agent is a usage error.
+	if err := c.runtime(ctx, []string{"models", "opencode", "--repo", "/r"}); codeOf(err) != 2 || !strings.Contains(err.Error(), "--repo needs --runtime") {
+		t.Fatalf("repo without runtime: %v", err)
+	}
+	if err := c.runtime(ctx, []string{"models", "--runtime", "orca"}); codeOf(err) != 2 {
 		t.Fatalf("no agent: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package orca
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -176,5 +177,60 @@ func TestLaunchNoVisorRefusesAccount(t *testing.T) {
 	want := "This Orca driver has no visor, so it cannot start an agent with the account claude:zai."
 	if err == nil || err.Error() != want || len(r.calls) != 0 {
 		t.Fatalf("err %v, calls %q", err, r.calls)
+	}
+}
+
+func TestVisorOrcaAgentHasTheEnv(t *testing.T) {
+	// A pane plan with an env is a normal visor start: the env of the plan goes into the start spec, and the
+	// start script of the visor exports it.
+	o, r := tabSetup(t)
+	h := &fakeHost{}
+	o.WithVisor(h, &fakeBackend{})
+	t.Setenv(opencodeEnv, `{"mcp":{}}`)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`,
+		`{"ok":true,"result":{"terminals":[{"handle":"h1","tabId":"t1","leafId":"l1"}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	req := tabRequest()
+	req.Agent, req.RuntimeAgent, req.Model = opencodeID, opencodeID, "opencode-go/deepseek-v4.1-flash"
+	st, err := o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Session.ID != "h9" || st.PaneKey != "t9:l9" || !st.TurnStarted || st.Note != "" {
+		t.Fatalf("started %#v", st)
+	}
+	if len(h.starts) != 1 {
+		t.Fatalf("starts %d", len(h.starts))
+	}
+	spec := h.starts[0]
+	want := map[string]string{opencodeEnv: `{"mcp":{},"model":"opencode-go/deepseek-v4.1-flash"}`}
+	if !maps.Equal(spec.Env, want) || !slices.Equal(spec.Command, []string{"sh", "-c", "opencode"}) {
+		t.Fatalf("env %v, command %q", spec.Env, spec.Command)
+	}
+	if spec.Harness != opencodeID || spec.Prompt != "go" || spec.WorkingDir != req.WorkDir || spec.Labels[vorca.LabelShell] != "h1" {
+		t.Fatalf("spec %#v", spec)
+	}
+	for _, c := range r.calls {
+		if strings.Contains(strings.Join(c, " "), "deepseek") || c[0] == "agent" {
+			t.Fatalf("the model or an agent command is in a call: %q", c)
+		}
+	}
+	// With no base in the env of the daemon, the config holds the model only. The start needs no tab.
+	o, r = setup()
+	h = &fakeHost{}
+	o.WithVisor(h, &fakeBackend{})
+	r.on("repo list", `{"ok":true,"result":{"repos":[{"id":"r1","path":"/src/app"}]}}`)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[]}}`)
+	r.on("worktree create", `{"ok":true,"result":{"worktree":{"id":"r1::/src/app-1","path":"/src/app-1"}}}`)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"sh1","worktreeId":"r1::/src/app-1","tabId":"t1","leafId":"l1"}]}}`)
+	t.Setenv(opencodeEnv, "")
+	req = wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: opencodeID, RuntimeAgent: opencodeID, Prompt: "go", Model: "m"}
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.starts[0].Env; !maps.Equal(got, map[string]string{opencodeEnv: `{"model":"m"}`}) {
+		t.Fatalf("env %v", got)
 	}
 }

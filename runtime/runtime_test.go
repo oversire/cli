@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,13 +128,14 @@ type tabRig struct {
 	launch wire.LaunchRequest
 	ensure []string
 	err    error
+	note   string // the note of each start
 }
 
 func (x *tabRig) ID() string { return "tab" }
 func (x *tabRig) Launch(_ context.Context, _ Order, r wire.LaunchRequest) (Started, error) {
 	x.events = append(x.events, "launch")
 	x.launch = r
-	return Started{}, x.err
+	return Started{Session: wire.SessionRef{ID: "s1"}, Note: x.note}, x.err
 }
 func (x *tabRig) Ensure(_ context.Context, root, dir, branch, base string) (bool, error) {
 	x.events = append(x.events, "ensure")
@@ -194,5 +197,51 @@ func TestRegistryDoRefusesABadTab(t *testing.T) {
 	// A tab with no workDir needs no group maker.
 	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: wire.LaunchRequest{Tab: tab}}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
 		t.Errorf("a tab with no workDir: %v, calls %q", err, x.events)
+	}
+}
+
+// kindsRig is a runtime with the part AgentKinds.
+type kindsRig struct{ tabRig }
+
+func (*kindsRig) Agents(context.Context) ([]wire.RuntimeAgent, error) { return nil, nil }
+func (*kindsRig) AgentModels(context.Context, string, string) (wire.AgentModels, error) {
+	return wire.AgentModels{}, nil
+}
+
+func TestRegistryDoRefusesRuntimeAgentWithoutTheCapability(t *testing.T) {
+	req := wire.LaunchRequest{Repo: "/r", Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}
+	x := &tabRig{}
+	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
+		t.Fatalf("err %v, calls %q", err, x.events)
+	}
+	if slices.Contains(Capabilities(x), CapAgentKinds) || !slices.Contains(Capabilities(&kindsRig{}), CapAgentKinds) {
+		t.Fatal("the capability follows the part")
+	}
+	// With the part, the start goes on. A start with no agent kind needs no part.
+	y := &kindsRig{}
+	if _, err := NewRegistry(y).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); err != nil || y.launch.RuntimeAgent != "opencode" {
+		t.Fatalf("err %v, launch %+v", err, y.launch)
+	}
+	req.RuntimeAgent = ""
+	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: req}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
+		t.Fatalf("err %v, calls %q", err, x.events)
+	}
+}
+
+func TestRegistryDoCopiesTheNote(t *testing.T) {
+	y := &kindsRig{tabRig{note: "opencode opens in its own tab: OverSire cannot give opencode the effort high."}}
+	res, err := NewRegistry(y).Do(context.Background(), wire.WorkOrder{ID: "o1", Runtime: "tab",
+		Payload: wire.LaunchRequest{Repo: "/r", Agent: "opencode", RuntimeAgent: "opencode", Prompt: "go"}})
+	if err != nil || res.Note != y.note || res.Session == nil || res.Session.ID != "s1" {
+		t.Fatalf("res %+v, %v", res, err)
+	}
+	// A start with no note has no note on the wire.
+	res, err = NewRegistry(&fake{}).Do(context.Background(), wire.WorkOrder{Runtime: "fake", Payload: wire.LaunchRequest{}})
+	if err != nil || res.Note != "" {
+		t.Fatalf("res %+v, %v", res, err)
+	}
+	data, _ := json.Marshal(res)
+	if strings.Contains(string(data), "note") {
+		t.Fatalf("an empty note is on the wire: %s", data)
 	}
 }

@@ -462,6 +462,8 @@ func TestStartRefuses(t *testing.T) {
 		"agent":         {Repo: f.repo, Name: "A-1", Agent: "vim", Prompt: "go"},
 		"native":        {Repo: f.repo, Name: "A-1", Agent: "native", Prompt: "go"},
 		"not a git dir": {Repo: t.TempDir(), Name: "A-1", Agent: "fake", Prompt: "go"},
+		// An agent kind of a runtime starts only in a runtime that lists agent kinds, for example Orca.
+		"runtime agent": {Repo: f.repo, Name: "A-1", Agent: "fake", RuntimeAgent: "opencode", Prompt: "go"},
 	}
 	for name, r := range cases {
 		if _, err := f.rt.Start(ctx, runtime.Order{ID: "o"}, r); err == nil {
