@@ -317,6 +317,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire queue move KEY [--by N]` | Move an entry in its lane: -1 (the default) is one up, 1 is one down. |
 | `oversire queue start KEY [--root DIR]` | Start an entry now, also when no slot is free. A human only: an agent gets a refusal. |
 | `oversire queue slots P N` | Set how many sessions of project P run at a time (1 to 4). A human only. |
+| `oversire queue rules P [--start slot\|ci\|done\|tonight] [--after-plan ship\|stop]` | Set the queue rules of project P. `--start` is when the next item of the lane starts: it wins over the start condition of each entry. `--after-plan` is what happens to a plan that passes its review: `ship` goes on to Ship, `stop` waits for you. Give at least one. A human only. |
 | `oversire plan ls [--json]` | List the open Planner changes: the ID and the numbered lines of each. |
 | `oversire plan accept ID [--drop N,...]` | Apply a Planner change. `--drop` gives the numbers of the lines to leave out. |
 | `oversire plan dismiss ID` | Dismiss a Planner change. |

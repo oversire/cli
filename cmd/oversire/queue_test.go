@@ -15,6 +15,7 @@ func init() {
 	coverAction("queue.move", "queue move")
 	coverAction("queue.start", "queue start")
 	coverAction("queue.setSlots", "queue slots")
+	coverAction("queue.setRules", "queue rules")
 	coverAction("plan.list", "plan ls")
 	coverAction("plan.accept", "plan accept")
 	coverAction("plan.dismiss", "plan dismiss")
@@ -109,6 +110,53 @@ func TestQueueSlotsHumanOnly(t *testing.T) {
 		t.Fatal(err, app.last(t))
 	}
 	_ = out
+}
+
+// OVERSIRE-1092: queue rules sets the start rule and the plan review rule of a project.
+func TestQueueRules(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING starts the next item after the one above passes CI. A plan that passes its review goes on to Ship.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "ci"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.setRules" || string(app.last(t).Args) != `{"project":"SLING","startWhen":"ciPassed"}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	if !strings.Contains(out.String(), "after the one above passes CI") {
+		t.Fatal(out)
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "--after-plan", "stop", "SLING", "--start", "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"afterPlan":"stop","project":"SLING","startWhen":"done"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	if err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--after-plan", "ship"}); err != nil {
+		t.Fatal(err)
+	}
+	if string(app.last(t).Args) != `{"afterPlan":"ship","project":"SLING"}` {
+		t.Fatal(string(app.last(t).Args))
+	}
+	n := app.count()
+	for _, bad := range [][]string{
+		{"queue", "rules", "sling"}, {"queue", "rules", "sling", "--start", "later"}, {"queue", "rules", "sling", "--start", ""},
+		{"queue", "rules", "sling", "--after-plan", "maybe"}, {"queue", "rules", "sling", "--after-plan", ""}, {"queue", "rules"},
+		{"queue", "rules", "SLING", "OTHER"}, {"queue", "rules", "s-l-i-n-g", "--start", "slot"},
+	} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	// The app refuses an agent call.
+	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.setRules. Ask the user to run it.", "")
+	err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "slot", "--harness", "claude", "--session", "s1"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run") || app.last(t).Agent != "claude s1" {
+		t.Fatal(err, app.last(t))
+	}
 }
 
 func TestPlanAcceptDrop(t *testing.T) {

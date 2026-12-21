@@ -789,6 +789,11 @@
     },
     {
       "cli": "humanOnly",
+      "id": "queue.setRules",
+      "kind": "settings"
+    },
+    {
+      "cli": "humanOnly",
       "id": "queue.setSlots",
       "kind": "settings"
     },
