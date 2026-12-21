@@ -55,6 +55,7 @@ type SessionLookup interface {
 type SessionLinker interface {
 	Unlinked(harness string, at time.Time, within time.Duration) []wire.DaemonSession
 	SetHarnessSession(id, harnessSession string) bool
+	OrcaByHarness(harnessSession string) (wire.DaemonSession, bool)
 }
 
 type LedgerIndex interface {

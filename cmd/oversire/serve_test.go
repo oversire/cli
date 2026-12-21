@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/runtime/orca"
+	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -282,5 +284,43 @@ func TestKeepHooksRepairsAtStart(t *testing.T) {
 	}
 	if st := c.installer().Status()[0]; st.Name != "claude" || st.Hooks != wire.HooksInstalled || st.Problem != "" {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestClearOpenCodePaneIDs(t *testing.T) {
+	data := t.TempDir()
+	path := filepath.Join(data, "sessions.json")
+	now := time.Now()
+	clock := func() time.Time { return now }
+	book := sessions.NewBook("mbp", path, nil, clock)
+	st := wire.PhaseWorking
+	book.Apply(sessions.Patch{ID: "A", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+		Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	book.Apply(sessions.Patch{ID: "B", Source: sessions.SourceOrca, At: now, Runtime: ptr(wire.RuntimeOrca),
+		Harness: ptr("opencode"), HarnessSession: ptr("S2"), State: &st})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := clearOpenCodePaneIDs(book, data, log); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "opencode-pane-ids.cleared")); err != nil {
+		t.Fatal(err)
+	}
+	reload := sessions.NewBook("mbp", path, nil, clock)
+	if s, _ := reload.Get("A"); s.HarnessSession != "" {
+		t.Fatalf("A %+v", s)
+	}
+	if s, _ := reload.Get("B"); s.HarnessSession != "S2" {
+		t.Fatalf("B %+v", s)
+	}
+	reload.Apply(sessions.Patch{ID: "C", Source: sessions.SourceHook, At: now, Runtime: ptr(wire.RuntimeOrca),
+		Harness: ptr("opencode"), HarnessSession: ptr("S3"), State: &st})
+	if err := reload.Save(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearOpenCodePaneIDs(reload, data, log); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := reload.Get("C"); s.HarnessSession != "S3" {
+		t.Fatalf("the marker did not stop the second run: %+v", s)
 	}
 }

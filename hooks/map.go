@@ -18,6 +18,9 @@ const (
 	LimitResumed = "LimitResumed"
 )
 
+// PaneSession is the screen plugin call that says which session a pane shows.
+const PaneSession = "PaneSession"
+
 // payload holds the hook fields that the mapping reads. Claude and Codex use the same names.
 type payload struct {
 	SessionID            string          `json:"session_id"`

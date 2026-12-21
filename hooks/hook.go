@@ -143,7 +143,8 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	env := h.Env()
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
-	if h.Visor != nil {
+	// PaneSession goes only to the book: agent-visor would make a hook row for an unknown name.
+	if h.Visor != nil && event != PaneSession {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
 			_, _ = out.Write(reply)

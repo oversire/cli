@@ -625,3 +625,29 @@ func TestSyncTranscriptFinal(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptureLinksOpenCodeIgnoresCLI(t *testing.T) {
+	r := newRig(t)
+	r.clock = fixtureNow
+	started := fixtureAt
+	r.book["cli:S1"] = wire.DaemonSession{ID: "cli:S1", Harness: "opencode", Runtime: wire.RuntimeCLI,
+		HarnessSession: "S1", UpdatedAt: fixtureNow}
+	r.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: wire.RuntimeOrca, Cwd: "/work/app",
+		StartedAt: &started}
+	c := r.capture()
+	s, ok := c.link(agentwire.Transcript{Harness: agentwire.OpenCode}, agentwire.TranscriptInfo{ID: "S1", Started: fixtureAt, Cwd: "/work/app"}, "")
+	if !ok || s.ID != "pane-1" || r.book["pane-1"].HarnessSession != "S1" {
+		t.Fatalf("link: %+v %v book %+v", s, ok, r.book["pane-1"])
+	}
+	if r.book["cli:S1"].HarnessSession != "S1" {
+		t.Fatal("the cli entry lost its id")
+	}
+
+	r2 := newRig(t)
+	r2.clock = fixtureNow
+	r2.book["pane-1"] = wire.DaemonSession{ID: "pane-1", Harness: "opencode", Runtime: wire.RuntimeOrca,
+		HarnessSession: "S1", Cwd: "/work/app", StartedAt: &started}
+	if _, ok := r2.capture().link(agentwire.Transcript{Harness: agentwire.OpenCode}, agentwire.TranscriptInfo{ID: "S1", Started: fixtureAt, Cwd: "/work/app"}, ""); ok {
+		t.Fatal("linked a session that already has an Orca entry")
+	}
+}

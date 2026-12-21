@@ -281,6 +281,10 @@ func isLinkHarness(harness string) bool {
 	return false
 }
 
+func isOpenCodeHarness(harness agentwire.Harness) bool {
+	return harness == agentwire.OpenCode || harness == agentwire.OpenCode2
+}
+
 // link finds the Orca session in the book for a main omp or OpenCode transcript when the book
 // does not know the vendor session id yet. One candidate links directly; two or more link only
 // when the book prompt is a prefix of lastPrompt and only one candidate matches.
@@ -292,11 +296,15 @@ func (c *Capture) link(t agentwire.Transcript, info agentwire.TranscriptInfo, la
 	if id == "" || info.Parent != "" || info.Root != "" && info.Root != id {
 		return wire.DaemonSession{}, false
 	}
-	if _, ok := c.o.Sessions.ByHarness(id); ok {
-		return wire.DaemonSession{}, false
-	}
 	linker, ok := c.o.Sessions.(SessionLinker)
 	if !ok {
+		return wire.DaemonSession{}, false
+	}
+	if isOpenCodeHarness(t.Harness) {
+		if _, ok := linker.OrcaByHarness(id); ok {
+			return wire.DaemonSession{}, false
+		}
+	} else if _, ok := c.o.Sessions.ByHarness(id); ok {
 		return wire.DaemonSession{}, false
 	}
 	candidates := linker.Unlinked(string(t.Harness), info.Started, 2*time.Minute)

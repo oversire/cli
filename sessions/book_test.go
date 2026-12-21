@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -724,5 +725,88 @@ func TestBookUnlinked(t *testing.T) {
 		if len(got) != 1 || got[0].ID != "oc2" {
 			t.Fatalf("opencode (%s): %+v", h, got)
 		}
+	}
+}
+
+func TestOrcaByHarness(t *testing.T) {
+	b, _ := newBook("")
+	st := wire.PhaseWorking
+	b.Apply(Patch{ID: "p1", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	b.Apply(Patch{ID: "cli:S1", Source: SourceHook, At: at(time.Minute), Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	got, ok := b.OrcaByHarness("S1")
+	if !ok || got.ID != "p1" || got.Runtime != wire.RuntimeOrca {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	if _, ok := b.OrcaByHarness(""); ok {
+		t.Fatal("empty id found")
+	}
+	if _, ok := b.OrcaByHarness("S2"); ok {
+		t.Fatal("unknown id found")
+	}
+}
+
+func TestTakeHarnessSessionMovesTheID(t *testing.T) {
+	b, l := newBook("")
+	st := wire.PhaseWorking
+	b.Apply(Patch{ID: "P2", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	b.Apply(Patch{ID: "P1", Source: SourceOrca, At: at(0), Runtime: ptr(wire.RuntimeOrca), Harness: ptr("opencode"), State: &st})
+	b.Apply(Patch{ID: "cli:S1", Source: SourceHook, At: at(0), Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"), HarnessSession: ptr("S1"), State: &st})
+	b.Flush(at(Coalesce))
+	before := len(l.events)
+	cleared := b.TakeHarnessSession("P1", "S1")
+	if !slices.Equal(cleared, []string{"P2"}) {
+		t.Fatalf("cleared %v", cleared)
+	}
+	if s, _ := b.Get("P1"); s.HarnessSession != "S1" {
+		t.Fatalf("P1 %+v", s)
+	}
+	if s, _ := b.Get("P2"); s.HarnessSession != "" {
+		t.Fatalf("P2 %+v", s)
+	}
+	if s, _ := b.Get("cli:S1"); s.HarnessSession != "S1" {
+		t.Fatalf("cli %+v", s)
+	}
+	if len(l.events) != before {
+		t.Fatal("TakeHarnessSession sent an event")
+	}
+	if got := b.TakeHarnessSession("unknown", "S1"); got != nil {
+		t.Fatalf("unknown: %v", got)
+	}
+	if got := b.TakeHarnessSession("P1", ""); got != nil {
+		t.Fatalf("empty: %v", got)
+	}
+}
+
+func TestClearHookHarnessSessions(t *testing.T) {
+	b, _ := newBook("")
+	st := wire.PhaseWorking
+	put := func(id, runtime, harness, hs, source string) {
+		t.Helper()
+		p := Patch{ID: id, Source: Source(source), At: at(0), Runtime: ptr(runtime), Harness: ptr(harness), State: &st}
+		if hs != "" {
+			p.HarnessSession = ptr(hs)
+		}
+		b.Apply(p)
+	}
+	put("A", wire.RuntimeOrca, "opencode", "S1", string(SourceHook))
+	b.Apply(Patch{ID: "A", Source: SourceOrca, At: at(time.Second)})
+	put("B", wire.RuntimeOrca, "opencode2", "S2", string(SourceOrca))
+	put("C", wire.RuntimeOrca, "claude", "S4", string(SourceHook))
+	put("cli:S3", wire.RuntimeCLI, "opencode", "S3", string(SourceHook))
+	cleared := b.ClearHookHarnessSessions()
+	if !slices.Equal(cleared, []string{"A"}) {
+		t.Fatalf("cleared %v", cleared)
+	}
+	if s, _ := b.Get("A"); s.HarnessSession != "" || !slices.Equal(s.Sources, []string{"hook", "orca"}) {
+		t.Fatalf("A %+v", s)
+	}
+	if s, _ := b.Get("B"); s.HarnessSession != "S2" {
+		t.Fatalf("B %+v", s)
+	}
+	if s, _ := b.Get("C"); s.HarnessSession != "S4" {
+		t.Fatalf("C %+v", s)
+	}
+	if s, _ := b.Get("cli:S3"); s.HarnessSession != "S3" {
+		t.Fatalf("cli:S3 %+v", s)
 	}
 }

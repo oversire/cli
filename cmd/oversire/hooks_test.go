@@ -349,3 +349,23 @@ func TestHookCommandRefusesWrapper(t *testing.T) {
 		}
 	}
 }
+
+func TestHooksInstallPrintsScreenConfigWarning(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.home = t.TempDir()
+	c.errOut = out
+	testExe(t, c)
+	dir := filepath.Join(c.home, ".config", "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tui.json"), []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.hooks(context.Background(), []string{"install", "--harness", "opencode"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "Warning:") || !strings.Contains(s, "not a JSON object with a plugin list") {
+		t.Fatalf("output %q", s)
+	}
+}

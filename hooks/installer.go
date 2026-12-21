@@ -78,6 +78,7 @@ type Installer struct {
 	watch     *Watch
 	events    EventAdder
 	removed   RemovedStore
+	warnings  []string
 }
 
 // Repair is one harness that RefreshOutdated installed. Reason is "outdated", "exe-missing" or "added".
@@ -121,9 +122,28 @@ func (i *Installer) WithFS(f FS) *Installer {
 // Install adds or updates our entries. No names means all harnesses, but an Optional harness only when its agent is here.
 // It gives the status after the change.
 func (i *Installer) Install(names ...string) ([]wire.HarnessHooks, error) {
+	i.warnings = nil
+	if err := i.install(names); err != nil {
+		return nil, err
+	}
+	return i.status(), nil
+}
+
+// Warnings gives the companion problems of the last call, once each.
+func (i *Installer) Warnings() []string {
+	return append([]string(nil), i.warnings...)
+}
+
+func (i *Installer) warn(err error) {
+	if s := err.Error(); !slices.Contains(i.warnings, s) {
+		i.warnings = append(i.warnings, s)
+	}
+}
+
+func (i *Installer) install(names []string) error {
 	hs, err := i.pick(names)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	removed := i.removedSet()
 	for _, h := range hs {
@@ -134,15 +154,27 @@ func (i *Installer) Install(names ...string) ([]wire.HarnessHooks, error) {
 			if errors.Is(err, ErrForeignFile) && len(names) == 0 {
 				continue
 			}
-			return nil, err
+			return err
+		}
+		if c, ok := h.(Companion); ok {
+			for _, f := range c.Companions(i.home) {
+				err := i.editFile(f.Path, func(cur []byte) ([]byte, error) { return f.Install(cur, i.exe) })
+				if errors.Is(err, ErrBadScreenConfig) {
+					i.warn(err)
+					continue
+				}
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if removed[h.Name()] {
 			if err := i.removed.SetRemoved(h.Name(), false); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return i.Status(), nil
+	return nil
 }
 
 // removedSet gives the harnesses that the user removed.
@@ -186,8 +218,9 @@ func (i *Installer) byName(name string) (Harness, bool) {
 // It skips a harness that needs the trust of the user (Codex): the user must approve the new entries there.
 // It also adds an Optional harness whose agent is on this machine, when the user uses the other hooks and did not remove it.
 func (i *Installer) RefreshOutdated() ([]Repair, error) {
+	i.warnings = nil
 	var done []Repair
-	status := i.Status()
+	status := i.status()
 	for _, st := range status {
 		if st.Hooks != wire.HooksOutdated {
 			continue
@@ -196,7 +229,7 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 			if _, trusting := h.(Trusting); trusting || h.Name() != st.Name {
 				continue
 			}
-			if _, err := i.Install(h.Name()); err != nil {
+			if err := i.install([]string{h.Name()}); err != nil {
 				return done, err
 			}
 			r := Repair{Harness: h.Name(), Reason: "outdated"}
@@ -217,7 +250,7 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 		if !ok || !optional || st.Hooks != wire.HooksMissing || removed[st.Name] || !i.fs.IsDir(o.AgentDir(i.home)) {
 			continue
 		}
-		if _, err := i.Install(st.Name); errors.Is(err, ErrForeignFile) {
+		if err := i.install([]string{st.Name}); errors.Is(err, ErrForeignFile) {
 			continue
 		} else if err != nil {
 			return done, err
@@ -232,6 +265,7 @@ func (i *Installer) RefreshOutdated() ([]Repair, error) {
 // Adopt points the hooks of each harness that call the binary old to this binary. It skips a harness
 // that needs the trust of the user (Codex), as RefreshOutdated does. It writes no row: daemon.moved tells.
 func (i *Installer) Adopt(old string) ([]Repair, error) {
+	i.warnings = nil
 	var done []Repair
 	for _, h := range i.harnesses {
 		if _, trusting := h.(Trusting); trusting {
@@ -241,7 +275,7 @@ func (i *Installer) Adopt(old string) ([]Repair, error) {
 		if err != nil || !slices.Contains(h.Exes(cfg), old) {
 			continue
 		}
-		if _, err := i.Install(h.Name()); err != nil {
+		if err := i.install([]string{h.Name()}); err != nil {
 			return done, err
 		}
 		done = append(done, Repair{Harness: h.Name(), Reason: "moved", Exe: old})
@@ -269,6 +303,7 @@ func (i *Installer) record(r Repair) {
 
 // Remove takes out only our entries. No names means all harnesses. It records each harness as removed.
 func (i *Installer) Remove(names ...string) error {
+	i.warnings = nil
 	hs, err := i.pick(names)
 	if err != nil {
 		return err
@@ -278,6 +313,18 @@ func (i *Installer) Remove(names ...string) error {
 		if _, err := i.fs.ReadFile(path); !errors.Is(err, fs.ErrNotExist) {
 			if err := i.edit(h, h.Remove); err != nil {
 				return err
+			}
+		}
+		if c, ok := h.(Companion); ok {
+			for _, f := range c.Companions(i.home) {
+				err := i.editFile(f.Path, f.Remove)
+				if errors.Is(err, ErrBadScreenConfig) {
+					i.warn(err)
+					continue
+				}
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if i.removed != nil {
@@ -292,6 +339,11 @@ func (i *Installer) Remove(names ...string) error {
 // Status gives the hook state of each harness. An Optional harness is left out when its agent and its file are missing.
 // A missing harness that the user removed has the problem "removed".
 func (i *Installer) Status() []wire.HarnessHooks {
+	i.warnings = nil
+	return i.status()
+}
+
+func (i *Installer) status() []wire.HarnessHooks {
 	out := make([]wire.HarnessHooks, 0, len(i.harnesses))
 	removed := i.removedSet()
 	for _, h := range i.harnesses {
@@ -318,13 +370,36 @@ func (i *Installer) Status() []wire.HarnessHooks {
 		} else if removed[h.Name()] {
 			st.Problem = wire.HookRemoved
 		}
+		if st.Hooks == wire.HooksInstalled {
+			if c, ok := h.(Companion); ok {
+				for _, f := range c.Companions(i.home) {
+					cur, err := i.fs.ReadFile(f.Path)
+					if err != nil && !errors.Is(err, fs.ErrNotExist) {
+						i.warn(fmt.Errorf("%s: %w", f.Path, err))
+						continue
+					}
+					ready, err := f.State(cur, i.exe)
+					if err != nil {
+						i.warn(fmt.Errorf("%s: %w", f.Path, err))
+						continue
+					}
+					if !ready {
+						st.Hooks = wire.HooksOutdated
+						break
+					}
+				}
+			}
+		}
 		out = append(out, st)
 	}
 	return i.watch.Annotate(out)
 }
 
 func (i *Installer) edit(h Harness, change func([]byte) ([]byte, error)) error {
-	path := h.ConfigPath(i.home)
+	return i.editFile(h.ConfigPath(i.home), change)
+}
+
+func (i *Installer) editFile(path string, change func([]byte) ([]byte, error)) error {
 	cfg, err := i.fs.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

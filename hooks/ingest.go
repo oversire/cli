@@ -19,6 +19,27 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+const (
+	heldFor       = 30 * time.Second
+	heldTick      = 5 * time.Second
+	unboundFor    = 24 * time.Hour
+	maxHeldCalls  = 32
+	maxHeldGroups = 64
+	maxUnbound    = 256
+)
+
+type holdGroup struct {
+	calls            []heldCall
+	first            time.Time
+	replaying, toCLI bool
+}
+
+type heldCall struct {
+	harness string
+	call    server.HookCall
+	at      time.Time
+}
+
 // Hinter gets the pane after each patch of an Orca pane.
 type Hinter interface{ HintPane(pane string) }
 
@@ -46,6 +67,10 @@ type Ingest struct {
 	mu          sync.Mutex
 	transcripts map[string]string // session id to transcript_path
 	asked       map[string]bool   // a PermissionRequest came in the current turn
+
+	bindMu  sync.Mutex
+	held    map[string]*holdGroup
+	unbound map[string]time.Time
 }
 
 // NewIngest takes all harnesses when hs is empty. questions can be nil.
@@ -54,7 +79,8 @@ func NewIngest(book *sessions.Book, questions QuestionSink, hs ...Harness) *Inge
 		hs = append(Harnesses(), Aliases()...)
 	}
 	g := &Ingest{book: book, questions: questions, byName: map[string]Harness{}, clock: time.Now,
-		lastMessage: transcriptLastMessage, transcripts: map[string]string{}, asked: map[string]bool{}}
+		lastMessage: transcriptLastMessage, transcripts: map[string]string{}, asked: map[string]bool{},
+		held: map[string]*holdGroup{}, unbound: map[string]time.Time{}}
 	for _, h := range hs {
 		g.byName[h.Name()] = h
 	}
@@ -128,7 +154,7 @@ func (g *Ingest) WithClock(c func() time.Time) *Ingest {
 }
 
 func (g *Ingest) Ingest(_ context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
-	return g.apply(harness, call, g.clock())
+	return g.apply(harness, call, g.clock(), false)
 }
 
 // Transcript gives the last transcript_path of a session, or "".
@@ -138,10 +164,16 @@ func (g *Ingest) Transcript(session string) string {
 	return g.transcripts[session]
 }
 
-func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) (wire.HookAnswer, error) {
+func (g *Ingest) apply(harness string, call server.HookCall, at time.Time, replay bool) (wire.HookAnswer, error) {
+	env, payload := call.Env, call.Payload
+	if isOpenCode(harness) && json.Valid(payload) {
+		if p := readPayload(payload); p.HookEventName == PaneSession {
+			g.bind(harness, env, p.SessionID)
+			return wire.HookAnswer{}, nil
+		}
+	}
 	// Each call shows that the hook binary runs, also the calls of the oversire runtime.
 	g.watch.Call(harness, at)
-	env, payload := call.Env, call.Payload
 	// Sessions of the oversire runtime report through agent-wire.
 	if env.OversireSession != "" {
 		return wire.HookAnswer{}, nil
@@ -160,6 +192,11 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) (wire
 	}
 	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
 	patch, ok := h.Map(ev)
+	if isOpenCode(harness) {
+		if held := g.route(harness, call, p, &patch, at, replay); held {
+			return wire.HookAnswer{}, nil
+		}
+	}
 	if !ok {
 		// PreCompact, SubagentStop and the tools of a subagent change no session, but they make rows.
 		if g.rec != nil && patch.ID != "" {
@@ -206,10 +243,242 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time) (wire
 	for _, s := range g.sinks {
 		s.OnHook(ev)
 	}
-	if env.PaneKey != "" && g.hinter != nil {
-		g.hinter.HintPane(env.PaneKey)
+	if patch.Runtime != nil && *patch.Runtime == wire.RuntimeOrca && g.hinter != nil {
+		g.hinter.HintPane(patch.ID)
 	}
 	return g.answer(ev), nil
+}
+
+func isOpenCode(harness string) bool { return harness == "opencode" || harness == "opencode2" }
+
+func clearOrcaEnv(env wire.HookEnv) wire.HookEnv {
+	env.PaneKey, env.TabID, env.WorktreeID, env.TerminalHandle, env.WorktreePath = "", "", "", "", ""
+	return env
+}
+
+func (g *Ingest) remapCLI(harness string, call server.HookCall, p payload, at time.Time) sessions.Patch {
+	h := g.byName[harness]
+	if h == nil {
+		return sessions.Patch{}
+	}
+	redirect := call.Redirect
+	if redirect == "" && call.Redirected {
+		redirect = "ci"
+	}
+	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(call.Payload), Env: clearOrcaEnv(call.Env), At: at,
+		Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
+	patch, _ := h.Map(ev)
+	return patch
+}
+
+// route picks the book entry of an OpenCode hook call by its session id, and holds calls that wait for a pane bind.
+func (g *Ingest) route(harness string, call server.HookCall, p payload, patch *sessions.Patch, at time.Time, replay bool) (held bool) {
+	session := p.SessionID
+	if session == "" {
+		return false
+	}
+	for {
+		var expireID string
+		g.bindMu.Lock()
+		if !replay {
+			if gr := g.held[session]; gr != nil {
+				g.appendHeldLocked(gr, heldCall{harness: harness, call: call, at: at})
+				g.bindMu.Unlock()
+				return true
+			}
+		}
+		if e, ok := g.book.OrcaByHarness(session); ok {
+			patch.ID = e.ID
+			patch.HarnessSession = nil
+			if e.ID != call.Env.PaneKey {
+				patch.Workspace, patch.Terminal, patch.Cwd = nil, nil, nil
+				if p.Cwd != "" {
+					patch.Cwd = ptr(p.Cwd)
+				}
+			}
+			g.bindMu.Unlock()
+			return false
+		}
+		now := g.clock()
+		if exp, ok := g.unbound[session]; ok {
+			if now.Before(exp) {
+				*patch = g.remapCLI(harness, call, p, at)
+				g.bindMu.Unlock()
+				return false
+			}
+			delete(g.unbound, session)
+		}
+		if call.Env.PaneKey == "" {
+			g.bindMu.Unlock()
+			return false
+		}
+		if h := g.byName[harness]; h != nil {
+			if a, ok := h.(Asking); ok && a.Asks(p.HookEventName) {
+				*patch = g.remapCLI(harness, call, p, at)
+				g.bindMu.Unlock()
+				return false
+			}
+		}
+		if replay {
+			*patch = g.remapCLI(harness, call, p, at)
+			g.bindMu.Unlock()
+			return false
+		}
+		if len(g.held) >= maxHeldGroups {
+			if id := g.oldestHeldLocked(); id != "" {
+				gr := g.held[id]
+				gr.toCLI, gr.replaying = true, true
+				g.markUnboundLocked(id, now)
+				expireID = id
+			}
+		}
+		if expireID == "" {
+			g.held[session] = &holdGroup{calls: []heldCall{{harness: harness, call: call, at: at}}, first: now}
+			g.bindMu.Unlock()
+			return true
+		}
+		g.bindMu.Unlock()
+		g.drain(expireID)
+	}
+}
+
+func (g *Ingest) appendHeldLocked(gr *holdGroup, hc heldCall) {
+	if len(gr.calls) >= maxHeldCalls {
+		gr.calls = gr.calls[1:]
+	}
+	gr.calls = append(gr.calls, hc)
+}
+
+func (g *Ingest) oldestHeldLocked() string {
+	oldest := ""
+	var first time.Time
+	for id, gr := range g.held {
+		if gr.replaying {
+			continue
+		}
+		if oldest == "" || gr.first.Before(first) {
+			oldest, first = id, gr.first
+		}
+	}
+	return oldest
+}
+
+func (g *Ingest) markUnboundLocked(id string, now time.Time) {
+	for k, exp := range g.unbound {
+		if !now.Before(exp) {
+			delete(g.unbound, k)
+		}
+	}
+	g.unbound[id] = now.Add(unboundFor)
+	for len(g.unbound) > maxUnbound {
+		oldest := ""
+		var oldestExp time.Time
+		for k, exp := range g.unbound {
+			if k == id {
+				continue
+			}
+			if oldest == "" || exp.Before(oldestExp) {
+				oldest, oldestExp = k, exp
+			}
+		}
+		if oldest == "" {
+			break
+		}
+		delete(g.unbound, oldest)
+	}
+}
+
+func (g *Ingest) bind(harness string, env wire.HookEnv, session string) {
+	if env.PaneKey == "" || session == "" {
+		return
+	}
+	g.bindMu.Lock()
+	patch := sessions.Patch{ID: env.PaneKey, At: g.clock(), Runtime: ptr(wire.RuntimeOrca), Harness: ptr(harness)}
+	if env.WorktreeID != "" {
+		patch.Workspace = ptr(env.WorktreeID)
+	}
+	if env.TerminalHandle != "" {
+		patch.Terminal = ptr(env.TerminalHandle)
+	}
+	cwd := env.Pwd
+	if env.WorktreePath != "" {
+		cwd = env.WorktreePath
+	}
+	if cwd != "" {
+		patch.Cwd = ptr(cwd)
+	}
+	g.book.Apply(patch)
+	g.book.TakeHarnessSession(env.PaneKey, session)
+	delete(g.unbound, session)
+	g.book.Apply(sessions.Patch{ID: "cli:" + session, End: true})
+	if gr := g.held[session]; gr != nil {
+		gr.replaying = true
+	}
+	g.bindMu.Unlock()
+	g.drain(session)
+}
+
+func (g *Ingest) drain(session string) {
+	for {
+		g.bindMu.Lock()
+		gr := g.held[session]
+		if gr == nil {
+			g.bindMu.Unlock()
+			return
+		}
+		calls := gr.calls
+		gr.calls = nil
+		toCLI := gr.toCLI
+		if len(calls) == 0 {
+			delete(g.held, session)
+			g.bindMu.Unlock()
+			return
+		}
+		g.bindMu.Unlock()
+		for _, hc := range calls {
+			if toCLI {
+				hc.call.Env = clearOrcaEnv(hc.call.Env)
+			}
+			_, _ = g.apply(hc.harness, hc.call, hc.at, true)
+		}
+	}
+}
+
+func (g *Ingest) flushHeld(now time.Time) {
+	g.bindMu.Lock()
+	var marked []string
+	for id, gr := range g.held {
+		if gr.replaying {
+			continue
+		}
+		if now.Sub(gr.first) >= heldFor {
+			gr.toCLI, gr.replaying = true, true
+			g.markUnboundLocked(id, now)
+			marked = append(marked, id)
+		}
+	}
+	for id, exp := range g.unbound {
+		if !now.Before(exp) {
+			delete(g.unbound, id)
+		}
+	}
+	g.bindMu.Unlock()
+	for _, id := range marked {
+		g.drain(id)
+	}
+}
+
+func (g *Ingest) Run(ctx context.Context) error {
+	t := time.NewTicker(heldTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+			g.flushHeld(g.clock())
+		}
+	}
 }
 
 // answer gives the answer of the answerer with the session id of the call, or an empty answer.
@@ -277,7 +546,7 @@ func (g *Ingest) DrainSpool(path string) error {
 		if l.At.IsZero() {
 			l.At = g.clock()
 		}
-		_, _ = g.apply(l.Harness, l.HookCall, l.At)
+		_, _ = g.apply(l.Harness, l.HookCall, l.At, false)
 	}
 	err = sc.Err()
 	f.Close()

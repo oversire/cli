@@ -560,6 +560,75 @@ func (b *Book) ByKey(runtime, key string) (wire.DaemonSession, bool) {
 	return wire.DaemonSession{}, false
 }
 
+// OrcaByHarness gives the Orca session with that harness session id, the newest UpdatedAt first.
+// An ended Orca entry is removed from the book, so the entry is live. An empty id gives false.
+func (b *Book) OrcaByHarness(harnessSession string) (wire.DaemonSession, bool) {
+	if harnessSession == "" {
+		return wire.DaemonSession{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var best *entry
+	for _, e := range b.byID {
+		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession != harnessSession {
+			continue
+		}
+		if best == nil || e.s.UpdatedAt.After(best.s.UpdatedAt) {
+			best = e
+		}
+	}
+	if best == nil {
+		return wire.DaemonSession{}, false
+	}
+	return copySession(best.s), true
+}
+
+// TakeHarnessSession sets the id on entry id and clears the same id from every other Orca entry.
+// It gives the ids of the entries that lost the id. An unknown entry or an empty id does nothing.
+// It sends no event.
+func (b *Book) TakeHarnessSession(id, harnessSession string) (cleared []string) {
+	if id == "" || harnessSession == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	target, ok := b.byID[id]
+	if !ok {
+		return nil
+	}
+	target.s.HarnessSession = harnessSession
+	for _, o := range b.byID {
+		if o != target && o.s.Runtime == wire.RuntimeOrca && o.s.HarnessSession == harnessSession {
+			o.s.HarnessSession = ""
+			cleared = append(cleared, o.s.ID)
+		}
+	}
+	sort.Strings(cleared)
+	b.dirty = true
+	return cleared
+}
+
+// ClearHookHarnessSessions clears HarnessSession on each Orca entry of the OpenCode family whose sources contain hook.
+// It gives the ids of the entries that lost an id.
+func (b *Book) ClearHookHarnessSessions() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var cleared []string
+	for _, e := range b.byID {
+		if e.s.Runtime != wire.RuntimeOrca || e.s.HarnessSession == "" || !harnessSame(e.s.Harness, "opencode") {
+			continue
+		}
+		if !slices.Contains(e.s.Sources, string(SourceHook)) {
+			continue
+		}
+		e.s.HarnessSession = ""
+		cleared = append(cleared, e.s.ID)
+		b.dirty = true
+	}
+	sort.Strings(cleared)
+	return cleared
+}
+
 // ByHarness gives the session with that harness session id, the newest UpdatedAt first. It includes an ended session that the book keeps.
 func (b *Book) ByHarness(harnessSession string) (wire.DaemonSession, bool) {
 	if harnessSession == "" {

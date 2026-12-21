@@ -34,6 +34,20 @@ type Optional interface {
 	AgentDir(home string) string
 }
 
+// Companion is a harness with more files than its config file.
+type Companion interface {
+	Companions(home string) []CompanionFile
+}
+
+// CompanionFile is one more file that a harness needs. A nil output of Install or Remove deletes the file.
+// State gives an error for a file that it cannot read as config.
+type CompanionFile struct {
+	Path    string
+	Install func(cur []byte, exe string) ([]byte, error)
+	Remove  func(cur []byte) ([]byte, error)
+	State   func(cur []byte, exe string) (ready bool, err error)
+}
+
 // Harnesses gives all supported harnesses.
 func Harnesses() []Harness { return []Harness{Claude{}, Codex{}, OpenCode{}, OMP{}} }
 

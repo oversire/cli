@@ -63,6 +63,9 @@ func (c *cli) hooks(ctx context.Context, args []string) error {
 		if err := c.printHooks(st, c.hookSettings(), *asJSON); err != nil {
 			return err
 		}
+		for _, w := range i.Warnings() {
+			fmt.Fprintf(c.stderr(), "Warning: %s\n", w)
+		}
 		if !*asJSON && newPlugin(before, st) {
 			fmt.Fprintln(c.out, "OpenCode loads the plugin when a session starts. Restart the running sessions.")
 		}

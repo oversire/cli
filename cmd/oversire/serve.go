@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -81,6 +82,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		c.log.Warn("events: read the kept hints", "err", err)
 	}
 	book := sessions.NewBook(cfg.Machine(), filepath.Join(data, "sessions.json"), hints, time.Now)
+	if err := clearOpenCodePaneIDs(book, data, c.log); err != nil {
+		c.log.Warn("sessions: clear the OpenCode pane ids", "err", err)
+	}
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
 	places := events.NewResolver(rows, func(run string) string {
@@ -586,7 +590,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		}
 	}
-	tasks := []func(context.Context) error{srv.Run, book.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
+	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
@@ -613,6 +617,7 @@ func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
 	return func(ctx context.Context) error {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
+		warned := map[string]bool{}
 		for {
 			done, err := i.RefreshOutdated()
 			for _, r := range done {
@@ -621,6 +626,12 @@ func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
 			if err != nil {
 				c.log.Warn("hooks: refresh", "err", err)
 			}
+			for _, w := range i.Warnings() {
+				if !warned[w] {
+					warned[w] = true
+					c.log.Warn("hooks", "warning", w)
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return nil
@@ -628,6 +639,28 @@ func (c *cli) keepHooks(i *hooks.Installer) func(context.Context) error {
 			}
 		}
 	}
+}
+
+// clearOpenCodePaneIDs removes the OpenCode pane ids that old hook calls wrote, once, with a marker file.
+func clearOpenCodePaneIDs(book *sessions.Book, data string, log *slog.Logger) error {
+	marker := filepath.Join(data, "opencode-pane-ids.cleared")
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	ids := book.ClearHookHarnessSessions()
+	if err := book.Save(true); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		log.Info("sessions: cleared the OpenCode pane ids that hooks wrote", "ids", ids)
+	}
+	return nil
 }
 
 // hookHealth is "broken" when a hook binary is missing, "stale" when no hook call comes while sessions run,

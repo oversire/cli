@@ -187,6 +187,23 @@ func (b fakeBook) Unlinked(harness string, at time.Time, within time.Duration) [
 	return out
 }
 
+func (b fakeBook) OrcaByHarness(harnessSession string) (wire.DaemonSession, bool) {
+	if harnessSession == "" {
+		return wire.DaemonSession{}, false
+	}
+	var best wire.DaemonSession
+	found := false
+	for _, s := range b {
+		if s.Runtime != wire.RuntimeOrca || s.HarnessSession != harnessSession {
+			continue
+		}
+		if !found || s.UpdatedAt.After(best.UpdatedAt) {
+			best, found = s, true
+		}
+	}
+	return best, found
+}
+
 func (b fakeBook) SetHarnessSession(id, harnessSession string) bool {
 	for k, s := range b {
 		if (s.ID == id || s.ID == "" && k == id) && s.HarnessSession == "" {
