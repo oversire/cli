@@ -1,0 +1,12 @@
+{
+  "state": "old",
+  "version": "0.2.1",
+  "loopback": "http://127.0.0.1:7691",
+  "enabled": true,
+  "owner": "arbor",
+  "pid": 7712,
+  "minVersion": "0.3.0",
+  "workspaces": [],
+  "folders": ["/Users/ada/Projects/sling-workspace"],
+  "checkedAt": "2026-12-20T18:00:00Z"
+}

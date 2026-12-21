@@ -305,6 +305,7 @@ type DaemonInfo struct {
 	Features  []string       `json:"features,omitempty"`
 	Listen    DaemonListen   `json:"listen"`
 	Alerts    *DaemonAlerts  `json:"alerts,omitempty"`
+	Arbor     *ArborInfo     `json:"arbor,omitempty"`
 }
 
 // Values of DaemonInfo.Features. Open set.
@@ -339,6 +340,7 @@ const (
 	FeatureAgentTimeTie     = "agent-time-tie"     // POST /v1/spans/ties and GET /v1/spans/untied
 	FeatureCLIClients       = "cli-clients"        // the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all
 	FeatureArtifacts        = "artifacts"          // the /v1/artifacts routes, /a/, /_t/, /h/, /artifacts/ and /bridge
+	FeatureArbor            = "arbor"              // DaemonInfo.Arbor and the /v1/arbor routes
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 )
 

@@ -376,3 +376,64 @@ func TestGroupRepos(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 }
+
+func TestEngineFolders(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	root1 := w.repo("a")
+	root2 := w.repo("b")
+	out := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realOut, err := filepath.EvalSymlinks(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root1, "elsewhere")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parent := bound("P-1", w.root, "elsewhere")
+	parent.Mode = wire.WorktreeParent
+	r := boundRig(t, fakeBindings{
+		"X-1": bound("X-1", w.root, ".wt/x-1"),
+		"X-2": bound("X-2", w.root, realOut),
+		"X-3": bound("X-3", root1, "elsewhere"),
+		"P-1": parent,
+	}, root1, root2)
+	got := r.Folders(context.Background())
+	want := []string{realOut, root1, root2}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Folders() = %v, want %v", got, want)
+	}
+}
+
+func TestRepoPath(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	w.repo("app")
+	g := w.group("app-1", "app")
+	w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	r := newRig(t, w.root)
+	page := list(t, r)
+	if len(page) != 1 || len(page[0].Repos) != 1 {
+		t.Fatalf("%+v", page)
+	}
+	if got, want := page[0].Repos[0].Path, filepath.Join(g, "app"); got != want {
+		t.Fatalf("path = %q, want %q", got, want)
+	}
+
+	// A single group gives the group folder.
+	w2 := newWS(t)
+	app2 := w2.repo("app")
+	dir := filepath.Join(t.TempDir(), "quick-fix")
+	w2.git(app2, "worktree", "add", "-q", "-b", "quick-fix", dir, "main")
+	w2.commit(dir, "Fix", map[string]string{"n.go": "package lib\n"})
+	r2 := boundRig(t, fakeBindings{"X-2": bound("X-2", w2.root, dir)}, w2.root)
+	page2 := list(t, r2)
+	if len(page2) != 1 || len(page2[0].Repos) != 1 || page2[0].Repos[0].Path != dir {
+		t.Fatalf("%+v", page2)
+	}
+}

@@ -90,7 +90,8 @@
         "merge": { "$ref": "#/$defs/MergeMode" },
         "conflictFiles": { "type": "array", "items": { "type": "string" } },
         "commits": { "description": "The commits of branch that base does not have, newest first, at most 50.", "type": "array", "items": { "$ref": "#/$defs/ReviewCommit" } },
-        "item": { "description": "The key of the group that owns the repo. Only in a folded summary.", "$ref": "#/$defs/Key" }
+        "item": { "description": "The key of the group that owns the repo. Only in a folded summary.", "$ref": "#/$defs/Key" },
+        "path": { "description": "The worktree folder of the repo on the machine of the daemon.", "type": "string" }
       },
       "required": ["name", "branch", "base", "ahead", "behind", "added", "removed", "files", "dirty", "merge"],
       "additionalProperties": false

@@ -158,6 +158,8 @@ type ReviewRepo struct {
 	Commits       []ReviewCommit `json:"commits,omitempty"`
 	// Item is the key of the group that owns the repo, in a folded summary.
 	Item string `json:"item,omitempty"`
+	// Path is the worktree folder of the repo on the machine of the daemon.
+	Path string `json:"path,omitempty"`
 }
 
 // ReviewHead is the tip of the branch of one repo at the time of an approval.

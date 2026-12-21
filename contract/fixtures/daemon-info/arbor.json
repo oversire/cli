@@ -1,0 +1,18 @@
+{
+  "machine": "mbp",
+  "version": "0.3.54",
+  "contract": 3,
+  "roles": ["serve"],
+  "runtimes": ["orca", "oversire"],
+  "harnesses": [{ "name": "claude", "hooks": "installed" }],
+  "group": "9f3c1a2b7d4e5f60",
+  "home": "mbp",
+  "features": ["launch-env", "agent-secrets", "arbor"],
+  "listen": { "loopback": "127.0.0.1:7690", "tailscale": "100.97.81.24:7690" },
+  "arbor": {
+    "state": "running",
+    "version": "0.3.0",
+    "loopback": "http://127.0.0.1:7691",
+    "tailnet": "http://mbp.tail1234.ts.net:7691"
+  }
+}

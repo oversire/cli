@@ -715,6 +715,47 @@ func (e *Engine) allRoots(ctx context.Context) []string {
 	return slices.Compact(roots)
 }
 
+// Folders gives the review folders of this machine: the roots and each own-mode bound folder that no root covers.
+// The list is sorted, with no copies. Errors are ignored: a bad root or binding is left out.
+func (e *Engine) Folders(ctx context.Context) []string {
+	roots := e.allRoots(ctx)
+	out := slices.Clone(roots)
+	if e.d.Bindings != nil {
+		for _, b := range e.d.Bindings.Mine() {
+			if b.Mode == wire.WorktreeParent {
+				continue
+			}
+			if _, ok := readBound(b, b.Key); !ok {
+				continue
+			}
+			dir := filepath.Clean(b.Dir())
+			if heldByAny(dir, roots) {
+				continue
+			}
+			out = append(out, dir)
+		}
+	}
+	if out == nil {
+		out = []string{}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// heldByAny tells if a root is dir or holds it, on whole path parts.
+func heldByAny(dir string, roots []string) bool {
+	for _, root := range roots {
+		root = filepath.Clean(root)
+		if root == dir {
+			return true
+		}
+		if root == string(filepath.Separator) || strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 // addRoot keeps root as a known root. Call it with e.mu held.
 func (e *Engine) addRoot(root string) {
 	root = filepath.Clean(root)

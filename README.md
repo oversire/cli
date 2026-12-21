@@ -51,9 +51,30 @@ The app owns `~/.config/oversire/` (`config.json`, `store/`). The CLI uses only 
 
 `OVERSIRE_DAEMON_HOME` sets another config folder. The data folder is then `$OVERSIRE_DAEMON_HOME/data`. The old name `OVERSIRE_RUNNER_HOME` works for one release.
 
-`config.json` has the fields `roles`, `hub`, `device`, `account`, `name`, `keepAwake`, `maxSessions`, `dataDir`, `serve` and `log`. The file has mode 0600.
+`config.json` has the fields `roles`, `hub`, `device`, `account`, `name`, `keepAwake`, `maxSessions`, `dataDir`, `serve`, `log` and `arbor`. The file has mode 0600.
 
 `name` is the machine name in the group. The daemon sets it at its first start: the name in `group.json`, else the host name up to the first dot. Do not change it in a group. A new name starts a new group, and the other machines must join again.
+
+## Arbor
+
+The daemon keeps the shared Arbor hub of the machine and gives its addresses to the app (OVERSIRE-1062). Arbor is a Go library in the binary. No separate Arbor install is necessary.
+
+- The hub is the shared user hub: `ARBOR_HOME` of Arbor (default `~/.config/arbor`) and the port of the Arbor config (default 7691).
+- When no hub runs, the daemon runs the hub in its own process with the owner `oversire`. It stops that hub when the daemon stops or when Arbor is off. It never stops, restarts or updates a hub of another owner.
+- When a hub of the user runs, the daemon uses it. A hub older than 0.3.0 gives the state `old`: run `arbor server restart` to use 0.3.0 or newer.
+- The daemon adds the review folders of the machine as Arbor workspaces and writes `arbor.workspace_added` for each new workspace. It never removes a workspace.
+- The hidden command `oversire arbor worker` is one worker of the hub. The daemon starts it as a child process for each workspace. It makes no config folder. Do not run it yourself.
+- `arbor.enabled` in `config.json` turns the keeper on or off (absent means on). `arbor.home` sets an own `ARBOR_HOME`; empty uses the shared hub. A test daemon (`OVERSIRE_DAEMON_HOME`) is off by default and turns on only with an own `arbor.home`.
+- The daemon tells the app the loopback and tailnet addresses of the hub in `DaemonInfo.arbor` (`GET /v1/whoami`). The app uses the loopback address on this Mac and the tailnet address for a remote machine.
+- Windows has no Arbor hub. `GET /v1/arbor` answers the state `unsupported`.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/arbor` | member | The `ArborState`: `state`, `enabled`, `owner`, `version`, `pid`, `home`, `minVersion`, `loopback`, `tailnet`, `workspaces`, `folders`, `error` and `checkedAt`. A member can read the folders of the machine, as `GET /v1/reviews`. |
+| `PUT /v1/arbor/settings` | loopback | Body `ArborSettings` `{enabled, via?}`. Writes `arbor.enabled` to `config.json` and answers `ArborState`. A change writes a `settings.changed` row (section `arbor`) and kicks the keeper. |
+| `POST /v1/arbor/sync` | loopback | Runs one keeper pass now: starts the hub when none runs and adds the review folders. Answers `ArborState`. 502 with the error text when the pass fails. |
+
+`oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. Each command has `--json`, and the commands act on the local machine in client mode.
 
 ## Pair with the hub
 
@@ -107,7 +128,7 @@ Which daemon a command calls:
 2. Else, with a client link: the paired daemon, with `Authorization: Bearer <credential>`. The CLI dials the first address of the link. When the dial fails, it tries the next one, and puts the address that answers first. When the credential is older than 30 minutes, the CLI renews it (`POST /v1/group/renew`) and reads fresh addresses (`GET /v1/group?devices=all`).
 3. Else: the daemon on loopback.
 
-The local families act on this machine: `daemon`, `status`, `hub`, `hooks`, `orca`, `join`, `update`, `client`, and also `hook`, `ticket`, `digest` and `visor`. The agent hooks and the sessions of this machine thus do not show on the paired daemon.
+The local families act on this machine: `daemon`, `status`, `hub`, `hooks`, `orca`, `join`, `update`, `client`, `arbor`, and also `hook`, `ticket`, `digest` and `visor`. The agent hooks and the sessions of this machine thus do not show on the paired daemon.
 
 `oversire verify -- <command>` runs the command directly on this machine in client mode, as with no daemon, and writes one line about it on stderr. Other commands that send a folder of this machine stop in client mode, with the text "This command uses a folder of this machine. <target> cannot read it. Run it on <target>.": `testmap explain`, `review ready`, `worker start`, `item create|bind --worktree here|<absolute path>`, and `project links --root <folder>`. `vendor run` sends no working folder. The span report of a command does not go to the paired daemon.
 
@@ -200,6 +221,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire daemon install [--keep-awake]` | Install and start the service. |
 | `oversire daemon uninstall` | Stop and remove the service. |
 | `oversire daemon status [--json]` | Show the version, the roles, the pairing, the connection, the service, the runtimes and the health of each source. `oversire status` is the short form. |
+| `oversire arbor status [--json]` | Show the Arbor hub of this machine: state, owner, version, loopback and tailnet addresses, and the review folders. Bare `oversire arbor` is `status`. For an old hub it tells to run `arbor server restart`. On Windows the state is `unsupported`. |
+| `oversire arbor on\|off [--json]` | Turn the Arbor hub of the daemon on or off (`arbor.enabled` in `config.json`). A person only: an agent gets a refusal. It does not stop a hub of another owner. |
+| `oversire arbor sync [--json]` | Run one keeper pass now: start the Arbor hub when none runs, and add the review folders to it. |
 | `oversire hub pair <code> [--hub URL] [--name NAME]` | Pair with a runner code, or with a reporter code for cloud alerts. A reporter code adds no role. |
 | `oversire hub pair - [--hub URL] [--name NAME]` | Pair, and read the code from stdin. |
 | `oversire digest --harness claude|codex --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]` | Print the digest of a session as JSON. See below. |

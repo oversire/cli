@@ -25,9 +25,10 @@ import (
 // A family file `<family>_test.go` fills the tables from init(), with the helpers.
 
 var (
-	routeCovers    = map[string]string{} // "GET /v1/x" -> command
-	internalRoutes = map[string]string{} // "GET /v1/x" -> reason
-	appCovers      = map[string]string{} // action id -> command
+	routeCovers      = map[string]string{} // "GET /v1/x" -> command
+	internalRoutes   = map[string]string{} // "GET /v1/x" -> reason
+	internalCommands = map[string]string{} // "arbor worker" -> reason
+	appCovers        = map[string]string{} // action id -> command
 )
 
 // builtIDs are the action ids that the CLI builds from parts, so no string literal holds them.
@@ -68,6 +69,9 @@ func coverRoutes(cmd string, patterns ...string) {
 
 // internalRoute says that no human or agent runs the route: it is a protocol of the app, the daemons or the hub.
 func internalRoute(pattern, reason string) { put(internalRoutes, "internalRoutes", pattern, reason) }
+
+// internalCommand says that no human or agent runs the command: the program runs it as a child process.
+func internalCommand(cmd, reason string) { put(internalCommands, "internalCommands", cmd, reason) }
 
 // internalRoutesFor gives the same reason to each route.
 func internalRoutesFor(reason string, patterns ...string) {
@@ -194,6 +198,18 @@ func TestRouteParity(t *testing.T) {
 		}
 		if strings.TrimSpace(why) == "" {
 			t.Errorf("internalRoutes: %s has no reason", r)
+		}
+	}
+}
+
+// TestInternalCommands checks that each hidden command has a reason and no usage line.
+func TestInternalCommands(t *testing.T) {
+	for cmd, why := range internalCommands {
+		if strings.TrimSpace(why) == "" {
+			t.Errorf("internalCommands: %s has no reason", cmd)
+		}
+		if usageCovers(cmd) {
+			t.Errorf("internalCommands: %s is in the usage text", cmd)
 		}
 	}
 }

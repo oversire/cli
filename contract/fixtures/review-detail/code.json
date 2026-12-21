@@ -13,6 +13,7 @@
     "repos": [
       {
         "name": "sling-cli",
+        "path": "/Users/fritz/Projects/sling-workspace/.wt/sling-170/sling-cli",
         "branch": "sling-170",
         "base": "v1.6.6",
         "ahead": 2,
