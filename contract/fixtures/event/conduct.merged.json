@@ -1,0 +1,24 @@
+{
+  "seq": 414,
+  "id": "conduct:r-4a44bd:conduct.merged:OVERSIRE-1071:1797888000000000000",
+  "at": "2026-12-21T21:20:00Z",
+  "seenAt": "2026-12-21T21:20:01Z",
+  "kind": "conduct.merged",
+  "item": "OVERSIRE-1071",
+  "parentItem": "OVERSIRE-1070",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "opencode/ses_d69f83e8",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Ticket merged: OVERSIRE-1071 (cli, cloud, oversire), gate 2 passed",
+  "payload": {
+    "run": "r-4a44bd",
+    "repos": [
+      "cli",
+      "cloud",
+      "oversire"
+    ],
+    "gate": "passed"
+  }
+}

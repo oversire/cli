@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,6 +169,199 @@ func TestRunbookRows(t *testing.T) {
 	}
 	if err := json.Unmarshal(rows[3].Payload, &p); err != nil || p.Index != 1 {
 		t.Errorf("skipped payload %s", rows[3].Payload)
+	}
+}
+
+// conductKinds are the kinds of the rows of a conductor run, in the order of the run.
+var conductKinds = []string{wire.KindConductStarted, wire.KindConductWorkerStarted, wire.KindConductWorkerReported,
+	wire.KindConductMerged, wire.KindConductPaused, wire.KindConductResumed, wire.KindConductFinished}
+
+// eventFixture reads a fixture of contract/fixtures/event.
+func eventFixture(t *testing.T, kind string) wire.Event {
+	t.Helper()
+	var e wire.Event
+	b, err := os.ReadFile(filepath.Join("..", "contract", "fixtures", "event", kind+".json"))
+	if err != nil || json.Unmarshal(b, &e) != nil {
+		t.Fatalf("%s: %v", kind, err)
+	}
+	return e
+}
+
+func TestConductRows(t *testing.T) {
+	st, w := open(t)
+	w.human = "flarco@gmail.com"
+	r := NewConductRows(w)
+	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
+	const conductor, worker = "opencode/ses_d69f83e8", "opencode/ses_d69e0177"
+	run := wire.ConductRun{ID: "r-4a44bd", Scope: wire.ConductScope{Kind: wire.ConductEpic, Project: "OVERSIRE", ShortID: "4a44bd", Item: "EPIC-7C21B1F0C2D4", Title: "Critical path"},
+		Machine: "mbp", Repos: []string{"oversire", "cli", "cloud"}, Slots: 4, Workers: wire.ConductSubagent,
+		Conductor: wire.ConductConductor{Session: "ses_d69f83e8", Harness: "opencode", Model: "glm-5.4"}, State: wire.ConductRunning, Started: t0,
+		Tickets: []wire.ConductWorker{
+			{Key: "OVERSIRE-1068", Parent: "OVERSIRE-1064", Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+			{Key: "OVERSIRE-1071", Parent: "OVERSIRE-1070", Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+			{Key: "OVERSIRE-1091", Parent: "OVERSIRE-1090", Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+			{Key: "OVERSIRE-1082", Parent: "OVERSIRE-1078", Kind: wire.ConductSubagent, State: wire.WorkerOpen},
+		},
+		Log: []wire.ConductLogLine{{At: t0, Kind: wire.KindConductStarted, Text: "Run started: 4 leaf tickets on epic-4a44bd.", ActorType: wire.ActorHuman}}}
+	r.OnChange(run)
+	// Each step adds its line, changes the run, and tells the change.
+	step := func(min int, l wire.ConductLogLine, f func(r *wire.ConductRun, at time.Time)) {
+		at := t0.Add(time.Duration(min) * time.Minute)
+		run.Log = append(run.Log, l)
+		run.Log[len(run.Log)-1].At = at
+		f(&run, at)
+		r.OnChange(run)
+	}
+	step(8, wire.ConductLogLine{Kind: wire.KindConductWorkerStarted, Key: "OVERSIRE-1068", ActorType: wire.ActorAgent, Actor: conductor}, func(r *wire.ConductRun, at time.Time) {
+		w := &r.Tickets[0]
+		w.State, w.Subagent, w.Harness, w.Model, w.Started = wire.WorkerWorking, "ses_d69e0185", "opencode", "glm-5.4", &at
+	})
+	step(54, wire.ConductLogLine{Kind: wire.KindConductWorkerReported, Key: "OVERSIRE-1071", ActorType: wire.ActorAgent, Actor: worker, Text: "1071 reported."}, func(r *wire.ConductRun, at time.Time) {
+		w := &r.Tickets[1]
+		w.State, w.Subagent, w.Reported = wire.WorkerReported, "ses_d69e0177", &at
+		w.Report = &wire.ConductReport{Verdict: "done", Note: "The runs page reads the frames of the daemon.", Commits: map[string]string{"cli": "e2f3107", "oversire": "4042809", "cloud": "5dfcb52"},
+			Tests: []wire.ConductTest{{Cmd: "swift test --filter ContractTests", Passed: 25}, {Cmd: "go test ./wire/", Passed: 875}}}
+	})
+	step(70, wire.ConductLogLine{Kind: wire.KindConductMerged, Key: "OVERSIRE-1071", ActorType: wire.ActorAgent, Actor: conductor}, func(r *wire.ConductRun, at time.Time) {
+		w := &r.Tickets[1]
+		w.State, w.Merged = wire.WorkerMerged, &at
+		w.Merge = &wire.ConductMerge{State: "merged", Commits: map[string]string{"oversire": "9a1c7e2", "cli": "b03d91a", "cloud": "77e0f4c"}, Gate: &wire.ConductGate{Gate: 2, State: "passed"}}
+	})
+	step(76, wire.ConductLogLine{Kind: wire.KindConductPaused, ActorType: wire.ActorHuman}, func(r *wire.ConductRun, _ time.Time) {
+		r.State, r.Reason = wire.ConductPaused, "Paused by you."
+	})
+	step(90, wire.ConductLogLine{Kind: wire.KindConductResumed, ActorType: wire.ActorAgent, Actor: conductor}, func(r *wire.ConductRun, _ time.Time) {
+		r.State, r.Reason = wire.ConductRunning, ""
+	})
+	step(243, wire.ConductLogLine{Kind: wire.KindConductFinished, ActorType: wire.ActorAgent, Actor: conductor}, func(r *wire.ConductRun, at time.Time) {
+		r.State, r.Ended, r.Tickets[0].State, r.Tickets[2].State, r.Tickets[3].State = wire.ConductDone, &at, wire.WorkerMerged, wire.WorkerMerged, wire.WorkerSkipped
+		r.Finish = &wire.ConductFinish{Gate: &wire.ConductGate{Gate: 3, State: "passed"}, Main: map[string]string{"oversire": "3f9b2c81da"}, At: at}
+	})
+	w.Flush(context.Background())
+
+	// The run rows are on the epic; the ticket rows are on their ticket. Each is the row of its contract fixture.
+	rows := map[string]wire.Event{}
+	for _, key := range []string{"EPIC-7C21B1F0C2D4", "OVERSIRE-1068", "OVERSIRE-1071"} {
+		for _, e := range item(t, st, key) { // item also checks the rows against the catalog.
+			rows[e.Kind] = e
+		}
+	}
+	for _, kind := range conductKinds {
+		want, got := eventFixture(t, kind), wire.Event{}
+		var ok bool
+		if got, ok = rows[kind]; !ok {
+			t.Errorf("no row %s", kind)
+			continue
+		}
+		var gotPayload, wantPayload any
+		_ = json.Unmarshal(got.Payload, &gotPayload)
+		_ = json.Unmarshal(want.Payload, &wantPayload)
+		if got.Item != want.Item || got.ParentItem != want.ParentItem || got.Machine != want.Machine || got.ActorType != want.ActorType ||
+			got.Actor != want.Actor || got.OnBehalf != want.OnBehalf || got.Via != want.Via || got.Summary != want.Summary || !got.At.Equal(want.At) ||
+			!reflect.DeepEqual(gotPayload, wantPayload) {
+			t.Errorf("%s:\n got %+v %s\nwant %+v %s", kind, got.EventDraft, got.Payload, want.EventDraft, want.Payload)
+		}
+	}
+}
+
+func TestConductRowsWriteEachLineOnce(t *testing.T) {
+	st, w := open(t)
+	r := NewConductRows(w)
+	t0 := time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
+	run := wire.ConductRun{ID: "r-a", Scope: wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"}, Machine: "mbp",
+		State: wire.ConductRunning, Started: t0, Log: []wire.ConductLogLine{{At: t0, Kind: wire.KindConductStarted, ActorType: wire.ActorHuman}}}
+	r.OnChange(run)
+	r.OnChange(run)
+	NewConductRows(w).OnChange(run) // a restart: the ids are the same, so the store drops the rows.
+	run.Log = append(run.Log,
+		wire.ConductLogLine{At: t0, Text: "1091 parked before its tests.", ActorType: wire.ActorSystem, Actor: "oversire"},
+		wire.ConductLogLine{At: t0.Add(time.Minute), Kind: wire.KindConductPaused, Text: "Run paused.", ActorType: wire.ActorHuman})
+	r.OnChange(run)
+	w.Flush(context.Background())
+
+	// A line with no kind writes no row.
+	if got := kinds(item(t, st, "OVERSIRE-1097")); !slices.Equal(got, []string{wire.KindConductStarted, wire.KindConductPaused}) {
+		t.Fatalf("kinds %v", got)
+	}
+}
+
+func TestConductRowsFinishOutcome(t *testing.T) {
+	for _, c := range []struct {
+		name, outcome string
+		state         wire.ConductState
+		finish        *wire.ConductFinish
+	}{
+		{"merged", "merged", wire.ConductDone, &wire.ConductFinish{Main: map[string]string{"cli": "abc"}}},
+		{"stopped by you", "stopped", wire.ConductStopped, nil},
+		{"waits for you", "waiting", wire.ConductWaiting, nil},
+		{"mode stop", "waiting", wire.ConductDone, &wire.ConductFinish{Stopped: true}},
+		{"gate 3 failed", "failed", wire.ConductStopped, &wire.ConductFinish{Stopped: true, Gate: &wire.ConductGate{State: "failed"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, w := open(t)
+			NewConductRows(w).OnChange(wire.ConductRun{ID: "r", Scope: wire.ConductScope{Kind: wire.ConductParent, Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"},
+				State: c.state, Finish: c.finish, Tickets: []wire.ConductWorker{{Key: "OVERSIRE-1101", State: wire.WorkerMerged}, {Key: "OVERSIRE-1100", State: wire.WorkerWorking}},
+				Log: []wire.ConductLogLine{{Kind: wire.KindConductFinished, ActorType: wire.ActorHuman}}})
+			w.Flush(context.Background())
+			rows := item(t, st, "OVERSIRE-1097")
+			word := c.outcome
+			if word == "merged" {
+				word = "merged to main"
+			}
+			if len(rows) != 1 || rows[0].Summary != "Run finished: "+word+", 1 of 2 tickets merged" ||
+				!strings.Contains(string(rows[0].Payload), `"outcome":"`+c.outcome+`"`) {
+				t.Fatalf("%+v %s", rows, rows[0].Payload)
+			}
+		})
+	}
+}
+
+func TestConductRowsUseTheTicketAndItsParent(t *testing.T) {
+	st, w := open(t)
+	t0 := time.Date(2026, 12, 21, 18, 50, 0, 0, time.UTC)
+	const conductor = "claude/9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24"
+	run := wire.ConductRun{ID: "oversire-1097", Scope: wire.ConductScope{Kind: wire.ConductParent, Project: "OVERSIRE", Key: "OVERSIRE-1097", Item: "OVERSIRE-1097"},
+		Machine: "mini", Repos: []string{"oversire", "cli"}, Slots: 2, Workers: wire.ConductSession, Conductor: wire.ConductConductor{Session: "9a1f", Harness: "claude"},
+		State: wire.ConductPaused, Reason: "Paused: gate 2 failed on OVERSIRE-1101.", Started: t0,
+		Tickets: []wire.ConductWorker{
+			{Key: "OVERSIRE-1101", Parent: "OVERSIRE-1097", Kind: wire.ConductSession, State: wire.WorkerReported, Session: "c2a8", Harness: "codex",
+				Report: &wire.ConductReport{Verdict: "blocked", Commits: map[string]string{"oversire": "d7e8f90", "cli": "1a2b3c4"}, Differs: []wire.ConductDiffer{{File: "a.md"}}, Open: []string{"a manual check"},
+					Tests: []wire.ConductTest{{Cmd: "go test ./wire/", Passed: 5, Failed: 2}}}},
+			{Key: "OVERSIRE-1100", Kind: wire.ConductSession, State: wire.WorkerMerged, Merge: &wire.ConductMerge{State: "merged", Commits: map[string]string{"cli": "abc1234"}}},
+		},
+		Log: []wire.ConductLogLine{
+			{At: t0, Kind: wire.KindConductWorkerReported, Key: "OVERSIRE-1101", Text: "1101 reported: done, 9 commits, gate 1: 1 passed.", ActorType: wire.ActorAgent, Actor: "codex/c2a8"},
+			{At: t0, Kind: wire.KindConductMerged, Key: "OVERSIRE-1100", Text: "1100 merged.", ActorType: wire.ActorAgent, Actor: conductor},
+			{At: t0, Kind: wire.KindConductWorkerStarted, Key: "OVERSIRE-9", ActorType: wire.ActorAgent, Actor: conductor},
+			{At: t0, Kind: wire.KindConductPaused, Text: "Run paused.", ActorType: wire.ActorHuman},
+		}}
+	NewConductRows(w).OnChange(run)
+	w.Flush(context.Background())
+
+	tree := item(t, st, "OVERSIRE-1097")
+	if got := kinds(tree); !slices.Equal(got, []string{wire.KindConductWorkerReported, wire.KindConductPaused}) {
+		t.Fatalf("kinds %v", got)
+	}
+	reported, paused := tree[0], tree[1]
+	// The payload comes from the report of the ticket, not from the text of the line.
+	if reported.Item != "OVERSIRE-1101" || reported.ParentItem != "OVERSIRE-1097" || reported.Machine != "mini" || reported.ActorType != wire.ActorAgent ||
+		reported.Actor != "codex/c2a8" || reported.Via != "cli" || reported.Summary != "Worker reported OVERSIRE-1101: blocked, 5 passed, 2 failed" ||
+		string(reported.Payload) != `{"commits":2,"differs":1,"failed":2,"open":1,"passed":5,"run":"oversire-1097","verdict":"blocked"}` {
+		t.Errorf("reported %+v %s", reported.EventDraft, reported.Payload)
+	}
+	if paused.Item != "OVERSIRE-1097" || paused.ParentItem != "" || paused.ActorType != wire.ActorHuman || paused.Actor != "me@example.com" ||
+		string(paused.Payload) != `{"reason":"Paused: gate 2 failed on OVERSIRE-1101.","run":"oversire-1097"}` {
+		t.Errorf("paused %+v %s", paused.EventDraft, paused.Payload)
+	}
+	// A line about a ticket that the run does not have writes no row.
+	if got := item(t, st, "OVERSIRE-9"); len(got) != 0 {
+		t.Errorf("a ticket that the run does not have: %+v", got)
+	}
+	// A ticket with no parent, and a merge with no gate.
+	merged := item(t, st, "OVERSIRE-1100")
+	if len(merged) != 1 || merged[0].ParentItem != "" || merged[0].Summary != "Ticket merged: OVERSIRE-1100 (cli), gate 2 skipped" ||
+		string(merged[0].Payload) != `{"gate":"skipped","repos":["cli"],"run":"oversire-1097"}` {
+		t.Errorf("merged %+v %s", merged, merged[0].Payload)
 	}
 }
 

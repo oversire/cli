@@ -1,0 +1,17 @@
+{
+  "seq": 416,
+  "id": "conduct:r-4a44bd:conduct.paused:-:1797888360000000000",
+  "at": "2026-12-21T21:26:00Z",
+  "seenAt": "2026-12-21T21:26:01Z",
+  "kind": "conduct.paused",
+  "item": "EPIC-7C21B1F0C2D4",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Run paused",
+  "payload": {
+    "run": "r-4a44bd",
+    "reason": "Paused by you."
+  }
+}

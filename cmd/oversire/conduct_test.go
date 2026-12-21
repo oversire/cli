@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/wire"
 )
 
@@ -52,9 +53,15 @@ func conductRunOf(id string, state wire.ConductState, session string, n int) wir
 	return r
 }
 
-// conductDaemon runs a real daemon with the conduct routes and the runs, and points the config of c at it.
-func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) {
+// conductDaemon runs a real daemon with the conduct routes, the runs and an events store for the tokens.
+// It points the config of c at the daemon and gives the store of the usage rows.
+func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) *events.Store {
 	t.Helper()
+	rows, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rows.Close() })
 	s := conduct.NewStore(filepath.Join(t.TempDir(), "conduct"))
 	for _, r := range runs {
 		if err := s.Save(r); err != nil {
@@ -62,8 +69,9 @@ func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) {
 		}
 	}
 	e := conduct.NewEngine(s, nil, nil)
-	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp").Routes()
+	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
 	appDaemon(t, c, routes...)
+	return rows
 }
 
 // opencodeChild is the env of a subagent of an OpenCode conductor.
@@ -91,10 +99,10 @@ func TestConductStatusPrintsTheRun(t *testing.T) {
   gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main
   conductor opencode glm-5.4 ses_1
   machine  mbp · /Users/fritz/Projects/oversire-workspace
-TICKET STATE KIND SESSION STARTED UNTIL TITLE
-OVERSIRE-1068 working subagent ses_d69e0185 12-21 20:10 - Map canvas
-OVERSIRE-1091 parked subagent ses_d69e0201 12-21 20:10 12-21 20:10 Queue map order
-OVERSIRE-1098 open subagent - - - Autopilot contract and events
+TICKET STATE KIND SESSION STARTED UNTIL TOKENS TITLE
+OVERSIRE-1068 working subagent ses_d69e0185 12-21 20:10 - - Map canvas
+OVERSIRE-1091 parked subagent ses_d69e0201 12-21 20:10 12-21 20:10 - Queue map order
+OVERSIRE-1098 open subagent - - - - Autopilot contract and events
 Log
 12-21 20:12 line c
 12-21 20:13 line d
@@ -120,6 +128,52 @@ Log
 	}
 	if err := c.dispatch(ctx, []string{"conduct", "status", "r-nope"}); err == nil || err.Error() != "There is no run r-nope." {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestConductStatusShowsTheTokens(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.zone = time.UTC
+	rows := conductDaemon(t, c, conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0))
+	// The conductor ses_1, the subagent of OVERSIRE-1068 and the subagent of OVERSIRE-1091. A row before the start is out.
+	usage := func(id, sub string, min int, in, out int64) wire.TokenUsage {
+		return wire.TokenUsage{ID: "opencode:" + id, At: conductT0.Add(time.Duration(min) * time.Minute), Machine: "mbp", Harness: "opencode", Model: "glm-5.4",
+			Session: "ses_1", Subagent: sub, Tokens: wire.TokenCounts{Input: in, Output: out}}
+	}
+	if _, err := rows.AppendUsage(context.Background(), []wire.TokenUsage{
+		usage("m0", "", -60, 9_000_000, 0), usage("m1", "", 60, 1_000_000, 100_000),
+		usage("c1", "ses_d69e0185", 60, 500_000, 50_000), usage("c2", "ses_d69e0201", 60, 250_000, 25_000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.dispatch(ctx, []string{"conduct", "status"}); err != nil {
+		t.Fatal(err)
+	}
+	want := fold(`r-4a44bd epic 4a44bd "Critical path, agent tabs and autopilot" · running
+  scope    3 leaf tickets in 3 parents · oversire, cli, cloud
+  branch   epic-4a44bd from main in each repo
+  workers  subagents of the conductor · slots 4
+  tokens   1.9M in + out, 57% conductor
+  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main
+  conductor opencode glm-5.4 ses_1
+  machine  mbp · /Users/fritz/Projects/oversire-workspace
+TICKET STATE KIND SESSION STARTED UNTIL TOKENS TITLE
+OVERSIRE-1068 working subagent ses_d69e0185 12-21 20:10 - 550K Map canvas
+OVERSIRE-1091 parked subagent ses_d69e0201 12-21 20:10 12-21 20:10 275K Queue map order
+OVERSIRE-1098 open subagent - - - - Autopilot contract and events`)
+	if got := fold(out.String()); !strings.HasPrefix(got, want) {
+		t.Fatalf("got\n%s", out)
+	}
+	// --json has the six kinds of each count.
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "status", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var r wire.ConductRun
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Tokens == nil || r.Tokens.Input != 1_750_000 || r.Tokens.Output != 175_000 ||
+		r.Tickets[0].Tokens == nil || r.Tickets[0].Tokens.Output != 50_000 || r.Tickets[2].Tokens != nil {
+		t.Fatalf("%v %s", err, out)
 	}
 }
 

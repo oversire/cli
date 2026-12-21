@@ -481,11 +481,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
+	conductRows := capture.NewConductRows(capt)
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), func(r wire.ConductRun) {
+		conductRows.OnChange(r)
 		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
 	}, time.Now)
 	conducts.Log = c.log
-	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine()).Routes()...)
+	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).Routes()...)
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
 		return nil, err

@@ -1,0 +1,25 @@
+{
+  "seq": 401,
+  "id": "conduct:r-4a44bd:conduct.started:-:1797883800000000000",
+  "at": "2026-12-21T20:10:00Z",
+  "seenAt": "2026-12-21T20:10:01Z",
+  "kind": "conduct.started",
+  "item": "EPIC-7C21B1F0C2D4",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Run started: 4 tickets on epic 4a44bd",
+  "payload": {
+    "run": "r-4a44bd",
+    "scope": "epic",
+    "tickets": 4,
+    "slots": 4,
+    "workers": "subagent",
+    "repos": [
+      "oversire",
+      "cli",
+      "cloud"
+    ]
+  }
+}

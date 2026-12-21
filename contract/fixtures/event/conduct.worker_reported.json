@@ -1,0 +1,24 @@
+{
+  "seq": 410,
+  "id": "conduct:r-4a44bd:conduct.worker_reported:OVERSIRE-1071:1797887040000000000",
+  "at": "2026-12-21T21:04:00Z",
+  "seenAt": "2026-12-21T21:04:01Z",
+  "kind": "conduct.worker_reported",
+  "item": "OVERSIRE-1071",
+  "parentItem": "OVERSIRE-1070",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "opencode/ses_d69e0177",
+  "onBehalf": "flarco@gmail.com",
+  "via": "cli",
+  "summary": "Worker reported OVERSIRE-1071: done, 900 passed",
+  "payload": {
+    "run": "r-4a44bd",
+    "verdict": "done",
+    "commits": 3,
+    "passed": 900,
+    "failed": 0,
+    "differs": 0,
+    "open": 0
+  }
+}

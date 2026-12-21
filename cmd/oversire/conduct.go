@@ -191,6 +191,9 @@ func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 		workers = "session workers (" + strings.Join(slices.DeleteFunc([]string{r.Agent, r.AgentAccount}, func(s string) bool { return s == "" }), ", ") + ")"
 	}
 	fmt.Fprintf(c.out, "  workers  %s · slots %d\n", workers, r.Slots)
+	if r.Tokens != nil {
+		fmt.Fprintf(c.out, "  tokens   %s in + out, %d%% conductor\n", tokens(r.Tokens.Input+r.Tokens.Output), conductorShare(r))
+	}
 	fmt.Fprintf(c.out, "  gates    1 localized · 2 %s · 3 full suites and selftest%s, then %s\n", conductMergeGate(r.Gates.Merge),
 		conductExtra(r.Gates.Extra), conductFinish(r.Gates.Finish))
 	if who := strings.Join(slices.DeleteFunc([]string{r.Conductor.Harness, r.Conductor.Model, r.Conductor.Session}, func(s string) bool { return s == "" }), " "); who != "" {
@@ -201,13 +204,17 @@ func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 		fmt.Fprintf(c.out, "  reason   %s\n", r.Reason)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "TICKET\tSTATE\tKIND\tSESSION\tSTARTED\tUNTIL\tTITLE")
+	fmt.Fprintln(tw, "TICKET\tSTATE\tKIND\tSESSION\tSTARTED\tUNTIL\tTOKENS\tTITLE")
 	for _, t := range r.Tickets {
 		session := t.Subagent
 		if t.Kind == wire.ConductSession {
 			session = t.Session
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Key, t.State, t.Kind, dash(session), c.clockTime(t.Started), c.clockTime(t.Until), t.Title)
+		used := "-"
+		if t.Tokens != nil {
+			used = tokens(t.Tokens.Input + t.Tokens.Output)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Key, t.State, t.Kind, dash(session), c.clockTime(t.Started), c.clockTime(t.Until), used, t.Title)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -264,6 +271,22 @@ func busyTickets(r wire.ConductRun) int {
 		}
 	}
 	return n
+}
+
+// conductorShare is the part of the input and output tokens of the run that the conductor used, in percent.
+// The run is the conductor and its workers, so the rest is the part of the workers.
+func conductorShare(r wire.ConductRun) int {
+	var workers int64
+	for _, t := range r.Tickets {
+		if t.Tokens != nil {
+			workers += t.Tokens.Input + t.Tokens.Output
+		}
+	}
+	total := r.Tokens.Input + r.Tokens.Output
+	if total <= workers {
+		return 0
+	}
+	return int(100 * (total - workers) / total)
 }
 
 // clockTime gives a time as "01-02 15:04" in the zone of the printed clock times. A nil time is "-".
