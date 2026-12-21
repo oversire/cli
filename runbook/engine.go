@@ -161,7 +161,7 @@ func (e *Engine) Start(ctx context.Context, s wire.RunbookStart) (wire.RunbookRu
 	}
 	now := e.now()
 	r := &wire.RunbookRun{ID: id, Item: s.Item, Title: s.Title, Machine: e.machine, Runtime: rt, Repo: s.Repo, Runbook: s.Runbook,
-		Agents: s.Agents, Notes: s.Notes, State: wire.RunRunning, Steps: []wire.StepRun{}, Started: now, Updated: now}
+		Place: s.Place, Tab: s.Tab, WorkDir: s.WorkDir, Agents: s.Agents, Notes: s.Notes, State: wire.RunRunning, Steps: []wire.StepRun{}, Started: now, Updated: now}
 	first := max(r.Runbook.Index(s.StartAt), 0)
 	for _, st := range r.Runbook.Steps[:first] {
 		r.Steps = append(r.Steps, wire.StepRun{Step: st.ID, Round: 1, State: wire.StepSkipped})
@@ -200,7 +200,8 @@ func (e *Engine) Done(run, step string, d wire.StepDone) (wire.RunbookRun, error
 	live := sr.State.Live()
 	now := e.now()
 	sr.State, sr.Note, sr.Ended = state, wire.Clip(strings.TrimSpace(d.Note), MaxNote), &now
-	if live && r.Runtime == wire.RuntimeOversire && sr.Session != nil {
+	// A step in a tab is a pane: it closes after the grace. An Orca workspace terminal stays open.
+	if live && sr.Session != nil && (r.Runtime == wire.RuntimeOversire || r.Place == wire.PlaceTab) {
 		e.stop(r.Runtime, *sr.Session, e.grace)
 	}
 	switch {
@@ -652,11 +653,16 @@ func (e *Engine) order(kind string) runtime.Order {
 	return runtime.Order{ID: "runbook-" + kind + "-" + wire.RandomHex(8), ExpiresAt: e.clock().Add(launchTTL)}
 }
 
+// request is the launch of a step round. In tab mode the step is a pane of the tab of the run, with the pane
+// title and the group folder of the run.
 func (e *Engine) request(r *wire.RunbookRun, step string, round int) wire.LaunchRequest {
 	st := r.Runbook.Step(step)
 	a := r.Agents[st.Agent]
+	tab := r.Place == wire.PlaceTab
 	title := fmt.Sprintf("%s · %d %s", r.Item.Key, r.Runbook.Index(step)+1, st.Name)
-	if round > 1 {
+	if tab {
+		title = paneTitle(r, step, round)
+	} else if round > 1 {
 		title += fmt.Sprintf(" · r%d", round)
 	}
 	item := r.Item
@@ -665,8 +671,20 @@ func (e *Engine) request(r *wire.RunbookRun, step string, round int) wire.Launch
 		group = e.Groups(r.Item.Key)
 	}
 	req := wire.LaunchRequest{Repo: r.Repo, Item: &item, Title: title, Key: stepKey(r.ID, step, round), Prompt: render(r, *st, round, group)}
+	if tab {
+		req.Tab, req.WorkDir = r.Tab, r.WorkDir
+	}
 	a.Apply(&req)
 	return req
+}
+
+// paneTitle is the title of the pane of a step round in tab mode: "Ship 2/4 · CAR-146", plus " · r2" from round 2.
+func paneTitle(r *wire.RunbookRun, step string, round int) string {
+	title := fmt.Sprintf("%s %d/%d · %s", r.Runbook.Name, r.Runbook.Index(step)+1, len(r.Runbook.Steps), r.Item.Key)
+	if round > 1 {
+		title += fmt.Sprintf(" · r%d", round)
+	}
+	return title
 }
 
 // changed saves the run and tells the change.

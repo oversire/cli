@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -622,5 +627,391 @@ func TestReadsOfOneTerminalShareACall(t *testing.T) {
 	mu.Unlock()
 	if lines, _ := o.Read(context.Background(), s, 5); len(lines) != 2 || run.calls.Load() != 3 {
 		t.Fatal(lines, run.calls.Load())
+	}
+}
+
+// The tab starts of the main workspace /Users/ada/Projects/app. main is its Orca id. The folder card
+// has the same path as the main row.
+const (
+	appRepo = "/Users/ada/Projects/app"
+	main    = "r1::" + appRepo
+	appPS   = `{"ok":true,"result":{"worktrees":[` +
+		`{"worktreeId":"` + main + `","path":"` + appRepo + `","displayName":"app","isMainWorktree":true},` +
+		`{"worktreeId":"r1::` + appRepo + `::workspace:folder","path":"` + appRepo + `","displayName":"app folder","isMainWorktree":false}]}}`
+	tabCommand = `cd '` + appRepo + `/.wt/car-146' && claude -n 'CAR-146'`
+)
+
+var appTab = wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+
+// tabSetup is setup with a book of tabs and a silent log.
+func tabSetup(t *testing.T) (*Orca, *replay) {
+	t.Helper()
+	o, r := setup()
+	o.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	o.WithTabs(NewTabBook(filepath.Join(t.TempDir(), "orca-tabs.json")))
+	return o, r
+}
+
+func tabRequest() wire.LaunchRequest {
+	return wire.LaunchRequest{Repo: appRepo, Name: "CAR-146", Agent: "claude", Prompt: "go", Title: "CAR-146 · claude",
+		Tab: &wire.LaunchTab{Key: appTab.Key, Title: appTab.Title}, WorkDir: appRepo + "/.wt/car-146"}
+}
+
+// tabReplies answers the calls after the pane is made: the pane title, the wait and the prompt.
+func tabReplies(r *replay) {
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	r.on("terminal wait", `{"ok":true,"result":{"wait":{"satisfied":true}}}`)
+	r.on("terminal send", `{"ok":true,"result":{"send":{"prompt":{"stages":["typed","turn_started"]}}}}`)
+}
+
+func listArgs() []string {
+	return []string{"terminal", "list", "--worktree", "id:" + main, "--include-visual-layouts", "--json"}
+}
+
+func TestTabStartMakesTheTab(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	if st.Session != want || st.PaneKey != "t1:l1" || !st.TurnStarted {
+		t.Fatalf("started %#v", st)
+	}
+	if got := r.args("terminal list"); len(got) != 1 || !slices.Equal(got[0], listArgs()) {
+		t.Fatalf("terminal list %q", got)
+	}
+	tc := r.args("terminal create")[0]
+	if !slices.Equal(tc, []string{"terminal", "create", "--worktree", "id:" + main, "--title", "DIS · Discovery v0", "--command", tabCommand, "--json"}) {
+		t.Fatalf("terminal create %q", tc)
+	}
+	if pt := r.args("terminal set-pane-title")[0]; !slices.Equal(pt, []string{"terminal", "set-pane-title", "--terminal", "h1", "--title", "CAR-146 · claude", "--json"}) {
+		t.Fatalf("set-pane-title %q", pt)
+	}
+	e, ok := o.tabs.get("epic:e1")
+	if !ok || e != (tabEntry{Worktree: main, TabID: "t1", Title: "DIS · Discovery v0"}) {
+		t.Fatalf("book entry %+v %v", e, ok)
+	}
+	if len(r.args("worktree create")) != 0 {
+		t.Fatal("a tab start makes no workspace")
+	}
+	// The prompt goes to the pane of the main workspace.
+	if send := r.args("terminal send")[0]; !slices.Equal(send, []string{"terminal", "send", "--terminal", "h1", "--text", "go", "--enter", "--wait-submit", "15", "--json"}) {
+		t.Fatalf("prompt %q", send)
+	}
+	noEnvironment(t, r)
+}
+
+func TestTabStartWithoutWorkDirStartsInTheRepo(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.WorkDir = ""
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if tc := r.args("terminal create")[0]; tc[7] != "cd '"+appRepo+"' && claude -n 'CAR-146'" {
+		t.Fatalf("terminal create %q", tc)
+	}
+}
+
+func TestTabStartSplitsAnOpenTab(t *testing.T) {
+	o, r := tabSetup(t)
+	if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+		t.Fatal(err)
+	}
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","worktreeId":"`+main+`","tabId":"t1","leafId":"l9","title":"zsh"}]}}`)
+	r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+	tabReplies(r)
+	req := tabRequest()
+	req.Title = "Ship 2/4 · CAR-146"
+	st, err := o.Launch(context.Background(), runtime.Order{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Session.ID != "h2" || st.Session.Workspace.ID != main || st.PaneKey != "t1:l2" || !st.TurnStarted {
+		t.Fatalf("started %#v", st)
+	}
+	if len(r.args("terminal create")) != 0 {
+		t.Fatal("an open tab gets no new tab")
+	}
+	sp := r.args("terminal split")[0]
+	if !slices.Equal(sp, []string{"terminal", "split", "--terminal", "h9", "--direction", "vertical", "--command", tabCommand, "--keep-open", "--json"}) {
+		t.Fatalf("terminal split %q", sp)
+	}
+	if pt := r.args("terminal set-pane-title")[0]; !slices.Equal(pt, []string{"terminal", "set-pane-title", "--terminal", "h2", "--title", "Ship 2/4 · CAR-146", "--json"}) {
+		t.Fatalf("set-pane-title %q", pt)
+	}
+}
+
+func TestTabStartFindsTheTabByTitle(t *testing.T) {
+	// The stored tab id is gone. A tab with the title is open: the layout is a tab, or a split of tabs.
+	for name, root := range map[string]string{
+		"tab":        `{"tabId":"t-new","title":"DIS · Discovery v0","activeLeafId":"l9","panes":{"type":"terminal","handle":"h9","tabId":"t-new","leafId":"l9"}}`,
+		"split tabs": `{"type":"split","direction":"horizontal","first":{"tabId":"t-x","title":"Other","panes":{}},"second":{"tabId":"t-new","title":"DIS · Discovery v0","panes":{}}}`,
+	} {
+		o, r := tabSetup(t)
+		if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t-old", Title: appTab.Title}); err != nil {
+			t.Fatal(err)
+		}
+		r.on("worktree ps", appPS)
+		r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","tabId":"t-new","leafId":"l9"}],"visualLayouts":[{"worktreeId":"`+main+`","root":`+root+`}]}}`)
+		r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t-new","leafId":"l2"}}}`)
+		tabReplies(r)
+		if _, err := o.Launch(context.Background(), runtime.Order{}, tabRequest()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if sp := r.args("terminal split")[0]; sp[3] != "h9" || len(r.args("terminal create")) != 0 {
+			t.Fatalf("%s: split %q", name, sp)
+		}
+		if e, _ := o.tabs.get("epic:e1"); e.TabID != "t-new" {
+			t.Fatalf("%s: the book kept %+v", name, e)
+		}
+	}
+}
+
+func TestTabStartAfterTheTabClosed(t *testing.T) {
+	o, r := tabSetup(t)
+	if err := o.tabs.put("epic:e1", tabEntry{Worktree: main, TabID: "t1", Title: appTab.Title}); err != nil {
+		t.Fatal(err)
+	}
+	r.on("worktree ps", appPS)
+	// The tab is gone: no pane of it, and no tab with its title. Another tab of the same title is not taken before the list says so.
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h7","tabId":"t7","leafId":"l7"}],"visualLayouts":[{"worktreeId":"`+main+`","root":{"tabId":"t7","title":"CAR-140 · Add the adapter","panes":{}}}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t8","leafId":"l1"}}}`)
+	tabReplies(r)
+	if _, err := o.Launch(context.Background(), runtime.Order{}, tabRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.args("terminal split")) != 0 || len(r.args("terminal create")) != 1 {
+		t.Fatalf("split %q, create %q", r.args("terminal split"), r.args("terminal create"))
+	}
+	if e, _ := o.tabs.get("epic:e1"); e.TabID != "t8" {
+		t.Fatalf("the book kept %+v", e)
+	}
+}
+
+func TestTabStartIgnoresAFolderCardWithTheSamePath(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[`+
+		`{"worktreeId":"r1::`+appRepo+`::workspace:folder","path":"`+appRepo+`","displayName":"app","isMainWorktree":false},`+
+		`{"worktreeId":"`+main+`","path":"`+appRepo+`","displayName":"app","isMainWorktree":true}]}}`)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tc := r.args("terminal create")[0]; tc[3] != "id:"+main || st.Session.Workspace.ID != main {
+		t.Fatalf("create %q, session %#v", tc, st.Session)
+	}
+	// A main row that is archived is no main workspace.
+	o, r = tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"`+main+`","path":"`+appRepo+`","isMainWorktree":true,"isArchived":true}]}}`)
+	_, err = o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "repo_not_found" {
+		t.Fatalf("an archived main row: %v", err)
+	}
+}
+
+func TestTabStartNeedsTheMainWorkspace(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", `{"ok":true,"result":{"worktrees":[{"worktreeId":"r1::`+appRepo+`::workspace:folder","path":"`+appRepo+`","displayName":"app folder","isMainWorktree":false}]}}`)
+	_, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "repo_not_found" || e.Message != "Orca has no main workspace at "+appRepo+". Add the folder to Orca." {
+		t.Fatalf("got %v", err)
+	}
+	if len(r.args("terminal list"))+len(r.args("terminal create"))+len(r.args("terminal split")) != 0 {
+		t.Fatalf("calls %q", r.calls)
+	}
+	// A driver with no book of tabs cannot open a tab.
+	o, r = setup()
+	_, err = o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err == nil || !strings.Contains(err.Error(), "no book of tabs") || len(r.calls) != 0 {
+		t.Fatalf("no book: %v, calls %q", err, r.calls)
+	}
+}
+
+func TestTabStartsOfOneTabRunOneAtATime(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	// The first start sees no tab and makes it. The second start sees the pane of the new tab and splits it.
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`,
+		`{"ok":true,"result":{"terminals":[{"handle":"h1","tabId":"t1","leafId":"l1"}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal split", `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+	tabReplies(r)
+	var wg sync.WaitGroup
+	started := make(chan string, 2)
+	for range 2 {
+		wg.Go(func() {
+			st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			started <- st.Session.ID
+		})
+	}
+	wg.Wait()
+	close(started)
+	var panes []string
+	for p := range started {
+		panes = append(panes, p)
+	}
+	slices.Sort(panes)
+	if !slices.Equal(panes, []string{"h1", "h2"}) || len(r.args("terminal create")) != 1 || len(r.args("terminal split")) != 1 {
+		t.Fatalf("panes %q, create %d, split %d", panes, len(r.args("terminal create")), len(r.args("terminal split")))
+	}
+	if len(o.tabs.locks) != 0 {
+		t.Fatalf("locks stay: %d", len(o.tabs.locks))
+	}
+}
+
+func TestSplitRetriesAfterATimeout(t *testing.T) {
+	timeout := `{"ok":false,"error":{"code":"runtime_error","message":"Timed out waiting for split pane handle: pane 1111-1111 in tab t1 may still open and run its command. Do not split again. With an orca CLI that has --retry-split, re-run the same command with --retry-split 1111-1111 to wait for this pane and get its handle.","data":{"splitId":"%s","tabId":"t1","splitMayStillComplete":true}}}`
+	// The leaf id is in the data of the error, or only in its text.
+	for name, leaf := range map[string]string{"data": "2222-2222", "text": ""} {
+		o, r := tabSetup(t)
+		r.on("terminal split", fmt.Sprintf(timeout, leaf), `{"ok":true,"result":{"split":{"handle":"h2","tabId":"t1","leafId":"l2"}}}`)
+		tr, err := o.splitPane(context.Background(), "h9", "codex")
+		if err != nil || tr.Handle != "h2" || tr.TabID != "t1" {
+			t.Fatalf("%s: pane %+v, %v", name, tr, err)
+		}
+		calls := r.args("terminal split")
+		want := "2222-2222"
+		if leaf == "" {
+			want = "1111-1111"
+		}
+		if len(calls) != 2 || slices.Contains(calls[0], "--retry-split") || !slices.Equal(calls[1], []string{"terminal", "split", "--terminal", "h9", "--direction", "vertical", "--command", "codex", "--keep-open", "--retry-split", want, "--json"}) {
+			t.Fatalf("%s: calls %q", name, calls)
+		}
+	}
+	// Other errors and a result with no pane fail.
+	o, r := tabSetup(t)
+	var e *Error
+	r.on("terminal split", `{"ok":false,"error":{"code":"terminal_exited","message":"gone"}}`)
+	if _, err := o.splitPane(context.Background(), "h9", ""); !errors.As(err, &e) || e.Code != "terminal_exited" || len(r.calls) != 1 {
+		t.Fatalf("err %v, calls %q", err, r.calls)
+	}
+	r.on("terminal split", `{"ok":true,"result":{"split":{}}}`)
+	if _, err := o.splitPane(context.Background(), "h9", ""); err == nil || err.Error() != "Orca made no pane." {
+		t.Fatalf("no pane: %v", err)
+	}
+	if sp := r.calls[len(r.calls)-1]; slices.Contains(sp, "--command") {
+		t.Fatalf("an empty command sends no --command: %q", sp)
+	}
+}
+
+func TestPaneTitleErrorDoesNotStopTheStart(t *testing.T) {
+	o, r := tabSetup(t)
+	r.on("worktree ps", appPS)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":false,"error":{"code":"runtime_unavailable","message":"Orca desktop is not running"}}`)
+	tabReplies(r)
+	st, err := o.Launch(context.Background(), runtime.Order{}, tabRequest())
+	if err != nil || st.Session.ID != "h1" || !st.TurnStarted {
+		t.Fatalf("started %#v, %v", st, err)
+	}
+	if len(r.args("terminal close")) != 0 {
+		t.Fatal("a pane title error closed the pane")
+	}
+}
+
+func TestInDirQuotesTheFolder(t *testing.T) {
+	dir := "/Users/ada/Projects/it's app/.wt/car-146"
+	if got := inDir(dir, "claude -n x"); got != `cd '/Users/ada/Projects/it'\''s app/.wt/car-146' && claude -n x` {
+		t.Fatalf("got %q", got)
+	}
+	// A real shell reads the quoted folder as it is.
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real = filepath.Join(real, "it's app")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", inDir(real, "pwd")).Output()
+	if err != nil || strings.TrimSpace(string(out)) != real {
+		t.Fatalf("pwd %q, %v, want %q", out, err, real)
+	}
+}
+
+func TestStopForgetsAnEmptyTab(t *testing.T) {
+	o, r := tabSetup(t)
+	for key, id := range map[string]string{"epic:e1": "t1", "epic:e2": "t2"} {
+		if err := o.tabs.put(key, tabEntry{Worktree: main, TabID: id, Title: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.on("terminal close", `{"ok":true,"result":{}}`)
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[{"handle":"h9","tabId":"t2","leafId":"l9"}]}}`)
+	s := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: account}, ID: main}, ID: "h1"}
+	if err := o.Stop(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.args("terminal close")[0]; !slices.Equal(c, []string{"terminal", "close", "--terminal", "h1", "--json"}) {
+		t.Fatalf("close %q", c)
+	}
+	if l := r.args("terminal list")[0]; !slices.Equal(l, []string{"terminal", "list", "--worktree", "id:" + main, "--json"}) {
+		t.Fatalf("list %q", l)
+	}
+	if _, ok := o.tabs.get("epic:e1"); ok {
+		t.Fatal("the tab with no live pane stayed in the book")
+	}
+	if e, ok := o.tabs.get("epic:e2"); !ok || e.TabID != "t2" {
+		t.Fatal("the tab with a live pane left the book")
+	}
+	// A pane of a tab that still has a pane keeps the tab: the close and the list of the workspace.
+	n := len(r.calls)
+	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: s.Workspace, ID: "h9"}); err != nil || len(r.calls) != n+2 {
+		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
+	}
+	if e, ok := o.tabs.get("epic:e2"); !ok || e.TabID != "t2" {
+		t.Fatal("the tab with a live pane left the book")
+	}
+	// A workspace with no tab in the book lists no terminals.
+	if err := o.Stop(context.Background(), wire.SessionRef{Workspace: wire.WorkspaceRef{ID: "r1::/other"}, ID: "hx"}); err != nil || len(r.calls) != n+3 {
+		t.Fatalf("stop %v, calls %d", err, len(r.calls)-n)
+	}
+}
+
+func TestHistoryInATabSearchesAgainWithoutThePath(t *testing.T) {
+	o, r := tabSetup(t)
+	o.digests = func(h string) (digest.Reader, error) { return digest.ForHarness(h, t.TempDir()) }
+	abs, err := filepath.Abs("../../contract/fixtures/session-digest/claude/basic.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := json.Marshal(abs)
+	r.on("terminal show", `{"ok":true,"result":{"terminal":{"handle":"h1","title":"✳ CAR-146","worktreePath":"`+appRepo+`","agentIdentity":"claude"}}}`)
+	// The agent works in the group folder, so the path of the main workspace finds nothing.
+	r.on("search --query", `{"ok":true,"result":{"kind":"results","hits":[]}}`,
+		`{"ok":true,"result":{"kind":"results","hits":[{"agent":"claude","sessionId":"y","title":"CAR-146","source":{"presence":"present","filePath":"`+strings.Trim(string(q), `"`)+`"}}]}}`)
+	ref := wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: ID, ID: main}, ID: "h1"}, ID: "h1"}
+	d, err := o.History(context.Background(), ref, wire.NewHistoryBudget(12, 3, 4000))
+	if err != nil || d.Source != wire.DigestFromRunner || d.Turns == 0 {
+		t.Fatal(d, err)
+	}
+	got := r.args("search --query")
+	want := [][]string{
+		{"search", "--query", "CAR-146", "--agent", "claude", "--path", appRepo, "--sort", "newest", "--limit", "100", "--json"},
+		{"search", "--query", "CAR-146", "--agent", "claude", "--sort", "newest", "--limit", "100", "--json"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("search args %q", got)
 	}
 }

@@ -141,6 +141,35 @@ func TestLaunchWithEnvNeedsTheVisor(t *testing.T) {
 	}
 }
 
+func TestVisorTabStartUsesAShellPane(t *testing.T) {
+	o, r := tabSetup(t)
+	h := &fakeHost{}
+	o.WithVisor(h, &fakeBackend{})
+	r.on("worktree ps", appPS)
+	// The tab start lists the terminals to find the tab, and again to see the shell pane.
+	r.on("terminal list", `{"ok":true,"result":{"terminals":[]}}`,
+		`{"ok":true,"result":{"terminals":[{"handle":"h1","tabId":"t1","leafId":"l1"}]}}`)
+	r.on("terminal create", `{"ok":true,"result":{"terminal":{"handle":"h1","tabId":"t1","leafId":"l1"}}}`)
+	r.on("terminal set-pane-title", `{"ok":true,"result":{}}`)
+	req := tabRequest()
+	if _, err := o.Launch(context.Background(), runtime.Order{}, req); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.starts) != 1 {
+		t.Fatalf("starts %d", len(h.starts))
+	}
+	spec := h.starts[0]
+	if spec.Labels[vorca.LabelShell] != "h1" || spec.Labels[vorca.LabelWorktree] != main || spec.WorkingDir != req.WorkDir {
+		t.Fatalf("labels %v, working dir %q", spec.Labels, spec.WorkingDir)
+	}
+	if c := r.args("terminal create")[0]; slices.Contains(c, "--command") || c[3] != "id:"+main {
+		t.Fatalf("the pane is not a shell: %q", c)
+	}
+	if len(r.args("worktree create")) != 0 || len(r.args("terminal send")) != 0 {
+		t.Fatal("the visor types the script: the driver makes no workspace and sends no text")
+	}
+}
+
 func TestLaunchNoVisorRefusesAccount(t *testing.T) {
 	o, r := setup()
 	_, err := o.Launch(context.Background(), runtime.Order{}, wire.LaunchRequest{Repo: "/src/app", Name: "eng-5", Agent: "claude", Prompt: "go", DefinedAccount: "claude:zai"})

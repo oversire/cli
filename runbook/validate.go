@@ -4,6 +4,7 @@ package runbook
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -80,7 +81,7 @@ func Validate(b wire.Runbook) []Problem {
 	return out
 }
 
-// validateStart checks the start: the runbook, the item, the repo, the start step and the agent of each step.
+// validateStart checks the start: the runbook, the item, the repo, the start step, the place and the agent of each step.
 func validateStart(s wire.RunbookStart) []Problem {
 	out := Validate(s.Runbook)
 	if s.Item.Key == "" {
@@ -91,6 +92,20 @@ func validateStart(s wire.RunbookStart) []Problem {
 	}
 	if s.StartAt != "" && s.Runbook.Index(s.StartAt) < 0 {
 		out = append(out, Problem{Step: s.StartAt, Text: fmt.Sprintf("The runbook has no step %q to start at.", s.StartAt)})
+	}
+	switch {
+	case s.Place != "" && s.Place != wire.PlaceTab && s.Place != wire.PlaceWorkspace:
+		out = append(out, Problem{Text: fmt.Sprintf("The place %q is not tab or workspace.", s.Place)})
+	case s.Place != wire.PlaceTab && (s.Tab != nil || s.WorkDir != ""):
+		out = append(out, Problem{Text: "tab and workDir need the place tab."})
+	case s.Place == wire.PlaceTab && s.Tab == nil:
+		out = append(out, Problem{Text: "place tab needs a tab."})
+	}
+	if s.WorkDir != "" && !filepath.IsAbs(s.WorkDir) {
+		out = append(out, Problem{Text: "workDir is not an absolute path."})
+	}
+	if s.Tab != nil && (s.Tab.Key == "" || s.Tab.Title == "") {
+		out = append(out, Problem{Text: "tab needs a key and a title."})
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Agents)) {
 		a := s.Agents[name]

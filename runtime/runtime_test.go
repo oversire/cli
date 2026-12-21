@@ -118,3 +118,81 @@ func TestRegistryInspectAndEscalate(t *testing.T) {
 		t.Fatalf("unknown runtime: %v", err)
 	}
 }
+
+// tabRig is a runtime that is also the group maker. It keeps the order of the calls.
+type tabRig struct {
+	fake
+	events []string
+	launch wire.LaunchRequest
+	ensure []string
+	err    error
+}
+
+func (x *tabRig) ID() string { return "tab" }
+func (x *tabRig) Launch(_ context.Context, _ Order, r wire.LaunchRequest) (Started, error) {
+	x.events = append(x.events, "launch")
+	x.launch = r
+	return Started{}, x.err
+}
+func (x *tabRig) Ensure(_ context.Context, root, dir, branch, base string) (bool, error) {
+	x.events = append(x.events, "ensure")
+	x.ensure = []string{root, dir, branch, base}
+	return true, x.err
+}
+
+func TestRegistryDoMakesTheGroupFirst(t *testing.T) {
+	x := &tabRig{}
+	r := NewRegistry(x).WithGroups(x)
+	req := wire.LaunchRequest{Repo: "/r", Agent: "claude", Prompt: "go", Branch: "car-146", BaseBranch: "main",
+		Tab: &wire.LaunchTab{Key: "item:CAR-146", Title: "CAR-146"}, WorkDir: "/r/.wt/car-146"}
+	if _, err := r.Do(context.Background(), wire.WorkOrder{ID: "o1", Runtime: "tab", Payload: req}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(x.events, []string{"ensure", "launch"}) || !slices.Equal(x.ensure, []string{"/r", "/r/.wt/car-146", "car-146", "main"}) {
+		t.Fatalf("events %q, ensure %q", x.events, x.ensure)
+	}
+	if x.launch.Tab != req.Tab || x.launch.WorkDir != req.WorkDir {
+		t.Fatalf("launch %+v", x.launch)
+	}
+	// An error of the group maker gives no launch.
+	x.events, x.err = nil, errors.New("git worktree add: boom")
+	if _, err := r.Do(context.Background(), wire.WorkOrder{ID: "o2", Runtime: "tab", Payload: req}); err == nil || err.Error() != "git worktree add: boom" {
+		t.Fatalf("err %v", err)
+	}
+	if !slices.Equal(x.events, []string{"ensure"}) {
+		t.Fatalf("events %q", x.events)
+	}
+}
+
+func TestRegistryDoRefusesABadTab(t *testing.T) {
+	tab := &wire.LaunchTab{Key: "epic:e1", Title: "DIS · Discovery v0"}
+	cases := []struct {
+		name string
+		r    wire.LaunchRequest
+		want string
+	}{
+		{"tab with inPlace", wire.LaunchRequest{Tab: tab, InPlace: true}, "tab and inPlace do not go together."},
+		{"workDir with no tab", wire.LaunchRequest{WorkDir: "/r/.wt/k"}, "workDir needs a tab."},
+		{"tab with no key", wire.LaunchRequest{Tab: &wire.LaunchTab{Title: "DIS"}}, "tab needs a key and a title."},
+		{"tab with no title", wire.LaunchRequest{Tab: &wire.LaunchTab{Key: "epic:e1"}}, "tab needs a key and a title."},
+		{"relative workDir", wire.LaunchRequest{Tab: tab, WorkDir: "r/.wt/k"}, `workDir "r/.wt/k" is not an absolute clean path.`},
+		{"unclean workDir", wire.LaunchRequest{Tab: tab, WorkDir: "/r/.wt/k/../k"}, `workDir "/r/.wt/k/../k" is not an absolute clean path.`},
+	}
+	for _, c := range cases {
+		x := &tabRig{}
+		r := NewRegistry(x).WithGroups(x)
+		_, err := r.Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: c.r})
+		if err == nil || err.Error() != c.want || len(x.events) != 0 {
+			t.Errorf("%s: err %v, want %q, calls %q", c.name, err, c.want, x.events)
+		}
+	}
+	// No group maker: a workDir cannot be made.
+	x := &tabRig{}
+	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: wire.LaunchRequest{Tab: tab, WorkDir: "/r/.wt/k"}}); !errors.Is(err, ErrUnsupported) || len(x.events) != 0 {
+		t.Errorf("no group maker: %v, calls %q", err, x.events)
+	}
+	// A tab with no workDir needs no group maker.
+	if _, err := NewRegistry(x).Do(context.Background(), wire.WorkOrder{Runtime: "tab", Payload: wire.LaunchRequest{Tab: tab}}); err != nil || !slices.Equal(x.events, []string{"launch"}) {
+		t.Errorf("a tab with no workDir: %v, calls %q", err, x.events)
+	}
+}
