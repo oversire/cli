@@ -784,6 +784,11 @@
     },
     {
       "cli": "allowed",
+      "id": "queue.pin",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
       "id": "queue.remove",
       "kind": "change"
     },

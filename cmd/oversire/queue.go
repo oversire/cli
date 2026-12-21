@@ -17,12 +17,15 @@ const queueUsage = `usage:
   oversire queue ls [--project P] [--json]
   oversire queue add KEY [--runbook ID]
   oversire queue rm KEY
+  oversire queue pin KEY [--off]
   oversire queue move KEY [--by N]
   oversire queue start KEY [--root DIR]
   oversire queue slots P N
   oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
 Each command takes --json, --harness H and --session ID.
-move gives the steps: -1 (the default) is one up, 1 is one down.
+The entries of a lane follow the map order: pins first, then the critical items, then the least slack, then the items that unblock the most work.
+pin puts the item at the top of the queue of its project, before the map order. --off removes the pin.
+move gives the steps: -1 (the default) is one up, 1 is one down. It moves a pinned entry among the pins. An entry with no pin follows the map order: pin it first.
 start runs the entry now, also when no slot is free. --root sets the Orca workspace of a project that has none.
 slots sets how many sessions of project P run at a time (1 to 4).
 rules sets the queue rules of project P. --start is when the next item of the lane starts: it wins over the start condition of each entry.
@@ -40,10 +43,11 @@ ls shows each open Planner change with its ID and its numbered lines.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 // queueHelp is the part of the main usage text for queue and plan.
-const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots and entries
+const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots, pins and entries
   oversire queue add KEY [--runbook ID]                put an item in the queue
   oversire queue rm KEY                                take an item out of the queue
-  oversire queue move KEY [--by N]                     move an entry up (-1) or down (1) in its lane
+  oversire queue pin KEY [--off]                       pin an item to the top of the queue of its project (--off removes the pin)
+  oversire queue move KEY [--by N]                     move a pinned entry up (-1) or down (1) among the pins
   oversire queue start KEY [--root DIR]                start an entry now (a human only)
   oversire queue slots P N                             set the sessions of a project that run at a time (a human only)
   oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
@@ -60,7 +64,7 @@ func init() {
 	addFamily(family{name: "plan", order: 345, usage: planHelp, run: (*cli).plan})
 }
 
-// queue runs `oversire queue <ls|add|rm|move|start|slots|rules>`.
+// queue runs `oversire queue <ls|add|rm|pin|move|start|slots|rules>`.
 func (c *cli) queue(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(queueUsage)}
@@ -68,10 +72,13 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 	sub := args[0]
 	f := newAppFlags("queue " + sub)
 	var runbook, root, start, afterPlan string
+	var off bool
 	by := -1
 	switch sub {
 	case "add":
 		f.fs.StringVar(&runbook, "runbook", "", "the runbook id that runs in place of one session")
+	case "pin":
+		f.fs.BoolVar(&off, "off", false, "remove the pin")
 	case "move":
 		f.fs.IntVar(&by, "by", -1, "the steps: -1 is one up, 1 is one down")
 	case "start":
@@ -161,6 +168,11 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			}
 		case "rm":
 			action = "queue.remove"
+		case "pin":
+			action = "queue.pin"
+			if off {
+				a["off"] = true
+			}
 		case "move":
 			if by == 0 {
 				return f.usage(queueUsage, errors.New("--by is not 0"))
@@ -176,7 +188,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, action, a, show)
 }
 
-// printQueue shows each lane: its slots, the running items and a table of the entries.
+// printQueue shows each lane: its slots, the running items, the pins, and a table of the entries with their pin and why each has its place.
 func (c *cli) printQueue(data json.RawMessage) error {
 	var q struct {
 		Lanes []struct {
@@ -184,9 +196,11 @@ func (c *cli) printQueue(data json.RawMessage) error {
 			Slots   int
 			Running []string
 			Error   string
+			Pins    []string
 			Entries []struct {
-				Key, Title, Condition, Source, Waits string
-				Position                             int
+				Key, Title, Condition, Source, Waits, Why string
+				Pinned                                    bool
+				Position                                  int
 			}
 		}
 		Plans []struct{ ID string }
@@ -199,13 +213,24 @@ func (c *cli) printQueue(data json.RawMessage) error {
 		if l.Error != "" {
 			fmt.Fprintf(c.out, "Error: %s\n", l.Error)
 		}
+		if len(l.Pins) > 0 {
+			fmt.Fprintf(c.out, "Pins: %s\n", strings.Join(l.Pins, " "))
+		}
 		if len(l.Entries) == 0 {
 			continue
 		}
+		pinOf := make(map[string]string, len(l.Pins))
+		for i, k := range l.Pins {
+			pinOf[k] = strconv.Itoa(i + 1)
+		}
 		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "KEY\tCONDITION\tWAITS\tTITLE")
+		fmt.Fprintln(tw, "KEY\tPIN\tWHY\tCONDITION\tWAITS\tTITLE")
 		for _, e := range l.Entries {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Key, e.Condition, dash(e.Waits), e.Title)
+			pin := "-"
+			if n, ok := pinOf[e.Key]; ok {
+				pin = n
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Key, pin, dash(e.Why), e.Condition, dash(e.Waits), e.Title)
 		}
 		if err := tw.Flush(); err != nil {
 			return err

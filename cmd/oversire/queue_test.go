@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ func init() {
 	coverAction("queue.list", "queue ls")
 	coverAction("queue.add", "queue add")
 	coverAction("queue.remove", "queue rm")
+	coverAction("queue.pin", "queue pin")
 	coverAction("queue.move", "queue move")
 	coverAction("queue.start", "queue start")
 	coverAction("queue.setSlots", "queue slots")
@@ -75,6 +77,75 @@ func TestQueueLs(t *testing.T) {
 	for _, want := range []string{"SLING: 3 slots, running: SLING-1", "SLING-3", "Waits for SLING-1", "Open plan changes: s1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+}
+
+// OVERSIRE-1091: queue pin puts an item at the top of the queue of its project. --off removes the pin.
+func TestQueuePin(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "SLING-3 is first in the queue of SLING.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "sling-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.pin" || string(app.last(t).Args) != `{"key":"SLING-3"}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	if !strings.Contains(out.String(), "is first in the queue") {
+		t.Fatal(out)
+	}
+	answerWith(app, wire.AppCallOK, "SLING-3 is not pinned.", "")
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "--off", "SLING-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "queue.pin" || string(app.last(t).Args) != `{"key":"SLING-3","off":true}` {
+		t.Fatal(app.last(t), string(app.last(t).Args))
+	}
+	// An agent can pin: the call goes with its name.
+	if err := c.dispatch(context.Background(), []string{"queue", "pin", "SLING-3", "--harness", "claude", "--session", "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Agent != "claude s1" {
+		t.Fatal(app.last(t))
+	}
+	n := app.count()
+	for _, bad := range [][]string{{"queue", "pin"}, {"queue", "pin", "nokey"}, {"queue", "pin", "A-1", "A-2"}} {
+		if err := c.dispatch(context.Background(), bad); exitCode(err) != 2 {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error called the app")
+	}
+	// A move of an entry with no pin gets the hint of the app.
+	answerWith(app, wire.AppCallNotAllowed, "SLING-3 follows the map order. Pin it first: oversire queue pin SLING-3.", "")
+	err := c.dispatch(context.Background(), []string{"queue", "move", "SLING-3"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Pin it first: oversire queue pin SLING-3.") {
+		t.Fatal(err, out)
+	}
+}
+
+// OVERSIRE-1091: the table of a lane shows the pin of an entry and why it has its place.
+func TestQueueListPrintsPinAndWhy(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "3 items in 1 lane.", `{"lanes":[{"project":"SLING","slots":3,"running":[],"startWhen":"slot","afterPlan":"ship",
+		"pins":["SLING-5","SLING-2"],"ready":["SLING-2"],"entries":[
+		{"key":"SLING-2","title":"Store schema","condition":"slot","source":"you","pinned":true,"why":"pinned"},
+		{"key":"SLING-1","title":"Fix sync","condition":"slot","source":"you","pinned":false,"why":"critical"},
+		{"key":"SLING-3","title":"Docs","condition":"slot","source":"label","pinned":false,"why":"slack 4 d"}]}],"plans":[]}`)
+	if err := c.dispatch(context.Background(), []string{"queue", "ls", "--project", "sling"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"KEY", "PIN", "WHY", "Pins: SLING-5 SLING-2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("no %q in %q", want, out)
+		}
+	}
+	for _, row := range []string{`SLING-2\s+2\s+pinned`, `SLING-1\s+-\s+critical`, `SLING-3\s+-\s+slack 4 d`} {
+		if !regexp.MustCompile(row).MatchString(out.String()) {
+			t.Fatalf("no %q in %q", row, out)
 		}
 	}
 }

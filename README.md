@@ -311,10 +311,11 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
 | `oversire epic auto-close [on\|off] [--project P]` | Show or set Epic auto-close for a project. On: the app sets an epic to done when all its items are done. Only the Mac that runs the automations does it. Off: the epic stays open. |
 | `oversire epic usage <epic> [--by item\|phase\|agent\|model\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an epic: the epic work and all its items. `<epic>` is a tracker key or an `EPIC-` key. Default `--by item`. See "Usage totals". |
-| `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items and the entries with their start condition. The app on this Mac runs it. |
+| `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items, the pins, and the entries in map order with their start condition, their pin and why each has its place (`pinned`, `critical`, `slack N d`, `not planned`). The app on this Mac runs it. |
 | `oversire queue add KEY [--runbook ID]` | Put an item in the queue lane of its project. |
 | `oversire queue rm KEY` | Take an item out of the queue. |
-| `oversire queue move KEY [--by N]` | Move an entry in its lane: -1 (the default) is one up, 1 is one down. |
+| `oversire queue pin KEY [--off]` | Pin an item to the top of the queue of its project, before the map order. The item can be a ready item that is not in the queue. `--off` removes the pin. |
+| `oversire queue move KEY [--by N]` | Move a pinned entry among the pins of its lane: -1 (the default) is one up, 1 is one down. An entry with no pin follows the map order (pins, critical items, least slack, most unblocked work, key): the app answers `KEY follows the map order. Pin it first: oversire queue pin KEY.` |
 | `oversire queue start KEY [--root DIR]` | Start an entry now, also when no slot is free. A human only: an agent gets a refusal. |
 | `oversire queue slots P N` | Set how many sessions of project P run at a time (1 to 4). A human only. |
 | `oversire queue rules P [--start slot\|ci\|done\|tonight] [--after-plan ship\|stop]` | Set the queue rules of project P. `--start` is when the next item of the lane starts: it wins over the start condition of each entry. `--after-plan` is what happens to a plan that passes its review: `ship` goes on to Ship, `stop` waits for you. Give at least one. A human only. |
