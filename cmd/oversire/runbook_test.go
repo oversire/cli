@@ -30,6 +30,7 @@ func init() {
 	coverAction("runbook.update", "runbook update")
 	coverAction("runbook.setDefault", "runbook default")
 	coverAction("runbook.undo", "runbook undo")
+	coverAction("runbook.fix", "runbook fix")
 	coverAction("runbook.delete", "runbook rm")
 	coverAction("runbook.start", "runbook start")
 	coverAction("runbook.stop", "runbook stop")
@@ -374,5 +375,136 @@ func TestRunbookStartIn(t *testing.T) {
 	}
 	if !strings.Contains(runbookUsage, "[--in tab|workspace]") || !usageHas("runbook", "start") {
 		t.Fatal("the usage does not name --in")
+	}
+}
+
+// OVERSIRE-1080: runbook fix sends the step, or all, to runbook.fix.
+func TestRunbookFix(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	ctx := context.Background()
+	answerWith(app, wire.AppCallOK, "Ship fixed: Use claude-sonnet.", `{"fixed":["Use claude-sonnet"],"problems":[]}`)
+	for _, args := range [][]string{
+		{"runbook", "fix", "ship", "--step", "implement"},
+		{"runbook", "fix", "--step", "implement", "ship"},
+	} {
+		if err := c.dispatch(ctx, args); err != nil {
+			t.Fatal(err)
+		}
+		a := app.args(t)
+		if app.last(t).Action != "runbook.fix" || a["id"] != "ship" || a["step"] != "implement" || len(a) != 2 {
+			t.Fatalf("%s %v", app.last(t).Action, a)
+		}
+	}
+	if !strings.HasPrefix(out.String(), "Ship fixed: Use claude-sonnet.") {
+		t.Fatal(out.String())
+	}
+	if err := c.dispatch(ctx, []string{"runbook", "fix", "ship", "--all"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); a["id"] != "ship" || a["all"] != true || len(a) != 2 {
+		t.Fatalf("%v", a)
+	}
+	if err := c.dispatch(ctx, []string{"runbook", "fix", "ship", "--step", "review", "--pick", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); a["pick"] != float64(1) || a["step"] != "review" || a["all"] != nil || len(a) != 3 {
+		t.Fatalf("%v", a)
+	}
+	if err := c.dispatch(ctx, []string{"runbook", "fix", "ship", "--step", "review", "--pick", "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := app.args(t); a["pick"] != nil || len(a) != 2 {
+		t.Fatalf("pick 0 is the default: %v", a)
+	}
+
+	// Exactly one of --step and --all. --pick needs --step.
+	n := app.count()
+	for _, args := range [][]string{
+		{"runbook", "fix", "ship"},
+		{"runbook", "fix", "ship", "--step", "implement", "--all"},
+		{"runbook", "fix", "ship", "--all", "--pick", "1"},
+		{"runbook", "fix", "ship", "--step", "implement", "--pick", "-1"},
+		{"runbook", "fix"},
+		{"runbook", "fix", "ship", "extra"},
+	} {
+		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
+			t.Fatalf("%v: exit %d", args, exitCode(err))
+		}
+	}
+	if app.count() != n {
+		t.Fatal("a usage error made an app call")
+	}
+	if !strings.Contains(runbookUsage, "oversire runbook fix ID [--step STEP [--pick N] | --all]") || !usageHas("runbook", "fix") {
+		t.Fatal("the usage does not name runbook fix")
+	}
+	answerWith(app, wire.AppCallNotAllowed, "review has no problem with a fix.", "")
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"runbook", "fix", "ship", "--step", "review"}); exitCode(err) != 1 || !strings.Contains(err.Error(), "review has no problem with a fix.") {
+		t.Fatalf("exit %d, %v", exitCode(err), err)
+	}
+}
+
+// OVERSIRE-1080: check prints each warning with "▲" and the command of its fix. A warning keeps the exit code 0.
+func TestRunbookCheckPrintsWarningsAndFixes(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	ctx := context.Background()
+	answerWith(app, wire.AppCallOK, "▲ Implement: there is no agent clause-sonnet. The step runs claude, the default.", `{"valid":true,"problems":[
+		{"step":"implement","level":"warning","agent":"clause-sonnet","fallback":"claude","fixes":["Use claude-sonnet"],
+		 "text":"Implement: there is no agent clause-sonnet. The step runs claude, the default."}]}`)
+	if err := c.dispatch(ctx, []string{"runbook", "check", "ship"}); err != nil {
+		t.Fatalf("a warning keeps the exit code 0: %v", err)
+	}
+	want := "▲ Implement: there is no agent clause-sonnet. The step runs claude, the default.\n"
+	want += "  fix: Use claude-sonnet (oversire runbook fix ship --step implement)\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+	if app.last(t).Action != "runbook.validate" || app.args(t)["id"] != "ship" {
+		t.Fatalf("%s %s", app.last(t).Action, app.last(t).Args)
+	}
+
+	// Two fixes: the second one names --pick 1. An error prints with "!" and exits with 1.
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "x", `{"valid":false,"problems":[
+		{"step":"review","level":"warning","agent":"claude-max","fallback":"claude","fixes":["Make claude-max (opus · max)","Use claude"],
+		 "text":"Review: there is no agent claude-max. The step runs claude, the default."},
+		{"step":"implement","level":"error","fixes":[],"text":"Implement: the prompt has no {done}."}]}`)
+	err := c.dispatch(ctx, []string{"runbook", "check", "ship"})
+	if exitCode(err) != 1 {
+		t.Fatalf("exit %d", exitCode(err))
+	}
+	want = "▲ Review: there is no agent claude-max. The step runs claude, the default.\n"
+	want += "  fix: Make claude-max (opus · max) (oversire runbook fix ship --step review)\n"
+	want += "  fix: Use claude (oversire runbook fix ship --step review --pick 1)\n"
+	want += "! Implement: the prompt has no {done}.\n"
+	if out.String() != want {
+		t.Fatalf("got\n%s", out)
+	}
+
+	// A file has no id: the fix prints with no command. A whole-runbook error has no fix line.
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "! The runbook has no steps.", `{"valid":false,"problems":[{"level":"error","fixes":[],"text":"The runbook has no steps."}]}`)
+	if err := c.dispatch(ctx, []string{"runbook", "check", "--file", writeTemp(t, "r.json", `{"name":"X","steps":[]}`)}); exitCode(err) != 1 || out.String() != "! The runbook has no steps.\n" {
+		t.Fatalf("exit %d, %q", exitCode(err), out.String())
+	}
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "▲ Implement: there is no agent clause. The step runs claude, the default.", `{"valid":true,"problems":[
+		{"step":"implement","level":"warning","fixes":["Use claude"],"text":"Implement: there is no agent clause. The step runs claude, the default."}]}`)
+	if err := c.dispatch(ctx, []string{"runbook", "check", "--file", writeTemp(t, "r2.json", `{"name":"X","steps":[]}`)}); err != nil ||
+		out.String() != "▲ Implement: there is no agent clause. The step runs claude, the default.\n  fix: Use claude\n" {
+		t.Fatalf("%v %q", err, out.String())
+	}
+
+	// A valid runbook prints its summary. --json prints the whole answer.
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "✓ Valid: Plan → Review.", `{"valid":true,"problems":[]}`)
+	if err := c.dispatch(ctx, []string{"runbook", "check", "ship"}); err != nil || out.String() != "✓ Valid: Plan → Review.\n" {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"runbook", "check", "ship", "--json"}); err != nil || !strings.Contains(out.String(), `"valid": true`) {
+		t.Fatalf("%v %q", err, out.String())
 	}
 }

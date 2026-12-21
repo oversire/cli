@@ -286,11 +286,12 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire client status [--json]` | Show the paired daemon and the link. |
 | `oversire client unpair` | Revoke the device of this CLI and forget the link. |
 | `oversire step done --run <id> --step <step> --verdict pass\|gaps\|done\|skipped\|blocked [--note <text>]` | End a runbook step. The agent of the step runs it. See "Runbooks". |
-| `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems. The app runs these. `check` exits with 1 when it finds problems. |
+| `oversire runbook ls \| show ID \| check (ID \| --file F\|-) [--json]` | List the runbooks, show the steps of one, or check a runbook and list its problems with their fixes. The app runs these. An unknown agent name is a warning (▲): the step runs the default agent. `check` exits with 1 only when it finds an error (!). |
 | `oversire runbook create --file F\|-` | Make a runbook from a JSON file. |
 | `oversire runbook update ID (--file F\|- \| --patch-file F\|-)` | Change a runbook: give the full runbook, or a JSON array of ops (`add`, `remove`, `move`, `set`, `rename`). |
 | `oversire runbook default PROJECT ID` | Set the runbook that a project ships with. `oversire project runbooks` sets the Plan runbook too. |
 | `oversire runbook undo` | Undo the last runbook change. |
+| `oversire runbook fix ID (--step STEP [--pick N] \| --all)` | Fix a problem of a runbook: `--step` applies fix `pick` (default 0) of the problem of that step, `--all` the first fix of each problem that has one. A typo of an agent name becomes the near agent, or the strong agent `claude-max` is made (opus · max). `check` lists the fixes. |
 | `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
 | `oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab\|workspace]` | Start a run on an item. `--in tab` opens each step as a pane of the tab of the epic in the main workspace; `--in workspace` gives each step its own Orca workspace. With no flag, the setting of the project applies (`oversire project sessions`). Only a human can run it. |
 | `oversire runbook status KEY` | Show the last run of an item: its state and each step. |
