@@ -1,0 +1,125 @@
+{
+  "id": "r-oversire-1097",
+  "scope": {
+    "kind": "parent",
+    "project": "OVERSIRE",
+    "key": "OVERSIRE-1097",
+    "item": "OVERSIRE-1097",
+    "title": "Autopilot"
+  },
+  "machine": "mbp",
+  "root": "/Users/fritz/Projects/oversire-workspace",
+  "repos": ["oversire", "cli", "cloud"],
+  "branch": "oversire-1097",
+  "worktree": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1097",
+  "base": {"oversire": "1600f40", "cli": "0fb933f", "cloud": "d9c5084"},
+  "files": "/Users/fritz/.config/oversire/conduct-files/r-oversire-1097",
+  "slots": 2,
+  "workers": "session",
+  "agent": "codex",
+  "agentAccount": "codex:personal",
+  "gates": {"merge": "each", "finish": "stop", "extra": []},
+  "conductor": {"session": "9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24", "harness": "claude", "model": "opus", "account": "claude:max"},
+  "state": "running",
+  "tickets": [
+    {
+      "key": "OVERSIRE-1098",
+      "title": "Autopilot contract and events",
+      "parent": "OVERSIRE-1097",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire", "cli", "cloud"],
+      "kind": "session",
+      "state": "working",
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1098",
+      "branch": "oversire-1098",
+      "session": "0b7d2f9a-3c41-4e8b-9d56-7a1e0c4f8b21",
+      "harness": "codex",
+      "model": "gpt-5.3-codex",
+      "account": "codex:personal",
+      "tokens": {"input": 201400, "output": 18700, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 9200},
+      "started": "2026-12-21T19:40:00Z"
+    },
+    {
+      "key": "OVERSIRE-1099",
+      "title": "Queue holds",
+      "parent": "OVERSIRE-1097",
+      "blockers": ["OVERSIRE-1098"],
+      "external": [],
+      "repos": ["oversire", "cli"],
+      "kind": "session",
+      "state": "open"
+    },
+    {
+      "key": "OVERSIRE-1100",
+      "title": "Limits tab",
+      "parent": "OVERSIRE-1097",
+      "blockers": [],
+      "external": ["OVERSIRE-1144"],
+      "repos": ["oversire"],
+      "kind": "session",
+      "state": "open"
+    },
+    {
+      "key": "OVERSIRE-1101",
+      "title": "Pace events",
+      "parent": "OVERSIRE-1097",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire", "cli"],
+      "kind": "session",
+      "state": "merged",
+      "branch": "oversire-1101",
+      "session": "c2a84e17-5f90-4b3d-a612-8e7d91b0f3c4",
+      "harness": "codex",
+      "model": "gpt-5.3-codex",
+      "account": "codex:personal",
+      "report": {
+        "verdict": "done",
+        "note": "Two kinds: pace.changed and pace.held.",
+        "commits": {"oversire": "a1b2c3d", "cli": "e4f5a6b"},
+        "tests": [{"cmd": "scripts/contract-check.sh", "passed": 1, "failed": 0}],
+        "differs": [],
+        "shots": 0,
+        "open": []
+      },
+      "merge": {
+        "state": "merged",
+        "commits": {"oversire": "d7e8f90", "cli": "1a2b3c4"},
+        "conflicts": [],
+        "gate": {
+          "gate": 2,
+          "state": "passed",
+          "runs": [
+            {
+              "repo": "cli",
+              "dir": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1097/cli",
+              "cmd": ["go", "test", "./wire/"],
+              "verify": "vr_6c3d8e21",
+              "state": "passed",
+              "passed": 912,
+              "failed": 0
+            }
+          ],
+          "trees": {"oversire": "f0a1b2c3d4", "cli": "e5f6a7b8c9"},
+          "at": "2026-12-21T19:30:00Z"
+        },
+        "at": "2026-12-21T19:29:00Z"
+      },
+      "tokens": {"input": 640200, "output": 51900, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 24100},
+      "started": "2026-12-21T18:52:00Z",
+      "reported": "2026-12-21T19:26:00Z",
+      "merged": "2026-12-21T19:30:00Z"
+    }
+  ],
+  "log": [
+    {"at": "2026-12-21T18:50:00Z", "kind": "conduct.started", "text": "Run started: 4 child tickets on oversire-1097, from main in oversire, cli, cloud.", "actorType": "agent", "actor": "claude/9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24"},
+    {"at": "2026-12-21T18:52:00Z", "kind": "conduct.worker_started", "key": "OVERSIRE-1101", "text": "1101 started (session c2a84e17 on codex).", "actorType": "agent", "actor": "claude/9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24"},
+    {"at": "2026-12-21T19:26:00Z", "kind": "conduct.worker_reported", "key": "OVERSIRE-1101", "text": "1101 reported: done, 2 commits, gate 1: 1 passed.", "actorType": "agent", "actor": "codex/c2a84e17-5f90-4b3d-a612-8e7d91b0f3c4"},
+    {"at": "2026-12-21T19:30:00Z", "kind": "conduct.merged", "key": "OVERSIRE-1101", "text": "1101 merged into oversire-1097: oversire d7e8f90, cli 1a2b3c4. Gate 2 passed (912 tests).", "actorType": "agent", "actor": "claude/9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24"},
+    {"at": "2026-12-21T19:40:00Z", "kind": "conduct.worker_started", "key": "OVERSIRE-1098", "text": "1098 started (session 0b7d2f9a on codex).", "actorType": "agent", "actor": "claude/9a1f3c2e-7b4d-4e0a-8c15-2d6b7f9e1a24"}
+  ],
+  "tokens": {"input": 841600, "output": 70600, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "reasoning": 33300},
+  "started": "2026-12-21T18:50:00Z",
+  "updated": "2026-12-21T19:40:00Z"
+}
