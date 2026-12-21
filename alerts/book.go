@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,12 @@ import (
 
 // maxEnded is the most ends that wait for the next report. The older ones drop.
 const maxEnded = 500
+
+// The app has the same limits and rule (stuckQueues in verify_book.swift).
+const (
+	queueStuck = 15 * time.Minute
+	queueClear = 5 * time.Minute
+)
 
 // Wait is one open wait. Text stays on the home unless the settings ask for it.
 type Wait struct {
@@ -192,9 +199,100 @@ func (b *Book) Gone(machine string, alive func(session string) bool) (changed bo
 	defer b.mu.Unlock()
 	now := b.clock()
 	for id, w := range b.open {
-		if w.Report.Machine == machine && !alive(w.Report.Session) {
+		// A queue wait has no real session.
+		if w.Report.Request != wire.AlertVerifyQueue && w.Report.Machine == machine && !alive(w.Report.Session) {
 			changed = b.end(id, wire.EndGone, now) || changed
 		}
 	}
 	return changed
+}
+
+// verifyQueue is the Verify queue of one machine.
+type verifyQueue struct {
+	oldest          time.Time
+	waiting, active int
+	stalled         bool
+}
+
+func (q verifyQueue) text(now time.Time) string {
+	waits, cause := "runs wait", fmt.Sprintf("%d runs are active.", q.active)
+	if q.waiting == 1 {
+		waits = "run waits"
+	}
+	switch {
+	case q.stalled:
+		cause = "A run has no output and no CPU."
+	case q.active == 0:
+		cause = "No run is active."
+	case q.active == 1:
+		cause = "1 run is active."
+	}
+	return fmt.Sprintf("%d %s. The oldest waits %d min. %s", q.waiting, waits, int(now.Sub(q.oldest)/time.Minute), cause)
+}
+
+// SetQueues opens one wait for each stuck Verify queue and ends it when the queue is clear.
+func (b *Book) SetQueues(runs []wire.VerifyRun, now time.Time) {
+	queues := map[string]verifyQueue{}
+	for _, r := range runs {
+		q := queues[r.Machine]
+		switch {
+		case r.State == wire.VerifyRunning:
+			q.active++
+			q.stalled = q.stalled || r.Stalled()
+		// A placed run never waits in the queue of the member that takes it.
+		case r.State == wire.VerifyQueued && (r.Requester == "" || r.Requester == r.Machine):
+			q.waiting++
+			if q.oldest.IsZero() || r.QueuedAt.Before(q.oldest) {
+				q.oldest = r.QueuedAt
+			}
+		}
+		queues[r.Machine] = q
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	open := map[string]string{} // machine to wait id
+	for id, w := range b.open {
+		if w.Report.Request != wire.AlertVerifyQueue {
+			continue
+		}
+		if q := queues[w.Report.Machine]; q.waiting == 0 || now.Sub(q.oldest) < queueClear {
+			b.end(id, wire.EndGone, now)
+		} else {
+			open[w.Report.Machine] = id
+		}
+	}
+	for m, q := range queues {
+		id, ok := open[m]
+		if !ok {
+			if q.waiting == 0 || now.Sub(q.oldest) < queueStuck {
+				continue
+			}
+			session := "verify-queue:" + m
+			id = fmt.Sprintf("%s:%d", session, q.oldest.UnixMilli())
+			b.open[id] = Wait{Report: wire.ReportedWait{ID: id, Session: session, Machine: m, Request: wire.AlertVerifyQueue, StartedAt: q.oldest.UTC()}}
+		}
+		w := b.open[id]
+		w.Text = q.text(now)
+		b.open[id] = w
+	}
+}
+
+// Queues gives the open queue waits, the oldest first, without their text.
+func (b *Book) Queues() []wire.ReportedWait {
+	var out []wire.ReportedWait
+	for _, w := range b.Open() {
+		if w.Report.Request == wire.AlertVerifyQueue {
+			out = append(out, w.Report)
+		}
+	}
+	return out
+}
+
+// RestoreQueues puts back the queue waits of Queues after a restart.
+func (b *Book) RestoreQueues(ws []wire.ReportedWait) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, w := range ws {
+		b.open[w.ID] = Wait{Report: w}
+	}
 }

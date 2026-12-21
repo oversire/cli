@@ -98,23 +98,26 @@ type Group interface {
 }
 
 type ReporterConfig struct {
-	Machine   string
-	Book      *Book
-	Checker   *Checker
-	Group     Group
-	Rows      Appender
+	Machine string
+	Book    *Book
+	Checker *Checker
+	Group   Group
+	Rows    Appender
+	// Runs gives the queued and running Verify runs of the group. nil: no queue check.
+	Runs      func(ctx context.Context) ([]wire.VerifyRun, error)
 	Web       func() string // the base of the /go/ links; "" gives no link
 	StatePath string        // <data>/alerts.json
 	Log       *slog.Logger
 	Now       func() time.Time
 }
 
-// saved is the content of <data>/alerts.json: the last settings and the outcome cursor.
+// saved is the content of <data>/alerts.json: the last settings, the outcome cursor and the open queue waits.
 type saved struct {
 	Settings     wire.ReporterSettings `json:"settings"`
 	EverySec     int                   `json:"everySec,omitempty"`
 	Cursor       int64                 `json:"cursor"`
 	LastReportAt *time.Time            `json:"lastReportAt,omitempty"`
+	Queues       []wire.ReportedWait   `json:"queues,omitempty"`
 }
 
 // Reporter sends the open waits to the hub on each change and at the interval of the hub.
@@ -149,6 +152,9 @@ func NewReporter(cfg ReporterConfig) *Reporter {
 		if err := json.Unmarshal(b, &r.st); err != nil {
 			cfg.Log.Warn("alerts: the state file is not valid", "err", err)
 		}
+	}
+	if cfg.Runs != nil {
+		cfg.Book.RestoreQueues(r.st.Queues)
 	}
 	return r
 }
@@ -247,8 +253,40 @@ func (r *Reporter) Tick(ctx context.Context) time.Duration {
 	return r.answered(ctx, st, ans)
 }
 
-// build makes the report from the book. It checks the sessions of the machines with open waits first.
+// checkQueues puts the stuck Verify queues in the book and keeps them in the state file.
+func (r *Reporter) checkQueues(ctx context.Context) {
+	if r.cfg.Runs == nil {
+		return
+	}
+	runs, err := r.cfg.Runs(ctx)
+	if err != nil {
+		r.cfg.Log.Warn("alerts: read the Verify runs", "err", err)
+		return
+	}
+	r.cfg.Book.SetQueues(runs, r.cfg.Now())
+	queues := r.cfg.Book.Queues()
+	r.mu.Lock()
+	changed := !slices.Equal(queues, r.st.Queues)
+	r.st.Queues = queues
+	st := r.st
+	r.mu.Unlock()
+	if changed {
+		r.save(st)
+	}
+}
+
+func (r *Reporter) save(st saved) {
+	if r.cfg.StatePath == "" {
+		return
+	}
+	if err := config.WriteJSON(r.cfg.StatePath, st); err != nil {
+		r.cfg.Log.Warn("alerts: write the state", "err", err)
+	}
+}
+
+// build makes the report from the book. It checks the Verify queues and the sessions of the machines with open waits first.
 func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
+	r.checkQueues(ctx)
 	machines := r.cfg.Book.Machines()
 	if !slices.Contains(machines, r.cfg.Machine) {
 		machines = append(machines, r.cfg.Machine)
@@ -275,7 +313,8 @@ func (r *Reporter) build(ctx context.Context, st saved) wire.WaitReport {
 		}
 		out := w.Report
 		out.StartedAt = out.StartedAt.UTC()
-		if st.Settings.IncludeText && w.Text != "" {
+		// The text of a queue wait holds no user text.
+		if (st.Settings.IncludeText || out.Request == wire.AlertVerifyQueue) && w.Text != "" {
 			out.Text = wire.ClipWithEllipsis(w.Text, maxText)
 		}
 		if web != "" && out.Item != "" {
@@ -303,13 +342,10 @@ func (r *Reporter) answered(ctx context.Context, before saved, ans wire.WaitRepo
 		next.Cursor = ans.Cursor
 	}
 	r.mu.Lock()
+	next.Queues = r.st.Queues
 	r.st, r.fails, r.err = next, 0, ""
 	r.mu.Unlock()
-	if r.cfg.StatePath != "" {
-		if err := config.WriteJSON(r.cfg.StatePath, next); err != nil {
-			r.cfg.Log.Warn("alerts: write the state", "err", err)
-		}
-	}
+	r.save(next)
 	// The alerts went on: send the open waits now.
 	if ans.Settings.Enabled && !before.Settings.Enabled {
 		return 0
@@ -353,6 +389,10 @@ func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft
 		if d.At.IsZero() {
 			continue
 		}
+		queue := o.Request == wire.AlertVerifyQueue
+		if queue {
+			d.Session = ""
+		}
 		var payload map[string]any
 		switch o.Kind {
 		case wire.OutcomeSent:
@@ -371,7 +411,11 @@ func OutcomeRows(machine string, outcomes []wire.AlertOutcome) []wire.EventDraft
 				continue
 			}
 			d.ID, d.Kind = "cloud-alert:"+o.Wait+":skipped", wire.KindAlertSkipped
-			d.Summary = "No alert: " + string(o.Request) + " " + skipText(o.Reason) + waited(o.WaitedSec)
+			why := skipText(o.Reason)
+			if queue && o.Reason == "sessionGone" {
+				why = "ended: the queue is clear"
+			}
+			d.Summary = "No alert: " + string(o.Request) + " " + why + waited(o.WaitedSec)
 			payload = map[string]any{"wait": o.Wait, "request": o.Request, "reason": o.Reason}
 			if o.WaitedSec > 0 {
 				payload["waitedSec"] = o.WaitedSec

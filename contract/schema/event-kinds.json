@@ -4853,7 +4853,8 @@
               "permission",
               "question",
               "plan",
-              "turnQuestion"
+              "turnQuestion",
+              "verifyQueue"
             ]
           },
           "delayMin": {
@@ -4897,7 +4898,8 @@
               "permission",
               "question",
               "plan",
-              "turnQuestion"
+              "turnQuestion",
+              "verifyQueue"
             ]
           },
           "reason": {

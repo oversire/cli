@@ -311,6 +311,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
 	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 
+	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
 	if err := alertBook.Load(ctx, rows, time.Now().Add(-24*time.Hour)); err != nil {
@@ -318,7 +323,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
-		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now})
+		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
+		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) {
+			var out []wire.VerifyRun
+			for _, state := range []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning} {
+				page, err := vledger.List(ctx, verify.ListQuery{State: string(state), Limit: 200})
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, page.Runs...)
+			}
+			return out, nil
+		}})
 	rows.Subscribe(func(e []wire.Event) {
 		if alertBook.Apply(e) {
 			alertReporter.Kick()
@@ -488,10 +504,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now)
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
-	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
-	if err != nil {
-		return nil, err
-	}
 	verifyTools := verify.NewToolchains(verify.ExecRun)
 	verifyTools.Log = c.log
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
