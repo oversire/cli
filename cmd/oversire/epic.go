@@ -50,6 +50,7 @@ const projectUsage = `usage:
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
   oversire project artifacts [P] [--to mac|claude:<name>|none] [--json]
+  oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
 review with no change flag shows how this project reviews code. With no project, it takes the project of the working folder. --base REPO= clears a base.
 links with no change flag shows the Links card: the GitHub links (an org or owner/repo), the workspace folder and the branch name template.
@@ -58,6 +59,7 @@ settings changes the project in its tracker. A missing flag keeps the value. The
 --patch-file takes a JSON object with the keys of ProjectSettingsPatch: name, description, logo, lead, defaultAssignee, visibility, features and newLabels. A flag wins over the file.
 artifacts with no --to shows where the new artifacts of the project go. --to sets the target: This Mac or a defined account of Claude (claude:<name>); none goes back to This Mac.
 The old artifacts stay: run oversire artifact move --project P --to T to move them.
+runbooks with no change flag shows the Plan and Ship runbooks of the project. A change flag sets that value; default sends an empty value.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 // appCallTimeout is longer than the open of the app (appopen.Wait) plus the wait of the daemon (appcall.Wait),
@@ -319,7 +321,7 @@ func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
 // labelColor is a hex color of a new label.
 var labelColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts>`.
+// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts|runbooks>`.
 func (c *cli) project(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(projectUsage)}
@@ -330,6 +332,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	}
 	if sub == "links" {
 		return c.projectLinks(ctx, args[1:])
+	}
+	if sub == "runbooks" {
+		return c.projectRunbooks(ctx, args[1:])
 	}
 	if sub == "settings" {
 		return c.projectSettings(ctx, args[1:])
@@ -902,6 +907,8 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        change the name, description, lead or default assignee of the project
   oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
+  oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
+                                                       show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
 `
 
 func init() {

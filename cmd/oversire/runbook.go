@@ -408,7 +408,7 @@ const runbookHelp = `  oversire runbook ls                                  list
   oversire runbook create --file F|-                   make a runbook from a JSON file
   oversire runbook update ID --file F|- | --patch-file F|-
                                                        change a runbook
-  oversire runbook default PROJECT ID                  set the runbook that a start in the project uses
+  oversire runbook default PROJECT ID                  set the runbook that a project ships with
   oversire runbook undo                                undo the last runbook change
   oversire runbook rm ID                               delete a runbook (only a human runs it)
   oversire runbook start KEY [--runbook ID] [--at STEP]

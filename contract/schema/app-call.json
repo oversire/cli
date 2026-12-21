@@ -236,6 +236,19 @@
       "required": ["project", "github", "missing"],
       "additionalProperties": false
     },
+    "ProjectRunbooks": {
+      "description": "The data of the app calls project.runbooks and project.setRunbooks (OVERSIRE-1079): the runbooks of a project. plan and ship are runbook ids: the runbook that plans an item of the project and the runbook that ships it. A missing plan, ship or agent is the default of the app. noSpec is the rule for an item with no spec: plan (plan it first) or hold.",
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "minLength": 1 },
+        "plan": { "description": "The id of the runbook that plans an item.", "type": "string", "minLength": 1 },
+        "ship": { "description": "The id of the runbook that ships an item.", "type": "string", "minLength": 1 },
+        "noSpec": { "description": "What happens to an item with no spec: plan it first, or hold it.", "enum": ["plan", "hold"] },
+        "agent": { "description": "The agent of one session of the project.", "type": "string", "minLength": 1 }
+      },
+      "required": ["project", "noSpec"],
+      "additionalProperties": false
+    },
     "ProjectReview": {
       "description": "The data of the app call project.review and the args of project.setReview (OVERSIRE-615). mode is the setting: auto, local or pr. effective is what applies to the folder of the call: local, pr, or unknown when the app cannot tell. detected says why auto chose it. repos lists the repos of the workspace folder with the base branch of the setting and the GitHub default. line is the text of \"This session\" in the ticket skill. The app renders it and the CLI prints it as it is.",
       "type": "object",
