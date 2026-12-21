@@ -5671,6 +5671,53 @@
       }
     },
     {
+      "kind": "artifact.session.linked",
+      "domain": "tracker",
+      "actorTypes": [
+        "agent",
+        "human"
+      ],
+      "private": false,
+      "summary": "the artifact and the session that it links to, or the end of the link",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the artifact.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}-[0-9a-z]{4}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "session": {
+            "description": "The id of the session in the book, or the harness session id. Absent for a clear.",
+            "type": "string",
+            "minLength": 1
+          },
+          "harness": {
+            "description": "The harness of the session. Absent for a clear.",
+            "type": "string",
+            "minLength": 1
+          },
+          "previous": {
+            "description": "The session of the link that this link replaced.",
+            "type": "string",
+            "minLength": 1
+          },
+          "cause": {
+            "description": "How the link came. wait: a feedback wait moved the link.",
+            "enum": ["new", "put", "pull", "here", "set", "clear", "web", "app", "wait"]
+          },
+          "version": {
+            "description": "The latest version of the artifact at the link.",
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "cause"]
+      }
+    },
+    {
       "kind": "session.limited",
       "domain": "system",
       "actorTypes": [

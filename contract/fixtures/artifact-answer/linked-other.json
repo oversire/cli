@@ -1,0 +1,71 @@
+{
+  "artifact": {
+    "comments": 2,
+    "copy": {
+      "at": "2026-12-18T12:00:00Z",
+      "state": "published",
+      "target": "mac",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+      "version": 5
+    },
+    "id": "ui-preview-7k2q",
+    "kind": "html",
+    "latest": 5,
+    "live": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "machine": "mbp",
+    "name": "ui-preview",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/5",
+    "project": "ACME",
+    "session": {
+      "by": "claude",
+      "cause": "put",
+      "linkedAt": "2026-12-18T12:05:00Z",
+      "session": {
+        "folder": "/Users/dev/code/oversire/.wt/oversire-241",
+        "harness": "claude",
+        "harnessSession": "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f",
+        "id": "tab-1:leaf-1",
+        "lastTurn": "2026-12-18T12:20:00Z",
+        "machine": "mbp",
+        "runtime": "orca",
+        "title": "Add the daemon schema to the contract."
+      },
+      "state": "live"
+    },
+    "target": "mac",
+    "tickets": [
+      "ACME-142"
+    ],
+    "tier": "A",
+    "title": "UI preview",
+    "updatedAt": "2026-12-18T12:20:00Z",
+    "uses": [
+      "trebi.use"
+    ]
+  },
+  "next": {
+    "link": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "next": "done"
+  },
+  "sessionLink": {
+    "link": {
+      "by": "claude",
+      "cause": "put",
+      "linkedAt": "2026-12-18T12:05:00Z",
+      "session": {
+        "folder": "/Users/dev/code/oversire/.wt/oversire-241",
+        "harness": "claude",
+        "harnessSession": "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f",
+        "id": "tab-1:leaf-1",
+        "lastTurn": "2026-12-18T12:20:00Z",
+        "machine": "mbp",
+        "runtime": "orca",
+        "title": "Add the daemon schema to the contract."
+      },
+      "state": "live"
+    },
+    "result": "other"
+  },
+  "version": 5
+}

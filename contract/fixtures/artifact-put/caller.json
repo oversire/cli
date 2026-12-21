@@ -1,0 +1,17 @@
+{
+  "agent": "claude",
+  "caller": {
+    "harness": "claude",
+    "harnessSession": "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f",
+    "paneKey": "p-7"
+  },
+  "dir": "/Users/fritz/Projects/acme/out",
+  "harness": "claude",
+  "name": "ui-preview",
+  "project": "ACME",
+  "session": "s1",
+  "tickets": [
+    "ACME-142"
+  ],
+  "to": "mac"
+}
