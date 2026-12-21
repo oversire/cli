@@ -220,6 +220,7 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 		agentOf(wire.ArtifactPut{Harness: in.Harness}), "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", name, v.N, firstTicket(rec), rec.Tier),
 		map[string]any{"id": rec.ID, "name": name, "version": v.N, "target": target, "tier": rec.Tier})
 	s.changed(rec)
+	s.pushTimeline(rec)
 	if err := os.RemoveAll(dir); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}

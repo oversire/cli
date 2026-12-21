@@ -477,16 +477,26 @@ func TestDraftCommentsOff(t *testing.T) {
 	}
 }
 
-func TestRowLiveOnlyWithDraft(t *testing.T) {
+func TestRowLiveIsStableLink(t *testing.T) {
 	e := newEnv(t, 0)
 	// A record with no draft folder has no live link.
 	if err := e.svc.book.Put(Record{ID: "orphan-7k2q", Name: "orphan", Target: "mac", UpdatedAt: time.Now().UTC(), LinkToken: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	rec, _ := e.svc.book.Get("orphan-7k2q")
-	row := e.svc.row(rec)
-	if row.Live != "" || row.Draft != nil {
-		t.Fatalf("row %+v", row)
+	orphan, err := e.svc.Detail("orphan")
+	if err != nil || orphan.Artifact.Live != "" || orphan.Artifact.Draft != nil {
+		t.Fatalf("%v row %+v", err, orphan.Artifact)
+	}
+	// The draft gives the stable link, with no version and with one.
+	out := newArtifact(t, e, "with-draft")
+	stable := webBase + "/artifacts/" + rec(t, e, out).LinkToken
+	if out.Live != stable || strings.HasSuffix(out.Live, "/live") {
+		t.Fatalf("live %q", out.Live)
+	}
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
+	if got := e.svc.List(Filter{}).Artifacts; len(got) != 2 || got[0].ID != out.Artifact.ID || got[0].Live != stable || got[0].Local != stable {
+		t.Fatalf("rows %+v", got)
 	}
 }
 

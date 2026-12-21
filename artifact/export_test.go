@@ -126,13 +126,13 @@ func TestExportPagePDF(t *testing.T) {
 }
 
 // TestExportVersionAndRef: --version picks one saved version, the name has its number, and an unknown version or
-// artifact gives NotFound.
+// artifact gives NotFound. The second put changes the page, so it makes v2.
 func TestExportVersionAndRef(t *testing.T) {
 	e := newEnv(t, 0)
 	e.renderer()
 	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), Name: "two"})
 	r, _ := e.svc.book.ByName("two")
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), ID: r.ID})
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	file, err := e.svc.Export(context.Background(), "two", wire.ArtifactExport{Format: wire.ArtifactExportPNG, Version: 1}, Actor{Type: wire.ActorHuman, Name: "you", Via: "cli"})
 	if err != nil || file.Name != "two-v1.png" || file.MIME != "image/png" {
 		t.Fatalf("%v %+v", err, file)
@@ -380,7 +380,7 @@ func TestServePageHeaderConfig(t *testing.T) {
 	e := newEnv(t, 0)
 	putPage(t, e, "two")
 	r, _ := e.svc.book.ByName("two")
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), ID: r.ID})
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: r.ID})
 	token := r.LinkToken
 	get := func(path string) string {
 		w := httptest.NewRecorder()

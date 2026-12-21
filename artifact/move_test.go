@@ -208,8 +208,8 @@ func TestPutAfterMoveFollowsNewTarget(t *testing.T) {
 	if _, err := e.svc.Move(context.Background(), wire.ArtifactMove{ID: "ui-preview", To: "claude:btd"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	// Rule 2: the target of the existing copy, so the put follows the move.
-	again := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
+	// Rule 2: the target of the existing copy, so the put follows the move. The page changes, so the put makes v2.
+	again := e.put(wire.ArtifactPut{Tickets: []string{"ACME-142"}, Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>v2</p>"}), Name: "ui-preview"})
 	if again.Artifact.Target != "claude:btd" || again.Artifact.Copy.State != wire.ArtifactWaiting || again.Next.Next != "waiting" || again.Version != 2 {
 		t.Fatalf("again %+v", again)
 	}

@@ -278,12 +278,12 @@ func TestShareRevokedStops(t *testing.T) {
 }
 
 // TestShareLatestFollowsVersions: a latest share shows the new version after a put; a share of
-// one version stays on it.
+// one version stays on it. Each put changes the page, so each one makes a version.
 func TestShareLatestFollowsVersions(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
 	rec, _ := e.svc.book.ByName("ui-preview")
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), ID: rec.ID})
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p>"}), ID: rec.ID})
 	ctx := context.Background()
 	latest, _, err := e.svc.MakeShareLink(ctx, "ui-preview", wire.ArtifactShareNew{}, human)
 	if err != nil {
@@ -296,7 +296,7 @@ func TestShareLatestFollowsVersions(t *testing.T) {
 	if cfg := configOf(t, get(t, e, latest.URL).Body.String()); cfg.N != 2 {
 		t.Fatalf("latest shows v%d", cfg.N)
 	}
-	e.put(wire.ArtifactPut{Dir: bundle(t, pageFiles), ID: rec.ID})
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML + "<p>two</p><p>three</p>"}), ID: rec.ID})
 	if cfg := configOf(t, get(t, e, latest.URL).Body.String()); cfg.N != 3 {
 		t.Fatalf("latest shows v%d after v3", cfg.N)
 	}

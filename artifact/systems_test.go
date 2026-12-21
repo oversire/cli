@@ -128,6 +128,8 @@ func TestPutSystemRefusesMissingTokens(t *testing.T) {
 func TestPutKeepsSystemKind(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := designSystem(t, e, "acme-ds")
+	// The second put changes a file, so it makes v2.
+	draftWrite(t, e.svc.draftDir(rec.ID), "README.md", "# acme-ds\n\nSecond version.\n")
 	ans := e.put(wire.ArtifactPut{ID: rec.ID, Agent: "claude"})
 	if ans.Version != 2 || ans.Artifact.Kind != "design-system" {
 		t.Fatalf("second put: %+v", ans.Artifact)

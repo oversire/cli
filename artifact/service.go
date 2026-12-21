@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +86,7 @@ type Service struct {
 	shares      *ShareBook
 	targetsPath string
 	hubs        *liveHubs
+	sums        *treeSums
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -124,7 +127,7 @@ func NewService(d Deps) (*Service, error) {
 	s := &Service{
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
-		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(),
+		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
 		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),
 		renderWait: d.RenderWait,
@@ -214,8 +217,9 @@ func (s *Service) dropTrebi() error {
 }
 
 // Put stores the folder of in as a new version of the artifact, picks the target, publishes,
-// writes the tracker link and the events, and answers what the agent does next. A refusal keeps
-// the version. Errors: server.Refuse for a bad key, name, folder or size; the error of Check
+// writes the tracker link and the events, and answers what the agent does next. A put with no
+// change makes no version and writes no event: the answer says Unchanged. A refusal keeps the
+// version. Errors: server.Refuse for a bad key, name, folder or size; the error of Check
 // when the folder is not a bundle (nothing is stored); a store error.
 func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAnswer, error) {
 	if in.To != "" {
@@ -271,46 +275,67 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	if rec.Copies == nil {
 		rec.Copies = map[string]wire.ArtifactCopy{}
 	}
-	v, err := s.store.Put(ctx, rec.ID, os.DirFS(in.Dir))
-	if err != nil {
-		return wire.ArtifactAnswer{}, err
-	}
-	if from == "dir" {
-		if err := s.replaceDraft(rec.ID, v.N); err != nil {
-			return wire.ArtifactAnswer{}, err
+	// The files are the ones of the newest version: no new version. A read error stores, to be safe.
+	unchanged := false
+	if len(rec.Versions) > 0 {
+		if changed, err := s.changedSince(rec, in.Dir); err == nil && len(changed) == 0 {
+			unchanged = true
 		}
 	}
 	now := s.now().UTC()
-	ver := wire.ArtifactVersion{N: v.N, At: now, By: byOf(in), Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier)}
-	ver.Local = s.versionLink(rec.LinkToken, v.N)
-	rec.Versions = append(rec.Versions, ver)
-	sort.Slice(rec.Versions, func(i, j int) bool { return rec.Versions[i].N > rec.Versions[j].N })
+	n := latestVersion(rec)
+	if !unchanged {
+		v, err := s.store.Put(ctx, rec.ID, os.DirFS(in.Dir))
+		if err != nil {
+			return wire.ArtifactAnswer{}, err
+		}
+		n = v.N
+		ver := wire.ArtifactVersion{N: v.N, At: now, By: byOf(in), Files: rep.Files, Bytes: rep.Bytes, Tier: string(rep.Tier)}
+		ver.Local = s.versionLink(rec.LinkToken, v.N)
+		rec.Versions = append(rec.Versions, ver)
+		slices.SortFunc(rec.Versions, func(a, b wire.ArtifactVersion) int { return cmp.Compare(b.N, a.N) })
+		rec.takeReport(v, rep)
+	}
+	if from == "dir" {
+		if err := s.replaceDraft(rec.ID, n); err != nil {
+			return wire.ArtifactAnswer{}, err
+		}
+	}
 	rec.Tickets = tickets
 	if in.Project != "" {
 		rec.Project = in.Project
 	} else if rec.Project == "" && len(tickets) > 0 {
 		rec.Project = ProjectOf(tickets[0])
 	}
-	if rec.Kind != KindDesignSystem {
-		rec.Kind = kindOf(v, rep)
-	}
-	rec.Tier = string(rep.Tier)
-	rec.Uses = rep.Uses
-	rec.Capabilities = capabilityNames(rep.Capabilities)
-	rec.Design = rep.Design
 	rec.UpdatedAt = now
 	old := rec.Target
 	target, _ := Pick(in.To, old, s.targets.Projects[rec.Project])
 	fit, reason := FitOf(rep, target)
-	copy := wire.ArtifactCopy{Target: target, Version: v.N, At: now}
 	next := wire.ArtifactNext{Next: "done"}
+	if unchanged && fit != FitRefused {
+		if copy := rec.Copies[target]; copy.State == wire.ArtifactPublished && copy.Version == n {
+			// A plain repeat: the copy is published and holds the newest version, so nothing is
+			// published again and no event is written. A ticket without its link still gets it.
+			rec.Target = target
+			s.linkTicket(ctx, &rec, target, s.trackerURL(rec, target), in.Agent)
+			if err := s.book.Put(rec); err != nil {
+				return wire.ArtifactAnswer{}, err
+			}
+			s.changed(rec)
+			return wire.ArtifactAnswer{
+				Artifact: s.row(rec), Version: n, Next: wire.ArtifactNext{Next: "done", Link: s.trackerURL(rec, target)},
+				Warnings: rep.Warnings, Unchanged: true,
+			}, nil
+		}
+	}
+	copy := wire.ArtifactCopy{Target: target, Version: n, At: now}
 	switch {
 	case fit == FitRefused:
 		copy.State = wire.ArtifactRefused
 		copy.Reason = reason
 		next = wire.ArtifactNext{Next: "refused", Reason: reason}
 	case target == "mac":
-		copy = s.publishMac(&rec, v.N)
+		copy = s.publishMac(&rec, n)
 		if fit == FitPartial {
 			copy.Reason = reason
 		}
@@ -324,7 +349,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 			next = wire.ArtifactNext{Next: "refused", Reason: copy.Reason}
 			break
 		}
-		copy, next, err = s.offerClaude(ctx, &rec, v.N, account, fit, in)
+		copy, next, err = s.offerClaude(ctx, &rec, n, account, fit, in)
 		if err != nil {
 			return wire.ArtifactAnswer{}, err
 		}
@@ -351,12 +376,30 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
-	s.event(ctx, rec, in, "artifact.saved", wire.ActorAgent, agentOf(in), "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", rec.Name, v.N, firstTicket(rec), rec.Tier), map[string]any{
-		"id": rec.ID, "name": rec.Name, "version": v.N, "target": target, "tier": rec.Tier, "from": from,
-	})
+	if !unchanged {
+		s.event(ctx, rec, in, "artifact.saved", wire.ActorAgent, agentOf(in), "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", rec.Name, n, firstTicket(rec), rec.Tier), map[string]any{
+			"id": rec.ID, "name": rec.Name, "version": n, "target": target, "tier": rec.Tier, "from": from,
+		})
+	}
 	s.publishEvent(ctx, in, rec, rec.Tier, copy, reason)
 	s.changed(rec)
-	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: next, Warnings: rep.Warnings}, nil
+	if !unchanged {
+		s.pushTimeline(rec)
+	}
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: n, Next: next, Warnings: rep.Warnings, Unchanged: unchanged}, nil
+}
+
+// takeReport makes the record describe its newest version from the report of the check of
+// that version: the kind, the tier, the host capabilities and the Design mark. A design system
+// keeps its kind.
+func (rec *Record) takeReport(v artifacts.Version, rep artifacts.Report) {
+	if rec.Kind != KindDesignSystem {
+		rec.Kind = kindOf(v, rep)
+	}
+	rec.Tier = string(rep.Tier)
+	rec.Uses = rep.Uses
+	rec.Capabilities = capabilityNames(rep.Capabilities)
+	rec.Design = rep.Design
 }
 
 // recordForPut picks the record of a put: in.ID (NotFound when unknown), else the record with
@@ -709,7 +752,8 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 	}
 	row.Draft = s.draftInfo(rec.ID)
 	if s.hasDraft(rec.ID) {
-		row.Live = s.liveLink(rec)
+		// The stable link shows the newest state, so it is also the link of the draft.
+		row.Live = s.stableLocal(rec)
 	}
 	return row
 }

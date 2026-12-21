@@ -304,6 +304,89 @@ func TestPutStoresVersionsInOrder(t *testing.T) {
 	}
 }
 
+func TestPutWithNoChangeMakesNoVersion(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "same-draft")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
+	first := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
+	before := len(e.events.rows)
+	second := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
+	if first.Version != 1 || first.Unchanged || second.Version != 1 || !second.Unchanged {
+		t.Fatalf("%+v %+v", first, second)
+	}
+	if second.Next.Next != "done" || second.Next.Link != first.Next.Link || second.Artifact.Latest != 1 || second.Artifact.Copy.Version != 1 {
+		t.Fatalf("second %+v", second)
+	}
+	if got, _ := e.svc.Detail(out.Artifact.ID); len(got.Versions) != 1 {
+		t.Fatalf("versions %+v", got.Versions)
+	}
+	if len(e.events.of("artifact.saved")) != 1 || len(e.events.rows) != before {
+		t.Fatalf("the second put wrote an event: %+v", e.events.rows)
+	}
+	// An edit makes v2 as before.
+	draftWrite(t, out.Draft, "index.html", plainHTML+"<p>An edit.</p>")
+	if third := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"}); third.Version != 2 || third.Unchanged {
+		t.Fatalf("third %+v", third)
+	}
+}
+
+// TestPutDirWithNoChangeMakesNoVersion: the same with a folder. The draft still gets the files
+// of the newest version.
+func TestPutDirWithNoChangeMakesNoVersion(t *testing.T) {
+	e := newEnv(t, 0)
+	out := newArtifact(t, e, "same-folder")
+	dir := bundle(t, map[string]string{"index.html": plainHTML})
+	if first := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Dir: dir, Agent: "claude"}); first.Version != 1 {
+		t.Fatalf("first %+v", first)
+	}
+	if err := os.RemoveAll(out.Draft); err != nil {
+		t.Fatal(err)
+	}
+	second := e.put(wire.ArtifactPut{ID: out.Artifact.ID, Dir: dir, Agent: "claude"})
+	if second.Version != 1 || !second.Unchanged || second.Next.Next != "done" {
+		t.Fatalf("second %+v", second)
+	}
+	if raw, err := os.ReadFile(filepath.Join(out.Draft, "index.html")); err != nil || string(raw) != plainHTML {
+		t.Fatalf("the draft lost the files of the newest version: %q %v", raw, err)
+	}
+	if rows := e.events.of("artifact.saved"); len(rows) != 1 {
+		t.Fatalf("saved rows %+v", rows)
+	}
+}
+
+// TestUnchangedPutKeepsPublishedCopy: a put with no change writes no publish event when the copy
+// is published and holds the newest version. A refused copy is published again, so a retry
+// still works.
+func TestUnchangedPutKeepsPublishedCopy(t *testing.T) {
+	e := newEnv(t, 0)
+	dir := bundle(t, map[string]string{"index.html": plainHTML})
+	e.put(wire.ArtifactPut{Dir: dir, Name: "plain", Tickets: []string{"ACME-142"}})
+	before := len(e.events.rows)
+	again := e.put(wire.ArtifactPut{Dir: dir, Name: "plain", Tickets: []string{"ACME-142"}})
+	if !again.Unchanged || again.Next.Next != "done" || again.Next.Link != again.Artifact.Local || again.Artifact.Copy.State != wire.ArtifactPublished {
+		t.Fatalf("again %+v", again)
+	}
+	if len(e.events.rows) != before {
+		t.Fatalf("the plain repeat wrote an event: %+v", e.events.rows)
+	}
+	if links := e.app.links(); len(links) != 1 {
+		t.Fatalf("the plain repeat wrote the link of the ticket again: %+v", links)
+	}
+	// A refused copy is published again: the retry answers refused and writes artifact.refused.
+	bad := bundle(t, map[string]string{"index.html": claudeHTML})
+	e.put(wire.ArtifactPut{Dir: bad, Name: "refused-page"})
+	retry := e.put(wire.ArtifactPut{Dir: bad, Name: "refused-page"})
+	if !retry.Unchanged || retry.Version != 1 || retry.Next.Next != "refused" || retry.Artifact.Copy.State != wire.ArtifactRefused {
+		t.Fatalf("retry %+v", retry)
+	}
+	if n := len(e.events.of("artifact.refused")); n != 2 {
+		t.Fatalf("refused rows %d", n)
+	}
+	if got, err := e.svc.Detail("refused-page"); err != nil || len(got.Versions) != 1 {
+		t.Fatalf("%v versions %+v", err, got.Versions)
+	}
+}
+
 func TestPutRefusedKeepsTheVersion(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, To: "mac"})

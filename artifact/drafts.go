@@ -214,16 +214,9 @@ func (s *Service) draftInfo(id string) *wire.ArtifactDraft {
 	return out
 }
 
-// liveLink gives the URL that shows the draft of an artifact while the agent writes into it.
-func (s *Service) liveLink(rec Record) string {
-	if rec.LinkToken == "" {
-		return ""
-	}
-	return s.web() + "/artifacts/" + rec.LinkToken + "/live"
-}
-
-// New makes an artifact, its draft folder and its link token. With a kind, Scaffold writes the
-// starter files of that kind into the draft. It writes artifact.created and sends the frame.
+// New makes an artifact, its draft folder and its link token. Live is the stable link, which
+// shows the newest state. With a kind, Scaffold writes the starter files of that kind into the
+// draft. It writes artifact.created and sends the frame.
 // Errors: Conflict for a taken name; Invalid for a bad or reserved name, a bad ticket or an
 // unknown kind; I/O errors.
 func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCreated, error) {
@@ -308,7 +301,7 @@ func (s *Service) New(ctx context.Context, in wire.ArtifactNew) (wire.ArtifactCr
 		rec = updated
 	}
 	s.changed(rec)
-	return wire.ArtifactCreated{Artifact: s.row(rec), Draft: dir, Live: s.liveLink(rec)}, nil
+	return wire.ArtifactCreated{Artifact: s.row(rec), Draft: dir, Live: s.stableLocal(rec)}, nil
 }
 
 // putRef gives the reference that a put without a folder names: the id, else the name.
