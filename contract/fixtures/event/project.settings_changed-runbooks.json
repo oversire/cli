@@ -1,0 +1,20 @@
+{
+  "seq": 252,
+  "id": "app:mbp:-:settings:1795014300000",
+  "at": "2026-11-18T14:25:00Z",
+  "seenAt": "2026-11-18T14:25:01Z",
+  "kind": "project.settings_changed",
+  "project": "car",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude s1",
+  "via": "cli@mbp",
+  "summary": "Settings of CAR changed: planRunbook, shipRunbook",
+  "payload": {
+    "project": "CAR",
+    "fields": [
+      "planRunbook",
+      "shipRunbook"
+    ]
+  }
+}

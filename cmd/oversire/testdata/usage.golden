@@ -51,6 +51,8 @@ Usage:
                                                        show or set the GitHub links, workspace folder and branch template
   oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
+  oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
+                                                       show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items (the app on this Mac runs each item command)
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers

@@ -1,0 +1,7 @@
+{
+  "project": "CAR",
+  "plan": "plan",
+  "ship": "ship-fast",
+  "noSpec": "hold",
+  "agent": "claude-sonnet"
+}

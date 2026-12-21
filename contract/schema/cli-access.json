@@ -699,6 +699,11 @@
     },
     {
       "cli": "allowed",
+      "id": "project.runbooks",
+      "kind": "read"
+    },
+    {
+      "cli": "allowed",
       "id": "project.setArtifacts",
       "kind": "change"
     },
@@ -715,6 +720,11 @@
     {
       "cli": "allowed",
       "id": "project.setReview",
+      "kind": "change"
+    },
+    {
+      "cli": "allowed",
+      "id": "project.setRunbooks",
       "kind": "change"
     },
     {
