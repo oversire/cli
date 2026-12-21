@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -181,6 +182,7 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	fs.Var(&wraps, "wrap", "")
 	fs.Var(&unwraps, "unwrap", "")
 	prepare := fs.String("prepare", "", "")
+	oses := fs.String("os", "", "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := workerParse(fs, args)
 	if err != nil || len(pos) > 0 {
@@ -191,9 +193,9 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	default:
 		return verifyUsageErr()
 	}
-	prepareSet := false
-	fs.Visit(func(f *flag.Flag) { prepareSet = prepareSet || f.Name == "prepare" })
-	if prepareSet && strings.TrimSpace(*prepare) == "" {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["prepare"] && strings.TrimSpace(*prepare) == "" || set["os"] && strings.TrimSpace(*oses) == "" {
 		return verifyUsageErr()
 	}
 	if wraps, err = c.repoRelatives(ctx, wraps); err != nil {
@@ -215,16 +217,17 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if err := cl.call(ctx, http.MethodGet, path, 0, nil, &s); err != nil {
 		return err
 	}
-	changed := false
-	fs.Visit(func(*flag.Flag) { changed = true })
-	if changed {
+	if len(set) > 0 {
 		if err := applyRepoFlags(&s, repoFlags{push: wire.VerifyPushCheck(*push), covers: covers, uncovers: uncovers, envs: envs, links: links,
-			pins: pins, unpins: unpins, wraps: wraps, unwraps: unwraps, prepare: strings.TrimSpace(*prepare)}); err != nil {
+			pins: pins, unpins: unpins, wraps: wraps, unwraps: unwraps, prepare: strings.TrimSpace(*prepare), os: strings.TrimSpace(*oses)}); err != nil {
 			return &exitError{exitVerifyUsage, err}
 		}
 		if err := cl.call(ctx, http.MethodPut, path, 0, s, &s); err != nil {
 			return err
 		}
+	}
+	if here := wire.VerifyOSName(runtime.GOOS); set["os"] && len(s.OS) > 0 && !slices.Contains(s.OS, here) {
+		fmt.Fprintf(c.stderr(), "Note: this machine (%s) is not in the list. Verify refuses its test runs.\n", here)
 	}
 	if *asJSON {
 		return c.ciJSON(s)
@@ -253,6 +256,9 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 	if len(s.Pins) > 0 {
 		fmt.Fprintf(c.out, "  pins %s\n", strings.Join(s.Pins, ", "))
 	}
+	if len(s.OS) > 0 {
+		fmt.Fprintf(c.out, "  os %s\n", strings.Join(s.OS, ", "))
+	}
 	if len(s.Wrappers) > 0 {
 		fmt.Fprintf(c.out, "  wrappers %s\n", strings.Join(s.Wrappers, ", "))
 	}
@@ -263,12 +269,13 @@ func (c *cli) verifyRepo(ctx context.Context, args []string) error {
 type repoFlags struct {
 	push                                                        wire.VerifyPushCheck
 	covers, uncovers, envs, links, pins, unpins, wraps, unwraps []string
-	prepare                                                     string
+	prepare, os                                                 string
 }
 
 // applyRepoFlags changes s. --cover JOB=[DIR:]CMD adds a command to a job, --uncover JOB removes the job,
 // --env and --link replace their lists, and "--link none" clears the links. --prepare sets the prepare command, and "none" clears it.
 // --pin TOOL@VERSION sets the pin of a tool, --unpin TOOL removes it, and "--pin none" clears the pins.
+// --os LIST sets the system list, and "none" clears it.
 // --wrap PATH adds a test script (paths are from the repo root), "--wrap none" clears the list, and --unwrap PATH removes a script.
 func applyRepoFlags(s *wire.VerifyRepoSettings, f repoFlags) error {
 	if f.push != "" {
@@ -309,6 +316,17 @@ func applyRepoFlags(s *wire.VerifyRepoSettings, f repoFlags) error {
 		s.Prepare = ""
 	default:
 		s.Prepare = f.prepare
+	}
+	switch f.os {
+	case "":
+	case "none":
+		s.OS = nil
+	default:
+		oses, err := wire.ParseVerifyOS(strings.Split(f.os, ","))
+		if err != nil {
+			return err
+		}
+		s.OS = oses
 	}
 	pins, err := applyPins(s.Pins, f.pins, f.unpins)
 	if err != nil {

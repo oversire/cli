@@ -17,5 +17,9 @@
     "oversire/oversire"
   ],
   "runOn": "mini",
+  "os": [
+    "linux",
+    "mac"
+  ],
   "updatedAt": "2026-12-03T09:00:00Z"
 }

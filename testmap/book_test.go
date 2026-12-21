@@ -226,3 +226,24 @@ func TestPutSettingsWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBookSettingsOS(t *testing.T) {
+	b := openBook(t)
+	for _, c := range []struct {
+		name     string
+		os, want []string
+		bad      bool
+	}{
+		{"any", []string{"any"}, []string{"linux", "mac", "windows"}, false},
+		{"order and duplicates", []string{"mac", "linux", "mac"}, []string{"linux", "mac"}, false},
+		{"empty", []string{}, nil, false},
+		{"unknown", []string{"mac", "bsd"}, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := b.PutSettings(wire.VerifyRepoSettings{Repo: "o/m", OS: c.os}, human)
+			if errors.Is(err, ErrInvalid) != c.bad || !c.bad && (err != nil || !slices.Equal(got.OS, c.want)) {
+				t.Fatalf("%v %v", got.OS, err)
+			}
+		})
+	}
+}

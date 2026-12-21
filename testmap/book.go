@@ -492,12 +492,16 @@ func (b *Book) PutSettings(s wire.VerifyRepoSettings, _ Actor) (wire.VerifyRepoS
 			}
 		}
 	}
+	oses, err := wire.ParseVerifyOS(s.OS)
+	if err != nil {
+		return s, fmt.Errorf("%w %s", ErrInvalid, err)
+	}
+	s.OS = oses
 	for _, l := range s.Links {
 		if !validLink(l) {
 			return s, fmt.Errorf("%w The link %q is not owner/name or a path such as ../name.", ErrInvalid, l)
 		}
 	}
-	var err error
 	if s.Pins, err = normalizePins(s.Pins); err != nil {
 		return s, fmt.Errorf("%w %s", ErrInvalid, err)
 	}

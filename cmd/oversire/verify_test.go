@@ -559,6 +559,18 @@ func TestVerifyBrokenErrorNamesEscape(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "broker down") || !strings.Contains(err.Error(), "ask the user") {
 		t.Fatalf("err %v", err)
 	}
+	// A refusal of the repo settings is not a broken Verify.
+	c, _, _ = verifyCLI(t)
+	refuse := http.NewServeMux()
+	refuse.HandleFunc("POST /v1/verify/runs", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"only on linux"}`, http.StatusConflict)
+	})
+	held := httptest.NewServer(refuse)
+	t.Cleanup(held.Close)
+	setDaemonPort(t, c, held.Listener.Addr().(*net.TCPAddr).Port)
+	if err := c.verify(context.Background(), []string{"--", "x"}); err == nil || err.Error() != "only on linux" {
+		t.Fatalf("err %v", err)
+	}
 	// A failed command is the result of the command: no text about the escape.
 	c, _, _ = verifyCLI(t)
 	f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},

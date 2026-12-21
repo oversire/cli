@@ -69,6 +69,26 @@ func TestPostRefusesBadInput(t *testing.T) {
 	}
 }
 
+func TestRequestOSNotListed(t *testing.T) {
+	r := newRig(t, nil)
+	here, other := osPair()
+	r.b.keyer.Settings = func(context.Context, string) wire.VerifyRepoSettings {
+		return wire.VerifyRepoSettings{OS: []string{other}}
+	}
+	body, _ := json.Marshal(r.req("go", "test"))
+	w := r.serve(t, loopback, "POST", "/v1/verify/runs", string(body))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "only on "+other+". This machine is "+here+".") {
+		t.Fatalf("post %d %s", w.Code, w.Body)
+	}
+	if page, err := r.b.List(context.Background(), ListQuery{}); err != nil || len(page.Runs) != 0 || len(r.runner.specs) != 0 {
+		t.Fatalf("runs %+v %v, commands %d", page.Runs, err, len(r.runner.specs))
+	}
+	a := r.request(t, r.req("go", "build"))
+	if run := r.finish(t, a.Run.ID); run.State != wire.VerifyPassed {
+		t.Fatalf("build %+v", run)
+	}
+}
+
 func TestListNoCommandForMembers(t *testing.T) {
 	r := newRig(t, nil)
 	a := r.request(t, r.req("go", "test", "-run", "Secret"))

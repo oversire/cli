@@ -30,6 +30,7 @@ import (
 const (
 	refKeep     = 24 * time.Hour
 	slotKeep    = 14 * 24 * time.Hour
+	refLockAge  = 10 * time.Minute
 	filesWait   = 2 * time.Minute // how long a run waits for its files
 	maxGitBody  = 4 << 30
 	maxRemoteIn = 1 << 20
@@ -260,7 +261,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !t.takes() {
-		server.WriteError(w, http.StatusConflict, "No free slot.")
+		server.WriteError(w, http.StatusConflict, errNoFreeSlot.Error())
 		return
 	}
 	if missing, _ := missingToolchains(t.b.Toolchains(r.Context()), run.Toolchains, t.b.Installs(r.Context())); len(missing) > 0 {
@@ -316,7 +317,7 @@ func (t *Target) remote(w http.ResponseWriter, r *http.Request) {
 	}
 	release, ok := t.b.queue.TryAcquire()
 	if !ok {
-		server.WriteError(w, http.StatusConflict, "No free slot.")
+		server.WriteError(w, http.StatusConflict, errNoFreeSlot.Error())
 		return
 	}
 	parts := []checkoutPart{{repo: owner + "/" + name, mirror: repo, path: cmp.Or(rem.Path, "."), head: rem.Head, base: rem.Base, baseHead: rem.BaseHead}}
@@ -404,7 +405,37 @@ func (t *Target) setBase(ctx context.Context, p checkoutPart) error {
 	unlock := t.lockMirror(p.mirror)
 	defer unlock()
 	for _, ref := range []string{"refs/heads/" + p.base, "refs/remotes/origin/" + p.base} {
+		if err := t.dropRefLock(p.mirror, ref, t.clock()); err != nil {
+			return err
+		}
 		if _, err := t.git.Run(ctx, p.mirror, nil, "update-ref", ref, p.baseHead); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropRefLock removes the lock of a ref that a dead git left. A young lock can be of a git gc that runs.
+func (t *Target) dropRefLock(mirror, ref string, now time.Time) error {
+	lock := filepath.Join(mirror, filepath.FromSlash(ref)+".lock")
+	st, err := os.Stat(lock)
+	if errors.Is(err, os.ErrNotExist) || err == nil && now.Sub(st.ModTime()) <= refLockAge {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.Remove(lock)
+}
+
+// dropSlotLocks removes the locks of the checkout in a slot. Only one run has the slot, so no live git holds them.
+func (t *Target) dropSlotLocks(ctx context.Context, slot string) error {
+	dir, err := t.git.Run(ctx, slot, nil, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"index.lock", "HEAD.lock"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -765,6 +796,9 @@ func (t *Target) checkout(ctx context.Context, repo, slot, head string) error {
 		defer unlock()
 		_, _ = t.git.Run(ctx, repo, nil, "worktree", "prune")
 		_, err := t.git.Run(ctx, repo, nil, "worktree", "add", "--detach", "--force", slot, head)
+		return err
+	}
+	if err := t.dropSlotLocks(ctx, slot); err != nil {
 		return err
 	}
 	if _, err := t.git.Run(ctx, slot, nil, "checkout", "--detach", "--force", "--quiet", head); err != nil {

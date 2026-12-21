@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -136,6 +137,55 @@ func TestKeySettingsPin(t *testing.T) {
 	empty, _ := settingsKeyer(t, &wire.VerifyRepoSettings{})
 	if input(t, empty, dir, nil).Key() != base.Key() {
 		t.Fatal("empty settings change the key")
+	}
+}
+
+// osPair gives the name of this system in a system list, and one other name.
+func osPair() (here, other string) {
+	here, other = wire.VerifyOSName(runtime.GOOS), "linux"
+	if here == "linux" {
+		other = "mac"
+	}
+	return here, other
+}
+
+func TestKeySettingsOS(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "go.mod", "module m\n\ngo 1.26\n\ntoolchain go1.26.5\n")
+	here, other := osPair()
+	both := []string{here, other}
+	slices.Sort(both)
+	platform, list := runtime.GOOS+"/"+runtime.GOARCH, strings.Join(both, ",")
+	pin := "go1.26.5 " + runtime.GOOS + " " + runtime.GOARCH
+	plain, _ := settingsKeyer(t, nil)
+	for _, c := range []struct {
+		name          string
+		os            []string
+		env           map[string]string
+		daemon, goPin string
+	}{
+		{"no list", nil, map[string]string{}, platform, pin},
+		{"this system and one other", both, map[string]string{}, list, "go1.26.5"},
+		{"only another system", []string{other}, map[string]string{}, platform, pin},
+		{"a build target", both, map[string]string{"GOOS": "plan9"}, list, "go1.26.5 plan9 " + runtime.GOARCH},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			k, _ := settingsKeyer(t, &wire.VerifyRepoSettings{OS: c.os})
+			in := input(t, k, dir, c.env)
+			got := byName(in.Toolchains)
+			if got["daemon"].Version != c.daemon || got["go"].Version != c.goPin {
+				t.Fatalf("toolchains %+v", in.Toolchains)
+			}
+			if same := in.Key() == input(t, plain, dir, c.env).Key(); same != (c.daemon == platform) {
+				t.Fatalf("same key as with no settings: %v", same)
+			}
+		})
+	}
+	// The key of a repo with no list must not change with a new release: the cached passes stay.
+	fixed := Input{Dir: ".", Argv: []string{"go", "test"}, Repo: "o/r", Tree: "t", Locks: map[string]string{}, Links: map[string]string{}, Env: map[string]string{}, Full: true,
+		Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: "linux/amd64"}, {Name: "go", Version: "go1.26.5 linux amd64", Source: "go.mod"}}}
+	if got := fixed.Key(); got != "c5880df63b95c6e0acd634537117c0182479762d6a88e149988791adf1bd3a60" {
+		t.Fatalf("key %s", got)
 	}
 }
 

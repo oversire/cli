@@ -80,7 +80,7 @@ func pickOrdered(t *testing.T, in Input, members map[string]*httptest.Server, or
 	}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	p.Timeout = 150 * time.Millisecond
-	return p.Pick(context.Background(), in, order, self)
+	return p.Pick(context.Background(), in, order, self, nil)
 }
 
 var goTool = []wire.VerifyToolchain{{Name: "go", Version: "1.24"}}
@@ -172,9 +172,17 @@ func TestPickSkipsStaleMembers(t *testing.T) {
 	g.addMember("mba", a.URL)
 	g.members[0].LastSeen = &time.Time{}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}); c.Machine != "" {
+	if c := p.Pick(context.Background(), Input{Repo: "o/r"}, nil, wire.VerifyLoad{}, nil); c.Machine != "" {
 		t.Fatal("a member that was not seen is skipped")
 	}
+}
+
+func daemonIn(version string) Input {
+	return Input{Repo: "o/r", Toolchains: []wire.VerifyToolchain{{Name: "daemon", Version: version}}}
+}
+
+func daemonLoad(version string) map[string]*wire.VerifyLoad {
+	return map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: daemonIn(version).Toolchains}}
 }
 
 func TestPickWhyNoMachine(t *testing.T) {
@@ -187,15 +195,19 @@ func TestPickWhyNoMachine(t *testing.T) {
 		in      Input
 		members map[string]*wire.VerifyLoad
 		want    string
+		fits    bool // mba gets the run
 	}{
-		{"no other member", in, nil, ""},
-		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs"},
-		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot"},
-		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0"},
-		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call"},
-		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist."},
-		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0"},
-		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, ""},
+		{"no other member", in, nil, "", false},
+		{"takeRemote off", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}}, "mba: does not take runs", false},
+		{"no free slot", in, map[string]*wire.VerifyLoad{"mba": {Slots: 2, Running: 1, Queued: 1, TakeRemote: true, Toolchains: node22}}, "mba: no free slot", false},
+		{"other toolchain", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: the toolchain differs: node v22.19.0", false},
+		{"no answer", in, map[string]*wire.VerifyLoad{"mba": nil}, "mba: no answer to the load call", false},
+		{"linked repos", missingLink(), map[string]*wire.VerifyLoad{"mba": ok}, "The link ../x does not exist.", false},
+		{"two notes", in, map[string]*wire.VerifyLoad{"mba": {Slots: 4, Toolchains: node22}, "mbc": {Slots: 4, TakeRemote: true, Toolchains: node25}}, "mba: does not take runs; mbc: the toolchain differs: node v22.19.0", false},
+		{"a member fits", in, map[string]*wire.VerifyLoad{"mba": ok}, "", true},
+		{"a listed system", daemonIn("linux,mac"), daemonLoad("linux/amd64"), "", true},
+		{"a system that is not listed", daemonIn("linux,mac"), daemonLoad("windows/amd64"), "mba: the toolchain differs: daemon linux,mac", false},
+		{"other platform, no list", daemonIn("darwin/arm64"), daemonLoad("linux/amd64"), "mba: the toolchain differs: daemon darwin/arm64", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -204,7 +216,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 				servers[n] = loadServer(t, l, 0)
 			}
 			got := pickChoice(t, c.in, servers)
-			if got.Why != c.want || (c.name == "a member fits") != (got.Machine == "mba") {
+			if got.Why != c.want || c.fits != (got.Machine == "mba") {
 				t.Fatalf("%+v", got)
 			}
 		})
@@ -213,7 +225,7 @@ func TestPickWhyNoMachine(t *testing.T) {
 	l, _ := testLedger(t)
 	g := &fakeGroup{self: "mbp", members: []wire.GroupMember{{Machine: "mba", Version: defaultVersion}, {Machine: "mbc", LastSeen: &t0, Version: defaultVersion}}}
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
+	if got := p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil); got.Machine != "" || got.Why != "mba: not seen for 5 min; mbc: no address" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -450,7 +462,7 @@ func versionPick(t *testing.T, miniVer string, order []string, servers map[strin
 	}
 	g.setVersion("mini", miniVer)
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
-	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{})
+	return p.Pick(context.Background(), Input{Repo: "o/r", Toolchains: goTool}, order, wire.VerifyLoad{}, nil)
 }
 
 func TestPickSkipsADifferentVersion(t *testing.T) {
@@ -482,11 +494,11 @@ func TestPickVersionMatchesAgain(t *testing.T) {
 	p := NewPlacer(g, l, http.DefaultClient, func() time.Time { return t0 })
 	in := Input{Repo: "o/r", Toolchains: goTool}
 	order := []string{"mini", "mba"}
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mba" {
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mba" {
 		t.Fatalf("old version: %+v", c)
 	}
 	g.setVersion("mini", "0.3.53")
-	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}); c.Machine != "mini" {
+	if c := p.Pick(context.Background(), in, order, wire.VerifyLoad{}, nil); c.Machine != "mini" {
 		t.Fatalf("same version: %+v", c)
 	}
 }
@@ -527,7 +539,7 @@ func TestPickWaitsAfterAHandBack(t *testing.T) {
 	pick := func(repo string) Choice {
 		in := in
 		in.Repo = repo
-		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{})
+		return p.Pick(context.Background(), in, nil, wire.VerifyLoad{}, nil)
 	}
 	if c := pick("o/r"); c.Machine != "mini" {
 		t.Fatalf("%+v", c)

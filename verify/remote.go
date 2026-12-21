@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -31,6 +32,9 @@ const (
 	handBackLines = 20 // the lines of the member log that the asker keeps after a hand back
 	handBackPages = 4  // the log pages that the asker reads for them
 )
+
+// errNoFreeSlot marks a refusal that permits a new try.
+var errNoFreeSlot = errors.New("No free slot.")
 
 // repoPath gives the folder of a repo on a target: owner/name, or _/name for a repo with no origin.
 func repoPath(repo string) (owner, name string) {
@@ -132,8 +136,14 @@ func (b *Broker) runRemote(ctx context.Context, l *liveRun) error {
 	cancel()
 	if err != nil {
 		var se *statusError
-		if errors.As(err, &se) && se.Status == http.StatusConflict {
+		refused := errors.As(err, &se) && se.Status/100 == 4
+		switch {
+		case refused && se.Status == http.StatusConflict && se.Text == errNoFreeSlot.Error():
+			return here("%s said: %w", machine, errNoFreeSlot)
+		case refused && se.Status == http.StatusConflict:
 			return here("%s said: %s", machine, se.Text)
+		case !refused:
+			b.cancelRemote(base, token, id) // the target can have the run
 		}
 		return here("%s did not take the run: %v", machine, err)
 	}
@@ -277,7 +287,8 @@ func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (
 		}
 	}
 	for _, p := range strings.Split(others, "\x00") {
-		if p != "" {
+		// The target installs its own packages, and it refuses a link that goes outside.
+		if p != "" && !(path.Base(p) == "node_modules" && linksOutside(root, p)) {
 			present = append(present, p)
 		}
 	}
@@ -363,6 +374,20 @@ func (b *Broker) packFiles(ctx context.Context, root string, ignored []string) (
 		return fail(err)
 	}
 	return f.Name(), f.Close()
+}
+
+// linksOutside tells that rel is a symlink whose target is not in root.
+func linksOutside(root, rel string) bool {
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	dst, err := os.Readlink(full)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(dst) {
+		dst = filepath.Join(filepath.Dir(full), dst)
+	}
+	in, err := filepath.Rel(root, dst)
+	return err != nil || !filepath.IsLocal(in)
 }
 
 // putFiles uploads the tar.
