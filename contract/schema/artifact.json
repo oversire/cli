@@ -1,5 +1,5 @@
 {
-  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac or to a Claude account (OVERSIRE-686). An artifact has its own id; the tickets are optional links. oversire artifact put <dir> stores a new version, and an agent or a person can save an artifact with a name and no ticket. Names are unique on each daemon. GET /v1/artifacts lists the rows, newest first; GET /v1/artifacts/{id} gives the detail; POST /v1/artifacts/{id}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page, and a cap expires. /artifacts/{token} serves the host page of the latest version in place, and /artifacts/{token}/v/<n> the host page of one version. Each request makes a new cap of 12 h, so these stable links do not expire. For This Mac, the daemon gives only stable links. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{id}/link (OVERSIRE-687). A move publishes the latest version of each artifact of a project, or of one artifact, to a new target (ArtifactMove, OVERSIRE-693). A pull brings a Tier A claude.ai page into a ticket: the agent reads it with the MCP, saves the files, and pull stores them as a new version (ArtifactPull).",
+  "description": "The artifacts that a daemon keeps: bundles that an agent publishes to This Mac or to a Claude account (OVERSIRE-686). An artifact has its own id; the tickets are optional links. oversire artifact put <dir> stores a new version, and an agent or a person can save an artifact with a name and no ticket. Names are unique on each daemon. GET /v1/artifacts lists the rows, newest first; GET /v1/artifacts/{id} gives the detail; POST /v1/artifacts/{id}/publish publishes the latest version again. This Mac serves the pages through the trebi-artifacts library: /a/{cap}/, /_t/ and /h/{cap}/ are Public, and the unguessable cap guards each page, and a cap expires. /artifacts/{token} serves the host page of the newest state, and /artifacts/{token}/v/<n> the host page of one version. The stable link shows the newest state and changes in place. /artifacts/{token}/live goes to the stable link. Each request makes a new cap of 12 h, so these stable links do not expire. For This Mac, the daemon gives only stable links. To a Claude account, the daemon holds no token: put answers the MCP call that the agent of a Claude session makes (publish_with_mcp), and the agent reports the slug with POST /v1/artifacts/{id}/link (OVERSIRE-687). A move publishes the latest version of each artifact of a project, or of one artifact, to a new target (ArtifactMove, OVERSIRE-693). A pull brings a Tier A claude.ai page into a ticket: the agent reads it with the MCP, saves the files, and pull stores them as a new version (ArtifactPull).",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/artifact.json",
   "title": "OverSire artifacts",
@@ -54,7 +54,7 @@
       "additionalProperties": false
     },
     "ArtifactRow": {
-      "description": "One artifact of one machine. id is its own id. title is the title, else the name. tickets are the keys of the tickets that the artifact links to, in the order of the links. project is the project of the artifact. latest is the newest version, 0 when the artifact has no version yet. target is the target of the latest publish. copy is the state of that publish. local is the stable link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use. draft is the state of the draft folder. live is the live link of the draft, which the daemon sets only when the draft folder exists.",
+      "description": "One artifact of one machine. id is its own id. title is the title, else the name. tickets are the keys of the tickets that the artifact links to, in the order of the links. project is the project of the artifact. latest is the newest version, 0 when the artifact has no version yet. target is the target of the latest publish. copy is the state of that publish. local is the stable link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use. draft is the state of the draft folder. live is the stable link, which the daemon sets only when the draft folder exists: that page shows the newest state and changes in place.",
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/ArtifactId" },
@@ -109,7 +109,7 @@
       "additionalProperties": false
     },
     "ArtifactCreated": {
-      "description": "The answer of POST /v1/artifacts. artifact is the new row. draft is the absolute path of the draft folder on the machine of the daemon. live is the URL that shows the draft while the agent writes into it.",
+      "description": "The answer of POST /v1/artifacts. artifact is the new row. draft is the absolute path of the draft folder on the machine of the daemon. live is the stable link of the artifact. Its page shows the newest state and changes in place while the agent writes into the draft.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
@@ -146,7 +146,7 @@
       "additionalProperties": false
     },
     "ArtifactVersion": {
-      "description": "One stored version of an artifact. n is the version, from 1. by is the agent or the person that put it. files and bytes are the size of the bundle. local is the This Mac link of that version.",
+      "description": "One stored version of an artifact. n is the version, from 1. by is the agent or the person that put it. files and bytes are the size of the bundle. local is the This Mac link of that version. label is how the version came; a plain put has none.",
       "type": "object",
       "properties": {
         "n": { "type": "integer", "minimum": 1 },
@@ -159,6 +159,12 @@
           "description": "The stable version link /artifacts/<token>/v/<n>. The daemon makes it when it reads the record.",
           "type": "string",
           "minLength": 1
+        },
+        "label": {
+          "description": "How the version came. snapshot: comment mode saved the newest state.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
         }
       },
       "required": ["n", "at", "by", "files", "bytes", "tier"],
@@ -320,13 +326,17 @@
       "additionalProperties": false
     },
     "ArtifactAnswer": {
-      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{id}/publish. artifact is the row after the put. version is the version that this call made. next tells what the agent does next. warnings are the notes of the check of the bundle; they do not refuse the put.",
+      "description": "The answer of POST /v1/artifacts/put and of POST /v1/artifacts/{id}/publish. artifact is the row after the put. version is the version that this call made. unchanged is true when the files had no change: no version was made, and version is the newest version. next tells what the agent does next. warnings are the notes of the check of the bundle; they do not refuse the put.",
       "type": "object",
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
         "version": { "type": "integer", "minimum": 1 },
         "next": { "$ref": "#/$defs/ArtifactNext" },
-        "warnings": { "type": "array", "items": { "type": "string" } }
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "unchanged": {
+          "description": "True when the files had no change: version is the newest version, and no version was made.",
+          "type": "boolean"
+        }
       },
       "required": ["artifact", "version", "next"],
       "additionalProperties": false

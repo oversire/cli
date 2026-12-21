@@ -1,0 +1,80 @@
+{
+  "artifact": {
+    "comments": 2,
+    "copy": {
+      "at": "2026-12-21T12:00:00Z",
+      "state": "published",
+      "target": "mac",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+      "version": 5
+    },
+    "draft": {
+      "at": "2026-12-21T12:00:00Z",
+      "bytes": 18240,
+      "files": 4
+    },
+    "id": "ui-preview-7k2q",
+    "kind": "html",
+    "latest": 5,
+    "live": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "machine": "mbp",
+    "name": "ui-preview",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/5",
+    "project": "ACME",
+    "target": "mac",
+    "tickets": [
+      "ACME-142"
+    ],
+    "tier": "A",
+    "title": "UI preview",
+    "updatedAt": "2026-12-21T12:00:00Z",
+    "uses": [
+      "trebi.use"
+    ]
+  },
+  "copies": [
+    {
+      "at": "2026-12-21T12:00:00Z",
+      "state": "published",
+      "target": "mac",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+      "version": 5
+    }
+  ],
+  "exportFormats": [
+    "pdf",
+    "png",
+    "html"
+  ],
+  "versions": [
+    {
+      "at": "2026-12-21T12:00:00Z",
+      "by": "you",
+      "bytes": 18240,
+      "files": 4,
+      "label": "snapshot",
+      "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/v/5",
+      "n": 5,
+      "tier": "A"
+    },
+    {
+      "at": "2026-12-17T12:00:00Z",
+      "by": "claude",
+      "bytes": 18000,
+      "files": 4,
+      "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/v/4",
+      "n": 4,
+      "tier": "A"
+    },
+    {
+      "at": "2026-12-17T11:40:00Z",
+      "by": "codex",
+      "bytes": 17664,
+      "files": 4,
+      "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/v/3",
+      "n": 3,
+      "tier": "A"
+    }
+  ]
+}

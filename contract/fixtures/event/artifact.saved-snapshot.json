@@ -1,0 +1,23 @@
+{
+  "actor": "you",
+  "actorType": "human",
+  "at": "2026-12-21T12:00:00Z",
+  "id": "artifact:ACME-142:ui-preview-7k2q:5:saved",
+  "item": "ACME-142",
+  "kind": "artifact.saved",
+  "machine": "mbp",
+  "payload": {
+    "from": "draft",
+    "id": "ui-preview-7k2q",
+    "label": "snapshot",
+    "name": "ui-preview",
+    "target": "mac",
+    "tier": "A",
+    "version": 5
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:00:00Z",
+  "seq": 4113,
+  "summary": "Saved ui-preview v5 of ACME-142 (snapshot)",
+  "via": "cli"
+}

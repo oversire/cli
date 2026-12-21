@@ -58,6 +58,7 @@ type ArtifactsPage struct {
 }
 
 // ArtifactVersion is one stored version of an artifact. Local is the This Mac link of that version.
+// Label says how the version came: "snapshot" when comment mode saved the newest state.
 type ArtifactVersion struct {
 	N     int       `json:"n"`
 	At    time.Time `json:"at"`
@@ -66,6 +67,7 @@ type ArtifactVersion struct {
 	Bytes int64     `json:"bytes"`
 	Tier  string    `json:"tier"`
 	Local string    `json:"local,omitempty"`
+	Label string    `json:"label,omitempty"`
 }
 
 // ArtifactDetail is the answer of GET /v1/artifacts/{id}.
@@ -191,11 +193,13 @@ type ArtifactNext struct {
 
 // ArtifactAnswer is the answer of POST /v1/artifacts/put and of the publish route.
 // Warnings are the notes of the check of the bundle; they do not refuse the put.
+// Unchanged is true when the files had no change: Version is then the newest version.
 type ArtifactAnswer struct {
-	Artifact ArtifactRow  `json:"artifact"`
-	Version  int          `json:"version"`
-	Next     ArtifactNext `json:"next"`
-	Warnings []string     `json:"warnings,omitempty"`
+	Artifact  ArtifactRow  `json:"artifact"`
+	Version   int          `json:"version"`
+	Next      ArtifactNext `json:"next"`
+	Warnings  []string     `json:"warnings,omitempty"`
+	Unchanged bool         `json:"unchanged,omitempty"`
 }
 
 // ArtifactFrame is the frame of the daemon after each change of an artifact.

@@ -2804,6 +2804,12 @@
           "from": {
             "description": "Where the version came from: the draft folder, or a folder that the call named.",
             "enum": ["draft", "dir"]
+          },
+          "label": {
+            "description": "How the version came. snapshot: comment mode saved the newest state.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           }
         },
         "additionalProperties": false,

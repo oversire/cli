@@ -1,0 +1,42 @@
+{
+  "artifact": {
+    "comments": 2,
+    "copy": {
+      "at": "2026-12-17T12:00:00Z",
+      "state": "published",
+      "target": "mac",
+      "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+      "version": 3
+    },
+    "draft": {
+      "at": "2026-12-17T12:00:00Z",
+      "bytes": 18240,
+      "files": 4
+    },
+    "id": "ui-preview-7k2q",
+    "kind": "html",
+    "latest": 3,
+    "live": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "machine": "mbp",
+    "name": "ui-preview",
+    "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+    "project": "ACME",
+    "target": "mac",
+    "tickets": [
+      "ACME-142"
+    ],
+    "tier": "A",
+    "title": "UI preview",
+    "updatedAt": "2026-12-17T12:00:00Z",
+    "uses": [
+      "trebi.use"
+    ]
+  },
+  "next": {
+    "link": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+    "next": "done"
+  },
+  "unchanged": true,
+  "version": 3
+}
