@@ -37,23 +37,31 @@ func TestGuideTopics(t *testing.T) {
 	}
 }
 
-// TestGuideNamesCanvasForUIPreview: each guide sends a UI preview to a canvas, with one board for each screen.
-func TestGuideNamesCanvasForUIPreview(t *testing.T) {
-	for topic, wants := range map[string][]string{
-		"design": {"A UI preview is a canvas", "A window is 1280 by 800 px"},
-		"canvas": {"is_interactive", "Make one board for each screen"},
-		"page":   {"Do not use a page for a UI preview"},
-	} {
-		text, err := Guide(topic)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range wants {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s has no %q", topic, want)
-			}
+// guideHas reports each want that the guide of a topic does not hold.
+func guideHas(t *testing.T, topic string, wants ...string) {
+	t.Helper()
+	text, err := Guide(topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s has no %q", topic, want)
 		}
 	}
+}
+
+// TestGuideNamesCanvasForUIPreview: each guide sends a UI preview to a canvas, with one board for each screen.
+func TestGuideNamesCanvasForUIPreview(t *testing.T) {
+	guideHas(t, "design", "A UI preview is a canvas", "A window is 1280 by 800 px")
+	guideHas(t, "canvas", "is_interactive", "Make one board for each screen")
+	guideHas(t, "page", "Do not use a page for a UI preview")
+}
+
+// TestGuideNamesDataOID: the canvas and page guides tell the author to set data-oid. The canvas guide shows a board with it.
+func TestGuideNamesDataOID(t *testing.T) {
+	guideHas(t, "canvas", "`data-oid`", `<h1 data-oid="`, `<input data-oid="`, `<button data-oid="`)
+	guideHas(t, "page", "`data-oid`")
 }
 
 // borrowed names the words of another house that our guide must not use.
