@@ -25,9 +25,17 @@ if [ "$FAKE_LIMITED" = "1" ]; then
   *'"hook_event_name":"StopFailure"'*) printf '%s\n' '{"limited":true}'; exit 0 ;;
   esac
 fi
-if [ -n "$FAKE_SESSIONS" ]; then
+if [ "$FAKE_SESSIONS" ]; then
   case "$IN" in
   *'"hook_event_name":"LimitPending"'*) printf '{"sessions":[%s]}\n' "$FAKE_SESSIONS"; exit 0 ;;
+  esac
+fi
+if [ "$FAKE_FEEDBACK" = "1" ] && [ ! -f "$LOG.fb" ]; then
+  case "$IN" in
+  *'"hook_event_name":"FeedbackPending"'*)
+    touch "$LOG.fb"
+    printf '%s\n' '{"feedback":{"batch":"b7","sessionId":"R","text":"Feedback b7"}}'
+    exit 0 ;;
   esac
 fi
 case "$IN" in
@@ -49,7 +57,8 @@ import { appendFileSync, readFileSync, existsSync } from "node:fs";
 const plugin = (await import(process.env.PLUGIN)).default;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const allLines = () => (existsSync(process.env.LOG) ? readFileSync(process.env.LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-const lines = () => allLines().filter((l) => l.hook_event_name !== "LimitPending");
+// lines leaves out the polls of the plugin: they repeat on each tick.
+const lines = () => allLines().filter((l) => l.hook_event_name !== "LimitPending" && l.hook_event_name !== "FeedbackPending");
 async function until(n) {
   for (let i = 0; i < 400 && lines().length < n; i++) await sleep(10);
   return lines().length >= n;

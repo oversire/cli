@@ -115,10 +115,10 @@ func TestHookAskFallsBackWhenTheDaemonIsDown(t *testing.T) {
 	}
 	out.Reset()
 	// A poll asks again: it needs no spool line.
-	for _, poll := range []string{LimitResume, LimitPending} {
+	for _, poll := range []string{LimitResume, LimitPending, FeedbackPending} {
 		h.Run(context.Background(), "opencode", strings.NewReader(`{"hook_event_name":"`+poll+`","session_id":"ses_1","instance":"inst-1"}`), &out)
 	}
-	if out.String() != "{}\n{}\n" {
+	if out.String() != "{}\n{}\n{}\n" {
 		t.Fatalf("stdout %q", out.String())
 	}
 	after, _ := os.ReadFile(spool)

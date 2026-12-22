@@ -99,6 +99,7 @@ async function setup(ctx) {
   const idle = new Set();
   const limited = new Set();
   const own = new Set();
+  const known = new Set(); // the root sessions that can take a feedback text
   let model = "";
   let provider = "";
   const baseDir = () => ctx.location?.directory || process.cwd();
@@ -118,8 +119,9 @@ async function setup(ctx) {
     tickTimer.unref?.();
   }
 
+  // The tick runs while a session is limited or a root session can take a feedback text.
   function stopTick() {
-    if (!tickTimer) return;
+    if (!tickTimer || limited.size > 0 || known.size > 0) return;
     clearInterval(tickTimer);
     tickTimer = null;
   }
@@ -132,7 +134,13 @@ async function setup(ctx) {
 
   function dropLimited(id) {
     limited.delete(id);
-    if (limited.size === 0) stopTick();
+    stopTick();
+  }
+
+  function know(id) {
+    if (!id || known.has(id)) return;
+    known.add(id);
+    startTick();
   }
 
   async function parentOf(id) {
@@ -208,9 +216,26 @@ async function setup(ctx) {
     throw new Error("no prompt API");
   }
 
+  // pullFeedback asks the daemon for a text of a session, prompts the session, then confirms.
+  async function pullFeedback(sessionID) {
+    const reply = await call({ hook_event_name: "FeedbackPending", session_id: sessionID, instance: INSTANCE });
+    const order = reply?.feedback;
+    if (!order?.batch) return;
+    let ok = true;
+    let error = "";
+    try {
+      await promptSession(order.sessionId || sessionID, order.text);
+    } catch (err) {
+      ok = false;
+      error = String(err?.message ?? err);
+    }
+    send({ hook_event_name: "FeedbackSettled", session_id: sessionID, batch: order.batch, ok, ...(error ? { error } : {}) });
+  }
+
+  // One pass asks each limited session, then each known session. Two passes never run at once.
   async function tick() {
     if (ticking) return;
-    if (limited.size === 0) {
+    if (limited.size === 0 && known.size === 0) {
       stopTick();
       return;
     }
@@ -244,10 +269,11 @@ async function setup(ctx) {
           ...(error ? { error } : {}),
         });
       }
+      for (const sessionID of [...known]) await pullFeedback(sessionID);
     } finally {
       ticking = false;
     }
-    if (limited.size === 0) stopTick();
+    stopTick();
   }
 
   async function refreshPending() {
@@ -314,6 +340,7 @@ async function setup(ctx) {
         const who = await identify(p?.sessionID);
         if (who.agent_id) return;
         idle.delete(p.sessionID);
+        know(p.sessionID);
         if (own.delete(p.sessionID)) {
           // The resume prompt of the plugin keeps the limit plan.
         } else {
@@ -357,6 +384,7 @@ async function setup(ctx) {
       const parent = data.parentID ?? data.info?.parentID ?? "";
       remember(parents, id, parent);
       if (parent) return;
+      know(id);
       const who = await identify(id);
       send(payload("SessionStart", who, data.directory ?? data.info?.directory, { source: "startup" }));
       return;
@@ -369,6 +397,7 @@ async function setup(ctx) {
     }
     const who = await identify(id);
     const root = !who.agent_id;
+    if (root) know(id);
     switch (type) {
       case "permission.asked": {
         const tool = data.permission ?? data.action ?? "";
@@ -386,6 +415,8 @@ async function setup(ctx) {
         if (!root || idle.has(id)) return;
         idle.add(id);
         send(payload("Stop", who, "", { is_interrupt: type === "session.execution.interrupted" }));
+        // The turn ended: a feedback text goes in now, not at the next tick.
+        await pullFeedback(id);
         return;
       case "session.error":
       case "session.execution.failed":
@@ -412,6 +443,8 @@ async function setup(ctx) {
         }
         roots.delete(id);
         parents.delete(id);
+        known.delete(id);
+        stopTick();
         return;
     }
   }
