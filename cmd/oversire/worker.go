@@ -565,7 +565,8 @@ func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.Con
 	}
 	item := startItem(run, w)
 	folder := filepath.Join(root, ".wt", strings.ToLower(w.Key))
-	prompt, err := c.workerPrompt(ctx, c.newAppFlags("worker start"), run, item, folder, groupLinks(w.Group))
+	// The worker cannot read the run folder from that machine.
+	prompt, err := c.workerPrompt(ctx, c.newAppFlags("worker start"), run, item, folder, true)
 	if err != nil {
 		return err
 	}

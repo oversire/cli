@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -90,13 +91,13 @@ func (s *Service) Export(ctx context.Context, ref string, in wire.ArtifactExport
 	}
 	var renderer artifacts.Renderer
 	if format == artifacts.ExportPDF || format == artifacts.ExportPNG {
-		if renderer, err = s.rendererFor(); err != nil {
+		if renderer, err = s.Renderer(); err != nil {
 			return artifacts.ExportFile{}, exportErr(err, s.machine)
 		}
 		if err := s.takeRenderer(ctx); err != nil {
 			return artifacts.ExportFile{}, err
 		}
-		defer s.releaseRenderer()
+		defer s.Release()
 	}
 	pageURL, err := s.host.ExportURL(ctx, src.id, src.n, s.loopback)
 	if err != nil {
@@ -227,9 +228,12 @@ func exportErr(err error, machine string) error {
 	return err
 }
 
-// rendererFor gives the renderer of the export: the one of the daemon, else Chrome or Chromium
-// of this machine, found at the first export and kept. Errors: artifacts.ErrNoRenderer.
-func (s *Service) rendererFor() (artifacts.Renderer, error) {
+// Renderer gives the renderer of a render: the one of the daemon, else Chrome or Chromium of this
+// machine, found at the first render and kept. rendererMu guards the field: an export and a crop can
+// look for the browser at the same time. Errors: artifacts.ErrNoRenderer.
+func (s *Service) Renderer() (artifacts.Renderer, error) {
+	s.rendererMu.Lock()
+	defer s.rendererMu.Unlock()
 	if s.renderer != nil {
 		return s.renderer, nil
 	}
@@ -256,8 +260,53 @@ func (s *Service) takeRenderer(ctx context.Context) error {
 	}
 }
 
-// releaseRenderer gives the renderer to the next export.
-func (s *Service) releaseRenderer() { <-s.renderSlot }
+// Take waits for the renderer with no time limit. A crop uses it: a comment never fails because
+// an export holds the renderer. Errors: the error of the context.
+func (s *Service) Take(ctx context.Context) error {
+	select {
+	case s.renderSlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Release gives the renderer to the next render.
+func (s *Service) Release() { <-s.renderSlot }
+
+// PageURL gives the URL maker of the files of version n of the artifact id, on the loopback
+// origin. The link lasts five minutes. Errors: the errors of the store.
+func (s *Service) PageURL(ctx context.Context, id string, n int) (func(string, url.Values) string, error) {
+	return s.host.ExportURL(ctx, id, n, s.loopback)
+}
+
+// Bundle gives the files of version n of the artifact id. It gives nil when they are not on this
+// machine.
+func (s *Service) Bundle(id string, n int) fs.FS {
+	rec, ok := s.book.Get(id)
+	if !ok {
+		return nil
+	}
+	return s.bundleFS(rec, n, false)
+}
+
+// Board gives one board of the canvas of version n of the artifact id. ok is false when the
+// version is not on this machine or the canvas has no such board.
+func (s *Service) Board(id string, n int, board string) (artifacts.Board, bool) {
+	fsys := s.Bundle(id, n)
+	if fsys == nil {
+		return artifacts.Board{}, false
+	}
+	raw, err := fs.ReadFile(fsys, "canvas.json")
+	var canvas struct {
+		Boards map[string]artifacts.Board `json:"boards"`
+	}
+	if err != nil || json.Unmarshal(raw, &canvas) != nil {
+		return artifacts.Board{}, false
+	}
+	b, ok := canvas.Boards[board]
+	return b, ok
+}
 
 // exported writes artifact.exported: the artifact, its version or its draft, and the format.
 func (s *Service) exported(ctx context.Context, rec Record, src exportSource, format wire.ArtifactExportFormat, actor Actor) {

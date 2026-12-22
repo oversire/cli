@@ -37,13 +37,14 @@ func TestFeedbackMessageFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := feedbackMessage(rec, b, list); got != string(want) {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	if got, ids := feedbackMessage(rec, b, list); got != string(want) || strings.Join(ids, " ") != "c1 c2 c3" {
+		t.Fatalf("got %q:\n%s\nwant:\n%s", ids, got, want)
 	}
-	if got := feedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
+	if got, _ := feedbackMessage(rec, artifacts.Batch{ID: "b8", Version: 4, Author: "fritz"}, list[:1]); !strings.HasPrefix(got,
 		"Feedback b8 on artifact onboarding-flow-7k2q, v4 (1 comment, from fritz).\nc1 element board phone button \"Get started\" [data-oid=cta]\n") {
 		t.Fatalf("one comment and no note:\n%s", got)
 	}
+	picture, box := &artifacts.ElementAnchor{Tag: "img"}, artifacts.Box{X: 18, Y: 332, W: 524, H: 54}
 	for line, a := range map[string]artifacts.Anchor{
 		"element board welcome button \"Get started\" [data-oid=cta]": {Board: "welcome", Element: &artifacts.ElementAnchor{OID: "cta", Tag: "button", Text: "Get started"}},
 		"element button [data-oid=cta]":                               {Element: &artifacts.ElementAnchor{OID: "cta", Tag: "button"}},
@@ -52,10 +53,44 @@ func TestFeedbackMessageFormat(t *testing.T) {
 		"board desktop":                                               {Board: "desktop"},
 		"text in steps \"Three steps\"":                               {Block: "steps", Quote: "Three steps"},
 		"text p \"Intro\"":                                            {Quote: "Intro", Element: &artifacts.ElementAnchor{Tag: "p"}},
+		// The four kinds of OVERSIRE-1130. A page anchor has no board part.
+		"point board welcome hero.png (412, 96) of 1200x800": {Board: "welcome", Element: picture,
+			Point: &artifacts.ImagePoint{Path: "img/hero.png", Natural: artifacts.Size{W: 1200, H: 800}, X: 412, Y: 96}},
+		"point https://cdn.test/a.png (4, 6) of 10x20": {Element: picture, Point: &artifacts.ImagePoint{Src: "https://cdn.test/a.png", Natural: artifacts.Size{W: 10, H: 20}, X: 4, Y: 6}},
+		"region board welcome 524x54 at (18, 332): .fields, .actions": {Board: "welcome", Region: &box,
+			Under: []artifacts.ElementAnchor{{Tag: "form", Path: ".fields"}, {Tag: "div", Path: ".actions"}}},
+		"region 524x54 at (18, 332) on hero.png px 300,40 380x120": {Region: &box, Image: &artifacts.ImageBox{Path: "img/hero.png", Box: artifacts.Box{X: 300, Y: 40, W: 380, H: 120}}},
+		"canvas at (1840, 220) near board welcome":                 {Canvas: &artifacts.Point{X: 1840, Y: 220}, Near: "welcome"},
+		"board welcome": {Board: "welcome"},
 	} {
 		if got := anchorLine(a); got != line {
 			t.Errorf("anchor %+v gave %q, want %q", a, got, line)
 		}
+	}
+}
+
+// TestFeedbackComments: a batch lists the ids of the comments that its message holds, in the order of the message. The
+// cap of the message caps the list.
+func TestFeedbackComments(t *testing.T) {
+	e := newEnv(t, 0)
+	rec := putPage(t, e, "ui-preview")
+	for _, text := range []string{"One", "Two", "Three"} {
+		writeComment(t, e.comments, rec.ID, text)
+	}
+	b, err := e.comments.Submit(context.Background(), rec.ID, artifacts.CommentSubmitArgs{Version: 1}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := e.svc.feedback.Show(context.Background(), b.ID)
+	if err != nil || fb.Count != 3 || strings.Join(fb.Comments, " ") != "c1 c2 c3" {
+		t.Fatalf("%+v %v", fb, err)
+	}
+	list := make([]artifacts.Comment, 30)
+	for i := range list {
+		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
+	}
+	if _, ids := feedbackMessage(rec, b, list); len(ids) != maxFeedbackComments || ids[0] != "c1" {
+		t.Fatalf("ids %q", ids)
 	}
 }
 
@@ -68,7 +103,7 @@ func TestFeedbackMessageCaps(t *testing.T) {
 	for i := range list {
 		list[i] = artifacts.Comment{ID: fmt.Sprintf("c%d", i+1), Anchor: cta, Text: "Short."}
 	}
-	got := feedbackMessage(rec, b, list)
+	got, _ := feedbackMessage(rec, b, list)
 	if n := strings.Count(got, "\nc"); n != 20 || strings.Contains(got, strings.Repeat("n", 401)) || !strings.HasSuffix(got,
 		"… and 10 more: oversire artifact feedback show b7\nCrops: oversire artifact feedback show b7 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v1]") {
 		t.Fatalf("%d comments:\n%s", n, got)
@@ -79,7 +114,7 @@ func TestFeedbackMessageCaps(t *testing.T) {
 		list[i].Text = strings.Repeat("y", 400)
 		list[i].Anchor = artifacts.Anchor{Board: strings.Repeat("b", 200), Block: strings.Repeat("k", 200)}
 	}
-	if got = feedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
+	if got, _ = feedbackMessage(rec, b, list); strings.Contains(got, long) || !strings.Contains(got, strings.Repeat("é", 399)+"…") ||
 		len(got) > maxFeedbackMessage || !strings.Contains(got, "… and ") {
 		t.Fatalf("len %d:\n%s", len(got), got)
 	}

@@ -3247,8 +3247,8 @@
             "pattern": "^c[0-9]+$"
           },
           "anchor": {
-            "description": "The kind of the anchor: text (a quote), block, or element.",
-            "enum": ["text", "block", "element"]
+            "description": "The kind of the anchor: text (a quote), block, element, point (a pixel of a picture), region (a box), canvas (a position on the empty canvas), or board (a whole board).",
+            "enum": ["text", "block", "element", "point", "region", "canvas", "board"]
           },
           "parent": {
             "description": "The id of the root comment. Absent for a top-level comment.",

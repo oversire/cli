@@ -13,6 +13,7 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
 | `ship <KEY> [--slots N]` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
 | `autopilot [PROJECT]` | Turn on, pause or turn off the autopilot of a project. The app plans, ships and merges the queue in map order. |
+| `run <epic ID or KEY>` | Start a conductor run in this session: workers do the leaf tickets of an epic or a parent, OverSire paces and merges them. |
 | `groom [PROJECT] [--backlog]` | Groom the intake of the project: merge, close and fold items, after your yes. |
 | `sweep [--project P]` | Clean up started tickets: set Done what is merged, end the old sessions, fix wrong states. |
 | `done [KEY]` | Close the ticket and attach the transcript of this session. |
@@ -30,6 +31,7 @@ Find the command in the arguments of the skill. With no command:
 - The user asks to work on a project with no stops ("auto mode, work on this project", "autopilot carromator", "run the queue"): use `autopilot`.
 - The user asks to pause or stop autopilot ("pause autopilot", "pause until Monday", "pause all projects", "autopilot off"): use `autopilot`.
 - The user asks what autopilot does now ("autopilot status"): use `autopilot`.
+- The user asks to run an epic or the sub-items of a parent ("run epic 4a44bd", "run OVERSIRE-1097", "start a run", "conduct the epic"): use `run`. "run the queue" stays `autopilot`. `run` needs an epic ID or a KEY.
 - The user asks for a UI preview, a page, a report or an artifact: follow the "Artifacts" section below. No `oversire ticket skill <command>` step is needed.
 - Else show the table above and stop.
 
@@ -64,6 +66,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 {{else -}}
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
 - Autopilot merges in the app, not in the session.
+- `run` merges only with `oversire conduct merge` and `oversire conduct finish`.
 {{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.
 - In commit messages, add the trailer line `Item: <KEY>`, unless the repository has a different rule.

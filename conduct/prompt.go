@@ -1,9 +1,10 @@
 package conduct
 
 import (
+	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -56,61 +57,39 @@ func quote(v string) string {
 	return v
 }
 
-// WorkerPrompt is the prompt of a worker: the parts of the rules of a subagent, with the ticket and its group.
-type WorkerPrompt struct {
-	Run, Key, Title, Spec    string
-	ParentKey, ParentSpec    string // the Overview and the Context of the parent spec
-	Group, Branch, RunBranch string
-	Files                    string // $RUN
-	Repos, Links             []string
-	Kind                     wire.ConductWorkerKind
+// RepoDir is a repo of the group of a worker and its folder: a worktree, or the target of a link.
+type RepoDir struct {
+	Repo string
+	Dir  string
 }
 
-// String gives the prompt, in Simplified Technical English.
-func (p WorkerPrompt) String() string {
-	var b strings.Builder
-	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
-	line("You are a worker of the conductor run %s (%s). You do one ticket: %s %s. You do not edit a file outside this ticket.", p.Run, p.RunBranch, p.Key, p.Title)
-	line("The conductor merges. You do not merge, you do not push, you do not rebase, and you do not run a tracker command. Do not change a hook setting.")
-	line("")
-	line("## Your spec")
-	line("")
-	line("%s", strings.TrimSpace(p.Spec))
-	line("")
-	line("## The parent spec")
-	line("The parent spec wins on a signature; report the difference.")
-	line("")
-	line("%s", strings.TrimSpace(p.ParentSpec))
-	line("")
-	line("## Your group")
-	line("")
-	line("Folder: %s. Branch: %s, from %s.", p.Group, p.Branch, p.RunBranch)
-	line("Worktrees: %s.", strings.Join(p.Repos, ", "))
-	line("Read-only links: %s. Do not edit a file through a link.", strings.Join(p.Links, ", "))
-	line("Read AGENTS.md at the root of the group, then AGENTS.md of each repo that you change.")
-	line("The run files go in %s: your report, and the UI shots in %s.", p.Files, filepath.Join(p.Files, "shots", p.Key))
-	line("")
-	line("## Build and test")
-	line("")
-	line("- Run each build and test command through `oversire verify --`. Run only the localized tests of your spec. Do not run the full suites.")
-	line("- Run `oversire pace gate` before each test or build run, after each commit, and at each safe point. When it says park, stop at once and end your turn with `PARKED`. Your worktree stays. The conductor continues you when the pace allows.")
-	line("")
-	line("## Contract")
-	line("")
-	line("- When you change a wire type, edit `oversire/Contract/` first. Copy each changed file byte for byte to `cli/contract/` and `cloud/src/contract/`.")
-	line("- Run `scripts/contract-check.sh` in `cli`, and `npm run contract:check` in `cloud`.")
-	line("")
-	line("## Commit")
-	line("")
-	line("- Commit in each worktree that you change: `git add <paths>`, then `git commit -m \"<one line, imperative>\" -m \"Item: %s\"`.", p.Key)
-	line("- Leave no change that is not committed. `git status --porcelain` must print nothing.")
-	line("")
-	line("## The end")
-	line("")
-	line("1. Write the report as JSON in %s: verdict (done or blocked), note, commits (repo to sha), tests (cmd, passed, failed), differs (file, why), shots, open.", filepath.Join(p.Files, "reports", p.Key+".json"))
-	line("2. Run `oversire worker done --verdict done --report-file <that file>`, or `--verdict blocked` when you cannot go on.")
-	line("3. End with one short line, then `DONE` or `BLOCKED`.")
-	return b.String()
+// WorkerPromptInput is the input of WorkerPrompt. Spec and ParentSpec are the paths of the spec of the ticket and of
+// the Overview and the Context of its parent, in the run folder. SpecText and ParentText hold the two Markdown in
+// place of the paths for a worker on another machine, which cannot read the run folder.
+type WorkerPromptInput struct {
+	Key, Title, Parent   string
+	Spec, ParentSpec     string
+	Run, RunBranch       string
+	Group                string
+	Worktrees, Linked    []RepoDir
+	Report, Shots        string
+	Kind                 string // subagent or session
+	SpecText, ParentText string
+}
+
+var errPromptNeeds = errors.New("the prompt needs a key, a group and a report path")
+
+// WorkerPrompt renders the prompt of a worker: the rules of a worker, with its ticket, its group and the paths of
+// its report and its UI shots.
+func WorkerPrompt(in WorkerPromptInput) (string, error) {
+	if in.Key == "" || in.Group == "" || in.Report == "" {
+		return "", errPromptNeeds
+	}
+	var b bytes.Buffer
+	if err := templates.ExecuteTemplate(&b, "worker.md", in); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // ParentContext gives the Overview and the Context sections of the parent spec, for the prompt of a worker.

@@ -34,6 +34,7 @@ const conductUsage = `usage:
   oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working|parked|open] [--until TIME] [--note TEXT]
   oversire conduct merge <KEY> [--run R]
   oversire conduct finish [--run R] [--merge]
+  oversire conduct playbook [--harness H] [--run RUN]   print the conductor playbook for the harness
   oversire conduct status [RUN] [--json]
   oversire conduct pause|resume|stop [RUN]
 RUN is a run id, for example r-4a44bd. Without RUN: the open run of the session that runs the command, else the only open run.
@@ -41,7 +42,7 @@ Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or no app, 4 merge c
 
 var errNoOpenRun = errors.New("No run is open.")
 
-// conduct runs `oversire conduct <start|next|bind|merge|finish|status|pause|resume|stop>`.
+// conduct runs `oversire conduct <start|next|playbook|bind|merge|finish|status|pause|resume|stop>`.
 func (c *cli) conduct(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(conductUsage)}
@@ -56,6 +57,8 @@ func (c *cli) conduct(ctx context.Context, args []string) error {
 		return c.conductStart(ctx, rest)
 	case "next":
 		return c.conductNext(ctx, rest)
+	case "playbook":
+		return c.conductPlaybook(ctx, rest)
 	case "bind":
 		return c.conductBind(ctx, rest)
 	case "merge":
@@ -64,6 +67,32 @@ func (c *cli) conduct(ctx context.Context, args []string) error {
 		return c.conductFinish(ctx, rest)
 	}
 	return &exitError{2, fmt.Errorf("unknown conduct command %q\n%s", verb, conductUsage)}
+}
+
+// conductPlaybook runs `oversire conduct playbook [--harness H] [--run RUN]`: it prints the conductor playbook for
+// the harness, the caller's by default. It needs no daemon. A harness with no steps of its own gets the session
+// steps.
+func (c *cli) conductPlaybook(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("conduct playbook", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	harness := fs.String("harness", c.agentSession().harness, "the harness of the conductor, one of "+strings.Join(conduct.Harnesses(), ", ")+"; the default is the session that runs the command")
+	run := fs.String("run", "", "the run; without it, each command finds the run of the session")
+	pos, err := workerParse(fs, args)
+	if err == nil && len(pos) > 0 {
+		err = errors.New("conduct playbook takes no argument")
+	}
+	if err != nil {
+		return &exitError{2, fmt.Errorf("%w\n%s", err, conductUsage)}
+	}
+	if !slices.Contains(conduct.Harnesses(), *harness) {
+		fmt.Fprintf(c.stderr(), "Give --harness %s for the steps of that harness.\n", strings.Join(conduct.Harnesses(), "|"))
+	}
+	text, err := conduct.Playbook(conduct.PlaybookInput{Version: version, Run: *run, Steps: conduct.Steps(*harness)})
+	if err != nil {
+		return &exitError{1, err}
+	}
+	fmt.Fprint(c.out, text)
+	return nil
 }
 
 // bookID gives the session book id of the caller, as hooks.BookID does: OVERSIRE_SESSION, else the Orca pane key,
@@ -550,7 +579,7 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 	if err != nil {
 		return release(err)
 	}
-	prompt, err := c.workerPrompt(ctx, f, run, *item, dir, groupLinks(dir))
+	prompt, err := c.workerPrompt(ctx, f, run, *item, dir, false)
 	if err != nil {
 		return release(err)
 	}
@@ -572,10 +601,10 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 	return nil
 }
 
-// workerPrompt renders the prompt of a ticket of a run for the group folder dir: the Markdown of its spec and of
-// the Overview and the Context of its parent, with the read-only links of the group. A worker on another machine
-// gets the same prompt with the paths of that machine.
-func (c *cli) workerPrompt(ctx context.Context, f *appFlags, run wire.ConductRun, item wire.ConductStartItem, dir string, links []string) (string, error) {
+// workerPrompt renders the prompt of a ticket of a run for the group folder dir. The spec and the Overview and the
+// Context of its parent go into <Files>/specs, and the prompt names the two files. A worker on another machine
+// cannot read the run folder: inline gives the two Markdown in its prompt, with the paths of that machine.
+func (c *cli) workerPrompt(ctx context.Context, f *appFlags, run wire.ConductRun, item wire.ConductStartItem, dir string, inline bool) (string, error) {
 	spec, err := c.itemMarkdown(ctx, f, item.Key)
 	if err != nil {
 		return "", err
@@ -585,10 +614,39 @@ func (c *cli) workerPrompt(ctx context.Context, f *appFlags, run wire.ConductRun
 		if parent, err = c.itemMarkdown(ctx, f, item.Parent); err != nil {
 			return "", err
 		}
+		// A parent with no Overview and no Context gives its full spec.
+		if cut := conduct.ParentContext(parent); cut != "" {
+			parent = cut
+		}
 	}
-	return conduct.WorkerPrompt{Run: run.ID, Key: item.Key, Title: item.Title, Spec: spec, ParentKey: item.Parent,
-		ParentSpec: conduct.ParentContext(parent), Group: dir, Branch: item.Branch, RunBranch: run.Branch, Files: run.Files,
-		Repos: item.Repos, Links: links, Kind: item.Kind}.String(), nil
+	in := conduct.WorkerPromptInput{Key: item.Key, Title: item.Title, Parent: item.Parent, Run: run.ID, RunBranch: run.Branch, Group: dir, Kind: string(item.Kind),
+		Report: filepath.Join(run.Files, "reports", item.Key+".json"), Shots: filepath.Join(run.Files, "shots", item.Key)}
+	for _, repo := range item.Repos {
+		in.Worktrees = append(in.Worktrees, conduct.RepoDir{Repo: repo, Dir: filepath.Join(dir, repo)})
+	}
+	// The links are those of the group on this machine: a group on another machine has the same relative links.
+	in.Linked = groupLinks(item.Group)
+	if inline {
+		in.SpecText, in.ParentText = spec, parent
+		return conduct.WorkerPrompt(in)
+	}
+	specs := filepath.Join(run.Files, "specs")
+	if err := os.MkdirAll(specs, 0o755); err != nil {
+		return "", err
+	}
+	write := func(name, text string) (string, error) {
+		p := filepath.Join(specs, name)
+		return p, os.WriteFile(p, []byte(text), 0o644)
+	}
+	if in.Spec, err = write(item.Key+".md", spec); err != nil {
+		return "", err
+	}
+	if item.Parent != "" {
+		if in.ParentSpec, err = write(item.Parent+".md", parent); err != nil {
+			return "", err
+		}
+	}
+	return conduct.WorkerPrompt(in)
 }
 
 // startItem gives the start of a ticket of a run as Engine.Next answers it: the ticket with the repos of its
@@ -601,13 +659,14 @@ func startItem(run wire.ConductRun, w wire.ConductWorker) wire.ConductStartItem 
 	return item
 }
 
-// groupLinks gives the names of the read-only links of a group folder, in the order of the folder.
-func groupLinks(dir string) []string {
+// groupLinks gives the read-only links of a group folder, in the order of the folder, with the target of each one.
+func groupLinks(dir string) []conduct.RepoDir {
 	entries, _ := os.ReadDir(dir)
-	var links []string
+	var links []conduct.RepoDir
 	for _, e := range entries {
 		if e.Type()&os.ModeSymlink != 0 {
-			links = append(links, e.Name())
+			target, _ := os.Readlink(filepath.Join(dir, e.Name()))
+			links = append(links, conduct.RepoDir{Repo: e.Name(), Dir: target})
 		}
 	}
 	return links
@@ -1260,6 +1319,7 @@ const conductHelp = `  oversire conduct status [RUN] [--json]              show 
   tell the run which session works on a ticket
   oversire conduct merge <KEY> [--run R]              merge a ticket into the run branch, run gate 2, close the ticket (exit 4: conflict, 5: gate failed)
   oversire conduct finish [--run R] [--merge]         run gate 3, then merge the run branch into main on this Mac (no push)
+  oversire conduct playbook [--harness H] [--run RUN]  print the conductor playbook for the harness; it needs no daemon
 `
 
 func init() {

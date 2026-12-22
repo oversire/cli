@@ -35,25 +35,35 @@ import (
 
 // TestSkillCommandsExist fails when the skill body names an oversire command that the CLI does not have.
 func TestSkillCommandsExist(t *testing.T) {
+	files := oversireCommands(ticket.NewSkill().Files())
+	if len(files) < 5 {
+		t.Fatalf("only %d commands found", len(files))
+	}
+	for p, names := range files {
+		for _, name := range names {
+			cmd, sub, _ := strings.Cut(name, " ")
+			if !usageHas(cmd, sub) {
+				t.Errorf("%s names %q, which is not in the usage", p, name)
+			}
+		}
+	}
+}
+
+// oversireCommands gives each `oversire <cmd> <sub>` of the files of fsys, by file, as "<cmd> <sub>".
+func oversireCommands(fsys fs.FS) map[string][]string {
 	cmd := regexp.MustCompile("`oversire ([a-z]+)(?: ([a-z][a-z-]*))?")
-	s := ticket.NewSkill()
-	n := 0
-	fs.WalkDir(s.Files(), ".", func(p string, d fs.DirEntry, err error) error {
+	files := map[string][]string{}
+	fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		b, _ := fs.ReadFile(s.Files(), p)
+		b, _ := fs.ReadFile(fsys, p)
 		for _, m := range cmd.FindAllStringSubmatch(string(b), -1) {
-			n++
-			if !usageHas(m[1], m[2]) {
-				t.Errorf("%s names %q, which is not in the usage", p, m[0])
-			}
+			files[p] = append(files[p], strings.TrimSuffix(m[1]+" "+m[2], " "))
 		}
 		return nil
 	})
-	if n < 5 {
-		t.Fatalf("only %d commands found", n)
-	}
+	return files
 }
 
 func usageHas(cmd, sub string) bool {

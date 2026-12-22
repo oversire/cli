@@ -190,7 +190,7 @@ func (e *env) clock(t0 time.Time) *fakeClock {
 	c := &fakeClock{}
 	c.at.Store(t0.UnixNano())
 	now := func() time.Time { return time.Unix(0, c.at.Load()).UTC() }
-	e.svc.now, e.comments.now = now, now
+	e.svc.now, e.comments.now, e.svc.snapshots.now = now, now, now
 	return c
 }
 
@@ -241,6 +241,8 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A test that needs a renderer gives a fake one. No test starts Chrome.
+	e.svc.findBrowser = func() (string, error) { return "", artifacts.ErrNoRenderer }
 	return e
 }
 
@@ -726,7 +728,8 @@ func TestRoutes(t *testing.T) {
 		"POST /v1/artifacts/{id}/shares/{share}/revoke": server.Member,
 		"GET /v1/artifacts/{id}/comments":               server.Member, "POST /v1/artifacts/{id}/comments": server.Member,
 		"POST /v1/artifact-comments/{comment}/reply": server.Member, "POST /v1/artifact-comments/{comment}/resolve": server.Member,
-		"GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
+		"GET /v1/artifact-comments/{comment}/crop": server.Member,
+		"GET /v1/artifact-targets":                 server.Member, "PUT /v1/artifact-targets": server.Member,
 		"POST /v1/artifacts/move":      server.Member,
 		"POST /v1/artifacts/pull":      server.HostOnly,
 		"POST /v1/artifacts/{id}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,
