@@ -300,8 +300,8 @@ func (s *Service) webCommentRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, com)
 }
 
-// webCommentSubmitRoute answers POST /artifacts/{token}/comments/submit: the pending comments of
-// the version as one batch. Answers 201 with the batch.
+// webCommentSubmitRoute answers POST /artifacts/{token}/comments/submit: all pending comments
+// of the artifact as one batch. Answers 201 with the batch.
 func (s *Service) webCommentSubmitRoute(w http.ResponseWriter, r *http.Request) {
 	rec, ok := s.book.ByToken(r.PathValue("token"))
 	if !ok {

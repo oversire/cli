@@ -462,11 +462,10 @@ func (c *CommentStore) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Submit sends the pending comments of version in.Version of the artifact id as one batch: each
-// one becomes open with the id of the batch, and an addressed root with a submitted reply is
-// open again.
-// Errors: Invalid for no version, a note over MaxCommentText, and when no comment of the version
-// is pending.
+// Submit sends all pending comments of the artifact id as one batch: each one becomes open with
+// the id of the batch, and an addressed root with a submitted reply is open again. in.Version is
+// the version that the page shows. A reply has the version of its root, which can be older.
+// Errors: Invalid for no version, a note over MaxCommentText, and when no comment is pending.
 func (c *CommentStore) Submit(ctx context.Context, id string, in artifacts.CommentSubmitArgs, by Actor) (artifacts.Batch, error) {
 	switch {
 	case in.Version == 0:
@@ -479,7 +478,7 @@ func (c *CommentStore) Submit(ctx context.Context, id string, in artifacts.Comme
 		return artifacts.Batch{}, err
 	}
 	defer tx.Rollback() //nolint:errcheck // a committed transaction gives ErrTxDone
-	where, q := "artifact = ? AND state = ? AND version = ?", []any{id, artifacts.CommentPending, in.Version}
+	where, q := "artifact = ? AND state = ?", []any{id, artifacts.CommentPending}
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM comments WHERE `+where+` ORDER BY id`, q...)
 	if err != nil {
 		return artifacts.Batch{}, err

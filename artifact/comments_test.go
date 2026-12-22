@@ -137,8 +137,8 @@ func TestCommentStoreEditDelete(t *testing.T) {
 	}
 }
 
-// TestCommentStoreSubmit: the pending comments of a version make one batch and become open. A
-// comment of another version stays pending. With no pending comment, the submit is invalid.
+// TestCommentStoreSubmit: the pending comments of all versions make one batch and become open. The
+// batch has the version of the submit. With no pending comment, the submit is invalid.
 func TestCommentStoreSubmit(t *testing.T) {
 	c := commentStore(t)
 	ctx := context.Background()
@@ -147,18 +147,13 @@ func TestCommentStoreSubmit(t *testing.T) {
 	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 2, Anchor: cta, Text: "Other version"}, human); err != nil {
 		t.Fatal(err)
 	}
-	b, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1, Note: " Please look. "}, human)
-	if err != nil || b.ID != "b1" || b.ArtifactID != review || b.Version != 1 || b.Note != "Please look." || b.Author != human.Name ||
-		!reflect.DeepEqual(b.Comments, []string{"c1", "c2"}) {
+	b, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 2, Note: " Please look. "}, human)
+	if err != nil || b.ID != "b1" || b.ArtifactID != review || b.Version != 2 || b.Note != "Please look." || b.Author != human.Name ||
+		!reflect.DeepEqual(b.Comments, []string{"c1", "c2", "c3"}) {
 		t.Fatalf("%+v %v", b, err)
 	}
-	for i, com := range listComments(t, c, review) {
-		// The comment of v2 (the third) stays pending with no batch.
-		want, rev, batch := artifacts.CommentOpen, int64(2), "b1"
-		if i == 2 {
-			want, rev, batch = artifacts.CommentPending, 1, ""
-		}
-		if com.State != want || com.Revision != rev || com.Batch != batch {
+	for _, com := range listComments(t, c, review) {
+		if com.State != artifacts.CommentOpen || com.Revision != 2 || com.Batch != "b1" {
 			t.Fatalf("%+v", com)
 		}
 	}
@@ -178,10 +173,6 @@ func TestCommentStoreSubmit(t *testing.T) {
 		if _, err := c.Submit(ctx, review, in, human); !server.Invalid.Of(err) {
 			t.Errorf("%s gave %v", name, err)
 		}
-	}
-	// The comment of v2 makes the second batch.
-	if b, err = c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 2}, human); err != nil || b.ID != "b2" || !reflect.DeepEqual(b.Comments, []string{"c3"}) {
-		t.Fatalf("%+v %v", b, err)
 	}
 }
 
@@ -340,8 +331,8 @@ func TestStoreAddsColumns(t *testing.T) {
 }
 
 // TestCommentStoreReply: the answer of an agent is open, and it sets the root to addressed with
-// the version it names. The answer of a person is pending; its submit sets an addressed root
-// open again. A pending thread and a resolved thread take no reply.
+// the version it names. The answer of a person is pending; its submit from the page of
+// a later version sets an addressed root open again. A pending thread and a resolved thread take no reply.
 func TestCommentStoreReply(t *testing.T) {
 	c := commentStore(t)
 	ctx := context.Background()
@@ -364,7 +355,7 @@ func TestCommentStoreReply(t *testing.T) {
 	if err != nil || late.ID != "c3" || late.State != artifacts.CommentPending || late.AuthorKind != artifacts.AuthorUser || late.Addressed != 0 {
 		t.Fatalf("%+v %v", late, err)
 	}
-	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 2}, human); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := c.Get(ctx, "c1"); got.State != artifacts.CommentOpen || got.Revision != 4 || got.Addressed != 2 {
