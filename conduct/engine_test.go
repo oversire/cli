@@ -679,6 +679,146 @@ func TestNextSaysDoneWhenAllMerged(t *testing.T) {
 	}
 }
 
+// doneReport is the report of the canvas: one repo, one test command, one difference, five shots.
+var doneReport = wire.ConductReport{Verdict: "done", Commits: map[string]string{"oversire": "2dffa53"},
+	Tests: []wire.ConductTest{{Cmd: "swift test --filter PlanMapViewTests", Passed: 14}}, Differs: []wire.ConductDiffer{{File: "plan_view.swift", Why: "It moved."}}, Shots: 5, Open: []string{}}
+
+// OVERSIRE-1156: a report moves a ticket that holds a slot to reported: its slot is free again, and the run keeps
+// the report with the time and the line of the log.
+func TestReportFreesTheSlot(t *testing.T) {
+	g := newRig(t)
+	s := startOf(openTickets(2)...)
+	s.Slots = 1
+	if _, err := g.e.Start(s, you); err != nil {
+		t.Fatal(err)
+	}
+	next, err := g.e.Next(context.Background(), "r-4a44bd", wire.ConductNextRequest{}, you)
+	if err != nil || len(next.Start) != 1 || keys(next.Held, func(h wire.ConductHeld) string { return h.Key + ":" + h.Why }) != "OVERSIRE-1071:slots" {
+		t.Fatalf("%+v %v", next, err)
+	}
+	g.now = t1
+	r, err := g.e.Report("r-4a44bd", "OVERSIRE-1070", doneReport, bot)
+	if w := r.Tickets[0]; err != nil || w.State != wire.WorkerReported || w.Report == nil || w.Report.Commits["oversire"] != "2dffa53" || w.Reported == nil || !w.Reported.Equal(t1) {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if l := r.Log[len(r.Log)-1]; kinds(r) != "conduct.started,conduct.worker_started,conduct.worker_reported" || l.Key != "OVERSIRE-1070" ||
+		l.Text != "OVERSIRE-1070 reported done." || l.Actor != "claude/s1" || l.ActorType != wire.ActorAgent {
+		t.Fatalf("%v %+v", kinds(r), r.Log)
+	}
+	// The slot is free again: the next call starts the second ticket. A restart keeps the report.
+	g.open()
+	g.now = t2
+	if next, err = g.e.Next(context.Background(), "r-4a44bd", wire.ConductNextRequest{}, you); err != nil || len(next.Start) != 1 || next.Start[0].Key != "OVERSIRE-1071" || next.Running != 1 {
+		t.Fatalf("%+v %v", next, err)
+	}
+	if w := g.get(t, "r-4a44bd").Tickets[0]; w.State != wire.WorkerReported || w.Report == nil || !w.Reported.Equal(t1) {
+		t.Fatalf("%+v", w)
+	}
+}
+
+func TestReportRefusesATicketThatDidNotStart(t *testing.T) {
+	g := newRig(t)
+	tickets := openTickets(3)
+	tickets[2].Blockers = []string{"OVERSIRE-1070"} // the third ticket waits for its blocker: it does not start
+	started(t, g, tickets...)
+	if _, err := g.e.Next(context.Background(), "r-4a44bd", wire.ConductNextRequest{}, you); err != nil {
+		t.Fatal(err)
+	}
+	// A ticket that starts reports blocked.
+	blocked := doneReport
+	blocked.Verdict = "blocked"
+	if r, err := g.e.Report("r-4a44bd", "OVERSIRE-1071", blocked, bot); err != nil || r.Tickets[1].State != wire.WorkerBlocked {
+		t.Fatalf("%+v %v", r.Tickets, err)
+	}
+	for _, c := range []struct {
+		key  string
+		kind server.RefusalKind
+		text string
+	}{
+		{"OVERSIRE-1072", server.Conflict, "The ticket OVERSIRE-1072 is open. It cannot report."},
+		{"OVERSIRE-1071", server.Conflict, "The ticket OVERSIRE-1071 is blocked. It cannot report."},
+		{"OVERSIRE-9", server.NotFound, "The run r-4a44bd has no ticket OVERSIRE-9."},
+	} {
+		if r, err := g.e.Report("r-4a44bd", c.key, doneReport, you); r.ID != "" || !c.kind.Of(err) || err.Error() != c.text {
+			t.Errorf("%s: %+v %v", c.key, r.ID, err)
+		}
+	}
+	if _, err := g.e.Report("r-nope", "OVERSIRE-1070", doneReport, you); !server.NotFound.Of(err) || err.Error() != "There is no run r-nope." {
+		t.Fatalf("%v", err)
+	}
+	// A refusal changes nothing and tells nothing: the blocked report of the first call stays.
+	if len(g.frames) != 3 || g.get(t, "r-4a44bd").Tickets[1].State != wire.WorkerBlocked {
+		t.Fatalf("%d frames %+v", len(g.frames), g.get(t, "r-4a44bd").Tickets[1])
+	}
+}
+
+func TestReportRefusesABadVerdict(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(1)...)
+	// The verdict comes first: an open ticket gives the bad verdict, not its state.
+	if r, err := g.e.Report("r-4a44bd", "OVERSIRE-1070", wire.ConductReport{Verdict: "pass"}, you); r.ID != "" || !server.Invalid.Of(err) || err.Error() != "The verdict is done or blocked." {
+		t.Fatalf("%+v %v", r.ID, err)
+	}
+	if len(g.frames) != 1 {
+		t.Fatalf("a refused report told the app: %d frames", len(g.frames))
+	}
+}
+
+// OVERSIRE-1156: the daemon binds a worker to its ticket by the key of its group, as the pace gate does.
+func TestBindByKeyMovesTheWorker(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(2)...)
+	if _, err := g.e.Next(context.Background(), "r-4a44bd", wire.ConductNextRequest{}, you); err != nil {
+		t.Fatal(err)
+	}
+	system := server.Who{Type: wire.ActorSystem}
+	// A bind with no state moves a starting ticket to working. The key can be in lower case.
+	r, ok, err := g.e.BindByKey("oversire-1070", wire.ConductWorkerPatch{Subagent: "child-1"}, system)
+	if w := r.Tickets[0]; err != nil || !ok || r.ID != "r-4a44bd" || w.State != wire.WorkerWorking || w.Subagent != "child-1" {
+		t.Fatalf("%+v %v %v", w, ok, err)
+	}
+	// A park gives the wake time; a go takes it and keeps the fields.
+	until := t1
+	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", wire.ConductWorkerPatch{State: wire.WorkerParked, Until: &until}, system); err != nil || !ok || r.Tickets[0].Until == nil || !r.Tickets[0].Until.Equal(t1) {
+		t.Fatalf("%+v %v %v", r.Tickets[0], ok, err)
+	}
+	frames := len(g.frames)
+	go_ := wire.ConductWorkerPatch{State: wire.WorkerWorking, Subagent: "child-1"}
+	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", go_, system); err != nil || !ok || r.Tickets[0].Until != nil || r.Tickets[0].Subagent != "child-1" || len(g.frames) != frames+1 {
+		t.Fatalf("%+v %v %v %d frames", r.Tickets[0], ok, err, len(g.frames))
+	}
+	// The same patch again changes nothing: it saves nothing and tells nothing. A move that the patch refuses is
+	// the refusal of PatchWorker.
+	if r, ok, err = g.e.BindByKey("OVERSIRE-1070", go_, system); err != nil || !ok || len(g.frames) != frames+1 {
+		t.Fatalf("%v %v %d frames", ok, err, len(g.frames))
+	}
+	if _, ok, err = g.e.BindByKey("OVERSIRE-1071", wire.ConductWorkerPatch{State: wire.WorkerParked}, system); ok || !server.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1071 is starting. It cannot become parked." {
+		t.Fatalf("%v %v", ok, err)
+	}
+}
+
+func TestBindByKeyWithNoRunIsFalse(t *testing.T) {
+	g := newRig(t, run("r-a", wire.ConductRunning, t0))
+	p := wire.ConductWorkerPatch{State: wire.WorkerWorking}
+	// A key of no open run gives false with no error.
+	if r, ok, err := g.e.BindByKey("OVERSIRE-9", p, you); err != nil || ok || r.ID != "" {
+		t.Fatalf("%+v %v %v", r.ID, ok, err)
+	}
+	// A ticket that holds no slot does not count, and a closed run does not count.
+	g.e.mu.Lock()
+	g.e.runs["r-a"].Tickets[0].State = wire.WorkerOpen
+	g.e.mu.Unlock()
+	if _, ok, err := g.e.BindByKey("OVERSIRE-1068", p, you); err != nil || ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	g.e.mu.Lock()
+	g.e.runs["r-a"].Tickets[0].State, g.e.runs["r-a"].State = wire.WorkerWorking, wire.ConductStopped
+	g.e.mu.Unlock()
+	if _, ok, err := g.e.BindByKey("OVERSIRE-1068", p, you); err != nil || ok || len(g.frames) != 0 {
+		t.Fatalf("%v %v %d frames", ok, err, len(g.frames))
+	}
+}
+
 func TestPatchWorkerMovesTheState(t *testing.T) {
 	g := newRig(t)
 	started(t, g, openTickets(2)...)

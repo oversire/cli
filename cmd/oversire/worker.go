@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +23,9 @@ import (
 )
 
 const workerUsage = `usage:
-  oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
+  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
   oversire worker read <id or KEY> [--reader NAME] [--limit N] [--json]
-  oversire worker wait <id or KEY> [--reader NAME] [--timeout 8m]
+  oversire worker wait (<id or KEY> | --run R) [--reader NAME] [--timeout 8m]
   oversire worker brief <id or KEY>
   oversire worker send <id or KEY> "<text>"
   oversire worker answer <id or KEY> --permission P --allow|--deny
@@ -31,7 +33,7 @@ const workerUsage = `usage:
   oversire worker interrupt <id or KEY>
   oversire worker escalate <id or KEY> ["<question>"]
   oversire worker stop <id or KEY>
-  oversire worker done --verdict done|blocked [--note "<text>"]   (the worker runs it, in its group)
+  oversire worker done --verdict done|blocked [--note "<text>"] [--report-file FILE]   (the worker runs it, in its group)
 
 Exit codes of start: 0 started or live, 1 failed, 2 usage, 3 no daemon, 4 held by the pace.`
 
@@ -177,16 +179,19 @@ func fetchRead(ctx context.Context, d daemonClient, ref, reader string, limit in
 // workerWait blocks until the worker needs an action, then prints the new turns as worker read
 // does. The daemon holds each call for at most 25 s, so the loop calls it again. At the timeout
 // it prints the header of the unread turns and exits with 3.
+// With --run it waits on each session worker of the run that works or is parked: the first wake
+// wins, and the ticket key comes before the read.
 func (c *cli) workerWait(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker wait", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	reader := fs.String("reader", "overseer", "the name of the reader; each reader has its own cursor")
 	timeout := fs.Duration("timeout", defaultWaitTimeout, "the longest wait, up to "+maxWaitTimeout.String())
+	run := fs.String("run", "", "the conductor run: wait on each session worker of the run that works or is parked")
 	ref, err := workerRef(fs, args)
 	if err != nil {
 		return err
 	}
-	if ref == "" || *reader == "" || *timeout <= 0 || *timeout > maxWaitTimeout {
+	if (ref == "") != (*run != "") || *reader == "" || *timeout <= 0 || *timeout > maxWaitTimeout {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	d, err := c.daemonClient()
@@ -194,41 +199,109 @@ func (c *cli) workerWait(ctx context.Context, args []string) error {
 		return err
 	}
 	deadline := time.Now().Add(*timeout)
+	key, last := "", worker.Wake{}
+	if *run != "" {
+		first, err := c.waitRun(ctx, d, *run, *reader, deadline)
+		if err != nil {
+			return err
+		}
+		if first.ref == "" {
+			fmt.Fprintf(c.out, "No session worker of the run %s works or is parked.\n", *run)
+			return nil
+		}
+		key, ref, last = first.key, first.ref, first.wake
+	} else if last, err = c.waitOne(ctx, d, ref, *reader, deadline); err != nil {
+		return err
+	}
+	if last.Reason == worker.WakeNone {
+		// The header of a read shows the unread turns. The wake header has no reader.
+		r, err := fetchRead(ctx, d, ref, *reader, worker.MaxLimit)
+		if err != nil {
+			return err
+		}
+		if key != "" {
+			fmt.Fprintln(c.out, key)
+		}
+		if err := (worker.Fold{}).WriteHeader(c.out, r.Header); err != nil {
+			return err
+		}
+		return &exitError{exitWaitTimeout, errSilent}
+	}
+	if last.Reason == worker.WakeStall {
+		fmt.Fprintln(c.out, "Stalled: the worker made no turn for too long.")
+	}
+	if key != "" {
+		fmt.Fprintln(c.out, key)
+	}
+	return c.showRead(ctx, d, ref, *reader, 0, false)
+}
+
+// waited is the end of the wait on one worker of a run.
+type waited struct {
+	key, ref string
+	wake     worker.Wake
+	err      error
+}
+
+// waitRun waits on each session worker of the run that works or is parked. The first answer wins: a wake, or an
+// error. When each wait ends at the deadline, it gives the first of them. An empty ref means that no session worker
+// of the run works or is parked.
+func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, deadline time.Time) (waited, error) {
+	var r wire.ConductRun
+	if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(run), nil, &r); err != nil {
+		return waited{}, conductErr(err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan waited, len(r.Tickets))
+	waiting := 0
+	for _, w := range r.Tickets {
+		if w.Kind == wire.ConductSession && w.Session != "" && (w.State == wire.WorkerWorking || w.State == wire.WorkerParked) {
+			waiting++
+			go func() {
+				wake, err := c.waitOne(ctx, d, w.Session, reader, deadline)
+				results <- waited{w.Key, w.Session, wake, err}
+			}()
+		}
+	}
+	first := waited{}
+	for range waiting {
+		x := <-results
+		if x.err != nil || x.wake.Reason != worker.WakeNone {
+			return x, x.err
+		}
+		if first.ref == "" {
+			first = x
+		}
+	}
+	return first, nil
+}
+
+// waitOne blocks until the worker needs an action or the deadline comes. The reason is none at the deadline.
+func (c *cli) waitOne(ctx context.Context, d daemonClient, ref, reader string, deadline time.Time) (worker.Wake, error) {
 	var last worker.Wake
 	for {
 		left := time.Until(deadline).Round(time.Millisecond)
 		if left <= 0 {
-			// The header of a read shows the unread turns. The wake header has no reader.
-			r, err := fetchRead(ctx, d, ref, *reader, worker.MaxLimit)
-			if err != nil {
-				return err
-			}
-			if err := (worker.Fold{}).WriteHeader(c.out, r.Header); err != nil {
-				return err
-			}
-			return &exitError{exitWaitTimeout, errSilent}
+			return last, nil
 		}
 		q := url.Values{"max": {min(left, worker.MaxWait).String()}}
 		began := time.Now()
 		if err := d.call(ctx, "GET", workerPath(ref)+"/wait?"+q.Encode(), nil, &last); err != nil {
-			return err
+			return worker.Wake{}, err
 		}
 		if last.Reason != worker.WakeNone {
-			break
+			return last, nil
 		}
 		// A call that answers none at once must not spin.
 		if gap := waitFloor - time.Since(began); gap > 0 {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return worker.Wake{}, ctx.Err()
 			case <-time.After(min(gap, time.Until(deadline))):
 			}
 		}
 	}
-	if last.Reason == worker.WakeStall {
-		fmt.Fprintln(c.out, "Stalled: the worker made no turn for too long.")
-	}
-	return c.showRead(ctx, d, ref, *reader, 0, false)
 }
 
 // workerBrief prints the summary of a run for a new overseer.
@@ -269,24 +342,32 @@ func workerParse(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 // workerStart starts the worker session of an item. The overseer runs it.
+// With --run, the item is a ticket of a conductor run that starts: the folder, the plan and the agent come
+// from the run, and the run learns the session (OVERSIRE-1156).
 func (c *cli) workerStart(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker start", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	harness := fs.String("harness", "", "the agent CLI of the worker, for example codex")
+	agent := fs.String("agent", "", "the OverSire agent of the worker: it gives the CLI, the model and the account")
 	model := fs.String("model", "", "the model of the worker")
-	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace")
-	plan := fs.String("plan", "", "the file with the plan of the worker")
+	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run")
+	plan := fs.String("plan", "", "the file with the plan of the worker; the default in a run is <Files>/prompts/<KEY>.md")
 	session := fs.String("session", c.agentSession().id, "the session id of the overseer")
 	budget := fs.Duration("budget-time", worker.DefaultBudget, "the time budget of the worker")
+	run := fs.String("run", "", "the conductor run of the ticket; the ticket is in the state starting")
+	machine := fs.String("machine", c.machine(), "the machine of the worker; a worker on another machine is not ready yet")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || *harness == "" || *budget <= 0 {
+	if len(pos) != 1 || (*harness != "" && *agent != "") || *budget <= 0 {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	if *session == "" {
 		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID.")}
+	}
+	if *machine != c.machine() {
+		return &exitError{2, errors.New("A worker on another machine is not ready yet.")}
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
@@ -299,15 +380,58 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if c.wd == "" {
 		c.wd = wd
 	}
-	folder := *dir
-	if folder == "" {
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	group, files := "", ""
+	if *run != "" {
+		var r wire.ConductRun
+		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(*run), nil, &r); err != nil {
+			return conductErr(err)
+		}
+		i := slices.IndexFunc(r.Tickets, func(w wire.ConductWorker) bool { return w.Key == key })
+		if i < 0 {
+			return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", r.ID, key)}
+		}
+		if w := r.Tickets[i]; w.State != wire.WorkerStarting {
+			return &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", key, w.State, r.ID)}
+		}
+		group, files = r.Tickets[i].Group, r.Files
+		if *agent == "" && *harness == "" {
+			*agent = r.Agent
+		}
+	}
+	account := ""
+	if *agent != "" {
+		var v wire.AgentView
+		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(*agent), nil, &v); err != nil {
+			return agentErr(err)
+		}
+		*harness, account = v.Def.CLI, v.Def.Account
+		if *model == "" {
+			*model = v.Def.Model
+		}
+		if *harness == "" {
+			return &exitError{1, fmt.Errorf("The agent %s has no CLI. Give --harness.", *agent)}
+		}
+	}
+	if *harness == "" {
+		return &exitError{2, errors.New(workerUsage)}
+	}
+	folder := cmp.Or(*dir, group)
+	switch {
+	case folder == "":
 		folder = filepath.Join(c.sweepRoot(), ".wt", strings.ToLower(key))
-	} else if !filepath.IsAbs(folder) {
+	case !filepath.IsAbs(folder):
 		folder = filepath.Join(wd, folder)
 	}
+	file := *plan
+	if file == "" && files != "" {
+		file = filepath.Join(files, "prompts", key+".md")
+	}
 	var text string
-	if *plan != "" {
-		file := *plan
+	if file != "" {
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(wd, file)
 		}
@@ -317,12 +441,9 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		}
 		text = string(b)
 	}
-	d, err := c.daemonClient()
-	if err != nil {
-		return err
-	}
 	// The call reads the body of a 409 itself: a hold of the pace comes in it.
-	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Dir: folder, Plan: text, Overseer: *session, Budget: *budget})
+	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Dir: folder, Plan: text, Overseer: *session,
+		Budget: *budget, Account: account, Run: *run})
 	if err != nil {
 		return err
 	}
@@ -344,6 +465,12 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(data, &got); err != nil {
 		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
+	if *run != "" {
+		p := wire.ConductWorkerPatch{State: wire.WorkerWorking, Kind: wire.ConductSession, Session: got.Record.Session, Harness: *harness, Model: *model, Account: account}
+		if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(*run)+"/workers/"+url.PathEscape(key), p, nil); err != nil {
+			return conductErr(err)
+		}
+	}
 	if got.Reused {
 		fmt.Fprintf(c.out, "The worker %s for %s is live. You oversee it now.\n", got.Record.Session, key)
 		return nil
@@ -353,11 +480,14 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 }
 
 // workerDone reports the end of the work. The worker agent runs it in its worktree group.
+// A worker of a run reports with a JSON file: the report goes to the run, then the worker session of the key
+// gets the verdict (OVERSIRE-1156).
 func (c *cli) workerDone(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker done", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	verdict := fs.String("verdict", "", "done or blocked")
 	note := fs.String("note", "", "one line for the overseer (300 characters at most)")
+	report := fs.String("report-file", "", "the JSON report of a worker of a run; a ticket of an open run needs it")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return err
@@ -377,15 +507,52 @@ func (c *cli) workerDone(ctx context.Context, args []string) error {
 	if r := []rune(*note); len(r) > 300 {
 		*note = string(r[:300])
 	}
-	d, err := c.daemonClient()
+	// The daemon learns the actor from the agent header: the rows of the report name the worker.
+	d, err := c.agentClient()
 	if err != nil {
 		return err
 	}
-	body := map[string]string{"verdict": *verdict, "note": *note}
-	if err := d.call(ctx, "POST", workerPath(key)+"/done", body, nil); err != nil {
-		return err
+	var runs []wire.ConductRun
+	if err := d.call(ctx, http.MethodGet, "/v1/runs?open=1&worker="+url.QueryEscape(key), nil, &runs); err != nil {
+		return conductErr(err)
 	}
-	fmt.Fprintf(c.out, "Reported %s for %s.\n", *verdict, key)
+	inRun := len(runs) > 0
+	if inRun && *report == "" {
+		return &exitError{2, fmt.Errorf("Give --report-file: %s is a ticket of the open run %s.", key, runs[0].ID)}
+	}
+	if *report != "" {
+		b, err := os.ReadFile(*report)
+		if err != nil {
+			return err
+		}
+		var rep wire.ConductReport
+		if err := wire.Decode(b, &rep); err != nil {
+			return &exitError{2, fmt.Errorf("The file %s is not a report: %v", *report, err)}
+		}
+		rep.Verdict, rep.Note = *verdict, *note
+		if inRun {
+			path := "/v1/runs/" + url.PathEscape(runs[0].ID) + "/workers/" + url.PathEscape(key)
+			if err := d.call(ctx, http.MethodPost, path+"/report", rep, nil); err != nil {
+				return conductErr(err)
+			}
+		}
+	}
+	// A subagent of a conductor has no worker session: the 404 of its done route is fine.
+	body := map[string]string{"verdict": *verdict, "note": *note}
+	if err := d.call(ctx, http.MethodPost, workerPath(key)+"/done", body, nil); err != nil {
+		var de *daemonError
+		if !errors.As(err, &de) || de.Status != http.StatusNotFound {
+			return err
+		}
+	}
+	next := ""
+	if inRun {
+		next = " The conductor reads the report."
+		if *verdict == "done" {
+			next = " The conductor merges."
+		}
+	}
+	fmt.Fprintf(c.out, "Reported %s for %s.%s\n", *verdict, key, next)
 	return nil
 }
 
@@ -502,7 +669,7 @@ func (c *cli) workerAction(ctx context.Context, verb string, args []string, done
 }
 
 // workerHelp is the part of the main usage text for worker.
-const workerHelp = `  oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
+const workerHelp = `  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
                                                        start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker
   oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"
@@ -510,11 +677,11 @@ const workerHelp = `  oversire worker start <KEY> --harness H [--model M] [--dir
   oversire worker interrupt <id|KEY>                  stop the current turn of the worker
   oversire worker escalate <id|KEY> ["<question>"]    ask the user; with no question, show the open ask of the worker
   oversire worker stop <id|KEY>                       end the worker session
-  oversire worker done --verdict done|blocked [--note <text>]
+  oversire worker done --verdict done|blocked [--note <text>] [--report-file FILE]
                                                        report the end of the work (the worker runs it, in its group)
   oversire worker read <id|KEY> [--reader NAME] [--limit N] [--json]
                                                        show the new turns of a worker session since the last read
-  oversire worker wait <id|KEY> [--reader NAME] [--timeout 8m]
+  oversire worker wait (<id|KEY> | --run R) [--reader NAME] [--timeout 8m]
                                                        block until the worker needs an action, then show the new turns (exit 3: timeout)
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
 `

@@ -1,0 +1,8 @@
+{
+  "verdict": "done",
+  "commits": {"oversire": "2dffa53"},
+  "tests": [{"cmd": "swift test --filter PlanMapViewTests", "passed": 14, "failed": 0}],
+  "differs": [{"file": "plan_view.swift", "why": "The spec names queue_page.swift; it moved."}],
+  "shots": 5,
+  "open": []
+}

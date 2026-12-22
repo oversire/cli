@@ -1,0 +1,9 @@
+{
+  "verdict": "blocked",
+  "note": "The app call epic.scope answers notAllowed for a parent that another run holds.",
+  "commits": {"cli": "9c41e07"},
+  "tests": [{"cmd": "go test ./conduct/ -run TestStore", "passed": 12, "failed": 1}],
+  "differs": [],
+  "shots": 0,
+  "open": ["The test TestStoreSavesARun fails until the parent run closes."]
+}

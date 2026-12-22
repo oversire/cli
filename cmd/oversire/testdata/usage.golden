@@ -129,7 +129,7 @@ Usage:
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
-  oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
+  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
                                                        start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker
   oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"
@@ -137,11 +137,11 @@ Usage:
   oversire worker interrupt <id|KEY>                  stop the current turn of the worker
   oversire worker escalate <id|KEY> ["<question>"]    ask the user; with no question, show the open ask of the worker
   oversire worker stop <id|KEY>                       end the worker session
-  oversire worker done --verdict done|blocked [--note <text>]
+  oversire worker done --verdict done|blocked [--note <text>] [--report-file FILE]
                                                        report the end of the work (the worker runs it, in its group)
   oversire worker read <id|KEY> [--reader NAME] [--limit N] [--json]
                                                        show the new turns of a worker session since the last read
-  oversire worker wait <id|KEY> [--reader NAME] [--timeout 8m]
+  oversire worker wait (<id|KEY> | --run R) [--reader NAME] [--timeout 8m]
                                                        block until the worker needs an action, then show the new turns (exit 3: timeout)
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
   oversire visor ls | session | workdir | project | harness | status

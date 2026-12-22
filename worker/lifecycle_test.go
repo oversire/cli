@@ -120,6 +120,36 @@ func TestStartMapsARuntimeRefusal(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1156: a session worker of a run starts on the account of its agent, and its record names the run.
+func TestStartUsesTheAccountOfTheAgent(t *testing.T) {
+	r := newRig(t, nil)
+	req := startReq()
+	req.Account, req.Run = "codex:glm", "r-4a44bd"
+	rec, _, err := r.e.Start(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := r.orders.launches[0]; l.DefinedAccount != "codex:glm" {
+		t.Fatalf("request %+v", l)
+	}
+	if saved, _ := r.store.Load("s1"); rec.Run != "r-4a44bd" || saved.Run != "r-4a44bd" {
+		t.Fatalf("record %+v, saved %+v", rec, saved)
+	}
+}
+
+func TestStartPassesTheRunToThePrompt(t *testing.T) {
+	r := newRig(t, nil)
+	req := startReq()
+	req.Run = "r-4a44bd"
+	if _, _, err := r.e.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.orders.launches[0].Prompt; !strings.HasPrefix(p, "Build it.") || !strings.Contains(p, "You are the worker for OVERSIRE-12 of the run r-4a44bd. An overseer reads your work and answers you.\n") ||
+		!strings.Contains(p, "--report-file <file>") || strings.Contains(p, "--note") {
+		t.Fatalf("prompt %q", p)
+	}
+}
+
 // pacer is a fake Pacer: it holds each start, or none, and keeps the asks.
 type pacer struct {
 	hold  wire.PaceHold
@@ -153,6 +183,30 @@ func TestStartHeldByThePaceLaunchesNothing(t *testing.T) {
 	_, _, _ = r.e.Start(context.Background(), req)
 	if len(p.calls) != 1 {
 		t.Fatalf("a bad request asked the pace: %v", p.calls)
+	}
+}
+
+// OVERSIRE-1156: a start of a run asks the pace for a run, on the account of the agent of the worker.
+func TestStartOfARunAsksThePaceForTheRun(t *testing.T) {
+	r := newRig(t, nil)
+	p := &pacer{ok: true, hold: wire.PaceHold{Account: "codex:11111111111111111111", State: wire.PaceAhead, Text: "ahead"}}
+	r.e.WithPace(p)
+	req := startReq()
+	req.Run, req.Account = "r-4a44bd", "codex:glm"
+	_, _, err := r.e.Start(context.Background(), req)
+	var held *HeldError
+	if !errors.As(err, &held) || len(r.orders.launches) != 0 {
+		t.Fatalf("want a HeldError and no launch, got %v", err)
+	}
+	if len(p.calls) != 1 || p.calls[0] != [4]string{"OVERSIRE-12", "codex", "codex:glm", string(wire.PaceWorkRun)} {
+		t.Fatalf("the start asks the pace of the account of the agent for a run: %v", p.calls)
+	}
+	// A start with an account and no run stays a delegated start: the account goes to the launch only.
+	p.ok = false
+	req.Run = ""
+	if _, _, err = r.e.Start(context.Background(), req); err != nil || p.calls[1] != [4]string{"OVERSIRE-12", "codex", "", string(wire.PaceWorkDelegated)} ||
+		r.orders.launches[0].DefinedAccount != "codex:glm" {
+		t.Fatalf("%v %v %+v", err, p.calls, r.orders.launches[0])
 	}
 }
 

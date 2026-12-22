@@ -13,3 +13,12 @@ func TestPromptHasThePaceRule(t *testing.T) {
 		t.Fatalf("prompt %q", p)
 	}
 }
+
+// OVERSIRE-1156: a worker of a run reports with a JSON file, not with a note.
+func TestPromptOfARunAsksForTheReportFile(t *testing.T) {
+	p := Prompt{Key: "OVERSIRE-1", Run: "r-4a44bd"}.String()
+	if !strings.Contains(p, "You are the worker for OVERSIRE-1 of the run r-4a44bd. An overseer reads your work and answers you.\n") ||
+		!strings.Contains(p, "run:\n  oversire worker done --verdict done|blocked --report-file <file>\n") || strings.Contains(p, "--note") {
+		t.Fatalf("prompt %q", p)
+	}
+}

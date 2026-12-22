@@ -523,6 +523,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
 	}, time.Now)
 	conducts.Log = c.log
+	paceReg.OnBind(paceBind{conducts}.bound)
 	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
 	verifyTools := verify.NewToolchains(verify.ExecRun)
 	verifyTools.Log = c.log
@@ -795,6 +796,28 @@ func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context)
 			}
 		}
 	}
+}
+
+// paceBind binds an entry of the pace registry to the ticket of its key in the conductor runs (OVERSIRE-1156): the
+// daemon binds a subagent at its first pace check, and marks it parked or working at each verdict. A Claude subagent
+// names its agent id; an OpenCode child is a session of its own. A session entry only moves the state.
+type paceBind struct{ e *conduct.Engine }
+
+func (p paceBind) bound(b pace.Bound) {
+	patch := wire.ConductWorkerPatch{}
+	switch {
+	case b.Kind != pace.KindSubagent: // a session entry only moves the state
+	case b.Agent != "": // a Claude subagent: its agent id, in the session of its conductor
+		patch.Kind, patch.Session, patch.Subagent = wire.ConductSubagent, b.Parent, b.Agent
+	default: // an OpenCode child: the session of the env is the id of the child
+		patch.Kind, patch.Subagent = wire.ConductSubagent, b.Session
+	}
+	patch.State = wire.WorkerWorking
+	if b.Verdict == wire.PacePark {
+		patch.State, patch.Until = wire.WorkerParked, b.Until
+	}
+	// A refusal of the engine (a park on a ticket that did not start, a run that closed) changes nothing.
+	_, _, _ = p.e.BindByKey(b.Key, patch, server.Who{Type: wire.ActorSystem})
 }
 
 // workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the

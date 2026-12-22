@@ -19,7 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
@@ -333,5 +335,45 @@ func TestClearOpenCodePaneIDs(t *testing.T) {
 	}
 	if s, _ := reload.Get("C"); s.HarnessSession != "S3" {
 		t.Fatalf("the marker did not stop the second run: %+v", s)
+	}
+}
+
+// OVERSIRE-1156: the bind hook of the pace registry maps each kind of entry to the patch of the ticket of its key.
+func TestPaceBindMapsEachKind(t *testing.T) {
+	at := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
+	store := conduct.NewStore(t.TempDir())
+	if err := store.Save(wire.ConductRun{ID: "r-1", State: wire.ConductRunning, Started: at, Updated: at, Log: []wire.ConductLogLine{}, Tickets: []wire.ConductWorker{
+		{Key: "OVERSIRE-1", Blockers: []string{}, External: []string{}, Kind: wire.ConductSubagent, State: wire.WorkerStarting},
+		{Key: "OVERSIRE-2", Blockers: []string{}, External: []string{}, Kind: wire.ConductSubagent, State: wire.WorkerStarting},
+		{Key: "OVERSIRE-3", Blockers: []string{}, External: []string{}, Kind: wire.ConductSession, State: wire.WorkerWorking},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	p := paceBind{conduct.NewEngine(store, nil, nil, nil)}
+	tickets := func() []wire.ConductWorker {
+		r, _ := p.e.Get("r-1")
+		return r.Tickets
+	}
+	// A Claude subagent binds at its first pace check: starting becomes working, with its agent id and its conductor.
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "a1", Kind: pace.KindSubagent, Harness: "claude", Session: "s1", Parent: "s1", Agent: "a1", Key: "OVERSIRE-1"}})
+	// An OpenCode child: the session of its env is its id.
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "ses_child", Kind: pace.KindSubagent, Harness: "opencode", Session: "ses_child", Key: "OVERSIRE-2"}})
+	// A session entry only moves the state: a park gives the wake time.
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Harness: "claude", Session: "hs1", Book: "os1", Key: "OVERSIRE-3"}, Verdict: wire.PacePark, Until: &at})
+	got := tickets()
+	if w := got[0]; w.State != wire.WorkerWorking || w.Kind != wire.ConductSubagent || w.Session != "s1" || w.Subagent != "a1" {
+		t.Fatalf("the Claude subagent: %+v", w)
+	}
+	if w := got[1]; w.State != wire.WorkerWorking || w.Kind != wire.ConductSubagent || w.Session != "" || w.Subagent != "ses_child" {
+		t.Fatalf("the OpenCode child: %+v", w)
+	}
+	if w := got[2]; w.State != wire.WorkerParked || w.Kind != wire.ConductSession || w.Until == nil || !w.Until.Equal(at) || w.Subagent != "" {
+		t.Fatalf("the session entry: %+v", w)
+	}
+	// A go wakes the parked worker. A key of no run changes nothing.
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "os1", Kind: pace.KindSession, Key: "OVERSIRE-3"}, Verdict: wire.PaceGo})
+	p.bound(pace.Bound{Entry: pace.Entry{ID: "x", Kind: pace.KindSession, Key: "EPIC-4A44BD"}, Verdict: wire.PacePark, Until: &at})
+	if w := tickets()[2]; w.State != wire.WorkerWorking || w.Until != nil || len(tickets()) != 3 {
+		t.Fatalf("after the go: %+v", w)
 	}
 }
