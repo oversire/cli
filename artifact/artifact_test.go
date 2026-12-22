@@ -529,7 +529,9 @@ func TestPutReturnsCheckWarnings(t *testing.T) {
 		"b.html":      plainHTML,
 	}
 	ans := e.put(wire.ArtifactPut{Dir: bundle(t, canvas), Name: "flow", Tickets: []string{"ACME-142"}})
-	if len(ans.Warnings) != 1 || ans.Warnings[0] != "canvas.notes.p: a pen note is not drawn" {
+	// No board has a data-oid, so the check says that a comment cannot follow an element to the next version.
+	noOID := "canvas.boards: no element has data-oid; a comment cannot follow an element to the next version"
+	if len(ans.Warnings) != 2 || ans.Warnings[0] != "canvas.notes.p: a pen note is not drawn" || ans.Warnings[1] != noOID {
 		t.Fatalf("warnings %q", ans.Warnings)
 	}
 	if ans.Version != 1 || ans.Next.Next != "done" || ans.Artifact.Kind != "canvas" || ans.Artifact.Copy.State != wire.ArtifactPublished {
@@ -543,7 +545,7 @@ func TestPutReturnsCheckWarnings(t *testing.T) {
 		t.Fatalf("the version is not in the store: %v", err)
 	}
 	raw, err := json.Marshal(ans)
-	if err != nil || !strings.Contains(string(raw), `"warnings":["canvas.notes.p: a pen note is not drawn"]`) {
+	if err != nil || !strings.Contains(string(raw), `"warnings":["canvas.notes.p: a pen note is not drawn","`+noOID+`"]`) {
 		t.Fatalf("%v %s", err, raw)
 	}
 	plain := e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview"})
@@ -555,7 +557,7 @@ func TestPutReturnsCheckWarnings(t *testing.T) {
 	scripted := map[string]string{
 		"trebi.json":  `{"type":"canvas"}`,
 		"canvas.json": `{"v":3,"title":"Try","boards":{"t.html":{"x":0,"y":0,"w":400,"h":300}},"order":["t.html"]}`,
-		"t.html":      `<!doctype html><html><body><button>Go</button><script>document.querySelector("button").onclick = () => {};</script></body></html>`,
+		"t.html":      `<!doctype html><html><body><button data-oid="go">Go</button><script>document.querySelector("button").onclick = () => {};</script></body></html>`,
 	}
 	ans = e.put(wire.ArtifactPut{Dir: bundle(t, scripted), Name: "try", Tickets: []string{"ACME-142"}})
 	want := `t.html: the board has a script and no is_interactive. Set "is_interactive": true when its controls work.`
