@@ -319,6 +319,23 @@ type ArtifactTickets struct {
 	Remove []string `json:"remove,omitempty"`
 }
 
+// ArtifactCommentNew is the body of POST /v1/artifacts/{id}/comments: a comment on the element
+// with the data-oid OID, or on the board Board of a canvas. With no Version, the newest saved
+// version. The answer is a Comment of the trebi-artifacts library.
+type ArtifactCommentNew struct {
+	Version int    `json:"version,omitempty"`
+	Board   string `json:"board,omitempty"`
+	OID     string `json:"oid"`
+	Text    string `json:"text"`
+}
+
+// ArtifactCommentReply is the body of POST /v1/artifact-comments/{comment}/reply: the answer of
+// an agent to a thread. Addressed names the version with the change.
+type ArtifactCommentReply struct {
+	Text      string `json:"text"`
+	Addressed int    `json:"addressed,omitempty"`
+}
+
 // ArtifactSessionState is the state of the link of an artifact to one agent session
 // (artifact.json ArtifactSessionState). live: the session is at rest, and the daemon can type
 // into it. queued: the session works, waits or is limited, or the daemon cannot type into it.

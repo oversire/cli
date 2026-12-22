@@ -45,7 +45,7 @@ func (m *fakeModel) Watch() (<-chan struct{}, func()) { return m.changes, func()
 
 // set puts the account glm at a use of its window and signals the watch.
 func (m *fakeModel) set(used float64) wire.PaceState {
-	st := Account(acct(glm, limits(false, win(300, used, 193))), wire.DefaultPaceSettings(), "", nil, t0)
+	st := Account(acct(glm, limits(false, win(300, used, 193))), m.Settings(), "", nil, t0)
 	m.mu.Lock()
 	m.states[st.Account] = st
 	m.mu.Unlock()

@@ -223,6 +223,23 @@ func (e *Engine) Send(ctx context.Context, ref, text string) error {
 	return e.acted(ses, func(r *Record) { r.State = StateWorking }, wire.KindWorkerNudged, map[string]any{"how": "send"})
 }
 
+// Wake sends the continue prompt of the pace as a turn of the daemon. The worker is working again. It writes no
+// worker.nudged row: the Waker writes pace.woke.
+func (e *Engine) Wake(ctx context.Context, ref, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return server.Refuse(server.Invalid, "Give the text.")
+	}
+	ses, err := e.session(ref)
+	if err != nil {
+		return err
+	}
+	if err := e.orders.Send(ctx, ses.Runtime, e.order("wake"), wire.SendPayload{Session: ses.Ref(), Text: text, Origin: wire.OriginSystem}); err != nil {
+		return mapErr(err)
+	}
+	_, err = e.update(ses, func(r *Record) { r.State = StateWorking })
+	return err
+}
+
 // Answer answers the open permission or question of the worker.
 func (e *Engine) Answer(ctx context.Context, ref string, a Answer) error {
 	ses, err := e.session(ref)
@@ -316,9 +333,9 @@ func (e *Engine) Stop(ctx context.Context, ref string) error {
 // With no question, the open ask of the worker goes to the user.
 func (e *Engine) Escalate(ctx context.Context, ref, question string, reason EscalationReason) error {
 	switch reason {
-	case ReasonOverseer, ReasonFallback, ReasonBudget:
+	case ReasonOverseer, ReasonFallback, ReasonBudget, ReasonPace:
 	default:
-		return server.Refuse(server.Invalid, "The reason is overseer, fallback or budget.")
+		return server.Refuse(server.Invalid, "The reason is overseer, fallback, budget or pace.")
 	}
 	ses, err := e.session(ref)
 	if err != nil {

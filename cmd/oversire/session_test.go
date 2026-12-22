@@ -840,3 +840,21 @@ func TestSessionPlanUsage(t *testing.T) {
 		t.Fatal("the usage does not name session plan")
 	}
 }
+
+// TestSessionStateShowsThePacePark: a session that the pace parked shows its wake time, or that it needs the user.
+func TestSessionStateShowsThePacePark(t *testing.T) {
+	wake := time.Date(2026, 12, 22, 1, 23, 0, 0, time.Local)
+	s := wire.DaemonSession{State: wire.PhaseLimited, Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Resume: wire.LimitPlanned, ResumeAt: &wake}}
+	if got := sessionState(s); got != "parked by pace (wake 01:23)" {
+		t.Fatalf("got %q", got)
+	}
+	s.Limit.Resume = wire.LimitStopped
+	if got := sessionState(s); got != "parked by pace (needs you)" {
+		t.Fatalf("stopped: %q", got)
+	}
+	// A limit of a vendor keeps its text.
+	s.Limit = &wire.SessionLimit{Provider: "zai-coding-plan", ResetsAt: &wake, Resume: wire.LimitPlanned, ResumeAt: &wake}
+	if got := sessionState(s); got != "limited (resets 01:23, resumes 01:23)" {
+		t.Fatalf("a vendor: %q", got)
+	}
+}

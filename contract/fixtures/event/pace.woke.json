@@ -1,0 +1,23 @@
+{
+  "seq": 2144,
+  "id": "pace:ses_d69474e2:woke:1797866580",
+  "at": "2026-12-22T01:23:00Z",
+  "seenAt": "2026-12-22T01:23:01Z",
+  "kind": "pace.woke",
+  "item": "OVERSIRE-1068",
+  "project": "oversire",
+  "machine": "mbp",
+  "session": "ses_d69474e2",
+  "actorType": "system",
+  "actor": "pace",
+  "via": "daemon",
+  "summary": "Woke OVERSIRE-1068: claude:glm back on pace",
+  "payload": {
+    "account": "claude-7c1e9a40b25d3f8e3f2a",
+    "how": "send",
+    "session": "ses_d69474e2",
+    "kind": "session",
+    "waitedSec": 58980,
+    "continues": 1
+  }
+}

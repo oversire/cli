@@ -40,7 +40,7 @@
       "description": "A usage limit of the provider of a session, and the plan to resume it. resume: planned: the daemon resumes at resumeAt. unknownReset: the error has no reset time. outOfRange: the reset time is past or too far ahead. off: auto-resume is off or the session switch is off. stopped: the cap of resumes in a row is reached. sent: the plugin sent the text. failed: the resume did not go through.",
       "type": "object",
       "properties": {
-        "provider": { "description": "The harness provider id, for example zai-coding-plan.", "type": "string" },
+        "provider": { "description": "The harness provider id, for example zai-coding-plan, or pace when OverSire parked the session.", "type": "string" },
         "code": { "description": "The vendor code, for example 1308.", "type": "string" },
         "message": { "description": "The vendor text.", "type": "string", "maxLength": 300 },
         "resetsAt": { "description": "The reset time. Absent: the reset time is not known.", "$ref": "#/$defs/Date" },

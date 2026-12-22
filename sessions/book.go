@@ -24,6 +24,8 @@ const (
 	SourceHook Source = wire.SessionSourceHook
 	SourceOrca Source = wire.SessionSourceOrca
 	SourceWire Source = wire.SessionSourceWire
+	// SourcePace is the patch that parks a session at the reserve of the pace. The contract set of Sources does not name it.
+	SourcePace Source = "pace"
 )
 
 const (
@@ -221,13 +223,18 @@ func (e *entry) merge(p Patch) {
 	if p.End {
 		e.s.Limit = nil
 	}
-	if p.Source != "" && !slices.Contains(e.s.Sources, string(p.Source)) {
+	if p.Source != "" && p.Source != SourcePace && !slices.Contains(e.s.Sources, string(p.Source)) {
 		e.s.Sources = append(e.s.Sources, string(p.Source))
 		sort.Strings(e.s.Sources)
 	}
 
 	if e.ownsState(p) {
+		// A park of the pace with a planned resume stays against each state but a new turn (working, starting).
 		keepLimited := p.Source == SourceOrca && e.s.State == wire.PhaseLimited && p.State != nil && *p.State != wire.PhaseWorking
+		if l := e.s.Limit; p.State != nil && e.s.State == wire.PhaseLimited && l != nil && l.Provider == wire.LimitProviderPace && l.Resume == wire.LimitPlanned &&
+			*p.State != wire.PhaseWorking && *p.State != wire.PhaseStarting {
+			keepLimited = true
+		}
 		if p.State != nil && !keepLimited {
 			e.s.State = *p.State
 			if p.Reason == nil {
@@ -251,10 +258,10 @@ func (e *entry) merge(p Patch) {
 }
 
 // ownsState tells whether p may set the state and the reason.
-// Wire is the truth for its own sessions. For Orca sessions the newer of hook and Orca wins, but Orca lags, so it needs OrcaLag.
+// Wire is the truth for its own sessions, with the park of the pace. For Orca sessions the newer of hook and Orca wins, but Orca lags, so it needs OrcaLag.
 func (e *entry) ownsState(p Patch) bool {
 	if e.s.Runtime == wire.RuntimeOversire {
-		return p.Source == SourceWire
+		return p.Source == SourceWire || p.Source == SourcePace
 	}
 	switch p.Source {
 	case SourceHook:

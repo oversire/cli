@@ -58,6 +58,7 @@ const (
 	ReasonOverseer EscalationReason = "overseer"
 	ReasonFallback EscalationReason = "fallback" // the overseer did no action on an ask for too long
 	ReasonBudget   EscalationReason = "budget"
+	ReasonPace     EscalationReason = "pace" // no work after the continues of the pace
 )
 
 // Escalation is an open ask to the user. An empty ID is the open ask of the worker itself.

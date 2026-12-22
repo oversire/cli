@@ -335,13 +335,13 @@ func (s *sseReader) next(t *testing.T) (string, string) {
 	return "", ""
 }
 
-// openEvents serves the web handler of e and opens the SSE stream of the draft of token. The
-// stream and the server close at the end of the test.
-func openEvents(t *testing.T, e *env, token string) *sseReader {
+// openStream serves the web handler of e and opens the SSE stream at path. The stream and the
+// server close at the end of the test.
+func openStream(t *testing.T, e *env, path string) *sseReader {
 	t.Helper()
 	srv := httptest.NewServer(e.svc.Web())
 	t.Cleanup(srv.Close)
-	res, err := http.Get(srv.URL + "/artifacts/" + token + "/events")
+	res, err := http.Get(srv.URL + path)
 	if err != nil {
 		srv.Close()
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func openEvents(t *testing.T, e *env, token string) *sseReader {
 func TestEventsStreamSendsTimeline(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "stream")
-	events := openEvents(t, e, rec(t, e, out).LinkToken)
+	events := openStream(t, e, "/artifacts/"+rec(t, e, out).LinkToken+"/events")
 	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":0}` {
 		t.Fatalf("event %q data %q", event, data)
 	}
@@ -616,7 +616,7 @@ func TestSnapshotSavesDraft(t *testing.T) {
 	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude", Tickets: []string{"ACME-142"}})
 	before := rec(t, e, out)
 	draftWrite(t, out.Draft, "index.html", plainHTML+"<p>A change after v1.</p>")
-	events := openEvents(t, e, before.LinkToken)
+	events := openStream(t, e, "/artifacts/"+before.LinkToken+"/events")
 	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":1`) || !strings.Contains(data, `"changed":1`) {
 		t.Fatalf("event %q data %q", event, data)
 	}

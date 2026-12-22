@@ -27,6 +27,7 @@ func init() {
 	coverRoute("GET /v1/pace", "pace")
 	coverRoute("PUT /v1/pace/settings", "pace set")
 	coverRoute("POST /v1/pace/gate", "pace gate")
+	coverRoute("GET /v1/pace/wait", "pace wait")
 }
 
 // paceDaemon serves the pace routes from the fixture page and keeps the settings and the calls.
@@ -43,6 +44,9 @@ type paceDaemon struct {
 	// gate answers POST /v1/pace/gate: the answer n, else the last one.
 	gate  []wire.PaceGateAnswer
 	gates []wire.PaceGateRequest
+	// wait answers GET /v1/pace/wait; waits keeps the query of each call.
+	wait  wire.PaceWakeAnswer
+	waits []string
 }
 
 func newPaceDaemon(t *testing.T) *paceDaemon {
@@ -89,6 +93,9 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		json.NewEncoder(w).Encode(d.gate[min(len(d.gates)-1, len(d.gate)-1)])
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/pace/wait":
+		d.waits = append(d.waits, r.URL.RawQuery)
+		json.NewEncoder(w).Encode(d.wait)
 	case r.Method == http.MethodPut && r.URL.Path == "/v1/pace/settings":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
@@ -438,6 +445,117 @@ func TestPaceGateRefusesBadUsage(t *testing.T) {
 	}
 	if len(d.calls) != 0 {
 		t.Fatalf("calls %v", d.calls)
+	}
+}
+
+// waitAccount is the account of the answers of pace wait: on pace, its worst window resets at 01:23.
+func waitAccount(state wire.PaceLevel, used float64) wire.PaceState {
+	reset := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
+	return wire.PaceState{Account: "claude-x", Harness: "claude", Plan: "glm", State: state, Used: used, Worst: "five_hour",
+		Windows: []wire.PaceWindow{{Ref: "five_hour", ResetsAt: &reset}}}
+}
+
+func TestPaceWaitPrintsGoAndTheContinueList(t *testing.T) {
+	c, out, d := gateCLI(t)
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo, Accounts: []wire.PaceState{waitAccount(wire.PaceOnPace, 20)},
+		Continue: []wire.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2."}},
+		NeedsYou: []wire.PaceContinue{{Key: "OVERSIRE-1091", Session: "ses_d6947a11", Continues: 3}}}
+	if err := c.pace(context.Background(), []string{"wait"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "● go · claude:glm reset at 01:23 · continue: OVERSIRE-1068 (ses_d69474e2)\n" +
+		"continue OVERSIRE-1068 ses_d69474e2: continue: the pace is back. Ticket OVERSIRE-1068. Go on from commit 7d1e0a2.\n" +
+		"‖ needs you · OVERSIRE-1091 (ses_d6947a11) did no work after 3 continues. Do not continue it. Tell the user.\n"
+	if out.String() != want {
+		t.Fatalf("got %q\nwant %q", out.String(), want)
+	}
+	// The session of the env is the conductor, and one call waits at most 25 s.
+	if want := []string{"max=25s&session=abc123"}; !reflect.DeepEqual(d.waits, want) {
+		t.Fatalf("calls %v, want %v", d.waits, want)
+	}
+	// A go with nothing to continue is one line.
+	out.Reset()
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo}
+	if err := c.pace(context.Background(), []string{"wait"}); err != nil || out.String() != "● go\n" {
+		t.Fatalf("no account: %v %q", err, out.String())
+	}
+}
+
+func TestPaceWaitExits3OnTimeout(t *testing.T) {
+	c, out, d := gateCLI(t)
+	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{waitAccount(wire.PaceAtReserve, 80)}, Until: &until}
+	err := c.pace(context.Background(), []string{"wait", "--timeout", "300ms"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != 3 || !errors.Is(err, errSilent) {
+		t.Fatalf("err %v", err)
+	}
+	if want := "‖ wait · claude:glm 80% · wake at 01:23\n"; out.String() != want {
+		t.Fatalf("got %q\nwant %q", out.String(), want)
+	}
+	// The loop calls the daemon again, with the time that is left.
+	if len(d.waits) < 2 || d.waits[0] != "max=300ms&session=abc123" {
+		t.Fatalf("calls %v", d.waits)
+	}
+}
+
+func TestPaceWaitJSON(t *testing.T) {
+	c, out, d := gateCLI(t)
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo, Accounts: []wire.PaceState{waitAccount(wire.PaceOnPace, 20)},
+		Continue: []wire.PaceContinue{{Key: "OVERSIRE-1068", Session: "ses_d69474e2", Prompt: "continue: the pace is back."}}}
+	if err := c.pace(context.Background(), []string{"wait", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var got wire.PaceWakeAnswer
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, d.wait) {
+		t.Fatalf("json %s %v", out, err)
+	}
+	// At the timeout, --json prints the wait answer, then exits with 3.
+	out.Reset()
+	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceWait, Accounts: []wire.PaceState{waitAccount(wire.PaceAtReserve, 80)}, Until: &until}
+	if err := c.pace(context.Background(), []string{"wait", "--json", "--timeout", "200ms"}); exitCode(err) != 3 {
+		t.Fatalf("err %v", err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, d.wait) {
+		t.Fatalf("json %s %v", out, err)
+	}
+}
+
+func TestPaceWaitUsesTheSessionOfTheEnv(t *testing.T) {
+	c, _, d := gateCLI(t)
+	d.wait = wire.PaceWakeAnswer{Verdict: wire.PaceGo}
+	c.getenv = func(k string) string { return map[string]string{"OPENCODE_SESSION_ID": "ses_1"}[k] }
+	if err := c.pace(context.Background(), []string{"wait", "--session", "ov1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.pace(context.Background(), []string{"wait"}); err != nil {
+		t.Fatal(err)
+	}
+	// --session wins; else the session of the env; with no session, the daemon lists each subagent.
+	c.getenv = func(string) string { return "" }
+	if err := c.pace(context.Background(), []string{"wait"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"max=25s&session=ov1", "max=25s&session=ses_1", "max=25s"}; !reflect.DeepEqual(d.waits, want) {
+		t.Fatalf("calls %v, want %v", d.waits, want)
+	}
+}
+
+func TestPaceWaitRefusesBadUsage(t *testing.T) {
+	c, _, d := gateCLI(t)
+	for _, args := range [][]string{{"wait", "x"}, {"wait", "--timeout", "10m"}, {"wait", "--timeout", "0s"}, {"wait", "--bad"}, {"wait", "--session"}} {
+		if err := c.pace(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if len(d.waits) != 0 {
+		t.Fatalf("calls %v", d.waits)
+	}
+	// An old daemon has no wait route: the error names the fix.
+	d.status = http.StatusNotFound
+	if err := c.pace(context.Background(), []string{"wait"}); exitCode(err) != -1 || err.Error() != "The daemon has no pacing. Update it: oversire update" {
+		t.Fatalf("a 404: %v", err)
 	}
 }
 

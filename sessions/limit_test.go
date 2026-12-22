@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +110,52 @@ func TestEndClearsLimit(t *testing.T) {
 	s, ok := b.Get("s")
 	if !ok || s.Limit != nil {
 		t.Fatalf("ok %v limit %+v", ok, s.Limit)
+	}
+}
+
+// pacePark is the patch of the Waker: it parks a session at the reserve of the pace, with a planned resume.
+func pacePark(id string, d time.Duration) Patch {
+	st, resets := wire.PhaseLimited, at(time.Hour)
+	return Patch{ID: id, Source: SourcePace, At: at(d), State: &st,
+		Limit: &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: "Parked by pace: glm at 80%", ResetsAt: &resets, Resume: wire.LimitPlanned}}
+}
+
+func TestPacePatchSetsLimitedOnOversireRuntime(t *testing.T) {
+	b, _ := newBook("")
+	working := wire.PhaseWorking
+	b.Apply(Patch{ID: "os1", Source: SourceWire, At: at(0), Runtime: ptr(wire.RuntimeOversire), Harness: ptr("claude"), State: &working})
+	b.Apply(pacePark("os1", time.Second))
+	s, _ := b.Get("os1")
+	if s.State != wire.PhaseLimited || !slices.Equal(s.Sources, []string{"wire"}) {
+		t.Fatalf("state %s sources %v: pace is not a source of the contract", s.State, s.Sources)
+	}
+	// Each other source still does not own the state of a session of the oversire runtime.
+	b.Apply(hook("os1", 2*time.Second, wire.PhaseDone))
+	if s, _ = b.Get("os1"); s.State != wire.PhaseLimited {
+		t.Fatalf("a hook patch set the state: %s", s.State)
+	}
+}
+
+func TestPaceLimitedKeepsAgainstLateDone(t *testing.T) {
+	done, working := wire.PhaseDone, wire.PhaseWorking
+	for _, c := range []struct {
+		name   string
+		resume wire.LimitResume
+		keeps  bool
+	}{{"a planned resume", wire.LimitPlanned, true}, {"a sent resume", wire.LimitSent, false}} {
+		b, _ := newBook("")
+		b.Apply(Patch{ID: "os1", Source: SourceWire, At: at(0), Runtime: ptr(wire.RuntimeOversire), Harness: ptr("claude"), State: &working})
+		b.Apply(pacePark("os1", time.Second))
+		b.UpdateLimit("os1", func(l *wire.SessionLimit) { l.Resume = c.resume })
+		b.Apply(Patch{ID: "os1", Source: SourceWire, At: at(2 * time.Second), State: &done, Reason: ptr(wire.ReasonTurnEnd)})
+		s, _ := b.Get("os1")
+		if want := map[bool]wire.SessionPhase{true: wire.PhaseLimited, false: wire.PhaseDone}[c.keeps]; s.State != want {
+			t.Errorf("%s: a late done gave %s, want %s", c.name, s.State, want)
+		}
+		// A new turn clears the park; the limit stays until its end.
+		b.Apply(Patch{ID: "os1", Source: SourceWire, At: at(3 * time.Second), State: &working})
+		if s, _ = b.Get("os1"); s.State != wire.PhaseWorking || s.Limit == nil {
+			t.Errorf("%s: a working patch gave %s limit %v", c.name, s.State, s.Limit)
+		}
 	}
 }

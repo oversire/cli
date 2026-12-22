@@ -10,28 +10,35 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/worker"
 )
 
 const paceUsage = `usage:
   oversire pace [ACCOUNT] [--json]
   oversire pace set [--account A] [--reserve] KIND=N... [--margin N] [--at-reserve park|hold] [--wake pace|reset] [--for runs,autopilot,delegated]
   oversire pace on|off [--account A]
+  oversire pace gate [--account ID] [--json]
+  oversire pace wait [--session ID] [--timeout 8m] [--json]
 ACCOUNT and A are a defined account (claude:btd or btd), a full id, its last 4 or more characters, or the secret scope/agent/KEY.
 KIND is 5h, week or month, and N is 0 to 90. With --account, pace set takes only --reserve.
 The home daemon keeps the settings. A change applies at once.
-Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.`
+Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon. pace gate: 4 park. pace wait: 3 timeout.`
 
 const paceHelp = `  oversire pace [ACCOUNT] [--json]                     show the pace of each agent account: on pace, ahead, at the reserve, off, not read or read failed
   oversire pace set [--account A] KIND=N... [--margin N] ...
                                                        set the reserve, the margin, the action at the reserve, the wake or the works that pacing holds
   oversire pace on|off [--account A]                   turn pacing on or off, for all accounts or for one
   oversire pace gate [--account ID] [--json]           ask the pace at a safe point: go or park (a worker runs it)
+  oversire pace wait [--session ID] [--timeout 8m] [--json]
+                                                       block until the pace says go, then list the parked workers to continue (exit 3: timeout)
 `
 
 func init() {
@@ -56,6 +63,8 @@ func (c *cli) pace(ctx context.Context, args []string) error {
 			return c.paceSwitch(ctx, args[0] == "on", args[1:])
 		case "gate":
 			return c.paceGate(ctx, args[1:])
+		case "wait":
+			return c.paceWait(ctx, args[1:])
 		}
 	}
 	return c.paceStatus(ctx, args)
@@ -111,6 +120,63 @@ func (c *cli) paceGate(ctx context.Context, args []string) error {
 		return &exitError{exitPacePark, errSilent}
 	}
 	return nil
+}
+
+// paceWait blocks until the pace says go to the conductor, then lists the parked subagents that it continues. The
+// daemon holds each call for at most 25 s, so the loop calls it again. Exit 0: go. Exit 3: the timeout, after the
+// wait line.
+func (c *cli) paceWait(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("pace wait", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	session := fs.String("session", c.agentSession().id, "the session id of the conductor; the default is the session of this process")
+	timeout := fs.Duration("timeout", defaultWaitTimeout, "the longest wait, up to "+maxWaitTimeout.String())
+	asJSON := fs.Bool("json", false, "print the answer as JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *timeout <= 0 || *timeout > maxWaitTimeout {
+		return &exitError{2, errors.New(paceUsage)}
+	}
+	d, err := c.agentClient()
+	if err != nil {
+		return err
+	}
+	q := url.Values{}
+	if *session != "" {
+		q.Set("session", *session)
+	}
+	deadline := time.Now().Add(*timeout)
+	var a wire.PaceWakeAnswer
+	for {
+		left := time.Until(deadline).Round(time.Millisecond)
+		if left <= 0 {
+			if *asJSON {
+				if err := json.NewEncoder(c.out).Encode(a); err != nil {
+					return err
+				}
+			} else {
+				c.limitsPrinter().paceWake(a)
+			}
+			return &exitError{exitWaitTimeout, errSilent}
+		}
+		q.Set("max", min(left, worker.MaxWait).String())
+		began := time.Now()
+		if err := d.call(ctx, http.MethodGet, "/v1/pace/wait?"+q.Encode(), nil, &a); err != nil {
+			return paceErr(err)
+		}
+		if a.Verdict == wire.PaceGo {
+			if *asJSON {
+				return json.NewEncoder(c.out).Encode(a)
+			}
+			c.limitsPrinter().paceWake(a)
+			return nil
+		}
+		// A call that answers wait at once must not spin.
+		if gap := waitFloor - time.Since(began); gap > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(min(gap, time.Until(deadline))):
+			}
+		}
+	}
 }
 
 func (c *cli) paceStatus(ctx context.Context, args []string) error {
@@ -551,6 +617,67 @@ func (p limitsPrinter) paceGate(a wire.PaceGateAnswer) {
 		}
 		fmt.Fprintln(p.w, line)
 	}
+}
+
+// paceWake writes the answer of `oversire pace wait`: the go line with the subagents to continue, or the wait line.
+func (p limitsPrinter) paceWake(a wire.PaceWakeAnswer) {
+	var st wire.PaceState
+	if len(a.Accounts) > 0 {
+		st = a.Accounts[0]
+	}
+	if a.Verdict != wire.PaceGo {
+		line := "‖ wait"
+		if st.Account != "" {
+			line += " · " + paceAccountName(st) + " " + percent(st.Used)
+		}
+		if a.Until != nil {
+			line += " · wake at " + p.at(*a.Until)
+		}
+		fmt.Fprintln(p.w, line)
+		return
+	}
+	line := "● go"
+	if name := paceAccountName(st); name != "" {
+		line += " · " + name
+		if reset := worstReset(st); reset != nil {
+			line += " reset at " + p.at(*reset)
+		}
+	}
+	if len(a.Continue) > 0 {
+		names := make([]string, len(a.Continue))
+		for i, c := range a.Continue {
+			names[i] = cmp.Or(c.Key, c.Session) + " (" + c.Session + ")"
+		}
+		line += " · continue: " + strings.Join(names, ", ")
+	}
+	fmt.Fprintln(p.w, line)
+	for _, c := range a.Continue {
+		fmt.Fprintf(p.w, "continue %s %s: %s\n", c.Key, c.Session, c.Prompt)
+	}
+	for _, c := range a.NeedsYou {
+		fmt.Fprintf(p.w, "‖ needs you · %s (%s) did no work after %d continues. Do not continue it. Tell the user.\n", c.Key, c.Session, c.Continues)
+	}
+}
+
+// paceAccountName gives the account as the gate names it: its defined name, else the harness and the plan.
+func paceAccountName(st wire.PaceState) string {
+	switch {
+	case st.Defined != "":
+		return st.Defined
+	case st.Harness == "" && st.Plan == "":
+		return ""
+	}
+	return strings.TrimSpace(st.Harness + ":" + st.Plan)
+}
+
+// worstReset gives the reset time of the window that sets the state of the account.
+func worstReset(st wire.PaceState) *time.Time {
+	for _, w := range st.Windows {
+		if w.Ref == st.Worst {
+			return w.ResetsAt
+		}
+	}
+	return nil
 }
 
 // reserveText gives "20% of 5 h, 10% of week and month", or the three parts when the week and the month differ.

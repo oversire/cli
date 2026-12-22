@@ -404,10 +404,14 @@ func TestWorkerRowsWriteEachChangeOnce(t *testing.T) {
 		Payload: map[string]any{"reason": "budget", "question": "Answer to give it 3 h more."}})
 	r.OnChange(worker.Change{Kind: wire.KindWorkerDone, Record: rec, Actor: worker.ActorWorker, Session: "w1", At: at.Add(4 * time.Minute),
 		Payload: map[string]any{"verdict": "done", "note": "Tests pass."}})
+	// A worker that did no work after the continues of the pace asks the user (OVERSIRE-1148).
+	r.OnChange(worker.Change{Kind: wire.KindWorkerEscalated, Record: rec, Actor: worker.ActorSystem, Session: "ov1", At: at.Add(5 * time.Minute),
+		Payload: map[string]any{"reason": "pace", "question": "No work after 3 continues."}})
 	w.Flush(context.Background())
 
 	rows := item(t, st, "OVERSIRE-12")
-	want := []string{wire.KindWorkerStarted, wire.KindWorkerAnswered, wire.KindWorkerNudged, wire.KindWorkerEscalated, wire.KindWorkerDone}
+	want := []string{wire.KindWorkerStarted, wire.KindWorkerAnswered, wire.KindWorkerNudged, wire.KindWorkerEscalated, wire.KindWorkerDone,
+		wire.KindWorkerEscalated}
 	if got := kinds(rows); len(got) != len(want) {
 		t.Fatalf("kinds %v, want %v", got, want)
 	}
@@ -425,6 +429,7 @@ func TestWorkerRowsWriteEachChangeOnce(t *testing.T) {
 		{wire.ActorAgent, "claude", "ov1", "Worker interrupted"},
 		{wire.ActorSystem, "oversire", "ov1", "Worker escalated to you: time budget"},
 		{wire.ActorAgent, "codex/gpt-5", "w1", "Worker done"},
+		{wire.ActorSystem, "oversire", "ov1", "Needs you: no work after the continues of the pace"},
 	}
 	for i, c := range checks {
 		row := rows[i]
