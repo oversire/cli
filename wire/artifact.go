@@ -422,6 +422,65 @@ const (
 // Linked tells if a note says that the call made the link. A nil note says no.
 func (n *ArtifactLinkNote) Linked() bool { return n != nil && n.Result == ArtifactLinkLinked }
 
+// ArtifactDelivery says where a batch of comments is on its way to the agent (artifact.json
+// ArtifactDelivery). State is queued (no session can take the batch now), reserved (a feedback
+// wait will take it), sending (a runtime send or a plugin prompt runs) or delivered. Path is how
+// the agent got the batch. Session is the id in the session book of the session that got it. At is
+// the time of the delivery. Error is why the last try failed. Label is one line for a person.
+type ArtifactDelivery struct {
+	State   string     `json:"state"`
+	Path    string     `json:"path,omitempty"`
+	Session string     `json:"session,omitempty"`
+	At      *time.Time `json:"at,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Label   string     `json:"label"`
+}
+
+// The states of an ArtifactDelivery.
+const (
+	ArtifactDeliveryQueued   = "queued"
+	ArtifactDeliveryReserved = "reserved"
+	ArtifactDeliverySending  = "sending"
+	ArtifactDeliveryDone     = "delivered"
+)
+
+// The paths of an ArtifactDelivery: a feedback wait, a runtime send, the OpenCode plugin, a Claude
+// Stop hook, a Claude UserPromptSubmit hook.
+const (
+	ArtifactPathWait    = "wait"
+	ArtifactPathRuntime = "runtime"
+	ArtifactPathPlugin  = "plugin"
+	ArtifactPathStop    = "stop"
+	ArtifactPathPrompt  = "prompt"
+)
+
+// ArtifactFeedback is one batch of comments with its delivery (artifact.json ArtifactFeedback).
+// Message holds the text of the comments, so it is private.
+type ArtifactFeedback struct {
+	Batch    string           `json:"batch"`
+	Artifact string           `json:"artifact"`
+	Name     string           `json:"name"`
+	Version  int              `json:"version"`
+	Count    int              `json:"count"`
+	Message  string           `json:"message"`
+	Delivery ArtifactDelivery `json:"delivery"`
+}
+
+// ArtifactFeedbackPage is the answer of the feedback routes (artifact.json ArtifactFeedbackPage):
+// zero batches, one batch, or each batch that has open comments.
+type ArtifactFeedbackPage struct {
+	Batches []ArtifactFeedback `json:"batches"`
+}
+
+// ArtifactFeedbackWait is the body of POST /v1/artifacts/{id}/feedback/wait (artifact.json
+// ArtifactFeedbackWait). Session is an id of the session book, or a harness session id. Max is the
+// longest wait, as a Go duration; the daemon accepts 25s at most.
+type ArtifactFeedbackWait struct {
+	Session string `json:"session,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Max     string `json:"max,omitempty"`
+}
+
 // SessionAccount is the Claude account of a Claude session.
 type SessionAccount struct {
 	Session string    `json:"session"`

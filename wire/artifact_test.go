@@ -28,6 +28,9 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactCreated](t, "artifact-created")
 	roundTrip[ArtifactSessionPage](t, "artifact-session-page")
 	roundTrip[ArtifactSessionSet](t, "artifact-session-set")
+	roundTrip[ArtifactFeedback](t, "artifact-feedback")
+	roundTrip[ArtifactFeedbackPage](t, "artifact-feedback-page")
+	roundTrip[ArtifactFeedbackWait](t, "artifact-feedback-wait")
 }
 
 func TestCheckAccountName(t *testing.T) {

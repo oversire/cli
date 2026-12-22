@@ -163,6 +163,7 @@ const (
 	KindArtifactCommentReplied    = "artifact.comment.replied"
 	KindArtifactCommentResolved   = "artifact.comment.resolved"
 	KindArtifactSessionLinked     = "artifact.session.linked"
+	KindArtifactFeedbackDelivered = "artifact.feedback.delivered"
 	KindPromptSubmitted           = "prompt.submitted"
 	KindQuestionAnswered          = "question.answered"
 	KindReviewSubmitted           = "review.submitted"
