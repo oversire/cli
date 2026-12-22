@@ -598,3 +598,131 @@ func TestResumedRowAndCatalog(t *testing.T) {
 		t.Fatalf("problems %v", p)
 	}
 }
+
+// paceLimited parks the session at the reserve of the pace, as the Waker does. The plan is not made.
+func (r *resumeRig) paceLimited(session string, resets *time.Time) {
+	st := wire.PhaseLimited
+	limit := &wire.SessionLimit{Provider: wire.LimitProviderPace, Message: "Parked by pace: glm at 80%"}
+	if resets != nil {
+		limit.ResetsAt = ptr(*resets)
+	}
+	r.book.Apply(sessions.Patch{ID: session, Source: sessions.SourcePace, At: r.now, Runtime: ptr(wire.RuntimeCLI), Harness: ptr("opencode"),
+		Cwd: ptr("/work"), State: &st, Limit: limit})
+}
+
+func TestPlanPaceIsDueAtTheWake(t *testing.T) {
+	r := newResumeRig(t)
+	resets := resumeNow.Add(time.Hour)
+	r.paceLimited("s1", &resets)
+	wake := resumeNow.Add(30 * time.Minute)
+	if _, err := r.res.PlanPace("s1", wake, "continue: the pace is back."); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := r.book.Get("s1")
+	if l := s.Limit; l.Resume != wire.LimitPlanned || l.ResumeAt == nil || !l.ResumeAt.Equal(wake) || l.Cap != 3 || !l.ResetsAt.Equal(resets) {
+		t.Fatalf("limit %+v", l)
+	}
+	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || ans.Resume.Go {
+		t.Fatalf("before the wake: %+v", ans.Resume)
+	}
+	r.now = wake
+	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || !ans.Resume.Go || ans.Resume.Text != "continue: the pace is back." {
+		t.Fatalf("at the wake: %+v", ans.Resume)
+	}
+	// The plan of the pace writes no row: the Waker writes the pace rows.
+	if len(r.rows.got) != 0 {
+		t.Fatalf("rows %+v", r.rows.got)
+	}
+	for _, c := range []struct {
+		id   string
+		wake time.Time
+		want error
+	}{{"nope", wake, ErrNoSession}, {"s1", resumeNow.Add(8 * 24 * time.Hour), ErrBadTime}} {
+		if _, err := r.res.PlanPace(c.id, c.wake, "x"); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.id, err, c.want)
+		}
+	}
+	working := wire.PhaseWorking
+	r.book.Apply(sessions.Patch{ID: "s2", Source: sessions.SourceHook, At: r.now, Runtime: ptr(wire.RuntimeCLI), State: &working})
+	if _, err := r.res.PlanPace("s2", wake, "x"); !errors.Is(err, ErrNotLimited) {
+		t.Fatalf("a working session: %v", err)
+	}
+}
+
+func TestPaceResumeIgnoresTheAfterLimitSwitch(t *testing.T) {
+	r := newResumeRig(t)
+	r.set.s.AfterLimit = &wire.AfterLimitSettings{On: false, WaitSec: 300, Text: "go on", Cap: 3}
+	if err := r.sw.Set("s1", false); err != nil {
+		t.Fatal(err)
+	}
+	resets := resumeNow.Add(time.Hour)
+	r.paceLimited("s1", &resets)
+	// A plan of the vendor limit obeys the switches; a plan of the pace does not.
+	r.now = resets.Add(time.Minute)
+	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || ans.Resume.Go {
+		t.Fatalf("an unknown reset gave go: %+v", ans.Resume)
+	}
+	r.now = resumeNow
+	if _, err := r.res.PlanPace("s1", resumeNow, "continue: the pace is back."); err != nil {
+		t.Fatal(err)
+	}
+	if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || !ans.Resume.Go || ans.Resume.Text != "continue: the pace is back." {
+		t.Fatalf("the switches stopped the pace plan: %+v", ans.Resume)
+	}
+}
+
+func TestPaceResumedWritesNoSessionResumedRow(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		pace    bool
+		resumed int
+	}{{"the pace", true, 0}, {"a vendor", false, 1}} {
+		r := newResumeRig(t)
+		resets := resumeNow.Add(time.Hour)
+		if c.pace {
+			r.paceLimited("s1", &resets)
+			if _, err := r.res.PlanPace("s1", r.now, "continue"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			r.limit("s1", &resets, "inst-1")
+			r.now = resets.Add(time.Minute)
+			if ans := r.answerResume("s1", "inst-1"); ans.Resume == nil || !ans.Resume.Go {
+				t.Fatalf("the vendor plan gave no go: %+v", ans.Resume)
+			}
+		}
+		r.prompt("s1", "continue", false)
+		r.resumed("s1", true, "")
+		var resumed int
+		for _, d := range r.rows.got {
+			if d.Kind == wire.KindSessionResumed {
+				resumed++
+			}
+		}
+		if resumed != c.resumed {
+			t.Errorf("%s: %d session.resumed rows, want %d", c.name, resumed, c.resumed)
+		}
+	}
+}
+
+func TestExpectedTextIsTheResume(t *testing.T) {
+	r := newResumeRig(t)
+	r.paceLimited("s1", ptr(resumeNow.Add(time.Hour)))
+	text := "continue: the pace is back. Ticket OVERSIRE-1068."
+	r.res.Expect("s1", text)
+	if !r.res.FromResume("s1", text) {
+		t.Fatal("the expected text is not a resume text")
+	}
+	r.prompt("s1", text, false)
+	s, _ := r.book.Get("s1")
+	if s.Limit == nil || s.Limit.Resume != wire.LimitSent || s.Limit.InRow != 1 {
+		t.Fatalf("limit %+v", s.Limit)
+	}
+	if len(r.rows.got) != 0 {
+		t.Fatalf("the resume wrote rows: %+v", r.rows.got)
+	}
+	r.stop("s1")
+	if s, _ = r.book.Get("s1"); s.Limit != nil {
+		t.Fatalf("the turn end kept the limit %+v", s.Limit)
+	}
+}

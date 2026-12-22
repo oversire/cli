@@ -239,6 +239,7 @@ func (r *Resumer) onStop(session string) {
 	r.dropSession(session)
 }
 
+// onResumed reports the resume of the plugin. A pace session writes no row: the Waker writes pace.woke.
 func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
 	s, ok := r.book.Get(session)
 	if !ok {
@@ -252,7 +253,9 @@ func (r *Resumer) onResumed(session string, p limitPayload, now time.Time) {
 		if text == "" {
 			text = r.settings.Get().LimitResume().Text
 		}
-		r.resumedRow(session, s.Limit, text, now)
+		if s.Limit == nil || s.Limit.Provider != wire.LimitProviderPace {
+			r.resumedRow(session, s.Limit, text, now)
+		}
 		delete(r.sent, session)
 		return
 	}
@@ -349,11 +352,14 @@ func (r *Resumer) answerResume(session string, p limitPayload, now time.Time) wi
 	order := &wire.ResumeOrder{ID: pid, SessionID: p.SessionID}
 	st := r.settings.Get().LimitResume()
 	due := l.Resume == wire.LimitPlanned && l.ResumeAt != nil && !now.Before(*l.ResumeAt)
-	if allowed && due && st.On && !r.switchOff(session) && !h.sent {
-		h.sent, h.text = true, st.Text
+	// A park of the pace needs neither the After limit switch nor the Keep going switch, and sends its kept text.
+	allowedBySwitch := l.Provider == wire.LimitProviderPace || st.On && !r.switchOff(session)
+	if allowed && due && allowedBySwitch && !h.sent {
+		text := cmpOr(r.sent[session], st.Text)
+		h.sent, h.text = true, text
 		r.holders[pid] = h
-		r.sent[session] = st.Text
-		order.Text, order.Go = st.Text, true
+		r.sent[session] = text
+		order.Text, order.Go = text, true
 	}
 	return wire.HookAnswer{Resume: order}
 }
@@ -510,6 +516,44 @@ func (r *Resumer) ResumeAt(id string, at time.Time, by string) (wire.DaemonSessi
 	delete(r.resumed, id)
 	r.plannedRow(id, s2.Limit, at, by, now)
 	return s2, nil
+}
+
+// PlanPace plans the resume of a session that the pace parked: at wake, with the continue prompt that the plugin
+// sends. The pace needs neither the After limit switch nor the Keep going switch. It writes no row: the Waker
+// writes the pace rows.
+func (r *Resumer) PlanPace(id string, wake time.Time, text string) (wire.DaemonSession, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.book.Get(id)
+	if !ok {
+		return wire.DaemonSession{}, ErrNoSession
+	}
+	if s.State != wire.PhaseLimited || s.Limit == nil {
+		return wire.DaemonSession{}, ErrNotLimited
+	}
+	now := r.clock()
+	if wake.IsZero() {
+		wake = now
+	}
+	if wake.After(now.Add(MaxAhead)) {
+		return wire.DaemonSession{}, ErrBadTime
+	}
+	cap := r.settings.Get().LimitResume().Cap
+	r.book.UpdateLimit(id, func(l *wire.SessionLimit) { l.Resume, l.ResumeAt, l.Cap = wire.LimitPlanned, &wake, cap })
+	if s, ok = r.book.Get(id); !ok || s.Limit == nil {
+		return wire.DaemonSession{}, ErrNoSession
+	}
+	delete(r.resumed, id)
+	r.sent[id] = text
+	return s, nil
+}
+
+// Expect keeps text as the resume text of the session, as the order of the plugin does. The UserPromptSubmit of that
+// text is then the resume: onPrompt sets the plan to sent, and onStop clears the limit at the turn end.
+func (r *Resumer) Expect(id, text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sent[id] = text
 }
 
 func (r *Resumer) limitedRow(session string, l *wire.SessionLimit, now time.Time) {

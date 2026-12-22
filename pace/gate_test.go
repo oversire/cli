@@ -137,7 +137,7 @@ func TestGateSlowRefusesTestsAndSubagents(t *testing.T) {
 
 func TestGateParkAllowsCommitAndReports(t *testing.T) {
 	g := NewGate(gateFileOf(t, StagePark), func() time.Time { return t0 })
-	for _, command := range []string{"git status", "cd x && git commit -m y", "oversire pace gate", "oversire worker done --verdict done", "oversire step done --run rb_1 --step implement --verdict done",
+	for _, command := range []string{"git status", "cd x && git commit -m y", "oversire pace gate", "oversire pace wait --timeout 8m", "oversire worker done --verdict done", "oversire step done --run rb_1 --step implement --verdict done",
 		"git -C x commit -m y", "/usr/local/bin/oversire pace gate --json"} {
 		if reason, refused := g.RefuseCall(gateCall("s1", "", "Bash", command)); refused {
 			t.Errorf("%q: %q", command, reason)

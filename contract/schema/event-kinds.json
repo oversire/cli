@@ -854,7 +854,8 @@
             "enum": [
               "overseer",
               "fallback",
-              "budget"
+              "budget",
+              "pace"
             ]
           },
           "question": {
@@ -5552,6 +5553,107 @@
           "account",
           "work",
           "state"
+        ]
+      }
+    },
+    {
+      "kind": "pace.parked",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the item, the account, the use and the wake time, for example Parked OVERSIRE-1068: claude:glm at 80%, wake at 01:23",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "usedPercent": {
+            "type": "number"
+          },
+          "reservePercent": {
+            "type": "number"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "session",
+              "subagent"
+            ]
+          },
+          "resume": {
+            "enum": [
+              "planned",
+              "stopped"
+            ]
+          },
+          "noWork": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "kind",
+          "resume"
+        ]
+      }
+    },
+    {
+      "kind": "pace.woke",
+      "domain": "system",
+      "actorTypes": [
+        "system"
+      ],
+      "private": false,
+      "summary": "the item, the account and how, for example Woke OVERSIRE-1068: claude:glm back on pace",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "how": {
+            "enum": [
+              "plugin",
+              "send",
+              "conductor"
+            ]
+          },
+          "session": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "session",
+              "subagent"
+            ]
+          },
+          "waitedSec": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "continues": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "account",
+          "how"
         ]
       }
     },

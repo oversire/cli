@@ -515,6 +515,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	paceGate.Log = c.log
 	ingest.WithPace(paceGate)
 	srv.Handle(paceGate.Routes()...)
+	// The park and the wake of the paced work (OVERSIRE-1148).
+	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, workers, review.NewGit(c.cmds), capt,
+		func() wire.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)
+	paceWake.Log = c.log
+	ingest.AlsoTo(paceWake)
+	srv.Handle(paceWake.Routes()...)
 	verifyTools := verify.NewToolchains(verify.ExecRun)
 	verifyTools.Log = c.log
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
@@ -647,7 +653,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run}
-	tasks = append(tasks, paceGate.Run)
+	tasks = append(tasks, paceGate.Run, paceWake.Run)
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}
@@ -812,6 +818,15 @@ func (p paceStop) Interrupt(ctx context.Context, s wire.DaemonSession) error {
 		return err
 	}
 	return src.Interrupt(ctx)
+}
+
+// paceSend sends the continue prompt of the pace to a session of a runtime, as the daemon does for a worker
+// (worker.Engine.Wake). The Orca runtime types the text; the oversire runtime adds the turn.
+type paceSend struct{ runner *orders.Runner }
+
+func (p paceSend) Send(ctx context.Context, s wire.DaemonSession, text string) error {
+	o := runtime.Order{ID: "pace-send-" + wire.RandomHex(8), ExpiresAt: time.Now().Add(2 * time.Minute)} // as worker.orderTTL
+	return p.runner.Send(ctx, s.Runtime, o, wire.SendPayload{Session: s.Ref(), Text: text, Origin: wire.OriginSystem})
 }
 
 // orcaHints gives a hook of an Orca pane to the watcher and to the shared Orca read.

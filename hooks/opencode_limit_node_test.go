@@ -208,3 +208,40 @@ console.log(JSON.stringify({ resumed }));
 		t.Fatalf("resumed %s", b)
 	}
 }
+
+// TestOpenCodePluginLimitsAParkedSession: a root session that the pace refused in its turn joins the tick at its
+// idle. At go, the plugin queues the text of the order. A child session does not join: its conductor continues it.
+func TestOpenCodePluginLimitsAParkedSession(t *testing.T) {
+	driver := driverHead + waitForScript + `
+const chan = channel();
+const ctx = fake(chan, []);
+const prompts = [];
+ctx.session.prompt = async (args) => { prompts.push(args); };
+const dispose = await plugin.setup(ctx);
+const before = async (sessionID, id) => {
+  try { await hooks["execute.before"]({ tool: "shell", sessionID, id, input: { command: "ls" } }); return "resolved"; } catch (e) { return e.message; }
+};
+const parked = await before("R", "a");
+await before("C", "b");
+chan.push({ type: "session.idle", data: { sessionID: "C" } });
+chan.push({ type: "session.idle", data: { sessionID: "R" } });
+await waitFor("LimitResumed");
+await sleep(80);
+const resumes = {};
+for (const l of allLines().filter((l) => l.hook_event_name === "LimitResume")) resumes[l.session_id] = (resumes[l.session_id] || 0) + 1;
+await dispose();
+console.log(JSON.stringify({ parked, prompts, resumes }));
+`
+	var out struct {
+		Parked  string
+		Prompts []map[string]any
+		Resumes map[string]int
+	}
+	runPluginEnv(t, openCodePlugin, "", driver, &out, "FAKE_PARK=1", "FAKE_GO=1")
+	if !strings.HasPrefix(out.Parked, "Parked by pace") || len(out.Prompts) != 1 || out.Prompts[0]["sessionID"] != "R" || out.Prompts[0]["text"] != "continue" {
+		t.Fatalf("parked %q prompts %v", out.Parked, out.Prompts)
+	}
+	if out.Resumes["R"] < 1 || out.Resumes["C"] != 0 {
+		t.Fatalf("the root session must ask the resume, the child must not: %v", out.Resumes)
+	}
+}

@@ -240,6 +240,8 @@ const (
 const (
 	KindPaceChanged = "pace.changed"
 	KindPaceHeld    = "pace.held"
+	KindPaceParked  = "pace.parked"
+	KindPaceWoke    = "pace.woke"
 )
 
 // The Verify kinds. Contract: verify-run.json.

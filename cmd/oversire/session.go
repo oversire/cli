@@ -231,6 +231,15 @@ func (c *cli) sessionLs(ctx context.Context, args []string) error {
 
 func sessionState(s wire.DaemonSession) string {
 	if s.State == wire.PhaseLimited {
+		if l := s.Limit; l != nil && l.Provider == wire.LimitProviderPace {
+			if l.Resume == wire.LimitStopped {
+				return "parked by pace (needs you)"
+			}
+			if l.ResumeAt != nil {
+				return "parked by pace (wake " + l.ResumeAt.Local().Format("15:04") + ")"
+			}
+			return "parked by pace (wake unknown)"
+		}
 		if l := s.Limit; l != nil && l.ResetsAt != nil {
 			out := "limited (resets " + l.ResetsAt.Local().Format("15:04")
 			if l.Resume == wire.LimitPlanned && l.ResumeAt != nil {

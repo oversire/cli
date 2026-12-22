@@ -249,10 +249,34 @@ type PaceHold struct {
 const (
 	PaceGo   = "go"
 	PacePark = "park"
+	PaceWait = "wait" // the verdict of GET /v1/pace/wait when the pace still holds
 
 	WakeByConductor = "conductor" // the conductor session continues a subagent
 	WakeByDaemon    = "daemon"    // the daemon continues a session
 )
+
+// PaceContinue is one parked subagent that its conductor continues. Prompt is the continue prompt. Not in the contract.
+type PaceContinue struct {
+	Key       string    `json:"key,omitempty"`
+	Harness   string    `json:"harness,omitempty"`
+	Session   string    `json:"session"`
+	Parent    string    `json:"parent,omitempty"`
+	Account   string    `json:"account,omitempty"`
+	Commit    string    `json:"commit,omitempty"`
+	Refused   string    `json:"refused,omitempty"`
+	Prompt    string    `json:"prompt"`
+	ParkedAt  time.Time `json:"parkedAt"`
+	Continues int       `json:"continues"`
+}
+
+// PaceWakeAnswer is the answer of GET /v1/pace/wait. Verdict is go or wait. Not in the contract.
+type PaceWakeAnswer struct {
+	Verdict  string         `json:"verdict"`
+	Accounts []PaceState    `json:"accounts"`
+	Continue []PaceContinue `json:"continue"`
+	NeedsYou []PaceContinue `json:"needsYou,omitempty"`
+	Until    *time.Time     `json:"until,omitempty"` // the wake time of the parked workers
+}
 
 // PaceGateRequest is the body of POST /v1/pace/gate: the caller of `oversire pace gate`, by its env values.
 type PaceGateRequest struct {

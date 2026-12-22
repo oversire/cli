@@ -101,8 +101,9 @@ func slowRefuses(tool string, input json.RawMessage) bool {
 	return false
 }
 
-// parkAllows tells if a shell line keeps only a folder change, a git status, a git commit, and the report commands
-// of OverSire. Each other tool, and each other command, is refused.
+// parkAllows tells if a shell line keeps only a folder change, a git status, a git commit, and the commands of
+// OverSire that park needs: the pace gate, the pace wait and the report commands. Each other tool, and each other
+// command, is refused.
 func parkAllows(tool string, input json.RawMessage) bool {
 	cmd, ok := command(tool, input)
 	if !ok {
@@ -138,7 +139,7 @@ func parkCommand(a []string) bool {
 		if len(a) < 3 {
 			return false
 		}
-		return a[1] == "pace" && a[2] == "gate" || (a[1] == "worker" || a[1] == "step") && a[2] == "done"
+		return a[1] == "pace" && (a[2] == "gate" || a[2] == "wait") || (a[1] == "worker" || a[1] == "step") && a[2] == "done"
 	}
 	return false
 }

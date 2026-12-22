@@ -54,6 +54,9 @@ const (
 	LimitFailed       LimitResume = "failed"       // the resume did not go through
 )
 
+// LimitProviderPace is the SessionLimit.Provider of a session that OverSire parked at the reserve of the pace.
+const LimitProviderPace = "pace"
+
 // SessionLimit is the usage limit of a session and the plan to resume it. Contract: daemon.json.
 type SessionLimit struct {
 	Provider string      `json:"provider,omitempty"`

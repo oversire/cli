@@ -259,6 +259,8 @@ Usage:
                                                        set the reserve, the margin, the action at the reserve, the wake or the works that pacing holds
   oversire pace on|off [--account A]                   turn pacing on or off, for all accounts or for one
   oversire pace gate [--account ID] [--json]           ask the pace at a safe point: go or park (a worker runs it)
+  oversire pace wait [--session ID] [--timeout 8m] [--json]
+                                                       block until the pace says go, then list the parked workers to continue (exit 3: timeout)
   oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
                                                        make an artifact, its draft folder and its link; --kind writes the starter files
   oversire artifact guide [design|canvas|page|doc|system|all]

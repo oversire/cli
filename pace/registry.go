@@ -47,10 +47,24 @@ type Entry struct {
 	Seen         time.Time `json:"seen"`
 	ParkRefusals int       `json:"parkRefusals,omitempty"`
 	LastRefused  *Refused  `json:"lastRefused,omitempty"`
+	// GatePark is when `oversire pace gate` last answered park. It goes when the stage is no more park.
+	GatePark *time.Time `json:"gatePark,omitempty"`
+
+	// Parked is set while the pace parks the entry, Until is its wake time and Woke its last wake (OVERSIRE-1148).
+	Parked    *time.Time        `json:"parked,omitempty"`
+	Woke      *time.Time        `json:"woke,omitempty"`
+	Until     *time.Time        `json:"until,omitempty"`
+	Continues int               `json:"continues,omitempty"`
+	NoWork    int               `json:"noWork,omitempty"`
+	Heads     map[string]string `json:"heads,omitempty"` // the last commit of each repo at the park
+	NeedsYou  bool              `json:"needsYou,omitempty"`
 
 	// stage is the stage at the last Entries. A park refusal counts while it is park.
 	stage Stage
 }
+
+// parked tells if the pace parks the entry now: a park that no wake ended.
+func (e *Entry) parked() bool { return e.Parked != nil && e.Woke == nil }
 
 // Assessed is an entry with the pace of its account as the model sees it now.
 type Assessed struct {
@@ -61,8 +75,9 @@ type Assessed struct {
 	State                                    wire.PaceLevel
 	UsedPercent, LinePercent, ReservePercent float64
 	Until                                    *time.Time
-	IDs                                      []string // the ids that name the calls of the entry at the hook
-	Runtime                                  string   // of the book session, or of the session of the parent
+	IDs                                      []string     // the ids that name the calls of the entry at the hook
+	Runtime                                  string       // of the book session, or of the session of the parent
+	Worker                                   worker.State // of the worker record of a session entry; empty when there is no record
 }
 
 // SessionReader is the session book (sessions.Book).
@@ -113,6 +128,7 @@ type Registry struct {
 	mu      sync.Mutex
 	byID    map[string]*Entry
 	pending map[string]pendingBind // by harness session: the last pace-gate call with an agent id
+	watched []chan struct{}
 }
 
 // NewRegistry reads the registry file of the data folder. A missing or bad file starts empty.
@@ -239,44 +255,29 @@ func (r *Registry) Lookup(c hooks.PaceCall) (Assessed, wire.DaemonSession, bool)
 	return r.assessLocked(e, r.settings()), ses, true
 }
 
-// Entries gives the registered entries that a call touched in the last EntryTTL, a session entry for each working
-// worker record, and one for each session of a step of an autopilot run.
+// Entries gives the registered entries that a call touched in the last EntryTTL (a parked entry stays), a session
+// entry for each working worker record, and one for each session of a step of an autopilot run.
 func (r *Registry) Entries(now time.Time) []Assessed {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	settings := r.settings()
+	byID := map[string]*Entry{}
 	dirty := false
 	for id, e := range r.byID {
-		if now.Sub(e.Seen) > EntryTTL {
+		if now.Sub(e.Seen) > EntryTTL && !e.parked() {
 			delete(r.byID, id)
 			dirty = true
+			continue
 		}
+		byID[id] = e
 	}
 	if dirty {
 		r.saveLocked()
 	}
-	byID := map[string]*Entry{}
-	for id, e := range r.byID {
-		byID[id] = e
-	}
-	if r.workers != nil {
-		if recs, err := r.workers.List(); err != nil {
-			r.Log.Warn("pace: cannot read the worker records", "err", err)
-		} else {
-			for _, rec := range recs {
-				if rec.State == worker.StateWorking && byID[rec.Session] == nil {
-					byID[rec.Session] = &Entry{ID: rec.Session, Kind: KindSession, Harness: rec.Harness, Book: rec.Session, Key: rec.Item(), Seen: rec.UpdatedAt}
-				}
-			}
-		}
-	}
-	if r.book != nil {
-		for _, s := range r.book.All() {
-			if rest, ok := strings.CutPrefix(s.Key, "runbook:"); ok {
-				if run, ok := r.autopilot(rest); ok && byID[s.ID] == nil {
-					byID[s.ID] = &Entry{ID: s.ID, Kind: KindSession, Harness: s.Harness, Session: s.HarnessSession, Book: s.ID, Key: run.Item.Key, Seen: s.UpdatedAt}
-				}
-			}
+	automatic, records := r.automaticLocked()
+	for id, e := range automatic {
+		if byID[id] == nil {
+			byID[id] = e
 		}
 	}
 	out := []Assessed{}
@@ -284,9 +285,10 @@ func (r *Registry) Entries(now time.Time) []Assessed {
 	for _, id := range slices.Sorted(maps.Keys(byID)) {
 		e := byID[id]
 		a := r.assessLocked(e, settings)
-		// A park that ended resets the count of its refusals.
-		if a.Stage != StagePark && e.ParkRefusals != 0 {
-			e.ParkRefusals, a.ParkRefusals, dirty = 0, 0, true
+		a.Worker = records[id].State
+		// A park that ended resets the count of its refusals and the park answer of the gate.
+		if a.Stage != StagePark && (e.ParkRefusals != 0 || e.GatePark != nil) {
+			e.ParkRefusals, e.GatePark, a.ParkRefusals, a.GatePark, dirty = 0, nil, 0, nil, true
 		}
 		out = append(out, a)
 	}
@@ -294,6 +296,69 @@ func (r *Registry) Entries(now time.Time) []Assessed {
 		r.saveLocked()
 	}
 	return out
+}
+
+// automaticLocked gives the automatic work that no call registered: a session entry for each working worker record
+// and for each session of a step of an autopilot run. It also gives the worker records, by session id. The caller
+// holds r.mu.
+func (r *Registry) automaticLocked() (map[string]*Entry, map[string]worker.Record) {
+	entries, records := map[string]*Entry{}, map[string]worker.Record{}
+	if r.workers != nil {
+		recs, err := r.workers.List()
+		if err != nil {
+			r.Log.Warn("pace: cannot read the worker records", "err", err)
+		}
+		for _, rec := range recs {
+			if rec.Session == "" {
+				continue
+			}
+			records[rec.Session] = rec
+			if rec.State == worker.StateWorking {
+				entries[rec.Session] = &Entry{ID: rec.Session, Kind: KindSession, Harness: rec.Harness, Book: rec.Session, Key: rec.Item(), Seen: rec.UpdatedAt}
+			}
+		}
+	}
+	if r.book != nil {
+		for _, s := range r.book.All() {
+			if rest, ok := strings.CutPrefix(s.Key, "runbook:"); ok {
+				if run, ok := r.autopilot(rest); ok && entries[s.ID] == nil {
+					entries[s.ID] = &Entry{ID: s.ID, Kind: KindSession, Harness: s.Harness, Session: s.HarnessSession, Book: s.ID, Key: run.Item.Key, Seen: s.UpdatedAt}
+				}
+			}
+		}
+	}
+	return entries, records
+}
+
+// Watch gives a channel that gets a signal at each save of the registry. The second value stops the watch.
+func (r *Registry) Watch() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	r.mu.Lock()
+	r.watched = append(r.watched, ch)
+	r.mu.Unlock()
+	return ch, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.watched = slices.DeleteFunc(r.watched, func(c chan struct{}) bool { return c == ch })
+	}
+}
+
+// Update changes one entry with f and saves the file. An id that no call registered becomes an entry when it is
+// automatic work (a working worker record, a step of an autopilot run). It gives false for each other id.
+func (r *Registry) Update(id string, f func(*Entry)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.byID[id]
+	if !ok {
+		automatic, _ := r.automaticLocked()
+		if e, ok = automatic[id]; !ok {
+			return false
+		}
+		r.byID[id] = e
+	}
+	f(e)
+	r.saveLocked()
+	return true
 }
 
 // findLocked gives the entry that paces a call: the subagent with that agent id, for OpenCode the session with that
@@ -376,6 +441,12 @@ func (r *Registry) saveLocked() {
 	f := registryFile{Version: 1, Entries: slices.SortedFunc(maps.Values(r.byID), func(x, y *Entry) int { return cmp.Compare(x.ID, y.ID) })}
 	if err := config.WriteJSON(r.path, f); err != nil {
 		r.Log.Warn("pace: cannot save the registry", "path", r.path, "err", err)
+	}
+	for _, c := range r.watched {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
 	}
 }
 

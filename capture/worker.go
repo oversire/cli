@@ -62,6 +62,8 @@ func workerSummary(c worker.Change) string {
 			return "Worker escalated to you: no action in 10 min"
 		case string(worker.ReasonBudget):
 			return "Worker escalated to you: time budget"
+		case string(worker.ReasonPace):
+			return "Needs you: no work after the continues of the pace"
 		}
 		return "Worker escalated to you"
 	case wire.KindWorkerDone:

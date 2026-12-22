@@ -76,17 +76,22 @@ func (k *Keeper) Run(ctx context.Context) error {
 }
 
 // Gate registers the caller and gives the verdict for the pace of its account. An account that the model does not
-// know gives go with a note. Registered tells a new caller how the daemon registered it.
+// know gives go with a note. Registered tells a new caller how the daemon registered it. A park answer is a park
+// fact of the entry: the Waker parks the caller when its turn ends.
 func (k *Keeper) Gate(req wire.PaceGateRequest) (wire.PaceGateAnswer, error) {
 	e, first, err := k.reg.Register(req)
 	if err != nil {
 		return wire.PaceGateAnswer{}, err
 	}
 	// The gate file knows the new entry before the next tool call of the caller.
-	entries := k.write(k.clock())
+	now := k.clock()
+	entries := k.write(now)
 	a := wire.PaceGateAnswer{Verdict: wire.PaceGo, Account: e.Account}
 	if i := slices.IndexFunc(entries, func(x Assessed) bool { return x.ID == e.ID }); i >= 0 {
 		a = answerOf(entries[i])
+	}
+	if a.Verdict == wire.PacePark {
+		k.reg.Update(e.ID, func(x *Entry) { x.GatePark = &now })
 	}
 	if first {
 		a.Registered = &wire.PaceRegistration{Key: e.Key, Harness: e.Harness, Session: e.Session, Parent: e.Parent, Kind: string(e.Kind)}

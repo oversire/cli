@@ -431,6 +431,9 @@ async function setup(ctx) {
         if (!root || idle.has(id)) return;
         idle.add(id);
         send(payload("Stop", who, "", { is_interrupt: type === "session.execution.interrupted" }));
+        // The pace refused this root session in the turn: it is limited now, and the tick asks the daemon to continue it.
+        // A child session does not join: its conductor continues it.
+        if (parks.has(id)) addLimited(id);
         // The turn ended: a feedback text goes in now, not at the next tick.
         await pullFeedback(id);
         return;

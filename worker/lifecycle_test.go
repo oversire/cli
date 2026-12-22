@@ -246,6 +246,54 @@ func TestSendMarksOriginOverseer(t *testing.T) {
 	wantKind(t, r.e.Send(ctx, "s1", " "), server.Invalid)
 }
 
+// TestWakeSendsAsSystem: the continue prompt of the pace is a turn of the daemon. The worker works again, and no
+// row of an action of the overseer comes.
+func TestWakeSendsAsSystem(t *testing.T) {
+	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
+	ctx := context.Background()
+	if _, err := r.e.Done(ctx, "s1", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(time.Minute)
+	if err := r.e.Wake(ctx, "OVERSIRE-12", "continue: the pace is back."); err != nil {
+		t.Fatal(err)
+	}
+	s := r.orders.sends[0]
+	if s.Rt != wire.RuntimeOversire || s.P.Text != "continue: the pace is back." || s.P.Origin != wire.OriginSystem || s.P.Session.ID != "s1" {
+		t.Fatalf("%+v", s)
+	}
+	rec, _ := r.store.Load("s1")
+	if rec.State != StateWorking || !rec.LastAction.IsZero() {
+		t.Fatalf("record %+v: the wake is not an action of the overseer", rec)
+	}
+	if got := r.got(); len(got) != 1 || got[0].Kind != wire.KindWorkerDone {
+		t.Fatalf("the wake wrote a change: %+v", got)
+	}
+	wantKind(t, r.e.Wake(ctx, "s1", " "), server.Invalid)
+}
+
+// TestEscalateTakesPace: the daemon escalates a worker that did no work after the continues of the pace.
+func TestEscalateTakesPace(t *testing.T) {
+	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
+	ctx := context.Background()
+	if err := r.e.Escalate(ctx, "s1", "No work after 3 continues.", ReasonPace); err != nil {
+		t.Fatal(err)
+	}
+	got := r.got()
+	if len(got) != 1 || got[0].Kind != wire.KindWorkerEscalated || got[0].Actor != ActorSystem || got[0].Payload["reason"] != "pace" ||
+		got[0].Payload["question"] != "No work after 3 continues." {
+		t.Fatalf("changes %+v", got)
+	}
+	if rec, _ := r.store.Load("s1"); rec.Escalation == nil || rec.Escalation.Reason != ReasonPace {
+		t.Fatalf("record %+v", rec)
+	}
+	err := r.e.Escalate(ctx, "s1", "Q?", "other")
+	wantKind(t, err, server.Invalid)
+	if !strings.Contains(err.Error(), "overseer, fallback, budget or pace") {
+		t.Fatalf("refusal %q", err)
+	}
+}
+
 func TestAnswerSendsTheTextAsOther(t *testing.T) {
 	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
 	ctx := context.Background()
