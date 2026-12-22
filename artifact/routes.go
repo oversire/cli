@@ -30,6 +30,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "POST /v1/artifact-comments/{comment}/reply", Access: server.Member, Handle: s.commentReplyRoute},
 		{Pattern: "POST /v1/artifact-comments/{comment}/resolve", Access: server.Member,
 			Handle: server.HumanOnly("only a person resolves a comment", s.commentResolveRoute)},
+		{Pattern: "GET /v1/artifact-comments/{comment}/crop", Access: server.Member, Handle: s.cropRoute},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.shareNewRoute},
 		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.sharesRoute},
@@ -318,8 +319,9 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, the share, snapshot, session and comment calls of its owner page, the share links of a
-// share reader, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share, snapshot, session and comment calls of its owner page, the crops of its
+// comments, the copies of the DOM for the crops, the share links of a share reader, and the page
+// host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -342,6 +344,8 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/edit", s.webCommentRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", s.webCommentRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", s.webCommentRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments/{comment}/crop.png", s.webCropRoute)
+	mux.HandleFunc("GET /artifact-snapshots/{key}", s.snapshots.route)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	mux.Handle("/", s.host.Handler())
@@ -469,7 +473,7 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: latestVersion(rec), Scopes: s.hostScopes()}
 		opts.Session = &artifacts.HostSession{URL: base + "/session"}
 		if rec.Kind != "react" && rec.Kind != KindDesignSystem {
-			opts.Comments = &artifacts.HostComments{URL: base + "/comments", Version: n}
+			opts.Comments = &artifacts.HostComments{URL: base + "/comments", Version: n, Crop: base + "/comments/{comment}/crop.png"}
 			if v.Draft {
 				opts.Comments.Version = 0
 			}

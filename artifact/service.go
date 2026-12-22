@@ -106,6 +106,8 @@ type Service struct {
 	batches     BatchSink
 	feedback    *Feedback
 	commentHub  *commentHub
+	crops       *crops
+	snapshots   *snapshots
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -175,6 +177,9 @@ func NewService(d Deps) (*Service, error) {
 		s.batches = s.feedback
 	}
 	s.comments.label = s.deliveryLabelOf
+	s.comments.doc = s.isDoc
+	s.crops = newCrops(filepath.Join(d.Root, "crops"), s)
+	s.snapshots = &snapshots{byKey: map[string]snapshotEntry{}, now: s.now}
 	s.links.waits = s.feedback.present
 	// The export checks and builds with the elements of the host. A library that does not open
 	// leaves the export without it, as the put does.
@@ -690,6 +695,15 @@ func (s *Service) Comments(ref string, state artifacts.CommentState, version int
 // inbox, and runs it.
 func (s *Service) Feedback() *Feedback { return s.feedback }
 
+// Crops gives the worker of the crops of the comments. The daemon runs it.
+func (s *Service) Crops() *crops { return s.crops }
+
+// isDoc tells if the artifact id is a doc: a comment on a doc gets no crop yet.
+func (s *Service) isDoc(id string) bool {
+	rec, ok := s.book.Get(id)
+	return ok && rec.Kind == "doc"
+}
+
 // deliveryLabelOf gives the line of the tray for the delivery of a batch of the artifact id, from the link of the
 // artifact as the daemon reads it now.
 func (s *Service) deliveryLabelOf(id string, d wire.ArtifactDelivery) string {
@@ -745,7 +759,7 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 // a comment. An edit and a delete write no event. The answer of a person to a thread writes the event of its add. A
 // submit changes many comments: its frame on the stream names the artifact only, and the page reads the list again.
 // The submit gives its batch to the sink. A change of a delivery sends the frame, and a delivered batch writes its
-// event.
+// event. An add puts the crop of the comment in the queue, and a delete removes the files of its crop.
 func (s *Service) CommentChanged(ch CommentChange) {
 	rec, ok := s.book.Get(ch.ArtifactID)
 	if !ok {
@@ -753,11 +767,16 @@ func (s *Service) CommentChanged(ch CommentChange) {
 	}
 	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
 	switch ch.Op {
-	case opEdited, opDeleted:
+	case opEdited:
+		return
+	case opDeleted:
+		s.crops.drop(ch.ArtifactID, ch.Comment.ID)
 		return
 	case opDelivered:
 		s.delivered(context.Background(), rec, ch)
 		return
+	case opAdded:
+		s.crops.enqueue(ch.Comment, ch.Snapshot)
 	}
 	rec.Comments, rec.UpdatedAt = s.comments.Count(rec.ID), s.now().UTC()
 	if err := s.book.Put(rec); err != nil {

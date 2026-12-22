@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
 
@@ -172,9 +174,12 @@ func (s *Service) webCommentsRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, artifacts.CommentsListResult{Comments: list})
 }
 
+// maxCommentBody is the most bytes of the body of a new comment: its text, its anchor, and a copy of the DOM.
+const maxCommentBody = artifacts.MaxSnapshotBytes + MaxAnchorBytes + 16<<10
+
 // webCommentNewRoute answers POST /artifacts/{token}/comments from the composer of the tray: a
-// comment on the open version, or a reply with parent_id. The person of the browser is the
-// author. Answers 201 with the comment.
+// comment on the open version, or a reply with parent_id. The body can hold a snapshot of the
+// DOM for the crop. The person of the browser is the author. Answers 201 with the comment.
 func (s *Service) webCommentNewRoute(w http.ResponseWriter, r *http.Request) {
 	rec, ok := s.book.ByToken(r.PathValue("token"))
 	if !ok {
@@ -182,7 +187,7 @@ func (s *Service) webCommentNewRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in artifacts.CommentNewArgs
-	if !server.Decode(w, r, maxPutBody, "artifact comment: ", &in) {
+	if !server.Decode(w, r, maxCommentBody, "artifact comment: ", &in) {
 		return
 	}
 	if in.Version == 0 {
@@ -258,4 +263,87 @@ func (s *Service) webCommentStreamRoute(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.commentHub.serve(w, r, rec.ID)
+}
+
+// cropRoute answers GET /v1/artifact-comments/{comment}/crop[?wait=<dur>]: the PNG of the crop
+// of the comment. With wait (60 s at most), the route waits while the crop is in the queue.
+// 503 when it still is; 404 when the comment has no crop, with the reason.
+func (s *Service) cropRoute(w http.ResponseWriter, r *http.Request) {
+	com, err := s.comments.Get(r.Context(), r.PathValue("comment"))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	if raw := r.URL.Query().Get("wait"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 || d > maxCropWait {
+			server.Fail(w, server.Refuse(server.Invalid, "The wait is above 0 and at most 60s."))
+			return
+		}
+		crop, err := s.crops.Wait(r.Context(), com, d)
+		if err != nil {
+			server.Fail(w, err)
+			return
+		}
+		com.Crop = &crop
+	}
+	raw, err := s.cropPNG(com)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	writeCrop(w, raw)
+}
+
+// webCropRoute answers GET /artifacts/{token}/comments/{comment}/crop.png: the thumbnail of the
+// tray of the owner page. The link token is the right, as for the other web routes. A comment
+// of another artifact, a crop that is not ready and an unknown token answer 404. A share page
+// has no such route.
+func (s *Service) webCropRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	com, err := s.comments.Get(r.Context(), r.PathValue("comment"))
+	if !ok || err != nil || com.ArtifactID != rec.ID {
+		http.NotFound(w, r)
+		return
+	}
+	raw, err := s.cropPNG(com)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeCrop(w, raw)
+}
+
+// cropPNG reads the picture of a crop that is ready. Errors: Refuse NotFound when the comment
+// has no crop, with the reason, or when its picture is not on this machine; Refuse Unavailable
+// when the crop is still in the queue.
+func (s *Service) cropPNG(com artifacts.Comment) ([]byte, error) {
+	crop := noCrop("The daemon made no crop for it.")
+	if com.ParentID != "" {
+		crop = noCrop("A reply has no crop.")
+	}
+	if com.Crop != nil {
+		crop = *com.Crop
+	}
+	switch crop.State {
+	case artifacts.CropQueued:
+		return nil, server.Refuse(server.Unavailable, "The crop of %s is still in the queue.", com.ID)
+	case artifacts.CropReady:
+	default:
+		return nil, server.Refuse(server.NotFound, "%s has no crop: %s", com.ID, crop.Reason)
+	}
+	raw, err := os.ReadFile(s.crops.file(com.ArtifactID, com.ID, cropExt))
+	if err != nil {
+		return nil, server.Refuse(server.NotFound, "The crop of %s is not on this machine.", com.ID)
+	}
+	return raw, nil
+}
+
+// writeCrop answers a PNG of a crop that no cache keeps.
+func writeCrop(w http.ResponseWriter, raw []byte) {
+	h := w.Header()
+	h.Set("Content-Type", "image/png")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(raw)
 }
