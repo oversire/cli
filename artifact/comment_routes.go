@@ -98,7 +98,7 @@ func (s *Service) commentsRoute(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, server.Refuse(server.Invalid, "The state %q is not one of pending, open, sent, addressed or resolved.", state))
 		return
 	}
-	out, err := s.Comments(r.PathValue("id"), state, version)
+	out, err := s.Comments(r.PathValue("id"), artifacts.CommentsListArgs{Version: version, State: state}, 0)
 	if err != nil {
 		server.Fail(w, err)
 		return

@@ -436,7 +436,8 @@ func (f *Feedback) Open(ctx context.Context) (wire.ArtifactFeedbackPage, error) 
 }
 
 // Run reads the session book on each change and on each tick. A send that ran when the daemon stopped goes back to
-// queued. Then each pass sends the frame of a link whose state changed, and gives each queued batch to its linked
+// queued. It then kicks the check of the anchors of the comments of each artifact: a row that a stop left out is
+// filled. Then each pass sends the frame of a link whose state changed, and gives each queued batch to its linked
 // session when the session takes typed text. It ends with ctx.
 func (f *Feedback) Run(ctx context.Context) error {
 	sending := []string{wire.ArtifactDeliverySending}
@@ -444,6 +445,9 @@ func (f *Feedback) Run(ctx context.Context) error {
 		for _, b := range batches {
 			f.s.comments.Claim(ctx, b.ID, sending, wire.ArtifactDelivery{State: wire.ArtifactDeliveryQueued})
 		}
+	}
+	for _, rec := range f.s.book.List(Filter{}) {
+		f.s.reanchor.Kick(rec.ID)
 	}
 	var changes <-chan string
 	var cancel func() = func() {}

@@ -227,6 +227,7 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 		map[string]any{"id": rec.ID, "name": name, "version": v.N, "target": target, "tier": rec.Tier})
 	s.changed(rec)
 	s.pushTimeline(rec)
+	s.reanchor.Kick(rec.ID)
 	if err := os.RemoveAll(dir); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}

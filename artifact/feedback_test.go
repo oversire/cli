@@ -251,7 +251,7 @@ func TestSubmittedRoutesByTheLink(t *testing.T) {
 				await(t, delivered(e, "b1"))
 				return
 			}
-			out, err := e.svc.Comments("ui-preview", "", 0)
+			out, err := e.svc.Comments("ui-preview", artifacts.CommentsListArgs{}, 0)
 			if d.State != wire.ArtifactDeliveryQueued || err != nil || len(out.Batches) != 1 || out.Batches[0].Delivery == nil || out.Batches[0].Delivery.Label != tc.label ||
 				out.Batches[0].Delivery.State != artifacts.DeliveryQueued {
 				t.Fatalf("delivery %+v batches %+v %v", d, out.Batches, err)
