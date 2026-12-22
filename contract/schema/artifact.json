@@ -575,7 +575,7 @@
       "additionalProperties": false
     },
     "ArtifactFeedback": {
-      "description": "One batch of comments on an artifact, with its delivery. batch is the id of the batch. artifact, name and version are the artifact and the version of its comments. count is the count of the comments of the batch. message is the text that the daemon gives to the agent. The message holds the text of the comments, so it is private. delivery says where the batch is on its way to the agent.",
+      "description": "One batch of comments on an artifact, with its delivery. batch is the id of the batch. artifact, name and version are the artifact and the version of its comments. count is the count of the comments of the batch. comments is the list of the ids of the comments that the message holds, in the order of the message: the crops of the batch go by these ids. message is the text that the daemon gives to the agent. The message holds the text of the comments, so it is private. delivery says where the batch is on its way to the agent.",
       "type": "object",
       "properties": {
         "batch": { "type": "string", "pattern": "^b[0-9]+$" },
@@ -583,6 +583,7 @@
         "name": { "type": "string", "minLength": 1 },
         "version": { "type": "integer", "minimum": 1 },
         "count": { "type": "integer", "minimum": 1 },
+        "comments": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^c[0-9]+$" } },
         "message": { "type": "string", "minLength": 1 },
         "delivery": { "$ref": "#/$defs/ArtifactDelivery" }
       },

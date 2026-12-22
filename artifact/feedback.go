@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	pathpkg "path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +29,9 @@ const (
 // feedbackMessage makes the short text that the daemon gives to the agent for the batch b of the record: the batch,
 // the note, each comment with the line of its place, and the commands to read more and to answer. A comment text
 // and a place line are maxFeedbackText characters at most. A message holds maxFeedbackComments comments and
-// maxFeedbackMessage bytes. The rest stays in the store, and the agent reads it with comment ls.
-func feedbackMessage(rec Record, b artifacts.Batch, list []artifacts.Comment) string {
+// maxFeedbackMessage bytes. The rest stays in the store, and the agent reads it with comment ls. It also gives the
+// ids of the comments that it holds, in its order: the crops of the batch go by these ids.
+func feedbackMessage(rec Record, b artifacts.Batch, list []artifacts.Comment) (string, []string) {
 	var m strings.Builder
 	word := "comments"
 	if len(list) == 1 {
@@ -40,6 +43,7 @@ func feedbackMessage(rec Record, b artifacts.Batch, list []artifacts.Comment) st
 	}
 	tail := fmt.Sprintf("Crops: oversire artifact feedback show %s --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v%d]",
 		b.ID, latestVersion(rec)+1)
+	var ids []string
 	for i, com := range list {
 		block := fmt.Sprintf("%s %s\n%s\n", com.ID, wire.ClipWithEllipsis(anchorLine(com.Anchor), maxFeedbackText), wire.ClipWithEllipsis(com.Text, maxFeedbackText))
 		more := fmt.Sprintf("… and %d more: oversire artifact feedback show %s\n", len(list)-i, b.ID)
@@ -48,41 +52,72 @@ func feedbackMessage(rec Record, b artifacts.Batch, list []artifacts.Comment) st
 			break
 		}
 		m.WriteString(block)
+		ids = append(ids, com.ID)
 	}
-	return m.String() + tail
+	return m.String() + tail, ids
 }
 
-// anchorLine names the place of a comment for an agent: the kind, the board, the block, the tag of the element, the
-// text or the quote, and the data-oid.
+// anchorLine names the place of a comment for an agent: the kind, the board, the tag of the element, the text or
+// the quote, and the data-oid. A pixel names its picture, its pixel and the size of the picture. A region names
+// its size and its place, the picture under it, and the elements in it. A canvas position names its place and the
+// nearest board.
 func anchorLine(a artifacts.Anchor) string {
-	var b strings.Builder
-	kind := a.Kind()
-	b.WriteString(string(kind))
+	kind, parts := a.Kind(), []string{string(a.Kind())}
 	if a.Board != "" && kind != artifacts.AnchorBoard {
-		b.WriteString(" board " + a.Board)
+		parts = append(parts, "board "+a.Board)
 	}
-	if a.Element != nil && a.Element.Tag != "" {
-		b.WriteString(" " + a.Element.Tag)
+	if kind != artifacts.AnchorPoint && a.Element != nil && a.Element.Tag != "" {
+		parts = append(parts, a.Element.Tag)
 	}
 	switch kind {
+	case artifacts.AnchorPoint:
+		p := a.Point
+		parts = append(parts, fmt.Sprintf("%s (%d, %d) of %dx%d", pictureName(p.Path, p.Src), p.X, p.Y, p.Natural.W, p.Natural.H))
+	case artifacts.AnchorRegion:
+		r := a.Region
+		size := fmt.Sprintf("%gx%g at (%g, %g)", r.W, r.H, r.X, r.Y)
+		if a.Image != nil {
+			size += fmt.Sprintf(" on %s px %g,%g %gx%g", pictureName(a.Image.Path, a.Image.Src), a.Image.Box.X, a.Image.Box.Y, a.Image.Box.W, a.Image.Box.H)
+		}
+		parts = append(parts, size)
+		var under []string
+		for _, el := range a.Under {
+			under = append(under, cmp.Or(el.Path, el.ID, el.Tag))
+		}
+		if len(under) > 0 {
+			parts[len(parts)-1] += ": " + strings.Join(under, ", ")
+		}
 	case artifacts.AnchorText:
 		if a.Block != "" {
-			b.WriteString(" in " + a.Block)
+			parts = append(parts, "in "+a.Block)
 		}
-		fmt.Fprintf(&b, " %q", a.Quote)
+		parts = append(parts, strconv.Quote(a.Quote))
 	case artifacts.AnchorElement:
 		if a.Element.Text != "" {
-			fmt.Fprintf(&b, " %q", a.Element.Text)
+			parts = append(parts, strconv.Quote(a.Element.Text))
 		}
 		if a.Element.OID != "" {
-			b.WriteString(" [data-oid=" + a.Element.OID + "]")
+			parts = append(parts, "[data-oid="+a.Element.OID+"]")
 		}
 	case artifacts.AnchorBlock:
-		b.WriteString(" " + a.Block)
+		parts = append(parts, a.Block)
+	case artifacts.AnchorCanvas:
+		parts = append(parts, fmt.Sprintf("at (%g, %g)", a.Canvas.X, a.Canvas.Y))
+		if a.Near != "" {
+			parts = append(parts, "near board "+a.Near)
+		}
 	case artifacts.AnchorBoard:
-		b.WriteString(" " + a.Board)
+		parts = append(parts, a.Board)
 	}
-	return b.String()
+	return strings.Join(parts, " ")
+}
+
+// pictureName names a picture for an agent: the file name of its path in the bundle, else its URL.
+func pictureName(path, src string) string {
+	if path == "" {
+		return src
+	}
+	return pathpkg.Base(path)
 }
 
 // feedbackTick is the period of the check of the batches, and retryFor the time between two runtime sends of one
@@ -378,8 +413,9 @@ func (f *Feedback) Show(ctx context.Context, id string) (wire.ArtifactFeedback, 
 		return wire.ArtifactFeedback{}, err
 	}
 	d.Label = deliveryLabel(d, f.s.links.view(rec.ID, rec.Session))
+	message, ids := feedbackMessage(rec, b, list)
 	return wire.ArtifactFeedback{Batch: b.ID, Artifact: b.ArtifactID, Name: cmp.Or(rec.Name, b.ArtifactID), Version: b.Version, Count: len(list),
-		Message: feedbackMessage(rec, b, list), Delivery: d}, nil
+		Comments: ids, Message: message, Delivery: d}, nil
 }
 
 // Open gives each batch that has open comments, oldest first, with its message and its delivery. It only reads.
@@ -462,7 +498,8 @@ func (f *Feedback) message(ctx context.Context, rec Record, id string) (string, 
 	if err != nil {
 		return "", err
 	}
-	return feedbackMessage(rec, b, list), nil
+	message, _ := feedbackMessage(rec, b, list)
+	return message, nil
 }
 
 // deliveryLabel gives the line of the tray for a delivery. link is the link of the artifact as the daemon reads it
@@ -541,8 +578,8 @@ func (s *Service) feedbackOpenRoute(w http.ResponseWriter, r *http.Request) {
 	server.WriteJSON(w, http.StatusOK, page)
 }
 
-// feedbackShowRoute answers GET /v1/artifact-feedback/{batch}: one batch. The query crops does nothing until the
-// daemon makes crops.
+// feedbackShowRoute answers GET /v1/artifact-feedback/{batch}: one batch. The query crops does nothing: an old
+// CLI sends it. The crops come from the crop route.
 func (s *Service) feedbackShowRoute(w http.ResponseWriter, r *http.Request) {
 	fb, err := s.feedback.Show(r.Context(), r.PathValue("batch"))
 	if err != nil {

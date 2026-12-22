@@ -1,8 +1,12 @@
 package artifact
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,11 +23,13 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// fakeRenderer is the renderer of an export in a test. It keeps the URLs that it loaded. When
-// block is not nil, each render tells started, then waits for block to close.
+// fakeRenderer is the renderer of a render in a test. It keeps the URL of each page that it loaded and the options
+// of each shot. A shot answers a real PNG of the size of its shot: the clip at the scale, else the width and the
+// height (a full page is one line high). When block is not nil, each render tells started, then waits for block to close.
 type fakeRenderer struct {
 	mu      sync.Mutex
 	urls    []string
+	shots   []artifacts.ShotOptions
 	started chan struct{}
 	block   chan struct{}
 }
@@ -33,9 +39,21 @@ func (f *fakeRenderer) PDF(_ context.Context, u string, _ artifacts.PrintOptions
 	return []byte("%PDF-1.4 fake of " + u), nil
 }
 
-func (f *fakeRenderer) PNG(_ context.Context, u string, _ artifacts.ShotOptions) ([]byte, error) {
+func (f *fakeRenderer) PNG(_ context.Context, u string, o artifacts.ShotOptions) ([]byte, error) {
+	w, h := o.Width, o.Height
+	if o.Clip != nil {
+		w, h = int(o.Clip.W), int(o.Clip.H)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, int(math.Round(float64(max(w, 1))*o.Scale)), int(math.Round(float64(max(h, 1))*o.Scale))))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.shots = append(f.shots, o)
+	f.mu.Unlock()
 	f.enter(u)
-	return []byte("\x89PNG fake of " + u), nil
+	return buf.Bytes(), nil
 }
 
 func (f *fakeRenderer) enter(u string) {
@@ -63,6 +81,13 @@ func (f *fakeRenderer) loaded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.urls...)
+}
+
+// shot gives the options of the n-th shot, from 0.
+func (f *fakeRenderer) shot(n int) artifacts.ShotOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shots[n]
 }
 
 // renderer gives the service a fake renderer and gives it back.
@@ -237,7 +262,8 @@ func TestExportNoBrowser(t *testing.T) {
 func TestExportOneAtATime(t *testing.T) {
 	e := newEnv(t, 0)
 	r := e.renderer()
-	r.started, r.block = make(chan struct{}), make(chan struct{})
+	started, block := make(chan struct{}), make(chan struct{})
+	r.started, r.block = started, block
 	e.svc.renderWait = 20 * time.Millisecond
 	putPage(t, e, "one")
 	first := make(chan error, 1)
@@ -245,12 +271,12 @@ func TestExportOneAtATime(t *testing.T) {
 		_, err := e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPDF}, human)
 		first <- err
 	}()
-	<-r.started
+	<-started
 	_, err := e.svc.Export(context.Background(), "one", wire.ArtifactExport{Format: wire.ArtifactExportPNG}, human)
 	if !server.Unavailable.Of(err) || !strings.Contains(err.Error(), "export is running") {
 		t.Fatalf("the second export gave %v", err)
 	}
-	close(r.block)
+	close(block)
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
@@ -370,6 +396,7 @@ type hostCfg struct {
 	Comments *struct {
 		URL     string `json:"url"`
 		Version int    `json:"version"`
+		Crop    string `json:"crop"`
 	} `json:"comments"`
 }
 

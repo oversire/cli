@@ -47,6 +47,7 @@ func init() {
 	coverRoute("POST /v1/artifacts/{id}/feedback/wait", "artifact feedback wait")
 	coverRoute("GET /v1/artifact-feedback", "artifact feedback show")
 	coverRoute("GET /v1/artifact-feedback/{batch}", "artifact feedback show")
+	coverRoute("GET /v1/artifact-comments/{comment}/crop", "artifact feedback show")
 	coverRoute("POST /v1/artifacts/{id}/systems", "artifact system install")
 	coverRoute("GET /v1/artifact-settings", "artifact system default")
 	coverRoute("PUT /v1/artifact-settings", "artifact system default")

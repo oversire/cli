@@ -48,11 +48,13 @@ const (
 )
 
 // CommentChange is one change of the comment store after its commit: the comment that changed
-// (the reply for a reply), the batch of a submit, who did it, and the new delivery of a batch.
+// (the reply for a reply), the snapshot of the DOM that came with an add, the batch of a submit,
+// who did it, and the new delivery of a batch.
 type CommentChange struct {
 	Op         CommentOp
 	ArtifactID string
 	Comment    artifacts.Comment
+	Snapshot   *artifacts.DOMSnapshot
 	Batch      *artifacts.Batch
 	Actor      Actor
 	Delivery   *wire.ArtifactDelivery
@@ -68,6 +70,8 @@ type CommentStore struct {
 	// label gives the line of the tray for the delivery of a batch of an artifact. NewService sets it: the label
 	// reads the link of the artifact.
 	label func(artifact string, d wire.ArtifactDelivery) string
+	// doc tells if an artifact is a doc. NewService sets it: a doc comment gets no crop.
+	doc func(artifact string) bool
 	// owner names the person of this Mac, who writes from the owner page and from a doc.
 	owner string
 }
@@ -75,6 +79,10 @@ type CommentStore struct {
 // deliveryColumns are the columns of the delivery of a batch. They came after the first store, so each open adds the
 // ones that a file does not have.
 const deliveryColumns = `delivery_state TEXT NOT NULL DEFAULT 'queued', delivery_path TEXT NOT NULL DEFAULT '', delivery_session TEXT NOT NULL DEFAULT '', delivery_error TEXT NOT NULL DEFAULT '', delivered_at INTEGER`
+
+// cropColumns are the columns of the crop of a comment: its state (queued, ready, none), the reason of no crop, and
+// the size of the picture. They came after the first store too.
+const cropColumns = `crop_state TEXT NOT NULL DEFAULT '', crop_reason TEXT NOT NULL DEFAULT '', crop_w INTEGER NOT NULL DEFAULT 0, crop_h INTEGER NOT NULL DEFAULT 0`
 
 // OpenCommentStore opens the comments under root: the file <root>/comments.db. It makes the file
 // when it is missing. now is the clock; nil is time.Now.
@@ -94,13 +102,15 @@ func OpenCommentStore(root string, now func() time.Time, onChange func(CommentCh
 		CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
 			parent INTEGER NOT NULL DEFAULT 0, anchor TEXT NOT NULL, text TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL,
 			state TEXT NOT NULL, batch INTEGER NOT NULL DEFAULT 0, addressed INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL,
-			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ` + cropColumns + `);
 		CREATE INDEX IF NOT EXISTS comments_artifact ON comments (artifact);
 		CREATE TABLE IF NOT EXISTS batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
 			note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL, ` + deliveryColumns + `);
 		CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
-	if err == nil {
-		err = addDeliveryColumns(db)
+	for _, late := range [][2]string{{"batches", deliveryColumns}, {"comments", cropColumns}} {
+		if err == nil {
+			err = addColumns(db, late[0], late[1])
+		}
 	}
 	if err != nil {
 		_ = db.Close()
@@ -109,17 +119,17 @@ func OpenCommentStore(root string, now func() time.Time, onChange func(CommentCh
 	return &CommentStore{db: db, now: now, onChange: onChange, owner: cmp.Or(OwnerName(), "you")}, nil
 }
 
-// addDeliveryColumns adds the columns of the delivery to the batches table of a file that does not have them.
-func addDeliveryColumns(db *sql.DB) error {
-	for _, col := range strings.Split(deliveryColumns, ", ") {
+// addColumns adds the columns to the table of a file that does not have them.
+func addColumns(db *sql.DB, table, columns string) error {
+	for _, col := range strings.Split(columns, ", ") {
 		name, _, _ := strings.Cut(col, " ")
 		var n int
-		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('batches') WHERE name = ?`, name).Scan(&n)
+		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+table+`') WHERE name = ?`, name).Scan(&n)
 		switch {
 		case err != nil:
 			return err
 		case n == 0:
-			if _, err := db.Exec(`ALTER TABLE batches ADD COLUMN ` + col); err != nil {
+			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col); err != nil {
 				return err
 			}
 		}
@@ -158,13 +168,18 @@ func (c *CommentStore) Add(ctx context.Context, id string, n int, args artifacts
 
 // New keeps a comment on the artifact id, or a reply when in.ParentID names a comment of it. A
 // person writes a pending comment; an agent writes an open one. A reply takes the version and
-// the anchor of the root of its thread.
+// the anchor of the root of its thread. A new comment that gets a crop is queued for it from the
+// start.
 // Errors: Invalid for an empty text, a text over MaxCommentText, an empty anchor on a top-level
-// comment, an anchor over MaxAnchorBytes, and MaxPending pending comments; NotFound for an
-// unknown parent; Conflict for a reply to a pending or resolved thread.
+// comment, an anchor that does not check, a snapshot over 2 MiB, an anchor over MaxAnchorBytes,
+// and MaxPending pending comments; NotFound for an unknown parent; Conflict for a reply to a
+// pending or resolved thread.
 func (c *CommentStore) New(ctx context.Context, id string, in artifacts.CommentNewArgs, by Actor) (artifacts.Comment, error) {
 	text, err := commentText(in.Text)
 	if err != nil {
+		return artifacts.Comment{}, err
+	}
+	if err := checkArgs(in); err != nil {
 		return artifacts.Comment{}, err
 	}
 	now := c.now().UTC()
@@ -187,6 +202,8 @@ func (c *CommentStore) New(ctx context.Context, id string, in artifacts.CommentN
 		com.Version, com.Anchor, com.ParentID = root.Version, root.Anchor, root.ID
 	} else if com.Anchor.Empty() {
 		return artifacts.Comment{}, server.Refuse(server.Invalid, "Give the place of the comment: an element, a quote or a block.")
+	} else {
+		com.Crop = c.cropOf(id, com.Anchor)
 	}
 	if com.State == artifacts.CommentPending {
 		if err := c.room(ctx, id); err != nil {
@@ -196,8 +213,56 @@ func (c *CommentStore) New(ctx context.Context, id string, in artifacts.CommentN
 	if err := c.keep(ctx, &com); err != nil {
 		return artifacts.Comment{}, err
 	}
-	c.changed(CommentChange{Op: opAdded, ArtifactID: id, Comment: com, Actor: by})
+	c.changed(CommentChange{Op: opAdded, ArtifactID: id, Comment: com, Snapshot: in.Snapshot, Actor: by})
 	return com, nil
+}
+
+// checkArgs refuses the args of a new comment that do not check: a bad anchor, a snapshot on a
+// reply, or a snapshot over 2 MiB.
+func checkArgs(in artifacts.CommentNewArgs) error {
+	var invalid *artifacts.InvalidError
+	switch err := in.Check(); {
+	case err == nil:
+		return nil
+	case errors.As(err, &invalid):
+		return server.Refuse(server.Invalid, "%s", strings.TrimPrefix(err.Error(), "invalid artifact: "))
+	default:
+		return server.Refuse(server.Invalid, "The snapshot is over 2 MiB.")
+	}
+}
+
+// cropOf gives the crop of a new comment from the start: queued, or none for a place that has no crop.
+func (c *CommentStore) cropOf(id string, a artifacts.Anchor) *artifacts.CommentCrop {
+	switch {
+	case a.Kind() == artifacts.AnchorCanvas:
+		return &artifacts.CommentCrop{State: artifacts.CropNone, Reason: "A canvas position has no crop."}
+	case c.doc != nil && c.doc(id):
+		return &artifacts.CommentCrop{State: artifacts.CropNone, Reason: "A doc comment has no crop yet."}
+	}
+	return &artifacts.CommentCrop{State: artifacts.CropQueued}
+}
+
+// SetCrop keeps the crop of the comment id: ready with its size, or none with the reason. It
+// calls onChange with the op edited, so the tray reads the list again. Errors: NotFound for an
+// unknown comment.
+func (c *CommentStore) SetCrop(ctx context.Context, id string, crop artifacts.CommentCrop) error {
+	com, err := c.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	n, _ := numID('c', id)
+	if _, err := c.db.ExecContext(ctx, `UPDATE comments SET crop_state = ?, crop_reason = ?, crop_w = ?, crop_h = ? WHERE id = ?`,
+		crop.State, crop.Reason, crop.W, crop.H, n); err != nil {
+		return err
+	}
+	com.Crop = &crop
+	c.changed(CommentChange{Op: opEdited, ArtifactID: com.ArtifactID, Comment: com})
+	return nil
+}
+
+// Queued gives the comments whose crop still waits for a render.
+func (c *CommentStore) Queued(ctx context.Context) ([]artifacts.Comment, error) {
+	return c.query(ctx, "crop_state = ?", artifacts.CropQueued)
 }
 
 // Edit changes the text of a pending comment.
@@ -663,9 +728,14 @@ func (c *CommentStore) keep(ctx context.Context, com *artifacts.Comment) error {
 		return server.Refuse(server.Invalid, "The place of the comment is too large.")
 	}
 	parent, _ := numID('c', com.ParentID)
-	res, err := c.db.ExecContext(ctx, `INSERT INTO comments (artifact, version, parent, anchor, text, author_kind, author, state, addressed, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, com.ArtifactID, com.Version, parent, string(anchor), com.Text, com.AuthorKind, com.Author,
-		com.State, com.Addressed, com.Revision, com.CreatedAt.UnixMilli(), com.UpdatedAt.UnixMilli())
+	var crop artifacts.CommentCrop
+	if com.Crop != nil {
+		crop = *com.Crop
+	}
+	res, err := c.db.ExecContext(ctx, `INSERT INTO comments (artifact, version, parent, anchor, text, author_kind, author, state, addressed, revision, created_at, updated_at,
+		crop_state, crop_reason, crop_w, crop_h)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, com.ArtifactID, com.Version, parent, string(anchor), com.Text, com.AuthorKind, com.Author,
+		com.State, com.Addressed, com.Revision, com.CreatedAt.UnixMilli(), com.UpdatedAt.UnixMilli(), crop.State, crop.Reason, crop.W, crop.H)
 	if err != nil {
 		return err
 	}
@@ -687,7 +757,8 @@ func (c *CommentStore) room(ctx context.Context, id string) error {
 
 // query gives the comments that pass where, in the order of their ids.
 func (c *CommentStore) query(ctx context.Context, where string, args ...any) ([]artifacts.Comment, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id, artifact, version, parent, anchor, text, author_kind, author, state, batch, addressed, revision, created_at, updated_at
+	rows, err := c.db.QueryContext(ctx, `SELECT id, artifact, version, parent, anchor, text, author_kind, author, state, batch, addressed, revision, created_at, updated_at,
+		crop_state, crop_reason, crop_w, crop_h
 		FROM comments WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
@@ -697,13 +768,17 @@ func (c *CommentStore) query(ctx context.Context, where string, args ...any) ([]
 	for rows.Next() {
 		var com artifacts.Comment
 		var id, parent, batch, created, updated int64
-		var anchor string
+		var anchor, cropState, cropReason string
+		var cropW, cropH int
 		if err := rows.Scan(&id, &com.ArtifactID, &com.Version, &parent, &anchor, &com.Text, &com.AuthorKind, &com.Author, &com.State, &batch,
-			&com.Addressed, &com.Revision, &created, &updated); err != nil {
+			&com.Addressed, &com.Revision, &created, &updated, &cropState, &cropReason, &cropW, &cropH); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(anchor), &com.Anchor); err != nil {
 			return nil, fmt.Errorf("comment c%d: %w", id, err)
+		}
+		if cropState != "" {
+			com.Crop = &artifacts.CommentCrop{State: artifacts.CropState(cropState), Reason: cropReason, W: cropW, H: cropH}
 		}
 		com.ID, com.CreatedAt, com.UpdatedAt = "c"+strconv.FormatInt(id, 10), time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
 		if parent != 0 {

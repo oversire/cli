@@ -212,20 +212,20 @@ func TestWebCommentRoutes(t *testing.T) {
 	}
 }
 
-// TestServePageComments: an owner page gets the comments route with the number of its version, and
-// its CSP lets the page call the route and its children. The stable page that frames the draft
-// has version 0. A share page, a React page and a design system get no comment layer.
+// TestServePageComments: an owner page gets the comments route with the number of its version and the route of the
+// crops, and its CSP lets the page call the route and its children and load the crops. The stable page that frames
+// the draft has version 0. A share page, a React page and a design system get no comment layer, so no crops.
 func TestServePageComments(t *testing.T) {
 	e := newEnv(t, 0)
 	rec := putPage(t, e, "ui-preview")
 	base := "/artifacts/" + rec.LinkToken
 	cfg := pageConfig(t, e, base+"/v/1")
-	if cfg.Comments == nil || cfg.Comments.URL != base+"/comments" || cfg.Comments.Version != 1 {
+	if cfg.Comments == nil || cfg.Comments.URL != base+"/comments" || cfg.Comments.Version != 1 || cfg.Comments.Crop != base+"/comments/{comment}/crop.png" {
 		t.Fatalf("comments %+v", cfg.Comments)
 	}
 	csp := get(t, e, base+"/v/1").Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, base+"/comments ") || !strings.Contains(csp, base+"/comments/") {
-		t.Fatalf("the CSP does not list the comments route: %q", csp)
+	if !strings.Contains(csp, base+"/comments ") || !strings.Contains(csp, base+"/comments/") || !strings.Contains(csp, "img-src data: http://example.com/_t/ http://example.com"+base+"/comments/") {
+		t.Fatalf("the CSP does not list the comments route and the crops: %q", csp)
 	}
 	if cfg := pageConfig(t, e, base); cfg.Comments == nil || cfg.Comments.Version != 0 {
 		t.Fatalf("the page of the draft: %+v", cfg.Comments)
@@ -318,5 +318,37 @@ func TestCommentEvents(t *testing.T) {
 	}
 	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
 		t.Fatalf("the row does not count the submitted threads: %+v", row)
+	}
+}
+
+// TestCommentNewSnapshotTooLarge: the add of a comment takes a copy of the DOM of 2 MiB at most. A copy of one byte
+// more is refused, and a copy on a reply too. The answer and the list never hold the copy.
+func TestCommentNewSnapshotTooLarge(t *testing.T) {
+	e := newEnv(t, 0)
+	e.renderer()
+	rec := putPage(t, e, "ui-preview")
+	base := "/artifacts/" + rec.LinkToken + "/comments"
+	add := func(in artifacts.CommentNewArgs) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return post(t, e, base, string(raw))
+	}
+	big := strings.Repeat("a", artifacts.MaxSnapshotBytes)
+	for name, in := range map[string]artifacts.CommentNewArgs{
+		"over 2 MiB": {Version: 1, Text: "Here.", Anchor: cta, Snapshot: &artifacts.DOMSnapshot{HTML: big + "a"}},
+		"on a reply": {ParentID: "c1", Text: "Here.", Snapshot: &artifacts.DOMSnapshot{HTML: plainHTML}},
+	} {
+		if w := add(in); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	w := add(artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: cta, Snapshot: &artifacts.DOMSnapshot{HTML: big}})
+	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "snapshot") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := get(t, e, base); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "snapshot") || !strings.Contains(w.Body.String(), `"crop":{"state":"queued"}`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

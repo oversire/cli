@@ -305,9 +305,9 @@ func TestStoreBatches(t *testing.T) {
 	}
 }
 
-// TestStoreAddsDeliveryColumns: a file of the first store has no column of the delivery. It opens, gets the
-// columns, and its batches are queued. A second open changes nothing.
-func TestStoreAddsDeliveryColumns(t *testing.T) {
+// TestStoreAddsColumns: a file of the first store has no column of the delivery and no column of the crop. It
+// opens, gets the columns, its batches are queued and its comments have no crop. A second open changes nothing.
+func TestStoreAddsColumns(t *testing.T) {
 	root := t.TempDir()
 	old, err := sql.Open("sqlite", filepath.Join(root, "comments.db"))
 	if err != nil {
@@ -315,7 +315,13 @@ func TestStoreAddsDeliveryColumns(t *testing.T) {
 	}
 	_, err = old.Exec(`CREATE TABLE batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
 		note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL);
-		INSERT INTO batches (artifact, version, note, author, created_at) VALUES ('ui-preview-7k2q', 1, '', 'you', 0)`)
+		INSERT INTO batches (artifact, version, note, author, created_at) VALUES ('ui-preview-7k2q', 1, '', 'you', 0);
+		CREATE TABLE comments (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
+			parent INTEGER NOT NULL DEFAULT 0, anchor TEXT NOT NULL, text TEXT NOT NULL, author_kind TEXT NOT NULL, author TEXT NOT NULL,
+			state TEXT NOT NULL, batch INTEGER NOT NULL DEFAULT 0, addressed INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL,
+			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+		INSERT INTO comments (artifact, version, parent, anchor, text, author_kind, author, state, revision, created_at, updated_at)
+		VALUES ('ui-preview-7k2q', 1, 0, '{"block":"intro"}', 'Old', 'user', 'you', 'open', 1, 0, 0)`)
 	old.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +331,9 @@ func TestStoreAddsDeliveryColumns(t *testing.T) {
 		b, err := c.Batch(context.Background(), "b1")
 		if err != nil || b.ArtifactID != review || b.Delivery == nil || b.Delivery.State != artifacts.DeliveryQueued || b.Delivery.Label != "" {
 			t.Fatalf("batch %+v %v", b, err)
+		}
+		if com, err := c.Get(context.Background(), "c1"); err != nil || com.Text != "Old" || com.Crop != nil {
+			t.Fatalf("comment %+v %v", com, err)
 		}
 		c.Close()
 	}

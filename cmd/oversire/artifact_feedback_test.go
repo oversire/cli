@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +24,31 @@ const (
 	// feedbackMessage is the message of b7 as the command prints it.
 	feedbackMessage = "Feedback b7 on artifact onboarding-flow-7k2q, v4 (1 comment, from fritz).\nc9 block board desktop step list\nAdd a step for the login.\n" +
 		"Crops: oversire artifact feedback show b7 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v5]"
+	// feedbackCrops is a batch that names its comments, for --crops. c4 has a crop, c5 is in the queue and c6 has none.
+	feedbackCrops = `{"batch":"b7","artifact":"onboarding-flow-7k2q","name":"onboarding-flow","version":4,"count":3,"comments":["c4","c5","c6"],"message":"Crops.\n","delivery":{"state":"queued","label":"Waiting: no linked session"}}`
+	// cropPNG is the PNG that the crop route answers.
+	cropPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
+
+// cropRoute answers the crop route of the daemon: c4 has a PNG, c5 is in the queue (503), c6 has no crop (404) and
+// c7 fails (500).
+func cropRoute(w http.ResponseWriter, r *http.Request) {
+	switch strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/artifact-comments/"), "/crop") {
+	case "c4":
+		raw, _ := base64.StdEncoding.DecodeString(cropPNG)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(raw)
+	case "c5":
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"The crop of c5 is still in the queue."}`))
+	case "c6":
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"c6 has no crop: A canvas position has no crop."}`))
+	default:
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"boom"}`))
+	}
+}
 
 // feedbackDaemon serves the feedback routes. Each status of waits is the answer of one call of the wait route in
 // turn: 200 is an empty page and 0 drops the connection. Then each call answers one batch, or none with empty. The
@@ -130,8 +157,8 @@ func TestArtifactFeedbackWait(t *testing.T) {
 }
 
 // TestArtifactFeedbackShow: show prints the message of one batch, or of each open batch with a blank line between two.
-// --crops sends crops=1 and says that the daemon makes no crops. --json prints the page. The error of the daemon
-// keeps its message. A batch with --open, or neither of them, is exit 2 with no call.
+// --json prints the page. The error of the daemon keeps its message. A batch with --open, or neither of them, is exit
+// 2 with no call.
 func TestArtifactFeedbackShow(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	var calls []string
@@ -142,7 +169,6 @@ func TestArtifactFeedbackShow(t *testing.T) {
 		call string
 	}{
 		{[]string{"b7"}, feedbackMessage + "\n", "GET /v1/artifact-feedback/b7 "},
-		{[]string{"b7", "--crops"}, feedbackMessage + "\nNo crops: this daemon makes no crops yet.\n", "GET /v1/artifact-feedback/b7?crops=1 "},
 		{[]string{"--open"}, feedbackMessage + "\n\nFeedback b2 on artifact onboarding-flow-7k2q, v4 (1 comment, from fritz).\n", "GET /v1/artifact-feedback?open=1 "},
 	} {
 		out.Reset()
@@ -173,5 +199,50 @@ func TestArtifactFeedbackShow(t *testing.T) {
 		if err := c.artifact(context.Background(), append([]string{"feedback"}, args...)); exitCode(err) != 2 {
 			t.Errorf("%v gave %v", args, err)
 		}
+	}
+}
+
+// TestArtifactFeedbackShowCrops: --crops asks the crop of each comment of the batch with a wait of 60 s. A crop
+// goes to <temp>/oversire-crops/<batch>/<comment>.png, and the command prints the id and the path. A crop in the
+// queue says to run the command again. A comment with no crop prints the reason. Each case exits 0. A daemon
+// before the crops sends no ids, and the command says to update it. Another error of a crop fails the command.
+func TestArtifactFeedbackShowCrops(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	c, out, _ := testCLI(t, "")
+	var calls []string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/v1/artifact-feedback/b7":
+			_, _ = w.Write([]byte(`{"batches":[` + feedbackCrops + `]}`))
+		case "/v1/artifact-feedback/b3":
+			_, _ = w.Write([]byte(`{"batches":[` + strings.Replace(feedbackCrops, `"comments":["c4","c5","c6"],`, "", 1) + `]}`))
+		case "/v1/artifact-feedback/b5":
+			_, _ = w.Write([]byte(`{"batches":[` + strings.Replace(feedbackCrops, `"c6"`, `"c7"`, 1) + `]}`))
+		default:
+			cropRoute(w, r)
+		}
+	}))
+	if err := c.artifact(context.Background(), []string{"feedback", "show", "b7", "--crops"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Crops.\nc4 " + filepath.Join(dir, "oversire-crops", "b7", "c4.png") + "\nc5 crop in the queue; run the command again\nc6 no crop: A canvas position has no crop.\n"; out.String() != want {
+		t.Fatalf("out %q\nwant %q", out.String(), want)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "oversire-crops", "b7", "c4.png")); err != nil || base64.StdEncoding.EncodeToString(raw) != cropPNG {
+		t.Fatalf("the crop file: %v %q", err, raw)
+	}
+	want := []string{"GET /v1/artifact-feedback/b7", "GET /v1/artifact-comments/c4/crop?wait=60s", "GET /v1/artifact-comments/c5/crop?wait=60s",
+		"GET /v1/artifact-comments/c6/crop?wait=60s"}
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls %q", calls)
+	}
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"feedback", "show", "b3", "--crops"}); err != nil || out.String() != "Crops.\nNo crops: update the daemon (oversire update).\n" {
+		t.Fatalf("an old daemon: %v %q", err, out.String())
+	}
+	if err := c.artifact(context.Background(), []string{"feedback", "show", "b5", "--crops"}); err == nil || err.Error() != "boom" || exitCode(err) != -1 {
+		t.Fatalf("a crop that fails gave %v", err)
 	}
 }
