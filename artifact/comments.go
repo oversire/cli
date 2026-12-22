@@ -55,11 +55,6 @@ type CommentChange struct {
 	Actor      Actor
 }
 
-// BatchSink takes each batch that a submit makes.
-type BatchSink interface {
-	BatchSubmitted(ctx context.Context, b artifacts.Batch)
-}
-
 // CommentStore is the comments capability of the This Mac host: the comments and the batches of
 // each artifact in one SQLite file. A comment id is c<n> and a batch id is b<n>. onChange gets
 // each change after its commit.

@@ -73,8 +73,6 @@ type Deps struct {
 	// Comments is the comment store of the daemon. NewService imports the comments file of the
 	// old store into it.
 	Comments *CommentStore
-	// Batches takes each batch that a submit makes. Nil keeps the batch in the store.
-	Batches BatchSink
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -98,7 +96,6 @@ type Service struct {
 	sums        *treeSums
 	links       *sessionLinks
 	comments    *CommentStore
-	batches     BatchSink
 	commentHub  *commentHub
 
 	loopback    string
@@ -151,7 +148,7 @@ func NewService(d Deps) (*Service, error) {
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
-		comments: d.Comments, batches: d.Batches, commentHub: newCommentHub(),
+		comments: d.Comments, commentHub: newCommentHub(),
 		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
 		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),
 		renderWait: d.RenderWait,
@@ -720,7 +717,7 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 }
 
 // CommentChanged keeps a change of the comment store after its commit: the count of the row, the
-// event of the change, the stream of the tray, the batch sink and the frame to the app. The
+// event of the change, the stream of the tray and the frame to the app. The
 // summary and the payload hold no text of a comment. An edit and a delete write no event. The
 // answer of a person to a thread writes the event of its add. A submit changes many comments: its
 // frame on the stream names the artifact only, and the page reads the list again.
@@ -757,9 +754,6 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		}
 		write(wire.KindArtifactFeedbackSubmitted, fmt.Sprintf("Submitted %d %s on %s v%d of %s", len(b.Comments), word, name, b.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "note": b.Note != ""})
-		if s.batches != nil {
-			s.batches.BatchSubmitted(ctx, *b)
-		}
 	case opReplied:
 		if com.AuthorKind != artifacts.AuthorAgent {
 			return

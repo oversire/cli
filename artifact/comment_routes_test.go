@@ -140,11 +140,9 @@ func TestCommentRoutesV1(t *testing.T) {
 
 // TestWebCommentRoutes: the comment routes of the owner page. The link token is the right to
 // change the comments of its artifact. A page in progress takes no comment. The stream of the
-// tray gets one comments frame after a reply. The batch sink gets the batch of a submit.
+// tray gets one comments frame after a reply. The submit makes one batch.
 func TestWebCommentRoutes(t *testing.T) {
 	e := newEnv(t, 0)
-	sink := &fakeBatches{}
-	e.svc.batches = sink
 	one, two := putPage(t, e, "one"), putPage(t, e, "two")
 	base, other := "/artifacts/"+one.LinkToken+"/comments", "/artifacts/"+two.LinkToken+"/comments"
 	// The person of the browser writes a pending comment on the open version.
@@ -166,16 +164,16 @@ func TestWebCommentRoutes(t *testing.T) {
 	if w := get(t, e, other); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"comments":[]}` {
 		t.Errorf("the list of the other artifact: %d %s", w.Code, w.Body)
 	}
-	// The person edits the pending comment. The submit sends it as one batch, and the sink of
-	// ticket D gets the batch. A second submit has no pending comment.
+	// The person edits the pending comment. The submit sends it as one batch. A second submit
+	// has no pending comment.
 	if com := commentOf(t, post(t, e, base+"/c1/edit", `{"text":"Move this, please."}`)); com.Text != "Move this, please." || com.Revision != 2 {
 		t.Fatalf("the edit: %+v", com)
 	}
 	w = post(t, e, base+"/submit", `{"version":1,"note":"Please look."}`)
 	var b artifacts.Batch
 	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || w.Code != http.StatusCreated || b.ID != "b1" || !reflect.DeepEqual(b.Comments, []string{"c1"}) ||
-		b.Author != e.comments.owner || len(sink.got) != 1 || sink.got[0].ID != "b1" {
-		t.Fatalf("the submit: %d %v %+v sink %+v", w.Code, err, b, sink.got)
+		b.Author != e.comments.owner {
+		t.Fatalf("the submit: %d %v %+v", w.Code, err, b)
 	}
 	if w := post(t, e, base+"/submit", `{"version":1}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid"`) {
 		t.Errorf("the second submit: %d %s", w.Code, w.Body)

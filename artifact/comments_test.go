@@ -184,11 +184,6 @@ func TestCommentStoreSubmit(t *testing.T) {
 	}
 }
 
-// fakeBatches is the batch sink of ticket D in a test.
-type fakeBatches struct{ got []artifacts.Batch }
-
-func (f *fakeBatches) BatchSubmitted(_ context.Context, b artifacts.Batch) { f.got = append(f.got, b) }
-
 // TestCommentStoreReply: the answer of an agent is open, and it sets the root to addressed with
 // the version it names. The answer of a person is pending; its submit sets an addressed root
 // open again. A pending thread and a resolved thread take no reply.
