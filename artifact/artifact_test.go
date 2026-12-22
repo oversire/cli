@@ -116,24 +116,84 @@ type env struct {
 	events   *fakeEvents
 	frames   *fakeFrames
 	comments *CommentStore
+	sender   *fakeSender
 }
 
 const webBase = "http://127.0.0.1:7690"
 
 func ptr[T any](v T) *T { return &v }
 
-// fakeSender types into a session that the asker can type into: an Orca pane with a terminal,
-// or a session of the oversire runtime.
-type fakeSender struct{}
+// fakeSender types into a session that the asker can type into: an Orca pane with a terminal, or a session of the
+// oversire runtime. It keeps each send. deliver does the send; nil does nothing.
+type fakeSender struct {
+	mu      sync.Mutex
+	sent    []sentText
+	deliver func(ctx context.Context, s wire.DaemonSession, text string) error
+}
 
-func (fakeSender) CanSend(s wire.DaemonSession) bool {
+// sentText is one text that the fake sender typed, and the session that got it.
+type sentText struct {
+	session wire.DaemonSession
+	text    string
+}
+
+func (f *fakeSender) CanSend(s wire.DaemonSession) bool {
 	return s.Runtime == wire.RuntimeOversire || s.Runtime == wire.RuntimeOrca && s.Terminal != ""
+}
+
+func (f *fakeSender) Deliver(ctx context.Context, s wire.DaemonSession, text string) error {
+	f.mu.Lock()
+	f.sent = append(f.sent, sentText{s, text})
+	f.mu.Unlock()
+	if f.deliver != nil {
+		return f.deliver(ctx, s, text)
+	}
+	return nil
+}
+
+// texts gives the texts that the sender typed, after n sends came in (5 s at most).
+func (e *env) texts(n int) []string {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.sender.mu.Lock()
+		out := make([]string, 0, len(e.sender.sent))
+		for _, s := range e.sender.sent {
+			out = append(out, s.text)
+		}
+		e.sender.mu.Unlock()
+		if len(out) >= n {
+			return out
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("%d sends came in, want %d", len(out), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// await waits for cond to hold, for 5 s at most.
+func await(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// clock gives the service and its store one clock that reads *at, so a test moves the time.
+func (e *env) clock(at *time.Time) {
+	now := func() time.Time { return *at }
+	e.svc.now, e.comments.now = now, now
 }
 
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}, book: sessions.NewBook("mbp", "", nil, nil)}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}, book: sessions.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
@@ -167,7 +227,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: fakeSender{}, Comments: e.comments})
+		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}

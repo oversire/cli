@@ -43,6 +43,11 @@ type AccountLookup interface {
 	Account(harnessSession string) (account, source string, ok bool)
 }
 
+// BatchSink takes each batch that a submit makes.
+type BatchSink interface {
+	BatchSubmitted(ctx context.Context, b artifacts.Batch)
+}
+
 // Deps are the parts that the daemon gives to the artifact service.
 type Deps struct {
 	Root     string
@@ -66,13 +71,15 @@ type Deps struct {
 	RenderWait time.Duration
 	// Shares is the book of the share links of the daemon. Nil keeps the shares in memory.
 	Shares *ShareBook
-	// Sessions is the session book and Sender tells if the daemon can type into a session. They
-	// give the state of the link of an artifact. Nil makes each link broken.
+	// Sessions is the session book and Sender types into a session. They give the state of the link of an
+	// artifact, and Sender gets each batch that goes to a runtime. Nil makes each link broken.
 	Sessions Sessions
 	Sender   Sender
 	// Comments is the comment store of the daemon. NewService imports the comments file of the
 	// old store into it.
 	Comments *CommentStore
+	// Batches takes each batch that a submit makes. Nil takes the Feedback of the service.
+	Batches BatchSink
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -96,6 +103,8 @@ type Service struct {
 	sums        *treeSums
 	links       *sessionLinks
 	comments    *CommentStore
+	batches     BatchSink
+	feedback    *Feedback
 	commentHub  *commentHub
 
 	loopback    string
@@ -107,7 +116,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	targets wire.ArtifactTargets
-	// sent is the state of the link of each artifact as of its last frame (WatchLinks).
+	// sent is the state of the link of each artifact as of its last frame (checkLinks).
 	sent map[string]wire.ArtifactSessionState
 }
 
@@ -159,6 +168,12 @@ func NewService(d Deps) (*Service, error) {
 	if s.renderWait <= 0 {
 		s.renderWait = defaultRenderWait
 	}
+	s.feedback = newFeedback(s)
+	s.batches = d.Batches
+	if s.batches == nil {
+		s.batches = s.feedback
+	}
+	s.comments.label = s.deliveryLabelOf
 	// The export checks and builds with the elements of the host. A library that does not open
 	// leaves the export without it, as the put does.
 	s.elements, _ = elements.New(elements.FS())
@@ -649,7 +664,8 @@ func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 }
 
 // Comments gives the comments of an artifact (an id or a unique name), of one version with
-// version 1 or more, and in one state. Errors: NotFound for an unknown artifact or version.
+// version 1 or more, and in one state. The answer also holds the batches of the artifact that have open
+// comments, oldest first, with their delivery. Errors: NotFound for an unknown artifact or version.
 func (s *Service) Comments(ref string, state artifacts.CommentState, version int) (artifacts.CommentsListResult, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
@@ -658,8 +674,25 @@ func (s *Service) Comments(ref string, state artifacts.CommentState, version int
 	if version != 0 && !hasVersion(rec, version) {
 		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No version %d of %s.", version, rec.Name)
 	}
-	list, err := s.comments.List(context.Background(), rec.ID, version, artifacts.CommentsListArgs{State: state})
-	return artifacts.CommentsListResult{Comments: list}, err
+	ctx := context.Background()
+	list, err := s.comments.List(ctx, rec.ID, version, artifacts.CommentsListArgs{State: state})
+	if err != nil {
+		return artifacts.CommentsListResult{}, err
+	}
+	out := artifacts.CommentsListResult{Comments: list}
+	out.Batches, err = s.comments.Batches(ctx, BatchFilter{Artifact: rec.ID, Open: true})
+	return out, err
+}
+
+// Feedback gives the delivery of the batches of comments to the agents. The daemon gives it to the hooks as their
+// inbox, and runs it.
+func (s *Service) Feedback() *Feedback { return s.feedback }
+
+// deliveryLabelOf gives the line of the tray for the delivery of a batch of the artifact id, from the link of the
+// artifact as the daemon reads it now.
+func (s *Service) deliveryLabelOf(id string, d wire.ArtifactDelivery) string {
+	rec, _ := s.book.Get(id)
+	return deliveryLabel(d, s.links.view(rec.Session))
 }
 
 // AddComment keeps a comment on a saved version of the artifact, or a reply. With no version, the
@@ -717,17 +750,22 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 }
 
 // CommentChanged keeps a change of the comment store after its commit: the count of the row, the
-// event of the change, the stream of the tray and the frame to the app. The
-// summary and the payload hold no text of a comment. An edit and a delete write no event. The
-// answer of a person to a thread writes the event of its add. A submit changes many comments: its
-// frame on the stream names the artifact only, and the page reads the list again.
+// event of the change, the stream of the tray and the frame to the app. The summary and the payload hold no text of
+// a comment. An edit and a delete write no event. The answer of a person to a thread writes the event of its add. A
+// submit changes many comments: its frame on the stream names the artifact only, and the page reads the list again.
+// The submit gives its batch to the sink. A change of a delivery sends the frame, and a delivered batch writes its
+// event.
 func (s *Service) CommentChanged(ch CommentChange) {
 	rec, ok := s.book.Get(ch.ArtifactID)
 	if !ok {
 		return
 	}
 	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
-	if ch.Op == opEdited || ch.Op == opDeleted {
+	switch ch.Op {
+	case opEdited, opDeleted:
+		return
+	case opDelivered:
+		s.delivered(context.Background(), rec, ch)
 		return
 	}
 	rec.Comments, rec.UpdatedAt = s.comments.Count(rec.ID), s.now().UTC()
@@ -754,6 +792,7 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		}
 		write(wire.KindArtifactFeedbackSubmitted, fmt.Sprintf("Submitted %d %s on %s v%d of %s", len(b.Comments), word, name, b.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "note": b.Note != ""})
+		s.batches.BatchSubmitted(ctx, *b)
 	case opReplied:
 		if com.AuthorKind != artifacts.AuthorAgent {
 			return
@@ -767,6 +806,23 @@ func (s *Service) CommentChanged(ch CommentChange) {
 	case opResolved:
 		write(wire.KindArtifactCommentResolved, fmt.Sprintf("Resolved %s on %s v%d of %s", com.ID, name, com.Version, item),
 			map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID})
+	}
+	s.changed(rec)
+}
+
+// delivered sends the frame of a change of a delivery, and writes artifact.feedback.delivered when the agent got the
+// batch. The system is the actor, and the path is the way of the call. The summary and the payload hold the count of
+// the comments, never their text.
+func (s *Service) delivered(ctx context.Context, rec Record, ch CommentChange) {
+	d, b := ch.Delivery, ch.Batch
+	if d != nil && d.State == wire.ArtifactDeliveryDone {
+		word := "comments"
+		if len(b.Comments) == 1 {
+			word = "comment"
+		}
+		s.event(ctx, rec, wire.ArtifactPut{Session: d.Session}, wire.KindArtifactFeedbackDelivered, wire.ActorSystem, "daemon", d.Path,
+			fmt.Sprintf("Delivered feedback %s on %s v%d (%d %s) %s", b.ID, rec.Name, b.Version, len(b.Comments), word, pathWord(d.Path)),
+			map[string]any{"id": rec.ID, "name": rec.Name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "path": d.Path}, b.ID)
 	}
 	s.changed(rec)
 }
@@ -828,7 +884,9 @@ func (s *Service) trackerURL(rec Record, target string) string {
 	return rec.Copies[target].URL
 }
 
-func (s *Service) event(ctx context.Context, rec Record, in wire.ArtifactPut, kind string, actorType wire.ActorType, actor, via, summary string, payload map[string]any) {
+// event writes a row of the events table for the artifact rec. native names the native id of the change for a kind
+// that has one, as a batch of a delivery: the row is then the same at each try. Else the native id is the time.
+func (s *Service) event(ctx context.Context, rec Record, in wire.ArtifactPut, kind string, actorType wire.ActorType, actor, via, summary string, payload map[string]any, native ...string) {
 	if s.events == nil {
 		return
 	}
@@ -838,8 +896,12 @@ func (s *Service) event(ctx context.Context, rec Record, in wire.ArtifactPut, ki
 	}
 	now := s.now().UTC()
 	// The id is <source>:<native id>. The source has no dot, so the kind gives its verb.
+	id := strconv.FormatInt(now.UnixNano(), 10)
+	if len(native) > 0 {
+		id = native[0]
+	}
 	s.events.Add(in.Session, wire.EventDraft{
-		ID:        fmt.Sprintf("artifact:%s:%s:%d", rec.ID, strings.TrimPrefix(kind, "artifact."), now.UnixNano()),
+		ID:        fmt.Sprintf("artifact:%s:%s:%s", rec.ID, strings.TrimPrefix(kind, "artifact."), id),
 		At:        now,
 		Kind:      kind,
 		Item:      firstTicket(rec),
