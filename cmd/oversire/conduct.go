@@ -20,12 +20,13 @@ import (
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
 // conductUsage is the usage text of `oversire conduct`.
 const conductUsage = `usage:
-  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A]
+  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A] [--worker-machines M,...]
   [--repos R,...] [--gate-merge touched|each|off] [--finish merge|stop] [--finish-check REPO:CMD]... [--session ID] [--dry-run] [--json]
   oversire conduct next [--run R] [--json]
   oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working|parked|open] [--until TIME] [--note TEXT]
@@ -263,6 +264,11 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 		return nil
 	})
 	session := fs.String("session", c.bookID(), "the session book id of the conductor")
+	var workerMachines []string
+	fs.Func("worker-machines", "the other machines of the group where the run lets session workers start, M,...; the list is the grant", func(v string) error {
+		workerMachines = strings.Split(v, ",")
+		return nil
+	})
 	dryRun := fs.Bool("dry-run", false, "show the plan and make nothing")
 	asJSON := fs.Bool("json", false, "print the answer as JSON")
 	pos, err := workerParse(fs, args)
@@ -287,7 +293,7 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 	if scope.Relations.Loaded < scope.Relations.Total {
 		return &exitError{1, fmt.Errorf("Relations %d of %d loaded: try again.", scope.Relations.Loaded, scope.Relations.Total)}
 	}
-	root, kit := c.sweepRoot(), conduct.NewKit(proc.Local{})
+	root, kit := c.sweepRoot(), conduct.NewKit(proc.Local{}, verify.NewGit())
 	known, err := kit.Repos(root)
 	if err != nil {
 		return &exitError{1, err}
@@ -335,13 +341,17 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 		}
 		agentName, agentAccount = v.Def.Name, v.Def.Account
 	}
+	if err := c.checkWorkerMachines(ctx, d, workerMachines, *machine); err != nil {
+		return err
+	}
 	s := wire.ConductStart{
 		Scope: wire.ConductScope{Kind: wire.ConductScopeKind(scope.Kind), Project: scope.Project, Epic: scope.Epic, ShortID: scope.ShortID, Key: scope.Key,
 			Item: scope.Item, Title: scope.Title},
 		Machine: *machine, Root: root, Repos: run, Slots: *slots, Workers: wire.ConductWorkerKind(*workers), Agent: agentName, AgentAccount: agentAccount,
-		Gates:     wire.ConductGates{Merge: wire.ConductMergeGate(*merge), Finish: wire.ConductFinishMode(*finish), Extra: checks},
-		Conductor: wire.ConductConductor{Session: *session, Harness: cmp.Or(harness, c.agentSession().harness), Model: model, Account: account},
-		Tickets:   tickets, DryRun: *dryRun,
+		WorkerMachines: workerMachines,
+		Gates:          wire.ConductGates{Merge: wire.ConductMergeGate(*merge), Finish: wire.ConductFinishMode(*finish), Extra: checks},
+		Conductor:      wire.ConductConductor{Session: *session, Harness: cmp.Or(harness, c.agentSession().harness), Model: model, Account: account},
+		Tickets:        tickets, DryRun: *dryRun,
 	}
 	if *dryRun {
 		s.Branch, s.Base = conduct.RunBranch(s.Scope), map[string]string{}
@@ -375,6 +385,31 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 		return conductErr(err)
 	}
 	return c.printConductRun(r, *asJSON)
+}
+
+// checkWorkerMachines refuses a start whose worker machines are not each a member of the group other than the
+// machine of the run (GET /v1/group). No name checks nothing.
+func (c *cli) checkWorkerMachines(ctx context.Context, d daemonClient, machines []string, self string) error {
+	if len(machines) == 0 {
+		return nil
+	}
+	var g wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &g); err != nil {
+		return conductErr(err)
+	}
+	var known []string
+	for _, m := range g.Members {
+		known = append(known, m.Machine)
+	}
+	for _, m := range machines {
+		switch {
+		case m == self:
+			return &exitError{2, fmt.Errorf("Give only other machines: %s is the machine of the run.\n%s", m, conductUsage)}
+		case !slices.Contains(known, m):
+			return &exitError{2, fmt.Errorf("%s is not a machine of the group. The group has %s.\n%s", m, strings.Join(known, ", "), conductUsage)}
+		}
+	}
+	return nil
 }
 
 // conductNext runs `oversire conduct next [--run R] [--json]`: it asks the run for the tickets that start now,
@@ -423,7 +458,7 @@ func (c *cli) conductNext(ctx context.Context, args []string) error {
 	if err := d.call(ctx, http.MethodPost, path+"/next", req, &next); err != nil {
 		return conductErr(err)
 	}
-	kit := conduct.NewKit(proc.Local{})
+	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
 	for i := range next.Start {
 		if err := c.conductStartItem(ctx, kit, d, f, run, path, &next.Start[i]); err != nil {
 			next.Start[i].Note = err.Error()
@@ -494,26 +529,10 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 	if err != nil {
 		return release(err)
 	}
-	spec, err := c.itemMarkdown(ctx, f, item.Key)
+	prompt, err := c.workerPrompt(ctx, f, run, *item, dir, groupLinks(dir))
 	if err != nil {
 		return release(err)
 	}
-	parent := ""
-	if item.Parent != "" {
-		if parent, err = c.itemMarkdown(ctx, f, item.Parent); err != nil {
-			return release(err)
-		}
-	}
-	links, _ := os.ReadDir(dir)
-	var readOnly []string
-	for _, e := range links {
-		if e.Type()&os.ModeSymlink != 0 {
-			readOnly = append(readOnly, e.Name())
-		}
-	}
-	prompt := conduct.WorkerPrompt{Run: run.ID, Key: item.Key, Title: item.Title, Spec: spec, ParentKey: item.Parent,
-		ParentSpec: conduct.ParentContext(parent), Group: dir, Branch: item.Branch, RunBranch: run.Branch, Files: run.Files,
-		Repos: item.Repos, Links: readOnly, Kind: item.Kind}.String()
 	if err := os.MkdirAll(filepath.Join(run.Files, "prompts"), 0o755); err != nil {
 		return release(err)
 	}
@@ -530,6 +549,47 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 		fmt.Fprintf(c.stderr(), "The tracker did not mark %s started: %s\n", item.Key, res.Summary)
 	}
 	return nil
+}
+
+// workerPrompt renders the prompt of a ticket of a run for the group folder dir: the Markdown of its spec and of
+// the Overview and the Context of its parent, with the read-only links of the group. A worker on another machine
+// gets the same prompt with the paths of that machine.
+func (c *cli) workerPrompt(ctx context.Context, f *appFlags, run wire.ConductRun, item wire.ConductStartItem, dir string, links []string) (string, error) {
+	spec, err := c.itemMarkdown(ctx, f, item.Key)
+	if err != nil {
+		return "", err
+	}
+	parent := ""
+	if item.Parent != "" {
+		if parent, err = c.itemMarkdown(ctx, f, item.Parent); err != nil {
+			return "", err
+		}
+	}
+	return conduct.WorkerPrompt{Run: run.ID, Key: item.Key, Title: item.Title, Spec: spec, ParentKey: item.Parent,
+		ParentSpec: conduct.ParentContext(parent), Group: dir, Branch: item.Branch, RunBranch: run.Branch, Files: run.Files,
+		Repos: item.Repos, Links: links, Kind: item.Kind}.String(), nil
+}
+
+// startItem gives the start of a ticket of a run as Engine.Next answers it: the ticket with the repos of its
+// worktrees (those that its spec names, else all the repos of the run).
+func startItem(run wire.ConductRun, w wire.ConductWorker) wire.ConductStartItem {
+	item := wire.ConductStartItem{Key: w.Key, Title: w.Title, Parent: w.Parent, Kind: w.Kind, Repos: w.Repos, Branch: w.Branch, Group: w.Group}
+	if len(item.Repos) == 0 {
+		item.Repos = run.Repos
+	}
+	return item
+}
+
+// groupLinks gives the names of the read-only links of a group folder, in the order of the folder.
+func groupLinks(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var links []string
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 {
+			links = append(links, e.Name())
+		}
+	}
+	return links
 }
 
 // conductBind runs `oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working|parked|open]
@@ -591,6 +651,21 @@ func (c *cli) conductBind(ctx context.Context, args []string) error {
 	return nil
 }
 
+// onAnotherMachine tells that the session worker of a ticket of a run runs on another machine of the group.
+func onAnotherMachine(r wire.ConductRun, key string) bool {
+	return slices.ContainsFunc(r.Tickets, func(t wire.ConductWorker) bool { return t.Key == key && t.Machine != "" })
+}
+
+// conductFetchBack copies the branch of a ticket from the machine of its worker to this machine (POST
+// /v1/conduct/fetch), before the merge of the ticket. The daemon checks each head against the report of the worker.
+// conduct merge calls it for a ticket on another machine, and keeps the group of that ticket: it is on that machine.
+func (c *cli) conductFetchBack(ctx context.Context, d daemonClient, run, key string) error {
+	if err := d.call(ctx, http.MethodPost, "/v1/conduct/fetch", conduct.FetchRequest{Run: run, Key: key}, nil); err != nil {
+		return conductErr(err)
+	}
+	return nil
+}
+
 func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 	if asJSON {
 		return c.printJSON(r)
@@ -599,6 +674,9 @@ func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 	fmt.Fprintf(c.out, "  scope    %s\n", conduct.ScopeLine(r))
 	fmt.Fprintf(c.out, "  branch   %s from main in each repo\n", r.Branch)
 	fmt.Fprintf(c.out, "  workers  %s · slots %d\n", conduct.WorkersLabel(r), r.Slots)
+	if line := conduct.MachinesLine(r); line != "" {
+		fmt.Fprintln(c.out, line)
+	}
 	if r.Tokens != nil {
 		fmt.Fprintf(c.out, "  tokens   %s in + out, %d%% conductor\n", tokens(r.Tokens.Input+r.Tokens.Output), conductorShare(r))
 	}
@@ -614,7 +692,13 @@ func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 		fmt.Fprintf(c.out, "  reason   %s\n", r.Reason)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "TICKET\tSTATE\tKIND\tSESSION\tSTARTED\tUNTIL\tTOKENS\tTITLE")
+	// The column MACHINE is there when a session worker runs on another machine of the group.
+	header := []string{"TICKET", "STATE", "KIND", "SESSION"}
+	machines := slices.ContainsFunc(r.Tickets, func(t wire.ConductWorker) bool { return t.Machine != "" })
+	if machines {
+		header = append(header, "MACHINE")
+	}
+	fmt.Fprintln(tw, strings.Join(append(header, "STARTED", "UNTIL", "TOKENS", "TITLE"), "\t"))
 	for _, t := range r.Tickets {
 		session := t.Subagent
 		if t.Kind == wire.ConductSession {
@@ -624,7 +708,11 @@ func (c *cli) printConductRun(r wire.ConductRun, asJSON bool) error {
 		if t.Tokens != nil {
 			used = tokens(t.Tokens.Input + t.Tokens.Output)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Key, t.State, t.Kind, dash(session), c.clockTime(t.Started), c.clockTime(t.Until), used, t.Title)
+		row := []string{t.Key, string(t.State), string(t.Kind), dash(session)}
+		if machines {
+			row = append(row, dash(t.Machine))
+		}
+		fmt.Fprintln(tw, strings.Join(append(row, c.clockTime(t.Started), c.clockTime(t.Until), used, t.Title), "\t"))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -669,7 +757,7 @@ func (c *cli) clockTime(t *time.Time) string {
 // conductHelp is the part of the main usage text for conduct.
 const conductHelp = `  oversire conduct status [RUN] [--json]              show a run, or list the open runs
   oversire conduct pause|resume|stop [RUN]            hold the new starts of a run, go on, or end the run
-  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A]
+  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A] [--worker-machines M,...]
   [--repos R,...] [--gate-merge touched|each|off] [--finish merge|stop] [--finish-check REPO:CMD]...
   [--session ID] [--dry-run] [--json]
   start a run of an epic or a parent: the run branch from main in each repo

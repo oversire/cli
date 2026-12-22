@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -83,7 +84,7 @@ func TestKitReposListsTheGitFolders(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	k := NewKit(&recordingGit{})
+	k := NewKit(&recordingGit{}, verify.NewGit())
 	repos, err := k.Repos(root)
 	if err != nil || !reflect.DeepEqual(repos, []string{"cli", "oversire"}) {
 		t.Fatalf("%q %v", repos, err)
@@ -100,7 +101,7 @@ func TestKitBranchMakesTheRunWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &recordingGit{}
-	k := NewKit(g)
+	k := NewKit(g, verify.NewGit())
 	run := filepath.Join(root, ".wt", "epic-4a44bd")
 	base, err := k.Branch(ctx, root, "epic-4a44bd", []string{"cli", "oversire"})
 	if err != nil || !reflect.DeepEqual(base, map[string]string{"cli": gitAt(t, ctx, filepath.Join(root, "cli"), "rev-parse", "main"), "oversire": gitAt(t, ctx, filepath.Join(root, "oversire"), "rev-parse", "main")}) {
@@ -139,7 +140,7 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 	gitAt(t, ctx, filepath.Join(root, "cli"), "add", "mise.toml")
 	gitAt(t, ctx, filepath.Join(root, "cli"), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "mise")
 	g := &recordingGit{}
-	k := NewKit(g)
+	k := NewKit(g, verify.NewGit())
 	if _, err := k.Branch(ctx, root, "epic-4a44bd", []string{"cli", "oversire", "cloud"}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,5 +195,105 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 	}
 	if st, err := os.Lstat(filepath.Join(dir, "cli")); err != nil || st.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("a group that is there got a new worktree: %v %v", err, st)
+	}
+}
+
+// recFetch is a verify.Git that keeps each call with its env, and answers a fixed commit for a rev-parse. It runs
+// no git: the fetch of a test has no server.
+type recFetch struct {
+	calls, envs [][]string
+}
+
+func (g *recFetch) Run(_ context.Context, _ string, env []string, args ...string) (string, error) {
+	g.calls, g.envs = append(g.calls, args), append(g.envs, env)
+	if args[0] == "rev-parse" {
+		return "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", nil
+	}
+	return "", nil
+}
+
+// The copy of a branch between the daemons sends the group token in the env, never in argv (OVERSIRE-1158).
+func TestKitFetchUsesTheTokenInTheEnv(t *testing.T) {
+	g := &recFetch{}
+	k := NewKit(&recordingGit{}, g)
+	into := "refs/oversire/conduct/r-4a44bd/base"
+	sha, err := k.Fetch(context.Background(), filepath.Join("w", "cli"), "http://mbp.tail.ts.net:7690", "tok-mba", "r-4a44bd", "cli", "epic-4a44bd", into)
+	if err != nil || sha != "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c" {
+		t.Fatalf("%s %v", sha, err)
+	}
+	fetch := []string{"fetch", "--no-tags", "http://mbp.tail.ts.net:7690/v1/conduct/git/r-4a44bd/cli.git", "+refs/heads/epic-4a44bd:" + into}
+	if !slices.Equal(g.calls[0], fetch) || !slices.Equal(g.envs[0], []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer tok-mba"}) {
+		t.Fatalf("%q %q", g.calls[0], g.envs[0])
+	}
+	for _, a := range g.calls[0] {
+		if strings.Contains(a, "tok-mba") {
+			t.Fatalf("the token is in argv: %q", g.calls[0])
+		}
+	}
+	// The commit of the new ref is read with no env.
+	if !slices.Equal(g.calls[1], []string{"rev-parse", "--verify", into}) || len(g.envs[1]) != 0 {
+		t.Fatalf("%q %q", g.calls[1], g.envs[1])
+	}
+	// A git failure gives its text.
+	k = NewKit(&recordingGit{}, failGit{})
+	if _, err := k.Fetch(context.Background(), "w", "http://mbp:7690", "t", "r-4a44bd", "cli", "main", into); err == nil || err.Error() != "fatal: unable to access" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// failGit is a verify.Git whose fetch fails with the first line of stderr.
+type failGit struct{}
+
+func (failGit) Run(context.Context, string, []string, ...string) (string, error) {
+	return "", errors.New("fatal: unable to access")
+}
+
+// The mirror run worktree of another machine is detached at the fetched run branch, with a link to each other
+// entry of the root, and it moves when the run branch goes on (OVERSIRE-1158).
+func TestKitMirrorMovesToANewRef(t *testing.T) {
+	ctx := context.Background()
+	root := gitRoot(t, ctx, "cli", "oversire")
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(root, "cli")
+	gitAt(t, ctx, cli, "branch", "epic-4a44bd")
+	refs := map[string]string{"cli": gitAt(t, ctx, cli, "rev-parse", "main"), "oversire": gitAt(t, ctx, filepath.Join(root, "oversire"), "rev-parse", "main")}
+	k := NewKit(&recordingGit{}, verify.NewGit())
+	if err := k.Mirror(ctx, root, "epic-4a44bd", refs); err != nil {
+		t.Fatal(err)
+	}
+	mirror := filepath.Join(root, ".wt", "epic-4a44bd")
+	if got := gitAt(t, ctx, filepath.Join(mirror, "cli"), "rev-parse", "HEAD"); got != refs["cli"] || gitAt(t, ctx, filepath.Join(mirror, "cli"), "branch", "--show-current") != "" {
+		t.Fatalf("the mirror is at %s on %q", got, gitAt(t, ctx, filepath.Join(mirror, "cli"), "branch", "--show-current"))
+	}
+	if got := linkTarget(t, filepath.Join(mirror, "AGENTS.md")); got != filepath.Join("..", "..", "AGENTS.md") {
+		t.Fatalf("AGENTS.md links to %s", got)
+	}
+	if _, err := os.Lstat(filepath.Join(mirror, "cli", "node_modules")); err == nil {
+		t.Fatal("the mirror made a link for a repo that is not there")
+	}
+	// The run branch goes on: the mirror moves to the new commit, in a mirror that is there.
+	gitAt(t, ctx, cli, "checkout", "-q", "epic-4a44bd")
+	if err := os.WriteFile(filepath.Join(cli, "feat.txt"), []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, ctx, cli, "add", "feat.txt")
+	gitAt(t, ctx, cli, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "on the run branch")
+	refs["cli"] = gitAt(t, ctx, cli, "rev-parse", "HEAD")
+	gitAt(t, ctx, cli, "checkout", "-q", "main")
+	if err := k.Mirror(ctx, root, "epic-4a44bd", refs); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitAt(t, ctx, filepath.Join(mirror, "cli"), "rev-parse", "HEAD"); got != refs["cli"] {
+		t.Fatalf("the mirror is at %s, not at %s", got, refs["cli"])
+	}
+	// A repo that the root does not have fails the mirror, and the half-made mirror goes.
+	if err := k.Mirror(ctx, root, "epic-other", map[string]string{"cloud": refs["cli"]}); err == nil || !strings.HasPrefix(err.Error(), "git worktree") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".wt", "epic-other")); err == nil {
+		t.Fatal("a failed mirror left its folder")
 	}
 }

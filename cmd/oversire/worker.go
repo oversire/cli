@@ -17,13 +17,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/conduct"
+	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
+	"github.com/oversire/cli/wtgroup"
 )
 
 const workerUsage = `usage:
-  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
+  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]
   oversire worker read <id or KEY> [--reader NAME] [--limit N] [--json]
   oversire worker wait (<id or KEY> | --run R) [--reader NAME] [--timeout 8m]
   oversire worker brief <id or KEY>
@@ -180,7 +183,8 @@ func fetchRead(ctx context.Context, d daemonClient, ref, reader string, limit in
 // does. The daemon holds each call for at most 25 s, so the loop calls it again. At the timeout
 // it prints the header of the unread turns and exits with 3.
 // With --run it waits on each session worker of the run that works or is parked: the first wake
-// wins, and the ticket key comes before the read.
+// wins, and the ticket key comes before the read. A worker on another machine has no record here:
+// the command reads the run until its ticket leaves working, then prints the new state of the ticket.
 func (c *cli) workerWait(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker wait", flag.ContinueOnError)
 	fs.SetOutput(c.out)
@@ -199,19 +203,27 @@ func (c *cli) workerWait(ctx context.Context, args []string) error {
 		return err
 	}
 	deadline := time.Now().Add(*timeout)
-	key, last := "", worker.Wake{}
+	key, text, last := "", "", worker.Wake{}
 	if *run != "" {
 		first, err := c.waitRun(ctx, d, *run, *reader, deadline)
 		if err != nil {
 			return err
 		}
-		if first.ref == "" {
+		if first.ref == "" && first.text == "" {
 			fmt.Fprintf(c.out, "No session worker of the run %s works or is parked.\n", *run)
 			return nil
 		}
-		key, ref, last = first.key, first.ref, first.wake
+		key, ref, text, last = first.key, first.ref, first.text, first.wake
 	} else if last, err = c.waitOne(ctx, d, ref, *reader, deadline); err != nil {
 		return err
+	}
+	if text != "" {
+		// A worker on another machine has no turns here: the run says its new state, or that it works on.
+		fmt.Fprintf(c.out, "%s\n%s\n", key, text)
+		if last.Reason == worker.WakeNone {
+			return &exitError{exitWaitTimeout, errSilent}
+		}
+		return nil
 	}
 	if last.Reason == worker.WakeNone {
 		// The header of a read shows the unread turns. The wake header has no reader.
@@ -236,16 +248,17 @@ func (c *cli) workerWait(ctx context.Context, args []string) error {
 	return c.showRead(ctx, d, ref, *reader, 0, false)
 }
 
-// waited is the end of the wait on one worker of a run.
+// waited is the end of the wait on one worker of a run. text is the new state of a worker on another machine,
+// which has no session here.
 type waited struct {
-	key, ref string
-	wake     worker.Wake
-	err      error
+	key, ref, text string
+	wake           worker.Wake
+	err            error
 }
 
 // waitRun waits on each session worker of the run that works or is parked. The first answer wins: a wake, or an
 // error. When each wait ends at the deadline, it gives the first of them. An empty ref means that no session worker
-// of the run works or is parked.
+// of the run works or is parked. A worker on another machine has no record here: the run says when it reports.
 func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, deadline time.Time) (waited, error) {
 	var r wire.ConductRun
 	if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(run), nil, &r); err != nil {
@@ -256,11 +269,26 @@ func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, d
 	results := make(chan waited, len(r.Tickets))
 	waiting := 0
 	for _, w := range r.Tickets {
-		if w.Kind == wire.ConductSession && w.Session != "" && (w.State == wire.WorkerWorking || w.State == wire.WorkerParked) {
+		if w.Kind != wire.ConductSession || w.Session == "" {
+			continue
+		}
+		if w.Machine != "" {
+			// A parked worker on another machine stays so until the conductor continues it there.
+			if w.State == wire.WorkerWorking {
+				waiting++
+				go func() {
+					x, err := c.waitRemote(ctx, d, run, w.Key, w.Machine, deadline)
+					x.err = err
+					results <- x
+				}()
+			}
+			continue
+		}
+		if w.State == wire.WorkerWorking || w.State == wire.WorkerParked {
 			waiting++
 			go func() {
 				wake, err := c.waitOne(ctx, d, w.Session, reader, deadline)
-				results <- waited{w.Key, w.Session, wake, err}
+				results <- waited{key: w.Key, ref: w.Session, wake: wake, err: err}
 			}()
 		}
 	}
@@ -270,11 +298,49 @@ func (c *cli) waitRun(ctx context.Context, d daemonClient, run, reader string, d
 		if x.err != nil || x.wake.Reason != worker.WakeNone {
 			return x, x.err
 		}
-		if first.ref == "" {
+		if first.ref == "" && first.text == "" {
 			first = x
 		}
 	}
 	return first, nil
+}
+
+// waitRemote waits until a worker of the run on another machine stops working, or the deadline comes. The reason
+// is done at a new state of the ticket (reported, blocked or something else); at the deadline it is none, and the
+// text says that the worker works on.
+func (c *cli) waitRemote(ctx context.Context, d daemonClient, run, key, machine string, deadline time.Time) (waited, error) {
+	path := "/v1/runs/" + url.PathEscape(run)
+	for {
+		var r wire.ConductRun
+		if err := d.call(ctx, http.MethodGet, path, nil, &r); err != nil {
+			return waited{}, conductErr(err)
+		}
+		if i := slices.IndexFunc(r.Tickets, func(w wire.ConductWorker) bool { return w.Key == key }); i >= 0 && r.Tickets[i].State != wire.WorkerWorking {
+			w := r.Tickets[i]
+			x := waited{key: key, wake: worker.Wake{Reason: worker.WakeDone}}
+			switch w.State {
+			case wire.WorkerReported:
+				x.text = key + " reported done on " + machine + "."
+			case wire.WorkerBlocked:
+				x.text = key + " reported blocked on " + machine + "."
+			case wire.WorkerParked:
+				x.text = fmt.Sprintf("%s is parked on %s until %s.", key, machine, c.clockTime(w.Until))
+			default:
+				x.text = fmt.Sprintf("%s is %s on %s.", key, w.State, machine)
+			}
+			return x, nil
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return waited{key: key, text: fmt.Sprintf("The worker works on %s.", machine), wake: worker.Wake{Reason: worker.WakeNone}}, nil
+		}
+		// A call that answers none at once must not spin.
+		select {
+		case <-ctx.Done():
+			return waited{}, ctx.Err()
+		case <-time.After(min(waitFloor, left)):
+		}
+	}
 }
 
 // waitOne blocks until the worker needs an action or the deadline comes. The reason is none at the deadline.
@@ -344,30 +410,35 @@ func workerParse(fs *flag.FlagSet, args []string) ([]string, error) {
 // workerStart starts the worker session of an item. The overseer runs it.
 // With --run, the item is a ticket of a conductor run that starts: the folder, the plan and the agent come
 // from the run, and the run learns the session (OVERSIRE-1156).
+// With --machine M and --run, the worker runs on another machine of the group that the run lists: the daemon of M
+// fetches the run branch, makes the group there and starts the session. The group of the ticket on this machine
+// goes first, so that the branch of the ticket can come back here (OVERSIRE-1158).
 func (c *cli) workerStart(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker start", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	harness := fs.String("harness", "", "the agent CLI of the worker, for example codex")
 	agent := fs.String("agent", "", "the OverSire agent of the worker: it gives the CLI, the model and the account")
 	model := fs.String("model", "", "the model of the worker")
-	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run")
+	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run; not for a worker on another machine")
 	plan := fs.String("plan", "", "the file with the plan of the worker; the default in a run is <Files>/prompts/<KEY>.md")
 	session := fs.String("session", c.agentSession().id, "the session id of the overseer")
 	budget := fs.Duration("budget-time", worker.DefaultBudget, "the time budget of the worker")
 	run := fs.String("run", "", "the conductor run of the ticket; the ticket is in the state starting")
-	machine := fs.String("machine", c.machine(), "the machine of the worker; a worker on another machine is not ready yet")
+	machine := fs.String("machine", c.machine(), "the machine of the worker; another machine of the group needs --run and a run that lists it")
+	root := fs.String("root", "", "the workspace root on the other machine; the default is the root of the run")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || (*harness != "" && *agent != "") || *budget <= 0 {
+	remote := *machine != c.machine()
+	if len(pos) != 1 || (*harness != "" && *agent != "") || *budget <= 0 || *root != "" && !remote {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	if *session == "" {
 		return &exitError{2, errors.New("Give the session id of the overseer with --session, or set CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or OPENCODE_SESSION_ID.")}
 	}
-	if *machine != c.machine() {
-		return &exitError{2, errors.New("A worker on another machine is not ready yet.")}
+	if remote && (*run == "" || *dir != "") {
+		return &exitError{2, errors.New("A worker on another machine is a worker of a run: give --run. Give no --dir: the folder is <root>/.wt/<key> on that machine.")}
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
@@ -385,21 +456,23 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return err
 	}
 	group, files := "", ""
+	var runRec wire.ConductRun
+	var w *wire.ConductWorker
 	if *run != "" {
-		var r wire.ConductRun
-		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(*run), nil, &r); err != nil {
+		if err := d.call(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(*run), nil, &runRec); err != nil {
 			return conductErr(err)
 		}
-		i := slices.IndexFunc(r.Tickets, func(w wire.ConductWorker) bool { return w.Key == key })
+		i := slices.IndexFunc(runRec.Tickets, func(t wire.ConductWorker) bool { return t.Key == key })
 		if i < 0 {
-			return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", r.ID, key)}
+			return &exitError{1, fmt.Errorf("The run %s has no ticket %s.", runRec.ID, key)}
 		}
-		if w := r.Tickets[i]; w.State != wire.WorkerStarting {
-			return &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", key, w.State, r.ID)}
+		w = &runRec.Tickets[i]
+		if w.State != wire.WorkerStarting {
+			return &exitError{1, fmt.Errorf("%s is %s in the run %s. Run conduct next first.", key, w.State, runRec.ID)}
 		}
-		group, files = r.Tickets[i].Group, r.Files
+		group, files = w.Group, runRec.Files
 		if *agent == "" && *harness == "" {
-			*agent = r.Agent
+			*agent = runRec.Agent
 		}
 	}
 	account := ""
@@ -418,6 +491,9 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	}
 	if *harness == "" {
 		return &exitError{2, errors.New(workerUsage)}
+	}
+	if remote {
+		return c.workerStartThere(ctx, d, runRec, *w, *machine, cmp.Or(*root, runRec.Root), *harness, *model, account, *session)
 	}
 	folder := cmp.Or(*dir, group)
 	switch {
@@ -476,6 +552,38 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return nil
 	}
 	fmt.Fprintf(c.out, "Started the worker %s for %s in %s.\n", got.Record.Session, key, folder)
+	return nil
+}
+
+// workerStartThere starts the session worker of a ticket of a run on another machine of the group. The run grants
+// the machine (workerMachines). The prompt is rendered again with the paths of that machine, the group of the ticket
+// on this machine goes, then the daemon asks the daemon of that machine (POST /v1/conduct/remote-workers), and
+// the run learns the session, the machine and the root.
+func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.ConductRun, w wire.ConductWorker, machine, root, harness, model, account, session string) error {
+	if !slices.Contains(run.WorkerMachines, machine) {
+		return &exitError{1, fmt.Errorf("The run %s does not let workers run on %s. Start the run with --worker-machines %s.", run.ID, machine, machine)}
+	}
+	item := startItem(run, w)
+	folder := filepath.Join(root, ".wt", strings.ToLower(w.Key))
+	prompt, err := c.workerPrompt(ctx, c.newAppFlags("worker start"), run, item, folder, groupLinks(w.Group))
+	if err != nil {
+		return err
+	}
+	if _, err := wtgroup.New(proc.Local{}).RemoveMixed(ctx, run.Root, w.Group, item.Repos, w.Branch, run.Branch); err != nil {
+		return &exitError{1, err}
+	}
+	var got conduct.RemoteStarted
+	body := conduct.RemoteWorker{RemoteStart: conduct.RemoteStart{Run: run.ID, Key: w.Key, Root: root, Harness: harness, Model: model, Account: account,
+		Prompt: prompt, Overseer: session}, Machine: machine}
+	if err := d.call(ctx, http.MethodPost, "/v1/conduct/remote-workers", body, &got); err != nil {
+		return conductErr(err)
+	}
+	p := wire.ConductWorkerPatch{State: wire.WorkerWorking, Kind: wire.ConductSession, Session: got.Session, Harness: harness, Model: model, Account: account,
+		Machine: machine, Root: root}
+	if err := d.call(ctx, http.MethodPatch, "/v1/runs/"+url.PathEscape(run.ID)+"/workers/"+url.PathEscape(w.Key), p, nil); err != nil {
+		return conductErr(err)
+	}
+	fmt.Fprintf(c.out, "Started the worker %s for %s on %s in %s.\n", got.Session, w.Key, machine, folder)
 	return nil
 }
 
@@ -669,7 +777,7 @@ func (c *cli) workerAction(ctx context.Context, verb string, args []string, done
 }
 
 // workerHelp is the part of the main usage text for worker.
-const workerHelp = `  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
+const workerHelp = `  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]
                                                        start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker
   oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"

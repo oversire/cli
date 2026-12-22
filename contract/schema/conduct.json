@@ -195,6 +195,8 @@
         "harness": { "$ref": "#/$defs/Harness" },
         "model": { "type": "string", "minLength": 1 },
         "account": { "description": "The defined account id, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "machine": { "description": "The machine of a session worker that runs on another machine of the group. Absent: the machine of the run.", "$ref": "daemon.json#/$defs/MachineName" },
+        "root": { "description": "The workspace root on that machine. The worker group is <root>/.wt/<key in lower case>.", "$ref": "#/$defs/Path" },
         "until": { "description": "The wake time of a parked worker.", "$ref": "#/$defs/Date" },
         "note": { "description": "The note of the report, or why the ticket is blocked or skipped.", "type": "string", "maxLength": 2000 },
         "report": { "description": "The report of the worker.", "$ref": "#/$defs/ConductReport" },
@@ -238,6 +240,7 @@
         "workers": { "$ref": "#/$defs/ConductWorkerKind" },
         "agent": { "description": "The OverSire agent name of a session worker.", "type": "string", "minLength": 1 },
         "agentAccount": { "description": "The defined account id of the workers, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "workerMachines": { "description": "The other machines of the group where the run lets session workers start (conduct start --worker-machines). The list is the grant: no command changes it after the start, and the grant ends when the run closes.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 10 },
         "gates": { "$ref": "#/$defs/ConductGates" },
         "conductor": { "$ref": "#/$defs/ConductConductor" },
         "state": { "$ref": "#/$defs/ConductState" },
@@ -270,6 +273,7 @@
         "workers": { "$ref": "#/$defs/ConductWorkerKind" },
         "agent": { "description": "The OverSire agent name of a session worker.", "type": "string", "minLength": 1 },
         "agentAccount": { "description": "The defined account id of the workers, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "workerMachines": { "description": "The other machines of the group where the run lets session workers start. Each name is a member of the group, and not the machine of the run.", "type": "array", "items": { "$ref": "daemon.json#/$defs/MachineName" }, "maxItems": 10 },
         "gates": { "$ref": "#/$defs/ConductGates" },
         "conductor": { "$ref": "#/$defs/ConductConductor" },
         "tickets": { "description": "The leaf tickets of the run, in the order of the plan.", "type": "array", "items": { "$ref": "#/$defs/ConductWorker" }, "maxItems": 500 },
@@ -318,7 +322,7 @@
       "additionalProperties": false
     },
     "ConductWorkerPatch": {
-      "description": "The body of PATCH /v1/runs/{id}/workers/{key}. It binds a session or a subagent, sets the kind, the harness, the model and the account, and moves the state: starting to working, working to parked, parked to working, or starting to open (a release after a failed group). An absent field keeps its value.",
+      "description": "The body of PATCH /v1/runs/{id}/workers/{key}. It binds a session or a subagent, sets the kind, the harness, the model, the account, the machine and the root, and moves the state: starting to working, working to parked, parked to working, or starting to open (a release after a failed group). An absent field keeps its value.",
       "type": "object",
       "properties": {
         "state": { "$ref": "#/$defs/ConductWorkerState" },
@@ -328,6 +332,8 @@
         "harness": { "$ref": "#/$defs/Harness" },
         "model": { "type": "string", "minLength": 1 },
         "account": { "description": "The defined account id, <harness>:<id>.", "$ref": "store.json#/$defs/AgentAccountDefID" },
+        "machine": { "description": "The machine of a session worker on another machine of the group. It must be in workerMachines of the run.", "$ref": "daemon.json#/$defs/MachineName" },
+        "root": { "description": "The workspace root on that machine. Absent: the root of the run.", "$ref": "#/$defs/Path" },
         "until": { "description": "The wake time of a parked worker.", "$ref": "#/$defs/Date" },
         "note": { "description": "The note of the worker, for example why the group failed.", "type": "string", "maxLength": 2000 }
       },

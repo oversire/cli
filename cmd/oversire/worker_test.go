@@ -4,24 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/conduct"
+	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
-// waitFloor is short in the tests. The report route of a run is the route of `worker done` (OVERSIRE-1156).
+// waitFloor is short in the tests. The report route of a run is the route of `worker done` (OVERSIRE-1156), and the
+// route of the start on another machine is the route of `worker start` (OVERSIRE-1158).
 func init() {
 	waitFloor = 5 * time.Millisecond
 	coverRoute("POST /v1/runs/{id}/workers/{key}/report", "worker done")
+	coverRoute("POST /v1/conduct/remote-workers", "worker start")
 }
 
 // workerDaemon serves the read and cursor routes of a worker. status is the code of the read.
@@ -816,19 +823,182 @@ func TestWorkerStartRefusesHarnessAndAgent(t *testing.T) {
 	}
 }
 
-// OVERSIRE-1158 replaces this refusal.
-func TestWorkerStartRefusesAnotherMachine(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	c.wd = t.TempDir()
-	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
-	fakeDaemon(t, c, rec)
-	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", "other-mac"})
-	if exitCode(err) != 2 || err.Error() != "A worker on another machine is not ready yet." || len(rec.calls) != 0 {
-		t.Fatalf("exit %d: %v %+v", exitCode(err), err, rec.calls)
+// remoteRoute answers POST /v1/conduct/remote-workers as the daemon of the conductor machine does, and keeps the
+// body: the daemon sends it to the daemon of the other machine.
+func remoteRoute(got *conduct.RemoteWorker) server.Route {
+	return server.Route{Pattern: "POST /v1/conduct/remote-workers", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(got)
+		server.WriteJSON(w, http.StatusCreated, conduct.RemoteStarted{Session: "s-mini"})
+	}}
+}
+
+// remoteRun makes the run of nextRun with session workers: OVERSIRE-1070 starts and has its group on this machine,
+// and the run lets workers start on the other machine.
+func remoteRun(t *testing.T, c *cli, machine string) (wire.ConductRun, []server.Route, *conduct.RemoteWorker) {
+	t.Helper()
+	r, _ := nextRun(t, c)
+	r.Workers, r.Agent, r.WorkerMachines = wire.ConductSession, "codex-general", []string{machine}
+	r.Tickets[0].State, r.Tickets[0].Branch = wire.WorkerStarting, "oversire-1070"
+	r.Tickets[0].Group = filepath.Join(r.Root, ".wt", "oversire-1070")
+	ctx := context.Background()
+	kit := conduct.NewKit(proc.Local{}, verify.NewGit())
+	if dir, err := kit.Group(ctx, r, r.Tickets[0]); err != nil || dir != r.Tickets[0].Group {
+		t.Fatalf("the group of the ticket: %s %v", dir, err)
+	}
+	_, routes := conductRoutes(t, r)
+	body := &conduct.RemoteWorker{}
+	return r, append(routes, remoteRoute(body)), body
+}
+
+// OVERSIRE-1158: a session worker of a run starts on another machine of the group. The prompt has the paths of that
+// machine, the group of the ticket on this machine goes, and the run learns the session, the machine and the root.
+func TestWorkerStartOnAnotherMachine(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r, routes, body := remoteRun(t, c, "other-mac")
+	app := appDaemon(t, c, routes...)
+	scopeApp(app, 3, 3)
+	ctx := context.Background()
+	if err := c.worker(ctx, []string{"start", "OVERSIRE-1070", "--run", "r-4a44bd", "--machine", "other-mac", "--root", "/m", "--session", "ov1"}); err != nil {
+		t.Fatal(err)
+	}
+	// The agent of the run gives the CLI and the account. The prompt is the prompt of the run with the group and
+	// the read-only links of the other machine.
+	want := conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1070", Root: "/m", Harness: "codex", Account: "codex:glm", Overseer: "ov1"}
+	prompt := body.Prompt
+	body.Prompt = ""
+	if body.Machine != "other-mac" || body.RemoteStart != want {
+		t.Fatalf("%+v", body)
+	}
+	for _, text := range []string{"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070 Queue map.",
+		"Folder: /m/.wt/oversire-1070. Branch: oversire-1070, from epic-4a44bd.", "Worktrees: cli.", "Read-only links: oversire."} {
+		if !strings.Contains(prompt, text) {
+			t.Errorf("the prompt has no %q:\n%s", text, prompt)
+		}
+	}
+	// The group of the ticket on this machine is gone, with its branch: the copy back can write the branch.
+	group := r.Tickets[0].Group
+	if _, err := os.Stat(group); !os.IsNotExist(err) {
+		t.Fatalf("the group on this machine stays: %v", err)
+	}
+	if _, err := exec.Command("git", "-C", filepath.Join(r.Root, "cli"), "rev-parse", "--verify", "--quiet", "refs/heads/oversire-1070").Output(); err == nil {
+		t.Fatal("the branch of the ticket stays on this machine")
+	}
+	if w := storedRun(t, ctx, c, "r-4a44bd").Tickets[0]; w.State != wire.WorkerWorking || w.Session != "s-mini" || w.Machine != "other-mac" ||
+		w.Root != "/m" || w.Harness != "codex" || w.Account != "codex:glm" {
+		t.Fatalf("%+v", w)
+	}
+	if out.String() != "Started the worker s-mini for OVERSIRE-1070 on other-mac in /m/.wt/oversire-1070.\n" {
+		t.Fatalf("output %q", out)
+	}
+}
+
+// OVERSIRE-1158: the run grants the machine. A start on another machine needs a run.
+func TestWorkerStartRefusesAMachineThatTheRunDoesNotList(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	_, routes, body := remoteRun(t, c, "mac-mini")
+	app := appDaemon(t, c, routes...)
+	scopeApp(app, 3, 3)
+	ctx := context.Background()
+	// The run does not list the machine: nothing goes to that machine, and the group stays.
+	err := c.worker(ctx, []string{"start", "OVERSIRE-1070", "--run", "r-4a44bd", "--machine", "other-mac", "--session", "ov1"})
+	if exitCode(err) != 1 || err.Error() != "The run r-4a44bd does not let workers run on other-mac. Start the run with --worker-machines other-mac." ||
+		body.Run != "" || out.Len() != 0 {
+		t.Fatalf("exit %d: %v %+v %q", exitCode(err), err, body, out)
+	}
+	if _, err := os.Stat(filepath.Join(c.wd, ".wt", "oversire-1070", "cli", ".git")); err != nil {
+		t.Fatalf("a refused start removed the group: %v", err)
+	}
+	// Another machine without a run, --dir with another machine, and --root with this machine are usage errors.
+	for _, args := range [][]string{
+		{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", "other-mac"},
+		{"start", "OVERSIRE-1070", "--run", "r-4a44bd", "--machine", "other-mac", "--session", "ov1", "--dir", "/d"},
+		{"start", "OVERSIRE-1070", "--run", "r-4a44bd", "--session", "ov1", "--root", "/m"},
+	} {
+		if err := c.worker(ctx, args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d: %v", args, exitCode(err), err)
+		}
 	}
 	// The machine of this machine is the default: --machine names it with no effect.
-	if err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", c.machine()}); err != nil {
-		t.Fatal(err)
+	c2, _, _ := testCLI(t, "")
+	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
+	fakeDaemon(t, c2, rec)
+	if err := c2.worker(ctx, []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", c2.machine()}); err != nil || rec.count("/v1/workers") != 1 {
+		t.Fatalf("%v %+v", err, rec.calls)
+	}
+}
+
+// OVERSIRE-1158: a worker of the run on another machine has no record here. The wait reads the run until its ticket
+// leaves working, then prints the new state of the ticket.
+func TestWorkerWaitRunWakesOnARemoteReport(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.zone = time.UTC
+	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run.Tickets[0].Kind, run.Tickets[0].Session, run.Tickets[0].Machine = wire.ConductSession, "s-mini", "other-mac"
+	until := conductT0.Add(time.Hour)
+	// serve answers the read of the run. reads says how many reads see the ticket working; then it is reported
+	// with the verdict. A call to a worker route fails the test: the worker has no record here.
+	serve := func(reads int, state wire.ConductWorkerState) *recorder {
+		rec := &recorder{}
+		n := 0
+		rec.answer = func(w http.ResponseWriter, x call) bool {
+			if x.Path != "/v1/runs/r-4a44bd" {
+				t.Errorf("a call to a worker route: %+v", x)
+				return false
+			}
+			n++
+			run.Tickets[0].State = wire.WorkerWorking
+			if n > reads {
+				run.Tickets[0].State = state
+				if state == wire.WorkerParked {
+					run.Tickets[0].Until = &until
+				}
+			}
+			json.NewEncoder(w).Encode(run)
+			return true
+		}
+		fakeDaemon(t, c, rec)
+		return rec
+	}
+	ctx := context.Background()
+	// The worker reports done: the key and the new state come out.
+	rec := serve(2, wire.WorkerReported)
+	if err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd", "--reader", "main"}); err != nil ||
+		out.String() != "OVERSIRE-1068\nOVERSIRE-1068 reported done on other-mac.\n" || rec.count("/v1/runs/r-4a44bd") != 3 {
+		t.Fatalf("%v output %q calls %+v", err, out, rec.calls)
+	}
+	// Blocked and parked say so.
+	for _, tc := range []struct {
+		state wire.ConductWorkerState
+		text  string
+	}{
+		{wire.WorkerBlocked, "OVERSIRE-1068 reported blocked on other-mac.\n"},
+		{wire.WorkerParked, fmt.Sprintf("OVERSIRE-1068 is parked on other-mac until %s.\n", until.Format("01-02 15:04"))},
+	} {
+		out.Reset()
+		serve(1, tc.state)
+		if err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd"}); err != nil || out.String() != "OVERSIRE-1068\n"+tc.text {
+			t.Fatalf("%v output %q", err, out)
+		}
+	}
+	// The worker works on: the timeout prints the key and says so, and the exit is 3.
+	out.Reset()
+	serve(1000, wire.WorkerReported)
+	var e *exitError
+	err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd", "--timeout", "60ms"})
+	if !errors.As(err, &e) || e.code != exitWaitTimeout || out.String() != "OVERSIRE-1068\nThe worker works on other-mac.\n" {
+		t.Fatalf("err %v, output %q", err, out)
+	}
+	// A parked worker on another machine is not waited on: it stays so until the conductor continues it there.
+	out.Reset()
+	run.Tickets[0].State = wire.WorkerParked
+	rec = &recorder{}
+	rec.answer = func(w http.ResponseWriter, _ call) bool {
+		json.NewEncoder(w).Encode(run)
+		return true
+	}
+	fakeDaemon(t, c, rec)
+	if err := c.worker(ctx, []string{"wait", "--run", "r-4a44bd"}); err != nil || out.String() != "No session worker of the run r-4a44bd works or is parked.\n" || len(rec.calls) != 1 {
+		t.Fatalf("%v output %q calls %+v", err, out, rec.calls)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
 
@@ -33,6 +34,8 @@ func init() {
 	coverRoute("POST /v1/runs/{id}/stop", "conduct stop")
 	coverRoute("POST /v1/runs/{id}/next", "conduct next")
 	coverRoute("PATCH /v1/runs/{id}/workers/{key}", "conduct bind")
+	// `conduct merge` comes with OVERSIRE-1155: it copies the branch of a ticket on another machine back first.
+	coverRoute("POST /v1/conduct/fetch", "conduct merge")
 }
 
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
@@ -63,10 +66,9 @@ func conductRunOf(id string, state wire.ConductState, session string, n int) wir
 	return r
 }
 
-// conductDaemon runs a real daemon with the conduct routes, the runs and an events store for the tokens.
-// It points the config of c at the daemon and gives the store of the usage rows and the fake app. The daemon
-// knows one agent, codex-general.
-func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store, *fakeApp) {
+// conductRoutes makes the conduct routes on a store with the runs, with an events store for the tokens. The
+// daemon knows one agent, codex-general.
+func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []server.Route) {
 	t.Helper()
 	rows, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
 	if err != nil {
@@ -81,13 +83,19 @@ func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
 	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
-	routes = append(routes,
+	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Account: "codex:glm"}})
 		}},
 	)
-	app := appDaemon(t, c, routes...)
-	return rows, app
+}
+
+// conductDaemon runs a real daemon with the conduct routes and the runs. It points the config of c at the daemon
+// and gives the store of the usage rows and the fake app.
+func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store, *fakeApp) {
+	t.Helper()
+	rows, routes := conductRoutes(t, runs...)
+	return rows, appDaemon(t, c, routes...)
 }
 
 // scopeJSON is the answer of epic.scope for the epic 4a44bd: two leaves, the second blocked by the first.
@@ -614,7 +622,7 @@ func nextRun(t *testing.T, c *cli) (wire.ConductRun, string) {
 	t.Helper()
 	root := fakeRoot(t, true, "cli", "oversire")
 	run := filepath.Join(root, ".wt", "epic-4a44bd")
-	if base, err := conduct.NewKit(proc.Local{}).Branch(context.Background(), root, "epic-4a44bd", []string{"cli", "oversire"}); err != nil || len(base) != 2 {
+	if base, err := conduct.NewKit(proc.Local{}, verify.NewGit()).Branch(context.Background(), root, "epic-4a44bd", []string{"cli", "oversire"}); err != nil || len(base) != 2 {
 		t.Fatalf("the run worktree: %v", err)
 	}
 	at := conductT0
@@ -828,6 +836,124 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 	for _, args := range [][]string{{"conduct", "bind"}, {"conduct", "bind", "OVERSIRE-1071", "--state", "merged"}, {"conduct", "bind", "OVERSIRE-1071", "--until", "tomorrow"}} {
 		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
 			t.Errorf("%v: exit %d %v", args, exitCode(err), err)
+		}
+	}
+}
+
+// groupRoute answers GET /v1/group with the machines of the group of a test. The first one is home.
+func groupRoute(machines ...string) server.Route {
+	return server.Route{Pattern: "GET /v1/group", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		var members []wire.GroupMember
+		for _, m := range machines {
+			members = append(members, wire.GroupMember{Machine: m})
+		}
+		server.WriteJSON(w, http.StatusOK, wire.Group{ID: "g", Home: machines[0], Members: members})
+	}}
+}
+
+// OVERSIRE-1158: the other machines of a run are members of the group, and are not the machine of the run. The
+// run keeps the list: it is the grant for the starts of the session workers on those machines.
+func TestConductStartChecksTheWorkerMachines(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	_, routes := conductRoutes(t)
+	app := appDaemon(t, c, append(routes, groupRoute(c.machine(), "mac-mini", "macbook-air"))...)
+	scopeApp(app, 3, 3)
+	c.wd = fakeRoot(t, false, "cli")
+	ctx := context.Background()
+	for _, tc := range []struct{ machines, text string }{
+		{"mac-mini,macbook-pro", "macbook-pro is not a machine of the group. The group has " + c.machine() + ", mac-mini, macbook-air."},
+		{c.machine(), "Give only other machines: " + c.machine() + " is the machine of the run."},
+	} {
+		err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--worker-machines", tc.machines})
+		if exitCode(err) != 2 || !strings.HasPrefix(err.Error(), tc.text) {
+			t.Errorf("%s: exit %d: %v", tc.machines, exitCode(err), err)
+		}
+	}
+	// The dry run sends the list and names the machines.
+	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json", "--worker-machines", "mac-mini"}); err != nil {
+		t.Fatal(err)
+	}
+	var p wire.ConductPreview
+	if err := json.Unmarshal(out.Bytes(), &p); err != nil || !reflect.DeepEqual(p.Run.WorkerMachines, []string{"mac-mini"}) {
+		t.Fatalf("%v %s", err, out)
+	}
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--worker-machines", "mac-mini"}); err != nil ||
+		!strings.Contains(out.String(), "  workers on: "+c.machine()+", mac-mini\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// The start keeps the list in the run.
+	c.wd = fakeRoot(t, true, "cli")
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--worker-machines", "mac-mini"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := storedRun(t, ctx, c, "r-4a44bd"); !reflect.DeepEqual(r.WorkerMachines, []string{"mac-mini"}) ||
+		!strings.Contains(out.String(), "  workers on: "+c.machine()+", mac-mini\n") {
+		t.Fatalf("%q\n%s", r.WorkerMachines, out)
+	}
+}
+
+// OVERSIRE-1158: before the merge of a ticket whose worker is on another machine, `conduct merge` copies the
+// branch of the ticket back, and it keeps the group of that ticket (it is on that machine). conduct merge comes
+// with OVERSIRE-1155. Its two lines are the calls below, before Kit.Merge and in place of Kit.RemoveGroup.
+func TestConductMergeFetchesARemoteWorkerFirst(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run.Tickets[0].Machine, run.Tickets[0].Root = "mac-mini", "/Users/fritz/Projects/oversire-workspace"
+	rec := &recorder{}
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		if x.Path != "/v1/conduct/fetch" {
+			return false
+		}
+		if x.Body["key"] == "OVERSIRE-1091" {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "mac-mini has 1a2b3c4 for oversire, the report says 0000000. The worker did not commit all its work."})
+			return true
+		}
+		json.NewEncoder(w).Encode(conduct.Fetched{Heads: map[string]string{"oversire": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4"}})
+		return true
+	}
+	fakeDaemon(t, c, rec)
+	d, _ := c.agentClient()
+	ctx := context.Background()
+	// Only a ticket with a machine is on another machine.
+	if !onAnotherMachine(run, "OVERSIRE-1068") || onAnotherMachine(run, "OVERSIRE-1091") {
+		t.Fatal("the tickets of another machine are not the ones with a machine")
+	}
+	if err := c.conductFetchBack(ctx, d, run.ID, "OVERSIRE-1068"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.one(t, "/v1/conduct/fetch"); got.Method != "POST" || got.Body["run"] != "r-4a44bd" || got.Body["key"] != "OVERSIRE-1068" {
+		t.Fatalf("%+v", got)
+	}
+	// A failed copy is exit 1 with the text of the daemon.
+	err := c.conductFetchBack(ctx, d, run.ID, "OVERSIRE-1091")
+	if exitCode(err) != 1 || err.Error() != "mac-mini has 1a2b3c4 for oversire, the report says 0000000. The worker did not commit all its work." || out.Len() != 0 {
+		t.Fatalf("exit %d: %v %q", exitCode(err), err, out)
+	}
+}
+
+// OVERSIRE-1158: the status shows the machine of a session worker on another machine, and the machines of the run.
+func TestConductStatusShowsTheMachine(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	c.zone = time.UTC
+	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run.WorkerMachines, run.Tickets[0].Machine = []string{"mac-mini"}, "mac-mini"
+	conductDaemon(t, c, run)
+	if err := c.dispatch(context.Background(), []string{"conduct", "status"}); err != nil {
+		t.Fatal(err)
+	}
+	got := fold(out.String())
+	for _, want := range []string{
+		"workers subagents of the conductor · slots 4 workers on: mbp, mac-mini gates",
+		"TICKET STATE KIND SESSION MACHINE STARTED UNTIL TOKENS TITLE",
+		"OVERSIRE-1068 working subagent ses_d69e0185 mac-mini 12-21 20:10 - - Map canvas",
+		"OVERSIRE-1091 parked subagent ses_d69e0201 - 12-21 20:10 12-21 20:10 - Queue map order",
+		"OVERSIRE-1098 open subagent - - - - - Autopilot contract and events",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the status has no %q:\n%s", want, out)
 		}
 	}
 }

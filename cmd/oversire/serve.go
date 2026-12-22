@@ -528,6 +528,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	conducts.Log = c.log
 	paceReg.OnBind(paceBind{conducts}.bound)
 	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
+	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
+	srv.Handle(conduct.NewRemote(store, ciClient, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
+		r, ok := conducts.Get(id)
+		if !ok {
+			return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
+		}
+		return r, nil
+	}).Routes()...)
 	// The park and the wake of the paced work (OVERSIRE-1148).
 	paceWake := pace.NewWaker(paceBook, paceReg, book, res, paceSend{runner}, workers, review.NewGit(c.cmds), capt,
 		func() wire.AfterLimitSettings { return apStore.Get().LimitResume() }, time.Now)

@@ -40,11 +40,11 @@ func TestPromptHasTheRulesAndTheSpec(t *testing.T) {
 func TestConductorPromptNamesTheStartFlags(t *testing.T) {
 	s := startOf()
 	s.Agent, s.AgentAccount, s.Workers, s.Gates.Extra = "codex general", "codex:glm", wire.ConductSession, []string{"cli:go test ./..."}
-	s.Launch = true
+	s.WorkerMachines, s.Launch = []string{"mini"}, true
 	text := ConductorPrompt(s)
 	for _, want := range []string{
 		"conductor of a run of epic 4a44bd \"Critical path\".", "`oversire conduct start 4a44bd` with these flags: --conductor opencode --machine mbp --slots 4 --workers session",
-		"--agent \"codex general\" --repos oversire,cli --gate-merge touched --finish merge --finish-check \"cli:go test ./...\".",
+		"--agent \"codex general\" --repos oversire,cli --worker-machines mini --gate-merge touched --finish merge --finish-check \"cli:go test ./...\".",
 		"`oversire conduct playbook --run r-4a44bd` with the id that the start command gives, and follow it.",
 	} {
 		if !strings.Contains(text, want) {

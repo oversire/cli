@@ -130,6 +130,9 @@ func (e *Engine) Stop(id string, who server.Who) (wire.ConductRun, error) {
 // maxStartSlots is the most slots that a start takes.
 const maxStartSlots = 8
 
+// maxWorkerMachines is the most other machines that a run lets start session workers.
+const maxWorkerMachines = 10
+
 // Start makes the run of a start and saves it in the state running. The id is RunID, then -2, -3 when a run has
 // it. A dry run does not come here: Preview answers it.
 func (e *Engine) Start(s wire.ConductStart, who server.Who) (wire.ConductRun, error) {
@@ -236,9 +239,10 @@ func (e *Engine) Next(ctx context.Context, id string, req wire.ConductNextReques
 	return out, nil
 }
 
-// PatchWorker binds a session or a subagent to a ticket, sets its kind, harness, model, account and note, and
-// moves its state: starting to working, working to parked (with Until), parked to working, or starting to open
-// (a release after a failed group, which clears what the claim set). An empty field keeps its value.
+// PatchWorker binds a session or a subagent to a ticket, sets its kind, harness, model, account, machine and root,
+// and moves its state: starting to working, working to parked (with Until), parked to working, or starting to open
+// (a release after a failed start, which clears what the claim set). An empty field keeps its value. A machine must
+// be in WorkerMachines of the run.
 func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who server.Who) (wire.ConductRun, error) {
 	return e.change(id, func(r *wire.ConductRun) error { return patchTicket(r, id, key, p) })
 }
@@ -249,11 +253,14 @@ func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) 
 	if w == nil {
 		return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
 	}
+	if p.Machine != "" && !slices.Contains(r.WorkerMachines, p.Machine) {
+		return server.Refuse(server.Conflict, "The run %s does not let workers run on %s.", id, p.Machine)
+	}
 	switch {
 	case p.State == "" || p.State == w.State:
 	case p.State == wire.WorkerOpen && w.State == wire.WorkerStarting:
-		w.State, w.Group, w.Branch, w.Session, w.Subagent, w.Harness, w.Model, w.Account, w.Started, w.Until =
-			wire.WorkerOpen, "", "", "", "", "", "", "", nil, nil
+		w.State, w.Group, w.Branch, w.Session, w.Subagent, w.Harness, w.Model, w.Account, w.Machine, w.Root, w.Started, w.Until =
+			wire.WorkerOpen, "", "", "", "", "", "", "", "", "", nil, nil
 		w.Note = p.Note
 		return nil
 	case p.State == wire.WorkerWorking && (w.State == wire.WorkerStarting || w.State == wire.WorkerParked):
@@ -269,7 +276,8 @@ func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) 
 	for _, f := range []struct {
 		to *string
 		v  string
-	}{{&w.Session, p.Session}, {&w.Subagent, p.Subagent}, {&w.Harness, p.Harness}, {&w.Model, p.Model}, {&w.Account, p.Account}, {&w.Note, p.Note}} {
+	}{{&w.Session, p.Session}, {&w.Subagent, p.Subagent}, {&w.Harness, p.Harness}, {&w.Model, p.Model}, {&w.Account, p.Account},
+		{&w.Machine, p.Machine}, {&w.Root, p.Root}, {&w.Note, p.Note}} {
 		if f.v != "" {
 			*f.to = f.v
 		}
@@ -363,7 +371,7 @@ func (e *Engine) make(s wire.ConductStart) wire.ConductRun {
 	r := wire.ConductRun{ID: id, Scope: s.Scope, Machine: s.Machine, Root: s.Root, Repos: slices.Clone(s.Repos), Branch: s.Branch,
 		Worktree: s.Worktree, Base: s.Base, Files: s.Files, Slots: s.Slots, Workers: s.Workers, Agent: s.Agent,
 		AgentAccount: s.AgentAccount, Gates: s.Gates, Conductor: s.Conductor, State: wire.ConductRunning, Log: []wire.ConductLogLine{},
-		Started: now, Updated: now}
+		WorkerMachines: nonNil(s.WorkerMachines), Started: now, Updated: now}
 	if r.Branch == "" {
 		r.Branch = RunBranch(s.Scope)
 	}
@@ -412,6 +420,8 @@ func (e *Engine) problems(s wire.ConductStart) []error {
 		{s.Gates.Finish != wire.FinishMerge && s.Gates.Finish != wire.FinishStop, fmt.Sprintf("The finish mode %q is not merge or stop.", s.Gates.Finish)},
 		{s.DryRun && s.Launch, "A dry run does not launch the conductor."},
 		{s.Machine == "" || s.Root == "" || len(s.Repos) == 0, "Give the machine, the root and the repos of the run."},
+		{len(s.WorkerMachines) > maxWorkerMachines, fmt.Sprintf("The run takes at most %d worker machines.", maxWorkerMachines)},
+		{slices.Contains(s.WorkerMachines, s.Machine), "Give only other machines: " + s.Machine + " is the machine of the run."},
 	} {
 		if c.bad {
 			errs = append(errs, server.Refuse(server.Invalid, "%s", c.text))

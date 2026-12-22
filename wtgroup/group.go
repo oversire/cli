@@ -52,7 +52,7 @@ func (m *Maker) Ensure(ctx context.Context, root, dir, branch, base string) (boo
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, err
 	}
-	return true, m.links(root, dir, nil, "")
+	return true, Links(root, dir, nil, "")
 }
 
 // EnsureMixed gives the mixed group folder dir of the folder root root: a git worktree for each repo of trees
@@ -80,7 +80,7 @@ func (m *Maker) EnsureMixed(ctx context.Context, root, dir string, trees map[str
 			return false, err
 		}
 	}
-	return true, m.links(root, dir, skip, linkTo)
+	return true, Links(root, dir, skip, linkTo)
 }
 
 // undo removes the worktrees of repos that a failed EnsureMixed made in dir, then the folder. A group that is
@@ -194,9 +194,9 @@ func (m *Maker) headBranch(ctx context.Context, root string) string {
 	return ""
 }
 
-// links makes a link in dir for each entry of root, but those of skip. An entry that linkTo has (a run worktree)
+// Links makes a link in dir for each entry of root, but those of skip. An entry that linkTo has (a run worktree)
 // links there; each other entry links to the root.
-func (m *Maker) links(root, dir string, skip map[string]bool, linkTo string) error {
+func Links(root, dir string, skip map[string]bool, linkTo string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

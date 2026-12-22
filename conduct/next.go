@@ -86,6 +86,9 @@ func PreviewLines(p wire.ConductPreview) []string {
 		"  gates    " + GatesLabel(r.Gates),
 		"  pace     " + pace,
 	}
+	if line := MachinesLine(r); line != "" {
+		lines = append(lines, line)
+	}
 	if r.Forecast != nil {
 		lines = append(lines, "  forecast "+r.Forecast.Text)
 	} else {
@@ -95,6 +98,15 @@ func PreviewLines(p wire.ConductPreview) []string {
 		lines = append(lines, "  problem  "+problem)
 	}
 	return lines
+}
+
+// MachinesLine is the line of the machines of a run: the machine of the conductor, then the other machines where
+// the run lets session workers start. It is empty when the run has no other machine.
+func MachinesLine(r wire.ConductRun) string {
+	if len(r.WorkerMachines) == 0 {
+		return ""
+	}
+	return "  workers on: " + strings.Join(append([]string{r.Machine}, r.WorkerMachines...), ", ")
 }
 
 // WorkersLabel names the workers of a run: the subagents of the conductor, or the session workers with their agent.
