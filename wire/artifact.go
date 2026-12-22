@@ -455,13 +455,15 @@ const (
 )
 
 // ArtifactFeedback is one batch of comments with its delivery (artifact.json ArtifactFeedback).
-// Message holds the text of the comments, so it is private.
+// Message holds the text of the comments, so it is private. Comments holds the ids of the comments that the
+// message shows, in its order: the crops of the batch go by these ids.
 type ArtifactFeedback struct {
 	Batch    string           `json:"batch"`
 	Artifact string           `json:"artifact"`
 	Name     string           `json:"name"`
 	Version  int              `json:"version"`
 	Count    int              `json:"count"`
+	Comments []string         `json:"comments,omitempty"`
 	Message  string           `json:"message"`
 	Delivery ArtifactDelivery `json:"delivery"`
 }
