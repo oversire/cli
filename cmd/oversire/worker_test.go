@@ -864,6 +864,7 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	// The agent of the run gives the CLI and the account. The prompt has the group and the worktrees of the other
 	// machine. The worker cannot read the run folder there: the spec and the parent spec are in its prompt.
 	want := conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1070", Root: "/m", Harness: "codex", Account: "codex:glm", Overseer: "ov1"}
+	remoteGroup := filepath.Join("/m", ".wt", "oversire-1070")
 	prompt := body.Prompt
 	body.Prompt = ""
 	if body.Machine != "other-mac" || body.RemoteStart != want {
@@ -871,8 +872,8 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	}
 	for _, text := range []string{"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070.",
 		"The spec and the parent spec are at the end of this text.",
-		"Your group: `/m/.wt/oversire-1070`. Worktrees on branch `oversire-1070` from `epic-4a44bd`:\n- `cli` in `/m/.wt/oversire-1070/cli`\n",
-		"Symlinks, read-only: `oversire` -> `../epic-4a44bd/oversire`.",
+		fmt.Sprintf("Your group: `%s`. Worktrees on branch `oversire-1070` from `epic-4a44bd`:\n- `cli` in `%s`\n", remoteGroup, filepath.Join(remoteGroup, "cli")),
+		"Symlinks, read-only: `oversire` -> `" + filepath.FromSlash("../epic-4a44bd/oversire") + "`.",
 		"## The spec\n\n# OVERSIRE-1070\n\n### Changes", "## The parent spec\n\n## Overview\n\nThe canvas."} {
 		if !strings.Contains(prompt, text) {
 			t.Errorf("the prompt has no %q:\n%s", text, prompt)
@@ -893,7 +894,7 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 		w.Root != "/m" || w.Harness != "codex" || w.Account != "codex:glm" {
 		t.Fatalf("%+v", w)
 	}
-	if out.String() != "Started the worker s-mini for OVERSIRE-1070 on other-mac in /m/.wt/oversire-1070.\n" {
+	if out.String() != "Started the worker s-mini for OVERSIRE-1070 on other-mac in "+remoteGroup+".\n" {
 		t.Fatalf("output %q", out)
 	}
 }

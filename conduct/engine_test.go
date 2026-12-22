@@ -287,7 +287,7 @@ func TestStartMakesTheRun(t *testing.T) {
 	g.now = t1
 	r, err := g.e.Start(s, you)
 	if err != nil || r.ID != "r-4a44bd" || r.State != wire.ConductRunning || !r.Started.Equal(t1) || r.Branch != "epic-4a44bd" ||
-		r.Worktree != "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd" || r.Files != filepath.Join(filepath.Dir(g.dir), "conduct-files", "r-4a44bd") {
+		r.Worktree != filepath.Join(s.Root, ".wt", "epic-4a44bd") || r.Files != filepath.Join(filepath.Dir(g.dir), "conduct-files", "r-4a44bd") {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// The log line of the start makes the conduct.started row; the frame went out, and the file is on disk.
@@ -460,7 +460,7 @@ func TestNextStartsReadyTicketsUpToTheSlots(t *testing.T) {
 	}
 	item := next.Start[0]
 	if item.Title != "Ticket 0" || item.Kind != wire.ConductSubagent || !reflect.DeepEqual(item.Repos, []string{"oversire"}) || item.Prompt != "" || item.Note != "" ||
-		item.Group != "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1070" || item.Branch != "oversire-1070" {
+		item.Group != filepath.Join(startOf().Root, ".wt", "oversire-1070") || item.Branch != "oversire-1070" {
 		t.Fatalf("%+v", item)
 	}
 	// The claims are in the record: the state, the group, the account, the time, and the line of the log.

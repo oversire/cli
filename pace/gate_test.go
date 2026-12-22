@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,7 +107,7 @@ func TestGateStaleFileRefusesNothing(t *testing.T) {
 	if _, ok := LoadGateFile(path, t0.Add(-2*time.Minute)); ok {
 		t.Fatal("a file from the future loads")
 	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(path); runtime.GOOS != "windows" && (err != nil || st.Mode().Perm() != 0o600) {
 		t.Fatalf("mode %v %v", st.Mode().Perm(), err)
 	}
 }

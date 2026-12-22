@@ -1,6 +1,7 @@
 package conduct
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,16 +28,16 @@ func TestMergeSuitesPicksTheSuitesOfTheChangedFiles(t *testing.T) {
 	// system. A root "." holds all. A map that is off gives no suite.
 	got := MergeSuites(gateMaps(), "/w", map[string][]string{"cli": {"cmd/oversire/x.go", "README.md"}, "cloud": {"src/index.ts"}, "oversire": {"Sources/x.swift"}})
 	want := []Suite{
-		{Repo: "cli", Dir: "/w/cli", Cmd: []string{"go", "test", "./..."}},
-		{Repo: "cli", Dir: "/w/cli/cmd", Cmd: []string{"go", "test", "./cmd/..."}},
-		{Repo: "cloud", Dir: "/w/cloud", Cmd: []string{"npm", "test"}},
+		{Repo: "cli", Dir: filepath.Join("/w", "cli"), Cmd: []string{"go", "test", "./..."}},
+		{Repo: "cli", Dir: filepath.Join("/w", "cli", "cmd"), Cmd: []string{"go", "test", "./cmd/..."}},
+		{Repo: "cloud", Dir: filepath.Join("/w", "cloud"), Cmd: []string{"npm", "test"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
 	// A file outside the root of a suite does not select it. A repo with no map, or with no change, gives none.
 	got = MergeSuites(gateMaps(), "/w", map[string][]string{"cli": {"README.md"}, "arbor": {"x.go"}, "cloud": {}})
-	want = []Suite{{Repo: "cli", Dir: "/w/cli", Cmd: []string{"go", "test", "./..."}}}
+	want = []Suite{{Repo: "cli", Dir: filepath.Join("/w", "cli"), Cmd: []string{"go", "test", "./..."}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
@@ -49,11 +50,11 @@ func TestFullSuitesAddsTheExtraCommands(t *testing.T) {
 	// Each active suite of each repo, then each extra command as sh -c in the worktree of its repo.
 	got, err := FullSuites(gateMaps(), "/w", []string{"cli", "oversire", "cloud"}, []string{"oversire:CONFIG=debug ./build.sh --selftest", "cli:go vet ./..."})
 	want := []Suite{
-		{Repo: "cli", Dir: "/w/cli", Cmd: []string{"go", "test", "./..."}},
-		{Repo: "cli", Dir: "/w/cli/cmd", Cmd: []string{"go", "test", "./cmd/..."}},
-		{Repo: "cloud", Dir: "/w/cloud", Cmd: []string{"npm", "test"}},
-		{Repo: "oversire", Dir: "/w/oversire", Cmd: []string{"sh", "-c", "CONFIG=debug ./build.sh --selftest"}},
-		{Repo: "cli", Dir: "/w/cli", Cmd: []string{"sh", "-c", "go vet ./..."}},
+		{Repo: "cli", Dir: filepath.Join("/w", "cli"), Cmd: []string{"go", "test", "./..."}},
+		{Repo: "cli", Dir: filepath.Join("/w", "cli", "cmd"), Cmd: []string{"go", "test", "./cmd/..."}},
+		{Repo: "cloud", Dir: filepath.Join("/w", "cloud"), Cmd: []string{"npm", "test"}},
+		{Repo: "oversire", Dir: filepath.Join("/w", "oversire"), Cmd: []string{"sh", "-c", "CONFIG=debug ./build.sh --selftest"}},
+		{Repo: "cli", Dir: filepath.Join("/w", "cli"), Cmd: []string{"sh", "-c", "go vet ./..."}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
