@@ -84,9 +84,26 @@ func TestInstallListsShip(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
-	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot [KEY, PROJECT or text]", "ship OVERSIRE-12", "autopilot <PROJECT>", "auto mode, work on this project", "pause autopilot"} {
+	for _, want := range []string{"argument-hint: new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot [KEY, PROJECT or text]", "ship OVERSIRE-12", "autopilot <PROJECT>", "auto mode, work on this project", "pause autopilot"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("no %q in\n%s", want, b)
 		}
+	}
+}
+
+// The conductor runs the conduct and the pace commands many times (OVERSIRE-1150).
+func TestInstallListsRun(t *testing.T) {
+	home := t.TempDir()
+	if _, err := NewInstaller(home).Install("claude", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
+	for _, want := range []string{"ship|run|done", "run epic 4a44bd", "run OVERSIRE-1097", "start a run", "Bash(oversire conduct:*)", "Bash(oversire pace:*)"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %q in\n%s", want, b)
+		}
+	}
+	if b, _ = os.ReadFile(filepath.Join(home, ".codex", "skills", "oversire", "SKILL.md")); !strings.Contains(string(b), "run epic 4a44bd") {
+		t.Errorf("the codex file has no run:\n%s", b)
 	}
 }

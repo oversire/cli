@@ -146,7 +146,7 @@ Usage:
   oversire worker brief <id|KEY>                       show the plan, decisions, last report, failed tools and diff of a worker
   oversire visor ls | session | workdir | project | harness | status
                                                        show and control the agent sessions of the daemon
-  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot|spec] [--install|--refresh] [--harness claude,codex]
+  oversire ticket skill [new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)
@@ -211,6 +211,7 @@ Usage:
   tell the run which session works on a ticket
   oversire conduct merge <KEY> [--run R]              merge a ticket into the run branch, run gate 2, close the ticket (exit 4: conflict, 5: gate failed)
   oversire conduct finish [--run R] [--merge]         run gate 3, then merge the run branch into main on this Mac (no push)
+  oversire conduct playbook [--harness H] [--run RUN]  print the conductor playbook for the harness; it needs no daemon
   oversire agent ls [--json]                           list the agents and their accounts
   oversire agent show NAME [--json]                    show an agent, its command and the keys of its env
   oversire agent set NAME [--harness H] [--account ID|--no-account] [--model M] [--effort E] [--mode ask|plan|acceptEdits|skip]

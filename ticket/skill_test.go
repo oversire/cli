@@ -19,7 +19,7 @@ func TestBodyRendersEachVerb(t *testing.T) {
 			t.Errorf("main body has no %q", want)
 		}
 	}
-	if len(s.Verbs()) != 11 {
+	if len(s.Verbs()) != 12 {
 		t.Fatalf("verbs %v", s.Verbs())
 	}
 	for _, v := range s.Verbs() {
@@ -70,6 +70,16 @@ func TestBodyRendersEachVerb(t *testing.T) {
 	}
 	if !strings.Contains(main, "oversire project north-star") {
 		t.Error("main has no north star command")
+	}
+	// The run body starts the conductor in this session, then it follows the playbook.
+	rb, _ := s.Body("run", c)
+	for _, want := range []string{"oversire conduct start <scope> --dry-run", "oversire conduct playbook", "use `oversire ticket skill ship`", "oversire conduct status", "oversire conduct resume"} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("run body has no %q", want)
+		}
+	}
+	if !strings.Contains(main, "`run <epic ID or KEY>`") || !strings.Contains(main, "run epic 4a44bd") {
+		t.Error("main does not map a run to the run verb")
 	}
 }
 

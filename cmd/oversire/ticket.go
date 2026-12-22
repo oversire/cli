@@ -30,7 +30,7 @@ import (
 )
 
 const ticketUsage = `Usage:
-  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot|spec]
+  oversire ticket skill [new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot|spec]
                                                           print the body of the oversire agent skill
   oversire ticket skill --install|--refresh [--harness claude,codex]
                                                           install the skill file, or update the installed files
@@ -722,7 +722,7 @@ func (c *cli) ticketStop(ctx context.Context, ref, session string, force bool) e
 }
 
 // ticketHelp is the part of the main usage text for ticket.
-const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|ship|done|groom|sweep|autopilot|spec] [--install|--refresh] [--harness claude,codex]
+const ticketHelp = `  oversire ticket skill [new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot|spec] [--install|--refresh] [--harness claude,codex]
                                                        print the body of the oversire agent skill, or install it
   oversire ticket new|work <KEY> [--session ID]        bind this session to a ticket (the agent runs it)
   oversire ticket plan <KEY>... [--session ID]         bind this session to one ticket or a batch (the agent runs it)

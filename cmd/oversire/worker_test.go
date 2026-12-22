@@ -861,19 +861,25 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	if err := c.worker(ctx, []string{"start", "OVERSIRE-1070", "--run", "r-4a44bd", "--machine", "other-mac", "--root", "/m", "--session", "ov1"}); err != nil {
 		t.Fatal(err)
 	}
-	// The agent of the run gives the CLI and the account. The prompt is the prompt of the run with the group and
-	// the read-only links of the other machine.
+	// The agent of the run gives the CLI and the account. The prompt has the group and the worktrees of the other
+	// machine. The worker cannot read the run folder there: the spec and the parent spec are in its prompt.
 	want := conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1070", Root: "/m", Harness: "codex", Account: "codex:glm", Overseer: "ov1"}
 	prompt := body.Prompt
 	body.Prompt = ""
 	if body.Machine != "other-mac" || body.RemoteStart != want {
 		t.Fatalf("%+v", body)
 	}
-	for _, text := range []string{"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070 Queue map.",
-		"Folder: /m/.wt/oversire-1070. Branch: oversire-1070, from epic-4a44bd.", "Worktrees: cli.", "Read-only links: oversire."} {
+	for _, text := range []string{"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070.",
+		"The spec and the parent spec are at the end of this text.",
+		"Your group: `/m/.wt/oversire-1070`. Worktrees on branch `oversire-1070` from `epic-4a44bd`:\n- `cli` in `/m/.wt/oversire-1070/cli`\n",
+		"Symlinks, read-only: `oversire` -> `../epic-4a44bd/oversire`.",
+		"## The spec\n\n# OVERSIRE-1070\n\n### Changes", "## The parent spec\n\n## Overview\n\nThe canvas."} {
 		if !strings.Contains(prompt, text) {
 			t.Errorf("the prompt has no %q:\n%s", text, prompt)
 		}
+	}
+	if strings.Contains(prompt, "/specs/") || strings.Contains(prompt, r.Root+"/.wt/oversire-1070") {
+		t.Errorf("the prompt names a path of this machine:\n%s", prompt)
 	}
 	// The group of the ticket on this machine is gone, with its branch: the copy back can write the branch.
 	group := r.Tickets[0].Group

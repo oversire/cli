@@ -674,11 +674,29 @@ start    OVERSIRE-1071 · ` + filepath.Join(files, "prompts", "OVERSIRE-1071.md"
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	if b, err := os.ReadFile(prompt); err != nil || !strings.HasPrefix(string(b), "You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070 Queue map.") ||
-		!strings.Contains(string(b), "# OVERSIRE-1070\n\n### Changes") || !strings.Contains(string(b), "#### cli/conduct/kit.go") || !strings.Contains(string(b), "## Overview\n\nThe canvas.") ||
-		!strings.Contains(string(b), "Folder: "+filepath.Join(r.Root, ".wt", "oversire-1070")+". Branch: oversire-1070, from epic-4a44bd.") ||
-		!strings.Contains(string(b), "Read-only links: oversire.") {
-		t.Fatalf("%v\n%s", err, b)
+	// The prompt names the spec files, the worktrees and the links of the group. The spec and the Overview and the
+	// Context of the parent are files of the run folder.
+	b, err := os.ReadFile(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, parent := filepath.Join(files, "specs", "OVERSIRE-1070.md"), filepath.Join(files, "specs", "OVERSIRE-1064.md")
+	for _, want := range []string{
+		"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070.",
+		"The spec is `" + spec + "`.", "The parent spec of OVERSIRE-1064 is `" + parent + "`: it holds the signatures of the shared types.",
+		"Your group: `" + filepath.Join(r.Root, ".wt", "oversire-1070") + "`. Worktrees on branch `oversire-1070` from `epic-4a44bd`:\n- `cli` in `" + filepath.Join(r.Root, ".wt", "oversire-1070", "cli") + "`\n",
+		"Symlinks, read-only: `oversire` -> `../epic-4a44bd/oversire`. Never edit through a symlink.",
+		"Write `" + filepath.Join(files, "reports", "OVERSIRE-1070.json") + "` as JSON",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the prompt has no %q:\n%s", want, b)
+		}
+	}
+	if sb, err := os.ReadFile(spec); err != nil || !strings.HasPrefix(string(sb), "# OVERSIRE-1070\n\n### Changes") || !strings.Contains(string(sb), "#### cli/conduct/kit.go") {
+		t.Fatalf("the spec file: %v\n%s", err, sb)
+	}
+	if pb, err := os.ReadFile(parent); err != nil || string(pb) != "## Overview\n\nThe canvas.\n\n### Context\n\nMaps." {
+		t.Fatalf("the parent spec file: %v\n%s", err, pb)
 	}
 	group := filepath.Join(r.Root, ".wt", "oversire-1070")
 	if b, err := exec.Command("git", "-C", filepath.Join(group, "cli"), "branch", "--show-current").Output(); err != nil || strings.TrimSpace(string(b)) != "oversire-1070" {
@@ -850,6 +868,74 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 	for _, args := range [][]string{{"conduct", "bind"}, {"conduct", "bind", "OVERSIRE-1071", "--state", "merged"}, {"conduct", "bind", "OVERSIRE-1071", "--until", "tomorrow"}} {
 		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
 			t.Errorf("%v: exit %d %v", args, exitCode(err), err)
+		}
+	}
+}
+
+// TestConductPlaybookCommand: `oversire conduct playbook` prints the playbook of the harness, the caller's by default.
+// It needs no daemon.
+func TestConductPlaybookCommand(t *testing.T) {
+	c, out, run := testCLI(t, "")
+	closedPort(t, c)
+	var errOut strings.Builder
+	c.errOut = &errOut
+	c.getenv = opencodeChild
+	ctx := context.Background()
+	for _, step := range []struct {
+		args []string
+		want []string
+	}{
+		{nil, []string{"# Conductor playbook (oversire dev)", "Harness: opencode.", "Workers: subagents of this session.", "`subagent` tool", "conductor of this run."}},
+		{[]string{"--harness", "claude", "--run", "r-4a44bd"}, []string{"Harness: claude.", "Agent tool", "conductor of run r-4a44bd.", "`oversire conduct next --json --run r-4a44bd`"}},
+		{[]string{"--harness", "bogus"}, []string{"Harness: bogus.", "Workers: oversire worker sessions.", "oversire worker start"}},
+	} {
+		out.Reset()
+		if err := c.dispatch(ctx, append([]string{"conduct", "playbook"}, step.args...)); err != nil {
+			t.Fatalf("%v: %v", step.args, err)
+		}
+		for _, want := range step.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%v: no %q in\n%s", step.args, want, out)
+			}
+		}
+	}
+	// A harness with no steps of its own gets a hint on stderr, once by default.
+	if errOut.String() != "Give --harness claude|codex|opencode|opencode2 for the steps of that harness.\n" {
+		t.Fatalf("stderr %q", errOut.String())
+	}
+	// A person in a plain terminal has no harness: the playbook names it unknown.
+	c.getenv = func(string) string { return "" }
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "playbook"}); err != nil || !strings.Contains(out.String(), "Harness: unknown.") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// An unknown flag and an argument are usage errors. Nothing ran a process.
+	for _, args := range [][]string{{"conduct", "playbook", "--nope"}, {"conduct", "playbook", "x"}} {
+		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d %v", args, exitCode(err), err)
+		}
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("the command ran %v", run.calls)
+	}
+}
+
+// TestPlaybookCommandsExist fails when the playbook or the worker prompt names an oversire command that the CLI
+// does not have.
+func TestPlaybookCommandsExist(t *testing.T) {
+	files := oversireCommands(conduct.Texts())
+	if len(files) != 2 {
+		t.Fatalf("the texts are %v", files)
+	}
+	for p, names := range files {
+		if len(names) < 3 {
+			t.Errorf("%s names only %d commands", p, len(names))
+		}
+		for _, name := range names {
+			cmd, sub, _ := strings.Cut(name, " ")
+			if !usageHas(cmd, sub) {
+				t.Errorf("%s names %q, which is not in the usage", p, name)
+			}
 		}
 	}
 }
