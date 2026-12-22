@@ -1,0 +1,261 @@
+package artifact
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+// commentHub is the stream of the tray: one list of subscribers for each artifact. A subscriber
+// with a full channel drops a frame: the next frame makes the page read the list again.
+type commentHub struct {
+	mu   sync.Mutex
+	subs map[string]map[chan artifacts.CommentChange]struct{}
+}
+
+func newCommentHub() *commentHub {
+	return &commentHub{subs: map[string]map[chan artifacts.CommentChange]struct{}{}}
+}
+
+// publish gives a change to each open stream of the artifact id.
+func (h *commentHub) publish(id string, ch artifacts.CommentChange) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.subs[id] {
+		select {
+		case sub <- ch:
+		default:
+		}
+	}
+}
+
+// serve answers the stream of the comments of the artifact id: one "event: comments" for each
+// change. It ends when the request ends.
+func (h *commentHub) serve(w http.ResponseWriter, r *http.Request, id string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "the connection does not flush", http.StatusInternalServerError)
+		return
+	}
+	hdr := w.Header()
+	hdr.Set("Content-Type", "text/event-stream")
+	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	sub := make(chan artifacts.CommentChange, 1)
+	h.mu.Lock()
+	if h.subs[id] == nil {
+		h.subs[id] = map[chan artifacts.CommentChange]struct{}{}
+	}
+	h.subs[id][sub] = struct{}{}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.subs[id], sub)
+		if len(h.subs[id]) == 0 {
+			delete(h.subs, id)
+		}
+		h.mu.Unlock()
+	}()
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+	for {
+		select {
+		case ch := <-sub:
+			raw, _ := json.Marshal(ch)
+			_, _ = fmt.Fprintf(w, "event: comments\ndata: %s\n\n", raw)
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+// commentsRoute answers GET /v1/artifacts/{id}/comments?state=&version=: the comments of the
+// artifact (an id or a name), of one version with version, in one state with state.
+func (s *Service) commentsRoute(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	state := artifacts.CommentState(q.Get("state"))
+	version := 0
+	if raw := q.Get("version"); raw != "" {
+		var err error
+		if version, err = strconv.Atoi(raw); err != nil || version < 1 {
+			server.Fail(w, server.Refuse(server.Invalid, "The version %q is not a number from 1.", raw))
+			return
+		}
+	}
+	if state != "" && !state.Valid() {
+		server.Fail(w, server.Refuse(server.Invalid, "The state %q is not one of pending, open, sent, addressed or resolved.", state))
+		return
+	}
+	out, err := s.Comments(r.PathValue("id"), state, version)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, out)
+}
+
+// commentNewRoute answers POST /v1/artifacts/{id}/comments: a comment on an element (its
+// data-oid) or on a board of a canvas. The actor is an agent when the request has the agent
+// header, else a person. Answers 201 with the comment.
+func (s *Service) commentNewRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactCommentNew
+	if !server.Decode(w, r, maxPutBody, "artifact comment: ", &in) {
+		return
+	}
+	args := artifacts.CommentNewArgs{Version: in.Version, Text: in.Text, Anchor: artifacts.Anchor{Board: in.Board}}
+	if in.OID != "" {
+		args.Anchor.Element = &artifacts.ElementAnchor{OID: in.OID}
+	}
+	com, err := s.AddComment(r.Context(), r.PathValue("id"), args, exportActor(r, s.machine))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusCreated, com)
+}
+
+// commentReplyRoute answers POST /v1/artifact-comments/{comment}/reply: the answer of an agent to
+// a thread. Addressed names the version with the change. Answers 201 with the reply.
+func (s *Service) commentReplyRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactCommentReply
+	if !server.Decode(w, r, maxPutBody, "artifact comment reply: ", &in) {
+		return
+	}
+	com, err := s.ReplyComment(r.Context(), r.PathValue("comment"), in, exportActor(r, s.machine))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusCreated, com)
+}
+
+// commentResolveRoute answers POST /v1/artifact-comments/{comment}/resolve: the thread ends. The
+// route refuses the agent header with 403: only a person resolves a thread.
+func (s *Service) commentResolveRoute(w http.ResponseWriter, r *http.Request) {
+	com, err := s.comments.Resolve(r.Context(), r.PathValue("comment"), exportActor(r, s.machine))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, com)
+}
+
+// webActor is the person of the owner page: the owner of this Mac, through the web.
+func (s *Service) webActor() Actor {
+	return Actor{Type: wire.ActorHuman, Name: s.comments.owner, Via: "web"}
+}
+
+// webCommentsRoute answers GET /artifacts/{token}/comments: each comment of the artifact for the
+// tray of its owner page. The link token is the right to read the comments, as it is the right
+// to see the page. An error is {error: {code, message}}.
+func (s *Service) webCommentsRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	list, err := s.comments.List(r.Context(), rec.ID, 0, artifacts.CommentsListArgs{})
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, artifacts.CommentsListResult{Comments: list})
+}
+
+// webCommentNewRoute answers POST /artifacts/{token}/comments from the composer of the tray: a
+// comment on the open version, or a reply with parent_id. The person of the browser is the
+// author. Answers 201 with the comment.
+func (s *Service) webCommentNewRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var in artifacts.CommentNewArgs
+	if !server.Decode(w, r, maxPutBody, "artifact comment: ", &in) {
+		return
+	}
+	if in.Version == 0 {
+		writeWebShareError(w, server.Refuse(server.Invalid, "The page shows a state in progress. Save it as a version first."))
+		return
+	}
+	com, err := s.AddComment(r.Context(), rec.ID, in, s.webActor())
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusCreated, com)
+}
+
+// webCommentRoute answers POST /artifacts/{token}/comments/{comment}/edit, /delete and /resolve
+// from the tray. The link token is the right to change the comments of its artifact: a comment
+// of another artifact answers 404. The last path part names the change.
+func (s *Service) webCommentRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	id := r.PathValue("comment")
+	com, err := s.comments.Get(r.Context(), id)
+	if !ok || err != nil || com.ArtifactID != rec.ID {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:] {
+	case "edit":
+		var in artifacts.CommentEditArgs
+		if !server.Decode(w, r, maxPutBody, "artifact comment: ", &in) {
+			return
+		}
+		com, err = s.comments.Edit(r.Context(), id, in.Text)
+	case "delete":
+		if err = s.comments.Delete(r.Context(), id); err == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	default:
+		com, err = s.comments.Resolve(r.Context(), id, s.webActor())
+	}
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, com)
+}
+
+// webCommentSubmitRoute answers POST /artifacts/{token}/comments/submit: the pending comments of
+// the version as one batch. Answers 201 with the batch.
+func (s *Service) webCommentSubmitRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var in artifacts.CommentSubmitArgs
+	if !server.Decode(w, r, maxPutBody, "artifact comment submit: ", &in) {
+		return
+	}
+	b, err := s.comments.Submit(r.Context(), rec.ID, in, s.webActor())
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusCreated, b)
+}
+
+// webCommentStreamRoute answers GET /artifacts/{token}/comments/stream: the stream of the tray.
+func (s *Service) webCommentStreamRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.commentHub.serve(w, r, rec.ID)
+}

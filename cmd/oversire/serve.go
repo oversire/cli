@@ -409,11 +409,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
-	artComments := artifact.NewComments(filepath.Join(artifactsDir, "comments.json"), func(id string, count int) {
+	artComments, err := artifact.OpenCommentStore(artifactsDir, time.Now, func(ch artifact.CommentChange) {
 		if artifactSvc != nil {
-			artifactSvc.CommentAdded(id, count)
+			artifactSvc.CommentChanged(ch)
 		}
 	})
+	if err != nil {
+		return nil, err
+	}
 	shares, err := artifact.NewShareBook(filepath.Join(artifactsDir, "shares.json"), time.Now)
 	if err != nil {
 		return nil, err
@@ -447,7 +450,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
-		Sessions: book, Sender: asker})
+		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return nil, err
 	}

@@ -25,6 +25,11 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifacts/{id}", Access: server.Member, Handle: s.detailRoute},
 		{Pattern: "POST /v1/artifacts/{id}/publish", Access: server.Member, Handle: s.publishRoute},
 		{Pattern: "POST /v1/artifacts/{id}/snapshot", Access: server.Member, Handle: s.snapshotRoute},
+		{Pattern: "GET /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentsRoute},
+		{Pattern: "POST /v1/artifacts/{id}/comments", Access: server.Member, Handle: s.commentNewRoute},
+		{Pattern: "POST /v1/artifact-comments/{comment}/reply", Access: server.Member, Handle: s.commentReplyRoute},
+		{Pattern: "POST /v1/artifact-comments/{comment}/resolve", Access: server.Member,
+			Handle: server.HumanOnly("only a person resolves a comment", s.commentResolveRoute)},
 		{Pattern: "POST /v1/artifacts/{id}/export", Access: server.Member, Handle: s.exportRoute},
 		{Pattern: "POST /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.shareNewRoute},
 		{Pattern: "GET /v1/artifacts/{id}/shares", Access: server.Member, Handle: s.sharesRoute},
@@ -310,8 +315,8 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, the share, snapshot and session calls of its owner page, the share links of a share
-// reader, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share, snapshot, session and comment calls of its owner page, the share links of a
+// share reader, and the page host of the library for /a/, /_t/, /h/ and the bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -327,6 +332,13 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/session", s.webSessionRoute)
 	mux.HandleFunc("GET /artifacts/{token}/session/sessions", s.webSessionsRoute)
 	mux.HandleFunc("POST /artifacts/{token}/session", s.webSetSessionRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments", s.webCommentsRoute)
+	mux.HandleFunc("GET /artifacts/{token}/comments/stream", s.webCommentStreamRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments", s.webCommentNewRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/submit", s.webCommentSubmitRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/edit", s.webCommentRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", s.webCommentRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", s.webCommentRoute)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
 	mux.Handle("/", s.host.Handler())
@@ -445,12 +457,20 @@ func (s *Service) servePage(w http.ResponseWriter, r *http.Request, rec Record, 
 	w.Header().Set("Cache-Control", "no-store")
 	opts := artifacts.HostPageOptions{Bridge: "/bridge", Reload: reload, State: state, Of: len(rec.Versions), Export: export}
 	if viewer == "owner" {
-		// The owner page gets the version picker, the Share popover and the session chip.
+		// The owner page gets the version picker, the Share popover, the session chip and, on a
+		// canvas, a page or a doc, the comment layer. A React page has no picker, and a design
+		// system has no page to point at. A draft view has version 0: a state in progress.
 		tl := s.timeline(rec)
 		opts.Timeline, opts.Follow = &tl, v.Follow
 		opts.VersionURL, opts.LatestURL, opts.Snapshot = base+"/v/{n}", base, base+"/snapshot"
 		opts.Share = &artifacts.HostShare{URL: base + "/shares", Version: latestVersion(rec), Scopes: s.hostScopes()}
 		opts.Session = &artifacts.HostSession{URL: base + "/session"}
+		if rec.Kind != "react" && rec.Kind != KindDesignSystem {
+			opts.Comments = &artifacts.HostComments{URL: base + "/comments", Version: n}
+			if v.Draft {
+				opts.Comments.Version = 0
+			}
+		}
 	}
 	return s.host.ServeHost(w, r, cap, opts)
 }

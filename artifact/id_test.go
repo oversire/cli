@@ -305,12 +305,15 @@ func TestStableLinkAfterMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "store", "acme-142.ui-preview", "1", "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	comments := NewComments(filepath.Join(root, "comments.json"), func(string, int) {})
+	comments, err := OpenCommentStore(root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	host, store, err := NewHost(root, HostParts{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }})
+	svc, err := NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}
