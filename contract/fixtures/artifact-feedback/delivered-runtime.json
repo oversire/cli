@@ -1,0 +1,15 @@
+{
+  "artifact": "ui-preview-7k2q",
+  "batch": "b1",
+  "count": 3,
+  "delivery": {
+    "at": "2026-12-21T12:31:05Z",
+    "label": "Sent to the session",
+    "path": "runtime",
+    "session": "tab-1:leaf-1",
+    "state": "delivered"
+  },
+  "message": "Feedback b1 on artifact ui-preview-7k2q, v4 (3 comments, from fritz).\nc1 element board phone welcome button \"Get started\" [data-oid=cta]\nMake this full width on the phone board too.\nc2 text board phone hero heading \"Ship faster\"\nShorten this to one line.\nc3 block board desktop pricing card\nAdd the price under the title.\nCrops: oversire artifact feedback show b1 --crops\nAnswer: oversire artifact comment reply <c> \"<text>\" [--addressed v5]",
+  "name": "ui-preview",
+  "version": 4
+}

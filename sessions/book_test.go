@@ -810,3 +810,29 @@ func TestClearHookHarnessSessions(t *testing.T) {
 		t.Fatalf("cli:S3 %+v", s)
 	}
 }
+
+// TestEnded: after SessionEnd of a cli session, Ended is true while the book keeps the entry,
+// and a watcher gets the id. A running session is not ended. An unknown id is ended.
+func TestEnded(t *testing.T) {
+	b, _ := newBook("")
+	if !b.Ended("nope") {
+		t.Error("an unknown id is not ended")
+	}
+	c, cancel := b.Watch()
+	defer cancel()
+	b.Apply(hook("cli:s1", 0, wire.PhaseDone))
+	<-c
+	if b.Ended("cli:s1") {
+		t.Error("a session that runs is ended")
+	}
+	b.Apply(Patch{ID: "cli:s1", Source: SourceHook, At: at(time.Second), End: true})
+	if !b.Ended("cli:s1") {
+		t.Error("a session after its SessionEnd is not ended")
+	}
+	if _, ok := b.Get("cli:s1"); !ok {
+		t.Error("the entry of a cli session must stay after its end")
+	}
+	if got := <-c; got != "cli:s1" {
+		t.Errorf("the watcher got %q", got)
+	}
+}

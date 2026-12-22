@@ -23,9 +23,10 @@ import (
 var errOldBook = errors.New("the artifact book is still in the v1 format")
 
 // Record is one artifact of the book: the versions, the target, the copies, the ticket links,
-// the systems that its draft holds and the stable link token. LinkToken is not in the contract.
-// Design is true for a canvas with boards of Claude Design; Source is the claude.ai link of a
-// canvas that a pull imported (OVERSIRE-1011).
+// the systems that its draft holds, the stable link token, the link to one agent session and
+// the closed links before it. LinkToken is not in the contract. Design is true for a canvas
+// with boards of Claude Design; Source is the claude.ai link of a canvas that a pull imported
+// (OVERSIRE-1011). A record of an old book has no link.
 type Record struct {
 	ID           string                       `json:"id"`
 	Name         string                       `json:"name"`
@@ -49,6 +50,57 @@ type Record struct {
 	Comments     int                          `json:"comments"`
 	UpdatedAt    time.Time                    `json:"updatedAt"`
 	LinkToken    string                       `json:"linkToken"`
+	Session      *SessionLink                 `json:"session,omitempty"`
+	Links        []SessionLink                `json:"links,omitempty"`
+}
+
+// SessionLink is one link of an artifact to an agent session, as the book keeps it. Session is
+// the id in the session book: "" when the book did not know the session at the link. Title and
+// Folder are kept, so a broken link still has a name. Cause is how the link came.
+type SessionLink struct {
+	Session        string     `json:"session"`
+	HarnessSession string     `json:"harnessSession,omitempty"`
+	Harness        string     `json:"harness,omitempty"`
+	Runtime        string     `json:"runtime,omitempty"`
+	Title          string     `json:"title,omitempty"`
+	Folder         string     `json:"folder,omitempty"`
+	Version        int        `json:"version"`
+	At             time.Time  `json:"at"`
+	By             string     `json:"by,omitempty"`
+	Cause          string     `json:"cause,omitempty"`
+	Until          *time.Time `json:"until,omitempty"`
+}
+
+// maxLinks is the number of closed links that the book keeps.
+const maxLinks = 20
+
+// setSession sets the link of the record to v, or clears it when v is nil. It closes the entry
+// of the old link and keeps the last maxLinks closed links, the oldest first. It gives the old
+// link, or nil when the record had none.
+func (rec *Record) setSession(v *wire.ArtifactSession, by, cause string, now time.Time) *SessionLink {
+	old := rec.Session
+	if old != nil {
+		until := now
+		rec.Links = append(rec.Links, *old)
+		rec.Links[len(rec.Links)-1].Until = &until
+		if len(rec.Links) > maxLinks {
+			rec.Links = rec.Links[len(rec.Links)-maxLinks:]
+		}
+	}
+	rec.Session = nil
+	if v != nil {
+		rec.Session = &SessionLink{Session: v.ID, HarnessSession: v.HarnessSession, Harness: v.Harness, Runtime: v.Runtime,
+			Title: v.Title, Folder: v.Folder, Version: latestVersion(*rec), At: now, By: by, Cause: cause}
+	}
+	return old
+}
+
+// names tells if the link is the link to s: the same harness session id, else the same book id.
+func (l *SessionLink) names(s wire.DaemonSession) bool {
+	if l.HarnessSession != "" && s.HarnessSession != "" {
+		return l.HarnessSession == s.HarnessSession
+	}
+	return l.Session == s.ID
 }
 
 // ClaudeOffer is the publish that a Claude target waits for: the account, the files that the

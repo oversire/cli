@@ -43,6 +43,9 @@ type shareCfg struct {
 	Export *struct {
 		URL string `json:"url"`
 	} `json:"export"`
+	Session *struct {
+		URL string `json:"url"`
+	} `json:"session"`
 }
 
 // configOf reads the config of the host page in body.
@@ -206,7 +209,7 @@ func TestPublicScopeRefused(t *testing.T) {
 }
 
 // TestShareRoute: GET /share/<token> gives the host page with the share viewer in the cap, no
-// Share control, and the export route under /share/.
+// Share control, no session chip, and the export route under /share/.
 func TestShareRoute(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
@@ -219,8 +222,8 @@ func TestShareRoute(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	cfg := configOf(t, w.Body.String())
-	if cfg.Share != nil {
-		t.Fatalf("a share page has the Share control: %+v", cfg.Share)
+	if cfg.Share != nil || cfg.Session != nil {
+		t.Fatalf("a share page has the Share control or the session chip: %+v", cfg.Share)
 	}
 	if cfg.Export == nil || cfg.Export.URL != "/share/"+tokenOfShare(t, share.URL)+"/export?v=1" {
 		t.Fatalf("export %+v", cfg.Export)
@@ -381,7 +384,9 @@ func TestShareEvents(t *testing.T) {
 	}
 }
 
-// TestServePageShareConfig: the owner page has the scopes tailnet and public in its config.
+// TestServePageShareConfig: the owner page has the scopes tailnet and public in its config, and
+// the route of the session chip. The CSP lists each route and its folder, for the calls of the
+// popovers.
 func TestServePageShareConfig(t *testing.T) {
 	e := tailnetEnv(t)
 	putPage(t, e, "ui-preview")
@@ -389,6 +394,9 @@ func TestServePageShareConfig(t *testing.T) {
 	cfg := configOf(t, get(t, e, "/artifacts/"+rec.LinkToken).Body.String())
 	if cfg.Share == nil || cfg.Share.URL != "/artifacts/"+rec.LinkToken+"/shares" || cfg.Share.Version != 1 || len(cfg.Share.Scopes) != 2 {
 		t.Fatalf("share %+v", cfg.Share)
+	}
+	if cfg.Session == nil || cfg.Session.URL != "/artifacts/"+rec.LinkToken+"/session" {
+		t.Fatalf("session %+v", cfg.Session)
 	}
 	if s := cfg.Share.Scopes[0]; s.Scope != "tailnet" || !s.Available || s.Reason != "" {
 		t.Fatalf("tailnet %+v", s)
@@ -400,6 +408,10 @@ func TestServePageShareConfig(t *testing.T) {
 	csp := get(t, e, "/artifacts/"+rec.LinkToken).Header().Get("Content-Security-Policy")
 	want := "http://example.com/artifacts/" + rec.LinkToken + "/shares"
 	fields := strings.Fields(cspDirective(csp, "connect-src"))
+	if !slices.Contains(fields, want) || !slices.Contains(fields, want+"/") {
+		t.Fatalf("csp %q", csp)
+	}
+	want = "http://example.com/artifacts/" + rec.LinkToken + "/session"
 	if !slices.Contains(fields, want) || !slices.Contains(fields, want+"/") {
 		t.Fatalf("csp %q", csp)
 	}

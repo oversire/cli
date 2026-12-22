@@ -84,8 +84,10 @@ func TestPullStoresTierA(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(plainHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A pull from a Claude session links the artifact to it, with the cause pull.
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseWorking, "", 0)
 	ans, err := e.svc.Pull(context.Background(), wire.ArtifactPull{
-		Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1", Harness: "claude",
+		Link: "https://claude.ai/artifact/S3tD", Tickets: []string{"ACME-142"}, Name: "flow", Dir: dir, Session: "h1", Harness: "claude", Caller: claudeCaller("h1"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,13 +95,16 @@ func TestPullStoresTierA(t *testing.T) {
 	if ans.Version != 1 || ans.Next.Next != "done" || ans.Next.Link != "https://claude.ai/artifact/S3tD" {
 		t.Fatalf("answer %+v", ans)
 	}
+	if !ans.SessionLink.Linked() || ans.Artifact.Session.State != wire.ArtifactSessionQueued {
+		t.Fatalf("note %+v", ans.SessionLink)
+	}
 	if ans.Artifact.Target != "claude:btd" || ans.Artifact.Copy.State != wire.ArtifactPublished || ans.Artifact.Copy.Unchecked ||
 		ans.Artifact.Copy.URL != "https://claude.ai/artifact/S3tD" {
 		t.Fatalf("row %+v", ans.Artifact)
 	}
 	rec, _ := e.svc.book.ByName("flow")
 	if rec.Target != "claude:btd" || rec.Tier != "A" || rec.Kind != "html" || len(rec.Versions) != 1 || rec.Versions[0].By != "claude" ||
-		rec.Versions[0].N != 1 || rec.LinkToken == "" {
+		rec.Versions[0].N != 1 || rec.LinkToken == "" || rec.Session == nil || rec.Session.Cause != "pull" || rec.Session.Session != "cli:h1" {
 		t.Fatalf("record %+v", rec)
 	}
 	links := e.app.links()

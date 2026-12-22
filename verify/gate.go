@@ -197,7 +197,7 @@ func reason(replacement string) string {
 	return "OverSire refused this command. Use: " + replacement + "\n" +
 		"Verify runs tests in one queue for all agents at low priority, shares a run with the same input, and answers at once when the same input passed. " +
 		"The output and the exit code are the same.\n" +
-		"Keep the rest of the line (cd, pipes)."
+		"Keep the rest of the line (cd, pipes) outside of Verify: a pipe or `; echo $?` in `sh -c` hides a failure."
 }
 
 // Describe gives the tool name of a command, for example "go test", and tells if it builds.
@@ -214,6 +214,20 @@ func Describe(argv []string) (tool string, build bool) {
 		return prog + " " + action, action == "build" || action == "build-for-testing"
 	}
 	return prog, false
+}
+
+// leavesProduct tells if the command is a build whose product stays in the folder.
+// `go build` with a pattern that ends in "..." and no -o is only a compile check, as `go vet` is.
+func leavesProduct(argv []string) bool {
+	tool, build := Describe(argv)
+	if tool != "go build" {
+		return build
+	}
+	output := func(a string) bool {
+		return a == "-o" || a == "--o" || strings.HasPrefix(a, "-o=") || strings.HasPrefix(a, "--o=")
+	}
+	pattern := func(a string) bool { return !strings.HasPrefix(a, "-") && strings.HasSuffix(a, "...") }
+	return slices.ContainsFunc(argv, output) || !slices.ContainsFunc(argv, pattern)
 }
 
 // IsTestOrBuild tells if argv is a test or build command: a known tool, `oversire verify -- <such a command>`, or build.sh.

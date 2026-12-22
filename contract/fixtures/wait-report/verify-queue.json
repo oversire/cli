@@ -1,0 +1,22 @@
+{
+  "machine": "mbp",
+  "at": "2026-12-21T17:46:00Z",
+  "waits": [
+    {
+      "id": "verify-queue:mbp:1797874114000",
+      "session": "verify-queue:mbp",
+      "machine": "mbp",
+      "request": "verifyQueue",
+      "startedAt": "2026-12-21T17:28:34Z",
+      "text": "11 runs wait. The oldest waits 18 min. 2 runs are active."
+    }
+  ],
+  "ended": [],
+  "machines": [
+    {
+      "machine": "mbp",
+      "checkedAt": "2026-12-21T17:46:00Z",
+      "reachable": true
+    }
+  ]
+}

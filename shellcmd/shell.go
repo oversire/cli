@@ -18,13 +18,32 @@ var (
 	keywords   = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "do": true, "while": true, "until": true, "!": true, "{": true}
 )
 
+// Command is one simple command of a line.
+type Command struct {
+	Words []Word
+	// End is the operator after the command: "|", "||", "&&", "&", ";", "\n", "(", ")" or "" at the end of the line.
+	// "(" is the start of a substitution in the command. The last command of a group has the operator after the group.
+	End   string
+	Depth int // the number of groups and substitutions around the command
+}
+
 // Split cuts a command line into simple commands. It reads quotes, comments and heredocs.
 // ok is false when the line does not parse, for example with an open quote.
 func Split(s string) (cmds [][]Word, ok bool) {
+	list, ok := List(s)
+	for _, c := range list {
+		cmds = append(cmds, c.Words)
+	}
+	return cmds, ok
+}
+
+// List is Split with the operators.
+func List(s string) (cmds []Command, ok bool) {
 	r := []rune(s)
 	var cur []Word
 	var buf strings.Builder
-	var has, quoted, wantDelim bool
+	var has, quoted, wantDelim, tick bool
+	depth := 0
 	var pending []string
 	flushWord := func() {
 		if !has {
@@ -45,12 +64,20 @@ func Split(s string) (cmds [][]Word, ok bool) {
 		buf.Reset()
 		has, quoted = false, false
 	}
-	flushCmd := func() {
+	flushCmd := func(op string) {
 		flushWord()
 		if len(cur) > 0 {
-			cmds = append(cmds, cur)
+			cmds = append(cmds, Command{cur, op, depth})
+		} else if n := len(cmds); n > 0 && cmds[n-1].End == ")" && op != "" {
+			cmds[n-1].End = op
 		}
 		cur = nil
+		switch op {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
 	}
 	for i := 0; i < len(r); i++ {
 		c := r[i]
@@ -90,30 +117,47 @@ func Split(s string) (cmds [][]Word, ok bool) {
 				i++
 			}
 		case c == '\n':
-			flushCmd()
+			flushCmd("\n")
 			if len(pending) > 0 {
 				i = skipHeredocs(r, i+1, pending) - 1
 				pending = nil
 			}
-		case c == ';' || c == '|' || c == '(' || c == ')' || c == '`':
-			flushCmd()
+		case c == '|' && i+1 < len(r) && r[i+1] == '|':
+			flushCmd("||")
+			i++
+		case c == '|':
+			flushCmd("|")
+			if i+1 < len(r) && r[i+1] == '&' {
+				i++
+			}
+		case c == ';' || c == '(' || c == ')':
+			flushCmd(string(c))
+		case c == '`':
+			if tick = !tick; tick {
+				flushCmd("(")
+			} else {
+				flushCmd(")")
+			}
 		case c == '$' && i+1 < len(r) && r[i+1] == '(':
-			flushCmd()
+			flushCmd("(")
 			i++
 		case c == '&':
 			prev := buf.String()
 			if has && (strings.HasSuffix(prev, ">") || strings.HasSuffix(prev, "<")) || i+1 < len(r) && r[i+1] == '>' {
 				buf.WriteRune(c)
 				has = true
+			} else if i+1 < len(r) && r[i+1] == '&' {
+				flushCmd("&&")
+				i++
 			} else {
-				flushCmd()
+				flushCmd("&")
 			}
 		default:
 			buf.WriteRune(c)
 			has = true
 		}
 	}
-	flushCmd()
+	flushCmd("")
 	return cmds, true
 }
 

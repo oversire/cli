@@ -16,7 +16,7 @@ import (
 
 const alertsUsage = `usage:
   oversire alerts show [--json]
-  oversire alerts set [--on|--off] [--after MIN] [--for permission,question,plan,turnQuestion] [--text on|off] [--json]
+  oversire alerts set [--on|--off] [--after MIN] [--for permission,question,plan,turnQuestion,verifyQueue] [--text on|off] [--json]
   oversire alerts channel add --kind discord --name NAME     (reads the webhook URL from stdin)
   oversire alerts channel test <id> | --kind discord          (with no id, reads the URL from stdin)
   oversire alerts channel remove <id>
@@ -30,7 +30,7 @@ const (
 	msgAlertsURLStdin = "Give the webhook URL on stdin, for example: pbpaste | oversire alerts channel add --kind discord --name NAME"
 )
 
-var alertRequests = []wire.AlertRequest{wire.AlertPermission, wire.AlertQuestion, wire.AlertPlan, wire.AlertTurnQuestion}
+var alertRequests = []wire.AlertRequest{wire.AlertPermission, wire.AlertQuestion, wire.AlertPlan, wire.AlertTurnQuestion, wire.AlertVerifyQueue}
 
 // alerts runs `oversire alerts <show|set|channel|history>`.
 func (c *cli) alerts(ctx context.Context, args []string) error {
@@ -123,7 +123,7 @@ func parseRequests(s string) ([]string, error) {
 			continue
 		}
 		if !slices.Contains(alertRequests, wire.AlertRequest(p)) {
-			return nil, fmt.Errorf("unknown request %q: use permission, question, plan or turnQuestion", p)
+			return nil, fmt.Errorf("unknown request %q: use permission, question, plan, turnQuestion or verifyQueue", p)
 		}
 		if !slices.Contains(out, p) {
 			out = append(out, p)

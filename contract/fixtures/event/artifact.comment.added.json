@@ -1,0 +1,22 @@
+{
+  "actor": "you",
+  "actorType": "human",
+  "at": "2026-12-21T12:30:00Z",
+  "id": "artifact:ui-preview-7k2q:comment:added:c12",
+  "item": "ACME-142",
+  "kind": "artifact.comment.added",
+  "machine": "mbp",
+  "payload": {
+    "anchor": "element",
+    "comment": "c12",
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "state": "pending",
+    "version": 4
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:30:00Z",
+  "seq": 4132,
+  "summary": "Added a comment (element) on ui-preview v4 of ACME-142",
+  "via": "web"
+}

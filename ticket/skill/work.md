@@ -45,7 +45,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
   - The absolute path of the group of the sub-item, the build and test commands, and the commit trailer `Item: <SUB>`.
   - The keys of the other sub-items that run, their files, and the names that they add (functions, methods, types, flags, commands). Do not add a name that another sub-item adds.
   - The rules: write the code and the tests of the spec, run the tests, commit, do not push or merge, do not use the tracker. Report the commits, the test result and each change from the spec.
-  - Run only the smallest test set that proves the sub-item, through `oversire verify -- CMD`: the tests of the spec and the tests that you changed, by name (for example `go test ./ticket/ -run 'TestA|TestB'` or `swift test --filter 'TestA|TestB'`), and a build of the changed Go packages (`go vet ./ticket/...`). Do not run a whole package, a whole test target or a full suite. The parent branch runs the wider tests.
+  - Run only the smallest test set that proves the sub-item, through `oversire verify -- CMD`: the tests of the spec and the tests that you changed, by name (for example `go test ./ticket/ -run 'TestA|TestB'` or `swift test --filter 'TestA|TestB'`), and a build of the changed Go packages (`go vet ./ticket/...`). Do not run a whole package, a whole test target or a full suite. The parent branch runs the wider tests. Keep pipes outside of Verify (`oversire verify -- go test ./ticket/ | tail`), because a pipe or `; echo $?` in `sh -c` hides a failure.
   - Work only in the group of the sub-item. Do not edit a file in a linked entry.
   - Do not make a shared generated file again (for example `cli-access.json`). Report the command that makes it. Main runs it one time on the parent branch.
   - Tests use fakes for the services of this machine. A test must not connect to a real local service, for example the OverSire daemon on port 7690.
@@ -62,7 +62,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 
 - When all sub-items are merged, make the shared generated files one time in the parent group and commit.
 - Read the diff of the parent branch against the base in each repo (`git diff --stat <base>...<key>`). Then choose the scope. This rule is the same for each project and each language.
-- Localized tests are the default. Run them one time for each repo, through `oversire verify -- CMD`:
+- Localized tests are the default. Run them one time for each repo, through `oversire verify -- CMD`, with pipes outside of Verify:
   - The compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
   - The tests of each package, module or target that the diff changes, and of each one that calls a changed exported name. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireAppTests`, or the test files of the changed modules.
 - Run the full suite of a repo only when its diff has one of these:
