@@ -129,7 +129,7 @@ Usage:
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
-  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M]
+  oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]
                                                        start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker
   oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"
@@ -202,7 +202,7 @@ Usage:
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
   oversire conduct status [RUN] [--json]              show a run, or list the open runs
   oversire conduct pause|resume|stop [RUN]            hold the new starts of a run, go on, or end the run
-  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A]
+  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A] [--worker-machines M,...]
   [--repos R,...] [--gate-merge touched|each|off] [--finish merge|stop] [--finish-check REPO:CMD]...
   [--session ID] [--dry-run] [--json]
   start a run of an epic or a parent: the run branch from main in each repo

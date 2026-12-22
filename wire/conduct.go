@@ -181,6 +181,8 @@ type ConductWorker struct {
 	Harness  string             `json:"harness,omitempty"`
 	Model    string             `json:"model,omitempty"`
 	Account  string             `json:"account,omitempty"` // the defined account id, <harness>:<id>
+	Machine  string             `json:"machine,omitempty"` // a session worker on another machine of the group; empty: the machine of the run
+	Root     string             `json:"root,omitempty"`    // the workspace root on that machine
 	Until    *time.Time         `json:"until,omitempty"`   // the wake time of a parked worker
 	Note     string             `json:"note,omitempty"`
 	Report   *ConductReport     `json:"report,omitempty"`
@@ -216,18 +218,20 @@ type ConductRun struct {
 	Workers      ConductWorkerKind `json:"workers"`
 	Agent        string            `json:"agent,omitempty"`        // the OverSire agent name of a session worker
 	AgentAccount string            `json:"agentAccount,omitempty"` // the defined account id of the workers
-	Gates        ConductGates      `json:"gates"`
-	Conductor    ConductConductor  `json:"conductor"`
-	State        ConductState      `json:"state"`
-	Reason       string            `json:"reason,omitempty"` // why the run is paused, waiting or stopped
-	Tickets      []ConductWorker   `json:"tickets"`          // in the order of the plan
-	Finish       *ConductFinish    `json:"finish,omitempty"`
-	Log          []ConductLogLine  `json:"log"` // oldest first
-	Tokens       *TokenCounts      `json:"tokens,omitempty"`
-	Forecast     *ConductForecast  `json:"forecast,omitempty"` // filled on the read; not saved
-	Started      time.Time         `json:"started"`
-	Updated      time.Time         `json:"updated"`
-	Ended        *time.Time        `json:"ended,omitempty"`
+	// WorkerMachines are the other machines of the group where the run lets session workers start. The list is the grant.
+	WorkerMachines []string         `json:"workerMachines,omitempty"`
+	Gates          ConductGates     `json:"gates"`
+	Conductor      ConductConductor `json:"conductor"`
+	State          ConductState     `json:"state"`
+	Reason         string           `json:"reason,omitempty"` // why the run is paused, waiting or stopped
+	Tickets        []ConductWorker  `json:"tickets"`          // in the order of the plan
+	Finish         *ConductFinish   `json:"finish,omitempty"`
+	Log            []ConductLogLine `json:"log"` // oldest first
+	Tokens         *TokenCounts     `json:"tokens,omitempty"`
+	Forecast       *ConductForecast `json:"forecast,omitempty"` // filled on the read; not saved
+	Started        time.Time        `json:"started"`
+	Updated        time.Time        `json:"updated"`
+	Ended          *time.Time       `json:"ended,omitempty"`
 }
 
 // MaxConductLog is the number of log lines that a run keeps: the newest.
@@ -250,11 +254,13 @@ type ConductStart struct {
 	Workers      ConductWorkerKind `json:"workers"`
 	Agent        string            `json:"agent,omitempty"`
 	AgentAccount string            `json:"agentAccount,omitempty"`
-	Gates        ConductGates      `json:"gates"`
-	Conductor    ConductConductor  `json:"conductor"`
-	Tickets      []ConductWorker   `json:"tickets,omitempty"`
-	DryRun       bool              `json:"dryRun,omitempty"`
-	Launch       bool              `json:"launch,omitempty"`
+	// WorkerMachines are the other machines of the group where the run lets session workers start.
+	WorkerMachines []string         `json:"workerMachines,omitempty"`
+	Gates          ConductGates     `json:"gates"`
+	Conductor      ConductConductor `json:"conductor"`
+	Tickets        []ConductWorker  `json:"tickets,omitempty"`
+	DryRun         bool             `json:"dryRun,omitempty"`
+	Launch         bool             `json:"launch,omitempty"`
 }
 
 // ConductNextRequest is the body of POST /v1/runs/{id}/next. Session binds the run when it has no conductor
@@ -338,7 +344,8 @@ type ConductNext struct {
 }
 
 // ConductWorkerPatch is the body of PATCH /v1/runs/{id}/workers/{key}: it binds a session or a subagent, sets
-// the kind, the harness, the model and the account, and moves the state. An empty value keeps the field.
+// the kind, the harness, the model, the account, the machine and the root, and moves the state. An empty value
+// keeps the field.
 type ConductWorkerPatch struct {
 	State    ConductWorkerState `json:"state,omitempty"`
 	Kind     ConductWorkerKind  `json:"kind,omitempty"`
@@ -347,6 +354,8 @@ type ConductWorkerPatch struct {
 	Harness  string             `json:"harness,omitempty"`
 	Model    string             `json:"model,omitempty"`
 	Account  string             `json:"account,omitempty"`
+	Machine  string             `json:"machine,omitempty"` // must be in WorkerMachines of the run
+	Root     string             `json:"root,omitempty"`
 	Until    *time.Time         `json:"until,omitempty"`
 	Note     string             `json:"note,omitempty"`
 }

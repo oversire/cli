@@ -1158,3 +1158,61 @@ func TestFinishedMainEndsTheRun(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A run takes at most ten other machines, and each is another machine than its own (OVERSIRE-1158).
+func TestStartRefusesTooManyWorkerMachines(t *testing.T) {
+	g := newRig(t)
+	s := startOf(openTickets(1)...)
+	s.WorkerMachines = make([]string, maxWorkerMachines+1)
+	for i := range s.WorkerMachines {
+		s.WorkerMachines[i] = fmt.Sprintf("mac-%d", i)
+	}
+	if r, err := g.e.Start(s, you); r.ID != "" || !server.Invalid.Of(err) || err.Error() != "The run takes at most 10 worker machines." {
+		t.Fatalf("%+v %v", r.ID, err)
+	}
+	s.WorkerMachines = []string{"mini", "mbp"}
+	if r, err := g.e.Start(s, you); r.ID != "" || !server.Invalid.Of(err) || err.Error() != "Give only other machines: mbp is the machine of the run." {
+		t.Fatalf("%+v %v", r.ID, err)
+	}
+	s.WorkerMachines = []string{"mini", "mba"}
+	if r, err := g.e.Start(s, you); err != nil || !reflect.DeepEqual(r.WorkerMachines, []string{"mini", "mba"}) {
+		t.Fatalf("%+v %v", r.WorkerMachines, err)
+	}
+	// A run with no other machine sends no workerMachines: the field is optional in the contract.
+	if r := started(t, newRig(t), openTickets(1)...); r.WorkerMachines != nil {
+		t.Fatalf("%+v", r.WorkerMachines)
+	}
+}
+
+// A worker moves to another machine only when the run grants that machine (OVERSIRE-1158).
+func TestPatchWorkerRefusesAMachineThatIsNotGranted(t *testing.T) {
+	g := newRig(t)
+	s := startOf(openTickets(2)...)
+	s.WorkerMachines = []string{"mini"}
+	if _, err := g.e.Start(s, you); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.Next(context.Background(), "r-4a44bd", wire.ConductNextRequest{}, you); err != nil {
+		t.Fatal(err)
+	}
+	p := wire.ConductWorkerPatch{State: wire.WorkerWorking, Machine: "mba", Root: "/Users/fritz/Projects/oversire-workspace"}
+	if r, err := g.e.PatchWorker("r-4a44bd", "OVERSIRE-1070", p, bot); r.ID != "" || !server.Conflict.Of(err) || err.Error() != "The run r-4a44bd does not let workers run on mba." {
+		t.Fatalf("%+v %v", r.ID, err)
+	}
+	// A granted machine and its root go on the ticket with the bind.
+	p.Machine = "mini"
+	r, err := g.e.PatchWorker("r-4a44bd", "OVERSIRE-1070", p, bot)
+	if w := r.Tickets[0]; err != nil || w.State != wire.WorkerWorking || w.Machine != "mini" || w.Root != p.Root {
+		t.Fatalf("%+v %v", w, err)
+	}
+	// A release after a failed start clears them with the rest of the claim.
+	if r, err = g.e.PatchWorker("r-4a44bd", "OVERSIRE-1071", wire.ConductWorkerPatch{Machine: "mini", Root: "/m"}, you); err != nil || r.Tickets[1].Machine != "mini" {
+		t.Fatalf("%+v %v", r.Tickets[1], err)
+	}
+	if r, err = g.e.PatchWorker("r-4a44bd", "OVERSIRE-1071", wire.ConductWorkerPatch{State: wire.WorkerOpen, Note: "mini is offline"}, you); err != nil {
+		t.Fatal(err)
+	}
+	if w := r.Tickets[1]; w.State != wire.WorkerOpen || w.Machine != "" || w.Root != "" || w.Note != "mini is offline" {
+		t.Fatalf("%+v", w)
+	}
+}

@@ -98,6 +98,8 @@ func init() {
 	internalRoutesFor("the home store sync between the machines", "GET /v1/store/ops", "POST /v1/store/ops")
 	internalRoutesFor("the results of a refresh and the move of a test map to a new home", "PUT /v1/test-maps/graph", "PUT /v1/test-maps/unmapped",
 		"POST /v1/test-maps/suspects", "GET /v1/test-maps/export")
+	internalRoutesFor("the start of a worker of a run and the git copies between the daemons", "POST /v1/conduct/workers", "GET /v1/conduct/git/{run}/{path...}",
+		"POST /v1/conduct/git/{run}/{path...}")
 	internalRoutesFor("the protocol of the Verify broker, the ledger and the remote runs", "DELETE /v1/verify/runs/{id}/waiters/{waiter}", "POST /v1/verify/statuses",
 		"GET /v1/verify/git/{path...}", "POST /v1/verify/git/{path...}", "POST /v1/verify/remote", "PUT /v1/verify/remote/{id}/files", "POST /v1/verify/remote/{id}/cancel",
 		"POST /v1/verify/ledger/claim", "PUT /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs",

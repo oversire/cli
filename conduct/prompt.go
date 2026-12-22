@@ -38,6 +38,9 @@ func startFlags(s wire.ConductStart) string {
 	if len(s.Repos) > 0 {
 		flags = append(flags, "--repos "+quote(strings.Join(s.Repos, ",")))
 	}
+	if len(s.WorkerMachines) > 0 {
+		flags = append(flags, "--worker-machines "+quote(strings.Join(s.WorkerMachines, ",")))
+	}
 	flags = append(flags, "--gate-merge "+string(s.Gates.Merge), "--finish "+string(s.Gates.Finish))
 	for _, extra := range s.Gates.Extra {
 		flags = append(flags, "--finish-check "+quote(extra))
