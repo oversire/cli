@@ -63,8 +63,8 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
                                                        link an artifact to tickets, or remove the links
   oversire artifact session <id|name> [--here | --set S | --clear] [--json]
                                                        show the link of the artifact to an agent session, or change it
-  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--json]
-                                                       list the comment threads of an artifact with their replies
+  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
+                                                       list the comment threads of an artifact with their replies, and where each anchor is in a newer version
   oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
                                                        add a comment on an element of a saved version: open from an agent, pending from a person
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
@@ -99,7 +99,7 @@ const artifactUsage = `usage:
   oversire artifact share revoke <id|name> <share> [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
   oversire artifact session <id|name> [--here | --set S | --clear] [--json]
-  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--json]
+  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
   oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
   oversire artifact comment resolve <c> [--json]
@@ -190,8 +190,13 @@ id of the session book, or of a harness session id; --clear removes the link. ne
 the session of the caller when the artifact has no link, or its link is broken. Only Claude Code and OpenCode
 sessions link. Exit 2 for two of these flags, or for --here out of an agent session.
 comment reads and writes the review of an artifact. ls lists its threads: the id (c12), the state (pending, open,
-addressed or resolved), the version, the place, the author and the first line of the text, then each reply under its
-thread. add puts a comment on the element with the data-oid O (--oid), or on a board of a canvas (--board), of a saved
+addressed or resolved), the version (from v3), where its anchor is in a newer version, the place, the author and the
+first line of the text, then each reply under its thread. --version keeps the threads that start at that version.
+--in takes the version of the anchor status (v5 or 5); with no --in, it is the latest version. The status is same,
+changed with its changes, not in v5, checking (a script builds the place, or the daemon has no row yet), or later
+(the thread starts after that version). After each new version, the daemon looks for each thread that is not
+resolved in the files of that version, one time, and keeps the result.
+add puts a comment on the element with the data-oid O (--oid), or on a board of a canvas (--board), of a saved
 version (--version, else the latest). An agent writes an open comment. A person writes a pending one, which Submit on
 the page sends. reply answers the thread c as the agent: the answer shows in the tray of the page with no reload.
 --addressed vN says that version N has the change: the thread becomes addressed. resolve ends a thread. Only a person
@@ -1243,13 +1248,19 @@ func (c *cli) artifactComment(ctx context.Context, args []string) error {
 // commentStates are the states that `comment ls --state` takes.
 var commentStates = []string{"pending", "open", "addressed", "resolved"}
 
-// artifactCommentLs runs `oversire artifact comment ls <id|name> [--state S] [--version N] [--json]`: each thread of
-// the artifact on a line, and each reply under its thread.
+// artifactCommentLs runs `oversire artifact comment ls <id|name> [--state S] [--version N] [--in vN] [--json]`: each thread
+// of the artifact on a line, and each reply under its thread. --version keeps the threads that start at that version.
+// --in takes the version of the anchor status; with no --in, it is the latest version.
 func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact comment ls")
 	state := f.fs.String("state", "", "the state of the comments: pending, open, addressed or resolved")
 	version := f.fs.Int("version", 0, "one saved version; the default is each version")
+	in := f.fs.String("in", "", "the saved version of the anchor status of each thread: v5 or 5; the default is the latest")
 	pos, err := f.parse(args)
+	n := 0
+	if err == nil && *in != "" {
+		n, err = artifactVersion(*in)
+	}
 	if err != nil || len(pos) != 1 || (*state != "" && !slices.Contains(commentStates, *state)) || *version < 0 {
 		return f.usage(artifactUsage, err)
 	}
@@ -1257,9 +1268,15 @@ func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	page, err := d.ArtifactComments(ctx, pos[0], *state, *version)
+	page, err := d.ArtifactComments(ctx, pos[0], *state, *version, n)
 	if err != nil {
 		return artifactErr(err)
+	}
+	// With no --in, the daemon used the latest version. Each match names that version.
+	for _, com := range page.Comments {
+		if m := com.Match; m != nil && m.Version > n {
+			n = m.Version
+		}
 	}
 	if *f.json {
 		return c.ciJSON(page)
@@ -1269,18 +1286,45 @@ func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATE\tVERSION\tPLACE\tAUTHOR\tTEXT")
+	fmt.Fprintln(tw, "ID\tSTATE\tVERSION\tANCHOR\tPLACE\tAUTHOR\tTEXT")
 	for _, root := range page.Comments {
 		if root.ParentID == "" {
-			fmt.Fprintf(tw, "%s\t%s\tv%d\t%s\t%s\t%s\n", root.ID, root.State, root.Version, commentPlace(root.Anchor), root.Author, commentLine(root.Text))
+			fmt.Fprintf(tw, "%s\t%s\tfrom v%d\t%s\t%s\t%s\t%s\n", root.ID, root.State, root.Version, anchorStatus(root, n), commentPlace(root.Anchor), root.Author, commentLine(root.Text))
 		}
 		for _, reply := range page.Comments {
 			if reply.ParentID == root.ID {
-				fmt.Fprintf(tw, "  %s\t%s\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, commentLine(reply.Text))
+				fmt.Fprintf(tw, "  %s\t%s\t\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, commentLine(reply.Text))
 			}
 		}
 	}
 	return tw.Flush()
+}
+
+// anchorStatus says where the anchor of a thread is in version in, from the match that the daemon stored: same,
+// changed with its changes, not in vN, or checking while a page must find the place. A thread with no match is same
+// at its own version, checking before in, and later after in. With no match and no version, it says nothing.
+func anchorStatus(com artifacts.Comment, in int) string {
+	if m := com.Match; m != nil {
+		in = m.Version
+		switch m.Status {
+		case artifacts.AnchorChanged:
+			return string(m.Status) + " (" + strings.Join(m.Changes, ", ") + ")"
+		case artifacts.AnchorMissing:
+			return fmt.Sprintf("not in v%d", in)
+		case artifacts.AnchorPending:
+			return "checking"
+		}
+		return "same"
+	}
+	switch {
+	case in == 0:
+		return ""
+	case com.Version > in:
+		return "later"
+	case com.Version < in:
+		return "checking"
+	}
+	return "same"
 }
 
 // commentLine gives the first line of the text of a comment, cut at 80 characters.
@@ -1657,13 +1701,17 @@ func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in wir
 }
 
 // ArtifactComments gets GET /v1/artifacts/{id}/comments. A state and a version filter the comments; empty takes all.
-func (d daemonClient) ArtifactComments(ctx context.Context, ref, state string, version int) (artifacts.CommentsListResult, error) {
+// in names the version of the anchor status of each thread; 0 is the latest version on the daemon.
+func (d daemonClient) ArtifactComments(ctx context.Context, ref, state string, version, in int) (artifacts.CommentsListResult, error) {
 	q := url.Values{}
 	if state != "" {
 		q.Set("state", state)
 	}
 	if version > 0 {
 		q.Set("version", strconv.Itoa(version))
+	}
+	if in > 0 {
+		q.Set("in", strconv.Itoa(in))
 	}
 	path := "/v1/artifacts/" + url.PathEscape(ref) + "/comments"
 	if len(q) > 0 {

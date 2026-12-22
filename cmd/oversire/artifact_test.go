@@ -1758,7 +1758,7 @@ func TestArtifactCommentCommands(t *testing.T) {
 	if calls[0] != "GET /v1/artifacts/ui-preview/comments?state=open&version=4 agent= " {
 		t.Fatalf("call %q", calls[0])
 	}
-	want := squashSpaces("ID STATE VERSION PLACE AUTHOR TEXT\nc12 open v4 Element · button “Get started” Fritz This button is too close\n  c15 open claude s1 Moved it.\n")
+	want := squashSpaces("ID STATE VERSION ANCHOR PLACE AUTHOR TEXT\nc12 open from v4 Element · button “Get started” Fritz This button is too close\n  c15 open claude s1 Moved it.\n")
 	if got := squashSpaces(out.String()); got != want {
 		t.Fatalf("ls:\n%s\nwant:\n%s", got, want)
 	}
@@ -1832,5 +1832,73 @@ func TestArtifactCommentResolveAgent(t *testing.T) {
 	var e *exitError
 	if err == nil || err.Error() != "only a person resolves a comment" || errors.As(err, &e) || agent != "claude s1" {
 		t.Fatalf("the resolve of an agent gave %v (agent %q)", err, agent)
+	}
+}
+
+// commentListIn is the answer of the list route in the test of --in: two threads of v1 with their match in v2, the
+// reply of the second one, a thread of v2 and a thread of v3.
+const commentListIn = `{"comments":[
+{"id":"c1","artifact_id":"ui-preview-7k2q","version":1,"anchor":{"element":{"oid":"a","tag":"button","text":"Alpha"}},"text":"Gone","author_kind":"agent","author":"claude","state":"open","orphaned":true,"revision":1,"match":{"version":2,"status":"missing","check":"source"},"created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z"},
+{"id":"c2","artifact_id":"ui-preview-7k2q","version":1,"anchor":{"element":{"oid":"b","tag":"button","text":"Beta"}},"text":"Change","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"match":{"version":2,"status":"changed","changes":["text"],"check":"layout"},"created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z"},
+{"id":"c3","artifact_id":"ui-preview-7k2q","version":1,"parent_id":"c2","anchor":{"element":{"oid":"b","tag":"button","text":"Beta"}},"text":"Reply","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"created_at":"2026-12-21T10:05:00Z","updated_at":"2026-12-21T10:05:00Z"},
+{"id":"c4","artifact_id":"ui-preview-7k2q","version":2,"anchor":{"element":{"oid":"c","tag":"button","text":"Gamma"}},"text":"New","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"created_at":"2026-12-21T10:06:00Z","updated_at":"2026-12-21T10:06:00Z"},
+{"id":"c5","artifact_id":"ui-preview-7k2q","version":3,"anchor":{"element":{"oid":"d","tag":"button","text":"Delta"}},"text":"Later","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"created_at":"2026-12-21T10:07:00Z","updated_at":"2026-12-21T10:07:00Z"}]}`
+
+// commentListV1 is the threads of v1 with their match in v3.
+const commentListV1 = `{"comments":[
+{"id":"c1","artifact_id":"ui-preview-7k2q","version":1,"anchor":{"element":{"oid":"a","tag":"button","text":"Alpha"}},"text":"Gone","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"match":{"version":3,"status":"same","check":"layout"},"created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z"},
+{"id":"c2","artifact_id":"ui-preview-7k2q","version":1,"anchor":{"element":{"oid":"b","tag":"button","text":"Beta"}},"text":"Change","author_kind":"agent","author":"claude","state":"open","orphaned":false,"revision":1,"match":{"version":3,"status":"changed","changes":["text"],"check":"source"},"created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z"}]}`
+
+// TestArtifactCommentLsIn: --in sends the version of the anchor status and prints, on each thread, the tag of its
+// version and the status. With no --in, the daemon gives the status in the latest version. --version and --in combine.
+func TestArtifactCommentLsIn(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var calls []string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.RequestURI())
+		if r.URL.Query().Get("version") == "1" {
+			_, _ = w.Write([]byte(commentListV1))
+			return
+		}
+		_, _ = w.Write([]byte(commentListIn))
+	}))
+	for _, tc := range []struct {
+		name string
+		args []string
+		call string
+		want string
+	}{
+		{"in", []string{"--in", "v2"}, "/v1/artifacts/ui-preview/comments?in=2", squashSpaces("ID STATE VERSION ANCHOR PLACE AUTHOR TEXT\n" +
+			"c1 open from v1 not in v2 Element · button “Alpha” claude Gone\n" +
+			"c2 open from v1 changed (text) Element · button “Beta” claude Change\n  c3 open claude Reply\n" +
+			"c4 open from v2 same Element · button “Gamma” claude New\n" +
+			"c5 open from v3 later Element · button “Delta” claude Later\n")},
+		{"the latest version", nil, "/v1/artifacts/ui-preview/comments", squashSpaces("ID STATE VERSION ANCHOR PLACE AUTHOR TEXT\n" +
+			"c1 open from v1 not in v2 Element · button “Alpha” claude Gone\n" +
+			"c2 open from v1 changed (text) Element · button “Beta” claude Change\n  c3 open claude Reply\n" +
+			"c4 open from v2 same Element · button “Gamma” claude New\n" +
+			"c5 open from v3 later Element · button “Delta” claude Later\n")},
+		{"version and in", []string{"--version", "1", "--in", "3"}, "/v1/artifacts/ui-preview/comments?in=3&version=1", squashSpaces("ID STATE VERSION ANCHOR PLACE AUTHOR TEXT\n" +
+			"c1 open from v1 same Element · button “Alpha” claude Gone\n" +
+			"c2 open from v1 changed (text) Element · button “Beta” claude Change\n")},
+	} {
+		out.Reset()
+		if err := c.artifact(context.Background(), append([]string{"comment", "ls", "ui-preview"}, tc.args...)); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := squashSpaces(out.String()); got != tc.want || calls[len(calls)-1] != tc.call {
+			t.Errorf("%s:\n%s\nwant:\n%s\ncall %q, want %q", tc.name, got, tc.want, calls[len(calls)-1], tc.call)
+		}
+	}
+	// --in takes v5 or 5, and a bad value is a usage error with no call.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"comment", "ls", "ui-preview", "--in", "5"}); err != nil || calls[len(calls)-1] != "/v1/artifacts/ui-preview/comments?in=5" {
+		t.Fatalf("5 gave %v, call %q", err, calls[len(calls)-1])
+	}
+	c, _, _ = testCLI(t, "")
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+	var e *exitError
+	if err := c.artifact(context.Background(), []string{"comment", "ls", "ui-preview", "--in", "x"}); !errors.As(err, &e) || e.code != 2 {
+		t.Errorf("a bad --in gave %v", err)
 	}
 }

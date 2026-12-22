@@ -310,8 +310,8 @@ Usage:
                                                        link an artifact to tickets, or remove the links
   oversire artifact session <id|name> [--here | --set S | --clear] [--json]
                                                        show the link of the artifact to an agent session, or change it
-  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--json]
-                                                       list the comment threads of an artifact with their replies
+  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
+                                                       list the comment threads of an artifact with their replies, and where each anchor is in a newer version
   oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
                                                        add a comment on an element of a saved version: open from an agent, pending from a person
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
