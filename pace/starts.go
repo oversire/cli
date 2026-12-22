@@ -35,7 +35,6 @@ type Starts struct {
 	home     HomeFinder
 	client   *http.Client
 	events   Events
-	machine  func() string
 	clock    func() time.Time
 }
 
@@ -44,7 +43,7 @@ func NewStarts(accounts StartAccounts, book *Book, home HomeFinder, client *http
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &Starts{accounts: accounts, book: book, home: home, client: client, events: events, machine: book.machine, clock: book.clock}
+	return &Starts{accounts: accounts, book: book, home: home, client: client, events: events, clock: book.clock}
 }
 
 // Hold gives why the pace holds a new start of the item on the harness, and true. False: the start can go.
