@@ -309,6 +309,7 @@ func TestStableLinkAfterMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = comments.Close() })
 	host, store, err := NewHost(root, HostParts{Comments: comments})
 	if err != nil {
 		t.Fatal(err)

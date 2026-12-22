@@ -689,7 +689,7 @@ func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
 	if err := os.WriteFile(prompt, []byte("# OVERSIRE-1068 Map canvas\n\nDraw the map.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run.Tickets[0].State, run.Tickets[0].Group = wire.WorkerStarting, "/w/.wt/oversire-1068"
+	run.Tickets[0].State, run.Tickets[0].Group = wire.WorkerStarting, filepath.Join(run.Files, ".wt", "oversire-1068")
 	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
 	rec.answer = func(w http.ResponseWriter, x call) bool {
 		switch {
@@ -715,15 +715,9 @@ func TestWorkerStartWithRunUsesThePromptAndBinds(t *testing.T) {
 	if err := c.worker(ctx, []string{"start", "OVERSIRE-1068", "--harness", "codex", "--session", "ov1", "--run", "r-4a44bd"}); err != nil {
 		t.Fatal(err)
 	}
-	// With --harness, the agent of the run stays unused: no account. A group that is not absolute on this OS
-	// (no drive letter on Windows) goes to the daemon as an absolute path.
+	// With --harness, the agent of the run stays unused: no account.
 	got := rec.one(t, "/v1/workers")
 	group := run.Tickets[0].Group
-	if !filepath.IsAbs(group) {
-		if abs, err := filepath.Abs(group); err == nil {
-			group = abs
-		}
-	}
 	if got.Body["dir"] != group || got.Body["plan"] != "# OVERSIRE-1068 Map canvas\n\nDraw the map.\n" || got.Body["run"] != "r-4a44bd" || got.Body["account"] != nil {
 		t.Fatalf("%+v", got)
 	}

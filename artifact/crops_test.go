@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +68,15 @@ func crop(t *testing.T, e *env, id string) artifacts.CommentCrop {
 		return got.State != artifacts.CropQueued
 	})
 	return got
+}
+
+// awaitNoSnapshot waits until the copy of the DOM of the comment is gone. It goes just after the crop is ready.
+func awaitNoSnapshot(t *testing.T, e *env, com artifacts.Comment) {
+	t.Helper()
+	await(t, func() bool {
+		_, err := os.Stat(e.svc.crops.file(com.ArtifactID, com.ID, snapshotExt))
+		return os.IsNotExist(err)
+	})
 }
 
 // addComment adds a comment with the anchor a on v1 of the artifact name, from the owner page.
@@ -153,7 +163,7 @@ func TestCropQueuedAtAdd(t *testing.T) {
 		px(img, 47, 47) != markEdge || px(img, 96, 60) != (color.NRGBA{}) {
 		t.Fatalf("picture %v: the outline is not at the box", img.Bounds())
 	}
-	if info, err := os.Stat(e.svc.crops.file(com.ArtifactID, com.ID, cropExt)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(e.svc.crops.file(com.ArtifactID, com.ID, cropExt)); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v %v", info, err)
 	}
 	shot := r.shot(0)
@@ -389,6 +399,7 @@ func TestCropResumeAfterRestart(t *testing.T) {
 	if len(r.loaded()) > 0 {
 		t.Fatal("a crop rendered with no worker")
 	}
+	e.svc.crops = newCrops(e.svc.crops.dir, e.svc)
 	e.runCrops(t)
 	if got := crop(t, e, com.ID); got.State != artifacts.CropReady || len(r.loaded()) != 1 {
 		t.Fatalf("crop %+v urls %q", got, r.loaded())
@@ -410,9 +421,7 @@ func TestCropDroppedWithComment(t *testing.T) {
 	e.runCrops(t)
 	crop(t, e, two.ID)
 	cropPNG(t, e, two)
-	if _, err := os.Stat(e.svc.crops.file(rec.ID, two.ID, snapshotExt)); !os.IsNotExist(err) {
-		t.Fatalf("the copy of the DOM stays after the render: %v", err)
-	}
+	awaitNoSnapshot(t, e, two)
 	for _, id := range []string{one.ID, two.ID} {
 		if w := post(t, e, "/artifacts/"+rec.LinkToken+"/comments/"+id+"/delete", ""); w.Code != http.StatusNoContent {
 			t.Fatalf("the delete of %s: %d %s", id, w.Code, w.Body)

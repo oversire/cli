@@ -178,6 +178,8 @@ func TestSubmittedRuntimeSends(t *testing.T) {
 	if ses.ID != "pane-1" {
 		t.Fatalf("the text went to %q", ses.ID)
 	}
+	// The row comes just after the state of the batch.
+	await(t, func() bool { return len(e.events.of(wire.KindArtifactFeedbackDelivered)) > 0 })
 	rows := e.events.of(wire.KindArtifactFeedbackDelivered)
 	if len(rows) != 1 || rows[0].ID != "artifact:"+rec.ID+":feedback.delivered:b1" || rows[0].ActorType != wire.ActorSystem || rows[0].Actor != "daemon" ||
 		rows[0].Via != "runtime" || rows[0].Session != "pane-1" || rows[0].Item != "ACME-142" ||

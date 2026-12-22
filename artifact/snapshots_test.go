@@ -50,8 +50,16 @@ func TestCropSnapshotRendered(t *testing.T) {
 	e := newEnv(t, 0)
 	r := &fetchRenderer{load: e.loader()}
 	e.svc.renderer = r
-	rec := putPage(t, e, "one")
-	e.runCrops(t)
+	putPage(t, e, "one")
+	// The worker starts when the comment is saved and its copy is not on the disk yet.
+	saved := e.comments.onChange
+	e.comments.onChange = func(ch CommentChange) {
+		if ch.Op == opAdded {
+			e.runCrops(t)
+			time.Sleep(50 * time.Millisecond)
+		}
+		saved(ch)
+	}
 	com := addComment(t, e, "one", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: elementOf(buttonBox),
 		Snapshot: &artifacts.DOMSnapshot{HTML: snapHTML, Viewport: artifacts.Size{W: 900, H: 600}}})
 	if got := crop(t, e, com.ID); got.State != artifacts.CropReady {
@@ -71,9 +79,7 @@ func TestCropSnapshotRendered(t *testing.T) {
 	if again := e.loader()(httptest.NewRequest(http.MethodGet, urls[0], nil)); again.Code != http.StatusNotFound {
 		t.Fatalf("a key opened its copy twice: %d", again.Code)
 	}
-	if _, err := os.Stat(e.svc.crops.file(rec.ID, com.ID, snapshotExt)); !os.IsNotExist(err) {
-		t.Fatalf("the copy of the DOM stays after the render: %v", err)
-	}
+	awaitNoSnapshot(t, e, com)
 	if shot := r.shot(0); shot.Width != 900 {
 		t.Fatalf("the shot has the width %d, want the viewport", shot.Width)
 	}

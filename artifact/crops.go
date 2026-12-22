@@ -67,7 +67,10 @@ type crops struct {
 	dir   string
 	svc   *Service
 	queue chan artifacts.Comment
-	mu    sync.Mutex
+	// old are the comments whose crop was queued when the daemon stopped. The list is from before the first add:
+	// a later read can give a new comment whose copy of the DOM is not on the disk yet.
+	old []artifacts.Comment
+	mu  sync.Mutex
 	// waiters are the open calls of wait, for each comment. waiting is the set of the comments in the queue, so
 	// a comment waits there one time.
 	waiters map[string][]chan struct{}
@@ -75,7 +78,8 @@ type crops struct {
 }
 
 func newCrops(dir string, svc *Service) *crops {
-	return &crops{dir: dir, svc: svc, queue: make(chan artifacts.Comment, cropQueueMost), waiters: map[string][]chan struct{}{},
+	old, _ := svc.comments.Queued(context.Background())
+	return &crops{dir: dir, svc: svc, old: old, queue: make(chan artifacts.Comment, cropQueueMost), waiters: map[string][]chan struct{}{},
 		waiting: map[string]struct{}{}}
 }
 
@@ -134,10 +138,8 @@ func (c *crops) forget(id string) {
 // in the queue again whose crop was queued when the daemon stopped. One crop renders at a time.
 // It ends with ctx.
 func (c *crops) Run(ctx context.Context) error {
-	if queued, err := c.svc.comments.Queued(ctx); err == nil {
-		for _, com := range queued {
-			c.push(com)
-		}
+	for _, com := range c.old {
+		c.push(com)
 	}
 	for {
 		select {

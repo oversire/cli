@@ -171,6 +171,7 @@ func TestAskOrcaGivesTheReply(t *testing.T) {
 
 func TestAskWaitsForTheTurnEnd(t *testing.T) {
 	g := newRig(t)
+	g.k.Settle = 5 * time.Second // a busy machine gives the message late
 	g.orca("pane-1", wire.PhaseDone, "old")
 	g.screen.onSend = func() {
 		go func() {

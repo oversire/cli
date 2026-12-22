@@ -209,6 +209,7 @@ func TestArtifactFeedbackShow(t *testing.T) {
 func TestArtifactFeedbackShowCrops(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir) // Windows
 	c, out, _ := testCLI(t, "")
 	var calls []string
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
