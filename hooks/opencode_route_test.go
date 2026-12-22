@@ -165,7 +165,7 @@ func TestIngestOpenCodeHeldExpires(t *testing.T) {
 		t.Fatal("cli:S9 booked before the hold ended")
 	}
 	now = now.Add(31 * time.Second)
-	g.flushHeld(now)
+	g.flushHeld(context.Background(), now)
 	cli, ok := book.Get("cli:S9")
 	if !ok || cli.Runtime != wire.RuntimeCLI || cli.HarnessSession != "S9" || cli.State != wire.PhaseWorking {
 		t.Fatalf("cli:S9 %+v %v", cli, ok)
@@ -211,11 +211,11 @@ func TestIngestOpenCodeSpooledCallNotExpired(t *testing.T) {
 	if _, ok := book.Get("cli:S9"); ok {
 		t.Fatal("the spooled call was not held")
 	}
-	g.flushHeld(old.Add(heldFor + time.Second))
+	g.flushHeld(context.Background(), old.Add(heldFor+time.Second))
 	if _, ok := book.Get("cli:S9"); ok {
 		t.Fatal("the spooled call expired at its old time")
 	}
-	g.flushHeld(now.Add(heldFor + time.Second))
+	g.flushHeld(context.Background(), now.Add(heldFor+time.Second))
 	if cli, ok := book.Get("cli:S9"); !ok || cli.Runtime != wire.RuntimeCLI || cli.HarnessSession != "S9" {
 		t.Fatalf("cli:S9 %+v %v", cli, ok)
 	}

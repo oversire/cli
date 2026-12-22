@@ -79,7 +79,11 @@ func newRecorder(add EventAdder) *recorder {
 }
 
 // record makes the rows of one hook call. reason is the session reason after the call (the book patch).
+// The feedback calls of the plugin are polls, not session events.
 func (r *recorder) record(ev Event, p payload, session string, reason wire.SessionReason) {
+	if ev.Name == FeedbackPending || ev.Name == FeedbackSettled {
+		return
+	}
 	r.mu.Lock()
 	rows, spans := r.rows(ev, p, session, reason)
 	r.mu.Unlock()

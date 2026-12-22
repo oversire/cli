@@ -48,12 +48,26 @@ type Answerer interface {
 	Answer(ev Event) wire.HookAnswer
 }
 
+// FeedCall is a hook call that can take a text. Session is the book id.
+type FeedCall struct {
+	Harness, Event, Session, HarnessSession string
+	Confirm                                 bool
+}
+
+// Inbox has a text for a session. Take gives the oldest queued text and claims it: delivered at once, or sending
+// when c.Confirm. Settle ends a sending claim.
+type Inbox interface {
+	Take(ctx context.Context, c FeedCall) (FeedItem, bool)
+	Settle(ctx context.Context, harnessSession, batch string, ok bool, reason string)
+}
+
 // Ingest turns hook calls into patches of the session book. It implements server.HookSink.
 type Ingest struct {
 	book      *sessions.Book
 	questions QuestionSink
 	sinks     []QuestionSink
 	answerer  Answerer
+	inbox     Inbox
 	ownPrompt func(session, prompt string) bool
 	byName    map[string]Harness
 	clock     func() time.Time
@@ -140,6 +154,12 @@ func (g *Ingest) WithAnswerer(a Answerer) *Ingest {
 	return g
 }
 
+// WithInbox sets the inbox of the texts that the hooks give to the agents. nil turns it off.
+func (g *Ingest) WithInbox(in Inbox) *Ingest {
+	g.inbox = in
+	return g
+}
+
 // WithPromptSource sets the check for a prompt that the daemon typed. The recorder writes no prompt row for it.
 // It stays set when WithEvents runs again.
 func (g *Ingest) WithPromptSource(f func(session, prompt string) bool) *Ingest {
@@ -153,8 +173,30 @@ func (g *Ingest) WithClock(c func() time.Time) *Ingest {
 	return g
 }
 
-func (g *Ingest) Ingest(_ context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
-	return g.apply(harness, call, g.clock(), false)
+// Ingest applies one hook call, then asks the inbox for a text that the hook gives to the agent. Only Ingest asks:
+// a held or spooled call takes no text.
+func (g *Ingest) Ingest(ctx context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
+	ans, err := g.apply(ctx, harness, call, g.clock(), false)
+	if err != nil || g.inbox == nil || call.Env.OversireSession != "" {
+		return ans, err
+	}
+	p := readPayload(call.Payload)
+	f, ok := g.byName[harness].(Feeding)
+	if !ok {
+		return ans, nil
+	}
+	feeds, confirms := f.Feeds(p.HookEventName)
+	if !feeds {
+		return ans, nil
+	}
+	it, ok := g.inbox.Take(ctx, FeedCall{Harness: harness, Event: p.HookEventName, Session: BookID(call.Env, p.SessionID),
+		HarnessSession: p.SessionID, Confirm: confirms})
+	if !ok {
+		return ans, nil
+	}
+	feed := f.Feed(p.HookEventName, it, p.SessionID)
+	ans.Decision, ans.Reason, ans.HookSpecificOutput, ans.Feedback = feed.Decision, feed.Reason, feed.HookSpecificOutput, feed.Feedback
+	return ans, nil
 }
 
 // Transcript gives the last transcript_path of a session, or "".
@@ -164,11 +206,11 @@ func (g *Ingest) Transcript(session string) string {
 	return g.transcripts[session]
 }
 
-func (g *Ingest) apply(harness string, call server.HookCall, at time.Time, replay bool) (wire.HookAnswer, error) {
+func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall, at time.Time, replay bool) (wire.HookAnswer, error) {
 	env, payload := call.Env, call.Payload
 	if isOpenCode(harness) && json.Valid(payload) {
 		if p := readPayload(payload); p.HookEventName == PaneSession {
-			g.bind(harness, env, p.SessionID)
+			g.bind(ctx, harness, env, p.SessionID)
 			return wire.HookAnswer{}, nil
 		}
 	}
@@ -193,7 +235,7 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time, repla
 	ev := Event{Harness: harness, Name: p.HookEventName, Payload: json.RawMessage(payload), Env: env, At: at, Redirected: call.Redirected, Redirect: redirect, Approval: call.Approval}
 	patch, ok := h.Map(ev)
 	if isOpenCode(harness) {
-		if held := g.route(harness, call, p, &patch, at, replay); held {
+		if held := g.route(ctx, harness, call, p, &patch, at, replay); held {
 			return wire.HookAnswer{}, nil
 		}
 	}
@@ -208,6 +250,11 @@ func (g *Ingest) apply(harness string, call server.HookCall, at time.Time, repla
 		case LimitPending, LimitResume, LimitResumed:
 			for _, s := range g.sinks {
 				s.OnHook(ev)
+			}
+		case FeedbackSettled:
+			// A spooled or held confirm still counts.
+			if g.inbox != nil {
+				g.inbox.Settle(ctx, p.SessionID, p.Batch, p.OK, p.Error)
 			}
 		}
 		return g.answer(ev), nil
@@ -272,7 +319,7 @@ func (g *Ingest) remapCLI(harness string, call server.HookCall, p payload, at ti
 }
 
 // route picks the book entry of an OpenCode hook call by its session id, and holds calls that wait for a pane bind.
-func (g *Ingest) route(harness string, call server.HookCall, p payload, patch *sessions.Patch, at time.Time, replay bool) (held bool) {
+func (g *Ingest) route(ctx context.Context, harness string, call server.HookCall, p payload, patch *sessions.Patch, at time.Time, replay bool) (held bool) {
 	session := p.SessionID
 	if session == "" {
 		return false
@@ -338,7 +385,7 @@ func (g *Ingest) route(harness string, call server.HookCall, p payload, patch *s
 			return true
 		}
 		g.bindMu.Unlock()
-		g.drain(expireID)
+		g.drain(ctx, expireID)
 	}
 }
 
@@ -388,7 +435,7 @@ func (g *Ingest) markUnboundLocked(id string, now time.Time) {
 	}
 }
 
-func (g *Ingest) bind(harness string, env wire.HookEnv, session string) {
+func (g *Ingest) bind(ctx context.Context, harness string, env wire.HookEnv, session string) {
 	if env.PaneKey == "" || session == "" {
 		return
 	}
@@ -415,10 +462,10 @@ func (g *Ingest) bind(harness string, env wire.HookEnv, session string) {
 		gr.replaying = true
 	}
 	g.bindMu.Unlock()
-	g.drain(session)
+	g.drain(ctx, session)
 }
 
-func (g *Ingest) drain(session string) {
+func (g *Ingest) drain(ctx context.Context, session string) {
 	for {
 		g.bindMu.Lock()
 		gr := g.held[session]
@@ -439,12 +486,12 @@ func (g *Ingest) drain(session string) {
 			if toCLI {
 				hc.call.Env = clearOrcaEnv(hc.call.Env)
 			}
-			_, _ = g.apply(hc.harness, hc.call, hc.at, true)
+			_, _ = g.apply(ctx, hc.harness, hc.call, hc.at, true)
 		}
 	}
 }
 
-func (g *Ingest) flushHeld(now time.Time) {
+func (g *Ingest) flushHeld(ctx context.Context, now time.Time) {
 	g.bindMu.Lock()
 	var marked []string
 	for id, gr := range g.held {
@@ -464,7 +511,7 @@ func (g *Ingest) flushHeld(now time.Time) {
 	}
 	g.bindMu.Unlock()
 	for _, id := range marked {
-		g.drain(id)
+		g.drain(ctx, id)
 	}
 }
 
@@ -476,7 +523,7 @@ func (g *Ingest) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-			g.flushHeld(g.clock())
+			g.flushHeld(ctx, g.clock())
 		}
 	}
 }
@@ -546,7 +593,7 @@ func (g *Ingest) DrainSpool(path string) error {
 		if l.At.IsZero() {
 			l.At = g.clock()
 		}
-		_, _ = g.apply(l.Harness, l.HookCall, l.At, false)
+		_, _ = g.apply(context.Background(), l.Harness, l.HookCall, l.At, false)
 	}
 	err = sc.Err()
 	f.Close()
