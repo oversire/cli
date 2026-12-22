@@ -108,6 +108,7 @@ type Service struct {
 	commentHub  *commentHub
 	crops       *crops
 	snapshots   *snapshots
+	reanchor    *reanchorer
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -180,6 +181,7 @@ func NewService(d Deps) (*Service, error) {
 	s.comments.doc = s.isDoc
 	s.crops = newCrops(filepath.Join(d.Root, "crops"), s)
 	s.snapshots = &snapshots{byKey: map[string]snapshotEntry{}, now: s.now}
+	s.reanchor = newReanchorer(d.Comments, s.Bundle, s.versionNumbers, s.anchorsChanged)
 	s.links.waits = s.feedback.present
 	// The export checks and builds with the elements of the host. A library that does not open
 	// leaves the export without it, as the put does.
@@ -439,6 +441,7 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	s.changed(rec)
 	if !unchanged {
 		s.pushTimeline(rec)
+		s.reanchor.Kick(rec.ID)
 	}
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: n, Next: next, Warnings: rep.Warnings, Unchanged: unchanged, SessionLink: note}, nil
 }
@@ -670,19 +673,23 @@ func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 	return os.WriteFile(s.targetsPath, raw, 0o600)
 }
 
-// Comments gives the comments of an artifact (an id or a unique name), of one version with
-// version 1 or more, and in one state. The answer also holds the batches of the artifact that have open
-// comments, oldest first, with their delivery. Errors: NotFound for an unknown artifact or version.
-func (s *Service) Comments(ref string, state artifacts.CommentState, version int) (artifacts.CommentsListResult, error) {
+// Comments gives the comments of an artifact (an id or a unique name): of one origin version with Version 1 or
+// more, in one state with State, or the threads of each version, newest first, with AllVersions. Each root gets its
+// match in version in: where its anchor is in that version. in 0 is the latest version. The answer also holds the
+// batches of the artifact that have open comments, oldest first, with their delivery. Errors: NotFound for an unknown
+// artifact or version.
+func (s *Service) Comments(ref string, args artifacts.CommentsListArgs, in int) (artifacts.CommentsListResult, error) {
 	rec, ok := s.book.Resolve(ref)
 	if !ok {
 		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
 	}
-	if version != 0 && !hasVersion(rec, version) {
-		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No version %d of %s.", version, rec.Name)
+	for _, n := range []int{args.Version, in} {
+		if n != 0 && !hasVersion(rec, n) {
+			return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No version %d of %s.", n, rec.Name)
+		}
 	}
 	ctx := context.Background()
-	list, err := s.comments.List(ctx, rec.ID, version, artifacts.CommentsListArgs{State: state})
+	list, err := s.comments.listIn(ctx, rec.ID, args.Version, args, cmp.Or(in, latestVersion(rec)))
 	if err != nil {
 		return artifacts.CommentsListResult{}, err
 	}
@@ -766,6 +773,10 @@ func (s *Service) CommentChanged(ch CommentChange) {
 		return
 	}
 	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
+	if ch.Op == opAdded || ch.Op == opSubmitted {
+		// A new thread, or one that opens again, gets its match in each newer version.
+		s.reanchor.Kick(rec.ID)
+	}
 	switch ch.Op {
 	case opEdited:
 		return
@@ -835,6 +846,26 @@ func (s *Service) delivered(ctx context.Context, rec Record, ch CommentChange) {
 			map[string]any{"id": rec.ID, "name": rec.Name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "path": d.Path}, b.ID)
 	}
 	s.changed(rec)
+}
+
+// versionNumbers gives the saved versions of the artifact id, oldest first.
+func (s *Service) versionNumbers(id string) []int {
+	rec, ok := s.book.Get(id)
+	if !ok {
+		return nil
+	}
+	out := make([]int, 0, len(rec.Versions))
+	for _, v := range rec.Versions {
+		out = append(out, v.N)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// anchorsChanged tells each open tray of the artifact id to read the list again: the daemon found the anchors of
+// its comments in a newer version, or a page measured their boxes. The frame names the artifact only.
+func (s *Service) anchorsChanged(id string) {
+	s.commentHub.publish(id, artifacts.CommentChange{ArtifactID: id})
 }
 
 // linkTicket writes the link of an artifact and a target on the ticket. One link for each

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -81,24 +82,40 @@ func (h *commentHub) serve(w http.ResponseWriter, r *http.Request, id string) {
 	}
 }
 
-// commentsRoute answers GET /v1/artifacts/{id}/comments?state=&version=: the comments of the
-// artifact (an id or a name), of one version with version, in one state with state.
+// queryVersions reads each version of the query of a route by its key, in order. An absent key gives 0. Errors:
+// Refuse Invalid for a value that is not a number from 1.
+func queryVersions(q url.Values, keys ...string) ([]int, error) {
+	ns := make([]int, len(keys))
+	for i, key := range keys {
+		raw := q.Get(key)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return nil, server.Refuse(server.Invalid, "The %s %q is not a number from 1.", key, raw)
+		}
+		ns[i] = n
+	}
+	return ns, nil
+}
+
+// commentsRoute answers GET /v1/artifacts/{id}/comments?state=&version=&in=: the comments of the
+// artifact (an id or a name), of one origin version with version, in one state with state. in is
+// the version of the match of each root; absent is the latest version.
 func (s *Service) commentsRoute(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	state := artifacts.CommentState(q.Get("state"))
-	version := 0
-	if raw := q.Get("version"); raw != "" {
-		var err error
-		if version, err = strconv.Atoi(raw); err != nil || version < 1 {
-			server.Fail(w, server.Refuse(server.Invalid, "The version %q is not a number from 1.", raw))
-			return
-		}
+	ns, err := queryVersions(q, "version", "in")
+	if err != nil {
+		server.Fail(w, err)
+		return
 	}
 	if state != "" && !state.Valid() {
 		server.Fail(w, server.Refuse(server.Invalid, "The state %q is not one of pending, open, sent, addressed or resolved.", state))
 		return
 	}
-	out, err := s.Comments(r.PathValue("id"), state, version)
+	out, err := s.Comments(r.PathValue("id"), artifacts.CommentsListArgs{Version: ns[0], State: state}, ns[1])
 	if err != nil {
 		server.Fail(w, err)
 		return
@@ -158,20 +175,68 @@ func (s *Service) webActor() Actor {
 }
 
 // webCommentsRoute answers GET /artifacts/{token}/comments: each comment of the artifact for the
-// tray of its owner page. The link token is the right to read the comments, as it is the right
-// to see the page. An error is {error: {code, message}}.
+// tray of its owner page. all_versions=1 gives the threads of each version, newest first. in is the
+// version that the page shows, for the match of each root; absent is the latest version. The link
+// token is the right to read the comments, as it is the right to see the page. An error is
+// {error: {code, message}}.
 func (s *Service) webCommentsRoute(w http.ResponseWriter, r *http.Request) {
 	rec, ok := s.book.ByToken(r.PathValue("token"))
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	list, err := s.comments.List(r.Context(), rec.ID, 0, artifacts.CommentsListArgs{})
+	in, err := queryVersions(r.URL.Query(), "in")
 	if err != nil {
 		writeWebShareError(w, err)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, artifacts.CommentsListResult{Comments: list})
+	out, err := s.Comments(rec.ID, artifacts.CommentsListArgs{AllVersions: r.URL.Query().Get("all_versions") == "1"}, in[0])
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, out)
+}
+
+// maxAnchoredBody is the most bytes of the body of the reports of a page, and maxReports the most
+// reports of one body.
+const (
+	maxAnchoredBody = 64 << 10
+	maxReports      = 200
+)
+
+// webCommentAnchoredRoute answers POST /artifacts/{token}/comments/anchored: the reports of a page on the
+// anchors of its pins, {version, reports}. The daemon keeps the first report of each row, then each open tray
+// reads the list again. It answers {changed: N}. The link token is the right, as for the other web routes.
+// Errors: 404 for an unknown token or version; 400 for a bad body, a report on a comment of another artifact,
+// a status that is not valid, or a version at or before the origin of a comment.
+func (s *Service) webCommentAnchoredRoute(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.book.ByToken(r.PathValue("token"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var in artifacts.CommentsAnchoredArgs
+	if !server.Decode(w, r, maxAnchoredBody, "artifact comment anchored: ", &in) {
+		return
+	}
+	if len(in.Reports) > maxReports {
+		server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("artifact comment anchored: at most %d reports", maxReports))
+		return
+	}
+	if !hasVersion(rec, in.Version) {
+		writeWebShareError(w, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name))
+		return
+	}
+	n, err := s.comments.Anchored(r.Context(), rec.ID, in)
+	if err != nil {
+		writeWebShareError(w, err)
+		return
+	}
+	if n > 0 {
+		s.anchorsChanged(rec.ID)
+	}
+	server.WriteJSON(w, http.StatusOK, map[string]int{"changed": n})
 }
 
 // maxCommentBody is the most bytes of the body of a new comment: its text, its anchor, and a copy of the DOM.

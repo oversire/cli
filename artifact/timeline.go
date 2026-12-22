@@ -247,5 +247,6 @@ func (s *Service) snapshot(ctx context.Context, ref string, by Actor) (wire.Arti
 		map[string]any{"id": rec.ID, "name": rec.Name, "version": v.N, "target": rec.Target, "tier": rec.Tier, "from": "draft", "label": snapshotLabel})
 	s.changed(rec)
 	s.pushTimeline(rec)
+	s.reanchor.Kick(rec.ID)
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: ver.Local}}, nil
 }

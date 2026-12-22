@@ -151,9 +151,11 @@ func (c *crops) Run(ctx context.Context) error {
 
 // work makes the crop of one comment and keeps its state. An error of the crop does not go to
 // the caller: the comment gets no crop, with the reason. The copy of the DOM goes after the
-// render. When the daemon stops, the row stays queued and the next start renders it again.
+// render. When the daemon stops, the row stays queued and the next start renders it again. The
+// comment stays in the set of the queue until the end: a second push of the same comment during
+// the render changes nothing, because that render makes the crop.
 func (c *crops) work(ctx context.Context, com artifacts.Comment) {
-	c.forget(com.ID)
+	defer c.forget(com.ID)
 	crop, err := c.make(ctx, com)
 	if err != nil {
 		if ctx.Err() != nil {
