@@ -1255,15 +1255,21 @@ func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
 	fmt.Fprintln(tw, "ID\tSTATE\tVERSION\tPLACE\tAUTHOR\tTEXT")
 	for _, root := range page.Comments {
 		if root.ParentID == "" {
-			fmt.Fprintf(tw, "%s\t%s\tv%d\t%s\t%s\t%s\n", root.ID, root.State, root.Version, commentPlace(root.Anchor), root.Author, wire.ClipWithEllipsis(root.Text, 80))
+			fmt.Fprintf(tw, "%s\t%s\tv%d\t%s\t%s\t%s\n", root.ID, root.State, root.Version, commentPlace(root.Anchor), root.Author, commentLine(root.Text))
 		}
 		for _, reply := range page.Comments {
 			if reply.ParentID == root.ID {
-				fmt.Fprintf(tw, "  %s\t%s\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, wire.ClipWithEllipsis(reply.Text, 80))
+				fmt.Fprintf(tw, "  %s\t%s\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, commentLine(reply.Text))
 			}
 		}
 	}
 	return tw.Flush()
+}
+
+// commentLine gives the first line of the text of a comment, cut at 80 characters.
+func commentLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return wire.ClipWithEllipsis(line, 80)
 }
 
 // commentPlace names the place of an anchor for a person, as the tray does.

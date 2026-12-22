@@ -1100,7 +1100,8 @@ func TestArtifactPublish(t *testing.T) {
 
 func TestArtifactNoDaemonExitsThree(t *testing.T) {
 	for _, args := range [][]string{{"put", "ACME-142", "."}, {"snapshot", "ui-preview"}, {"ls", "ACME-142"}, {"open", "ui-preview"}, {"publish", "ui-preview"},
-		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}, {"session", "ui-preview"}} {
+		{"link", "ui-preview", "--claude", "9f2c", "--version", "1"}, {"pending"}, {"shared", "ui-preview"}, {"session", "ui-preview"},
+		{"comment", "ls", "ui-preview"}, {"comment", "add", "ui-preview", "a text", "--oid", "cta-start"}, {"comment", "reply", "c12", "a text"}, {"comment", "resolve", "c12"}} {
 		c, _, _ := testCLI(t, "")
 		c.browse = func(string) error { return nil }
 		closedPort(t, c)
@@ -1716,5 +1717,116 @@ func TestArtifactSystemInstallPaired(t *testing.T) {
 	err := c.artifact(context.Background(), []string{"system", "install", "acme-ds", "onboarding-canvas"})
 	if err == nil || err.Error() != "The install writes into a draft on mbp. Run it on mbp." {
 		t.Fatalf("the paired install gave %v", err)
+	}
+}
+
+// commentList is the answer of the list route in the comment tests: one open thread and the answer of an agent.
+const commentList = `{"comments":[{"id":"c12","artifact_id":"ui-preview-7k2q","version":4,"anchor":{"element":{"oid":"cta-start","tag":"button","text":"Get started"}},"text":"This button is too close\nto the form.","author_kind":"user","author":"Fritz","state":"open","batch":"b1","orphaned":false,"revision":2,"created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:01:00Z"},{"id":"c15","artifact_id":"ui-preview-7k2q","version":4,"parent_id":"c12","anchor":{"element":{"oid":"cta-start","tag":"button","text":"Get started"}},"text":"Moved it.","author_kind":"agent","author":"claude s1","state":"open","orphaned":false,"revision":1,"created_at":"2026-12-21T10:05:00Z","updated_at":"2026-12-21T10:05:00Z"}]}`
+
+// TestArtifactCommentCommands: ls sends the filters and prints a line for each thread and for each reply under its
+// thread. add posts the element and the text, with the agent header in an agent session. reply posts the text and the
+// version of --addressed. resolve prints the thread. A bad flag or positional is a usage error with no call.
+func TestArtifactCommentCommands(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var calls []string
+	var added wire.ArtifactCommentNew
+	var replied wire.ArtifactCommentReply
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		calls = append(calls, r.Method+" "+r.URL.RequestURI()+" agent="+r.Header.Get("X-OverSire-Agent")+" "+string(body))
+		switch {
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(commentList))
+		case strings.HasSuffix(r.URL.Path, "/reply"):
+			_ = json.Unmarshal(body, &replied)
+			_, _ = w.Write([]byte(`{"id":"c15","artifact_id":"ui-preview-7k2q","version":4,"parent_id":"c12","text":"Moved it.","author_kind":"agent","author":"claude s1","state":"open","orphaned":false,"revision":1,"addressed":5}`))
+		case strings.HasSuffix(r.URL.Path, "/resolve"):
+			_, _ = w.Write([]byte(`{"id":"c12","artifact_id":"ui-preview-7k2q","version":4,"text":"This button is too close.","author_kind":"user","author":"Fritz","state":"resolved","orphaned":false,"revision":3}`))
+		default:
+			_ = json.Unmarshal(body, &added)
+			_, _ = w.Write([]byte(`{"id":"c16","artifact_id":"ui-preview-7k2q","version":4,"text":"What is this?","author_kind":"agent","author":"claude s1","state":"open","orphaned":false,"revision":1}`))
+		}
+	}))
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+	if err := c.artifact(context.Background(), []string{"comment", "ls", "ui-preview", "--state", "open", "--version", "4"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls[0] != "GET /v1/artifacts/ui-preview/comments?state=open&version=4 agent= " {
+		t.Fatalf("call %q", calls[0])
+	}
+	want := squashSpaces("ID STATE VERSION PLACE AUTHOR TEXT\nc12 open v4 Element · button “Get started” Fritz This button is too close\n  c15 open claude s1 Moved it.\n")
+	if got := squashSpaces(out.String()); got != want {
+		t.Fatalf("ls:\n%s\nwant:\n%s", got, want)
+	}
+	// --json prints the answer of the daemon. An agent session names the agent in the header.
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"comment", "add", "ui-preview", "What is this?", "--oid", "cta-start", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if added != (wire.ArtifactCommentNew{OID: "cta-start", Text: "What is this?"}) ||
+		calls[1] != `POST /v1/artifacts/ui-preview/comments agent=claude s1 {"oid":"cta-start","text":"What is this?"}` {
+		t.Fatalf("add %+v call %q", added, calls[1])
+	}
+	var com struct{ ID, State string }
+	if err := json.Unmarshal(out.Bytes(), &com); err != nil || com.ID != "c16" || com.State != "open" {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	// Out of an agent session the header is empty: the comment is pending.
+	agentEnv(c, nil)
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"comment", "add", "ui-preview", "Move this.", "--board", "b.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if added != (wire.ArtifactCommentNew{Board: "b.html", Text: "Move this."}) || out.String() != "Added c16 (open) on ui-preview-7k2q v4.\n" ||
+		calls[2] != `POST /v1/artifacts/ui-preview/comments agent= {"board":"b.html","oid":"","text":"Move this."}` {
+		t.Fatalf("add %+v out %q call %q", added, out.String(), calls[2])
+	}
+	// --addressed takes v5.
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"comment", "reply", "c12", "Moved it.", "--addressed", "v5"}); err != nil {
+		t.Fatal(err)
+	}
+	if replied != (wire.ArtifactCommentReply{Text: "Moved it.", Addressed: 5}) || out.String() != "Answered c12 with c15 (addressed in v5).\n" ||
+		calls[3] != `POST /v1/artifact-comments/c12/reply agent=claude s1 {"text":"Moved it.","addressed":5}` {
+		t.Fatalf("reply %+v out %q call %q", replied, out.String(), calls[3])
+	}
+	agentEnv(c, nil)
+	out.Reset()
+	if err := c.artifact(context.Background(), []string{"comment", "resolve", "c12"}); err != nil || out.String() != "Resolved c12 on ui-preview-7k2q v4.\n" ||
+		calls[4] != "POST /v1/artifact-comments/c12/resolve agent= " {
+		t.Fatalf("resolve %v out %q call %q", err, out.String(), calls[4])
+	}
+	// A usage error exits 2 before any call.
+	for _, args := range [][]string{
+		{"comment"}, {"comment", "nope"}, {"comment", "ls"}, {"comment", "ls", "a", "b"}, {"comment", "ls", "a", "--state", "bogus"}, {"comment", "ls", "a", "--version", "-1"},
+		{"comment", "add", "a", "a text"}, {"comment", "add", "a", "--oid", "o"}, {"comment", "add", "a", "a text", "--oid", "o", "--board", "b.html"},
+		{"comment", "add", "a", "a text", "--version", "-1"}, {"comment", "reply", "c12"}, {"comment", "reply", "c12", "a text", "x"}, {"comment", "reply", "c12", "a text", "--addressed", "x"},
+		{"comment", "resolve"}, {"comment", "resolve", "c12", "x"},
+	} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))
+		var e *exitError
+		if err := c.artifact(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
+			t.Errorf("%v gave %v", args, err)
+		}
+	}
+}
+
+// TestArtifactCommentResolveAgent: only a person resolves. The daemon answers 403 to an agent, and the command
+// prints the reason. The error is not an exit error, so the exit is 1.
+func TestArtifactCommentResolveAgent(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+	var agent string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent = r.Header.Get("X-OverSire-Agent")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"only a person resolves a comment"}`))
+	}))
+	err := c.artifact(context.Background(), []string{"comment", "resolve", "c12"})
+	var e *exitError
+	if err == nil || err.Error() != "only a person resolves a comment" || errors.As(err, &e) || agent != "claude s1" {
+		t.Fatalf("the resolve of an agent gave %v (agent %q)", err, agent)
 	}
 }
