@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -510,4 +511,43 @@ func pathWord(path string) string {
 		return "with the next prompt"
 	}
 	return "by runtime send"
+}
+
+// feedbackWaitRoute answers POST /v1/artifacts/{id}/feedback/wait: zero batches or one, after the wait of the body.
+func (s *Service) feedbackWaitRoute(w http.ResponseWriter, r *http.Request) {
+	var in wire.ArtifactFeedbackWait
+	if !server.Decode(w, r, maxPutBody, "artifact feedback wait: ", &in) {
+		return
+	}
+	page, err := s.feedback.Wait(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
+// feedbackOpenRoute answers GET /v1/artifact-feedback?open=1: each batch that has open comments, oldest first.
+func (s *Service) feedbackOpenRoute(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("open") != "1" {
+		server.Fail(w, server.Refuse(server.Invalid, "Give open=1."))
+		return
+	}
+	page, err := s.feedback.Open(r.Context())
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
+// feedbackShowRoute answers GET /v1/artifact-feedback/{batch}: one batch. The query crops does nothing until the
+// daemon makes crops.
+func (s *Service) feedbackShowRoute(w http.ResponseWriter, r *http.Request) {
+	fb, err := s.feedback.Show(r.Context(), r.PathValue("batch"))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{fb}})
 }

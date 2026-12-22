@@ -2,8 +2,11 @@ package artifact
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -644,5 +647,66 @@ func TestDeliverOnce(t *testing.T) {
 	wg.Wait()
 	if d := delivery(t, e, "b1"); d.State != wire.ArtifactDeliveryDone || len(e.events.of(wire.KindArtifactFeedbackDelivered)) != 1 || len(e.texts(0)) > 1 {
 		t.Fatalf("delivery %+v texts %q", d, e.texts(0))
+	}
+}
+
+// TestFeedbackRoutes: the wait route answers one batch, or an empty page after max. A max of 26s is 400 and an
+// unknown artifact is 404. show gives one batch, and 404 for an unknown batch. open=1 lists only the batches that
+// have open comments.
+func TestFeedbackRoutes(t *testing.T) {
+	e := newEnv(t, 0)
+	e.clock(linkT0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	linkTo(t, e, "cli:h1")
+	submit(t, e, rec.ID)
+	time.Sleep(50 * time.Millisecond)
+	// got reads the page of an answer, and tells if its one batch is b1 delivered to the waiter.
+	got := func(w *httptest.ResponseRecorder) (wire.ArtifactFeedbackPage, bool) {
+		t.Helper()
+		var page wire.ArtifactFeedbackPage
+		err := json.Unmarshal(w.Body.Bytes(), &page)
+		ok := err == nil && w.Code == http.StatusOK && len(page.Batches) == 1
+		if ok {
+			fb := page.Batches[0]
+			d := fb.Delivery
+			ok = fb.Batch == "b1" && fb.Artifact == rec.ID && fb.Name == "ui-preview" && fb.Version == 1 && fb.Count == 1 &&
+				strings.HasPrefix(fb.Message, "Feedback b1 on artifact "+rec.ID+", v1 (1 comment, from you).") && strings.HasSuffix(fb.Message, "[--addressed v2]") &&
+				d.State == wire.ArtifactDeliveryDone && d.Path == wire.ArtifactPathWait && d.Session == "cli:h1" && d.At != nil && d.At.Equal(linkT0) &&
+				d.Label == "Given to the waiting session"
+		}
+		return page, ok
+	}
+	base := "/v1/artifacts/" + rec.ID + "/feedback/wait"
+	w := api(t, e, http.MethodPost, base, `{"session":"h1","harness":"claude"}`, "")
+	if _, ok := got(w); !ok {
+		t.Fatalf("wait: %d %s", w.Code, w.Body)
+	}
+	for body, want := range map[string]string{`{"max":"20ms"}`: `{"batches":[]}`, `{"max":"26s"}`: "The max is above 0 and at most 25s.", `{`: "unexpected EOF"} {
+		if w := api(t, e, http.MethodPost, base, body, ""); w.Code != http.StatusOK && w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %s", body, w.Code, w.Body, want)
+		}
+	}
+	if w := api(t, e, http.MethodPost, "/v1/artifacts/nope/feedback/wait", `{}`, ""); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown artifact: %d %s", w.Code, w.Body)
+	}
+	w = api(t, e, http.MethodGet, "/v1/artifact-feedback/b1?crops=1", "", "")
+	if _, ok := got(w); !ok {
+		t.Fatalf("show: %d %s", w.Code, w.Body)
+	}
+	if w := api(t, e, http.MethodGet, "/v1/artifact-feedback/b9", "", ""); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown batch: %d %s", w.Code, w.Body)
+	}
+	if w := api(t, e, http.MethodGet, "/v1/artifact-feedback?open=1", "", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"batch":"b1"`) {
+		t.Errorf("open: %d %s", w.Code, w.Body)
+	}
+	if _, err := e.comments.Resolve(context.Background(), "c1", human); err != nil {
+		t.Fatal(err)
+	}
+	if w := api(t, e, http.MethodGet, "/v1/artifact-feedback?open=1", "", ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"batches":[]}` {
+		t.Errorf("open after the resolve: %d %s", w.Code, w.Body)
+	}
+	if w := api(t, e, http.MethodGet, "/v1/artifact-feedback", "", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("no open: %d %s", w.Code, w.Body)
 	}
 }

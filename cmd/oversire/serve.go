@@ -454,6 +454,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
+	ingest.WithInbox(artifactSvc.Feedback())
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())

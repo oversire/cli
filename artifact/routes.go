@@ -47,6 +47,9 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
 		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
 		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: s.targetsPut},
+		{Pattern: "POST /v1/artifacts/{id}/feedback/wait", Access: server.LoopbackOnly, Handle: s.feedbackWaitRoute},
+		{Pattern: "GET /v1/artifact-feedback", Access: server.LoopbackOnly, Handle: s.feedbackOpenRoute},
+		{Pattern: "GET /v1/artifact-feedback/{batch}", Access: server.LoopbackOnly, Handle: s.feedbackShowRoute},
 	}
 }
 

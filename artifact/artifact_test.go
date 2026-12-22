@@ -733,6 +733,8 @@ func TestRoutes(t *testing.T) {
 		"POST /v1/artifacts/{id}/shared": server.Member, "POST /v1/artifacts/{id}/tickets": server.Member,
 		"GET /v1/artifacts/{id}/session": server.Member, "POST /v1/artifacts/{id}/session": server.Member,
 		"POST /v1/artifacts/{id}/systems": server.HostOnly, "GET /v1/artifact-settings": server.Member, "PUT /v1/artifact-settings": server.Member,
+		"POST /v1/artifacts/{id}/feedback/wait": server.LoopbackOnly, "GET /v1/artifact-feedback": server.LoopbackOnly,
+		"GET /v1/artifact-feedback/{batch}": server.LoopbackOnly,
 	}
 	if len(routes) != len(want) {
 		t.Fatalf("routes %d", len(routes))
