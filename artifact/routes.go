@@ -319,9 +319,10 @@ func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Web gives the public handler of the artifacts: the stable link of each artifact, its export
-// route, the share, snapshot, session and comment calls of its owner page, the crops of its
-// comments, the copies of the DOM for the crops, the share links of a share reader, and the page
-// host of the library for /a/, /_t/, /h/ and the bridge routes.
+// route, the share, snapshot, session and comment calls of its owner page, the reports of the
+// anchors of its comments, the crops of its comments, the copies of the DOM for the crops, the
+// share links of a share reader, and the page host of the library for /a/, /_t/, /h/ and the
+// bridge routes.
 func (s *Service) Web() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /artifacts/{token}", s.stableRoute)
@@ -341,6 +342,7 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifacts/{token}/comments/stream", s.webCommentStreamRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments", s.webCommentNewRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/submit", s.webCommentSubmitRoute)
+	mux.HandleFunc("POST /artifacts/{token}/comments/anchored", s.webCommentAnchoredRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/edit", s.webCommentRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/delete", s.webCommentRoute)
 	mux.HandleFunc("POST /artifacts/{token}/comments/{comment}/resolve", s.webCommentRoute)

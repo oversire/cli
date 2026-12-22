@@ -212,6 +212,107 @@ func TestWebCommentRoutes(t *testing.T) {
 	}
 }
 
+// TestWebCommentAnchoredRoute: a POST with the token of the owner keeps the report of a page, and the stream of the
+// tray gets a frame. A second report changes nothing: the first report of a page wins. An unknown token and a version
+// that is not there are 404. A bad body, a bad status, a comment of another artifact and the version of the origin
+// are 400.
+func TestWebCommentAnchoredRoute(t *testing.T) {
+	e := newEnv(t, 0)
+	dir := bundle(t, map[string]string{"index.html": pageV1})
+	e.put(wire.ArtifactPut{Dir: dir, Name: "one", Tickets: []string{"ACME-142"}})
+	one, _ := e.svc.book.ByName("one")
+	com := openComment(t, e, one.ID, 1, "a")
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
+	<-e.svc.reanchor.Kick(one.ID)
+	e.put(wire.ArtifactPut{Dir: dir, Name: "two", Tickets: []string{"ACME-142"}})
+	two, _ := e.svc.book.ByName("two")
+	other := openComment(t, e, two.ID, 1, "a")
+	base := "/artifacts/" + one.LinkToken + "/comments"
+	stream := openStream(t, e, base+"/stream")
+	report := `{"version":2,"reports":[{"comment_id":"` + com.ID + `","status":"changed","anchor":{"element":{"oid":"a","tag":"button","box":{"x":1,"y":2,"w":3,"h":4}}},"changes":["box"]}]}`
+	if w := post(t, e, base+"/anchored", report); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"changed":1}` {
+		t.Fatalf("the report: %d %s", w.Code, w.Body)
+	}
+	if event, data := stream.next(t); event != "comments" || data != `{"artifact_id":"`+one.ID+`","comment":"","state":"","revision":0}` {
+		t.Fatalf("the stream: %q %q", event, data)
+	}
+	// The tray reads the row of the layout.
+	list := commentsOf(t, get(t, e, base+"?all_versions=1"))
+	if m := list[0].Match; len(list) != 1 || m == nil || m.Status != artifacts.AnchorChanged || m.Check != artifacts.CheckLayout || m.Changes[0] != "box" ||
+		m.Anchor == nil || m.Anchor.Element.Box.Y != 2 {
+		t.Fatalf("the list: %+v", list)
+	}
+	if w := post(t, e, base+"/anchored", `{"version":2,"reports":[{"comment_id":"`+com.ID+`","status":"same"}]}`); w.Code != http.StatusOK ||
+		strings.TrimSpace(w.Body.String()) != `{"changed":0}` {
+		t.Fatalf("the second report: %d %s", w.Code, w.Body)
+	}
+	if w := post(t, e, "/artifacts/nope/comments/anchored", report); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown token: %d %s", w.Code, w.Body)
+	}
+	for name, tc := range map[string]struct {
+		body string
+		code int
+	}{
+		"a version that is not there":   {`{"version":9,"reports":[]}`, http.StatusNotFound},
+		"a bad body":                    {`{bad`, http.StatusBadRequest},
+		"a bad status":                  {`{"version":2,"reports":[{"comment_id":"` + com.ID + `","status":"bogus"}]}`, http.StatusBadRequest},
+		"the version of the origin":     {`{"version":1,"reports":[{"comment_id":"` + com.ID + `","status":"same"}]}`, http.StatusBadRequest},
+		"a comment of another artifact": {`{"version":2,"reports":[{"comment_id":"` + other.ID + `","status":"same"}]}`, http.StatusBadRequest},
+	} {
+		if w := post(t, e, base+"/anchored", tc.body); w.Code != tc.code {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, tc.code)
+		}
+	}
+}
+
+// TestWebCommentsAllVersions: the list of the tray with all_versions=1 holds the threads of each version, newest
+// first, with the match of each root in the version of in. With no in, it is the latest version. The list with no
+// all_versions keeps the order of the ids. The /v1 list takes in too.
+func TestWebCommentsAllVersions(t *testing.T) {
+	e := newEnv(t, 0)
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV1}), Name: "one", Tickets: []string{"ACME-142"}})
+	one, _ := e.svc.book.ByName("one")
+	first := openComment(t, e, one.ID, 1, "a")
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV2}), Name: "one", Tickets: []string{"ACME-142"}})
+	second := openComment(t, e, one.ID, 2, "c")
+	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": pageV3}), Name: "one", Tickets: []string{"ACME-142"}})
+	<-e.svc.reanchor.Kick(one.ID)
+	base := "/artifacts/" + one.LinkToken + "/comments"
+	// In v3, the thread of v1 is at its new place, and the thread of v2 is gone.
+	list := commentsOf(t, get(t, e, base+"?all_versions=1&in=3"))
+	if commentIDs(list) != second.ID+" "+first.ID || list[1].Match == nil || list[1].Match.Status != artifacts.AnchorSame || list[1].Match.Version != 3 ||
+		list[0].Match == nil || list[0].Match.Status != artifacts.AnchorMissing || !list[0].Orphaned || list[1].Orphaned {
+		t.Fatalf("the list: %+v", list)
+	}
+	// With no in, the match is for the latest version.
+	if list := commentsOf(t, get(t, e, base+"?all_versions=1")); commentIDs(list) != second.ID+" "+first.ID || list[0].Match == nil || !list[0].Orphaned {
+		t.Fatalf("the list with no in: %+v", list)
+	}
+	// A thread at the version of in has no match.
+	if list := commentsOf(t, get(t, e, base+"?all_versions=1&in=2")); list[0].Match != nil || list[1].Match == nil || list[1].Match.Version != 2 {
+		t.Fatalf("the list in v2: %+v", list)
+	}
+	if list := commentsOf(t, get(t, e, base)); commentIDs(list) != first.ID+" "+second.ID || list[0].Match == nil || list[0].Match.Version != 3 {
+		t.Fatalf("the list with no all_versions: %+v", list)
+	}
+	for query, code := range map[string]int{"?all_versions=1&in=9": http.StatusNotFound, "?all_versions=1&in=x": http.StatusBadRequest} {
+		if w := get(t, e, base+query); w.Code != code || !strings.Contains(w.Body.String(), `"code":"`) {
+			t.Errorf("%s: %d %s", query, w.Code, w.Body)
+		}
+	}
+	// The /v1 list filters by version and gives the match in in.
+	path := "/v1/artifacts/" + one.ID + "/comments"
+	if w := api(t, e, http.MethodGet, path+"?version=1&in=2", "", ""); w.Code != http.StatusOK || commentIDs(commentsOf(t, w)) != first.ID ||
+		commentsOf(t, w)[0].Match.Version != 2 {
+		t.Fatalf("the /v1 list: %d %s", w.Code, w.Body)
+	}
+	for query, code := range map[string]int{"?in=9": http.StatusNotFound, "?in=0": http.StatusBadRequest} {
+		if w := api(t, e, http.MethodGet, path+query, "", ""); w.Code != code {
+			t.Errorf("%s: %d %s", query, w.Code, w.Body)
+		}
+	}
+}
+
 // TestServePageComments: an owner page gets the comments route with the number of its version and the route of the
 // crops, and its CSP lets the page call the route and its children and load the crops. The stable page that frames
 // the draft has version 0. A share page, a React page and a design system get no comment layer, so no crops.
