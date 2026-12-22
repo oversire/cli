@@ -177,7 +177,7 @@ func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedback
 				if linked {
 					f.s.linkWait(ctx, rec, ses, w.Session, w.Harness)
 				}
-				fb, err := f.s.feedback.Show(ctx, batches[0].ID)
+				fb, err := f.Show(ctx, batches[0].ID)
 				return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{fb}}, err
 			}
 		}
@@ -378,7 +378,7 @@ func (f *Feedback) Show(ctx context.Context, id string) (wire.ArtifactFeedback, 
 		return wire.ArtifactFeedback{}, err
 	}
 	d.Label = deliveryLabel(d, f.s.links.view(rec.ID, rec.Session))
-	return wire.ArtifactFeedback{Batch: b.ID, Artifact: b.ArtifactID, Name: rec.Name, Version: b.Version, Count: len(list),
+	return wire.ArtifactFeedback{Batch: b.ID, Artifact: b.ArtifactID, Name: cmp.Or(rec.Name, b.ArtifactID), Version: b.Version, Count: len(list),
 		Message: feedbackMessage(rec, b, list), Delivery: d}, nil
 }
 
