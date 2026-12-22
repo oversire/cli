@@ -40,16 +40,53 @@ func gitAt(t *testing.T, ctx context.Context, dir string, args ...string) string
 }
 
 // gitRoot makes a root with the git repos of the workspace, each on main with one commit. It reads no global git
-// config, so a hook of the user does not refuse its commits.
+// config of the user, so a hook does not refuse its commits: the global config is a new file with only the
+// identity of the commits.
 func gitRoot(t *testing.T, ctx context.Context, repos ...string) string {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[user]\n\tname = t\n\temail = t@x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := t.TempDir()
 	for _, repo := range repos {
 		gitRepo(t, ctx, filepath.Join(root, repo))
 	}
 	return root
+}
+
+// commitFile writes a file in dir and commits it.
+func commitFile(t *testing.T, ctx context.Context, dir, name, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, ctx, dir, "add", name)
+	gitAt(t, ctx, dir, "commit", "-q", "-m", "add "+name)
+}
+
+// mergeRoot makes a root with the repos, the run branch epic-4a44bd in its run worktree, and the branch
+// oversire-12 of a worker with one commit in each repo. It gives the run and the ticket.
+func mergeRoot(t *testing.T, ctx context.Context, k *Kit, repos ...string) (wire.ConductRun, wire.ConductWorker) {
+	t.Helper()
+	root := gitRoot(t, ctx, repos...)
+	run := wire.ConductRun{ID: "r-4a44bd", Root: root, Repos: repos, Branch: "epic-4a44bd", Worktree: filepath.Join(root, ".wt", "epic-4a44bd")}
+	if _, err := k.Branch(ctx, root, run.Branch, repos); err != nil {
+		t.Fatal(err)
+	}
+	w := wire.ConductWorker{Key: "OVERSIRE-12", Repos: repos, State: wire.WorkerReported, Branch: "oversire-12", Group: filepath.Join(root, ".wt", "oversire-12")}
+	if _, err := k.Group(ctx, run, w); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range repos {
+		commitFile(t, ctx, filepath.Join(w.Group, repo), "a.txt", "worker\n")
+	}
+	return run, w
 }
 
 // gitRepo makes a real git repo on main with one commit.
@@ -194,5 +231,284 @@ func TestKitGroupForksFromTheRunBranch(t *testing.T) {
 	}
 	if st, err := os.Lstat(filepath.Join(dir, "cli")); err != nil || st.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("a group that is there got a new worktree: %v %v", err, st)
+	}
+}
+
+// branchGone tells that dir has no such branch.
+func branchGone(dir, branch string) bool {
+	_, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output()
+	return err != nil
+}
+
+func TestKitMergeIsNoFastForward(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli", "oversire")
+	dir := filepath.Join(run.Worktree, "cli")
+	// The run branch is at the fork of the worker: the merge can be a fast forward, and is not one.
+	before, tip := gitAt(t, ctx, dir, "rev-parse", "HEAD"), gitAt(t, ctx, dir, "rev-parse", w.Branch)
+	sha, skipped, conflicts, err := k.Merge(ctx, run, "cli", w.Branch)
+	if err != nil || skipped || len(conflicts) > 0 || sha != gitAt(t, ctx, dir, "rev-parse", "HEAD") {
+		t.Fatalf("%s %v %v %v", sha, skipped, conflicts, err)
+	}
+	if parents := gitAt(t, ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD"); parents != sha+" "+before+" "+tip {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+	if got := gitAt(t, ctx, dir, "log", "-1", "--format=%s"); got != "Merge branch 'oversire-12' into epic-4a44bd" {
+		t.Fatalf("%q", got)
+	}
+	// The run branch did not move since the fork: the two trees do not combine. The worker brought one file.
+	if combined, err := k.Combined(ctx, dir, w.Branch, sha+"^1"); err != nil || combined {
+		t.Fatalf("combined %v %v", combined, err)
+	}
+	if files, err := k.Changed(ctx, dir, sha+"^1", sha); err != nil || !reflect.DeepEqual(files, []string{"a.txt"}) {
+		t.Fatalf("%q %v", files, err)
+	}
+	// Head and Tree read the run branch; Trees reads each repo of the run.
+	if h, err := k.head(ctx, dir); err != nil || h != sha {
+		t.Fatalf("%s %v", h, err)
+	}
+	trees, err := k.Trees(ctx, run, run.Repos)
+	if err != nil || len(trees) != 2 || trees["cli"] != gitAt(t, ctx, dir, "rev-parse", "HEAD^{tree}") || trees["oversire"] == "" {
+		t.Fatalf("%v %v", trees, err)
+	}
+}
+
+func TestKitMergeGivesTheConflicts(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli")
+	dir := filepath.Join(run.Worktree, "cli")
+	// The run branch moves the same file after the fork of the worker.
+	commitFile(t, ctx, dir, "a.txt", "run\n")
+	before, tip := gitAt(t, ctx, dir, "rev-parse", "HEAD"), gitAt(t, ctx, dir, "rev-parse", w.Branch)
+	sha, skipped, conflicts, err := k.Merge(ctx, run, "cli", w.Branch)
+	if err != nil || skipped || sha != "" || !reflect.DeepEqual(conflicts, []string{"a.txt"}) {
+		t.Fatalf("%s %v %q %v", sha, skipped, conflicts, err)
+	}
+	// The merge stays open, in conflict. The command again gives the same files.
+	if out := gitAt(t, ctx, dir, "status", "--porcelain"); out != "AA a.txt" {
+		t.Fatalf("%q", out)
+	}
+	if _, _, conflicts, err = k.Merge(ctx, run, "cli", w.Branch); err != nil || !reflect.DeepEqual(conflicts, []string{"a.txt"}) {
+		t.Fatalf("%q %v", conflicts, err)
+	}
+	// A person resolves the file. The command again commits the merge, which combines two trees.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("both\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, ctx, dir, "add", "a.txt")
+	if sha, skipped, conflicts, err = k.Merge(ctx, run, "cli", w.Branch); err != nil || skipped || len(conflicts) > 0 || sha != gitAt(t, ctx, dir, "rev-parse", "HEAD") {
+		t.Fatalf("%s %v %q %v", sha, skipped, conflicts, err)
+	}
+	if parents := gitAt(t, ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD"); parents != sha+" "+before+" "+tip {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+	if combined, err := k.Combined(ctx, dir, w.Branch, sha+"^1"); err != nil || !combined {
+		t.Fatalf("combined %v %v", combined, err)
+	}
+}
+
+func TestKitMergeSkipsAMergedBranch(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli")
+	dir := filepath.Join(run.Worktree, "cli")
+	sha, _, _, err := k.Merge(ctx, run, "cli", w.Branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// HEAD is still the merge commit: it is the merge of an earlier call that stopped before its record.
+	if got, skipped, _, err := k.Merge(ctx, run, "cli", w.Branch); err != nil || skipped || got != sha {
+		t.Fatalf("%s %v %v", got, skipped, err)
+	}
+	// A later commit on the run branch: the run branch holds the branch, and nothing merges.
+	commitFile(t, ctx, dir, "b.txt", "run\n")
+	head := gitAt(t, ctx, dir, "rev-parse", "HEAD")
+	if got, skipped, conflicts, err := k.Merge(ctx, run, "cli", w.Branch); err != nil || !skipped || got != "" || len(conflicts) > 0 {
+		t.Fatalf("%s %v %q %v", got, skipped, conflicts, err)
+	}
+	if got := gitAt(t, ctx, dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved to %s", got)
+	}
+}
+
+func TestKitMergeRefusesAChangedWorktree(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli", "oversire")
+	dir := filepath.Join(run.Worktree, "cli")
+	// An untracked node_modules link is fine.
+	if err := os.Symlink(filepath.Join(run.Root, "cli", "node_modules"), filepath.Join(dir, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := k.Merge(ctx, run, "cli", w.Branch); err != nil {
+		t.Fatal(err)
+	}
+	// A change refuses, and nothing merges.
+	if err := os.WriteFile(filepath.Join(run.Worktree, "oversire", "a.txt"), []byte("edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := k.Merge(ctx, run, "oversire", w.Branch); err == nil || err.Error() != "The worktree of oversire has changes. Commit or stash them first." {
+		t.Fatalf("%v", err)
+	}
+	if got := gitAt(t, ctx, filepath.Join(run.Worktree, "oversire"), "rev-list", "--count", "main.."+run.Branch); got != "0" {
+		t.Fatalf("%s merges on the run branch of oversire", got)
+	}
+	// Any other untracked file refuses too.
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := k.MergeMain(ctx, run, "cli"); err == nil || err.Error() != "The worktree of cli has changes. Commit or stash them first." {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestKitCombinedSeesAMovedRunBranch(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, _ := mergeRoot(t, ctx, k, "cli")
+	dir := filepath.Join(run.Worktree, "cli")
+	sha, _, _, err := k.Merge(ctx, run, "cli", "oversire-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if combined, err := k.Combined(ctx, dir, "oversire-12", sha+"^1"); err != nil || combined {
+		t.Fatalf("the first merge combines: %v %v", combined, err)
+	}
+	// A second worker forks at the new head. The run branch moves again before its merge: the trees combine.
+	second := wire.ConductWorker{Key: "OVERSIRE-13", Repos: []string{"cli"}, State: wire.WorkerReported, Branch: "oversire-13"}
+	if _, err := k.Group(ctx, run, second); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, ctx, filepath.Join(run.Root, ".wt", "oversire-13", "cli"), "c.txt", "worker\n")
+	commitFile(t, ctx, dir, "b.txt", "run\n")
+	if sha, _, _, err = k.Merge(ctx, run, "cli", "oversire-13"); err != nil {
+		t.Fatal(err)
+	}
+	if combined, err := k.Combined(ctx, dir, "oversire-13", sha+"^1"); err != nil || !combined {
+		t.Fatalf("combined %v %v", combined, err)
+	}
+	// A branch that the run branch does not know is an error of git.
+	if _, err := k.Combined(ctx, dir, "oversire-9", sha+"^1"); err == nil {
+		t.Fatal("an unknown branch")
+	}
+}
+
+func TestKitMergeMainOnlyWhenMainMoved(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli")
+	dir, root := filepath.Join(run.Worktree, "cli"), filepath.Join(run.Root, "cli")
+	if _, _, _, err := k.Merge(ctx, run, "cli", w.Branch); err != nil {
+		t.Fatal(err)
+	}
+	// Main did not move since the fork of the run: nothing merges.
+	if sha, moved, conflicts, err := k.MergeMain(ctx, run, "cli"); err != nil || moved || sha != "" || len(conflicts) > 0 {
+		t.Fatalf("%s %v %q %v", sha, moved, conflicts, err)
+	}
+	// Main moves: it merges into the run branch, with no fast forward.
+	commitFile(t, ctx, root, "m.txt", "main\n")
+	main, head := gitAt(t, ctx, root, "rev-parse", "main"), gitAt(t, ctx, dir, "rev-parse", "HEAD")
+	sha, moved, conflicts, err := k.MergeMain(ctx, run, "cli")
+	if err != nil || !moved || len(conflicts) > 0 {
+		t.Fatalf("%s %v %q %v", sha, moved, conflicts, err)
+	}
+	if parents := gitAt(t, ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD"); parents != sha+" "+head+" "+main {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+	if _, moved, _, err = k.MergeMain(ctx, run, "cli"); err != nil || moved {
+		t.Fatalf("main merged again: %v %v", moved, err)
+	}
+	// Main moves the file of the worker: the conflict stays open. A person resolves it; the command again
+	// commits the merge.
+	commitFile(t, ctx, root, "a.txt", "main\n")
+	head = gitAt(t, ctx, dir, "rev-parse", "HEAD")
+	if _, moved, conflicts, err = k.MergeMain(ctx, run, "cli"); err != nil || moved || !reflect.DeepEqual(conflicts, []string{"a.txt"}) {
+		t.Fatalf("%v %q %v", moved, conflicts, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("both\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, ctx, dir, "add", "a.txt")
+	if sha, moved, conflicts, err = k.MergeMain(ctx, run, "cli"); err != nil || !moved || len(conflicts) > 0 || sha != gitAt(t, ctx, dir, "rev-parse", "HEAD") {
+		t.Fatalf("%s %v %q %v", sha, moved, conflicts, err)
+	}
+	if parents := gitAt(t, ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD"); parents != sha+" "+head+" "+gitAt(t, ctx, root, "rev-parse", "main") {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+	// A merge to main that stopped after this repo: main holds the run branch, and main is not in the run
+	// branch. It merges again, so that gate 3 tests the tree of main.
+	gitAt(t, ctx, root, "merge", "-q", "--no-ff", "--no-edit", run.Branch)
+	head, tip := gitAt(t, ctx, dir, "rev-parse", "HEAD"), gitAt(t, ctx, root, "rev-parse", "main")
+	sha, moved, conflicts, err = k.MergeMain(ctx, run, "cli")
+	if err != nil || !moved || len(conflicts) > 0 || sha != gitAt(t, ctx, dir, "rev-parse", "HEAD") {
+		t.Fatalf("%s %v %q %v", sha, moved, conflicts, err)
+	}
+	if parents := gitAt(t, ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD"); parents != sha+" "+head+" "+tip {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+}
+
+func TestKitToMainRefusesAnotherBranch(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli")
+	dir, root := filepath.Join(run.Worktree, "cli"), filepath.Join(run.Root, "cli")
+	if _, _, _, err := k.Merge(ctx, run, "cli", w.Branch); err != nil {
+		t.Fatal(err)
+	}
+	// The primary checkout must be on main, with no changes.
+	gitAt(t, ctx, root, "checkout", "-q", "-b", "other")
+	if _, err := k.ToMain(ctx, run, "cli"); err == nil || err.Error() != "The checkout of cli is on other, not on main." {
+		t.Fatalf("%v", err)
+	}
+	gitAt(t, ctx, root, "checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(root, "dirty.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.ToMain(ctx, run, "cli"); err == nil || err.Error() != "The checkout of cli has changes. Commit or stash them first." {
+		t.Fatalf("%v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "dirty.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// The run branch merges into main with no fast forward. The run worktree stays on the run branch.
+	main, tip := gitAt(t, ctx, root, "rev-parse", "HEAD"), gitAt(t, ctx, dir, "rev-parse", run.Branch)
+	sha, err := k.ToMain(ctx, run, "cli")
+	if err != nil || sha != gitAt(t, ctx, root, "rev-parse", "main") {
+		t.Fatalf("%s %v", sha, err)
+	}
+	if parents := gitAt(t, ctx, root, "rev-list", "--parents", "-n", "1", "main"); parents != sha+" "+main+" "+tip {
+		t.Fatalf("the merge commit is %s", parents)
+	}
+	if got := gitAt(t, ctx, dir, "branch", "--show-current"); got != run.Branch {
+		t.Fatalf("the run worktree is on %s", got)
+	}
+}
+
+func TestKitRemoveGroupKeepsAnUnmergedBranch(t *testing.T) {
+	ctx := context.Background()
+	k := NewKit(&recordingGit{})
+	run, w := mergeRoot(t, ctx, k, "cli", "oversire")
+	// Only cli holds the branch of the worker.
+	if _, _, _, err := k.Merge(ctx, run, "cli", w.Branch); err != nil {
+		t.Fatal(err)
+	}
+	tip := gitAt(t, ctx, filepath.Join(run.Root, "oversire"), "rev-parse", w.Branch)
+	stay, err := k.RemoveGroup(ctx, run, w)
+	if err != nil || !reflect.DeepEqual(stay, []string{"oversire"}) {
+		t.Fatalf("%q %v", stay, err)
+	}
+	if _, err := os.Stat(w.Group); !os.IsNotExist(err) {
+		t.Fatalf("the group stays: %v", err)
+	}
+	if !branchGone(filepath.Join(run.Root, "cli"), w.Branch) || branchGone(filepath.Join(run.Root, "oversire"), w.Branch) ||
+		gitAt(t, ctx, filepath.Join(run.Root, "oversire"), "rev-parse", w.Branch) != tip {
+		t.Fatal("the branch of cli stays, or the branch of oversire is gone")
+	}
+	// The command again has nothing to do and gives the same answer.
+	if stay, err = k.RemoveGroup(ctx, run, w); err != nil || !reflect.DeepEqual(stay, []string{"oversire"}) {
+		t.Fatalf("%q %v", stay, err)
 	}
 }

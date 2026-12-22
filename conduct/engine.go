@@ -276,6 +276,139 @@ func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who serv
 // errUnchanged ends a change that has nothing to save.
 var errUnchanged = errors.New("conduct: nothing changed")
 
+// gatePause starts the reason of a run that a failed gate 2 paused.
+const gatePause = "Gate 2 failed after "
+
+// The states of a merge of a ticket (ConductMerge.State).
+const (
+	MergeDone       = "merged"
+	MergeConflict   = "conflict"
+	MergeGateFailed = "gateFailed"
+)
+
+// Merged stores the merge of a ticket into the run branch. merged moves the ticket to merged. conflict keeps
+// the ticket reported with its merge: a person fixes the run branch, then merges again. gateFailed keeps the
+// merge commit and the ticket, and pauses the run until a merge of the same ticket passes: that merge resumes
+// the run.
+func (e *Engine) Merged(id, key string, m wire.ConductMerge, who server.Who) (wire.ConductRun, error) {
+	return e.change(id, func(r *wire.ConductRun) error {
+		w := ticket(r, key)
+		if w == nil {
+			return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+		}
+		if w.State != wire.WorkerReported {
+			return server.Refuse(server.Conflict, "The ticket %s is %s. Only a ticket that reported merges.", key, w.State)
+		}
+		now := e.now()
+		m.At = now
+		switch m.State {
+		case MergeDone:
+			w.State, w.Merged, w.Merge = wire.WorkerMerged, &now, &m
+			text := fmt.Sprintf("%s merged into %s", key, r.Branch)
+			if len(m.Commits) > 0 {
+				text += ": " + commitsText(m.Commits)
+			}
+			text += "."
+			if g := m.Gate; g != nil {
+				if tests := gateTests(g); tests != "" {
+					text += " Gate 2 " + g.State + " (" + tests + ")."
+				}
+			}
+			e.log(r, wire.KindConductMerged, key, text, who)
+			// The run that a failed gate 2 paused goes on. A pause of a person stays.
+			if strings.HasPrefix(r.Reason, gatePause) {
+				r.State, r.Reason = wire.ConductRunning, ""
+				e.log(r, wire.KindConductResumed, "", fmt.Sprintf("Run resumed: gate 2 passed after %s.", key), who)
+			}
+		case MergeConflict:
+			w.Merge = &m
+			e.log(r, "", key, fmt.Sprintf("%s: merge conflict in %s. Fix the run worktree, then merge %s again.", key, strings.Join(m.Conflicts, ", "), key), who)
+		case MergeGateFailed:
+			// The merge commit stays on the ticket. The pause of a person keeps its reason: then a fixed merge
+			// does not resume the run.
+			w.Merge = &m
+			text := fmt.Sprintf("%s%s. Fix the run branch, then merge %s again.", gatePause, key, key)
+			if r.State != wire.ConductPaused || strings.HasPrefix(r.Reason, gatePause) {
+				r.Reason = text
+			}
+			r.State = wire.ConductPaused
+			e.log(r, wire.KindConductPaused, key, text, who)
+		default:
+			return server.Refuse(server.Invalid, "The merge state %q is not merged, conflict or gateFailed.", m.State)
+		}
+		return nil
+	})
+}
+
+// Finished stores the end of a run. Begin moves the run to finishing and saves no finish. A failed gate 3, a
+// conflict of main, or the mode stop, moves the run to waiting: a person runs conduct finish again. A merge to
+// main ends the run.
+func (e *Engine) Finished(id string, f wire.ConductFinish, who server.Who) (wire.ConductRun, error) {
+	return e.change(id, func(r *wire.ConductRun) error {
+		if key, state := openTicket(r); key != "" {
+			return server.Refuse(server.Conflict, "The ticket %s is %s. Merge or skip each ticket first.", key, state)
+		}
+		now := e.now()
+		f.At = now
+		switch {
+		case f.Begin:
+			r.State, r.Reason = wire.ConductFinishing, ""
+			e.log(r, "", "", "Gate 3 starts.", who)
+			return nil
+		case len(f.Main) > 0:
+			r.State, r.Reason, r.Ended = wire.ConductDone, "", &now
+			r.Finish = &f
+			e.log(r, wire.KindConductFinished, "", fmt.Sprintf("Run done: %s merged to main in %s (local, not pushed).", r.Branch, strings.Join(sortedKeys(f.Main), ", ")), who)
+		case f.Gate != nil && f.Gate.State == "failed":
+			r.State, r.Reason, r.Finish = wire.ConductWaiting, "Gate 3 failed. Fix the run branch, then run conduct finish again.", &f
+			e.log(r, wire.KindConductFinished, "", "Gate 3 failed. The run waits for a fix.", who)
+		case f.Stopped:
+			r.State, r.Reason, r.Finish = wire.ConductWaiting, "Gate 3 passed. Merge to main with conduct finish --merge.", &f
+			e.log(r, wire.KindConductFinished, "", "Gate 3 passed. The run waits for the merge to main.", who)
+		case f.Note != "":
+			r.State, r.Reason, r.Finish = wire.ConductWaiting, f.Note, &f
+			e.log(r, wire.KindConductFinished, "", "The run waits: "+f.Note, who)
+		default:
+			return server.Refuse(server.Invalid, "Give begin, a gate, stopped, main or a note.")
+		}
+		return nil
+	})
+}
+
+// openTicket gives the first ticket that is neither merged nor skipped.
+func openTicket(r *wire.ConductRun) (key string, state wire.ConductWorkerState) {
+	for i := range r.Tickets {
+		if s := r.Tickets[i].State; s != wire.WorkerMerged && s != wire.WorkerSkipped {
+			return r.Tickets[i].Key, s
+		}
+	}
+	return "", ""
+}
+
+// commitsText names the commits of a merge, the repos sorted: oversire 9a1c7e2, cli b03d91a.
+func commitsText(m map[string]string) string {
+	parts := make([]string, 0, len(m))
+	for _, repo := range sortedKeys(m) {
+		parts = append(parts, repo+" "+m[repo])
+	}
+	return strings.Join(parts, ", ")
+}
+
+// gateTests counts the tests of a gate: 31 tests, or 29 passed, 2 failed. Empty when the gate counted none.
+func gateTests(g *wire.ConductGate) string {
+	var passed, failed int
+	for _, run := range g.Runs {
+		passed, failed = passed+run.Passed, failed+run.Failed
+	}
+	switch {
+	case failed > 0:
+		return fmt.Sprintf("%d passed, %d failed", passed, failed)
+	case passed > 0:
+		return fmt.Sprintf("%d tests", passed)
+	}
+	return ""
+}
+
 // prepare checks the body of a start and gives the run that it makes. The caller has the lock.
 func (e *Engine) prepare(s wire.ConductStart) (wire.ConductRun, []error) {
 	r := e.make(s)

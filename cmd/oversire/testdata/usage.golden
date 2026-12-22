@@ -209,6 +209,8 @@ Usage:
   oversire conduct next [--run R] [--json]            give the tickets that can start now, with their groups and prompts, and the held starts
   oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working|parked|open] [--until TIME] [--note TEXT]
   tell the run which session works on a ticket
+  oversire conduct merge <KEY> [--run R]              merge a ticket into the run branch, run gate 2, close the ticket (exit 4: conflict, 5: gate failed)
+  oversire conduct finish [--run R] [--merge]         run gate 3, then merge the run branch into main on this Mac (no push)
   oversire agent ls [--json]                           list the agents and their accounts
   oversire agent show NAME [--json]                    show an agent, its command and the keys of its env
   oversire agent set NAME [--harness H] [--account ID|--no-account] [--model M] [--effort E] [--mode ask|plan|acceptEdits|skip]

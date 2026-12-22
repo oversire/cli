@@ -6,6 +6,8 @@ func TestConductFixtures(t *testing.T) {
 	roundTrip[ConductRun](t, "conduct-run")
 	roundTrip[ConductStart](t, "conduct-start")
 	roundTrip[ConductNext](t, "conduct-next")
+	roundTrip[ConductMerge](t, "conduct-merge")
+	roundTrip[ConductFinish](t, "conduct-finish")
 	roundTrip[ConductWorkerPatch](t, "conduct-worker-patch")
 	roundTrip[ConductPreview](t, "conduct-preview")
 	roundTrip[ConductLaunched](t, "conduct-launched")

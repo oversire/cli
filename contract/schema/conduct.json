@@ -167,6 +167,7 @@
       "description": "The end of a run: gate 3, then the merge to main or a stop.",
       "type": "object",
       "properties": {
+        "begin": { "description": "True: the body only marks the start of the finish. The run goes to finishing, and the daemon saves no finish.", "type": "boolean" },
         "gate": { "description": "Gate 3. Absent when it did not run.", "$ref": "#/$defs/ConductGate" },
         "main": { "description": "Repo to the merge commit on main. Empty when the run does not merge.", "$ref": "#/$defs/Shas" },
         "stopped": { "description": "True when the run stopped before the merge to main: the mode stop, or a failed gate 3.", "type": "boolean" },

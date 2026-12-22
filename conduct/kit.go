@@ -78,6 +78,182 @@ func (k *Kit) Group(ctx context.Context, run wire.ConductRun, w wire.ConductWork
 	return dir, nil
 }
 
+// Merge merges the branch of a worker into the run branch in the worktree of repo, with no fast forward.
+// skipped is true when the run branch holds the branch already, so a command that runs again merges nothing.
+// The exception is the merge commit of an earlier call that stopped before its record: Merge gives it.
+// A worktree with changes refuses (an untracked node_modules link is fine). On a conflict the merge stays open
+// and conflicts gives its files. A merge that stays open with no file in conflict is resolved: it gets its
+// commit. Errors: the git failure text.
+func (k *Kit) Merge(ctx context.Context, run wire.ConductRun, repo, branch string) (sha string, skipped bool, conflicts []string, err error) {
+	dir := filepath.Join(run.Worktree, repo)
+	if open, done, files, err := k.conclude(ctx, dir); open {
+		return done, false, files, err
+	}
+	if err := k.clean(ctx, dir, "worktree of "+repo); err != nil {
+		return "", false, nil, err
+	}
+	if k.ancestor(ctx, dir, "HEAD", branch) {
+		// The merge of an earlier call that stopped before its record: HEAD is its merge commit.
+		if second, _ := k.git(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD^2"); second != "" {
+			if tip, _ := k.git(ctx, dir, "rev-parse", branch); second == tip {
+				sha, err = k.head(ctx, dir)
+				return sha, false, nil, err
+			}
+		}
+		return "", true, nil, nil
+	}
+	if _, err := k.git(ctx, dir, "merge", "--no-ff", "--no-edit", branch); err != nil {
+		if files, cerr := k.unmerged(ctx, dir); cerr != nil || len(files) > 0 {
+			return "", false, files, cerr
+		}
+		return "", false, nil, err
+	}
+	sha, err = k.head(ctx, dir)
+	return sha, false, nil, err
+}
+
+// MergeMain merges main into the run branch in the worktree of repo when main moved since the fork. moved is
+// false when the run branch holds main already. Main merges also when it holds the run branch (a merge to main
+// that stopped after this repo): gate 3 must test the tree that goes to main. A conflict stays open, as in Merge.
+func (k *Kit) MergeMain(ctx context.Context, run wire.ConductRun, repo string) (sha string, moved bool, conflicts []string, err error) {
+	dir := filepath.Join(run.Worktree, repo)
+	if open, done, files, err := k.conclude(ctx, dir); open {
+		return done, true, files, err
+	}
+	if err := k.clean(ctx, dir, "worktree of "+repo); err != nil {
+		return "", false, nil, err
+	}
+	if k.ancestor(ctx, dir, "HEAD", "main") {
+		return "", false, nil, nil
+	}
+	if _, err = k.git(ctx, dir, "merge", "--no-ff", "--no-edit", "main"); err != nil {
+		if files, cerr := k.unmerged(ctx, dir); cerr != nil || len(files) > 0 {
+			return "", false, files, cerr
+		}
+		return "", false, nil, err
+	}
+	sha, err = k.head(ctx, dir)
+	return sha, true, nil, err
+}
+
+// ToMain merges the run branch into main in the primary checkout <Root>/<repo>, with no fast forward. The
+// checkout must be on main and have no changes. It never pushes.
+func (k *Kit) ToMain(ctx context.Context, run wire.ConductRun, repo string) (sha string, err error) {
+	dir := filepath.Join(run.Root, repo)
+	branch, _ := k.git(ctx, dir, "branch", "--show-current")
+	if branch != "main" {
+		return "", fmt.Errorf("The checkout of %s is on %s, not on main.", repo, branch)
+	}
+	if err := k.clean(ctx, dir, "checkout of "+repo); err != nil {
+		return "", err
+	}
+	if _, err = k.git(ctx, dir, "merge", "--no-ff", "--no-edit", run.Branch); err != nil {
+		if files, cerr := k.unmerged(ctx, dir); cerr == nil && len(files) > 0 {
+			return "", fmt.Errorf("git merge: %s is in conflict in %s. The merge stays open.", strings.Join(files, ", "), repo)
+		}
+		return "", err
+	}
+	return k.head(ctx, dir)
+}
+
+// RemoveGroup removes the group of a worker (wtgroup.Maker.RemoveMixed): its worktrees, its links, and its
+// branch in each repo that the run branch holds. It gives the repos whose branch stays.
+func (k *Kit) RemoveGroup(ctx context.Context, run wire.ConductRun, w wire.ConductWorker) ([]string, error) {
+	return k.groups.RemoveMixed(ctx, run.Root, filepath.Join(run.Root, ".wt", GroupName(w.Key)), reposOf(&run, &w), GroupName(w.Key), run.Branch)
+}
+
+// Changed gives the files that differ between two commits of dir.
+func (k *Kit) Changed(ctx context.Context, dir, from, to string) ([]string, error) {
+	return k.lines(ctx, dir, "diff", "--name-only", from, to)
+}
+
+// Combined tells if the run branch of dir moved after the fork of branch: then the merge combines two trees.
+// before is the commit of the run branch before the merge, or an expression that names it, as <merge>^1.
+func (k *Kit) Combined(ctx context.Context, dir, branch, before string) (bool, error) {
+	base, err := k.git(ctx, dir, "merge-base", branch, before)
+	if err != nil {
+		return false, err
+	}
+	old, err := k.git(ctx, dir, "rev-parse", before)
+	return base != old, err
+}
+
+// head gives the commit of HEAD in dir.
+func (k *Kit) head(ctx context.Context, dir string) (string, error) {
+	return k.git(ctx, dir, "rev-parse", "HEAD")
+}
+
+// Tree gives the tree of HEAD in dir.
+func (k *Kit) Tree(ctx context.Context, dir string) (string, error) {
+	return k.git(ctx, dir, "rev-parse", "HEAD^{tree}")
+}
+
+// Trees gives the tree of HEAD of each repo of the run, in its run worktree.
+func (k *Kit) Trees(ctx context.Context, run wire.ConductRun, repos []string) (map[string]string, error) {
+	trees := map[string]string{}
+	for _, repo := range repos {
+		sha, err := k.Tree(ctx, filepath.Join(run.Worktree, repo))
+		if err != nil {
+			return nil, err
+		}
+		trees[repo] = sha
+	}
+	return trees, nil
+}
+
+// conclude looks at a merge that stays open in dir from an earlier call. open is false when there is none.
+// A merge in conflict gives its files. A merge with no file in conflict is resolved: it gets its commit.
+func (k *Kit) conclude(ctx context.Context, dir string) (open bool, sha string, conflicts []string, err error) {
+	if head, _ := k.git(ctx, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD"); head == "" {
+		return false, "", nil, nil
+	}
+	if conflicts, err = k.unmerged(ctx, dir); err != nil || len(conflicts) > 0 {
+		return true, "", conflicts, err
+	}
+	if _, err = k.git(ctx, dir, "commit", "-q", "--no-edit"); err != nil {
+		return true, "", nil, err
+	}
+	sha, err = k.head(ctx, dir)
+	return true, sha, nil, err
+}
+
+// ancestor tells if commit is an ancestor of tip in dir: then tip holds commit.
+func (k *Kit) ancestor(ctx context.Context, dir, tip, commit string) bool {
+	_, _, err := k.run.Run(ctx, "git", []string{"-C", dir, "merge-base", "--is-ancestor", commit, tip}, nil)
+	return err == nil
+}
+
+// unmerged gives the files in conflict of dir.
+func (k *Kit) unmerged(ctx context.Context, dir string) ([]string, error) {
+	return k.lines(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+}
+
+// clean refuses a worktree of the run with changes. what names it in the error.
+func (k *Kit) clean(ctx context.Context, dir, what string) error {
+	out, err := k.git(ctx, dir, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line != "" && line != "?? node_modules" && line != "?? node_modules/" {
+			return fmt.Errorf("The %s has changes. Commit or stash them first.", what)
+		}
+	}
+	return nil
+}
+
+// lines runs git in dir and gives a line for each line of its output.
+func (k *Kit) lines(ctx context.Context, dir string, args ...string) ([]string, error) {
+	out, err := k.git(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
+}
+
 // trust trusts mise in each worktree of the group that has a mise.toml: a new path is not trusted yet. A mise that
 // is not there, or that refuses, is no error: the tools then need a trust by hand.
 func (k *Kit) trust(ctx context.Context, dir string, repos []string) {

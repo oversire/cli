@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -739,5 +740,281 @@ func TestPatchWorkerRefusesABadMove(t *testing.T) {
 	// A refusal changes nothing and tells nothing.
 	if len(g.frames) != 2 || g.get(t, "r-4a44bd").Tickets[1].State != wire.WorkerOpen {
 		t.Fatalf("%d frames", len(g.frames))
+	}
+}
+
+// reported puts tickets in the state reported, as the report of their workers does (OVERSIRE-1156).
+func reported(g *rig, id string, keys ...string) {
+	g.e.mu.Lock()
+	defer g.e.mu.Unlock()
+	for i := range g.e.runs[id].Tickets {
+		if slices.Contains(keys, g.e.runs[id].Tickets[i].Key) {
+			g.e.runs[id].Tickets[i].State = wire.WorkerReported
+		}
+	}
+}
+
+func TestMergedFreesTheTicket(t *testing.T) {
+	ctx := context.Background()
+	g := newRig(t)
+	tickets := openTickets(3)
+	tickets[1].Blockers = []string{"OVERSIRE-1070"}
+	started(t, g, tickets...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	// A merge with a state that is not known changes nothing.
+	if r, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "done"}, you); r.ID != "" || !server.Invalid.Of(err) ||
+		err.Error() != `The merge state "done" is not merged, conflict or gateFailed.` || len(g.frames) != 1 {
+		t.Fatalf("%v %d frames", err, len(g.frames))
+	}
+	if _, err := g.e.Merged("r-nope", "OVERSIRE-1070", wire.ConductMerge{State: "merged"}, you); !server.NotFound.Of(err) || err.Error() != "There is no run r-nope." {
+		t.Fatalf("%v", err)
+	}
+	// The ticket merges: its state, the time, and the merge on the ticket. The line names the agent that merged.
+	g.now = t1
+	m := wire.ConductMerge{State: "merged", Commits: map[string]string{"oversire": "9a1c7e2"}}
+	r, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", m, bot)
+	if w := r.Tickets[0]; err != nil || w.State != wire.WorkerMerged || w.Merged == nil || !w.Merged.Equal(t1) || w.Merge == nil ||
+		!w.Merge.At.Equal(t1) || w.Merge.State != "merged" || !reflect.DeepEqual(w.Merge.Commits, m.Commits) {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if l := r.Log[len(r.Log)-1]; kinds(r) != "conduct.started,conduct.merged" || l.Kind != wire.KindConductMerged || l.Key != "OVERSIRE-1070" ||
+		l.Actor != "claude/s1" || l.ActorType != wire.ActorAgent || l.Text != "OVERSIRE-1070 merged into epic-4a44bd: oversire 9a1c7e2." || len(g.frames) != 2 {
+		t.Fatalf("%+v %d frames", l, len(g.frames))
+	}
+	// The ticket frees its dependent, which starts now.
+	next, err := g.e.Next(ctx, "r-4a44bd", wire.ConductNextRequest{}, you)
+	if err != nil || keys(next.Start, func(i wire.ConductStartItem) string { return i.Key }) != "OVERSIRE-1071,OVERSIRE-1072" {
+		t.Fatalf("%+v %v", next.Start, err)
+	}
+	// A gate 2 that ran is on the merge, and its tests are on the line.
+	m.Gate = &wire.ConductGate{Gate: 2, State: "passed", Runs: []wire.ConductGateRun{{Passed: 31}, {Passed: 3}}}
+	g.now = t2
+	reported(g, "r-4a44bd", "OVERSIRE-1071")
+	if r, err = g.e.Merged("r-4a44bd", "OVERSIRE-1071", m, you); err != nil || r.Log[len(r.Log)-1].Text != "OVERSIRE-1071 merged into epic-4a44bd: oversire 9a1c7e2. Gate 2 passed (34 tests)." ||
+		r.Tickets[1].Merge.Gate.Gate != 2 {
+		t.Fatalf("%+v %v", r.Log, err)
+	}
+	// A ticket that did not report, or that merged already, refuses.
+	for _, c := range []struct {
+		key, text string
+		kind      server.RefusalKind
+	}{
+		{"OVERSIRE-1072", "The ticket OVERSIRE-1072 is starting. Only a ticket that reported merges.", server.Conflict},
+		{"OVERSIRE-1070", "The ticket OVERSIRE-1070 is merged. Only a ticket that reported merges.", server.Conflict},
+		{"OVERSIRE-9", "The run r-4a44bd has no ticket OVERSIRE-9.", server.NotFound},
+	} {
+		if r, err := g.e.Merged("r-4a44bd", c.key, m, you); r.ID != "" || !c.kind.Of(err) || err.Error() != c.text {
+			t.Errorf("%s: %+v %v", c.key, r.ID, err)
+		}
+	}
+	// A run that ended refuses the merge.
+	if _, err := g.e.Stop("r-4a44bd", you); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.Merged("r-4a44bd", "OVERSIRE-1072", m, you); !server.Conflict.Of(err) || err.Error() != "The run is stopped." {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestMergedConflictKeepsTheTicketReported(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(2)...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	g.now = t1
+	m := wire.ConductMerge{State: "conflict", Commits: map[string]string{"oversire": "e44a10b"}, Conflicts: []string{"cli/conduct/engine.go"}}
+	r, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", m, bot)
+	// The ticket stays reported with its merge. The run goes on.
+	if w := r.Tickets[0]; err != nil || w.State != wire.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "conflict" ||
+		!reflect.DeepEqual(w.Merge.Conflicts, m.Conflicts) || !reflect.DeepEqual(w.Merge.Commits, m.Commits) || r.State != wire.ConductRunning {
+		t.Fatalf("%+v %v", w, err)
+	}
+	// The line has no kind: a conflict is not an event.
+	if l := r.Log[len(r.Log)-1]; kinds(r) != "conduct.started," || l.Key != "OVERSIRE-1070" ||
+		l.Text != "OVERSIRE-1070: merge conflict in cli/conduct/engine.go. Fix the run worktree, then merge OVERSIRE-1070 again." {
+		t.Fatalf("%+v", r.Log)
+	}
+	// The fix merges: the same ticket merges, and the conflict goes from its merge.
+	m.State, m.Conflicts = "merged", nil
+	if r, err = g.e.Merged("r-4a44bd", "OVERSIRE-1070", m, bot); err != nil || r.Tickets[0].State != wire.WorkerMerged || r.Tickets[0].Merge.State != "merged" {
+		t.Fatalf("%+v %v", r.Tickets[0], err)
+	}
+}
+
+func TestGateFailurePausesAndAMergeResumes(t *testing.T) {
+	ctx := context.Background()
+	g := newRig(t)
+	started(t, g, openTickets(2)...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	g.now = t1
+	r, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "gateFailed", Commits: map[string]string{"oversire": "5c8f0d1"},
+		Gate: &wire.ConductGate{Gate: 2, State: "failed"}}, bot)
+	// The merge commit stays on the ticket, the ticket stays reported, and the run pauses with the reason.
+	if w := r.Tickets[0]; err != nil || r.State != wire.ConductPaused || r.Reason != "Gate 2 failed after OVERSIRE-1070. Fix the run branch, then merge OVERSIRE-1070 again." ||
+		w.State != wire.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "gateFailed" || w.Merge.Commits["oversire"] != "5c8f0d1" {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if l := r.Log[len(r.Log)-1]; l.Kind != wire.KindConductPaused || l.Key != "OVERSIRE-1070" || l.Actor != "claude/s1" || l.Text != r.Reason {
+		t.Fatalf("%+v", l)
+	}
+	// No new start while the run is paused: the other ticket is held with the reason paused.
+	next, err := g.e.Next(ctx, "r-4a44bd", wire.ConductNextRequest{}, you)
+	if err != nil || len(next.Start) != 0 || !next.Paused || keys(next.Held, func(h wire.ConductHeld) string { return h.Key + ":" + h.Why }) != "OVERSIRE-1071:paused" {
+		t.Fatalf("%+v %v", next, err)
+	}
+	// A restart keeps the pause. The fixed merge passes: the ticket merges, and the run goes on.
+	g.open()
+	g.now = t2
+	if r, err = g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "merged", Commits: map[string]string{"oversire": "5c8f0d1"}}, bot); err != nil ||
+		r.State != wire.ConductRunning || r.Reason != "" || r.Tickets[0].State != wire.WorkerMerged {
+		t.Fatalf("%+v %v", r.State, err)
+	}
+	if k := kinds(r); k != "conduct.started,conduct.paused,conduct.merged,conduct.resumed" || r.Log[3].Text != "Run resumed: gate 2 passed after OVERSIRE-1070." ||
+		r.Log[3].ActorType != wire.ActorAgent {
+		t.Fatalf("%v %+v", k, r.Log)
+	}
+	// The pause of a person stays: a merge does not resume it. A merge with no commit names the ticket and the
+	// branch only.
+	reported(g, "r-4a44bd", "OVERSIRE-1071")
+	if _, err = g.e.Pause("r-4a44bd", you); err != nil {
+		t.Fatal(err)
+	}
+	g.now = t2.Add(time.Minute)
+	if r, err = g.e.Merged("r-4a44bd", "OVERSIRE-1071", wire.ConductMerge{State: "merged"}, you); err != nil || r.State != wire.ConductPaused || r.Reason != "Paused by you." ||
+		strings.Count(kinds(r), "conduct.resumed") != 1 || r.Log[len(r.Log)-1].Text != "OVERSIRE-1071 merged into epic-4a44bd." {
+		t.Fatalf("%s %s %v %v", r.State, r.Reason, err, r.Log[len(r.Log)-1])
+	}
+}
+
+func TestFinishedWaitingLogsTheOutcome(t *testing.T) {
+	ctx := context.Background()
+	g := newRig(t)
+	started(t, g, openTickets(1)...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	if _, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "merged"}, you); err != nil {
+		t.Fatal(err)
+	}
+	// The begin moves the run to finishing and saves no finish. The line has no kind.
+	g.now = t1
+	r, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, bot)
+	if l := r.Log[len(r.Log)-1]; err != nil || r.State != wire.ConductFinishing || r.Finish != nil || l.Text != "Gate 3 starts." || kinds(r) != "conduct.started,conduct.merged," {
+		t.Fatalf("%s %+v %v %v", r.State, r.Finish, l, err)
+	}
+	if _, err = g.e.Next(ctx, "r-4a44bd", wire.ConductNextRequest{}, you); !server.Conflict.Of(err) || err.Error() != "The run is finishing. No new start." {
+		t.Fatalf("%v", err)
+	}
+	// A failed gate 3 moves the run to waiting with its reason. The line makes the conduct.finished row.
+	g.now = t2
+	failed := &wire.ConductGate{Gate: 3, State: "failed"}
+	if r, err = g.e.Finished("r-4a44bd", wire.ConductFinish{Gate: failed}, you); err != nil || r.State != wire.ConductWaiting || r.Ended != nil ||
+		r.Reason != "Gate 3 failed. Fix the run branch, then run conduct finish again." || r.Finish == nil || !reflect.DeepEqual(r.Finish.Gate, failed) || !r.Finish.At.Equal(t2) {
+		t.Fatalf("%s %s %+v %v", r.State, r.Reason, r.Finish, err)
+	}
+	if l := r.Log[len(r.Log)-1]; l.Kind != wire.KindConductFinished || l.Text != "Gate 3 failed. The run waits for a fix." || l.ActorType != wire.ActorHuman {
+		t.Fatalf("%+v", l)
+	}
+	// A conflict with main is a wait with its note.
+	g.now = t2.Add(time.Minute)
+	note := "Main is in conflict with epic-4a44bd in cli: a.go."
+	if r, err = g.e.Finished("r-4a44bd", wire.ConductFinish{Note: note}, bot); err != nil || r.State != wire.ConductWaiting || r.Reason != note ||
+		r.Log[len(r.Log)-1].Text != "The run waits: "+note || r.Log[len(r.Log)-1].Actor != "claude/s1" {
+		t.Fatalf("%s %s %v", r.State, r.Reason, err)
+	}
+	// A body that says nothing is refused.
+	if r, err = g.e.Finished("r-4a44bd", wire.ConductFinish{}, you); r.ID != "" || !server.Invalid.Of(err) || err.Error() != "Give begin, a gate, stopped, main or a note." {
+		t.Fatalf("%v %v", r.ID, err)
+	}
+	if _, err = g.e.Finished("r-nope", wire.ConductFinish{Begin: true}, you); !server.NotFound.Of(err) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestFinishedRefusesOpenTickets(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(2)...)
+	// Each body refuses while a ticket is open: the run cannot finish or wait.
+	for _, f := range []wire.ConductFinish{{Begin: true}, {Main: map[string]string{"oversire": "3f9b2c81da"}}, {Stopped: true}, {Note: "a conflict"},
+		{Gate: &wire.ConductGate{Gate: 3, State: "failed"}}} {
+		if r, err := g.e.Finished("r-4a44bd", f, you); r.ID != "" || !server.Conflict.Of(err) || err.Error() != "The ticket OVERSIRE-1070 is open. Merge or skip each ticket first." || len(g.frames) != 1 {
+			t.Errorf("%+v %v", f, err)
+		}
+	}
+	// A merged ticket and a skipped ticket let the run finish.
+	g.e.mu.Lock()
+	g.e.runs["r-4a44bd"].Tickets[0].State, g.e.runs["r-4a44bd"].Tickets[1].State = wire.WorkerMerged, wire.WorkerSkipped
+	g.e.mu.Unlock()
+	if r, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, you); err != nil || r.State != wire.ConductFinishing {
+		t.Fatalf("%s %v", r.State, err)
+	}
+	// A run that ended refuses.
+	if _, err := g.e.Stop("r-4a44bd", you); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, you); !server.Conflict.Of(err) || err.Error() != "The run is stopped." {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestFinishedStopWaitsForTheUser(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(1)...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	if _, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "merged"}, you); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, you); err != nil {
+		t.Fatal(err)
+	}
+	// The setting stop: gate 3 passed, and the run waits for the user. The run is open and nothing merged.
+	g.now = t2
+	passed := &wire.ConductGate{Gate: 3, State: "passed"}
+	r, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Gate: passed, Main: map[string]string{}, Stopped: true}, bot)
+	if err != nil || r.State != wire.ConductWaiting || r.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || r.Ended != nil ||
+		r.Finish == nil || !r.Finish.Stopped || !reflect.DeepEqual(r.Finish.Gate, passed) || len(r.Finish.Main) != 0 {
+		t.Fatalf("%s %s %+v %v", r.State, r.Reason, r.Finish, err)
+	}
+	if l := r.Log[len(r.Log)-1]; l.Kind != wire.KindConductFinished || l.Text != "Gate 3 passed. The run waits for the merge to main." || l.Actor != "claude/s1" {
+		t.Fatalf("%+v", l)
+	}
+	// A restart keeps the wait. The user merges: the run goes back to finishing, then to done. The begin keeps
+	// the old finish, with the gate that the merge uses again.
+	g.open()
+	g.now = t2.Add(time.Minute)
+	if r, err = g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, you); err != nil || r.State != wire.ConductFinishing || !r.Finish.Stopped {
+		t.Fatalf("%s %v", r.State, err)
+	}
+	g.now = t2.Add(2 * time.Minute)
+	if r, err = g.e.Finished("r-4a44bd", wire.ConductFinish{Gate: passed, Main: map[string]string{"oversire": "3f9b2c81da", "cli": "8e1d40c7ab"}}, you); err != nil ||
+		r.State != wire.ConductDone || r.Ended == nil || !r.Ended.Equal(t2.Add(2*time.Minute)) || r.Reason != "" || r.Finish.Stopped || r.Finish.Main["cli"] != "8e1d40c7ab" {
+		t.Fatalf("%+v %v", r.Finish, err)
+	}
+	if ids(g.e.List(true, "")) != "" {
+		t.Fatal("a done run is open")
+	}
+}
+
+func TestFinishedMainEndsTheRun(t *testing.T) {
+	g := newRig(t)
+	started(t, g, openTickets(1)...)
+	reported(g, "r-4a44bd", "OVERSIRE-1070")
+	if _, err := g.e.Merged("r-4a44bd", "OVERSIRE-1070", wire.ConductMerge{State: "merged"}, you); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Begin: true}, you); err != nil {
+		t.Fatal(err)
+	}
+	// The merge to main ends the run: done, with the end time and the line conduct.finished.
+	g.now = t2
+	r, err := g.e.Finished("r-4a44bd", wire.ConductFinish{Gate: &wire.ConductGate{Gate: 3, State: "passed"}, Main: map[string]string{"oversire": "3f9b2c81da", "cli": "8e1d40c7ab"}}, bot)
+	if err != nil || r.State != wire.ConductDone || r.Ended == nil || !r.Ended.Equal(t2) || r.Reason != "" || r.Finish == nil || len(r.Finish.Main) != 2 ||
+		!r.Finish.At.Equal(t2) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if l := r.Log[len(r.Log)-1]; l.Kind != wire.KindConductFinished || l.Text != "Run done: epic-4a44bd merged to main in cli, oversire (local, not pushed)." || l.ActorType != wire.ActorAgent {
+		t.Fatalf("%+v", l)
+	}
+	// The end is on disk: a restart keeps it.
+	g.open()
+	if got := g.get(t, "r-4a44bd"); got.State != wire.ConductDone || got.Ended == nil {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -1,0 +1,32 @@
+{
+  "gate": {
+    "gate": 3,
+    "state": "passed",
+    "runs": [
+      {
+        "repo": "oversire",
+        "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/oversire",
+        "cmd": ["swift", "test"],
+        "verify": "vr_c0a71e52",
+        "state": "passed",
+        "passed": 1531,
+        "failed": 0
+      },
+      {
+        "repo": "cli",
+        "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/cli",
+        "cmd": ["go", "test", "./..."],
+        "verify": "vr_4e2b9d18",
+        "state": "passed",
+        "passed": 4012,
+        "failed": 0
+      }
+    ],
+    "trees": {"oversire": "d2f8a6410c", "cli": "19c4e7b3fa"},
+    "at": "2026-12-22T00:12:00Z"
+  },
+  "main": {},
+  "stopped": true,
+  "note": "The setting of the run is stop: gate 3 passed, and the run waits for the merge to main.",
+  "at": "2026-12-22T00:13:00Z"
+}

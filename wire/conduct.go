@@ -153,8 +153,10 @@ type ConductMerge struct {
 	At        time.Time         `json:"at"`
 }
 
-// ConductFinish is the end of a run: gate 3, then the merge to main or a stop.
+// ConductFinish is the end of a run: gate 3, then the merge to main or a stop. Begin only marks the start of
+// the finish: the run goes to finishing, and the daemon saves no finish.
 type ConductFinish struct {
+	Begin   bool              `json:"begin,omitempty"`
 	Gate    *ConductGate      `json:"gate,omitempty"` // gate 3
 	Main    map[string]string `json:"main"`           // repo to the merge commit on main
 	Stopped bool              `json:"stopped,omitempty"`

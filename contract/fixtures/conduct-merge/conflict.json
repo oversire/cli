@@ -1,0 +1,6 @@
+{
+  "state": "conflict",
+  "commits": {"oversire": "e44a10b"},
+  "conflicts": ["cli/conduct/engine.go", "cli/conduct/routes.go"],
+  "at": "2026-12-21T23:40:00Z"
+}
