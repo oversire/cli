@@ -85,3 +85,17 @@ Then run `oversire ticket skill <command>` and do its steps.
 {{if eq .Harness "claude" -}}
 - At the start of this session, run `oversire artifact pending --json` one time. Publish each item with `next` = `publish_with_mcp` as above.
 {{- end}}
+
+**Review loop.**
+{{if eq .Harness "claude" -}}
+- After a `put` that asks the user for a review, run `oversire artifact feedback wait <id>` in the background. Do not wait in the foreground.
+- When the wait ends, read the message of the batch. Run `oversire artifact feedback show <batch> --crops` when the message does not show the place clearly.
+- Change the files of the draft. Run `oversire artifact put <id>`.
+- Answer each comment one time: `oversire artifact comment reply <c> "<text>" --addressed v<N>`. When you did not change the artifact for a comment, reply without `--addressed` and tell why.
+- Do not resolve a comment. Only the user resolves.
+- Then start the wait again.
+- A batch can also come as a message in a turn (from a runtime, the plugin or a hook). Do the same steps.
+- After you link an artifact to this session, run `oversire artifact feedback show --open` and do each open batch.
+{{- else -}}
+- After a request for a review, ask the user to submit the comments. Then run `oversire artifact feedback show --open`. For each batch: change the files of the draft, run `oversire artifact put <id>`, and answer each comment one time with `oversire artifact comment reply <c> "<text>" --addressed v<N>`. Do not resolve a comment: only the user resolves.
+{{- end}}
