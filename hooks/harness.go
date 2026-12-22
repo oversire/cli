@@ -34,6 +34,15 @@ type Optional interface {
 	AgentDir(home string) string
 }
 
+// Feeding is a harness whose hook can give a text to the agent. confirms: the harness reports FeedbackSettled.
+type Feeding interface {
+	Feeds(event string) (feeds, confirms bool)
+	Feed(event string, it FeedItem, harnessSession string) wire.HookAnswer
+}
+
+// FeedItem is a text that a hook gives to the agent.
+type FeedItem struct{ Batch, Text string }
+
 // Companion is a harness with more files than its config file.
 type Companion interface {
 	Companions(home string) []CompanionFile
@@ -102,6 +111,19 @@ func (c Claude) Status(cfg, _ []byte) wire.HarnessHooks {
 func (Claude) Exes(cfg []byte) []string { return claudeTable.exes(cfg) }
 
 func (Claude) Map(ev Event) (sessions.Patch, bool) { return claudeMap.patch(ev) }
+
+// Asks tells that the call needs the answer of the daemon: a Stop can go on with a text, a prompt gets one as context.
+func (Claude) Asks(event string) bool { return event == "Stop" || event == "UserPromptSubmit" }
+
+func (Claude) Feeds(event string) (bool, bool) { return Claude{}.Asks(event), false }
+
+// Feed gives the Stop block or the prompt context, in the formats of the Claude Code hook docs.
+func (Claude) Feed(event string, it FeedItem, _ string) wire.HookAnswer {
+	if event == "Stop" {
+		return wire.HookAnswer{Decision: "block", Reason: it.Text}
+	}
+	return wire.HookAnswer{HookSpecificOutput: &wire.HookOutput{HookEventName: event, AdditionalContext: it.Text}}
+}
 
 // Codex hooks ~/.codex/hooks.json. Codex runs a new hook only after the user trusts it in Codex.
 // We never write that trust. Status reports untrusted until then.

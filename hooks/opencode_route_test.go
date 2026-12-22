@@ -224,26 +224,33 @@ func TestIngestOpenCodeSpooledCallNotExpired(t *testing.T) {
 	}
 }
 
-func TestHookPaneSessionNotForwarded(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-	defer srv.Close()
-	h := NewHook(srv.URL, filepath.Join(t.TempDir(), "hooks.jsonl"))
-	h.Getenv = func(k string) string {
-		if k == "ORCA_PANE_KEY" {
-			return "t1:l1"
+// PaneSession and the feedback calls go to the book, also from an Orca pane.
+func TestHookSkipsVisor(t *testing.T) {
+	for _, raw := range []string{
+		`{"hook_event_name":"PaneSession","session_id":"S1"}`,
+		`{"hook_event_name":"FeedbackPending","session_id":"S1","instance":"inst-1"}`,
+		`{"hook_event_name":"FeedbackSettled","session_id":"S1","batch":"b7","ok":true}`,
+	} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+		defer srv.Close()
+		h := NewHook(srv.URL, filepath.Join(t.TempDir(), "hooks.jsonl"))
+		h.Getenv = func(k string) string {
+			if k == "ORCA_PANE_KEY" {
+				return "t1:l1"
+			}
+			return ""
 		}
-		return ""
-	}
-	spy := &forwardSpy{}
-	h.Visor = spy
-	var out bytes.Buffer
-	h.Run(context.Background(), "opencode", bytes.NewReader([]byte(`{"hook_event_name":"PaneSession","session_id":"S1"}`)), &out)
-	if spy.harness != "" || len(spy.payload) != 0 {
-		t.Fatalf("PaneSession went to the visor: %q %s", spy.harness, spy.payload)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("%d posts", calls.Load())
+		spy := &forwardSpy{}
+		h.Visor = spy
+		var out bytes.Buffer
+		h.Run(context.Background(), "opencode", bytes.NewReader([]byte(raw)), &out)
+		if spy.harness != "" || len(spy.payload) != 0 {
+			t.Fatalf("%s went to the visor: %q %s", raw, spy.harness, spy.payload)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("%s: %d posts", raw, calls.Load())
+		}
 	}
 }
 

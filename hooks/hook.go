@@ -143,8 +143,8 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	env := h.Env()
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
-	// PaneSession goes only to the book: agent-visor would make a hook row for an unknown name.
-	if h.Visor != nil && event != PaneSession {
+	// PaneSession and the feedback calls go only to the book: agent-visor would make a hook row for an unknown name.
+	if h.Visor != nil && event != PaneSession && event != FeedbackPending && event != FeedbackSettled {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
 			_, _ = out.Write(reply)
@@ -158,13 +158,18 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	if known {
 		if a, ok := hs.(Asking); ok && a.Asks(event) {
-			if answer, ok := h.ask(ctx, harness, call); ok {
+			answer, ok, reached := h.ask(ctx, harness, call)
+			if ok {
 				_, _ = out.Write(append(answer, '\n'))
 				return
 			}
 			_, _ = out.Write(reply)
-			if event == "StopFailure" {
-				h.spool(harness, call)
+			if !reached {
+				switch event {
+				case LimitPending, LimitResume, FeedbackPending: // a poll asks again
+				default:
+					h.spool(harness, call)
+				}
 			}
 			return
 		}
@@ -245,37 +250,39 @@ func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) b
 	return resp.StatusCode < 500
 }
 
-// ask posts the call and gives the compact body when the daemon answers 200 with one JSON object of at most 64 KiB.
-func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) ([]byte, bool) {
+// ask posts the call. reached is true when the daemon answered with a status below 500. ok is true when the answer
+// is 200 with one JSON object of at most 64 KiB: then ask gives its compact body.
+func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) (answer []byte, ok, reached bool) {
 	body, err := json.Marshal(call)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL+"/v1/hooks/"+harness, bytes.NewReader(body))
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	defer resp.Body.Close()
+	reached = resp.StatusCode < 500
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
 	if err != nil || resp.StatusCode != http.StatusOK || len(data) > 64<<10 {
-		return nil, false
+		return nil, false, reached
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, false
+		return nil, false, reached
 	}
 	var b bytes.Buffer
 	if json.Compact(&b, trimmed) != nil {
-		return nil, false
+		return nil, false, reached
 	}
-	return b.Bytes(), true
+	return b.Bytes(), true, true
 }
 
 func (h *Hook) spool(harness string, call server.HookCall) {

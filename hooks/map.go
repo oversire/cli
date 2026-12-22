@@ -11,11 +11,14 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// The hook names of the OpenCode usage limit events.
+// The hook names of the OpenCode usage limit events, and of the feedback poll of the plugin.
 const (
 	LimitPending = "LimitPending"
 	LimitResume  = "LimitResume"
 	LimitResumed = "LimitResumed"
+	// FeedbackPending asks for a queued text of a session. FeedbackSettled reports the prompt. Plugin calls, not session events.
+	FeedbackPending = "FeedbackPending"
+	FeedbackSettled = "FeedbackSettled"
 )
 
 // PaneSession is the screen plugin call that says which session a pane shows.
@@ -41,9 +44,12 @@ type payload struct {
 	Trigger      string          `json:"trigger"`
 	Reason       string          `json:"reason"`
 	AgentType    string          `json:"agent_type"`
-	// LimitError and Provider come from the OpenCode plugin.
+	// LimitError and Provider come from the OpenCode plugin. So do Batch, OK and Error of FeedbackSettled.
 	LimitError *wire.HookError `json:"limit_error"`
 	Provider   string          `json:"provider"`
+	Batch      string          `json:"batch"`
+	OK         bool            `json:"ok"`
+	Error      string          `json:"error"`
 }
 
 func readPayload(raw []byte) payload {
