@@ -174,9 +174,9 @@ func (g *Ingest) WithClock(c func() time.Time) *Ingest {
 }
 
 // Ingest applies one hook call, then asks the inbox for a text that the hook gives to the agent. Only Ingest asks:
-// a held or spooled call takes no text.
+// a replayed or a spooled call takes no text.
 func (g *Ingest) Ingest(ctx context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
-	ans, err := g.apply(ctx, harness, call, g.clock(), false)
+	ans, session, err := g.apply(ctx, harness, call, g.clock(), false)
 	if err != nil || g.inbox == nil || call.Env.OversireSession != "" {
 		return ans, err
 	}
@@ -189,8 +189,7 @@ func (g *Ingest) Ingest(ctx context.Context, harness string, call server.HookCal
 	if !feeds {
 		return ans, nil
 	}
-	it, ok := g.inbox.Take(ctx, FeedCall{Harness: harness, Event: p.HookEventName, Session: BookID(call.Env, p.SessionID),
-		HarnessSession: p.SessionID, Confirm: confirms})
+	it, ok := g.inbox.Take(ctx, FeedCall{Harness: harness, Event: p.HookEventName, Session: session, HarnessSession: p.SessionID, Confirm: confirms})
 	if !ok {
 		return ans, nil
 	}
@@ -206,26 +205,27 @@ func (g *Ingest) Transcript(session string) string {
 	return g.transcripts[session]
 }
 
-func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall, at time.Time, replay bool) (wire.HookAnswer, error) {
+// apply books one hook call and gives its answer with the id of the booked session ("" for none).
+func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall, at time.Time, replay bool) (wire.HookAnswer, string, error) {
 	env, payload := call.Env, call.Payload
 	if isOpenCode(harness) && json.Valid(payload) {
 		if p := readPayload(payload); p.HookEventName == PaneSession {
 			g.bind(ctx, harness, env, p.SessionID)
-			return wire.HookAnswer{}, nil
+			return wire.HookAnswer{}, "", nil
 		}
 	}
 	// Each call shows that the hook binary runs, also the calls of the oversire runtime.
 	g.watch.Call(harness, at)
 	// Sessions of the oversire runtime report through agent-wire.
 	if env.OversireSession != "" {
-		return wire.HookAnswer{}, nil
+		return wire.HookAnswer{}, "", nil
 	}
 	h, ok := g.byName[harness]
 	if !ok {
-		return wire.HookAnswer{}, fmt.Errorf("no hooks for the harness %q", harness)
+		return wire.HookAnswer{}, "", fmt.Errorf("no hooks for the harness %q", harness)
 	}
 	if !json.Valid(payload) {
-		return wire.HookAnswer{}, errors.New("the hook payload is not JSON")
+		return wire.HookAnswer{}, "", errors.New("the hook payload is not JSON")
 	}
 	p := readPayload(payload)
 	redirect := call.Redirect
@@ -236,7 +236,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 	patch, ok := h.Map(ev)
 	if isOpenCode(harness) {
 		if held := g.route(ctx, harness, call, p, &patch, at, replay); held {
-			return wire.HookAnswer{}, nil
+			return wire.HookAnswer{}, "", nil
 		}
 	}
 	if !ok {
@@ -257,7 +257,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 				g.inbox.Settle(ctx, p.SessionID, p.Batch, p.OK, p.Error)
 			}
 		}
-		return g.answer(ev), nil
+		return g.answer(ev), ev.Session, nil
 	}
 	g.track(&patch, ev.Name, p, ev.Approval.Allowed())
 	if ev.Name == "Stop" {
@@ -293,7 +293,7 @@ func (g *Ingest) apply(ctx context.Context, harness string, call server.HookCall
 	if patch.Runtime != nil && *patch.Runtime == wire.RuntimeOrca && g.hinter != nil {
 		g.hinter.HintPane(patch.ID)
 	}
-	return g.answer(ev), nil
+	return g.answer(ev), ev.Session, nil
 }
 
 func isOpenCode(harness string) bool { return harness == "opencode" || harness == "opencode2" }
@@ -486,7 +486,7 @@ func (g *Ingest) drain(ctx context.Context, session string) {
 			if toCLI {
 				hc.call.Env = clearOrcaEnv(hc.call.Env)
 			}
-			_, _ = g.apply(ctx, hc.harness, hc.call, hc.at, true)
+			_, _, _ = g.apply(ctx, hc.harness, hc.call, hc.at, true)
 		}
 	}
 }
@@ -593,7 +593,7 @@ func (g *Ingest) DrainSpool(path string) error {
 		if l.At.IsZero() {
 			l.At = g.clock()
 		}
-		_, _ = g.apply(context.Background(), l.Harness, l.HookCall, l.At, false)
+		_, _, _ = g.apply(context.Background(), l.Harness, l.HookCall, l.At, false)
 	}
 	err = sc.Err()
 	f.Close()

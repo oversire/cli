@@ -139,7 +139,7 @@ func TestSpoolKeepsApproval(t *testing.T) {
 	}
 	// The daemon reads the same line.
 	g, book, _, _ := newIngest(t)
-	if _, err := g.apply(context.Background(), "claude", line.HookCall, time.Unix(2000, 0), false); err != nil {
+	if _, _, err := g.apply(context.Background(), "claude", line.HookCall, time.Unix(2000, 0), false); err != nil {
 		t.Fatal(err)
 	}
 	s, ok := book.Get("cli:5d0c7a52-3f1e-4b8e-9a51-2c6d1f0e8b11")

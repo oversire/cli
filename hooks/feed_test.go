@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -203,6 +204,20 @@ func TestIngestFeeds(t *testing.T) {
 				t.Fatalf("the book lost the call: %+v", s)
 			}
 		})
+	}
+}
+
+func TestIngestFeedsTheBookedSession(t *testing.T) {
+	g, book, _, _ := newIngest(t)
+	in := &fakeInbox{item: FeedItem{Batch: "b7", Text: "Feedback b7"}}
+	g.WithInbox(in)
+	addOrca(t, book, "P1", "opencode", "ses_1", "/work", wire.PhaseDone, time.Unix(900, 0))
+	if _, err := g.Ingest(context.Background(), "opencode", server.HookCall{Env: paneEnv("P2"), Payload: []byte(feedbackPending)}); err != nil {
+		t.Fatal(err)
+	}
+	// The pane that holds the session is the session, not the pane of the shared OpenCode service.
+	if len(in.takes) != 1 || in.takes[0].Session != "P1" || in.takes[0].HarnessSession != "ses_1" {
+		t.Fatalf("takes %+v", in.takes)
 	}
 }
 
