@@ -26,6 +26,8 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactTickets](t, "artifact-tickets")
 	roundTrip[ArtifactNew](t, "artifact-new")
 	roundTrip[ArtifactCreated](t, "artifact-created")
+	roundTrip[ArtifactSessionPage](t, "artifact-session-page")
+	roundTrip[ArtifactSessionSet](t, "artifact-session-set")
 }
 
 func TestCheckAccountName(t *testing.T) {

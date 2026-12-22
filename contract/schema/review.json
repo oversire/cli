@@ -517,12 +517,13 @@
       "additionalProperties": false
     },
     "MergeCaller": {
-      "description": "The agent session that asks for the merge. The merge check skips this session only. Only a loopback call can send it. An older daemon refuses the field with HTTP 400.",
+      "description": "The agent session that asks for the merge, or that an artifact links to. The merge check skips this session only. Only a loopback call can send it to the merge. An older daemon refuses the field with HTTP 400.",
       "type": "object",
       "properties": {
         "session": { "description": "The value of OVERSIRE_SESSION.", "type": "string", "minLength": 1 },
         "paneKey": { "description": "The value of ORCA_PANE_KEY.", "type": "string", "minLength": 1 },
-        "harnessSession": { "description": "The session id of the harness.", "type": "string", "minLength": 1 }
+        "harnessSession": { "description": "The session id of the harness.", "type": "string", "minLength": 1 },
+        "harness": { "description": "The harness of harnessSession: claude, opencode, opencode2.", "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },

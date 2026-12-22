@@ -54,7 +54,7 @@
       "additionalProperties": false
     },
     "ArtifactRow": {
-      "description": "One artifact of one machine. id is its own id. title is the title, else the name. tickets are the keys of the tickets that the artifact links to, in the order of the links. project is the project of the artifact. latest is the newest version, 0 when the artifact has no version yet. target is the target of the latest publish. copy is the state of that publish. local is the stable link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the comments of the artifact. uses is the list of the host capabilities that the page asks for, for example trebi.use. draft is the state of the draft folder. live is the stable link, which the daemon sets only when the draft folder exists: that page shows the newest state and changes in place.",
+      "description": "One artifact of one machine. id is its own id. title is the title, else the name. tickets are the keys of the tickets that the artifact links to, in the order of the links. project is the project of the artifact. latest is the newest version, 0 when the artifact has no version yet. target is the target of the latest publish. copy is the state of that publish. local is the stable link of the latest version. path is the bundle folder of the latest version on machine. comments is the count of the submitted top-level comment threads (no pending comments, no replies). uses is the list of the host capabilities that the page asks for, for example trebi.use. draft is the state of the draft folder. live is the stable link, which the daemon sets only when the draft folder exists: that page shows the newest state and changes in place.",
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/ArtifactId" },
@@ -80,7 +80,11 @@
           "items": { "$ref": "#/$defs/ArtifactId" },
           "maxItems": 8
         },
-        "live": { "type": "string", "minLength": 1 }
+        "live": { "type": "string", "minLength": 1 },
+        "session": {
+          "description": "The link of the artifact to one agent session, with its state. Absent: the daemon is older than the link.",
+          "$ref": "#/$defs/ArtifactSessionLink"
+        }
       },
       "required": ["id", "name", "tickets", "machine", "latest", "target", "local", "comments", "updatedAt"],
       "additionalProperties": false
@@ -103,7 +107,11 @@
         },
         "session": { "type": "string", "minLength": 1 },
         "harness": { "type": "string", "minLength": 1 },
-        "agent": { "type": "string", "minLength": 1 }
+        "agent": { "type": "string", "minLength": 1 },
+        "caller": {
+          "description": "The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken. Absent: this call makes no link.",
+          "$ref": "review.json#/$defs/MergeCaller"
+        }
       },
       "required": [],
       "additionalProperties": false
@@ -114,7 +122,11 @@
       "properties": {
         "artifact": { "$ref": "#/$defs/ArtifactRow" },
         "draft": { "type": "string", "minLength": 1 },
-        "live": { "type": "string", "minLength": 1 }
+        "live": { "type": "string", "minLength": 1 },
+        "sessionLink": {
+          "description": "What the call did to the link of the artifact.",
+          "$ref": "#/$defs/ArtifactLinkNote"
+        }
       },
       "required": ["artifact", "draft", "live"],
       "additionalProperties": false
@@ -274,7 +286,11 @@
         "id": { "$ref": "#/$defs/ArtifactId" },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
-        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" }
+        "project": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*$" },
+        "caller": {
+          "description": "The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken. Absent: this call makes no link.",
+          "$ref": "review.json#/$defs/MergeCaller"
+        }
       },
       "required": [],
       "additionalProperties": false
@@ -336,6 +352,10 @@
         "unchanged": {
           "description": "True when the files had no change: version is the newest version, and no version was made.",
           "type": "boolean"
+        },
+        "sessionLink": {
+          "description": "What the call did to the link of the artifact. Absent when the call did not try to link.",
+          "$ref": "#/$defs/ArtifactLinkNote"
         }
       },
       "required": ["artifact", "version", "next"],
@@ -416,7 +436,11 @@
         "session": { "type": "string", "minLength": 1 },
         "harness": { "type": "string", "minLength": 1 },
         "id": { "$ref": "#/$defs/ArtifactId" },
-        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 }
+        "tickets": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 },
+        "caller": {
+          "description": "The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken. Absent: this call makes no link.",
+          "$ref": "review.json#/$defs/MergeCaller"
+        }
       },
       "required": ["link"],
       "additionalProperties": false
@@ -451,6 +475,138 @@
         "remove": { "type": "array", "items": { "$ref": "#/$defs/Key" }, "maxItems": 50 }
       },
       "minProperties": 1,
+      "additionalProperties": false
+    },
+    "ArtifactSessionState": {
+      "description": "The state of the link of an artifact to one agent session (OVERSIRE-1120). live: the session is at rest, and the daemon can type into it. queued: the session works, waits or is limited, or the daemon cannot type into it. broken: the session ended or failed, or the daemon does not see it. none: the artifact has no link. Open: a reader keeps a value that it does not know.",
+      "type": "string",
+      "pattern": "^[a-z]+$"
+    },
+    "ArtifactSession": {
+      "description": "An agent session of the daemon: the linked session of an artifact, or one that a person can pick. id is the id in the session book. harnessSession is the session id of the harness. title is a name for a person. folder is the work folder. lastTurn is the last change of the session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "machine": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "runtime": { "type": "string", "minLength": 1 },
+        "harnessSession": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "folder": { "type": "string", "minLength": 1 },
+        "lastTurn": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "ArtifactSessionLink": {
+      "description": "The link of an artifact to one agent session, as the daemon reads it now. state is the state of the link. session is the linked session; a broken link keeps its name. reason is one line for a person. linkedAt, by and cause say how the link came.",
+      "type": "object",
+      "properties": {
+        "state": { "$ref": "#/$defs/ArtifactSessionState" },
+        "session": { "$ref": "#/$defs/ArtifactSession" },
+        "reason": { "type": "string", "minLength": 1 },
+        "linkedAt": { "type": "string", "format": "date-time" },
+        "by": { "type": "string", "minLength": 1 },
+        "cause": { "description": "How the link came.", "enum": ["new", "put", "pull", "here", "set", "clear", "web", "app", "wait"] }
+      },
+      "required": ["state"],
+      "additionalProperties": false
+    },
+    "ArtifactSessionLinkEntry": {
+      "description": "One link in the history of an artifact. until is set when a new link or a clear closed it. version is the latest version of the artifact at the link.",
+      "type": "object",
+      "properties": {
+        "session": { "$ref": "#/$defs/ArtifactSession" },
+        "linkedAt": { "type": "string", "format": "date-time" },
+        "until": { "type": "string", "format": "date-time" },
+        "by": { "type": "string", "minLength": 1 },
+        "cause": { "enum": ["new", "put", "pull", "here", "set", "clear", "web", "app", "wait"] },
+        "version": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["session", "linkedAt", "version"],
+      "additionalProperties": false
+    },
+    "ArtifactSessionPage": {
+      "description": "The answer of GET /v1/artifacts/{id}/session and of POST /v1/artifacts/{id}/session. artifact is the id of the artifact. link is its link now. history is each closed link, oldest first, at most 20. sessions are the running sessions that a person can pick (live or queued), the newest first, at most 30.",
+      "type": "object",
+      "properties": {
+        "artifact": { "$ref": "#/$defs/ArtifactId" },
+        "link": { "$ref": "#/$defs/ArtifactSessionLink" },
+        "history": { "type": "array", "items": { "$ref": "#/$defs/ArtifactSessionLinkEntry" }, "maxItems": 20 },
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/ArtifactSession" }, "maxItems": 30 }
+      },
+      "required": ["artifact", "link", "history", "sessions"],
+      "additionalProperties": false
+    },
+    "ArtifactSessionSet": {
+      "description": "The body of POST /v1/artifacts/{id}/session. Send one of the three. session is the id of a session in the book, or its harness session id. here is the session of the caller. clear removes the link. The daemon links only a session that runs (live or queued).",
+      "type": "object",
+      "properties": {
+        "session": { "type": "string", "minLength": 1 },
+        "here": { "$ref": "review.json#/$defs/MergeCaller" },
+        "clear": { "type": "boolean" }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["session"] }, { "required": ["here"] }, { "required": ["clear"] }]
+    },
+    "ArtifactLinkNote": {
+      "description": "What a new, a put or a pull did to the link of an artifact. result is linked: the call made the link. same: the link already names the session of the caller. other: a live or queued link names another session and stays. none: the call makes no link. link is the link of the artifact after the call.",
+      "type": "object",
+      "properties": {
+        "result": { "enum": ["linked", "same", "other", "none"] },
+        "link": { "$ref": "#/$defs/ArtifactSessionLink" }
+      },
+      "required": ["result", "link"],
+      "additionalProperties": false
+    },
+    "ArtifactDelivery": {
+      "description": "Where a batch of comments is on its way to the agent. state is queued: no session can take the batch now. reserved: a feedback wait will take it. sending: a runtime send or a plugin prompt runs. delivered: the agent got the batch. path is how the agent got the batch: wait, runtime, plugin, stop or prompt. session is the id in the session book of the session that got the batch. at is the time of the delivery. error is why the last try failed. label is one line for a person. Open: a reader keeps a state or a path that it does not know.",
+      "type": "object",
+      "properties": {
+        "state": { "type": "string", "pattern": "^[a-z]+$" },
+        "path": { "type": "string", "pattern": "^[a-z]+$" },
+        "session": { "type": "string", "minLength": 1 },
+        "at": { "type": "string", "format": "date-time" },
+        "error": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 }
+      },
+      "required": ["state", "label"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedback": {
+      "description": "One batch of comments on an artifact, with its delivery. batch is the id of the batch. artifact, name and version are the artifact and the version of its comments. count is the count of the comments of the batch. message is the text that the daemon gives to the agent. The message holds the text of the comments, so it is private. delivery says where the batch is on its way to the agent.",
+      "type": "object",
+      "properties": {
+        "batch": { "type": "string", "pattern": "^b[0-9]+$" },
+        "artifact": { "$ref": "#/$defs/ArtifactId" },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "count": { "type": "integer", "minimum": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "delivery": { "$ref": "#/$defs/ArtifactDelivery" }
+      },
+      "required": ["batch", "artifact", "name", "version", "count", "message", "delivery"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedbackPage": {
+      "description": "The answer of the feedback routes of the daemon. The wait route POST /v1/artifacts/{id}/feedback/wait gives zero batches or one batch. GET /v1/artifact-feedback/{batch} gives one batch. GET /v1/artifact-feedback with open=1 gives each batch that has open comments, oldest first.",
+      "type": "object",
+      "properties": {
+        "batches": { "type": "array", "items": { "$ref": "#/$defs/ArtifactFeedback" } }
+      },
+      "required": ["batches"],
+      "additionalProperties": false
+    },
+    "ArtifactFeedbackWait": {
+      "description": "The body of POST /v1/artifacts/{id}/feedback/wait. session is the id of a session in the session book, or its harness session id. harness is the harness of that session. When the wait takes a batch, the daemon moves the link of the artifact to the session. With no session, a wait takes a batch and the link stays. max is the longest wait, as a Go duration such as 25s. The daemon accepts at most 25s. The daemon answers an empty page when no batch comes in that time.",
+      "type": "object",
+      "properties": {
+        "session": { "type": "string", "minLength": 1 },
+        "harness": { "type": "string", "minLength": 1 },
+        "max": { "type": "string", "minLength": 1 }
+      },
+      "required": [],
       "additionalProperties": false
     }
   }

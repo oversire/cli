@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -53,7 +54,7 @@ func (h *fakeHub) count() int {
 	return len(h.reports)
 }
 
-var allRequests = []wire.AlertRequest{wire.AlertPermission, wire.AlertQuestion, wire.AlertPlan, wire.AlertTurnQuestion}
+var allRequests = []wire.AlertRequest{wire.AlertPermission, wire.AlertQuestion, wire.AlertPlan, wire.AlertTurnQuestion, wire.AlertVerifyQueue}
 
 func onAnswer(includeText bool) wire.WaitReportAnswer {
 	return wire.WaitReportAnswer{Settings: wire.ReporterSettings{Enabled: true, Requests: allRequests, IncludeText: includeText}, EverySec: 60, Outcomes: []wire.AlertOutcome{}}
@@ -191,6 +192,40 @@ func TestReporterSendsTheTextWhenAsked(t *testing.T) {
 	}
 }
 
+func TestReporterSendsAStuckQueue(t *testing.T) {
+	g := newRig(t)
+	oldest := clock().Add(-18 * time.Minute)
+	runs, runsErr := []wire.VerifyRun{queued("mbp", "mbp", oldest)}, error(nil)
+	cfg := g.r.cfg
+	cfg.Runs = func(context.Context) ([]wire.VerifyRun, error) { return runs, runsErr }
+	restart := func() {
+		cfg.Book = NewBook(clock)
+		g.r = NewReporter(cfg)
+		g.r.SetHub(g.hub, "DEV1")
+		g.enable(false)
+	}
+	restart()
+	g.r.Tick(context.Background())
+	rep := g.hub.last(t)
+	id := fmt.Sprintf("verify-queue:mbp:%d", oldest.UnixMilli())
+	if len(rep.Waits) != 1 || rep.Waits[0].ID != id || rep.Waits[0].Text != "1 run waits. The oldest waits 18 min. No run is active." ||
+		len(rep.Machines) != 1 || rep.Machines[0].Machine != "mbp" || len(rep.Ended) != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	check := func(step string) {
+		t.Helper()
+		g.r.Tick(context.Background())
+		if rep := g.hub.last(t); len(rep.Waits) != 1 || rep.Waits[0].ID != id || len(rep.Ended) != 0 {
+			t.Fatalf("%s: %+v", step, rep)
+		}
+	}
+	runsErr = errors.New("no ledger")
+	check("an error of Runs")
+	runs, runsErr = []wire.VerifyRun{queued("mbp", "mbp", clock().Add(-6*time.Minute))}, nil
+	restart()
+	check("a restart at 6 min")
+}
+
 func TestReporterWritesOneRowForEachOutcome(t *testing.T) {
 	g := newRig(t)
 	g.enable(false)
@@ -200,18 +235,20 @@ func TestReporterWritesOneRowForEachOutcome(t *testing.T) {
 			Repo: "oversire/oversire", Item: "OVERSIRE-835", WaitedSec: 602, DelayMin: 10, Channels: 1},
 		{Seq: 2, At: at, Kind: wire.OutcomeSkipped, Wait: "hook:w2", Request: wire.AlertPlan, Machine: "mini", Reason: "answered", WaitedSec: 240},
 		{Seq: 3, At: at, Kind: wire.OutcomeChannelPaused, Channel: "ch_1", ChannelKind: "discord", ChannelName: "Old server", Status: 404},
+		{Seq: 4, At: at, Kind: wire.OutcomeSkipped, Wait: "verify-queue:mbp:1", Request: wire.AlertVerifyQueue, Machine: "mbp",
+			Session: "verify-queue:mbp", Reason: "sessionGone", WaitedSec: 960},
 	}
-	g.hub.answer.Cursor = 3
+	g.hub.answer.Cursor = 4
 	g.r.Tick(context.Background())
 	g.r.Tick(context.Background())
-	if ack := g.hub.last(t).Ack; ack != 3 {
+	if ack := g.hub.last(t).Ack; ack != 4 {
 		t.Fatalf("ack %d", ack)
 	}
 	got, err := g.rows.Between(context.Background(), []string{wire.KindAlertSent, wire.KindAlertSkipped, wire.KindAlertChannelPaused}, t0, t0.Add(time.Hour), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 {
+	if len(got) != 4 {
 		t.Fatalf("rows %d", len(got))
 	}
 	cat, err := wire.LoadEventCatalog()
@@ -227,7 +264,14 @@ func TestReporterWritesOneRowForEachOutcome(t *testing.T) {
 		if p := cat.Problems(e.EventDraft); len(p) > 0 {
 			t.Errorf("%s: %v", e.ID, p)
 		}
-		if e.Summary != want[e.Kind] || e.Actor != "cloud-alerts" || e.Via != "cloud" {
+		summary := want[e.Kind]
+		if e.Corr == "verify-queue:mbp:1" {
+			summary = "No alert: verifyQueue ended: the queue is clear after 16 min"
+			if e.Session != "" {
+				t.Errorf("a queue row has the session %s", e.Session)
+			}
+		}
+		if e.Summary != summary || e.Actor != "cloud-alerts" || e.Via != "cloud" {
 			t.Errorf("%s: %+v", e.ID, e.EventDraft)
 		}
 		if strings.Contains(string(e.Payload), "http") {

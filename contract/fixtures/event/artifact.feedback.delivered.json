@@ -1,0 +1,23 @@
+{
+  "actor": "daemon",
+  "actorType": "system",
+  "at": "2026-12-21T12:31:05Z",
+  "id": "artifact:ui-preview-7k2q:feedback:delivered:b1",
+  "item": "ACME-142",
+  "kind": "artifact.feedback.delivered",
+  "machine": "mbp",
+  "payload": {
+    "batch": "b1",
+    "count": 3,
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "path": "runtime",
+    "version": 4
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:31:05Z",
+  "seq": 4134,
+  "session": "tab-1:leaf-1",
+  "summary": "Delivered feedback b1 on ui-preview v4 (3 comments) by runtime send",
+  "via": "runtime"
+}

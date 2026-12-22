@@ -7,12 +7,12 @@
   "$defs": {
     "Date": { "type": "string", "format": "date-time" },
     "AlertRequest": {
-      "description": "The kind of request that a wait shows. turnQuestion is a question at the end of a turn. Open set: a reader keeps a value that it does not know.",
-      "enum": ["permission", "question", "plan", "turnQuestion"]
+      "description": "The kind of request that a wait shows. turnQuestion is a question at the end of a turn. verifyQueue is a stuck Verify queue of a machine. Open set: a reader keeps a value that it does not know.",
+      "enum": ["permission", "question", "plan", "turnQuestion", "verifyQueue"]
     },
     "AlertAgent": { "description": "main: the main agent of the session. helper: a subagent.", "enum": ["main", "helper"] },
     "WaitEnd": {
-      "description": "What ended a wait. answer: the user answered. prompt: a new prompt. agent: the agent continued. sessionEnd: the session ended. gone: the session is not on its machine any more.",
+      "description": "What ended a wait. answer: the user answered. prompt: a new prompt. agent: the agent continued. sessionEnd: the session ended. gone: the session is not on its machine any more, or the queue is clear.",
       "enum": ["answer", "prompt", "agent", "sessionEnd", "gone"]
     },
     "SkipReason": {
@@ -20,7 +20,7 @@
       "enum": ["answered", "newPrompt", "agentContinued", "sessionEnded", "sessionGone", "alertsOff", "requestOff", "notPaid", "noChannel", "beforeOn", "failed"]
     },
     "AlertSettings": {
-      "description": "The alert settings of the account. The defaults: enabled false, delayMin 10, requests [permission, question, plan], includeText false.",
+      "description": "The alert settings of the account. The defaults: enabled false, delayMin 10, requests [permission, question, plan, verifyQueue], includeText false.",
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
@@ -187,11 +187,11 @@
       "additionalProperties": false
     },
     "ReportedWait": {
-      "description": "One open wait in a report. text is present only when includeText is on.",
+      "description": "One open wait in a report. text is present only when includeText is on. For verifyQueue, text is always present and holds no user text.",
       "type": "object",
       "properties": {
         "id": { "description": "The wait id: the id of the wait.started row.", "type": "string", "minLength": 1, "maxLength": 300 },
-        "session": { "type": "string", "minLength": 1 },
+        "session": { "description": "The session of the wait. For verifyQueue: verify-queue:<machine>.", "type": "string", "minLength": 1 },
         "machine": { "$ref": "daemon.json#/$defs/MachineName" },
         "request": { "$ref": "#/$defs/AlertRequest" },
         "startedAt": { "$ref": "#/$defs/Date" },
@@ -199,7 +199,7 @@
         "project": { "type": "string" },
         "item": { "$ref": "event.json#/$defs/Key" },
         "agent": { "$ref": "#/$defs/AlertAgent" },
-        "text": { "description": "The question or the command.", "type": "string", "maxLength": 300 },
+        "text": { "description": "The question or the command. For verifyQueue: the counts and the wait of the queue.", "type": "string", "maxLength": 300 },
         "link": { "description": "A link that opens the session.", "type": "string" }
       },
       "required": ["id", "session", "machine", "request", "startedAt"],

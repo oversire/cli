@@ -120,6 +120,55 @@ func TestStartMapsARuntimeRefusal(t *testing.T) {
 	}
 }
 
+// pacer is a fake Pacer: it holds each start, or none, and keeps the asks.
+type pacer struct {
+	hold  wire.PaceHold
+	ok    bool
+	calls [][4]string
+}
+
+func (p *pacer) Hold(_ context.Context, item, harness, defined string, work wire.PaceWork) (wire.PaceHold, bool) {
+	p.calls = append(p.calls, [4]string{item, harness, defined, string(work)})
+	return p.hold, p.ok
+}
+
+func TestStartHeldByThePaceLaunchesNothing(t *testing.T) {
+	r := newRig(t, nil)
+	p := &pacer{ok: true, hold: wire.PaceHold{Account: "codex-11111111111111111111", State: wire.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}}
+	r.e.WithPace(p)
+	_, _, err := r.e.Start(context.Background(), startReq())
+	var held *HeldError
+	if !errors.As(err, &held) || held.Hold != p.hold || err.Error() != p.hold.Text {
+		t.Fatalf("want a HeldError, got %v", err)
+	}
+	if len(r.orders.launches) != 0 || len(r.got()) != 0 {
+		t.Fatal("a held start launched or wrote a change")
+	}
+	if len(p.calls) != 1 || p.calls[0] != [4]string{"OVERSIRE-12", "codex", "", string(wire.PaceWorkDelegated)} {
+		t.Fatalf("the start asks the pace of the key and the harness for delegated work: %v", p.calls)
+	}
+	// A bad request stops before the pace.
+	req := startReq()
+	req.Overseer = ""
+	_, _, _ = r.e.Start(context.Background(), req)
+	if len(p.calls) != 1 {
+		t.Fatalf("a bad request asked the pace: %v", p.calls)
+	}
+}
+
+func TestStartOfALiveWorkerSkipsThePace(t *testing.T) {
+	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
+	p := &pacer{ok: true, hold: wire.PaceHold{State: wire.PaceAhead, Text: "ahead"}}
+	r.e.WithPace(p)
+	rec, reused, err := r.e.Start(context.Background(), startReq())
+	if err != nil || reused || rec.Session != "s1" {
+		t.Fatalf("%+v %v reused %v", rec, err, reused)
+	}
+	if len(p.calls) != 0 {
+		t.Fatalf("a live worker is no new start: %v", p.calls)
+	}
+}
+
 func TestEachOrderHasANewID(t *testing.T) {
 	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
 	ctx := context.Background()

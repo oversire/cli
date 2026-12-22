@@ -53,6 +53,17 @@ type Started struct {
 	Reused bool   `json:"reused"`
 }
 
+// HeldError is the refusal of a start that the pace holds (OVERSIRE-1145). The hold says why and until when.
+type HeldError struct{ Hold wire.PaceHold }
+
+func (e *HeldError) Error() string { return e.Hold.Text }
+
+// HeldReply is the 409 body of a start that the pace holds.
+type HeldReply struct {
+	Error string        `json:"error"`
+	Held  wire.PaceHold `json:"held"`
+}
+
 // Answer is the body of POST /v1/workers/{id}/answer. It answers a permission or a question.
 type Answer struct {
 	Permission string `json:"permission,omitempty"`
@@ -115,6 +126,7 @@ func (e *Engine) Get(ref string) (Record, error) {
 }
 
 // Start starts a worker session for the item, or gives the live one. The bool is true for the live one.
+// A new start asks the pace of its account first: a hold refuses the start, and launches nothing.
 func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error) {
 	key := strings.ToUpper(strings.TrimSpace(r.Key))
 	switch {
@@ -128,6 +140,13 @@ func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error
 		return Record{}, false, server.Refuse(server.Invalid, "The folder is an absolute path.")
 	case r.Budget < 0:
 		return Record{}, false, server.Refuse(server.Invalid, "The budget is 0 or more.")
+	}
+	if e.pace != nil {
+		if _, live := e.sessions.ByKey(wire.RuntimeOversire, "work:"+key); !live {
+			if h, ok := e.pace.Hold(ctx, key, r.Harness, "", wire.PaceWorkDelegated); ok {
+				return Record{}, false, &HeldError{Hold: h}
+			}
+		}
 	}
 	dir := filepath.Clean(r.Dir)
 	started, err := e.orders.Launch(ctx, wire.RuntimeOversire, e.order("start"), wire.LaunchRequest{

@@ -10,6 +10,7 @@ const (
 	AlertQuestion     AlertRequest = "question"
 	AlertPlan         AlertRequest = "plan"
 	AlertTurnQuestion AlertRequest = "turnQuestion"
+	AlertVerifyQueue  AlertRequest = "verifyQueue"
 )
 
 // WaitEnd tells what ended a wait (alerts.json).

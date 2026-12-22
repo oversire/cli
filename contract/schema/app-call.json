@@ -346,13 +346,14 @@
           }
         },
         "limited": {
-          "description": "The agents at their account limit. Autopilot starts no run that uses them until the reset.",
+          "description": "The agents that hold the new starts: their account is at its limit, or the pace holds it (OVERSIRE-1145). Autopilot starts no run that uses them until the end of the hold.",
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "agent": { "type": "string" },
-              "resetsAt": { "description": "The time when the limit resets.", "type": "string", "format": "date-time" }
+              "resetsAt": { "description": "The end of the hold: the time when the limit resets, or the time when the account is back on pace.", "type": "string", "format": "date-time" },
+              "why": { "description": "Why the start waits. limit: the account is at 100%. ahead: the account is ahead of the pace. reserve: the account is at the reserve. failed: the read of the pace failed. Absent: limit.", "enum": ["limit", "ahead", "reserve", "failed"] }
             },
             "required": ["agent"],
             "additionalProperties": false

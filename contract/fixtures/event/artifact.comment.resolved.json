@@ -1,0 +1,20 @@
+{
+  "actor": "you",
+  "actorType": "human",
+  "at": "2026-12-21T12:50:00Z",
+  "id": "artifact:ui-preview-7k2q:comment:resolved:c12",
+  "item": "ACME-142",
+  "kind": "artifact.comment.resolved",
+  "machine": "mbp",
+  "payload": {
+    "comment": "c12",
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "version": 4
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:50:00Z",
+  "seq": 4135,
+  "summary": "Resolved c12 on ui-preview v4 of ACME-142",
+  "via": "web"
+}

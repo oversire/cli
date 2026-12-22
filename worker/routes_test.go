@@ -108,6 +108,23 @@ func TestRoutesWaitAndBrief(t *testing.T) {
 	}
 }
 
+func TestStartRouteAnswers409WithTheHold(t *testing.T) {
+	r := newRig(t, nil)
+	r.e.WithPace(&pacer{ok: true, hold: wire.PaceHold{Account: "codex-11111111111111111111", Harness: "codex", State: wire.PaceAhead, Window: "five_hour",
+		Text: "Codex Plus …1111 is ahead of its pace."}})
+	base := serve(t, r.e)
+	dir, _ := json.Marshal(groupDir)
+	code, body := send(t, "POST", base+"/v1/workers", `{"key":"oversire-12","harness":"codex","dir":`+string(dir)+`,"overseer":"ov1"}`)
+	var got HeldReply
+	if code != http.StatusConflict || json.Unmarshal([]byte(body), &got) != nil || got.Error != got.Held.Text || got.Held.State != wire.PaceAhead ||
+		got.Held.Account != "codex-11111111111111111111" || got.Held.Window != "five_hour" {
+		t.Fatalf("%d %s", code, body)
+	}
+	if len(r.orders.launches) != 0 {
+		t.Fatal("a held start launched")
+	}
+}
+
 func TestRoutesLifecycle(t *testing.T) {
 	r := newRig(t, nil, overseen("s1", "work:OVERSIRE-12"))
 	base := serve(t, r.e)

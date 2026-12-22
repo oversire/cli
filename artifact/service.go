@@ -66,6 +66,10 @@ type Deps struct {
 	RenderWait time.Duration
 	// Shares is the book of the share links of the daemon. Nil keeps the shares in memory.
 	Shares *ShareBook
+	// Sessions is the session book and Sender tells if the daemon can type into a session. They
+	// give the state of the link of an artifact. Nil makes each link broken.
+	Sessions Sessions
+	Sender   Sender
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -87,6 +91,7 @@ type Service struct {
 	targetsPath string
 	hubs        *liveHubs
 	sums        *treeSums
+	links       *sessionLinks
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -97,6 +102,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	targets wire.ArtifactTargets
+	// sent is the state of the link of each artifact as of its last frame (WatchLinks).
+	sent map[string]wire.ArtifactSessionState
 }
 
 // NewService opens the book and the targets of the daemon. MaxBytes 0 is 50 MiB.
@@ -128,6 +135,7 @@ func NewService(d Deps) (*Service, error) {
 		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
+		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
 		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
 		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),
 		renderWait: d.RenderWait,
@@ -219,7 +227,9 @@ func (s *Service) dropTrebi() error {
 // Put stores the folder of in as a new version of the artifact, picks the target, publishes,
 // writes the tracker link and the events, and answers what the agent does next. A put with no
 // change makes no version and writes no event: the answer says Unchanged. A refusal keeps the
-// version. Errors: server.Refuse for a bad key, name, folder or size; the error of Check
+// version. A put with a caller links the artifact to the session of the caller when the artifact
+// has no link or its link is broken; SessionLink says what the call did to the link.
+// Errors: server.Refuse for a bad key, name, folder or size; the error of Check
 // when the folder is not a bundle (nothing is stored); a store error.
 func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAnswer, error) {
 	if in.To != "" {
@@ -311,6 +321,13 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 	old := rec.Target
 	target, _ := Pick(in.To, old, s.targets.Projects[rec.Project])
 	fit, reason := FitOf(rep, target)
+	// The link comes before the plain repeat too: the first session that saves the artifact links it.
+	prev, note := s.autoLink(&rec, in.Caller, agentOf(in), "put")
+	savedLink := func() {
+		if note.Linked() {
+			s.linkEvent(ctx, rec, prev, Actor{Type: wire.ActorAgent, Name: agentOf(in), Via: "cli"})
+		}
+	}
 	next := wire.ArtifactNext{Next: "done"}
 	if unchanged && fit != FitRefused {
 		if copy := rec.Copies[target]; copy.State == wire.ArtifactPublished && copy.Version == n {
@@ -321,10 +338,11 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 			if err := s.book.Put(rec); err != nil {
 				return wire.ArtifactAnswer{}, err
 			}
+			savedLink()
 			s.changed(rec)
 			return wire.ArtifactAnswer{
 				Artifact: s.row(rec), Version: n, Next: wire.ArtifactNext{Next: "done", Link: s.trackerURL(rec, target)},
-				Warnings: rep.Warnings, Unchanged: true,
+				Warnings: rep.Warnings, Unchanged: true, SessionLink: note,
 			}, nil
 		}
 	}
@@ -382,11 +400,12 @@ func (s *Service) Put(ctx context.Context, in wire.ArtifactPut) (wire.ArtifactAn
 		})
 	}
 	s.publishEvent(ctx, in, rec, rec.Tier, copy, reason)
+	savedLink()
 	s.changed(rec)
 	if !unchanged {
 		s.pushTimeline(rec)
 	}
-	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: n, Next: next, Warnings: rep.Warnings, Unchanged: unchanged}, nil
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: n, Next: next, Warnings: rep.Warnings, Unchanged: unchanged, SessionLink: note}, nil
 }
 
 // takeReport makes the record describe its newest version from the report of the check of
@@ -731,6 +750,14 @@ func ticketEventRecord(rec Record, key string) Record {
 }
 
 func (s *Service) changed(rec Record) {
+	// The frame makes the app read the row again, so the state of the link is sent from now.
+	state := wire.ArtifactSessionNone
+	if rec.Session != nil {
+		state = s.links.view(rec.Session).State
+	}
+	s.mu.Lock()
+	s.sent[rec.ID] = state
+	s.mu.Unlock()
 	if s.notify != nil {
 		s.notify(wire.ArtifactFrame{Type: "artifact", ID: rec.ID, Tickets: rec.Tickets})
 	}
@@ -744,11 +771,13 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 			latest = v.N
 		}
 	}
+	link := s.links.view(rec.Session)
 	row := wire.ArtifactRow{
 		ID: rec.ID, Name: rec.Name, Title: rec.Title, Tickets: nonNil(rec.Tickets), Project: rec.Project,
 		Machine: s.machine, Kind: rec.Kind, Tier: rec.Tier, Uses: rec.Uses,
 		Latest: latest, Target: rec.Target, Copy: s.rowCopy(rec, latest), Local: s.stableLocal(rec),
 		Path: s.versionPath(rec, latest), Comments: rec.Comments, UpdatedAt: rec.UpdatedAt, Systems: rec.Systems,
+		Session: &link,
 	}
 	row.Draft = s.draftInfo(rec.ID)
 	if s.hasDraft(rec.ID) {

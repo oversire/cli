@@ -101,6 +101,24 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestLeavesProduct(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"go build ./...":               false,
+		"go build -tags x ./a/... ./b": false,
+		"go build":                     true,
+		"go build ./cmd/oversire":      true,
+		"go build -o bin/ ./...":       true,
+		"go build -o=bin/ ./...":       true,
+		"go test ./...":                false,
+		"make build":                   true,
+		"swift build":                  true,
+	} {
+		if got := leavesProduct(strings.Fields(cmd)); got != want {
+			t.Errorf("%q: %v, want %v", cmd, got, want)
+		}
+	}
+}
+
 func TestClassify(t *testing.T) {
 	for in, want := range map[string]Use{
 		"oversire verify -- go test ./...":                     UseVerify,

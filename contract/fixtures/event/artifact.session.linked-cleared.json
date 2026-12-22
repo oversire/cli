@@ -1,0 +1,20 @@
+{
+  "actor": "you",
+  "actorType": "human",
+  "at": "2026-12-21T12:20:00Z",
+  "id": "artifact:ui-preview-7k2q:session.linked:1797855600000000000",
+  "item": "ACME-142",
+  "kind": "artifact.session.linked",
+  "machine": "mbp",
+  "payload": {
+    "cause": "clear",
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "previous": "tab-1:leaf-1"
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:20:00Z",
+  "seq": 4115,
+  "summary": "Unlinked ui-preview from its session",
+  "via": "cli"
+}

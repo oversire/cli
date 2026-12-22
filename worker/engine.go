@@ -68,6 +68,11 @@ type Oversight interface {
 	Escalate(ctx context.Context, s wire.DaemonSession, q *wire.RunnerQuestion) error
 }
 
+// Pacer asks the pace of the account of a new start (pace.Starts). A hold stops the start.
+type Pacer interface {
+	Hold(ctx context.Context, item, harness, defined string, work wire.PaceWork) (wire.PaceHold, bool)
+}
+
 // Header is the state of a worker at one read.
 type Header struct {
 	Session string             `json:"session"`
@@ -112,6 +117,7 @@ type Engine struct {
 	diff     Differ
 	orders   Orders
 	watch    Oversight
+	pace     Pacer
 	notify   func(Change)
 	now      func() time.Time
 
@@ -128,6 +134,12 @@ func NewEngine(store *Store, sessions Sessions, chats Chats, diff Differ, orders
 	}
 	return &Engine{Log: slog.Default(), Poll: DefaultPoll, Stall: DefaultStall, StallTool: DefaultStallTool, Tick: DefaultTick,
 		store: store, sessions: sessions, chats: chats, diff: diff, orders: orders, watch: watch, notify: notify, now: now, posted: map[string]bool{}}
+}
+
+// WithPace gives the engine the pace of a new start. Without it, a start never waits.
+func (e *Engine) WithPace(p Pacer) *Engine {
+	e.pace = p
+	return e
 }
 
 // Resolve finds the session of a ref: a session id, or an item key. A stopped session is found

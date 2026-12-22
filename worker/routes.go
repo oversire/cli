@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -92,11 +93,15 @@ func (rt *Routes) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, reused, err := rt.e.Start(r.Context(), req)
-	if err != nil {
+	var held *HeldError
+	switch {
+	case errors.As(err, &held):
+		server.WriteJSON(w, http.StatusConflict, HeldReply{Error: held.Error(), Held: held.Hold})
+	case err != nil:
 		server.Fail(w, err)
-		return
+	default:
+		server.WriteJSON(w, http.StatusOK, Started{Record: rec, Reused: reused})
 	}
-	server.WriteJSON(w, http.StatusOK, Started{Record: rec, Reused: reused})
 }
 
 func (rt *Routes) get(w http.ResponseWriter, r *http.Request) {
