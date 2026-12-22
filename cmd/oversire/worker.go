@@ -6,6 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
@@ -28,7 +31,9 @@ const workerUsage = `usage:
   oversire worker interrupt <id or KEY>
   oversire worker escalate <id or KEY> ["<question>"]
   oversire worker stop <id or KEY>
-  oversire worker done --verdict done|blocked [--note "<text>"]   (the worker runs it, in its group)`
+  oversire worker done --verdict done|blocked [--note "<text>"]   (the worker runs it, in its group)
+
+Exit codes of start: 0 started or live, 1 failed, 2 usage, 3 no daemon, 4 held by the pace.`
 
 // worker drives the worker sessions of the daemon, through the loopback API.
 func (c *cli) worker(ctx context.Context, args []string) error {
@@ -62,6 +67,34 @@ func (c *cli) worker(ctx context.Context, args []string) error {
 
 // Exit codes of worker wait. 0 is a wake, 3 is the end of the timeout.
 const exitWaitTimeout = 3
+
+// The other exit codes of a worker command that need a daemon. 3: no daemon answers. 4: the pace holds the start.
+const (
+	exitNoDaemon = 3
+	exitPaceHeld = 4
+)
+
+// startErr gives exit 3 when no daemon answers, as limitsErr does for limits.
+func startErr(err error) error {
+	if errors.Is(err, ticket.ErrNoDaemon) {
+		return &exitError{exitNoDaemon, err}
+	}
+	return err
+}
+
+// heldMessage is the text of a start that the pace holds: the hold, and when to start again.
+func heldMessage(h wire.PaceHold, now time.Time) string {
+	again := "Start again later."
+	if h.Until != nil {
+		at := h.Until.In(time.Local)
+		clock := at.Format("15:04")
+		if at.Format("2006-01-02") != now.In(time.Local).Format("2006-01-02") {
+			clock = at.Format("Mon 2 Jan 15:04")
+		}
+		again = "Start again after " + clock + "."
+	}
+	return "Held by the pace: " + strings.TrimSuffix(h.Text, ".") + ". " + again
+}
 
 // waitFloor is the least time between two wait calls that answer none.
 var waitFloor = time.Second
@@ -288,10 +321,28 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var got worker.Started
-	req := worker.StartRequest{Key: key, Harness: *harness, Model: *model, Dir: folder, Plan: text, Overseer: *session, Budget: *budget}
-	if err := d.call(ctx, "POST", "/v1/workers", req, &got); err != nil {
+	// The call reads the body of a 409 itself: a hold of the pace comes in it.
+	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Dir: folder, Plan: text, Overseer: *session, Budget: *budget})
+	if err != nil {
 		return err
+	}
+	resp, err := d.do(ctx, "POST", "/v1/workers", body)
+	if err != nil {
+		return startErr(d.noAnswer())
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var held worker.HeldReply
+	if resp.StatusCode == http.StatusConflict && json.Unmarshal(data, &held) == nil && held.Held.Account != "" {
+		fmt.Fprintln(c.out, heldMessage(held.Held, time.Now()))
+		return &exitError{exitPaceHeld, errSilent}
+	}
+	if resp.StatusCode/100 != 2 {
+		return startErr(d.statusError(resp, data))
+	}
+	var got worker.Started
+	if err := json.Unmarshal(data, &got); err != nil {
+		return fmt.Errorf("The daemon answer is not valid: %w", err)
 	}
 	if got.Reused {
 		fmt.Fprintf(c.out, "The worker %s for %s is live. You oversee it now.\n", got.Record.Session, key)
@@ -452,7 +503,7 @@ func (c *cli) workerAction(ctx context.Context, verb string, args []string, done
 
 // workerHelp is the part of the main usage text for worker.
 const workerHelp = `  oversire worker start <KEY> --harness H [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h]
-                                                       start the worker session of an item and oversee it (the overseer runs it)
+                                                       start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker
   oversire worker answer <id|KEY> --permission P --allow|--deny | --question Q "<text>"
                                                        answer the open permission or question of the worker

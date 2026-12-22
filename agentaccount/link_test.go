@@ -217,3 +217,25 @@ func TestLinkerPrefersDefinedAccount(t *testing.T) {
 	// The account with a secret links to its token. An account with no secret keeps the login of the harness.
 	wantCalls(t, sb, "s-01="+tokenID, "s-02="+claudeID)
 }
+
+func TestStartAccountFollowsTheLinkerRules(t *testing.T) {
+	// An orca or cli session of each harness makes the book read the user's login of that harness.
+	l, _ := linkFixture(t, []wire.DaemonSession{session("orca:1", wire.RuntimeOrca, "codex"), session("cli:1", wire.RuntimeCLI, "claude")}, nil)
+	l.accounts.UsePage(wire.AgentAccountsPage{Accounts: []wire.AgentAccount{{ID: tokenID, Origins: []wire.AgentAccountOrigin{
+		{Kind: wire.OriginSecret, Scope: wire.AgentSecretAccount, Agent: "claude:btd", Key: "CLAUDE_CODE_OAUTH_TOKEN"},
+	}}}, Levels: wire.DefaultAgentLimitLevels})
+	for _, c := range []struct{ runtime, harness, defined, want string }{
+		{wire.RuntimeOversire, "claude", "claude:btd", tokenID},  // the secret of the defined account
+		{wire.RuntimeOversire, "claude", "claude:zai", claudeID}, // a defined account with no secret: the visor login
+		{wire.RuntimeOversire, "codex", "", codexID},             // the separate login of the visor
+		{wire.RuntimeOrca, "codex", "", userCodexID},             // the user's login
+		{wire.RuntimeCLI, "claude", "", claudeID},
+		{wire.RuntimeOversire, "gemini", "", ""}, // the visor does not list the harness
+		{"conductor", "claude", "", ""},
+	} {
+		got, ok := l.accounts.StartAccount(c.runtime, c.harness, c.defined)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("StartAccount(%s, %s, %s) = %q, %v; want %q", c.runtime, c.harness, c.defined, got, ok, c.want)
+		}
+	}
+}

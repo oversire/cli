@@ -504,7 +504,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
 	srv.Handle(runbook.NewRoutes(runbooks).Routes()...)
-	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now)
+	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
+		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
 	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
