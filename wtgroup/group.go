@@ -1,11 +1,13 @@
 // Package wtgroup makes the worktree groups of a root: <root>/.wt/<name>. A git root gets a git worktree,
-// a folder root gets a folder with a link to each entry of the root.
+// a folder root gets a folder with a link to each entry of the root. A mixed group gets a git worktree for each
+// repo of a list, and a link for each other entry.
 package wtgroup
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +52,98 @@ func (m *Maker) Ensure(ctx context.Context, root, dir, branch, base string) (boo
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, err
 	}
-	return true, m.links(root, dir)
+	return true, m.links(root, dir, nil, "")
+}
+
+// EnsureMixed gives the mixed group folder dir of the folder root root: a git worktree for each repo of trees
+// (the name of the repo to its base ref), on branch, in the git repo root/<repo>; and a link for each other entry
+// of root: a repo that linkTo has (a run worktree) links there, each other entry links to root/<entry>. A branch
+// that exists is used with no new branch. made is false when dir is there. A failure leaves no folder.
+// Errors: ErrOutside for a folder that is not <root>/.wt/<name>, the git failure text.
+func (m *Maker) EnsureMixed(ctx context.Context, root, dir string, trees map[string]string, branch, linkTo string) (bool, error) {
+	if _, err := os.Stat(dir); err == nil {
+		return false, nil
+	}
+	if _, err := group(root, dir); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	skip := map[string]bool{}
+	for _, repo := range slices.Sorted(maps.Keys(trees)) {
+		skip[repo] = true
+		// A folder that a user removed by hand stays registered until a prune.
+		_, _, _ = m.git.Run(ctx, "git", []string{"-C", filepath.Join(root, repo), "worktree", "prune"}, nil)
+		if err := m.worktree(ctx, filepath.Join(root, repo), filepath.Join(dir, repo), branch, trees[repo]); err != nil {
+			m.undo(ctx, root, dir, skip)
+			return false, err
+		}
+	}
+	return true, m.links(root, dir, skip, linkTo)
+}
+
+// undo removes the worktrees of repos that a failed EnsureMixed made in dir, then the folder. A group that is
+// half made must not stay: the next call would use it.
+func (m *Maker) undo(ctx context.Context, root, dir string, repos map[string]bool) {
+	for _, repo := range slices.Sorted(maps.Keys(repos)) {
+		if _, err := os.Lstat(filepath.Join(dir, repo)); err == nil {
+			_ = m.gitIn(ctx, filepath.Join(root, repo), "worktree", "remove", "--force", filepath.Join(dir, repo))
+		}
+	}
+	_ = os.Remove(dir)
+}
+
+// RemoveMixed removes the mixed group dir of root, as rmgroup.sh does: the worktree of each repo of repos, the
+// branch in a repo only when into holds it (the branch is merged), the links and the empty folder; then it prunes
+// the worktrees. It gives the repos whose branch stays. Errors: the git failure text.
+func (m *Maker) RemoveMixed(ctx context.Context, root, dir string, repos []string, branch, into string) ([]string, error) {
+	var stay []string
+	prune := func(repo string) {
+		_, _, _ = m.git.Run(ctx, "git", []string{"-C", filepath.Join(root, repo), "worktree", "prune"}, nil)
+	}
+	for _, repo := range repos {
+		gitRoot := filepath.Join(root, repo)
+		if _, err := os.Lstat(filepath.Join(dir, repo)); err == nil {
+			if err := m.gitIn(ctx, gitRoot, "worktree", "remove", "--force", filepath.Join(dir, repo)); err != nil {
+				return nil, err
+			}
+		}
+		switch merged := m.gitIn(ctx, gitRoot, "merge-base", "--is-ancestor", branch, into); {
+		case !m.hasBranch(ctx, gitRoot, branch):
+		case merged != nil:
+			stay = append(stay, repo)
+		default:
+			if err := m.gitIn(ctx, gitRoot, "branch", "-D", branch); err != nil {
+				return nil, err
+			}
+		}
+		prune(repo)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return stay, nil
+	}
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return stay, err
+			}
+		}
+	}
+	if err := os.Remove(dir); err != nil {
+		return stay, fmt.Errorf("The group %s stays: %w", dir, err)
+	}
+	return stay, nil
+}
+
+// gitIn runs git with the args in the repo dir. A failure gives the git failure text.
+func (m *Maker) gitIn(ctx context.Context, dir string, args ...string) error {
+	_, stderr, err := m.git.Run(ctx, "git", append([]string{"-C", dir}, args...), nil)
+	if err != nil {
+		return fmt.Errorf("git %s: %s", args[0], failure(stderr, err))
+	}
+	return nil
 }
 
 // group gives the name of the group folder dir in root, else ErrOutside with the text for the user.
@@ -101,21 +194,41 @@ func (m *Maker) headBranch(ctx context.Context, root string) string {
 	return ""
 }
 
-// links makes a link to each entry of root in dir.
-func (m *Maker) links(root, dir string) error {
+// links makes a link in dir for each entry of root, but those of skip. An entry that linkTo has (a run worktree)
+// links there; each other entry links to the root.
+func (m *Maker) links(root, dir string, skip map[string]bool, linkTo string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if slices.Contains(unlinked, e.Name()) {
+		if slices.Contains(unlinked, e.Name()) || skip[e.Name()] {
 			continue
 		}
-		if err := os.Symlink(filepath.Join("..", "..", e.Name()), filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrExist) {
+		target := filepath.Join("..", "..", e.Name())
+		// A repo that the run worktree has links there. Each other entry links to the root.
+		if linkTo != "" && isRepo(filepath.Join(root, e.Name())) && isDir(filepath.Join(linkTo, e.Name())) {
+			if target, err = filepath.Rel(dir, filepath.Join(linkTo, e.Name())); err != nil {
+				return err
+			}
+		}
+		if err := os.Symlink(target, filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 	}
 	return nil
+}
+
+// isRepo tells if dir is a git repo or a worktree of one.
+func isRepo(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+// isDir tells if dir is a folder and not a link.
+func isDir(dir string) bool {
+	st, err := os.Lstat(dir)
+	return err == nil && st.IsDir()
 }
 
 // failure gives the stderr of git, or the error when git wrote nothing.

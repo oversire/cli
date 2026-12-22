@@ -3,17 +3,20 @@ package conduct
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -80,9 +83,151 @@ func homeEngine(t *testing.T, runs ...wire.ConductRun) *Engine {
 			t.Fatal(err)
 		}
 	}
-	e := NewEngine(s, nil, nil)
+	e := NewEngine(s, nil, nil, nil)
 	e.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	return e
+}
+
+// fakeSessions is a Picker and a Launcher. It keeps the launch that it got.
+type fakeSessions struct {
+	rt        string
+	pickErr   error
+	launchErr error
+	launch    *wire.LaunchRequest
+	order     runtime.Order
+}
+
+func (s *fakeSessions) Pick(context.Context, string) (string, error) { return s.rt, s.pickErr }
+
+func (s *fakeSessions) Launch(_ context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
+	s.launch, s.order = &r, o
+	return runtime.Started{Session: wire.SessionRef{ID: "ses_1"}, PaneKey: "pane-1"}, s.launchErr
+}
+
+// launchBody is the body of a launch of the conductor of the epic 4a44bd on a machine.
+func launchBody(machine string) string {
+	return `{"scope":{"kind":"epic","project":"OVERSIRE","shortId":"4a44bd","item":"EPIC-7C21B1F0C2D4","title":"Critical path"},"machine":"` + machine +
+		`","root":"/Users/fritz/Projects/oversire-workspace","repos":["cli"],"slots":4,"workers":"subagent","gates":{"merge":"touched","finish":"merge","extra":[]},` +
+		`"conductor":{"harness":"opencode","model":"glm-5.4","account":"opencode:glm"},"launch":true}`
+}
+
+func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
+	e := homeEngine(t)
+	s := &fakeSessions{rt: "orca"}
+	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	code, body := send(t, "POST", loop+"/v1/runs", launchBody("mbp"))
+	var got wire.ConductLaunched
+	if code != 202 || json.Unmarshal([]byte(body), &got) != nil || got.Machine != "mbp" || got.Session != "pane-1" || got.Key != "conduct:r-4a44bd" || got.Scope.ShortID != "4a44bd" {
+		t.Fatalf("%d %s", code, body)
+	}
+	// The conductor is a keyed session in the root, with the harness and the model of the start, and a prompt that
+	// runs the start with the same choices. The daemon saves no run.
+	if l := s.launch; l == nil || l.Key != "conduct:r-4a44bd" || !l.InPlace || l.Repo != "/Users/fritz/Projects/oversire-workspace" || l.Agent != "opencode" || l.Model != "glm-5.4" ||
+		!strings.Contains(l.Prompt, "`oversire conduct start 4a44bd` with these flags: --conductor opencode:glm-5.4 --machine mbp --slots 4 --workers subagent --repos cli") ||
+		!strings.Contains(l.Prompt, "`oversire conduct playbook --run r-4a44bd`") {
+		t.Fatalf("%+v", l)
+	}
+	if !strings.HasPrefix(s.order.ID, "conduct-r-4a44bd-") || !s.order.ExpiresAt.After(time.Now()) || len(e.List(false, "")) != 0 {
+		t.Fatalf("%+v %d runs", s.order, len(e.List(false, "")))
+	}
+	// An app on the group launches too. A daemon that does not forward a CLI call is refused.
+	if code, _ := send(t, "POST", tailnet+"/v1/runs", launchBody("mbp"), "Authorization", "Bearer good"); code != 202 {
+		t.Fatal("an app on Tailscale", code)
+	}
+	if code, body := send(t, "POST", tailnet+"/v1/runs", launchBody("mbp"), "Authorization", "Bearer peer"); code != 403 || body != `{"error":"Only an app or the CLI changes a run."}` {
+		t.Fatal("a daemon", code, body)
+	}
+	// A launch that cannot start is a 502 with the text of the runtime. A daemon with no launcher answers 503.
+	s.launchErr = errors.New("No agent runtime runs on this machine.")
+	if code, body := send(t, "POST", loop+"/v1/runs", launchBody("mbp")); code != 502 || !strings.Contains(body, "No agent runtime") {
+		t.Fatalf("%d %s", code, body)
+	}
+	s.launchErr, s.pickErr = nil, errors.New("No agent runtime runs on this machine.")
+	if code, _ := send(t, "POST", loop+"/v1/runs", launchBody("mbp")); code != 503 {
+		t.Fatal("no runtime", code)
+	}
+	plain, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).Routes())
+	if code, body := send(t, "POST", plain+"/v1/runs", launchBody("mbp")); code != 503 || !strings.Contains(body, "cannot start a session") {
+		t.Fatalf("%d %s", code, body)
+	}
+	// A dry run does not launch.
+	if code, body := send(t, "POST", loop+"/v1/runs", strings.TrimSuffix(launchBody("mbp"), "}")+`,"dryRun":true}`); code != 400 || !strings.Contains(body, "does not launch") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestRoutesLaunchRefusesAnotherMachine(t *testing.T) {
+	e := homeEngine(t)
+	s := &fakeSessions{rt: "orca"}
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	// The app sends the launch to the daemon of the conductor machine. Another daemon refuses it.
+	if code, body := send(t, "POST", loop+"/v1/runs", launchBody("mini")); code != 409 || body != `{"error":"Send the launch to the daemon of mini."}` || s.launch != nil {
+		t.Fatalf("%d %s %+v", code, body, s.launch)
+	}
+	// A launch does not go to home: the member daemon mbp launches on its own machine for its CLI.
+	home, _ := serve(t, NewRoutes(homeEngine(t), ci.NewForward(homeIs{}, http.DefaultClient), "home-mac", nil).Routes())
+	member := homeEngine(t)
+	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: home}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	if code, body := send(t, "POST", memberLoop+"/v1/runs", launchBody("mbp")); code != 202 || !strings.Contains(body, `"machine":"mbp"`) || s.launch == nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	// A start of the same member goes to home, as each other write.
+	start := strings.TrimSuffix(launchBody("mbp"), `"launch":true}`) + `"tickets":[{"key":"OVERSIRE-1072","title":"Queue map order","blockers":[],"external":[],"repos":[],"kind":"subagent","state":"open"}]}`
+	if code, body := send(t, "POST", memberLoop+"/v1/runs", start); code != 201 || !strings.Contains(body, `"id":"r-4a44bd"`) || len(member.runs) != 0 {
+		t.Fatalf("%d %s %d", code, body, len(member.runs))
+	}
+}
+
+func TestRoutesDryRunGivesThePreview(t *testing.T) {
+	e := homeEngine(t)
+	names := func() ([]wire.AgentView, error) {
+		return []wire.AgentView{{Def: wire.AgentDef{Name: "codex-general"}}, {Def: wire.AgentDef{Name: "opencode review"}}}, nil
+	}
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithAgents(names).Routes())
+	body := strings.TrimSuffix(launchBody("mbp"), `"launch":true}`) + `"dryRun":true,"tickets":[{"key":"OVERSIRE-1072","title":"Queue map order","blockers":[],"external":[],"repos":[],"kind":"subagent","state":"open"}]}`
+	code, out := send(t, "POST", loop+"/v1/runs", body)
+	var p wire.ConductPreview
+	if code != 200 || json.Unmarshal([]byte(out), &p) != nil || p.Run.ID != "r-4a44bd" || p.Run.State != wire.ConductRunning || p.Allowed != 4 || p.Account != "opencode:glm" ||
+		len(p.Problems) != 0 || len(p.Lines) != 7 || len(p.Agents) != 0 || len(e.List(false, "")) != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	// Session workers name the agents of the daemon; a bad body gives its problems, not an error.
+	code, out = send(t, "POST", loop+"/v1/runs", strings.Replace(strings.Replace(body, `"workers":"subagent"`, `"workers":"session"`, 1), `"slots":4`, `"slots":9`, 1))
+	if code != 200 || json.Unmarshal([]byte(out), &p) != nil || !reflect.DeepEqual(p.Agents, []string{"codex-general", "opencode review"}) ||
+		!reflect.DeepEqual(p.Problems, []string{"slots must be 1 to 8."}) || !strings.Contains(p.Lines[len(p.Lines)-1], "slots must be 1 to 8.") {
+		t.Fatalf("%d %s", code, out)
+	}
+	// The start itself answers 201 with the run; the engine's refusals keep their status.
+	code, out = send(t, "POST", loop+"/v1/runs", strings.Replace(body, `"dryRun":true,`, "", 1))
+	var r wire.ConductRun
+	if code != 201 || json.Unmarshal([]byte(out), &r) != nil || r.ID != "r-4a44bd" || len(r.Tickets) != 1 || strings.Contains(out, `"forecast"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, body := send(t, "POST", loop+"/v1/runs", strings.Replace(body, `"dryRun":true,`, "", 1)); code != 409 || !strings.Contains(body, "is open for this scope") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, body := send(t, "POST", loop+"/v1/runs", `{"scope":`); code != 400 {
+		t.Fatalf("%d %s", code, body)
+	}
+	// next claims the ticket, with or without a body; the patch binds the worker.
+	code, out = send(t, "POST", loop+"/v1/runs/r-4a44bd/next", "")
+	var next wire.ConductNext
+	if code != 200 || json.Unmarshal([]byte(out), &next) != nil || len(next.Start) != 1 || next.Start[0].Key != "OVERSIRE-1072" || next.Start[0].Group == "" || next.Allowed != 4 {
+		t.Fatalf("%d %s", code, out)
+	}
+	code, out = send(t, "PATCH", loop+"/v1/runs/r-4a44bd/workers/OVERSIRE-1072", `{"state":"working","subagent":"child-1"}`, "Authorization", "Bearer x", server.AgentHeader, "claude/s1")
+	if code != 200 || json.Unmarshal([]byte(out), &r) != nil || r.Tickets[0].State != wire.WorkerWorking || r.Tickets[0].Subagent != "child-1" {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, body := send(t, "PATCH", loop+"/v1/runs/r-4a44bd/workers/OVERSIRE-1072", `{"state":"open"}`); code != 409 || !strings.Contains(body, "cannot become open") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, body := send(t, "PATCH", loop+"/v1/runs/r-4a44bd/workers/OVERSIRE-9", `{}`); code != 404 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, body := send(t, "POST", loop+"/v1/runs/r-nope/next", "{}"); code != 404 {
+		t.Fatalf("%d %s", code, body)
+	}
 }
 
 func TestRoutesGetAndList(t *testing.T) {

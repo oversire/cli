@@ -56,6 +56,9 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 	return m
 }
 
+// appBook is the session book of the server of the last appDaemon call. A test adds the sessions that it needs.
+var appBook *sessions.Book
+
 // appDaemon runs a real server with the app-call relay on a free loopback port, points the config of c at it,
 // and connects a fake app on /v1/connect.
 func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
@@ -75,7 +78,8 @@ func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	info := func() wire.DaemonInfo {
 		return wire.DaemonInfo{Machine: "mbp", Version: "test", Contract: wire.DaemonContract}
 	}
-	srv := server.NewServer(cfg, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
+	appBook = sessions.NewBook("mbp", "", events, nil)
+	srv := server.NewServer(cfg, info, nil, events, appBook, nil)
 	srv.Log = c.log
 	relay := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, 2*time.Second)
 	relay.Log = c.log
