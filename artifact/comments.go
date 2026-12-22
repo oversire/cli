@@ -71,7 +71,7 @@ type CommentStore struct {
 	owner string
 }
 
-// OpenCommentStore opens the comments under root: the file <root>/comments.db. It makes each one
+// OpenCommentStore opens the comments under root: the file <root>/comments.db. It makes the file
 // when it is missing. now is the clock; nil is time.Now.
 func OpenCommentStore(root string, now func() time.Time, onChange func(CommentChange)) (*CommentStore, error) {
 	if now == nil {

@@ -722,7 +722,8 @@ func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.Arti
 // CommentChanged keeps a change of the comment store after its commit: the count of the row, the
 // event of the change, the stream of the tray, the batch sink and the frame to the app. The
 // summary and the payload hold no text of a comment. An edit and a delete write no event. The
-// answer of a person to a thread writes the event of its add.
+// answer of a person to a thread writes the event of its add. A submit changes many comments: its
+// frame on the stream names the artifact only, and the page reads the list again.
 func (s *Service) CommentChanged(ch CommentChange) {
 	rec, ok := s.book.Get(ch.ArtifactID)
 	if !ok {
