@@ -383,12 +383,29 @@ type ResumeOrder struct {
 	Drop      bool   `json:"drop"`
 }
 
-// HookAnswer is the answer of POST /v1/hooks/{harness} for the OpenCode limit events. Not in the contract.
-// An empty answer marshals to {}.
+// HookOutput is the hookSpecificOutput of a Claude hook: a UserPromptSubmit that gets more context. Not in the contract.
+type HookOutput struct {
+	HookEventName     string `json:"hookEventName"`
+	AdditionalContext string `json:"additionalContext,omitempty"`
+}
+
+// FeedbackOrder tells the OpenCode plugin to prompt a session with a text. Not in the contract.
+type FeedbackOrder struct {
+	Batch     string `json:"batch"`
+	SessionID string `json:"sessionId"`
+	Text      string `json:"text"`
+}
+
+// HookAnswer is the answer of POST /v1/hooks/{harness}: the OpenCode limit calls, and a text for a Claude or an
+// OpenCode session. Not in the contract. An empty answer marshals to {}.
 type HookAnswer struct {
-	Limited  bool         `json:"limited,omitempty"`
-	Resume   *ResumeOrder `json:"resume,omitempty"`
-	Sessions []string     `json:"sessions,omitempty"`
+	Limited            bool           `json:"limited,omitempty"`
+	Resume             *ResumeOrder   `json:"resume,omitempty"`
+	Sessions           []string       `json:"sessions,omitempty"`
+	Decision           string         `json:"decision,omitempty"`
+	Reason             string         `json:"reason,omitempty"`
+	HookSpecificOutput *HookOutput    `json:"hookSpecificOutput,omitempty"`
+	Feedback           *FeedbackOrder `json:"feedback,omitempty"`
 }
 
 // UpdateStatus is the last self-update check of a daemon.
