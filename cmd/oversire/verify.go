@@ -183,6 +183,9 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if tool, hidden := verify.HidesExit(argv); hidden {
+		fmt.Fprintf(c.stderr(), "Verify: this script hides the exit code of `%s`, so its pass is not cached. Keep the pipe outside: oversire verify -- %s ... | tail\n", tool, tool)
+	}
 	cl, err := c.verifyClient()
 	if err != nil {
 		return err
@@ -357,6 +360,9 @@ func (c *cli) verifyResult(r wire.VerifyRun) error {
 	case wire.VerifyPassed:
 		return nil
 	case wire.VerifyFailed:
+		if r.Exit != nil && *r.Exit == 0 && r.Reason != "" {
+			break
+		}
 		return &exitError{verifyExit(r), errSilent}
 	}
 	msg := "Verify: the run " + string(r.State) + "."

@@ -1,0 +1,60 @@
+{
+  "artifact": {
+    "comments": 0,
+    "draft": {
+      "at": "2026-12-18T12:00:00Z",
+      "bytes": 0,
+      "files": 0
+    },
+    "id": "onboarding-canvas-7k2q",
+    "kind": "canvas",
+    "latest": 0,
+    "live": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567/live",
+    "local": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567",
+    "machine": "mbp",
+    "name": "onboarding-canvas",
+    "project": "ACME",
+    "session": {
+      "by": "claude",
+      "cause": "new",
+      "linkedAt": "2026-12-18T12:00:00Z",
+      "session": {
+        "folder": "/Users/dev/code/oversire/.wt/oversire-241",
+        "harness": "claude",
+        "harnessSession": "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f",
+        "id": "tab-1:leaf-1",
+        "machine": "mbp",
+        "runtime": "orca",
+        "title": "Add the daemon schema to the contract."
+      },
+      "state": "live"
+    },
+    "target": "mac",
+    "tickets": [
+      "ACME-142"
+    ],
+    "tier": "C",
+    "title": "Onboarding flow",
+    "updatedAt": "2026-12-18T12:00:00Z"
+  },
+  "draft": "/Users/fritz/.local/share/oversire/artifacts/drafts/onboarding-canvas-7k2q",
+  "live": "http://127.0.0.1:7690/artifacts/89abcdef0123456789abcdef01234567/live",
+  "sessionLink": {
+    "link": {
+      "by": "claude",
+      "cause": "new",
+      "linkedAt": "2026-12-18T12:00:00Z",
+      "session": {
+        "folder": "/Users/dev/code/oversire/.wt/oversire-241",
+        "harness": "claude",
+        "harnessSession": "5b1e2c4d-8f7a-4c3b-9e2d-1a0b9c8d7e6f",
+        "id": "tab-1:leaf-1",
+        "machine": "mbp",
+        "runtime": "orca",
+        "title": "Add the daemon schema to the contract."
+      },
+      "state": "live"
+    },
+    "result": "linked"
+  }
+}

@@ -121,7 +121,8 @@ func pullCommand(link, dir string, tickets []string, name string) string {
 	return cmd
 }
 
-// pullStore imports the files that the agent saved in the inbox folder.
+// pullStore imports the files that the agent saved in the inbox folder. A caller links the
+// artifact to the session of the caller, as Put does.
 func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug string, tickets []string, name string) (wire.ArtifactAnswer, error) {
 	dir := filepath.Clean(in.Dir)
 	if !filepath.IsAbs(dir) {
@@ -213,18 +214,23 @@ func (s *Service) pullStore(ctx context.Context, in wire.ArtifactPull, slug stri
 	}
 	rec.Copies[target] = copy
 	s.linkTicket(ctx, &rec, target, s.trackerURL(rec, target), "")
+	by := agentOf(wire.ArtifactPut{Harness: in.Harness})
+	prev, note := s.autoLink(&rec, in.Caller, by, "pull")
 	if err := s.book.Put(rec); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
+	if note.Linked() {
+		s.linkEvent(ctx, rec, prev, Actor{Type: wire.ActorAgent, Name: by, Via: "cli"})
+	}
 	s.event(ctx, rec, wire.ArtifactPut{Session: in.Session, Harness: in.Harness}, "artifact.saved", wire.ActorAgent,
-		agentOf(wire.ArtifactPut{Harness: in.Harness}), "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", name, v.N, firstTicket(rec), rec.Tier),
+		by, "cli", fmt.Sprintf("Saved %s v%d of %s (tier %s)", name, v.N, firstTicket(rec), rec.Tier),
 		map[string]any{"id": rec.ID, "name": name, "version": v.N, "target": target, "tier": rec.Tier})
 	s.changed(rec)
 	s.pushTimeline(rec)
 	if err := os.RemoveAll(dir); err != nil {
 		return wire.ArtifactAnswer{}, err
 	}
-	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: copy.URL}}, nil
+	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: v.N, Next: wire.ArtifactNext{Next: "done", Link: copy.URL}, SessionLink: note}, nil
 }
 
 // pullAccount gives the Claude account of a pull: the account of the session, else the account

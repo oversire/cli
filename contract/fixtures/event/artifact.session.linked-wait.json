@@ -1,0 +1,24 @@
+{
+  "actor": "claude",
+  "actorType": "agent",
+  "at": "2026-12-21T12:31:05Z",
+  "id": "artifact:ui-preview-7k2q:session.linked:1797856265000000000",
+  "item": "ACME-142",
+  "kind": "artifact.session.linked",
+  "machine": "mbp",
+  "payload": {
+    "cause": "wait",
+    "harness": "claude",
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "previous": "tab-1:leaf-1",
+    "session": "cli:9d8c7b6a-5f4e-4d3c-8b2a-1c0d9e8f7a6b",
+    "version": 4
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:31:05Z",
+  "seq": 4135,
+  "session": "9d8c7b6a-5f4e-4d3c-8b2a-1c0d9e8f7a6b",
+  "summary": "Moved the link of ui-preview to the claude session 9d8c7b6a that waits for feedback",
+  "via": "cli"
+}

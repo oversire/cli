@@ -147,6 +147,7 @@ func (b *Book) Apply(p Patch) {
 			return
 		}
 		e.ended = p.At
+		b.watch.notify(p.ID)
 	}
 	if e.s.State != before.State || e.s.Reason != before.Reason {
 		e.s.StateSince = p.At
@@ -369,6 +370,14 @@ func (b *Book) Get(id string) (wire.DaemonSession, bool) {
 		return wire.DaemonSession{}, false
 	}
 	return copySession(e.s), true
+}
+
+// Ended tells if a source said that the session with the id ended, or the book does not know it.
+func (b *Book) Ended(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.byID[id]
+	return !ok || !e.ended.IsZero()
 }
 
 // SetAccount sets the agent account of an existing session. It makes no entry and sends no event:

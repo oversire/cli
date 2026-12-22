@@ -1,0 +1,22 @@
+{
+  "actor": "claude",
+  "actorType": "agent",
+  "at": "2026-12-21T12:40:00Z",
+  "id": "artifact:ui-preview-7k2q:comment:replied:c15",
+  "item": "ACME-142",
+  "kind": "artifact.comment.replied",
+  "machine": "mbp",
+  "payload": {
+    "addressed": 5,
+    "comment": "c12",
+    "id": "ui-preview-7k2q",
+    "name": "ui-preview",
+    "reply": "c15"
+  },
+  "project": "ACME",
+  "seenAt": "2026-12-21T12:40:00Z",
+  "seq": 4134,
+  "session": "s1",
+  "summary": "Answered c12 on ui-preview of ACME-142 (addressed in v5)",
+  "via": "cli"
+}

@@ -139,3 +139,51 @@ func TestBookLoadsOpenWaitsAfterARestart(t *testing.T) {
 		t.Fatal("Load fills the end list")
 	}
 }
+
+func queued(machine, requester string, at time.Time) wire.VerifyRun {
+	return wire.VerifyRun{Machine: machine, Requester: requester, State: wire.VerifyQueued, QueuedAt: at}
+}
+
+func TestBookStuckQueue(t *testing.T) {
+	at := func(min int) time.Time { return t0.Add(time.Duration(min) * time.Minute) }
+	old := queued("mbp", "mbp", t0)
+	oldest := time.Date(2026, 12, 21, 17, 28, 34, 0, time.UTC)
+	tonight := []wire.VerifyRun{queued("mbp", "mbp", oldest), queued("mbp", "", oldest.Add(time.Minute)), queued("mini", "mbp", oldest)}
+	type step struct {
+		now         time.Time
+		runs        []wire.VerifyRun
+		open, ended int
+	}
+	for name, steps := range map[string][]step{
+		"14 min":                 {{at(14), []wire.VerifyRun{old}, 0, 0}},
+		"15 min":                 {{at(15), []wire.VerifyRun{old}, 1, 0}},
+		"more runs":              {{at(15), []wire.VerifyRun{old}, 1, 0}, {at(16), []wire.VerifyRun{old, queued("mbp", "mbp", at(1))}, 1, 0}},
+		"6 min stays open":       {{at(15), []wire.VerifyRun{old}, 1, 0}, {at(16), []wire.VerifyRun{queued("mbp", "mbp", at(10))}, 1, 0}},
+		"below 5 min ends":       {{at(15), []wire.VerifyRun{old}, 1, 0}, {at(16), []wire.VerifyRun{queued("mbp", "mbp", at(12))}, 0, 1}},
+		"no run ends":            {{at(15), []wire.VerifyRun{old}, 1, 0}, {at(16), nil, 0, 1}},
+		"two machines":           {{at(15), []wire.VerifyRun{old, queued("mini", "mini", t0)}, 2, 0}},
+		"placed on another host": {{at(60), []wire.VerifyRun{queued("mini", "mbp", t0)}, 0, 0}},
+		"the runs of 2026-12-21": {{oldest.Add(14*time.Minute + 59*time.Second), tonight, 0, 0}, {oldest.Add(15 * time.Minute), tonight, 1, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBook(clock)
+			var first string
+			for i, s := range steps {
+				b.SetQueues(s.runs, s.now)
+				open, ended := b.Open(), b.TakeEnded()
+				if len(open) != s.open || len(ended) != s.ended {
+					t.Fatalf("step %d: open %+v, ended %+v", i, open, ended)
+				}
+				if len(ended) > 0 && (ended[0].ID != first || ended[0].End != wire.EndGone) {
+					t.Fatalf("step %d: ended %+v", i, ended)
+				}
+				if len(open) == 1 {
+					if first != "" && open[0].Report.ID != first {
+						t.Fatalf("step %d: the id changed to %s", i, open[0].Report.ID)
+					}
+					first = open[0].Report.ID
+				}
+			}
+		})
+	}
+}

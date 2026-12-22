@@ -4,7 +4,8 @@
   "requests": [
     "permission",
     "question",
-    "plan"
+    "plan",
+    "verifyQueue"
   ],
   "includeText": false
 }

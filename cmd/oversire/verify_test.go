@@ -194,7 +194,7 @@ func TestVerifyStreamsTheLogAndExits(t *testing.T) {
 }
 
 func TestVerifyExitCodes(t *testing.T) {
-	one := 1
+	zero, one := 0, 1
 	for _, tc := range []struct {
 		run  wire.VerifyRun
 		code int
@@ -203,6 +203,7 @@ func TestVerifyExitCodes(t *testing.T) {
 		{wire.VerifyRun{State: wire.VerifyError, Reason: "The daemon stopped."}, 1},
 		{wire.VerifyRun{State: wire.VerifyCancelled}, 1},
 		{wire.VerifyRun{State: wire.VerifyFailed, Exit: &one}, 1},
+		{wire.VerifyRun{State: wire.VerifyFailed, Exit: &zero, Reason: "The output shows failures: TestA."}, 1},
 	} {
 		c, _, errOut := verifyCLI(t)
 		f := &fakeVerifyDaemon{answer: wire.VerifyRunAnswer{Answer: wire.VerifyShared, Run: wire.VerifyRun{ID: "r", State: wire.VerifyRunning}},

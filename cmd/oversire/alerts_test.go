@@ -74,7 +74,7 @@ func TestAlertsShowPrintsTheState(t *testing.T) {
 
 func TestAlertsSetBuildsThePatch(t *testing.T) {
 	app, _, err := runAlerts(t, "", alertsFixture(t, "alerts-state", "paid.json"),
-		"alerts", "set", "--on", "--after", "15", "--for", "permission,plan", "--text", "off")
+		"alerts", "set", "--on", "--after", "15", "--for", "permission,plan,verifyQueue", "--text", "off")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestAlertsSetBuildsThePatch(t *testing.T) {
 		t.Fatal(a.Action, a.Agent)
 	}
 	got, _ := json.Marshal(app.args(t))
-	if want := `{"delayMin":15,"enabled":true,"includeText":false,"requests":["permission","plan"]}`; string(got) != want {
+	if want := `{"delayMin":15,"enabled":true,"includeText":false,"requests":["permission","plan","verifyQueue"]}`; string(got) != want {
 		t.Fatalf("%s, want %s", got, want)
 	}
 }

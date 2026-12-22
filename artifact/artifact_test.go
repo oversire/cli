@@ -19,6 +19,7 @@ import (
 
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 )
 
@@ -105,11 +106,12 @@ func (f *fakeFrames) add(m any) {
 	f.other = append(f.other, m)
 }
 
-// env is a service with its store, its host and the fakes.
+// env is a service with its store, its host, its session book and the fakes.
 type env struct {
 	t        *testing.T
 	root     string
 	svc      *Service
+	book     *sessions.Book
 	app      *fakeApp
 	events   *fakeEvents
 	frames   *fakeFrames
@@ -118,10 +120,20 @@ type env struct {
 
 const webBase = "http://127.0.0.1:7690"
 
+func ptr[T any](v T) *T { return &v }
+
+// fakeSender types into a session that the asker can type into: an Orca pane with a terminal,
+// or a session of the oversire runtime.
+type fakeSender struct{}
+
+func (fakeSender) CanSend(s wire.DaemonSession) bool {
+	return s.Runtime == wire.RuntimeOversire || s.Runtime == wire.RuntimeOrca && s.Terminal != ""
+}
+
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}, book: sessions.NewBook("mbp", "", nil, nil)}
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
@@ -150,7 +162,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares})
+		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: fakeSender{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,6 +680,7 @@ func TestRoutes(t *testing.T) {
 		"POST /v1/artifacts/pull":      server.HostOnly,
 		"POST /v1/artifacts/{id}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,
 		"POST /v1/artifacts/{id}/shared": server.Member, "POST /v1/artifacts/{id}/tickets": server.Member,
+		"GET /v1/artifacts/{id}/session": server.Member, "POST /v1/artifacts/{id}/session": server.Member,
 		"POST /v1/artifacts/{id}/systems": server.HostOnly, "GET /v1/artifact-settings": server.Member, "PUT /v1/artifact-settings": server.Member,
 	}
 	if len(routes) != len(want) {

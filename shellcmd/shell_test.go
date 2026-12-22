@@ -53,3 +53,23 @@ func TestSplitAndQuote(t *testing.T) {
 		t.Error("quote")
 	}
 }
+
+func TestListOperators(t *testing.T) {
+	for in, want := range map[string][]string{
+		"a | b || c && d & e; f\ng": {"|", "||", "&&", "&", ";", "\n", ""},
+		"a |& b 2>&1 &> f":          {"|", ""},
+		"(a; b) | c":                {";", "|", ""},
+		"a $(b) | c":                {"(", "|", ""},
+		"a `b` && c":                {"(", "&&", ""},
+		"(a)":                       {")"},
+	} {
+		cmds, ok := List(in)
+		var got []string
+		for _, c := range cmds {
+			got = append(got, c.End)
+		}
+		if !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

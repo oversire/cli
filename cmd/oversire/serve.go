@@ -311,6 +311,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		WithPhases(usage.PhaseRulesVersion, usage.SubagentPhase)
 	web := link.NewWebBase(tailnet, serveCfg.ListenPort(), serveCfg.UseTailscale(), os.Hostname)
 
+	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+
 	// Cloud alerts: the home keeps the open waits of the group and reports them to the hub.
 	alertBook := alerts.NewBook(time.Now)
 	if err := alertBook.Load(ctx, rows, time.Now().Add(-24*time.Hour)); err != nil {
@@ -318,7 +323,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
-		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now})
+		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
+		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) {
+			var out []wire.VerifyRun
+			for _, state := range []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning} {
+				page, err := vledger.List(ctx, verify.ListQuery{State: string(state), Limit: 200})
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, page.Runs...)
+			}
+			return out, nil
+		}})
 	rows.Subscribe(func(e []wire.Event) {
 		if alertBook.Apply(e) {
 			alertReporter.Kick()
@@ -424,10 +440,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	// The asker comes before the artifact service: the link of an artifact asks it who can get a message.
+	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares})
+		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
+		Sessions: book, Sender: asker})
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +471,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	srv.Handle(ciWatches.Routes(ciFwd)...)
-	asker := ask.NewAsker(book, screen, reg, time.Now)
 	srv.Handle(asker.Routes()...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
@@ -489,10 +507,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
-	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
-	if err != nil {
-		return nil, err
-	}
 	verifyTools := verify.NewToolchains(verify.ExecRun)
 	verifyTools.Log = c.log
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))
@@ -619,7 +633,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		}
 	}
-	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run,
+	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run, artifactSvc.WatchLinks,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
