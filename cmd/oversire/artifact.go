@@ -73,7 +73,7 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
   oversire artifact feedback wait <id|name> [--timeout 2h] [--session S] [--json]
                                                         block until a batch of comments comes for this session; print its message
   oversire artifact feedback show [<batch> | --open] [--crops] [--json]
-                                                        print the message of one batch, or of each batch with open comments
+                                                        print the message of one batch, or of each batch with open comments; --crops writes the PNG of each comment and prints its path
 `
 
 const artifactUsage = `usage:
@@ -203,8 +203,8 @@ message of the batch. Without --session, the session is the agent session that r
 batch, the artifact links to that session. Run wait in the background. --timeout is 2 h, and 24 h at most. At its end,
 the command prints "No feedback on <id|name> in <timeout>." and exits 5. show prints the message of one batch, or of
 each batch that has open comments (--open). The message holds the text of the comments, the command to read more and
-the command to answer each comment. --crops prints the crops of the comments too. Only a person resolves a comment.
-Exit 2 for a batch with --open, for neither of them, or for a bad timeout.
+the command to answer each comment. --crops also writes the PNG of each comment to the temp folder and prints its
+path. Only a person resolves a comment. Exit 2 for a batch with --open, for neither of them, or for a bad timeout.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -1594,16 +1594,7 @@ func (d daemonClient) ArtifactExport(ctx context.Context, ref string, in wire.Ar
 	if err != nil {
 		return "", nil, err
 	}
-	hc := d.http
-	if hc != nil {
-		cp := *hc
-		cp.Timeout = 3 * time.Minute
-		hc = &cp
-	}
-	orig := d.http
-	d.http = hc
-	resp, err := d.do(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/export", b)
-	d.http = orig
+	resp, err := d.held(3*time.Minute).do(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/export", b)
 	if err != nil {
 		return "", nil, d.noAnswer()
 	}
@@ -1613,6 +1604,16 @@ func (d daemonClient) ArtifactExport(ctx context.Context, ref string, in wire.Ar
 		return "", nil, d.statusError(resp, data)
 	}
 	return exportFileName(resp.Header.Get("Content-Disposition")), resp.Body, nil
+}
+
+// held gives the client with a longer timeout, for a call that the daemon holds: a render, or the wait of a crop.
+func (d daemonClient) held(timeout time.Duration) daemonClient {
+	if d.http != nil {
+		hc := *d.http
+		hc.Timeout = timeout
+		d.http = &hc
+	}
+	return d
 }
 
 // exportFileName reads the file name of the Content-Disposition of an export: attachment; filename="<name>".
@@ -1745,16 +1746,28 @@ func (d daemonClient) ArtifactFeedbackWait(ctx context.Context, ref string, in w
 	return page, err
 }
 
-// ArtifactFeedbackShow gets GET /v1/artifact-feedback/{batch}: one batch with its message. crops asks for the
-// crops of its comments.
-func (d daemonClient) ArtifactFeedbackShow(ctx context.Context, batch string, crops bool) (wire.ArtifactFeedbackPage, error) {
+// ArtifactFeedbackShow gets GET /v1/artifact-feedback/{batch}: one batch with its message and the ids of its
+// comments.
+func (d daemonClient) ArtifactFeedbackShow(ctx context.Context, batch string) (wire.ArtifactFeedbackPage, error) {
 	var page wire.ArtifactFeedbackPage
-	path := "/v1/artifact-feedback/" + url.PathEscape(batch)
-	if crops {
-		path += "?crops=1"
-	}
-	err := d.call(ctx, http.MethodGet, path, nil, &page)
+	err := d.call(ctx, http.MethodGet, "/v1/artifact-feedback/"+url.PathEscape(batch), nil, &page)
 	return page, err
+}
+
+// ArtifactCrop gets GET /v1/artifact-comments/{comment}/crop?wait=<wait>: the PNG of the crop of the comment. The
+// daemon holds the call while the crop is in the queue, for the wait at most. A 503 says that the crop is still in
+// the queue. A 404 says that the comment has no crop.
+func (d daemonClient) ArtifactCrop(ctx context.Context, comment, wait string) ([]byte, error) {
+	resp, err := d.held(2*time.Minute).do(ctx, http.MethodGet, "/v1/artifact-comments/"+url.PathEscape(comment)+"/crop?wait="+wait, nil)
+	if err != nil {
+		return nil, d.noAnswer()
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return nil, d.statusError(resp, data)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 }
 
 // ArtifactFeedbackOpen gets GET /v1/artifact-feedback?open=1: each batch that has open comments, oldest first.

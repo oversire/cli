@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/ticket"
@@ -105,13 +109,16 @@ func (c *cli) artifactFeedbackWait(ctx context.Context, args []string) error {
 	return &exitError{exitFeedbackTimeout, errSilent}
 }
 
+// cropWait is how long the daemon holds the crop of a comment that is still in the queue.
+const cropWait = "60s"
+
 // artifactFeedbackShow runs `oversire artifact feedback show [<batch> | --open] [--crops] [--json]`. It prints the
-// message of one batch, or of each batch that has open comments. --crops also prints the crops of the comments. It
-// only reads.
+// message of one batch, or of each batch that has open comments. --crops also writes the PNG of each comment to the
+// temp folder and prints its path. It only reads.
 func (c *cli) artifactFeedbackShow(ctx context.Context, args []string) error {
 	f := c.newAppFlags("artifact feedback show")
 	open := f.fs.Bool("open", false, "each batch that has open comments, oldest first")
-	crops := f.fs.Bool("crops", false, "print the crops of the comments too")
+	crops := f.fs.Bool("crops", false, "write the PNG of each comment and print its path")
 	pos, err := f.parse(args)
 	if err != nil || len(pos) > 1 || (len(pos) == 1) == *open {
 		return f.usage(artifactUsage, err)
@@ -124,7 +131,7 @@ func (c *cli) artifactFeedbackShow(ctx context.Context, args []string) error {
 	if *open {
 		page, err = d.ArtifactFeedbackOpen(ctx)
 	} else {
-		page, err = d.ArtifactFeedbackShow(ctx, pos[0], *crops)
+		page, err = d.ArtifactFeedbackShow(ctx, pos[0])
 	}
 	if err != nil {
 		return artifactErr(err)
@@ -142,12 +149,62 @@ func (c *cli) artifactFeedbackShow(ctx context.Context, args []string) error {
 				return err
 			}
 		}
-		if _, err = fmt.Fprintln(c.out, fb.Message); err != nil {
+		if _, err = fmt.Fprintln(c.out, strings.TrimRight(fb.Message, "\n")); err != nil {
 			return err
 		}
 	}
 	if *crops {
-		_, err = fmt.Fprintln(c.out, "No crops: this daemon makes no crops yet.")
+		return c.cropFiles(ctx, d, page)
 	}
-	return err
+	return nil
+}
+
+// cropFiles writes the PNG of each comment of each batch to <temp>/oversire-crops/<batch>/<comment>.png and prints
+// its path. A comment with no crop prints the reason. A crop that is still in the queue says to run the command
+// again. The exit code stays 0, so the agent reads the lines.
+func (c *cli) cropFiles(ctx context.Context, d daemonClient, page wire.ArtifactFeedbackPage) error {
+	old := false
+	for _, fb := range page.Batches {
+		old = old || len(fb.Comments) == 0
+		for _, id := range fb.Comments {
+			raw, err := d.ArtifactCrop(ctx, id, cropWait)
+			var de *daemonError
+			var line string
+			switch {
+			case errors.As(err, &de) && de.Status == http.StatusServiceUnavailable:
+				line, err = id+" crop in the queue; run the command again", nil
+			case errors.As(err, &de) && de.Status == http.StatusNotFound:
+				line, err = id+" no crop: "+strings.TrimPrefix(de.Msg, id+" has no crop: "), nil
+			case err != nil:
+				return artifactErr(err)
+			default:
+				var path string
+				if path, err = c.cropFile(fb.Batch, id, raw); err == nil {
+					line = id + " " + path
+				}
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(c.out, line); err != nil {
+				return err
+			}
+		}
+	}
+	if old {
+		// A daemon before the crops sends no ids.
+		_, err := fmt.Fprintln(c.out, "No crops: update the daemon (oversire update).")
+		return err
+	}
+	return nil
+}
+
+// cropFile writes the PNG of a comment of the batch under the temp folder and gives its path.
+func (c *cli) cropFile(batch, id string, raw []byte) (string, error) {
+	dir := filepath.Join(os.TempDir(), "oversire-crops", batch)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, id+".png")
+	return path, os.WriteFile(path, raw, 0o600)
 }
