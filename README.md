@@ -328,6 +328,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runbook step RUN STEP [--agent A] [--prompt-file F\|-] [--launch-file F\|-]` | Change a step that did not start (`PATCH /v1/runbook-runs/{id}/steps/{step}`). |
 | `oversire conduct status [RUN] [--json]` | Show a conductor run: its scope, branch, workers, gates, tickets and the last 10 log lines. With no RUN: the open run of this session, else the only open run. With many open runs, it lists them. See "Conductor runs". |
 | `oversire conduct pause\|resume\|stop [RUN]` | Hold the new starts of a run, let it start again, or end the run (`POST /v1/runs/{id}/pause`, `resume`, `stop`). The workers that run go on. |
+| `oversire conduct start <epic\|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent\|session] [--agent A] [--repos R,...] [--gate-merge touched\|each\|off] [--finish merge\|stop] [--finish-check REPO:CMD]... [--session ID] [--dry-run] [--json]` | Start a run: read the scope from the tracker, make the run branch from main in each repo, and post the run (`POST /v1/runs`). `--dry-run` shows the plan, the allowed starts and the forecast, and makes nothing. The caller is the conductor. |
+| `oversire conduct next [--run R] [--json]` | Give the tickets that can start now, with their worktree groups and prompt files, and the held starts (`POST /v1/runs/{id}/next`). The command makes each group and writes each prompt, then marks the tickets started. |
+| `oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working\|parked\|open] [--until TIME] [--note TEXT]` | Tell the run which session or subagent works on a ticket, and move its state (`PATCH /v1/runs/{id}/workers/{key}`). |
 | `oversire epic list [--project P]` | List the epics of a project, or of all projects, with the short ID, the progress, the late days and the next items. The app on this Mac runs each `epic` command. See "App calls". |
 | `oversire epic show <epic> [--project P]` | Show an epic: the short ID, the state, the progress, the dates, the forecast, the goal, the URL and the numbered steps. `<epic>` is the short ID, the id, the key or the title. Without `--project`, the search covers all projects. |
 | `oversire epic plan --project P`, `oversire epic plan <epic> [--project P]` | Show the plan of all open epics of a project, or of one epic: the ordered steps with the dates and the slack, and the critical path (`*`). |
@@ -1422,7 +1425,7 @@ The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `
 
 ### Conductor runs
 
-A conductor run is many leaf tickets of one epic or of one parent on one integration branch (OVERSIRE-1149). A conductor session drives the run with the `oversire conduct` commands. The home daemon keeps one record for each run in `<data>/conduct/<run>.json`, so a run goes on after a restart. The record is `ConductRun` in `contract/schema/conduct.json`. The start, next, merge, finish and report routes come with OVERSIRE-1154 to OVERSIRE-1156.
+A conductor run is many leaf tickets of one epic or of one parent on one integration branch (OVERSIRE-1149). A conductor session drives the run with the `oversire conduct` commands. The home daemon keeps one record for each run in `<data>/conduct/<run>.json`, so a run goes on after a restart. The record is `ConductRun` in `contract/schema/conduct.json`. The merge, finish and report routes come with OVERSIRE-1155 and OVERSIRE-1156.
 
 All routes need member access and run on home: a member daemon forwards the call. A daemon credential only reads: a change gets 403. A daemon passes when it forwards the call of the CLI of its machine.
 
@@ -1430,11 +1433,14 @@ All routes need member access and run on home: a member daemon forwards the call
 |---|---|
 | `GET /v1/runs?open=1&worker=<KEY>` | The runs as a JSON array, newest first. `open=1` keeps the runs that go on. `worker` keeps the runs with that ticket. |
 | `GET /v1/runs/{id}` | One `ConductRun`. 404: no such run. |
+| `POST /v1/runs` | The body is a `ConductStart`. 201: the new `ConductRun`. With `dryRun`: 200 and a `ConductPreview` (the plan, the allowed starts, the forecast and the problems); nothing is saved. With `launch`: the daemon of `machine` starts the conductor session `conduct:<run id>` and answers 202 with a `ConductLaunched`; it does not go to home. 409: an open run of the scope, or a ticket of another open run. |
+| `POST /v1/runs/{id}/next` | The body is a `ConductNextRequest`. Claims the ready tickets while a slot is free and the pace allows a start, and answers a `ConductNext`: the starts, the held starts with the reason and the time, and the counts. 409: the run is finishing. |
+| `PATCH /v1/runs/{id}/workers/{key}` | The body is a `ConductWorkerPatch`. It binds a session or a subagent and moves the state of a ticket: `starting` to `working`, `working` to `parked`, `parked` to `working`, or `starting` to `open` (a release after a failed group). Answers the `ConductRun`. 409: the move is not allowed. |
 | `POST /v1/runs/{id}/pause` | Pauses a running run: no new start, and the workers that run go on. 409: the run is not running. |
 | `POST /v1/runs/{id}/resume` | Lets a paused run start again. 409: the run is not paused. |
 | `POST /v1/runs/{id}/stop` | Ends the run for good. 409: the run ended already. |
 
-A change answers the new `ConductRun` and adds a line to the log of the run. The kind of the line is `conduct.paused`, `conduct.resumed` or `conduct.finished`. The actor of the line is the caller: the agent header names an agent. A refused call answers `{"error":"<text>"}` with 404 or 409.
+A change answers the new `ConductRun` and adds a line to the log of the run. The kind of the line is `conduct.started`, `conduct.worker_started`, `conduct.paused`, `conduct.resumed` or `conduct.finished`. The actor of the line is the caller: the agent header names an agent. A refused call answers `{"error":"<text>"}` with 404, 409 or 400.
 
 Each change of a run sends the frame `{"type":"conductRun","run":<ConductRun>}` on `GET /v1/connect`.
 

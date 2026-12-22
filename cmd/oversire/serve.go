@@ -510,12 +510,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
 	// The conductor runs live on home; a member forwards the /v1/runs routes.
 	conductRows := capture.NewConductRows(capt)
-	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), func(r wire.ConductRun) {
+	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
 		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
 	}, time.Now)
 	conducts.Log = c.log
-	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).Routes()...)
+	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
 	verifyTools := verify.NewToolchains(verify.ExecRun)
 	verifyTools.Log = c.log
 	verifyKeys := verify.NewKeyer(verify.NewGit(), verifyTools, filepath.Join(data, "verify", "tmp"))

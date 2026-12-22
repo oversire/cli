@@ -149,9 +149,13 @@ func (b *Book) State(account string) (wire.PaceState, bool) {
 }
 
 // Hold gives why the new automatic starts of an account wait for a kind of work. It evaluates the account now.
+// account is the id of the account, or the defined account id that it matches (the account of a conductor run).
 func (b *Book) Hold(account string, work wire.PaceWork) (wire.PaceHold, bool) {
 	page := b.evaluate()
 	i := slices.IndexFunc(page.Accounts, func(st wire.PaceState) bool { return st.Account == account })
+	if i < 0 {
+		i = slices.IndexFunc(page.Accounts, func(st wire.PaceState) bool { return st.Defined == account })
+	}
 	if i < 0 {
 		return wire.PaceHold{}, false
 	}

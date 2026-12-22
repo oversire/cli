@@ -1,0 +1,13 @@
+{
+  "scope": {"kind": "parent", "project": "OVERSIRE", "key": "OVERSIRE-1097", "item": "OVERSIRE-1097", "title": "Autopilot contract and events"},
+  "machine": "mini",
+  "root": "/Users/fritz/Projects/oversire-workspace",
+  "repos": ["oversire", "cli"],
+  "slots": 2,
+  "workers": "session",
+  "agent": "codex-general",
+  "agentAccount": "codex:glm",
+  "gates": {"merge": "each", "finish": "stop", "extra": []},
+  "conductor": {"harness": "claude", "model": "opus", "account": "claude:max"},
+  "launch": true
+}

@@ -202,6 +202,13 @@ Usage:
   oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
   oversire conduct status [RUN] [--json]              show a run, or list the open runs
   oversire conduct pause|resume|stop [RUN]            hold the new starts of a run, go on, or end the run
+  oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A]
+  [--repos R,...] [--gate-merge touched|each|off] [--finish merge|stop] [--finish-check REPO:CMD]...
+  [--session ID] [--dry-run] [--json]
+  start a run of an epic or a parent: the run branch from main in each repo
+  oversire conduct next [--run R] [--json]            give the tickets that can start now, with their groups and prompts, and the held starts
+  oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working|parked|open] [--until TIME] [--note TEXT]
+  tell the run which session works on a ticket
   oversire agent ls [--json]                           list the agents and their accounts
   oversire agent show NAME [--json]                    show an agent, its command and the keys of its env
   oversire agent set NAME [--harness H] [--account ID|--no-account] [--model M] [--effort E] [--mode ask|plan|acceptEdits|skip]

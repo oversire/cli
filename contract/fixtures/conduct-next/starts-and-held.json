@@ -1,0 +1,43 @@
+{
+  "run": "r-4a44bd",
+  "start": [
+    {
+      "key": "OVERSIRE-1072",
+      "title": "Queue map order",
+      "parent": "OVERSIRE-1070",
+      "kind": "subagent",
+      "repos": ["oversire"],
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1072",
+      "branch": "oversire-1072",
+      "prompt": "/Users/fritz/.config/oversire/conduct-files/r-4a44bd/prompts/OVERSIRE-1072.md"
+    },
+    {
+      "key": "OVERSIRE-1081",
+      "title": "Session workers on another machine",
+      "parent": "OVERSIRE-1080",
+      "kind": "subagent",
+      "repos": ["oversire", "cli", "cloud"],
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1081",
+      "branch": "oversire-1081"
+    },
+    {
+      "key": "OVERSIRE-1084",
+      "title": "Pace page",
+      "parent": "OVERSIRE-1080",
+      "kind": "subagent",
+      "repos": ["oversire", "cli", "cloud"],
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1084",
+      "branch": "oversire-1084",
+      "note": "The start of OVERSIRE-1084 failed, and the ticket is open again: git worktree add: fatal: 'oversire-1084' is already checked out at '/Users/fritz/Projects/oversire-workspace/.wt/oversire-1084/oversire'"
+    }
+  ],
+  "starting": ["OVERSIRE-1068"],
+  "held": [{"key": "OVERSIRE-1079", "why": "slots"}],
+  "running": 4,
+  "slots": 4,
+  "allowed": 4,
+  "waits": 12,
+  "done": false,
+  "paused": false,
+  "stopped": false
+}

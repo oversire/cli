@@ -1,0 +1,57 @@
+{
+  "scope": {
+    "kind": "epic",
+    "project": "OVERSIRE",
+    "epic": "4a44bd3c-1e9f-4c2a-9a7e-0b5c1d2e3f40",
+    "shortId": "4a44bd",
+    "item": "EPIC-7C21B1F0C2D4",
+    "title": "Critical path, agent tabs and autopilot"
+  },
+  "machine": "mbp",
+  "root": "/Users/fritz/Projects/oversire-workspace",
+  "repos": ["oversire", "cli", "cloud"],
+  "branch": "epic-4a44bd",
+  "worktree": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd",
+  "base": {"oversire": "1600f40", "cli": "0fb933f", "cloud": "d9c5084"},
+  "files": "/Users/fritz/.config/oversire/conduct-files/r-4a44bd",
+  "slots": 4,
+  "workers": "subagent",
+  "gates": {
+    "merge": "touched",
+    "finish": "merge",
+    "extra": ["oversire:CONFIG=debug NO_RESTART=1 ./build.sh && OverSire.app/Contents/MacOS/oversire --selftest"]
+  },
+  "conductor": {"session": "ses_d69f83e8", "harness": "opencode", "model": "glm-5.4", "account": "opencode:glm"},
+  "tickets": [
+    {
+      "key": "OVERSIRE-1068",
+      "title": "Map canvas",
+      "parent": "OVERSIRE-1064",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire"],
+      "kind": "subagent",
+      "state": "open"
+    },
+    {
+      "key": "OVERSIRE-1071",
+      "title": "Runbook runs page",
+      "parent": "OVERSIRE-1070",
+      "blockers": [],
+      "external": [],
+      "repos": ["oversire", "cli", "cloud"],
+      "kind": "subagent",
+      "state": "open"
+    },
+    {
+      "key": "OVERSIRE-1098",
+      "title": "Autopilot contract and events",
+      "parent": "OVERSIRE-1097",
+      "blockers": ["OVERSIRE-1071"],
+      "external": ["OVERSIRE-1040"],
+      "repos": [],
+      "kind": "subagent",
+      "state": "open"
+    }
+  ]
+}

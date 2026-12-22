@@ -1,0 +1,105 @@
+{
+  "run": {
+    "id": "r-4a44bd",
+    "scope": {
+      "kind": "epic",
+      "project": "OVERSIRE",
+      "epic": "4a44bd3c-1e9f-4c2a-9a7e-0b5c1d2e3f40",
+      "shortId": "4a44bd",
+      "item": "EPIC-7C21B1F0C2D4",
+      "title": "Critical path, agent tabs and autopilot"
+    },
+    "machine": "mbp",
+    "root": "/Users/fritz/Projects/oversire-workspace",
+    "repos": ["oversire", "cli", "cloud"],
+    "branch": "epic-4a44bd",
+    "worktree": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd",
+    "base": {},
+    "files": "/Users/fritz/.config/oversire/conduct-files/r-4a44bd",
+    "slots": 4,
+    "workers": "subagent",
+    "gates": {"merge": "touched", "finish": "merge", "extra": []},
+    "conductor": {"session": "ses_d69f83e8", "harness": "opencode", "model": "glm-5.4", "account": "opencode:glm"},
+    "state": "running",
+    "tickets": [
+      {
+        "key": "OVERSIRE-1068",
+        "title": "Map canvas",
+        "parent": "OVERSIRE-1064",
+        "blockers": [],
+        "external": [],
+        "repos": ["oversire"],
+        "kind": "subagent",
+        "state": "merged",
+        "started": "2026-12-21T20:10:00Z",
+        "reported": "2026-12-21T21:00:00Z",
+        "merged": "2026-12-21T21:10:00Z"
+      },
+      {
+        "key": "OVERSIRE-1071",
+        "title": "Runbook runs page",
+        "parent": "OVERSIRE-1070",
+        "blockers": [],
+        "external": [],
+        "repos": ["oversire", "cli", "cloud"],
+        "kind": "subagent",
+        "state": "merged",
+        "started": "2026-12-21T20:10:00Z",
+        "reported": "2026-12-21T21:40:00Z",
+        "merged": "2026-12-21T21:50:00Z"
+      },
+      {
+        "key": "OVERSIRE-1091",
+        "title": "Queue map order",
+        "parent": "OVERSIRE-1090",
+        "blockers": [],
+        "external": [],
+        "repos": ["oversire"],
+        "kind": "subagent",
+        "state": "merged",
+        "started": "2026-12-21T20:10:00Z",
+        "reported": "2026-12-21T21:30:00Z",
+        "merged": "2026-12-21T21:40:00Z"
+      },
+      {
+        "key": "OVERSIRE-1098",
+        "title": "Autopilot contract and events",
+        "parent": "OVERSIRE-1097",
+        "blockers": ["OVERSIRE-1071"],
+        "external": [],
+        "repos": ["oversire", "cli", "cloud"],
+        "kind": "subagent",
+        "state": "open"
+      },
+      {
+        "key": "OVERSIRE-1102",
+        "title": "Run page in the app",
+        "parent": "OVERSIRE-1100",
+        "blockers": [],
+        "external": [],
+        "repos": ["oversire"],
+        "kind": "subagent",
+        "state": "open"
+      }
+    ],
+    "log": [
+      {"at": "2026-12-21T20:10:00Z", "kind": "conduct.started", "text": "Run started: 5 leaf tickets on epic-4a44bd, from main in oversire, cli, cloud.", "actorType": "human"}
+    ],
+    "forecast": {"remaining": 2, "medianSec": 5400, "allowed": 4, "done": "2026-12-21T22:35:00Z", "text": "About 45 m: 2 tickets left, 1 h 30 m each, 4 slots."},
+    "started": "2026-12-21T20:10:00Z",
+    "updated": "2026-12-21T21:50:00Z"
+  },
+  "allowed": 4,
+  "account": "opencode:glm",
+  "agents": [],
+  "problems": [],
+  "lines": [
+    "Run r-4a44bd · epic 4a44bd \"Critical path, agent tabs and autopilot\"",
+    "  scope    5 leaf tickets in 3 parents · oversire, cli, cloud",
+    "  branch   epic-4a44bd from main in each repo",
+    "  workers  subagents of the conductor · slots 4 (pace allows 4 now)",
+    "  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main",
+    "  pace     opencode:glm lets the starts now",
+    "  forecast About 45 m: 2 tickets left, 1 h 30 m each, 4 slots."
+  ]
+}

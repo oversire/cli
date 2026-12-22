@@ -1,16 +1,28 @@
 package conduct
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"fmt"
+	"io"
 	"net/http"
+	"time"
 
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 const noDaemon = "Only an app or the CLI changes a run."
+
+// maxBody is the largest body of the run routes: a start with 500 tickets.
+const maxBody = 1 << 20
+
+// launchTTL is how long the order of a launched conductor stays valid.
+const launchTTL = 30 * time.Minute
 
 // Routes serves the conductor runs. Each route is for members and runs on home: a member daemon
 // forwards the call (ci.Forward). A daemon of the group changes a run only for the CLI of its machine.
@@ -19,12 +31,39 @@ type Routes struct {
 	fwd    *ci.Forward
 	self   string // the machine of this daemon
 	tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)
+	pick   Picker                           // gives the runtime of a launched conductor
+	launch Launcher                         // starts it
+	agents func() ([]wire.AgentView, error) // the agent definitions, for a dry run with session workers
+}
+
+// Launcher starts a session on a runtime of this machine (orders.Runner).
+type Launcher interface {
+	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
+}
+
+// Picker gives the runtime of a new session (runtime.Registry).
+type Picker interface {
+	Pick(ctx context.Context, id string) (string, error)
 }
 
 // NewRoutes makes the routes. self is the machine of this daemon. tokens sums the usage rows of the
 // events store (events.Store.UsageSum); the reads fill the tokens of the runs with it. nil fills nothing.
 func NewRoutes(e *Engine, fwd *ci.Forward, self string, tokens func(ctx context.Context, f events.UsageSumFilter) (wire.TokenCounts, int, error)) *Routes {
 	return &Routes{e: e, fwd: fwd, self: self, tokens: tokens}
+}
+
+// WithLaunch lets an app launch the conductor session (POST /v1/runs with launch): pick gives the runtime of the
+// sessions of this machine, and launch starts the session there. Without it, a launch gets 503.
+func (rt *Routes) WithLaunch(pick Picker, launch Launcher) *Routes {
+	rt.pick, rt.launch = pick, launch
+	return rt
+}
+
+// WithAgents gives the agent definitions of this daemon (agents.Catalog.List) for the dry run of a run with
+// session workers. The preview then names them.
+func (rt *Routes) WithAgents(list func() ([]wire.AgentView, error)) *Routes {
+	rt.agents = list
+	return rt
 }
 
 func (rt *Routes) Routes() []server.Route {
@@ -35,9 +74,12 @@ func (rt *Routes) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "GET /v1/runs", Access: server.Member, Handle: home(rt.list)},
 		{Pattern: "GET /v1/runs/{id}", Access: server.Member, Handle: home(rt.get)},
+		{Pattern: "POST /v1/runs", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, rt.start)},
 		write("POST /v1/runs/{id}/pause", rt.e.Pause),
 		write("POST /v1/runs/{id}/resume", rt.e.Resume),
 		write("POST /v1/runs/{id}/stop", rt.e.Stop),
+		{Pattern: "POST /v1/runs/{id}/next", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.next))},
+		{Pattern: "PATCH /v1/runs/{id}/workers/{key}", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.patch))},
 	}
 }
 
@@ -48,6 +90,7 @@ func (rt *Routes) list(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, err)
 		return
 	}
+	rt.fillForecast(runs)
 	server.WriteJSON(w, http.StatusOK, runs)
 }
 
@@ -62,7 +105,127 @@ func (rt *Routes) get(w http.ResponseWriter, r *http.Request) {
 		server.Fail(w, err)
 		return
 	}
+	rt.fillForecast(runs)
 	server.WriteJSON(w, http.StatusOK, runs[0])
+}
+
+// fillForecast sets Forecast of each run on the read; the store keeps no forecast.
+func (rt *Routes) fillForecast(runs []wire.ConductRun) {
+	for i := range runs {
+		runs[i].Forecast = rt.e.forecastOf(&runs[i])
+	}
+}
+
+// start answers POST /v1/runs. A launch starts the conductor on this machine: it does not go to home, because
+// daemons do not order each other. Each other start runs on home, so a member forwards it: post answers 201 with
+// the run, or 200 with the preview of a dry run.
+func (rt *Routes) start(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		server.WriteError(w, http.StatusBadRequest, "The body is too large or unreadable.")
+		return
+	}
+	var s wire.ConductStart
+	if err := wire.Decode(body, &s); err != nil {
+		server.WriteError(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	if !s.Launch {
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		rt.fwd.Wrap(rt.post)(w, r)
+		return
+	}
+	if s.DryRun {
+		server.WriteError(w, http.StatusBadRequest, "A dry run does not launch the conductor.")
+		return
+	}
+	rt.launchConductor(w, r, s)
+}
+
+// post is the start and the dry run on home.
+func (rt *Routes) post(w http.ResponseWriter, r *http.Request) {
+	var s wire.ConductStart
+	if !server.Decode(w, r, maxBody, "bad json: ", &s) {
+		return
+	}
+	if !s.DryRun {
+		run, err := rt.e.Start(s, server.WhoCalls(r, rt.self))
+		if err != nil {
+			server.Fail(w, err)
+			return
+		}
+		server.WriteJSON(w, http.StatusCreated, run)
+		return
+	}
+	p := rt.e.Preview(s)
+	if s.Workers == wire.ConductSession && rt.agents != nil {
+		if list, err := rt.agents(); err == nil {
+			for _, a := range list {
+				p.Agents = append(p.Agents, a.Def.Name)
+			}
+		}
+	}
+	server.WriteJSON(w, http.StatusOK, p)
+}
+
+// launchConductor starts the conductor session of a launch on this machine, with the prompt that tells it to run
+// the start itself. The daemon saves no run: the record appears when the conductor runs the start.
+func (rt *Routes) launchConductor(w http.ResponseWriter, r *http.Request, s wire.ConductStart) {
+	if s.Machine != rt.self {
+		server.WriteError(w, http.StatusConflict, fmt.Sprintf("Send the launch to the daemon of %s.", s.Machine))
+		return
+	}
+	if rt.pick == nil || rt.launch == nil {
+		server.WriteError(w, http.StatusServiceUnavailable, "This daemon cannot start a session.")
+		return
+	}
+	ctx := r.Context()
+	rtID, err := rt.pick.Pick(ctx, "")
+	if err != nil {
+		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	id := RunID(s.Scope)
+	order := runtime.Order{ID: "conduct-" + id + "-" + wire.RandomHex(4), ExpiresAt: rt.e.clock().Add(launchTTL)}
+	st, err := rt.launch.Launch(ctx, rtID, order, wire.LaunchRequest{Key: "conduct:" + id, InPlace: true, Repo: s.Root,
+		Agent: s.Conductor.Harness, Model: s.Conductor.Model, Prompt: ConductorPrompt(s)})
+	if err != nil {
+		server.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	server.WriteJSON(w, http.StatusAccepted, wire.ConductLaunched{Scope: s.Scope, Machine: rt.self, Session: cmp.Or(st.PaneKey, st.Session.ID), Key: "conduct:" + id})
+}
+
+func (rt *Routes) next(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		server.WriteError(w, http.StatusBadRequest, "The body is too large or unreadable.")
+		return
+	}
+	var req wire.ConductNextRequest
+	if err = wire.Decode(body, &req); len(bytes.TrimSpace(body)) > 0 && err != nil {
+		server.WriteError(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	out, err := rt.e.Next(r.Context(), r.PathValue("id"), req, server.WhoCalls(r, rt.self))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, out)
+}
+
+func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) {
+	var p wire.ConductWorkerPatch
+	if !server.Decode(w, r, maxBody, "bad json: ", &p) {
+		return
+	}
+	run, err := rt.e.PatchWorker(r.PathValue("id"), r.PathValue("key"), p, server.WhoCalls(r, rt.self))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, run)
 }
 
 // fillTokens sets Tokens of each run and of each worker that used tokens, on the read; the store keeps no tokens.

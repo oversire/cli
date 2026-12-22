@@ -222,6 +222,7 @@ type ConductRun struct {
 	Finish       *ConductFinish    `json:"finish,omitempty"`
 	Log          []ConductLogLine  `json:"log"` // oldest first
 	Tokens       *TokenCounts      `json:"tokens,omitempty"`
+	Forecast     *ConductForecast  `json:"forecast,omitempty"` // filled on the read; not saved
 	Started      time.Time         `json:"started"`
 	Updated      time.Time         `json:"updated"`
 	Ended        *time.Time        `json:"ended,omitempty"`
@@ -229,3 +230,121 @@ type ConductRun struct {
 
 // MaxConductLog is the number of log lines that a run keeps: the newest.
 const MaxConductLog = 500
+
+// ConductStart is the body of POST /v1/runs: the choices of a start and the scope as the CLI read it.
+// Tickets are the leaf tickets in plan order, in the state open. With DryRun the daemon answers a ConductPreview
+// and saves nothing. With Launch the daemon of Machine starts the conductor session and answers a ConductLaunched;
+// the conductor then runs the start itself. DryRun and Launch do not go together.
+type ConductStart struct {
+	Scope        ConductScope      `json:"scope"`
+	Machine      string            `json:"machine"`
+	Root         string            `json:"root"`
+	Repos        []string          `json:"repos"`
+	Branch       string            `json:"branch,omitempty"`   // empty: the run branch of the scope
+	Worktree     string            `json:"worktree,omitempty"` // empty: <root>/.wt/<branch>
+	Base         map[string]string `json:"base,omitempty"`
+	Files        string            `json:"files,omitempty"` // empty: <data>/conduct-files/<run>
+	Slots        int               `json:"slots"`
+	Workers      ConductWorkerKind `json:"workers"`
+	Agent        string            `json:"agent,omitempty"`
+	AgentAccount string            `json:"agentAccount,omitempty"`
+	Gates        ConductGates      `json:"gates"`
+	Conductor    ConductConductor  `json:"conductor"`
+	Tickets      []ConductWorker   `json:"tickets,omitempty"`
+	DryRun       bool              `json:"dryRun,omitempty"`
+	Launch       bool              `json:"launch,omitempty"`
+}
+
+// ConductNextRequest is the body of POST /v1/runs/{id}/next. Session binds the run when it has no conductor
+// session yet, as after a launch. External is the key of a ticket to its open blockers outside the run, as the CLI
+// read them last; a missing map keeps the stored lists.
+type ConductNextRequest struct {
+	Session  string              `json:"session,omitempty"`
+	External map[string][]string `json:"external,omitempty"`
+}
+
+// ConductStartItem is a ticket that starts. The daemon fills all but Prompt; the CLI fills it (an absolute path).
+type ConductStartItem struct {
+	Key    string            `json:"key"`
+	Title  string            `json:"title"`
+	Parent string            `json:"parent,omitempty"`
+	Kind   ConductWorkerKind `json:"kind"`
+	Repos  []string          `json:"repos"`
+	Group  string            `json:"group"`
+	Branch string            `json:"branch"`
+	Prompt string            `json:"prompt,omitempty"`
+	Note   string            `json:"note,omitempty"` // why the start failed; then the ticket is open again
+}
+
+// ConductHeld is a ready ticket that does not start. Why is slots, pace or paused. For pace, Until and Account
+// come from PaceHold.
+type ConductHeld struct {
+	Key     string     `json:"key"`
+	Why     string     `json:"why"`
+	Until   *time.Time `json:"until,omitempty"`
+	Account string     `json:"account,omitempty"`
+}
+
+// ConductForecast is when the run ends at the pace of the account of its workers.
+type ConductForecast struct {
+	Remaining int       `json:"remaining"` // the tickets that are not merged or skipped
+	MedianSec int       `json:"medianSec"` // the median of Merged − Started of the merged tickets
+	Allowed   int       `json:"allowed"`
+	Done      time.Time `json:"done"`
+	Text      string    `json:"text"` // the line of the CLI and the app
+}
+
+// ConductPreview is the answer of a dry run. Run is the run that the start would make. Agents are the names of
+// the agent definitions of the daemon for session workers; empty for subagents. Problems lists what stops the
+// start. Lines are the text lines of conduct start --dry-run, so the CLI and the app show the same text.
+type ConductPreview struct {
+	Run      ConductRun `json:"run"`
+	Allowed  int        `json:"allowed"`
+	Account  string     `json:"account,omitempty"`
+	Hold     *PaceHold  `json:"hold,omitempty"`
+	Agents   []string   `json:"agents"`
+	Problems []string   `json:"problems"`
+	Lines    []string   `json:"lines"`
+}
+
+// ConductLaunched is the answer of a launch: the daemon started the conductor session on its machine.
+// Key is conduct:<run id>.
+type ConductLaunched struct {
+	Scope   ConductScope `json:"scope"`
+	Machine string       `json:"machine"`
+	Session string       `json:"session,omitempty"`
+	Key     string       `json:"key"`
+}
+
+// ConductNext is the answer of POST /v1/runs/{id}/next. Start are the tickets that start now. Starting are the
+// claimed tickets with no bound worker yet: do not spawn them again. Allowed is Slots when the pace lets the
+// account start, else the count of the running workers. Waits counts the tickets that wait on a blocker.
+// Done is true when each ticket is merged or skipped.
+type ConductNext struct {
+	Run      string             `json:"run"`
+	Start    []ConductStartItem `json:"start"`
+	Starting []string           `json:"starting"`
+	Held     []ConductHeld      `json:"held"`
+	Running  int                `json:"running"`
+	Slots    int                `json:"slots"`
+	Allowed  int                `json:"allowed"`
+	Waits    int                `json:"waits"`
+	Done     bool               `json:"done"`
+	Paused   bool               `json:"paused"`
+	Stopped  bool               `json:"stopped"`
+	Forecast *ConductForecast   `json:"forecast,omitempty"`
+}
+
+// ConductWorkerPatch is the body of PATCH /v1/runs/{id}/workers/{key}: it binds a session or a subagent, sets
+// the kind, the harness, the model and the account, and moves the state. An empty value keeps the field.
+type ConductWorkerPatch struct {
+	State    ConductWorkerState `json:"state,omitempty"`
+	Kind     ConductWorkerKind  `json:"kind,omitempty"`
+	Session  string             `json:"session,omitempty"`
+	Subagent string             `json:"subagent,omitempty"`
+	Harness  string             `json:"harness,omitempty"`
+	Model    string             `json:"model,omitempty"`
+	Account  string             `json:"account,omitempty"`
+	Until    *time.Time         `json:"until,omitempty"`
+	Note     string             `json:"note,omitempty"`
+}
