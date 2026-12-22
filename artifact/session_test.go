@@ -100,7 +100,7 @@ func TestLinkStateRules(t *testing.T) {
 			case tc.want == wire.ArtifactSessionBroken:
 				link = &SessionLink{HarnessSession: hs, Harness: "claude", Title: "Gone", By: "claude", Cause: "put"}
 			}
-			got := e.svc.links.view(link)
+			got := e.svc.links.view("a", link)
 			if got.State != tc.want || got.Reason != tc.wantText {
 				t.Fatalf("got %s %q, want %s %q", got.State, got.Reason, tc.want, tc.wantText)
 			}
@@ -541,7 +541,7 @@ func TestWebSessionRoutes(t *testing.T) {
 }
 
 // TestWatchLinksSendsAFrame: a linked session that goes from working to at rest sends one frame
-// for the artifact. A second change that keeps the state sends none.
+// for the artifact. A second change that keeps the state sends none. Feedback.Run watches the book.
 func TestWatchLinksSendsAFrame(t *testing.T) {
 	e := newEnv(t, 0)
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseWorking, "", 0)
@@ -555,7 +555,7 @@ func TestWatchLinksSendsAFrame(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = e.svc.WatchLinks(ctx) }()
+	go func() { _ = e.svc.Feedback().Run(ctx) }()
 	e.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceOrca, At: linkT0.Add(time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonTurnEnd)})
 	select {
 	case f := <-sent:

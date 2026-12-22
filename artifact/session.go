@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -20,16 +19,15 @@ type Sessions interface {
 	Watch() (<-chan string, func())
 }
 
-// Sender tells if the daemon can type into a session (*ask.Asker).
+// Sender types into a session (*ask.Asker): Deliver sends the text as a user turn.
 type Sender interface {
 	CanSend(s wire.DaemonSession) bool
+	Deliver(ctx context.Context, s wire.DaemonSession, text string) error
 }
 
 const (
 	// maxCandidates is the number of running sessions that the page lists.
 	maxCandidates = 30
-	// linkTick is the period of the check of the links: the watch channel of the book drops ids.
-	linkTick = 30 * time.Second
 )
 
 var errHarness = server.Refuse(server.Invalid, "OverSire links only Claude Code and OpenCode sessions to an artifact.")
@@ -40,6 +38,8 @@ type sessionLinks struct {
 	sessions Sessions
 	sender   Sender
 	machine  string
+	// waits tells if a feedback wait of the artifact is present. NewService sets it: a present waiter makes a link live.
+	waits func(artifact string) bool
 }
 
 // linkable tells if a harness links to an artifact: Claude Code, and OpenCode in both its names.
@@ -58,9 +58,10 @@ func (l *sessionLinks) find(link SessionLink) (wire.DaemonSession, bool) {
 	return l.sessions.ByHarness(link.HarnessSession)
 }
 
-// view gives the link as the daemon reads it now. A link to a session that the book sees takes its
-// name from the book; a broken link keeps the name of the record.
-func (l *sessionLinks) view(link *SessionLink) wire.ArtifactSessionLink {
+// view gives the link of the artifact as the daemon reads it now. A link to a session that the book sees takes its
+// name from the book; a broken link keeps the name of the record. A present feedback wait makes a link that is not
+// broken live: the waiter gets the next batch at once.
+func (l *sessionLinks) view(artifact string, link *SessionLink) wire.ArtifactSessionLink {
 	if link == nil {
 		return wire.ArtifactSessionLink{State: wire.ArtifactSessionNone}
 	}
@@ -72,6 +73,9 @@ func (l *sessionLinks) view(link *SessionLink) wire.ArtifactSessionLink {
 		v.Session = &info
 	}
 	v.State, v.Reason = l.state(s, ok)
+	if v.State != wire.ArtifactSessionBroken && l.waits != nil && l.waits(artifact) {
+		v.State, v.Reason = wire.ArtifactSessionLive, "An agent waits for feedback."
+	}
 	return v
 }
 
@@ -80,6 +84,20 @@ func (l *sessionLinks) view(link *SessionLink) wire.ArtifactSessionLink {
 func (l *sessionLinks) kept(link SessionLink) wire.ArtifactSession {
 	return wire.ArtifactSession{ID: cmp.Or(link.Session, link.HarnessSession), Machine: l.machine, Harness: link.Harness,
 		Runtime: link.Runtime, HarnessSession: link.HarnessSession, Title: link.Title, Folder: link.Folder}
+}
+
+// typed gives the linked session that the daemon can type into now: the book sees it, it is not broken, and the
+// sender takes it. A turn of the session does not stop the send: the runtime keeps the text for its next turn.
+func (l *sessionLinks) typed(link *SessionLink) (wire.DaemonSession, bool) {
+	if link == nil {
+		return wire.DaemonSession{}, false
+	}
+	s, ok := l.find(*link)
+	state, _ := l.state(s, true)
+	if !ok || state == wire.ArtifactSessionBroken || l.sender == nil || !l.sender.CanSend(s) {
+		return wire.DaemonSession{}, false
+	}
+	return s, true
 }
 
 // state gives the state of the linked session s, and a line for people when it is not live.
@@ -218,7 +236,7 @@ func (s *Service) pageOf(ref string) (wire.ArtifactSessionPage, error) {
 }
 
 func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
-	page := wire.ArtifactSessionPage{Artifact: rec.ID, Link: s.links.view(rec.Session), History: []wire.ArtifactSessionLinkEntry{}, Sessions: s.links.candidates()}
+	page := wire.ArtifactSessionPage{Artifact: rec.ID, Link: s.links.view(rec.ID, rec.Session), History: []wire.ArtifactSessionLinkEntry{}, Sessions: s.links.candidates()}
 	for _, l := range rec.Links {
 		page.History = append(page.History, wire.ArtifactSessionLinkEntry{Session: s.links.kept(l), LinkedAt: l.At, Until: l.Until, By: l.By, Cause: l.Cause, Version: l.Version})
 	}
@@ -243,7 +261,7 @@ func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessi
 		cause = "clear"
 	} else {
 		// A live or queued link to the same session stays. A broken link to it is made again.
-		keep = rec.Session != nil && rec.Session.names(target) && s.links.view(rec.Session).State != wire.ArtifactSessionBroken
+		keep = rec.Session != nil && rec.Session.names(target) && s.links.view(rec.ID, rec.Session).State != wire.ArtifactSessionBroken
 	}
 	if keep {
 		return s.sessionPage(rec), nil
@@ -260,6 +278,27 @@ func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessi
 	s.linkEvent(ctx, rec, prev, a)
 	s.changed(rec)
 	return s.sessionPage(rec), nil
+}
+
+// linkWait moves the link of the artifact to the session of a feedback wait, with the cause wait. The old link goes
+// to the history. A session that the book does not know keeps its harness session id. Any harness links: the wait
+// shows that the session runs. The same session again changes nothing and writes no event.
+func (s *Service) linkWait(ctx context.Context, rec Record, ses wire.DaemonSession, harnessSession, harness string) error {
+	if ses.ID == "" {
+		ses = wire.DaemonSession{HarnessSession: harnessSession, Harness: harness}
+	}
+	if cur := rec.Session; cur != nil && cur.names(ses) {
+		return nil
+	}
+	by := Actor{Type: wire.ActorAgent, Name: cmp.Or(ses.Harness, harness), Via: "cli"}
+	info := s.links.info(ses)
+	prev := rec.setSession(&info, by.Name, "wait", s.now().UTC())
+	if err := s.book.Put(rec); err != nil {
+		return err
+	}
+	s.linkEvent(ctx, rec, prev, by)
+	s.changed(rec)
+	return nil
 }
 
 // autoLink applies the first-link rule to a new, a put or a pull from the session of the caller.
@@ -287,14 +326,14 @@ func (s *Service) autoLink(rec *Record, caller *wire.MergeCaller, by, cause stri
 		switch cur := rec.Session; {
 		case cur != nil && cur.names(target):
 			result = wire.ArtifactLinkSame
-		case cur != nil && s.links.view(cur).State != wire.ArtifactSessionBroken:
+		case cur != nil && s.links.view(rec.ID, cur).State != wire.ArtifactSessionBroken:
 			result = wire.ArtifactLinkOther
 		default:
 			info := s.links.info(target)
 			prev, result = rec.setSession(&info, by, cause, s.now().UTC()), wire.ArtifactLinkLinked
 		}
 	}
-	return prev, &wire.ArtifactLinkNote{Result: result, Link: s.links.view(rec.Session)}
+	return prev, &wire.ArtifactLinkNote{Result: result, Link: s.links.view(rec.ID, rec.Session)}
 }
 
 // linkEvent writes artifact.session.linked for the link of rec: a nil link is a clear. prev is
@@ -308,6 +347,9 @@ func (s *Service) linkEvent(ctx context.Context, rec Record, prev *SessionLink, 
 		payload["session"], payload["version"] = cmp.Or(link.Session, link.HarnessSession), link.Version
 		in.Session = link.HarnessSession
 		summary = fmt.Sprintf("Linked %s to the %s session %s", rec.Name, link.Harness, wire.Clip(cmp.Or(link.HarnessSession, link.Session), 8))
+		if link.Cause == "wait" {
+			summary = fmt.Sprintf("Moved the link of %s to the %s session %s that waits for feedback", rec.Name, link.Harness, wire.Clip(cmp.Or(link.HarnessSession, link.Session), 8))
+		}
 	}
 	if prev != nil {
 		payload["previous"] = cmp.Or(prev.Session, prev.HarnessSession)
@@ -315,45 +357,15 @@ func (s *Service) linkEvent(ctx context.Context, rec Record, prev *SessionLink, 
 	s.event(ctx, rec, in, wire.KindArtifactSessionLinked, a.Type, a.Name, a.Via, summary, payload)
 }
 
-// WatchLinks sends a frame for an artifact when the state of its link changes. It reads the watch
-// channel of the book, and it checks each linkTick because that channel drops ids. It checks
-// each link once at its start. It ends with ctx.
-func (s *Service) WatchLinks(ctx context.Context) error {
-	t := time.NewTicker(linkTick)
-	defer t.Stop()
-	var changes <-chan string
-	var cancel func() = func() {}
-	if s.links.sessions != nil {
-		changes, cancel = s.links.sessions.Watch()
-	}
-	defer cancel()
-	s.checkLinks("")
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case id := <-changes:
-			s.checkLinks(id)
-		case <-t.C:
-			s.checkLinks("")
-		}
-	}
-}
-
-// checkLinks sends a frame for each artifact whose link is not in the state of its last frame.
-// With an id, it checks the artifacts whose link names that session; with no id, each artifact.
-// A link with no frame yet is kept without a frame.
-func (s *Service) checkLinks(id string) {
+// checkLinks sends a frame for each artifact whose link is not in the state of its last frame. A link with no
+// frame yet is kept without a frame. Feedback.Run calls it on each change of the session book and on each tick: the
+// watch channel of the book drops ids.
+func (s *Service) checkLinks() {
 	for _, rec := range s.book.List(Filter{}) {
 		if rec.Session == nil {
 			continue
 		}
-		if id != "" {
-			if s, ok := s.links.find(*rec.Session); !ok || s.ID != id {
-				continue
-			}
-		}
-		state := s.links.view(rec.Session).State
+		state := s.links.view(rec.ID, rec.Session).State
 		s.mu.Lock()
 		last := s.sent[rec.ID]
 		s.sent[rec.ID] = state

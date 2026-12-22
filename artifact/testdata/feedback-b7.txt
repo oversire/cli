@@ -1,0 +1,10 @@
+Feedback b7 on artifact onboarding-flow-7k2q, v4 (3 comments, from fritz).
+Note: Please look at the phone board first.
+c1 element board phone button "Get started" [data-oid=cta]
+Make this full width on the phone board too.
+c2 text board phone h1 "Ship faster"
+Shorten this to one line.
+c3 block board desktop pricing card
+Add the price under the title.
+Crops: oversire artifact feedback show b7 --crops
+Answer: oversire artifact comment reply <c> "<text>" [--addressed v5]

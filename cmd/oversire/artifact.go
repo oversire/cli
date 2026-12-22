@@ -70,6 +70,10 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
                                                        answer the thread c as the agent; --addressed names the version with the change
   oversire artifact comment resolve <c> [--json]        end the thread c; only a person resolves
+  oversire artifact feedback wait <id|name> [--timeout 2h] [--session S] [--json]
+                                                        block until a batch of comments comes for this session; print its message
+  oversire artifact feedback show [<batch> | --open] [--crops] [--json]
+                                                        print the message of one batch, or of each batch with open comments
 `
 
 const artifactUsage = `usage:
@@ -99,6 +103,8 @@ const artifactUsage = `usage:
   oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
   oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
   oversire artifact comment resolve <c> [--json]
+  oversire artifact feedback wait <id|name> [--timeout 2h] [--session S] [--json]
+  oversire artifact feedback show [<batch> | --open] [--crops] [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
 the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
 new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the link.
@@ -190,6 +196,15 @@ version (--version, else the latest). An agent writes an open comment. A person 
 the page sends. reply answers the thread c as the agent: the answer shows in the tray of the page with no reload.
 --addressed vN says that version N has the change: the thread becomes addressed. resolve ends a thread. Only a person
 resolves: an agent gets 403 and exit 1. A comment goes on a saved version only: run snapshot first.
+feedback gets the review of an artifact to its agent, and reads it. Submit on the page makes a batch of the comments.
+The daemon gives the batch to the session of the artifact: to a session that runs wait, to a runtime, to the OpenCode
+plugin, or to the hooks of Claude Code. wait blocks until a batch comes for the session of the caller, then prints the
+message of the batch. Without --session, the session is the agent session that runs the command. When the wait takes a
+batch, the artifact links to that session. Run wait in the background. --timeout is 2 h, and 24 h at most. At its end,
+the command prints "No feedback on <id|name> in <timeout>." and exits 5. show prints the message of one batch, or of
+each batch that has open comments (--open). The message holds the text of the comments, the command to read more and
+the command to answer each comment. --crops prints the crops of the comments too. Only a person resolves a comment.
+Exit 2 for a batch with --open, for neither of them, or for a bad timeout.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -201,7 +216,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets|session|comment>`.
+// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets|session|comment|feedback>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -243,6 +258,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactSession(ctx, args[1:])
 	case "comment":
 		return c.artifactComment(ctx, args[1:])
+	case "feedback":
+		return c.artifactFeedback(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -1718,4 +1735,31 @@ func (d daemonClient) SetArtifactSettings(ctx context.Context, in wire.ArtifactS
 	var out wire.ArtifactSettings
 	err := d.call(ctx, http.MethodPut, "/v1/artifact-settings", in, &out)
 	return out, err
+}
+
+// ArtifactFeedbackWait posts POST /v1/artifacts/{id}/feedback/wait. The daemon holds the call for the max of in,
+// 25 s at most.
+func (d daemonClient) ArtifactFeedbackWait(ctx context.Context, ref string, in wire.ArtifactFeedbackWait) (wire.ArtifactFeedbackPage, error) {
+	var page wire.ArtifactFeedbackPage
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/feedback/wait", in, &page)
+	return page, err
+}
+
+// ArtifactFeedbackShow gets GET /v1/artifact-feedback/{batch}: one batch with its message. crops asks for the
+// crops of its comments.
+func (d daemonClient) ArtifactFeedbackShow(ctx context.Context, batch string, crops bool) (wire.ArtifactFeedbackPage, error) {
+	var page wire.ArtifactFeedbackPage
+	path := "/v1/artifact-feedback/" + url.PathEscape(batch)
+	if crops {
+		path += "?crops=1"
+	}
+	err := d.call(ctx, http.MethodGet, path, nil, &page)
+	return page, err
+}
+
+// ArtifactFeedbackOpen gets GET /v1/artifact-feedback?open=1: each batch that has open comments, oldest first.
+func (d daemonClient) ArtifactFeedbackOpen(ctx context.Context) (wire.ArtifactFeedbackPage, error) {
+	var page wire.ArtifactFeedbackPage
+	err := d.call(ctx, http.MethodGet, "/v1/artifact-feedback?open=1", nil, &page)
+	return page, err
 }

@@ -337,6 +337,26 @@ func TestMainBodyTellsClaudeToRunPending(t *testing.T) {
 	}
 }
 
+func TestMainBodyHasReviewLoop(t *testing.T) {
+	s := NewSkill()
+	claude, err := s.Body("", Context{Harness: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"run `oversire artifact feedback wait <id>` in the background", "oversire artifact feedback show --open", "Do not resolve a comment."} {
+		if !strings.Contains(claude, text) {
+			t.Errorf("the claude body has no review loop: %q", text)
+		}
+	}
+	other, err := s.Body("", Context{Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(other, "feedback wait") || !strings.Contains(other, "oversire artifact feedback show --open") {
+		t.Error("the codex body waits for feedback or reads no open batch")
+	}
+}
+
 func TestShipBodyOrder(t *testing.T) {
 	b, err := NewSkill().Body("ship", Context{Session: "s1"})
 	if err != nil {
