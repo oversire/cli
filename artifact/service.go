@@ -109,6 +109,7 @@ type Service struct {
 
 	loopback    string
 	renderer    artifacts.Renderer
+	rendererMu  sync.Mutex
 	findBrowser func() (string, error)
 	renderSlot  chan struct{}
 	renderWait  time.Duration
@@ -714,23 +715,12 @@ func (s *Service) AddComment(ctx context.Context, ref string, in artifacts.Comme
 	if !hasVersion(rec, in.Version) {
 		return artifacts.Comment{}, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name)
 	}
-	if board := in.Anchor.Board; in.ParentID == "" && board != "" && !s.hasBoard(rec, in.Version, board) {
-		return artifacts.Comment{}, server.Refuse(server.Invalid, "%s is not a board of %s v%d.", board, rec.Name, in.Version)
+	if board := in.Anchor.Board; in.ParentID == "" && board != "" {
+		if _, ok := s.Board(rec.ID, in.Version, board); !ok {
+			return artifacts.Comment{}, server.Refuse(server.Invalid, "%s is not a board of %s v%d.", board, rec.Name, in.Version)
+		}
 	}
 	return s.comments.New(ctx, rec.ID, in, actor)
-}
-
-// hasBoard tells if board is a board of the canvas of version n of the artifact.
-func (s *Service) hasBoard(rec Record, n int, board string) bool {
-	fsys := s.bundleFS(rec, n, false)
-	if fsys == nil {
-		return false
-	}
-	raw, err := fs.ReadFile(fsys, "canvas.json")
-	var canvas struct {
-		Boards map[string]json.RawMessage `json:"boards"`
-	}
-	return err == nil && json.Unmarshal(raw, &canvas) == nil && canvas.Boards[board] != nil
 }
 
 // ReplyComment keeps the answer to the thread of a comment. Addressed names a saved version of

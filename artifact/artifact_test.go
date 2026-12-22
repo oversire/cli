@@ -241,6 +241,8 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A test that needs a renderer gives a fake one. No test starts Chrome.
+	e.svc.findBrowser = func() (string, error) { return "", artifacts.ErrNoRenderer }
 	return e
 }
 
