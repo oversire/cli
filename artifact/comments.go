@@ -33,7 +33,8 @@ const (
 	MaxAnchorBytes = 8 << 10
 )
 
-// CommentOp is what a change of the comment store did.
+// CommentOp is what a change of the comment store did. delivered says that the delivery of a batch changed: then
+// only ArtifactID, Batch and Delivery are set.
 type CommentOp string
 
 const (
@@ -43,16 +44,18 @@ const (
 	opSubmitted CommentOp = "submitted"
 	opReplied   CommentOp = "replied"
 	opResolved  CommentOp = "resolved"
+	opDelivered CommentOp = "delivered"
 )
 
 // CommentChange is one change of the comment store after its commit: the comment that changed
-// (the reply for a reply), the batch of a submit, and who did it.
+// (the reply for a reply), the batch of a submit, who did it, and the new delivery of a batch.
 type CommentChange struct {
 	Op         CommentOp
 	ArtifactID string
 	Comment    artifacts.Comment
 	Batch      *artifacts.Batch
 	Actor      Actor
+	Delivery   *wire.ArtifactDelivery
 }
 
 // CommentStore is the comments capability of the This Mac host: the comments and the batches of
@@ -62,9 +65,16 @@ type CommentStore struct {
 	db       *sql.DB
 	now      func() time.Time
 	onChange func(CommentChange)
+	// label gives the line of the tray for the delivery of a batch of an artifact. NewService sets it: the label
+	// reads the link of the artifact.
+	label func(artifact string, d wire.ArtifactDelivery) string
 	// owner names the person of this Mac, who writes from the owner page and from a doc.
 	owner string
 }
+
+// deliveryColumns are the columns of the delivery of a batch. They came after the first store, so each open adds the
+// ones that a file does not have.
+const deliveryColumns = `delivery_state TEXT NOT NULL DEFAULT 'queued', delivery_path TEXT NOT NULL DEFAULT '', delivery_session TEXT NOT NULL DEFAULT '', delivery_error TEXT NOT NULL DEFAULT '', delivered_at INTEGER`
 
 // OpenCommentStore opens the comments under root: the file <root>/comments.db. It makes the file
 // when it is missing. now is the clock; nil is time.Now.
@@ -87,13 +97,34 @@ func OpenCommentStore(root string, now func() time.Time, onChange func(CommentCh
 			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS comments_artifact ON comments (artifact);
 		CREATE TABLE IF NOT EXISTS batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
-			note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL);
+			note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL, ` + deliveryColumns + `);
 		CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+	if err == nil {
+		err = addDeliveryColumns(db)
+	}
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return &CommentStore{db: db, now: now, onChange: onChange, owner: cmp.Or(OwnerName(), "you")}, nil
+}
+
+// addDeliveryColumns adds the columns of the delivery to the batches table of a file that does not have them.
+func addDeliveryColumns(db *sql.DB) error {
+	for _, col := range strings.Split(deliveryColumns, ", ") {
+		name, _, _ := strings.Cut(col, " ")
+		var n int
+		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('batches') WHERE name = ?`, name).Scan(&n)
+		switch {
+		case err != nil:
+			return err
+		case n == 0:
+			if _, err := db.Exec(`ALTER TABLE batches ADD COLUMN ` + col); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Close closes the file of the comments.
@@ -361,32 +392,189 @@ func (c *CommentStore) Get(ctx context.Context, id string) (artifacts.Comment, e
 	return list[0], nil
 }
 
-// Batch gives the batch id with the ids of its comments. Errors: NotFound.
+// Batch gives the batch id with the ids of its comments and its delivery. Errors: NotFound.
 func (c *CommentStore) Batch(ctx context.Context, id string) (artifacts.Batch, error) {
 	n, ok := numID('b', id)
 	if !ok {
-		return artifacts.Batch{}, server.Refuse(server.NotFound, "No batch %s.", id)
+		return artifacts.Batch{}, noBatch(id)
 	}
-	var b artifacts.Batch
-	var at int64
-	err := c.db.QueryRowContext(ctx, `SELECT artifact, version, note, author, created_at FROM batches WHERE id = ?`, n).
-		Scan(&b.ArtifactID, &b.Version, &b.Note, &b.Author, &at)
-	if errors.Is(err, sql.ErrNoRows) {
-		return artifacts.Batch{}, server.Refuse(server.NotFound, "No batch %s.", id)
-	}
+	b, _, err := c.batchRow(ctx, n)
 	if err != nil {
 		return artifacts.Batch{}, err
 	}
-	list, err := c.query(ctx, "batch = ?", n)
-	if err != nil {
-		return artifacts.Batch{}, err
-	}
-	for _, com := range list {
-		b.Comments = append(b.Comments, com.ID)
-	}
-	b.ID, b.CreatedAt = id, time.UnixMilli(at).UTC()
-	return b, nil
+	one := []artifacts.Batch{b}
+	return one[0], c.fill(ctx, one)
 }
+
+// BatchComments gives the comments of the batch id, in the order of their ids. An unknown number gives none.
+func (c *CommentStore) BatchComments(ctx context.Context, id string) ([]artifacts.Comment, error) {
+	n, _ := numID('b', id)
+	return c.query(ctx, "batch = ?", n)
+}
+
+// Delivery gives the delivery of the batch id as the API shows it. Errors: NotFound.
+func (c *CommentStore) Delivery(ctx context.Context, id string) (wire.ArtifactDelivery, error) {
+	n, ok := numID('b', id)
+	if !ok {
+		return wire.ArtifactDelivery{}, noBatch(id)
+	}
+	_, d, err := c.batchRow(ctx, n)
+	return d, err
+}
+
+// Claim moves the delivery of the batch id from one of the states in from to d, in one compare-and-set. It gives
+// false when the delivery is in none of these states: another path has the batch. The clock of the store sets At
+// when the batch is delivered. After a change it calls onChange with the op delivered. This is the only write of
+// the delivery. Errors: NotFound for an unknown batch.
+func (c *CommentStore) Claim(ctx context.Context, id string, from []string, d wire.ArtifactDelivery) (bool, error) {
+	n, ok := numID('b', id)
+	if !ok {
+		return false, noBatch(id)
+	}
+	if _, _, err := c.batchRow(ctx, n); err != nil {
+		return false, err
+	}
+	var at any
+	if d.State == wire.ArtifactDeliveryDone {
+		now := c.now().UTC()
+		at, d.At = now.UnixMilli(), &now
+	}
+	args := []any{d.State, d.Path, d.Session, d.Error, at, n}
+	for _, s := range from {
+		args = append(args, s)
+	}
+	res, err := c.db.ExecContext(ctx, `UPDATE batches SET delivery_state = ?, delivery_path = ?, delivery_session = ?, delivery_error = ?, delivered_at = ?
+		WHERE id = ? AND delivery_state IN (`+marks(len(from))+`)`, args...)
+	if err != nil {
+		return false, err
+	}
+	if k, err := res.RowsAffected(); err != nil || k == 0 {
+		return false, err
+	}
+	b, err := c.Batch(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	c.changed(CommentChange{Op: opDelivered, ArtifactID: b.ArtifactID, Batch: &b, Delivery: &d})
+	return true, nil
+}
+
+// BatchFilter selects the batches of Batches.
+type BatchFilter struct {
+	Artifact string
+	States   []string
+	// Open keeps the batches that have one or more comments in the state open.
+	Open bool
+}
+
+// Batches gives the batches that pass the filter, oldest first: of one artifact, in one of the states, and with
+// an open comment when Open is set. Each batch lists the ids of its comments and its delivery.
+func (c *CommentStore) Batches(ctx context.Context, f BatchFilter) ([]artifacts.Batch, error) {
+	where, args := "1 = 1", []any{}
+	if f.Artifact != "" {
+		where, args = where+" AND artifact = ?", append(args, f.Artifact)
+	}
+	if len(f.States) > 0 {
+		where += " AND delivery_state IN (" + marks(len(f.States)) + ")"
+		for _, s := range f.States {
+			args = append(args, s)
+		}
+	}
+	if f.Open {
+		where, args = where+` AND EXISTS (SELECT 1 FROM comments WHERE batch = batches.id AND state = ?)`, append(args, artifacts.CommentOpen)
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT id, `+batchColumns+` FROM batches WHERE `+where+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []artifacts.Batch{}
+	for rows.Next() {
+		b, _, err := c.batchOf(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, c.fill(ctx, out)
+}
+
+// batchColumns are the columns of a batch after its id, in the order of batchOf.
+const batchColumns = `artifact, version, note, author, created_at, delivery_state, delivery_path, delivery_session, delivery_error, delivered_at`
+
+// batchOf reads a row of the batches table: the batch for the tray, and its delivery for the API. The tray knows
+// three states, so a reserved batch shows as sending.
+func (c *CommentStore) batchOf(sc scanner) (artifacts.Batch, wire.ArtifactDelivery, error) {
+	var b artifacts.Batch
+	var d wire.ArtifactDelivery
+	var n, created int64
+	var at sql.NullInt64
+	if err := sc.Scan(&n, &b.ArtifactID, &b.Version, &b.Note, &b.Author, &created, &d.State, &d.Path, &d.Session, &d.Error, &at); err != nil {
+		return b, d, err
+	}
+	b.ID, b.CreatedAt = "b"+strconv.FormatInt(n, 10), time.UnixMilli(created).UTC()
+	if at.Valid {
+		t := time.UnixMilli(at.Int64).UTC()
+		d.At = &t
+	}
+	shown := artifacts.DeliveryState(d.State)
+	if shown == wire.ArtifactDeliveryReserved {
+		shown = artifacts.DeliverySending
+	}
+	b.Delivery = &artifacts.BatchDelivery{State: shown, At: d.At}
+	if c.label != nil {
+		b.Delivery.Label = c.label(b.ArtifactID, d)
+	}
+	return b, d, nil
+}
+
+// batchRow reads the batch number n with its delivery. Errors: NotFound.
+func (c *CommentStore) batchRow(ctx context.Context, n int64) (artifacts.Batch, wire.ArtifactDelivery, error) {
+	b, d, err := c.batchOf(c.db.QueryRowContext(ctx, `SELECT id, `+batchColumns+` FROM batches WHERE id = ?`, n))
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, d, noBatch("b" + strconv.FormatInt(n, 10))
+	}
+	return b, d, err
+}
+
+// fill gives each batch of the list the ids of its comments, in the order of the ids.
+func (c *CommentStore) fill(ctx context.Context, list []artifacts.Batch) error {
+	if len(list) == 0 {
+		return nil
+	}
+	nums, at := make([]any, 0, len(list)), map[int64]int{}
+	for i, b := range list {
+		n, _ := numID('b', b.ID)
+		nums, at[n] = append(nums, n), i
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT batch, id FROM comments WHERE batch IN (`+marks(len(nums))+`) ORDER BY id`, nums...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n, id int64
+		if err := rows.Scan(&n, &id); err != nil {
+			return err
+		}
+		list[at[n]].Comments = append(list[at[n]].Comments, "c"+strconv.FormatInt(id, 10))
+	}
+	return rows.Err()
+}
+
+// noBatch is the error of an unknown batch.
+func noBatch(id string) error {
+	return server.Refuse(server.NotFound, "No batch %s.", id)
+}
+
+// scanner reads one row of a query.
+type scanner interface{ Scan(dest ...any) error }
+
+// marks gives the placeholders of a list of n values.
+func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
 // Count gives the top-level comments of the artifact id that are not pending: the threads that a
 // submit or an agent made.

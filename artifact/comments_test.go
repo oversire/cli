@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -181,6 +182,151 @@ func TestCommentStoreSubmit(t *testing.T) {
 	// The comment of v2 makes the second batch.
 	if b, err = c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 2}, human); err != nil || b.ID != "b2" || !reflect.DeepEqual(b.Comments, []string{"c3"}) {
 		t.Fatalf("%+v %v", b, err)
+	}
+}
+
+// TestClaimCompareAndSet: a claim moves the delivery only from a state that it names. A claim from a state that
+// changed gives false and calls no onChange. A claim to delivered sets the time. An unknown batch is NotFound.
+func TestClaimCompareAndSet(t *testing.T) {
+	at := time.Date(2026, 12, 21, 12, 31, 5, 0, time.UTC)
+	var changes []CommentChange
+	c, err := OpenCommentStore(t.TempDir(), func() time.Time { return at }, func(ch CommentChange) { changes = append(changes, ch) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ctx := context.Background()
+	writeComment(t, c, review, "One")
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	done := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathRuntime, Session: "pane-1"}
+	sending := wire.ArtifactDelivery{State: wire.ArtifactDeliverySending, Path: wire.ArtifactPathRuntime, Session: "pane-1"}
+	for _, tc := range []struct {
+		name    string
+		from    []string
+		to      wire.ArtifactDelivery
+		ok      bool
+		changes int
+	}{
+		{"reserved has it", []string{wire.ArtifactDeliveryReserved}, done, false, 0},
+		{"queued to sending", []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, sending, true, 1},
+		{"queued no more", []string{wire.ArtifactDeliveryQueued}, done, false, 0},
+		{"sending to delivered", []string{wire.ArtifactDeliverySending}, done, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(changes)
+			if ok, err := c.Claim(ctx, "b1", tc.from, tc.to); err != nil || ok != tc.ok || len(changes) != before+tc.changes {
+				t.Fatalf("ok %v err %v changes %d, want ok %v changes %+d", ok, err, len(changes)-before, tc.ok, tc.changes)
+			}
+		})
+	}
+	if d, err := c.Delivery(ctx, "b1"); err != nil || d.State != wire.ArtifactDeliveryDone || d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" ||
+		d.At == nil || !d.At.Equal(at) {
+		t.Fatalf("delivery %+v %v", d, err)
+	}
+	if b, err := c.Batch(ctx, "b1"); err != nil || b.Delivery == nil || b.Delivery.State != artifacts.DeliveryDone || !reflect.DeepEqual(b.Comments, []string{"c1"}) {
+		t.Fatalf("batch %+v %v", b, err)
+	}
+	ch := changes[len(changes)-1]
+	if ch.Op != opDelivered || ch.Actor != (Actor{}) || ch.ArtifactID != review || ch.Batch == nil || ch.Batch.ID != "b1" ||
+		ch.Delivery == nil || ch.Delivery.State != wire.ArtifactDeliveryDone || ch.Delivery.At == nil {
+		t.Fatalf("the change of the delivery: %+v", ch)
+	}
+	// A reserved batch shows as sending to the tray, and keeps its state for the API.
+	writeComment(t, c, review, "Two")
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := c.Claim(ctx, "b2", []string{wire.ArtifactDeliveryQueued}, wire.ArtifactDelivery{State: wire.ArtifactDeliveryReserved}); err != nil || !ok {
+		t.Fatalf("the reservation: %v %v", ok, err)
+	}
+	if b, _ := c.Batch(ctx, "b2"); b.Delivery == nil || b.Delivery.State != artifacts.DeliverySending {
+		t.Fatalf("a reserved batch shows as %+v", b.Delivery)
+	}
+	if d, _ := c.Delivery(ctx, "b2"); d.State != wire.ArtifactDeliveryReserved || d.At != nil {
+		t.Fatalf("the reservation is %+v", d)
+	}
+	// An unknown batch is NotFound for each read and for a claim.
+	_, claimErr := c.Claim(ctx, "b9", []string{wire.ArtifactDeliveryQueued}, done)
+	_, batchErr := c.Batch(ctx, "b9")
+	_, deliveryErr := c.Delivery(ctx, "b9")
+	for _, err := range []error{claimErr, batchErr, deliveryErr} {
+		if !server.NotFound.Of(err) {
+			t.Errorf("an unknown batch gave %v", err)
+		}
+	}
+}
+
+// TestStoreBatches: Batches filters by artifact, by state and by an open comment, oldest first, and each batch
+// lists its comments.
+func TestStoreBatches(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	writeComment(t, c, review, "One")
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	writeComment(t, c, review, "Two")
+	writeComment(t, c, "other-7k2q", "Other")
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Submit(ctx, "other-7k2q", artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(f BatchFilter) string {
+		t.Helper()
+		list, err := c.Batches(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(list))
+		for _, b := range list {
+			out = append(out, b.ID+":"+strings.Join(b.Comments, ","))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := ids(BatchFilter{States: []string{wire.ArtifactDeliveryQueued}}); got != "b1:c1 b2:c2 b3:c3" {
+		t.Fatalf("queued: %q", got)
+	}
+	if got := ids(BatchFilter{Artifact: review}); got != "b1:c1 b2:c2" {
+		t.Fatalf("artifact: %q", got)
+	}
+	// A resolved thread takes its batch out of the open ones.
+	if _, err := c.Resolve(ctx, "c1", human); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(BatchFilter{Open: true}); got != "b2:c2 b3:c3" {
+		t.Fatalf("open: %q", got)
+	}
+	if got := ids(BatchFilter{States: []string{wire.ArtifactDeliveryDone}}); got != "" {
+		t.Fatalf("delivered: %q", got)
+	}
+}
+
+// TestStoreAddsDeliveryColumns: a file of the first store has no column of the delivery. It opens, gets the
+// columns, and its batches are queued. A second open changes nothing.
+func TestStoreAddsDeliveryColumns(t *testing.T) {
+	root := t.TempDir()
+	old, err := sql.Open("sqlite", filepath.Join(root, "comments.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`CREATE TABLE batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
+		note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL);
+		INSERT INTO batches (artifact, version, note, author, created_at) VALUES ('ui-preview-7k2q', 1, '', 'you', 0)`)
+	old.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		c := openComments(t, root)
+		b, err := c.Batch(context.Background(), "b1")
+		if err != nil || b.ArtifactID != review || b.Delivery == nil || b.Delivery.State != artifacts.DeliveryQueued || b.Delivery.Label != "" {
+			t.Fatalf("batch %+v %v", b, err)
+		}
+		c.Close()
 	}
 }
 
