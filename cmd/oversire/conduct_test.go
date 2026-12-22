@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -11,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +36,8 @@ func init() {
 	coverRoute("POST /v1/runs/{id}/stop", "conduct stop")
 	coverRoute("POST /v1/runs/{id}/next", "conduct next")
 	coverRoute("PATCH /v1/runs/{id}/workers/{key}", "conduct bind")
+	coverRoute("POST /v1/runs/{id}/workers/{key}/merge", "conduct merge")
+	coverRoute("POST /v1/runs/{id}/finish", "conduct finish")
 }
 
 var conductT0 = time.Date(2026, 12, 21, 20, 10, 0, 0, time.UTC)
@@ -63,10 +68,9 @@ func conductRunOf(id string, state wire.ConductState, session string, n int) wir
 	return r
 }
 
-// conductDaemon runs a real daemon with the conduct routes, the runs and an events store for the tokens.
-// It points the config of c at the daemon and gives the store of the usage rows and the fake app. The daemon
-// knows one agent, codex-general.
-func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store, *fakeApp) {
+// conductRoutes makes the routes of the daemon of the conduct commands: the run routes on the runs, with an
+// events store for the tokens. The daemon knows one agent, codex-general.
+func conductRoutes(t *testing.T, runs ...wire.ConductRun) ([]server.Route, *events.Store) {
 	t.Helper()
 	rows, err := events.Open(filepath.Join(t.TempDir(), "events.db"), time.Now)
 	if err != nil {
@@ -81,13 +85,19 @@ func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store
 	}
 	e := conduct.NewEngine(s, nil, nil, nil)
 	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
-	routes = append(routes,
+	return append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Account: "codex:glm"}})
 		}},
-	)
-	app := appDaemon(t, c, routes...)
-	return rows, app
+	), rows
+}
+
+// conductDaemon runs a real daemon with the routes of the conduct commands. It points the config of c at the
+// daemon and gives the store of the usage rows and the fake app.
+func conductDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*events.Store, *fakeApp) {
+	t.Helper()
+	routes, rows := conductRoutes(t, runs...)
+	return rows, appDaemon(t, c, routes...)
 }
 
 // scopeJSON is the answer of epic.scope for the epic 4a44bd: two leaves, the second blocked by the first.
@@ -361,23 +371,30 @@ func TestConductPauseResumeStopCallTheirRoutes(t *testing.T) {
 func TestConductUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	for _, args := range [][]string{{"conduct"}, {"conduct", "nope"}, {"conduct", "status", "r-a", "r-b"}, {"conduct", "pause", "r-a", "--json"},
-		{"conduct", "stop", "r-a", "r-b"}, {"conduct", "resume", "-x"}, {"conduct", "status", "--nope"}} {
+		{"conduct", "stop", "r-a", "r-b"}, {"conduct", "resume", "-x"}, {"conduct", "status", "--nope"}, {"conduct", "merge"}, {"conduct", "merge", "a", "b"},
+		{"conduct", "merge", "OVERSIRE-1", "--nope"}, {"conduct", "finish", "x"}, {"conduct", "finish", "--run"}} {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
 			t.Errorf("%v: exit %d (%v)", args, exitCode(err), err)
 		}
 	}
-	for _, sub := range []string{"status", "pause", "resume", "stop", "start", "next", "bind"} {
+	for _, sub := range []string{"status", "pause", "resume", "stop", "start", "next", "bind", "merge", "finish"} {
 		if !usageHas("conduct", sub) {
 			t.Errorf("the usage does not name conduct %s", sub)
 		}
 	}
 }
 
-// fakeRoot makes a workspace root with a folder for each repo. With git, each is a real repo on main.
+// fakeRoot makes a workspace root with a folder for each repo. With git, each is a real repo on main, with an
+// origin remote that no command calls. The global git config of the test is a new file with only the identity
+// of the commits, so the merges can commit.
 func fakeRoot(t *testing.T, git bool, repos ...string) string {
 	t.Helper()
 	if git {
-		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+		cfg := filepath.Join(t.TempDir(), "gitconfig")
+		if err := os.WriteFile(cfg, []byte("[user]\n\tname = t\n\temail = t@x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	}
 	root := t.TempDir()
@@ -389,6 +406,7 @@ func fakeRoot(t *testing.T, git bool, repos ...string) string {
 			for _, args := range [][]string{
 				{"init", "-q", "-b", "main", filepath.Join(root, repo)},
 				{"-C", filepath.Join(root, repo), "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "first"},
+				{"-C", filepath.Join(root, repo), "remote", "add", "origin", "https://github.com/oversire/" + repo + ".git"},
 			} {
 				if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 					t.Fatalf("git %q: %v: %s", args, err, out)
@@ -829,5 +847,708 @@ func TestConductBindCallsItsRoute(t *testing.T) {
 		if err := c.dispatch(ctx, args); exitCode(err) != 2 {
 			t.Errorf("%v: exit %d %v", args, exitCode(err), err)
 		}
+	}
+}
+
+// gitCommitFile writes a file in dir and commits it.
+func gitCommitFile(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, dir, "add", ".")
+	gitOut(t, dir, "commit", "-q", "-m", "add "+name)
+}
+
+// gateFake is the Verify route and the test-map route of the daemon, for the gates of a run. It keeps each
+// request. fail says which requests fail. With cached, Verify answers that the pass of the same input is cached.
+type gateFake struct {
+	mu     sync.Mutex
+	maps   map[string]wire.TestMap // owner/name to the map of the repo
+	fail   func(wire.VerifyRequest) bool
+	cached bool
+	posted []wire.VerifyRequest
+	runs   map[string]wire.VerifyRun
+}
+
+// newGateFake gives the fake with an active test map for the two repos of the run: go in cli, SwiftPM in oversire.
+func newGateFake() *gateFake {
+	return &gateFake{maps: map[string]wire.TestMap{
+		"oversire/cli":      {Repo: "oversire/cli", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "go:.", Kind: wire.TestMapGo, Root: "."}}},
+		"oversire/oversire": {Repo: "oversire/oversire", State: wire.TestMapActive, Suites: []wire.TestMapSuite{{ID: "swiftpm:.", Kind: wire.TestMapSwiftPM, Root: "."}}},
+	}, runs: map[string]wire.VerifyRun{}}
+}
+
+func (g *gateFake) routes() []server.Route {
+	return []server.Route{
+		{Pattern: "GET /v1/test-maps", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			var page wire.TestMapsPage
+			if m, ok := g.maps[r.URL.Query().Get("repo")]; ok {
+				page.Maps = []wire.TestMapView{{TestMap: m}}
+			}
+			server.WriteJSON(w, http.StatusOK, page)
+		}},
+		{Pattern: "POST /v1/verify/runs", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			var req wire.VerifyRequest
+			json.NewDecoder(r.Body).Decode(&req)
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.posted = append(g.posted, req)
+			// Each run has two test units.
+			run := wire.VerifyRun{ID: fmt.Sprintf("vr_%d", len(g.posted)), State: wire.VerifyPassed, Machine: "mbp", Full: req.Full,
+				Selection: &wire.VerifySelection{Units: []wire.UnitState{{Name: "TestA", State: wire.UnitPassed}, {Name: "TestB", State: wire.UnitPassed}}}}
+			answer := wire.VerifyRan
+			if g.cached {
+				run.State, answer = wire.VerifyPassed, wire.VerifyCached
+			}
+			if g.fail != nil && g.fail(req) {
+				run.State, run.FailedTests, run.Selection.Units[1].State = wire.VerifyFailed, []string{"TestB"}, wire.UnitFailed
+			}
+			g.runs[run.ID] = run
+			server.WriteJSON(w, http.StatusOK, wire.VerifyRunAnswer{Run: run, Answer: answer, Waiter: "w1"})
+		}},
+		{Pattern: "GET /v1/verify/runs/{id}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			server.WriteJSON(w, http.StatusOK, g.runs[r.PathValue("id")])
+		}},
+	}
+}
+
+// requests gives the requests that the gates posted to Verify.
+func (g *gateFake) requests() []wire.VerifyRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.posted)
+}
+
+// mergeRun makes a run of the epic 4a44bd on a real git root, with two tickets that reported: the group of each
+// is there, and its branch holds one commit in cli. Both have the parent OVERSIRE-1064. The folder of the run
+// files has one UI shot of the first ticket. It sets the working folder of c and gives the run.
+func mergeRun(t *testing.T, c *cli, gates wire.ConductGates) wire.ConductRun {
+	t.Helper()
+	ctx := context.Background()
+	root := fakeRoot(t, true, "cli", "oversire")
+	kit := conduct.NewKit(proc.Local{})
+	r := wire.ConductRun{ID: "r-4a44bd", Scope: epicScopeOf(), Machine: c.machine(), Root: root, Repos: []string{"cli", "oversire"}, Branch: "epic-4a44bd",
+		Worktree: filepath.Join(root, ".wt", "epic-4a44bd"), Files: t.TempDir(), Slots: 4, Workers: wire.ConductSubagent, Gates: gates,
+		Conductor: wire.ConductConductor{Session: "ses_1", Harness: "opencode"}, State: wire.ConductRunning, Started: conductT0, Updated: conductT0, Log: []wire.ConductLogLine{}}
+	var err error
+	if r.Base, err = kit.Branch(ctx, root, r.Branch, r.Repos); err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range []string{"OVERSIRE-1070", "OVERSIRE-1071"} {
+		w := wire.ConductWorker{Key: key, Title: "Ticket " + key, Parent: "OVERSIRE-1064", Blockers: []string{}, External: []string{}, Repos: []string{"cli"},
+			Kind: wire.ConductSubagent, State: wire.WorkerReported, Branch: strings.ToLower(key),
+			Report: &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": "0fb933f"}, Tests: []wire.ConductTest{{Cmd: "go test ./conduct/", Passed: 5}},
+				Differs: []wire.ConductDiffer{}, Open: []string{}}}
+		if _, err := kit.Group(ctx, r, w); err != nil {
+			t.Fatal(err)
+		}
+		gitCommitFile(t, filepath.Join(root, ".wt", w.Branch, "cli"), fmt.Sprintf("conduct/t%d.go", i), "package conduct\n")
+		r.Tickets = append(r.Tickets, w)
+	}
+	if err := os.MkdirAll(filepath.Join(r.Files, "shots", "OVERSIRE-1070"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Files, "shots", "OVERSIRE-1070", "p1.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A file of the folder that is not an image is no shot.
+	if err := os.WriteFile(filepath.Join(r.Files, "shots", "OVERSIRE-1070", ".DS_Store"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.wd = root
+	return r
+}
+
+// appCalls gives the calls that the app got.
+func appCalls(app *fakeApp) []wire.AppCall {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return slices.Clone(app.calls)
+}
+
+// appArgs gives the arguments of a call.
+func appArgs(t *testing.T, call wire.AppCall) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(call.Args, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// logKinds gives the kind of each line of the log of a run, and "" for a line with no kind.
+func logKinds(r wire.ConductRun) string {
+	kinds := make([]string, len(r.Log))
+	for i, l := range r.Log {
+		kinds[i] = l.Kind
+	}
+	return strings.Join(kinds, ",")
+}
+
+// branchIsGone tells that repo has no such branch.
+func branchIsGone(repo, branch string) bool {
+	_, err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output()
+	return err != nil
+}
+
+// gateDaemon runs the daemon on the routes of the run routes and the fake Verify and test-map routes of a gate
+// (gateFake). The app answers the calls of the conduct commands, as scopeApp does.
+func gateDaemon(t *testing.T, c *cli, runs ...wire.ConductRun) (*fakeApp, *gateFake) {
+	t.Helper()
+	g := newGateFake()
+	routes, _ := conductRoutes(t, runs...)
+	app := appDaemon(t, c, append(routes, g.routes()...)...)
+	scopeApp(app, 3, 3)
+	return app, g
+}
+
+func TestConductMergeSkipsGate2WhenTreesDoNotCombine(t *testing.T) {
+	// With the mode touched, gate 2 runs only when the run branch moved since the fork of the branch. With the
+	// mode each it runs after each merge, and with the mode off never.
+	for _, mode := range []struct {
+		gate  wire.ConductMergeGate
+		gates int
+	}{
+		{wire.MergeGateTouched, 0}, {wire.MergeGateEach, 1}, {wire.MergeGateOff, 0},
+	} {
+		c, out, _ := testCLI(t, "")
+		r := mergeRun(t, c, wire.ConductGates{Merge: mode.gate, Finish: wire.FinishMerge, Extra: []string{}})
+		_, g := gateDaemon(t, c, r)
+		dir, cli := filepath.Join(r.Worktree, "cli"), filepath.Join(r.Root, "cli")
+		// The group of the worker goes with its branch at the merge: read the tip of the branch before.
+		tip := gitOut(t, cli, "rev-parse", "oversire-1070")
+		if err := c.dispatch(context.Background(), []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"}); err != nil {
+			t.Fatal(err)
+		}
+		sha, gate := short(gitOut(t, dir, "rev-parse", "HEAD")), "skipped · the run branch did not move since the fork of oversire-1070"
+		if mode.gate == wire.MergeGateOff {
+			gate = "skipped · off"
+		} else if mode.gate == wire.MergeGateEach {
+			gate = "cli · go test ./... · passed (2 tests)"
+		}
+		want := fold(fmt.Sprintf(`merged   cli %s
+gate 2   %s
+tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group removed`, sha, gate))
+		if got := fold(out.String()); got != want {
+			t.Fatalf("mode %s: got\n%s", mode.gate, out)
+		}
+		// The merge commit has the worker branch as its second parent: no fast forward.
+		parents := strings.Fields(gitOut(t, dir, "rev-list", "--parents", "-n", "1", "HEAD"))
+		if len(parents) != 3 || parents[2] != tip || !strings.HasPrefix(parents[0], sha) {
+			t.Fatalf("the merge commit is %q", parents)
+		}
+		if posted := g.requests(); len(posted) != mode.gates {
+			t.Fatalf("mode %s: %d Verify requests", mode.gate, len(posted))
+		} else if len(posted) == 1 {
+			// The suite runs in the run worktree with the whole env of the conductor, but no session id of an agent.
+			p := posted[0]
+			if !reflect.DeepEqual(p.Argv, []string{"go", "test", "./..."}) || p.Dir != dir || p.Full || p.Env["PATH"] == "" || len(p.Env) != len(conduct.GateEnv(os.Environ())) ||
+				slices.ContainsFunc([]string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID"}, func(k string) bool { _, ok := p.Env[k]; return ok }) {
+				t.Fatalf("%+v", p)
+			}
+		}
+	}
+}
+
+func TestConductMergeMergesCommentsAndRemovesTheGroup(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+	app, g := gateDaemon(t, c, r)
+	ctx := context.Background()
+	cli := filepath.Join(r.Root, "cli")
+	var shas []string
+	for _, key := range []string{"oversire-1070", "oversire-1071"} {
+		out.Reset()
+		if err := c.dispatch(ctx, []string{"conduct", "merge", key, "--run", "r-4a44bd"}); err != nil {
+			t.Fatal(err)
+		}
+		shas = append(shas, gitOut(t, filepath.Join(r.Worktree, "cli"), "rev-parse", "HEAD"))
+	}
+	// The second merge combines two trees: gate 2 ran the go suite of cli on the run worktree.
+	if got := out.String(); !strings.Contains(got, "gate 2   cli · go test ./... · passed (2 tests)\n") || len(g.requests()) != 1 {
+		t.Fatalf("got\n%s (%d requests)", out, len(g.requests()))
+	}
+	// The run branch has two merge commits. The groups and the branches of the workers are gone.
+	if got := gitOut(t, cli, "rev-list", "--merges", "--count", "main..epic-4a44bd"); got != "2" {
+		t.Fatalf("%s merge commits on the run branch", got)
+	}
+	for _, key := range []string{"oversire-1070", "oversire-1071"} {
+		if _, err := os.Stat(filepath.Join(r.Root, ".wt", key)); !os.IsNotExist(err) {
+			t.Fatalf("the group %s stays: %v", key, err)
+		}
+		if !branchIsGone(cli, key) {
+			t.Fatalf("the branch %s stays", key)
+		}
+	}
+	// The record: both tickets merged, the second with gate 2 and its tree.
+	stored := storedRun(t, ctx, c, r.ID)
+	a, b := stored.Tickets[0], stored.Tickets[1]
+	if stored.State != wire.ConductRunning || a.State != wire.WorkerMerged || a.Merged == nil || a.Merge.Gate != nil || a.Merge.Commits["cli"] != shas[0] ||
+		b.State != wire.WorkerMerged || b.Merge == nil || b.Merge.Gate == nil || b.Merge.Gate.State != "passed" || len(b.Merge.Gate.Runs) != 1 ||
+		b.Merge.Gate.Runs[0].Verify != "vr_1" || b.Merge.Gate.Trees["cli"] == "" || b.Merge.Commits["cli"] != shas[1] {
+		t.Fatalf("%+v\n%+v", a, b)
+	}
+	if k := logKinds(stored); k != "conduct.merged,conduct.merged" || stored.Log[0].Key != "OVERSIRE-1070" || stored.Log[1].Key != "OVERSIRE-1071" ||
+		stored.Log[0].ActorType != wire.ActorHuman {
+		t.Fatalf("%s %+v", k, stored.Log)
+	}
+	// The tracker got a comment with the commits and gate 1, the shot of the ticket, and Done.
+	calls := appCalls(app)
+	actions := make([]string, len(calls))
+	for i, call := range calls {
+		actions[i] = call.Action
+	}
+	if !slices.Equal(actions, []string{"item.comment", "item.attach", "item.setStatus", "item.comment", "item.setStatus", "item.setStatus"}) {
+		t.Fatalf("%q", actions)
+	}
+	comment := appArgs(t, calls[0])
+	if body, _ := comment["body"].(string); comment["key"] != "OVERSIRE-1070" || !strings.HasPrefix(body, "Merged into `epic-4a44bd`: cli "+shas[0]+".\n") ||
+		!strings.Contains(body, "**Gate 1** (the worker)\n\n- `go test ./conduct/`: 5 passed\n") {
+		t.Fatalf("%s", body)
+	}
+	if attach := appArgs(t, calls[1]); attach["key"] != "OVERSIRE-1070" || attach["name"] != "p1.png" || attach["data"] != base64.StdEncoding.EncodeToString([]byte("png")) {
+		t.Fatalf("%v", attach)
+	}
+	if status := appArgs(t, calls[2]); status["key"] != "OVERSIRE-1070" || status["status"] != "done" {
+		t.Fatalf("%v", status)
+	}
+	if parent := appArgs(t, calls[5]); parent["key"] != "OVERSIRE-1064" || parent["status"] != "done" {
+		t.Fatalf("%v", parent)
+	}
+	// A merge again refuses: the ticket is merged.
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "merge", "OVERSIRE-1070", "--run", "r-4a44bd"}); exitCode(err) != 1 ||
+		err.Error() != "The ticket OVERSIRE-1070 is merged. Only a ticket that reported done merges." || out.String() != "" {
+		t.Fatalf("exit %d: %v %q", exitCode(err), err, out)
+	}
+}
+
+func TestConductMergeClosesTheParentAfterItsLastChild(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateOff, Finish: wire.FinishMerge, Extra: []string{}})
+	app, _ := gateDaemon(t, c, r)
+	ctx, parent := context.Background(), 0
+	for _, key := range []string{"oversire-1070", "oversire-1071"} {
+		if err := c.dispatch(ctx, []string{"conduct", "merge", key, "--run", "r-4a44bd"}); err != nil {
+			t.Fatal(err)
+		}
+		// The parent closes after its last ticket of the run, not before.
+		parent = 0
+		for _, call := range appCalls(app) {
+			if call.Action == "item.setStatus" && appArgs(t, call)["key"] == "OVERSIRE-1064" {
+				parent++
+			}
+		}
+		if key == "oversire-1070" && parent != 0 || key == "oversire-1071" && parent != 1 {
+			t.Fatalf("%s: the parent got %d status calls", key, parent)
+		}
+	}
+}
+
+func TestConductMergeExits4OnConflict(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+	// The run branch moves the file of the first worker after its fork.
+	dir := filepath.Join(r.Worktree, "cli")
+	gitCommitFile(t, dir, "conduct/t0.go", "package main\n")
+	app, g := gateDaemon(t, c, r)
+	ctx := context.Background()
+	err := c.dispatch(ctx, []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"})
+	if exitCode(err) != 4 || err.Error() != "" {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+	if want := fold(fmt.Sprintf("conflict cli · conduct/t0.go Resolve the files in %s, then run the command again.", dir)); fold(out.String()) != want {
+		t.Fatalf("got\n%s", out)
+	}
+	// The ticket stays reported with its merge in conflict, and the merge stays open. The tracker heard nothing.
+	stored := storedRun(t, ctx, c, r.ID)
+	if w := stored.Tickets[0]; stored.State != wire.ConductRunning || w.State != wire.WorkerReported || w.Merge == nil || w.Merge.State != "conflict" ||
+		!reflect.DeepEqual(w.Merge.Conflicts, []string{"conduct/t0.go"}) {
+		t.Fatalf("%+v", w)
+	}
+	if l := stored.Log[len(stored.Log)-1]; logKinds(stored) != "" || l.Text != "OVERSIRE-1070: merge conflict in conduct/t0.go. Fix the run worktree, then merge OVERSIRE-1070 again." ||
+		l.ActorType != wire.ActorHuman || gitOut(t, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD") == "" || app.count() != 0 || len(g.requests()) != 0 {
+		t.Fatalf("%+v %d app calls", l, app.count())
+	}
+	// A person resolves the file. The command again commits the merge and runs gate 2 on the files of the run
+	// branch since the fork from main.
+	if err := os.WriteFile(filepath.Join(dir, "conduct/t0.go"), []byte("package conduct\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, dir, "add", "conduct/t0.go")
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	want := fold(fmt.Sprintf(`merged   cli %s
+gate 2   cli · go test ./... · passed (2 tests)
+tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group removed`, short(gitOut(t, dir, "rev-parse", "HEAD"))))
+	if got := fold(out.String()); got != want {
+		t.Fatalf("got\n%s", out)
+	}
+	if stored := storedRun(t, ctx, c, r.ID); stored.Tickets[0].State != wire.WorkerMerged || len(g.requests()) != 1 {
+		t.Fatalf("%+v %d requests", stored.Tickets[0], len(g.requests()))
+	}
+}
+
+func TestConductMergeExits5OnAFailedGate(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r := mergeRun(t, c, wire.ConductGates{Merge: wire.MergeGateEach, Finish: wire.FinishMerge, Extra: []string{}})
+	app, g := gateDaemon(t, c, r)
+	g.fail = func(wire.VerifyRequest) bool { return true }
+	ctx := context.Background()
+	dir := filepath.Join(r.Worktree, "cli")
+	err := c.dispatch(ctx, []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"})
+	if exitCode(err) != 5 || err.Error() != "" {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+	merge := gitOut(t, dir, "rev-parse", "HEAD")
+	want := fold(fmt.Sprintf(`merged   cli %s
+gate 2   cli · go test ./... · failed (1 failed) · oversire verify show vr_1 --log
+The run is paused: gate 2 failed after OVERSIRE-1070. Fix the run branch, then run the command again.`, short(merge)))
+	if got := fold(out.String()); got != want {
+		t.Fatalf("got\n%s", out)
+	}
+	// The merge commit stays on the run branch and on the ticket. The ticket stays reported, the run is paused,
+	// and the tracker heard nothing.
+	stored := storedRun(t, ctx, c, r.ID)
+	if w := stored.Tickets[0]; stored.State != wire.ConductPaused || stored.Reason != "Gate 2 failed after OVERSIRE-1070. Fix the run branch, then merge OVERSIRE-1070 again." ||
+		w.State != wire.WorkerReported || w.Merged != nil || w.Merge == nil || w.Merge.State != "gateFailed" || w.Merge.Commits["cli"] != gitOut(t, dir, "rev-parse", "HEAD") ||
+		w.Merge.Gate.State != "failed" || w.Merge.Gate.Runs[0].Failed != 1 {
+		t.Fatalf("%s %s %+v", stored.State, stored.Reason, w)
+	}
+	if l := stored.Log[len(stored.Log)-1]; l.Kind != "conduct.paused" || l.Key != "OVERSIRE-1070" || l.Text != stored.Reason || app.count() != 0 ||
+		gitOut(t, filepath.Join(r.Root, "cli"), "rev-list", "--merges", "--count", "main..epic-4a44bd") != "1" {
+		t.Fatalf("%+v %d app calls", l, app.count())
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, ".wt", "oversire-1070")); err != nil {
+		t.Fatalf("the group is gone: %v", err)
+	}
+	// The fix lands on the run branch. The command again merges nothing new: the record and the comment keep
+	// the merge commit. The suite of the failed gate runs, and the run goes on.
+	g.fail = nil
+	gitCommitFile(t, dir, "conduct/fix.go", "package conduct\n")
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "merge", "oversire-1070", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	want = fold(fmt.Sprintf(`merged   cli %s
+gate 2   cli · go test ./... · passed (2 tests)
+tracker  comment posted · 1 of 1 shots attached · OVERSIRE-1070 Done · group removed`, short(merge)))
+	if got := fold(out.String()); got != want {
+		t.Fatalf("got\n%s", out)
+	}
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductRunning || stored.Reason != "" || stored.Tickets[0].State != wire.WorkerMerged || stored.Tickets[0].Merge.Commits["cli"] != merge ||
+		logKinds(stored) != "conduct.paused,conduct.merged,conduct.resumed" {
+		t.Fatalf("%s %s %s", stored.State, stored.Reason, logKinds(stored))
+	}
+	if posted := g.requests(); len(posted) != 2 || !reflect.DeepEqual(posted[0].Argv, posted[1].Argv) || posted[0].Dir != posted[1].Dir {
+		t.Fatalf("%+v", posted)
+	}
+}
+
+// finishRun makes a run whose two tickets merged, for the finish.
+func finishRun(t *testing.T, c *cli, gates wire.ConductGates) wire.ConductRun {
+	t.Helper()
+	r := mergeRun(t, c, gates)
+	for i := range r.Tickets {
+		r.Tickets[i].State = wire.WorkerMerged
+	}
+	return r
+}
+
+func TestConductFinishMergesMainFirst(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{"cli:echo selftest"}})
+	// Main moves in cli after the fork of the run.
+	gitCommitFile(t, filepath.Join(r.Root, "cli"), "main.go", "package main\n")
+	app, g := gateDaemon(t, c, r)
+	if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	cli, over := filepath.Join(r.Root, "cli"), filepath.Join(r.Root, "oversire")
+	want := fold(fmt.Sprintf(`main     into epic-4a44bd in cli (%s)
+gate 3   cli · go test ./... · passed (2 tests)
+gate 3   oversire · swift test · passed (2 tests)
+gate 3   cli · sh -c echo selftest · passed (2 tests)
+merged   epic-4a44bd → main in cli, oversire (local, not pushed)`, short(gitOut(t, filepath.Join(r.Worktree, "cli"), "rev-parse", "HEAD"))))
+	if got := fold(out.String()); got != want {
+		t.Fatalf("got\n%s", out)
+	}
+	// Verify got the three full runs in the run worktree.
+	posted := g.requests()
+	if len(posted) != 3 || !posted[0].Full || !posted[1].Full || !posted[2].Full || posted[0].Dir != filepath.Join(r.Worktree, "cli") ||
+		posted[1].Dir != filepath.Join(r.Worktree, "oversire") || !reflect.DeepEqual(posted[2].Argv, []string{"sh", "-c", "echo selftest"}) {
+		t.Fatalf("%+v", posted)
+	}
+	// main holds the run branch in cli, with one merge commit whose second parent is the run branch. The run
+	// branch of oversire did not move: main stays where it is. The run worktrees stay on the run branch.
+	main, wt := cli, filepath.Join(r.Worktree, "cli")
+	if parents := strings.Fields(gitOut(t, main, "rev-list", "--parents", "-n", "1", "main")); len(parents) != 3 || parents[2] != gitOut(t, wt, "rev-parse", "HEAD") ||
+		gitOut(t, main, "rev-list", "--merges", "--count", "epic-4a44bd..main") != "1" || gitOut(t, wt, "branch", "--show-current") != "epic-4a44bd" {
+		t.Fatalf("the merge on main is %q", parents)
+	}
+	if gitOut(t, over, "rev-parse", "main") != gitOut(t, filepath.Join(r.Worktree, "oversire"), "rev-parse", "HEAD") ||
+		gitOut(t, over, "rev-list", "--merges", "--count", "epic-4a44bd..main") != "0" {
+		t.Fatal("main of oversire moved")
+	}
+	// The record: done, with gate 3 and the merges to main.
+	stored := storedRun(t, context.Background(), c, r.ID)
+	if f := stored.Finish; stored.State != wire.ConductDone || stored.Ended == nil || f == nil || f.Gate.Gate != 3 || len(f.Gate.Runs) != 3 || len(f.Gate.Trees) != 2 ||
+		f.Main["cli"] != gitOut(t, cli, "rev-parse", "main") || f.Main["oversire"] != gitOut(t, over, "rev-parse", "main") || f.Stopped {
+		t.Fatalf("%s %+v", stored.State, f)
+	}
+	if l := stored.Log[len(stored.Log)-1]; logKinds(stored) != ",conduct.finished" || stored.Log[0].Text != "Gate 3 starts." ||
+		l.Text != "Run done: epic-4a44bd merged to main in cli, oversire (local, not pushed)." {
+		t.Fatalf("%+v", stored.Log)
+	}
+	// The epic closes in the tracker.
+	if calls := appCalls(app); len(calls) != 1 || calls[0].Action != "epic.close" || string(calls[0].Args) != `{"epic":"4a44bd"}` {
+		t.Fatalf("%+v", calls)
+	}
+	// A finish again refuses: the run is done.
+	if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); exitCode(err) != 1 || err.Error() != "The run is done." {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+}
+
+func TestConductFinishStopsForTheUser(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishStop, Extra: []string{}})
+	app, g := gateDaemon(t, c, r)
+	ctx := context.Background()
+	// The setting stop: gate 3 runs, and the run waits for the user. Nothing merges to main.
+	cli, before := filepath.Join(r.Root, "cli"), gitOut(t, filepath.Join(r.Root, "cli"), "rev-parse", "main")
+	if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.HasSuffix(got, "gate 3   passed · the run waits for you: oversire conduct finish r-4a44bd --merge\n") || app.count() != 0 {
+		t.Fatalf("got\n%s", out)
+	}
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductWaiting || stored.Reason != "Gate 3 passed. Merge to main with conduct finish --merge." || stored.Ended != nil ||
+		!stored.Finish.Stopped || stored.Finish.Gate.State != "passed" || stored.Finish.Main == nil || gitOut(t, cli, "rev-parse", "main") != before {
+		t.Fatalf("%s %s %+v", stored.State, stored.Reason, stored.Finish)
+	}
+	// The user merges: the passed gate 3 on the same trees is used again.
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd", "--merge"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.HasPrefix(got, "gate 3   passed on these trees at ") || strings.Contains(got, "gate 3   cli") || len(g.requests()) != 2 {
+		t.Fatalf("got\n%s\n%+v", out, g.requests())
+	}
+	// main holds the run branch of cli. The run branch did not move, so main is at the same commit.
+	if stored := storedRun(t, ctx, c, r.ID); stored.State != wire.ConductDone || stored.Finish.Stopped || len(stored.Finish.Main) != 2 ||
+		gitOut(t, cli, "rev-parse", "main") != gitOut(t, filepath.Join(r.Worktree, "cli"), "rev-parse", "HEAD") || app.count() != 1 {
+		t.Fatalf("%s %+v %d app calls", stored.State, stored.Finish, app.count())
+	}
+}
+
+func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishStop, Extra: []string{}})
+	_, g := gateDaemon(t, c, r)
+	ctx := context.Background()
+	if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	// The run branch moves after the stop: the trees are not those of the passed gate, so gate 3 runs again.
+	gitCommitFile(t, filepath.Join(r.Worktree, "cli"), "fix.go", "package cli\n")
+	if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd", "--merge"}); err != nil {
+		t.Fatal(err)
+	}
+	posted := g.requests()
+	if len(posted) != 4 || storedRun(t, ctx, c, r.ID).State != wire.ConductDone {
+		t.Fatalf("%d requests", len(posted))
+	}
+}
+
+func TestConductFinishStopsOnAProblem(t *testing.T) {
+	// A ticket that is not merged or skipped refuses before anything runs.
+	c, _, _ := testCLI(t, "")
+	r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+	r.Tickets[1].State = wire.WorkerReported
+	_, g := gateDaemon(t, c, r)
+	ctx := context.Background()
+	err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"})
+	if exitCode(err) != 1 || err.Error() != "The ticket OVERSIRE-1071 is reported. Merge or skip each ticket first." || len(g.requests()) != 0 {
+		t.Fatalf("exit %d: %v %v", exitCode(err), err, g.requests())
+	}
+	for _, tc := range []struct {
+		name  string
+		set   func(t *testing.T, r wire.ConductRun, g *gateFake)
+		code  int
+		line  string
+		state wire.ConductState
+		fix   func(t *testing.T, r wire.ConductRun) // what makes the finish able to go on; nil: nothing goes on
+	}{
+		// Main moves a file that the run branch has: the conflict stays open in the run worktree.
+		{"a conflict with main", func(t *testing.T, r wire.ConductRun, _ *gateFake) {
+			// The run branch holds the file of the first worker.
+			gitOut(t, filepath.Join(r.Worktree, "cli"), "merge", "--no-ff", "--no-edit", "oversire-1070")
+			gitCommitFile(t, filepath.Join(r.Root, "cli"), "conduct/t0.go", "package main\n")
+		}, 4, "conflict cli · conduct/t0.go", wire.ConductWaiting, nil},
+		{"a failed gate 3", func(_ *testing.T, _ wire.ConductRun, g *gateFake) {
+			g.fail = func(wire.VerifyRequest) bool { return true }
+		},
+			5, "The run waits: gate 3 failed. Fix the run branch, then run the command again.", wire.ConductWaiting, nil},
+		// Gate 3 passed, and cli merged to main, but the primary checkout of oversire is not on main: the run
+		// stays finishing.
+		{"a checkout that is not on main", func(t *testing.T, r wire.ConductRun, _ *gateFake) {
+			gitOut(t, filepath.Join(r.Root, "oversire"), "checkout", "-q", "-b", "other")
+		}, 1, "", wire.ConductFinishing, func(t *testing.T, r wire.ConductRun) {
+			gitOut(t, filepath.Join(r.Root, "oversire"), "checkout", "-q", "main")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out, _ := testCLI(t, "")
+			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			app, g := gateDaemon(t, c, r)
+			tc.set(t, r, g)
+			ctx := context.Background()
+			err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"})
+			if exitCode(err) != tc.code || (err.Error() != "") != (tc.code == 1) || app.count() != 0 {
+				t.Fatalf("exit %d: %v (%d app calls)", exitCode(err), err, app.count())
+			}
+			if tc.code == 1 && !strings.Contains(err.Error(), "The checkout of oversire is on other, not on main.") {
+				t.Fatalf("%v", err)
+			}
+			if tc.line != "" && !strings.Contains(fold(out.String()), tc.line) {
+				t.Fatalf("got\n%s", out)
+			}
+			// The run waits or stays finishing. The log has the line of the outcome, or only the start of gate 3.
+			stored := storedRun(t, ctx, c, r.ID)
+			want := ",conduct.finished"
+			if tc.state == wire.ConductFinishing {
+				want = "" // only the line of the start of gate 3, with no kind
+			}
+			if stored.State != tc.state || logKinds(stored) != want || stored.Ended != nil || stored.Finish == nil && tc.state == wire.ConductWaiting ||
+				tc.state == wire.ConductWaiting && stored.Reason == "" {
+				t.Fatalf("%s %s %s", stored.State, stored.Reason, logKinds(stored))
+			}
+			if tc.fix == nil {
+				return
+			}
+			// The finish again ends the run: main holds the run branch of each repo.
+			tc.fix(t, r)
+			if err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil || storedRun(t, ctx, c, r.ID).State != wire.ConductDone {
+				t.Fatalf("%v", err)
+			}
+			for _, repo := range r.Repos {
+				if got := gitOut(t, filepath.Join(r.Root, repo), "rev-list", "--count", "main.."+r.Branch); got != "0" {
+					t.Fatalf("%s: main lacks %s commits of the run branch", repo, got)
+				}
+			}
+		})
+	}
+}
+
+// noRemoteGit puts a git first in the PATH that refuses each call to a remote and keeps its argv in a file. The
+// file is missing when no command made such a call. The other calls go to the real git.
+func noRemoteGit(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "remote-calls")
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n\tcase \"$a\" in fetch|push|pull|ls-remote) echo \"$*\" >> \"" + log + "\"; exit 1;; esac\ndone\nexec \"" + git + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// workerDone makes the work of the worker of ticket i, as `worker done` reports it (OVERSIRE-1156): a commit in
+// the worktree of cli of its group, then the state reported with the report of the worker.
+func workerDone(t *testing.T, r *wire.ConductRun, i int) {
+	t.Helper()
+	w := &r.Tickets[i]
+	dir := filepath.Join(w.Group, "cli")
+	gitCommitFile(t, dir, strings.ToLower(w.Key)+".txt", "done\n")
+	w.State, w.Report = wire.WorkerReported, &wire.ConductReport{Verdict: "done", Commits: map[string]string{"cli": gitOut(t, dir, "rev-parse", "HEAD")}}
+}
+
+func TestConductLoopOnTwoTickets(t *testing.T) {
+	// start, next, merge, next, merge and finish: two merges with no fast forward on the run branch of cli, one
+	// merge on its main, and no call to a remote. After each report, the daemon starts again on the run.
+	remote := noRemoteGit(t)
+	c, out, _ := testCLI(t, "")
+	ctx := context.Background()
+	c.wd = fakeRoot(t, true, "cli", "oversire")
+	run := func(args ...string) {
+		t.Helper()
+		if err := c.dispatch(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	app, _ := gateDaemon(t, c)
+	// Both tickets change cli.
+	answer := app.answer
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		if call.Action == "item.markdown" && strings.Contains(string(call.Args), "OVERSIRE-1068") {
+			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "OVERSIRE-1068", Data: json.RawMessage(`{"markdown":"# OVERSIRE-1068\n\n#### cli/canvas.go\n- x\n"}`)}
+		}
+		return answer(call)
+	}
+	run("conduct", "start", "4a44bd", "--slots", "2", "--gate-merge", "each", "--repos", "cli,oversire")
+	run("conduct", "next")
+	var gates []*gateFake
+	for i, key := range []string{"OVERSIRE-1068", "OVERSIRE-1072"} {
+		r := storedRun(t, ctx, c, "r-4a44bd")
+		if r.Tickets[i].State != wire.WorkerStarting || r.Tickets[i].Group == "" {
+			t.Fatalf("%s is %s", key, r.Tickets[i].State)
+		}
+		workerDone(t, &r, i)
+		var g *gateFake
+		app, g = gateDaemon(t, c, r)
+		gates = append(gates, g)
+		run("conduct", "merge", key)
+		if i == 0 {
+			// The second ticket waited for the first: its blocker merged, so it starts now.
+			run("conduct", "next")
+		}
+	}
+	run("conduct", "finish")
+	// The tickets change cli only: its run branch has the two merges and its main three, the last being the merge
+	// of the run branch. The run branch of oversire did not move, so main stays at the first commit. The branches
+	// of the workers are gone in each repo. (Each repo starts with one commit that is not a merge.)
+	stored := storedRun(t, ctx, c, "r-4a44bd")
+	for repo, want := range map[string][2]string{"cli": {"2", "3"}, "oversire": {"0", "0"}} {
+		main, wt := filepath.Join(stored.Root, repo), filepath.Join(stored.Worktree, repo)
+		if got := gitOut(t, wt, "rev-list", "--merges", "--count", stored.Branch); got != want[0] || gitOut(t, main, "rev-list", "--merges", "--count", "main") != want[1] {
+			t.Fatalf("%s: %s merges on the run branch and %s on main\n%s\n%s", repo, got, gitOut(t, main, "rev-list", "--merges", "--count", "main"), out.String(),
+				gitOut(t, main, "log", "--oneline", "--graph", "--all"))
+		}
+		for _, key := range []string{"OVERSIRE-1068", "OVERSIRE-1072"} {
+			if !branchIsGone(main, strings.ToLower(key)) {
+				t.Fatalf("%s: the branch of %s stays", repo, key)
+			}
+		}
+	}
+	// Gate 2 ran after each merge, then gate 3 on the two repos. The run is done and the epic closed.
+	if stored.State != wire.ConductDone || len(stored.Finish.Main) != 2 || len(gates[0].requests()) != 1 || len(gates[1].requests()) != 3 ||
+		!strings.HasSuffix(out.String(), "merged   epic-4a44bd → main in cli, oversire (local, not pushed)\n") {
+		t.Fatalf("%s %d %d requests\n%s", stored.State, len(gates[0].requests()), len(gates[1].requests()), out.String())
+	}
+	if calls := appCalls(app); calls[len(calls)-1].Action != "epic.close" {
+		t.Fatalf("%+v", calls)
+	}
+	if _, err := os.Stat(remote); !os.IsNotExist(err) {
+		b, _ := os.ReadFile(remote)
+		t.Fatalf("a command called a remote: %s", b)
 	}
 }

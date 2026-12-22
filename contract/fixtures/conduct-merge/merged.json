@@ -1,0 +1,32 @@
+{
+  "state": "merged",
+  "commits": {"oversire": "5c8f0d1", "cli": "b03d91a"},
+  "conflicts": [],
+  "gate": {
+    "gate": 2,
+    "state": "passed",
+    "runs": [
+      {
+        "repo": "oversire",
+        "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/oversire",
+        "cmd": ["swift", "test", "--filter", "PlanGraphTests"],
+        "verify": "vr_1a9f7e33",
+        "state": "passed",
+        "passed": 31,
+        "failed": 0
+      },
+      {
+        "repo": "cli",
+        "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/cli",
+        "cmd": ["go", "test", "./wire/", "./conduct/"],
+        "verify": "vr_5c1e0a9f",
+        "state": "cached",
+        "passed": 875,
+        "failed": 0
+      }
+    ],
+    "trees": {"oversire": "b7e21c94df", "cli": "19c4e7b3fa"},
+    "at": "2026-12-21T23:41:00Z"
+  },
+  "at": "2026-12-21T23:40:00Z"
+}

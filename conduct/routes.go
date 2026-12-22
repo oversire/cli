@@ -81,6 +81,8 @@ func (rt *Routes) Routes() []server.Route {
 		{Pattern: "POST /v1/runs/{id}/next", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.next))},
 		{Pattern: "PATCH /v1/runs/{id}/workers/{key}", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.patch))},
 		{Pattern: "POST /v1/runs/{id}/workers/{key}/report", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.report))},
+		{Pattern: "POST /v1/runs/{id}/workers/{key}/merge", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.merge))},
+		{Pattern: "POST /v1/runs/{id}/finish", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.finish))},
 	}
 }
 
@@ -235,6 +237,35 @@ func (rt *Routes) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := rt.e.Report(r.PathValue("id"), r.PathValue("key"), rep, server.WhoCalls(r, rt.self))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, run)
+}
+
+// merge answers POST /v1/runs/{id}/workers/{key}/merge: the CLI of the conductor merges with git, then posts
+// the result.
+func (rt *Routes) merge(w http.ResponseWriter, r *http.Request) {
+	var m wire.ConductMerge
+	if !server.Decode(w, r, maxBody, "bad json: ", &m) {
+		return
+	}
+	run, err := rt.e.Merged(r.PathValue("id"), r.PathValue("key"), m, server.WhoCalls(r, rt.self))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, run)
+}
+
+// finish answers POST /v1/runs/{id}/finish: the start of the finish, then its end.
+func (rt *Routes) finish(w http.ResponseWriter, r *http.Request) {
+	var f wire.ConductFinish
+	if !server.Decode(w, r, maxBody, "bad json: ", &f) {
+		return
+	}
+	run, err := rt.e.Finished(r.PathValue("id"), f, server.WhoCalls(r, rt.self))
 	if err != nil {
 		server.Fail(w, err)
 		return

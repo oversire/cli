@@ -1,0 +1,23 @@
+{
+  "state": "gateFailed",
+  "commits": {"oversire": "5c8f0d1"},
+  "conflicts": [],
+  "gate": {
+    "gate": 2,
+    "state": "failed",
+    "runs": [
+      {
+        "repo": "oversire",
+        "dir": "/Users/fritz/Projects/oversire-workspace/.wt/epic-4a44bd/oversire",
+        "cmd": ["swift", "test", "--filter", "PlanGraphTests"],
+        "verify": "vr_1a9f7e33",
+        "state": "failed",
+        "passed": 29,
+        "failed": 2
+      }
+    ],
+    "trees": {"oversire": "b7e21c94df"},
+    "at": "2026-12-21T23:41:00Z"
+  },
+  "at": "2026-12-21T23:40:00Z"
+}
