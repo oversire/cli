@@ -36,7 +36,8 @@ type Change struct {
 	Payload map[string]any
 }
 
-// StartRequest is the body of POST /v1/workers.
+// StartRequest is the body of POST /v1/workers. Account and Run are for a session worker of a conductor run: it
+// uses the account of its agent, and its prompt names the run.
 type StartRequest struct {
 	Key      string        `json:"key"`
 	Harness  string        `json:"harness"`
@@ -45,6 +46,8 @@ type StartRequest struct {
 	Plan     string        `json:"plan,omitempty"`
 	Overseer string        `json:"overseer"`
 	Budget   time.Duration `json:"budget,omitempty"`
+	Account  string        `json:"account,omitempty"`
+	Run      string        `json:"run,omitempty"`
 }
 
 // Started is the answer of POST /v1/workers.
@@ -127,6 +130,7 @@ func (e *Engine) Get(ref string) (Record, error) {
 
 // Start starts a worker session for the item, or gives the live one. The bool is true for the live one.
 // A new start asks the pace of its account first: a hold refuses the start, and launches nothing.
+// A worker of a run asks it as a start of the run, on the account of its agent.
 func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error) {
 	key := strings.ToUpper(strings.TrimSpace(r.Key))
 	switch {
@@ -141,9 +145,13 @@ func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error
 	case r.Budget < 0:
 		return Record{}, false, server.Refuse(server.Invalid, "The budget is 0 or more.")
 	}
+	account, work := "", wire.PaceWorkDelegated
+	if r.Run != "" {
+		account, work = r.Account, wire.PaceWorkRun
+	}
 	if e.pace != nil {
 		if _, live := e.sessions.ByKey(wire.RuntimeOversire, "work:"+key); !live {
-			if h, ok := e.pace.Hold(ctx, key, r.Harness, "", wire.PaceWorkDelegated); ok {
+			if h, ok := e.pace.Hold(ctx, key, r.Harness, account, work); ok {
 				return Record{}, false, &HeldError{Hold: h}
 			}
 		}
@@ -151,7 +159,8 @@ func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error
 	dir := filepath.Clean(r.Dir)
 	started, err := e.orders.Launch(ctx, wire.RuntimeOversire, e.order("start"), wire.LaunchRequest{
 		Key: "work:" + key, Item: &wire.ItemRef{Key: key}, InPlace: true, Repo: dir,
-		Agent: r.Harness, Model: r.Model, Prompt: Prompt{Key: key, Plan: r.Plan}.String(), Overseer: r.Overseer,
+		Agent: r.Harness, Model: r.Model, Prompt: Prompt{Key: key, Plan: r.Plan, Run: r.Run}.String(), Overseer: r.Overseer,
+		DefinedAccount: r.Account,
 	})
 	if err != nil {
 		return Record{}, false, mapErr(err)
@@ -161,7 +170,7 @@ func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error
 	rec, err := e.store.Load(started.Session.ID)
 	if err == nil {
 		if rec.Session == "" {
-			rec = Record{Session: started.Session.ID, Key: "work:" + key, Harness: r.Harness, Model: r.Model, Dir: dir, Plan: r.Plan,
+			rec = Record{Session: started.Session.ID, Key: "work:" + key, Harness: r.Harness, Model: r.Model, Dir: dir, Plan: r.Plan, Run: r.Run,
 				State: StateWorking, Budget: cmpBudget(r.Budget), StartedAt: now}
 		}
 		rec.Overseer, rec.LastAction, rec.UpdatedAt = r.Overseer, now, now

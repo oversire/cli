@@ -80,6 +80,7 @@ func (rt *Routes) Routes() []server.Route {
 		write("POST /v1/runs/{id}/stop", rt.e.Stop),
 		{Pattern: "POST /v1/runs/{id}/next", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.next))},
 		{Pattern: "PATCH /v1/runs/{id}/workers/{key}", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.patch))},
+		{Pattern: "POST /v1/runs/{id}/workers/{key}/report", Access: server.Member, Handle: server.RefuseDaemonUnlessForwarded(noDaemon, home(rt.report))},
 	}
 }
 
@@ -221,6 +222,19 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := rt.e.PatchWorker(r.PathValue("id"), r.PathValue("key"), p, server.WhoCalls(r, rt.self))
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, run)
+}
+
+func (rt *Routes) report(w http.ResponseWriter, r *http.Request) {
+	var rep wire.ConductReport
+	if !server.Decode(w, r, maxBody, "bad json: ", &rep) {
+		return
+	}
+	run, err := rt.e.Report(r.PathValue("id"), r.PathValue("key"), rep, server.WhoCalls(r, rt.self))
 	if err != nil {
 		server.Fail(w, err)
 		return

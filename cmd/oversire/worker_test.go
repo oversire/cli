@@ -12,12 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
-func init() { waitFloor = 5 * time.Millisecond }
+// waitFloor is short in the tests. The report route of a run is the route of `worker done` (OVERSIRE-1156).
+func init() {
+	waitFloor = 5 * time.Millisecond
+	coverRoute("POST /v1/runs/{id}/workers/{key}/report", "worker done")
+}
 
 // workerDaemon serves the read and cursor routes of a worker. status is the code of the read.
 type workerDaemon struct {
@@ -208,7 +213,8 @@ func TestWorkerWaitExits3OnTimeout(t *testing.T) {
 func TestWorkerWaitRefusesBadUsage(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, &waitDaemon{waits: []worker.WakeReason{worker.WakeInput}})
-	for _, args := range [][]string{{"wait"}, {"wait", "X", "--timeout", "10m"}, {"wait", "X", "--timeout", "0s"}, {"brief"}} {
+	for _, args := range [][]string{{"wait"}, {"wait", "X", "--timeout", "10m"}, {"wait", "X", "--timeout", "0s"}, {"brief"},
+		{"wait", "--run", "r-4a44bd", "X"}, {"wait", "--run", "r-4a44bd", "--timeout", "0s"}} {
 		var e *exitError
 		if err := c.worker(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
 			t.Fatalf("%v: %v", args, err)
@@ -259,36 +265,107 @@ func TestWorkerWaitKeepsAFloorBetweenNoneAnswers(t *testing.T) {
 	}
 }
 
-// call is one request that a recording daemon saw.
-type call struct {
-	Method, Path string
-	Body         map[string]any
+// OVERSIRE-1156: one wait for each session worker of a run that works or is parked. The first wake wins.
+func TestWorkerWaitRunWakesOnAnyWorker(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	// OVERSIRE-1068 works as the session w-a and never wakes. OVERSIRE-1091 is parked as w-b and wakes at its second
+	// call. OVERSIRE-1098 is open: the command does not wait on it.
+	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run.Tickets[0].Kind, run.Tickets[0].Session = wire.ConductSession, "w-a"
+	run.Tickets[1].Kind, run.Tickets[1].Session = wire.ConductSession, "w-b"
+	// serve answers the read of the run and the worker routes of w-a and w-b.
+	serve := func() *recorder {
+		rec := &recorder{}
+		rec.answer = func(w http.ResponseWriter, x call) bool {
+			switch {
+			case x.Path == "/v1/runs/r-4a44bd":
+				json.NewEncoder(w).Encode(run)
+			case strings.HasSuffix(x.Path, "/wait"):
+				reason := worker.WakeNone
+				if x.Path == workerPath("w-b")+"/wait" && rec.count(x.Path) >= 2 {
+					reason = worker.WakeInput
+				}
+				json.NewEncoder(w).Encode(worker.Wake{Reason: reason})
+			case strings.HasSuffix(x.Path, "/read"):
+				id := strings.TrimSuffix(strings.TrimPrefix(x.Path, "/v1/workers/"), "/read")
+				json.NewEncoder(w).Encode(worker.Read{Header: worker.Header{Session: id, Key: "work:" + strings.ToUpper(id), Harness: "codex", State: wire.PhaseWorking, First: 4, Last: 4},
+					Turns: []wire.SessionTurn{{Seq: 4, Role: wire.RoleAssistant, Text: "The map is drawn."}}, Next: 4})
+			case strings.Contains(x.Path, "/cursors/"):
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				return false
+			}
+			return true
+		}
+		fakeDaemon(t, c, rec)
+		return rec
+	}
+	// The key of the ticket comes before the read of the worker that woke. Its cursor moved.
+	rec := serve()
+	if err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd", "--reader", "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "OVERSIRE-1091\nwork:W-B | codex | working | turns 4-4\n\nThe map is drawn.\n" {
+		t.Fatalf("output %q", got)
+	}
+	if rec.count(workerPath("w-b")+"/wait") != 2 || rec.count(workerPath("w-a")+"/wait") == 0 || rec.count(workerPath("w-a")+"/read") != 0 ||
+		rec.one(t, workerPath("w-b")+"/cursors/main").Method != "PUT" {
+		t.Fatalf("calls %+v", rec.calls)
+	}
+	// At the timeout, the key of a worker and the header of its unread turns come out, and the exit is 3.
+	run.Tickets[1].State, rec = wire.WorkerOpen, serve()
+	out.Reset()
+	var e *exitError
+	err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd", "--reader", "main", "--timeout", "60ms"})
+	if !errors.As(err, &e) || e.code != exitWaitTimeout || out.String() != "OVERSIRE-1068\nwork:W-A | codex | working | turns 4-4\n" {
+		t.Fatalf("err %v, output %q", err, out)
+	}
+	// No session worker works or is parked: the command says so and exits with 0.
+	run.Tickets[0].State, rec = wire.WorkerOpen, serve()
+	out.Reset()
+	if err := c.worker(context.Background(), []string{"wait", "--run", "r-4a44bd"}); err != nil || out.String() != "No session worker of the run r-4a44bd works or is parked.\n" || len(rec.calls) != 1 {
+		t.Fatalf("%v %q %+v", err, out, rec.calls)
+	}
 }
 
-// recorder answers a worker route with a fixed status and body, and keeps the calls.
+// call is one request that a recording daemon saw.
+type call struct {
+	Method, Path, Query string
+	Body                map[string]any
+	Agent               string // the X-OverSire-Agent header of an agent that runs the command
+}
+
+// recorder answers a worker route with a fixed status and body, and keeps the calls. The list of the runs answers
+// runs (none by default). answer can answer a call itself.
 type recorder struct {
 	mu     sync.Mutex
 	calls  []call
 	status int
 	reply  any
+	runs   []wire.ConductRun
+	answer func(w http.ResponseWriter, c call) bool
 }
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var body map[string]any
 	json.NewDecoder(req.Body).Decode(&body)
+	c := call{req.Method, req.URL.Path, req.URL.RawQuery, body, req.Header.Get(server.AgentHeader)}
 	r.mu.Lock()
-	r.calls = append(r.calls, call{req.Method, req.URL.Path, body})
+	r.calls = append(r.calls, c)
+	runs, answer := r.runs, r.answer
 	r.mu.Unlock()
-	if r.status != 0 {
+	switch {
+	case c.Method == http.MethodGet && c.Path == "/v1/runs":
+		json.NewEncoder(w).Encode(runs)
+	case answer != nil && answer(w, c):
+	case r.status != 0:
 		w.WriteHeader(r.status)
 		json.NewEncoder(w).Encode(map[string]string{"error": "The worker has an open escalation."})
-		return
-	}
-	if r.reply == nil {
+	case r.reply == nil:
 		w.WriteHeader(http.StatusNoContent)
-		return
+	default:
+		json.NewEncoder(w).Encode(r.reply)
 	}
-	json.NewEncoder(w).Encode(r.reply)
 }
 
 func (r *recorder) only(t *testing.T) call {
@@ -301,17 +378,53 @@ func (r *recorder) only(t *testing.T) call {
 	return r.calls[0]
 }
 
+// one gives the only call with that path.
+func (r *recorder) one(t *testing.T, path string) call {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var got []call
+	for _, c := range r.calls {
+		if c.Path == path {
+			got = append(got, c)
+		}
+	}
+	if len(got) != 1 {
+		t.Fatalf("calls %+v", r.calls)
+	}
+	return got[0]
+}
+
+// count gives how many calls went to the path.
+func (r *recorder) count(path string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, c := range r.calls {
+		if c.Path == path {
+			n++
+		}
+	}
+	return n
+}
+
+// groupWD puts the folder of the command in the worktree group of the key.
+func groupWD(t *testing.T, c *cli, key string) {
+	t.Helper()
+	c.wd = filepath.Join(t.TempDir(), ".wt", strings.ToLower(key), "cli")
+}
+
 func TestWorkerDoneUsesTheGroupKey(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	c.wd = filepath.Join(t.TempDir(), ".wt", "oversire-12", "cli")
+	groupWD(t, c, "OVERSIRE-12")
 	rec := &recorder{reply: worker.Record{Session: "s1"}}
 	fakeDaemon(t, c, rec)
 	if err := c.worker(context.Background(), []string{"done", "--verdict", "blocked", "--note", strings.Repeat("n", 400)}); err != nil {
 		t.Fatal(err)
 	}
-	got := rec.only(t)
+	got := rec.one(t, "/v1/workers/OVERSIRE-12/done")
 	note, _ := got.Body["note"].(string)
-	if got.Method != "POST" || got.Path != "/v1/workers/OVERSIRE-12/done" || got.Body["verdict"] != "blocked" || len([]rune(note)) != 300 {
+	if got.Method != "POST" || got.Body["verdict"] != "blocked" || len([]rune(note)) != 300 {
 		t.Fatalf("%+v", got)
 	}
 	if !strings.Contains(out.String(), "Reported blocked for OVERSIRE-12.") {
@@ -327,6 +440,113 @@ func TestWorkerDoneRefusesBadUsage(t *testing.T) {
 		var e *exitError
 		if err := c.worker(context.Background(), args); !errors.As(err, &e) || e.code != 2 {
 			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
+// OVERSIRE-1156: the report goes with the agent header, so that the daemon writes the actor of the report.
+func TestWorkerDoneSendsTheAgentHeader(t *testing.T) {
+	for _, tc := range []struct {
+		env   map[string]string
+		agent string
+	}{{map[string]string{"OPENCODE_SESSION_ID": "ses_child"}, "opencode/ses_child"}, {nil, ""}} {
+		c, _, _ := testCLI(t, "")
+		groupWD(t, c, "OVERSIRE-12")
+		agentEnv(c, tc.env)
+		rec := &recorder{reply: worker.Record{Session: "s1"}}
+		fakeDaemon(t, c, rec)
+		if err := c.worker(context.Background(), []string{"done", "--verdict", "done"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rec.one(t, "/v1/workers/OVERSIRE-12/done"); got.Agent != tc.agent || rec.one(t, "/v1/runs").Agent != tc.agent {
+			t.Fatalf("%+v", got)
+		}
+	}
+}
+
+// reportJSON is the file of a report of a worker of a run, without the verdict and the note: the flags give them.
+const reportJSON = `{"commits":{"cli":"9c41e07"},"tests":[{"cmd":"go test ./conduct/ -run TestStore","passed":12,"failed":1}],"differs":[],
+"shots":0,"open":["The test TestStoreSavesARun fails until the parent run closes."]}`
+
+// OVERSIRE-1156: a worker of a run sends its report to the open run of its key, then the verdict to its session.
+func TestWorkerDoneSendsTheReportToTheRun(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	groupWD(t, c, "OVERSIRE-12")
+	file := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(file, []byte(reportJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
+	fakeDaemon(t, c, rec)
+	args := []string{"done", "--verdict", "done", "--note", "Tests pass.", "--report-file", file}
+	if err := c.worker(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	// The open run that has the key gets the report with the verdict and the note of the flags; the worker session
+	// gets the verdict as before.
+	if list := rec.one(t, "/v1/runs"); list.Method != "GET" || list.Query != "open=1&worker=OVERSIRE-12" {
+		t.Fatalf("%+v", list)
+	}
+	got := rec.one(t, "/v1/runs/r-4a44bd/workers/OVERSIRE-12/report")
+	test, _ := got.Body["tests"].([]any)[0].(map[string]any)
+	if got.Method != "POST" || got.Body["verdict"] != "done" || got.Body["note"] != "Tests pass." || got.Body["commits"].(map[string]any)["cli"] != "9c41e07" ||
+		got.Body["differs"] == nil || got.Body["shots"] != float64(0) || test["failed"] != float64(1) || got.Body["open"].([]any)[0] == "" {
+		t.Fatalf("%+v", got)
+	}
+	if done := rec.one(t, "/v1/workers/OVERSIRE-12/done"); done.Body["verdict"] != "done" || done.Body["note"] != "Tests pass." {
+		t.Fatalf("%+v", done)
+	}
+	if out.String() != "Reported done for OVERSIRE-12. The conductor merges.\n" {
+		t.Fatalf("output %q", out)
+	}
+	// A subagent of the conductor has no worker session: the 404 of its done route is fine.
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		if x.Path != "/v1/workers/OVERSIRE-12/done" {
+			return false
+		}
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "There is no worker session OVERSIRE-12."})
+		return true
+	}
+	out.Reset()
+	if err := c.worker(context.Background(), []string{"done", "--verdict", "blocked", "--report-file", file}); err != nil || out.String() != "Reported blocked for OVERSIRE-12. The conductor reads the report.\n" {
+		t.Fatalf("%v %q", err, out)
+	}
+}
+
+// OVERSIRE-1156: the report is the JSON file. A ticket of an open run does not take a note alone.
+func TestWorkerDoneNeedsTheReportInARun(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	groupWD(t, c, "OVERSIRE-12")
+	rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}}
+	fakeDaemon(t, c, rec)
+	err := c.worker(context.Background(), []string{"done", "--verdict", "done", "--note", "Tests pass."})
+	if exitCode(err) != 2 || err.Error() != "Give --report-file: OVERSIRE-12 is a ticket of the open run r-4a44bd." {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+	if calls := len(rec.calls); calls != 1 {
+		t.Fatalf("%d calls: the daemon got no report and no verdict", calls)
+	}
+}
+
+// OVERSIRE-1156: the daemon reads the report strictly: a field that the contract does not know, or bad JSON, is a
+// usage error. The daemon gets nothing then.
+func TestWorkerDoneRefusesABadReport(t *testing.T) {
+	for _, bad := range []string{`{"verdict":"done","extra":1}`, `{not json`, `{} {}`} {
+		c, _, _ := testCLI(t, "")
+		groupWD(t, c, "OVERSIRE-12")
+		file := filepath.Join(t.TempDir(), "report.json")
+		if err := os.WriteFile(file, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := &recorder{runs: []wire.ConductRun{{ID: "r-4a44bd"}}, reply: worker.Record{Session: "s1"}}
+		fakeDaemon(t, c, rec)
+		err := c.worker(context.Background(), []string{"done", "--verdict", "done", "--report-file", file})
+		if exitCode(err) != 2 || !strings.HasPrefix(err.Error(), "The file "+file+" is not a report: ") {
+			t.Errorf("%s: exit %d: %v", bad, exitCode(err), err)
+		}
+		if len(rec.calls) != 1 {
+			t.Errorf("%s: the daemon got %+v", bad, rec.calls)
 		}
 	}
 }
@@ -446,6 +666,194 @@ func TestWorkerStartNoDaemonExits3(t *testing.T) {
 	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1"})
 	if !errors.As(err, &e) || e.code != exitNoDaemon || !errors.Is(err, ticket.ErrNoDaemon) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// sessionRun makes a run with session workers: OVERSIRE-1068 starts and has a prompt file, OVERSIRE-1091 is parked
+// and OVERSIRE-1098 is open. The daemon knows the agent codex-general.
+func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
+	t.Helper()
+	run := conductRunOf("r-4a44bd", wire.ConductRunning, "ses_1", 0)
+	run.Files, run.Workers, run.Agent = t.TempDir(), wire.ConductSession, "codex-general"
+	prompt := filepath.Join(run.Files, "prompts", "OVERSIRE-1068.md")
+	if err := os.MkdirAll(filepath.Dir(prompt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prompt, []byte("# OVERSIRE-1068 Map canvas\n\nDraw the map.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run.Tickets[0].State, run.Tickets[0].Group = wire.WorkerStarting, "/w/.wt/oversire-1068"
+	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		switch {
+		case x.Method == http.MethodGet && x.Path == "/v1/runs/r-4a44bd",
+			x.Method == http.MethodPatch && strings.HasPrefix(x.Path, "/v1/runs/r-4a44bd/workers/"):
+			json.NewEncoder(w).Encode(run)
+		case x.Method == http.MethodGet && strings.HasPrefix(x.Path, "/v1/agents/"):
+			json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Account: "codex:glm"}})
+		default:
+			return false
+		}
+		return true
+	}
+	return run, rec
+}
+
+// OVERSIRE-1156: a session worker of a run takes the group and the prompt of the run, and the run learns its session.
+func TestWorkerStartWithRunUsesThePromptAndBinds(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	run, rec := sessionRun(t)
+	fakeDaemon(t, c, rec)
+	ctx := context.Background()
+	if err := c.worker(ctx, []string{"start", "OVERSIRE-1068", "--harness", "codex", "--session", "ov1", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	// With --harness, the agent of the run stays unused: no account.
+	got := rec.one(t, "/v1/workers")
+	if got.Body["dir"] != run.Tickets[0].Group || got.Body["plan"] != "# OVERSIRE-1068 Map canvas\n\nDraw the map.\n" || got.Body["run"] != "r-4a44bd" || got.Body["account"] != nil {
+		t.Fatalf("%+v", got)
+	}
+	p := rec.one(t, "/v1/runs/r-4a44bd/workers/OVERSIRE-1068")
+	if p.Method != "PATCH" || p.Body["kind"] != "session" || p.Body["session"] != "s1" || p.Body["harness"] != "codex" || p.Body["state"] != "working" || p.Body["account"] != nil {
+		t.Fatalf("%+v", p)
+	}
+	if out.String() != "Started the worker s1 for OVERSIRE-1068 in /w/.wt/oversire-1068.\n" {
+		t.Fatalf("output %q", out)
+	}
+	// With neither flag, the agent of the run gives the CLI, the model and the account.
+	out.Reset()
+	if err := c.worker(ctx, []string{"start", "OVERSIRE-1068", "--session", "ov1", "--run", "r-4a44bd"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.calls; len(calls) != 7 || calls[4].Path != "/v1/agents/codex-general" || calls[5].Body["harness"] != "codex" || calls[5].Body["model"] != "gpt-5" ||
+		calls[5].Body["account"] != "codex:glm" || calls[6].Body["account"] != "codex:glm" || calls[6].Body["model"] != "gpt-5" || out.String() != "Started the worker s1 for OVERSIRE-1068 in /w/.wt/oversire-1068.\n" {
+		t.Fatalf("%+v %q", calls, out)
+	}
+}
+
+func TestWorkerStartWithRunRefusesATicketThatDidNotStart(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	_, rec := sessionRun(t)
+	answer := rec.answer
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		if x.Path == "/v1/runs/r-nope" {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]string{"error": "There is no run r-nope."})
+			return true
+		}
+		return answer(w, x)
+	}
+	fakeDaemon(t, c, rec)
+	ctx := context.Background()
+	// Only a ticket that starts takes a session worker: conduct next claims it first.
+	for _, tc := range []struct{ key, text string }{
+		{"OVERSIRE-1098", "OVERSIRE-1098 is open in the run r-4a44bd. Run conduct next first."},
+		{"OVERSIRE-1091", "OVERSIRE-1091 is parked in the run r-4a44bd. Run conduct next first."},
+		{"OVERSIRE-9", "The run r-4a44bd has no ticket OVERSIRE-9."},
+	} {
+		if err := c.worker(ctx, []string{"start", tc.key, "--harness", "codex", "--session", "ov1", "--run", "r-4a44bd"}); exitCode(err) != 1 || err.Error() != tc.text {
+			t.Errorf("%s: exit %d: %v", tc.key, exitCode(err), err)
+		}
+	}
+	// The refusal of the daemon keeps its text and exit 1.
+	err := c.worker(ctx, []string{"start", "OVERSIRE-1068", "--harness", "codex", "--session", "ov1", "--run", "r-nope"})
+	if exitCode(err) != 1 || err.Error() != "There is no run r-nope." {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+	if rec.count("/v1/workers") != 0 || out.Len() != 0 {
+		t.Fatalf("a refused start asked the daemon for a worker: %+v %q", rec.calls, out)
+	}
+}
+
+// OVERSIRE-1156: --agent takes the CLI, the model and the account of an agent of the daemon.
+func TestWorkerStartResolvesTheAgent(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	_, rec := sessionRun(t)
+	fakeDaemon(t, c, rec)
+	ctx := context.Background()
+	if err := c.worker(ctx, []string{"start", "OVERSIRE-12", "--agent", "codex-general", "--session", "ov1"}); err != nil {
+		t.Fatal(err)
+	}
+	// --model wins over the model of the agent.
+	if err := c.worker(ctx, []string{"start", "OVERSIRE-12", "--agent", "codex-general", "--model", "o3", "--session", "ov1"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.calls; len(calls) != 4 || calls[0].Path != "/v1/agents/codex-general" || calls[1].Body["harness"] != "codex" || calls[1].Body["model"] != "gpt-5" ||
+		calls[1].Body["account"] != "codex:glm" || calls[1].Body["run"] != nil || calls[3].Body["model"] != "o3" {
+		t.Fatalf("%+v", calls)
+	}
+	// An agent with no CLI cannot be a worker.
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: "terminal", Account: "codex:glm"}})
+		return true
+	}
+	err := c.worker(ctx, []string{"start", "OVERSIRE-12", "--agent", "terminal", "--session", "ov1"})
+	if exitCode(err) != 1 || err.Error() != "The agent terminal has no CLI. Give --harness." || len(rec.calls) != 5 {
+		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+}
+
+func TestWorkerStartRefusesHarnessAndAgent(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	_, rec := sessionRun(t)
+	fakeDaemon(t, c, rec)
+	for _, args := range [][]string{{"start", "K-1", "--harness", "codex", "--agent", "a", "--session", "s"}, {"start", "K-1", "--session", "s"}} {
+		if err := c.worker(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: exit %d: %v", args, exitCode(err), err)
+		}
+	}
+	// A run with no agent gives no default: one of the two flags is still required.
+	run, _ := sessionRun(t)
+	run.Agent = ""
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		json.NewEncoder(w).Encode(run)
+		return true
+	}
+	if err := c.worker(context.Background(), []string{"start", "OVERSIRE-1068", "--session", "s", "--run", "r-4a44bd"}); exitCode(err) != 2 || len(rec.calls) != 1 {
+		t.Fatalf("exit %d: %v %+v", exitCode(err), err, rec.calls)
+	}
+}
+
+// OVERSIRE-1158 replaces this refusal.
+func TestWorkerStartRefusesAnotherMachine(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	c.wd = t.TempDir()
+	rec := &recorder{reply: worker.Started{Record: worker.Record{Session: "s1"}}}
+	fakeDaemon(t, c, rec)
+	err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", "other-mac"})
+	if exitCode(err) != 2 || err.Error() != "A worker on another machine is not ready yet." || len(rec.calls) != 0 {
+		t.Fatalf("exit %d: %v %+v", exitCode(err), err, rec.calls)
+	}
+	// The machine of this machine is the default: --machine names it with no effect.
+	if err := c.worker(context.Background(), []string{"start", "OVERSIRE-12", "--harness", "codex", "--session", "ov1", "--machine", c.machine()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// OVERSIRE-1156: the start of a session worker of a run asks the pace for the run. A hold stops before the run
+// learns a session.
+func TestWorkerStartOfARunHeldExits4(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	_, rec := sessionRun(t)
+	answer := rec.answer
+	rec.answer = func(w http.ResponseWriter, x call) bool {
+		if x.Path != "/v1/workers" {
+			return answer(w, x)
+		}
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(worker.HeldReply{Held: wire.PaceHold{Account: "codex:glm", State: wire.PaceAhead, Text: "Codex Plus …1111 is ahead of its pace."}})
+		return true
+	}
+	fakeDaemon(t, c, rec)
+	err := c.worker(context.Background(), []string{"start", "OVERSIRE-1068", "--harness", "codex", "--session", "ov1", "--run", "r-4a44bd"})
+	var e *exitError
+	if !errors.As(err, &e) || e.code != exitPaceHeld || !errors.Is(err, errSilent) || out.String() != "Held by the pace: Codex Plus …1111 is ahead of its pace. Start again later.\n" {
+		t.Fatalf("err %v, output %q", err, out)
+	}
+	if rec.count("/v1/runs/r-4a44bd/workers/OVERSIRE-1068") != 0 {
+		t.Fatalf("a held start bound a session: %+v", rec.calls)
 	}
 }
 

@@ -26,6 +26,7 @@ type Record struct {
 	Model      string         `json:"model,omitempty"`
 	Dir        string         `json:"dir,omitempty"`
 	Plan       string         `json:"plan,omitempty"`
+	Run        string         `json:"run,omitempty"` // the conductor run of a session worker of a run
 	State      State          `json:"state,omitempty"`
 	Verdict    string         `json:"verdict,omitempty"` // the last done or blocked report
 	Note       string         `json:"note,omitempty"`

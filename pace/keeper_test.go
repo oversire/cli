@@ -161,3 +161,34 @@ func TestKeeperGateRoute(t *testing.T) {
 		t.Fatalf("bad body: %d %s", w.Code, w.Body)
 	}
 }
+
+// OVERSIRE-1156: the gate gives the hook of the binds its verdict with the wake time of a park.
+func TestGateGivesTheVerdictToTheHook(t *testing.T) {
+	r := newGateRig(t, nil, nil)
+	r.session("cli:s1", "s1", "claude", wire.RuntimeCLI, "", glm)
+	var got []Bound
+	r.reg.OnBind(func(b Bound) { got = append(got, b) })
+	req := wire.PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
+	r.model.set(52)
+	if a, err := r.keep.Gate(req); err != nil || a.Verdict != wire.PaceGo {
+		t.Fatalf("%+v %v", a, err)
+	}
+	// The bind comes first, then the verdict.
+	if len(got) != 2 || got[0].Verdict != "" || got[1].Verdict != wire.PaceGo || got[1].Until != nil || got[1].ID != "cli:s1" || got[1].Key != "OVERSIRE-1068" {
+		t.Fatalf("binds %+v", got)
+	}
+	// A park gives the verdict and the wake time.
+	st := r.model.set(80)
+	got = nil
+	if a, err := r.keep.Gate(req); err != nil || a.Verdict != wire.PacePark {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if len(got) != 1 || got[0].Verdict != wire.PacePark || got[0].Until == nil || !got[0].Until.Equal(*st.WakeAt) {
+		t.Fatalf("binds %+v", got)
+	}
+	// An entry with no key tells the hook nothing.
+	got = nil
+	if _, err := r.keep.Gate(wire.PaceGateRequest{Harness: "claude", Session: "s9"}); err != nil || len(got) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

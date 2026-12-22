@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -239,38 +240,107 @@ func (e *Engine) Next(ctx context.Context, id string, req wire.ConductNextReques
 // moves its state: starting to working, working to parked (with Until), parked to working, or starting to open
 // (a release after a failed group, which clears what the claim set). An empty field keeps its value.
 func (e *Engine) PatchWorker(id, key string, p wire.ConductWorkerPatch, who server.Who) (wire.ConductRun, error) {
+	return e.change(id, func(r *wire.ConductRun) error { return patchTicket(r, id, key, p) })
+}
+
+// patchTicket moves the state of the ticket key as the patch says, then sets the fields that the patch names.
+func patchTicket(r *wire.ConductRun, id, key string, p wire.ConductWorkerPatch) error {
+	w := ticket(r, key)
+	if w == nil {
+		return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+	}
+	switch {
+	case p.State == "" || p.State == w.State:
+	case p.State == wire.WorkerOpen && w.State == wire.WorkerStarting:
+		w.State, w.Group, w.Branch, w.Session, w.Subagent, w.Harness, w.Model, w.Account, w.Started, w.Until =
+			wire.WorkerOpen, "", "", "", "", "", "", "", nil, nil
+		w.Note = p.Note
+		return nil
+	case p.State == wire.WorkerWorking && (w.State == wire.WorkerStarting || w.State == wire.WorkerParked):
+		w.State, w.Until = wire.WorkerWorking, nil
+	case p.State == wire.WorkerParked && w.State == wire.WorkerWorking:
+		w.State, w.Until = wire.WorkerParked, p.Until
+	default:
+		return server.Refuse(server.Conflict, "The ticket %s is %s. It cannot become %s.", key, w.State, p.State)
+	}
+	if p.Kind != "" {
+		w.Kind = p.Kind
+	}
+	for _, f := range []struct {
+		to *string
+		v  string
+	}{{&w.Session, p.Session}, {&w.Subagent, p.Subagent}, {&w.Harness, p.Harness}, {&w.Model, p.Model}, {&w.Account, p.Account}, {&w.Note, p.Note}} {
+		if f.v != "" {
+			*f.to = f.v
+		}
+	}
+	return nil
+}
+
+// Report records the report of a worker. A ticket that holds a slot goes to reported, or to blocked: its slot is
+// free again. The log line is conduct.worker_reported.
+func (e *Engine) Report(id, key string, rep wire.ConductReport, who server.Who) (wire.ConductRun, error) {
+	var state wire.ConductWorkerState
+	switch rep.Verdict {
+	case "done":
+		state = wire.WorkerReported
+	case "blocked":
+		state = wire.WorkerBlocked
+	default:
+		return wire.ConductRun{}, server.Refuse(server.Invalid, "The verdict is done or blocked.")
+	}
 	return e.change(id, func(r *wire.ConductRun) error {
 		w := ticket(r, key)
-		if w == nil {
-			return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
-		}
 		switch {
-		case p.State == "" || p.State == w.State:
-		case p.State == wire.WorkerOpen && w.State == wire.WorkerStarting:
-			w.State, w.Group, w.Branch, w.Session, w.Subagent, w.Harness, w.Model, w.Account, w.Started, w.Until =
-				wire.WorkerOpen, "", "", "", "", "", "", "", nil, nil
-			w.Note = p.Note
-			return nil
-		case p.State == wire.WorkerWorking && (w.State == wire.WorkerStarting || w.State == wire.WorkerParked):
-			w.State, w.Until = wire.WorkerWorking, nil
-		case p.State == wire.WorkerParked && w.State == wire.WorkerWorking:
-			w.State, w.Until = wire.WorkerParked, p.Until
-		default:
-			return server.Refuse(server.Conflict, "The ticket %s is %s. It cannot become %s.", key, w.State, p.State)
+		case w == nil:
+			return server.Refuse(server.NotFound, "The run %s has no ticket %s.", id, key)
+		case !w.State.Slot():
+			return server.Refuse(server.Conflict, "The ticket %s is %s. It cannot report.", key, w.State)
 		}
-		if p.Kind != "" {
-			w.Kind = p.Kind
+		now := e.now()
+		w.State, w.Report, w.Reported, w.Until = state, &rep, &now, nil
+		e.log(r, wire.KindConductWorkerReported, key, fmt.Sprintf("%s reported %s.", key, rep.Verdict), who)
+		return nil
+	})
+}
+
+// BindByKey binds a worker to its ticket by the key of its group, as the daemon does at a pace check of the worker
+// (paceBind). It finds the open run that has the ticket in a state that holds a slot, and applies the patch as
+// PatchWorker does. A patch with no state moves a ticket in starting to working: the worker is bound. A patch that
+// changes nothing saves nothing and tells nothing. ok is false when no open run has the key in such a state.
+func (e *Engine) BindByKey(key string, p wire.ConductWorkerPatch, who server.Who) (run wire.ConductRun, ok bool, err error) {
+	key = strings.ToUpper(key)
+	e.mu.Lock()
+	id := ""
+	for _, r := range e.runs {
+		if w := ticket(r, key); r.State.Open() && w != nil && w.State.Slot() {
+			id = r.ID
+			break
 		}
-		for _, f := range []struct {
-			to *string
-			v  string
-		}{{&w.Session, p.Session}, {&w.Subagent, p.Subagent}, {&w.Harness, p.Harness}, {&w.Model, p.Model}, {&w.Account, p.Account}, {&w.Note, p.Note}} {
-			if f.v != "" {
-				*f.to = f.v
-			}
+	}
+	e.mu.Unlock()
+	if id == "" {
+		return wire.ConductRun{}, false, nil
+	}
+	run, err = e.change(id, func(r *wire.ConductRun) error {
+		w := ticket(r, key)
+		if w.State == wire.WorkerStarting && p.State == "" {
+			p.State = wire.WorkerWorking
+		}
+		before := *w
+		if err := patchTicket(r, id, key, p); err != nil {
+			return err
+		}
+		if reflect.DeepEqual(*w, before) {
+			return errUnchanged
 		}
 		return nil
 	})
+	if errors.Is(err, errUnchanged) {
+		run, _ = e.Get(id)
+		return run, true, nil
+	}
+	return run, err == nil, err
 }
 
 // errUnchanged ends a change that has nothing to save.

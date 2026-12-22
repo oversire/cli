@@ -245,3 +245,47 @@ func TestRegistryDropsOldEntries(t *testing.T) {
 		t.Fatalf("the registry file: %v", err)
 	}
 }
+
+// OVERSIRE-1156: the hook of the binds fires when the agent id of a Claude subagent binds, in both orders, and
+// only at the first call of an entry with a key.
+func TestOnBindFiresOnRegisterAndOnAgentBind(t *testing.T) {
+	req := wire.PaceGateRequest{Harness: "claude", Session: "s1", Key: "oversire-1068"}
+	var got []Bound
+	r := newGateRig(t, nil, nil)
+	r.reg.OnBind(func(b Bound) { got = append(got, b) })
+	// The PreToolUse of the command comes first: the hook fires when Register makes the entry of the subagent.
+	r.reg.PreTool(paceCall("claude", "s1", "a1", "cli:s1", "", t0))
+	if _, first, err := r.reg.Register(req); err != nil || !first {
+		t.Fatalf("%v %v", first, err)
+	}
+	if len(got) != 1 || got[0].ID != "a1" || got[0].Kind != KindSubagent || got[0].Agent != "a1" || got[0].Parent != "s1" || got[0].Key != "OVERSIRE-1068" ||
+		got[0].Verdict != "" || got[0].Until != nil {
+		t.Fatalf("binds %+v", got)
+	}
+	// Register comes first: the hook fires for the session entry, then again when the agent id binds.
+	got = nil
+	r = newGateRig(t, nil, nil)
+	r.reg.OnBind(func(b Bound) { got = append(got, b) })
+	if _, first, err := r.reg.Register(req); err != nil || !first {
+		t.Fatalf("%v %v", first, err)
+	}
+	r.now = t0.Add(time.Second)
+	r.reg.PreTool(paceCall("claude", "s1", "a1", "cli:s1", "", r.now))
+	if len(got) != 2 || got[0].ID != "cli:s1" || got[0].Kind != KindSession || got[1].ID != "a1" || got[1].Kind != KindSubagent || got[1].Key != "OVERSIRE-1068" {
+		t.Fatalf("binds %+v", got)
+	}
+	// A second call of the subagent fires nothing. An entry with no key fires nothing. nil turns the hook off.
+	got = nil
+	r.now = t0.Add(time.Minute)
+	r.reg.PreTool(paceCall("claude", "s1", "a1", "cli:s1", "", r.now))
+	if _, first, err := r.reg.Register(req); err != nil || first || len(got) != 0 {
+		t.Fatalf("a second call: %v %v, binds %+v", first, err, got)
+	}
+	if _, _, err := r.reg.Register(wire.PaceGateRequest{Harness: "claude", Session: "s2"}); err != nil || len(got) != 0 {
+		t.Fatalf("an entry with no key: %v, binds %+v", err, got)
+	}
+	r.reg.OnBind(nil)
+	if _, first, err := r.reg.Register(wire.PaceGateRequest{Harness: "claude", Session: "s3", Key: "oversire-1"}); err != nil || !first || len(got) != 0 {
+		t.Fatalf("the hook is off: %v %v, binds %+v", first, err, got)
+	}
+}

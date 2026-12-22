@@ -124,11 +124,20 @@ type Registry struct {
 	workers WorkerLister
 	runs    RunReader
 	clock   func() time.Time
+	onBind  func(Bound) // the hook of the binds of the entries to the tickets of the conductor runs
 
 	mu      sync.Mutex
 	byID    map[string]*Entry
 	pending map[string]pendingBind // by harness session: the last pace-gate call with an agent id
 	watched []chan struct{}
+}
+
+// Bound is what the bind hook gets: an entry that names a ticket, and the verdict of the gate with its wake time.
+// The verdict is empty at a bind.
+type Bound struct {
+	Entry
+	Verdict string
+	Until   *time.Time
 }
 
 // NewRegistry reads the registry file of the data folder. A missing or bad file starts empty.
@@ -154,6 +163,7 @@ func NewRegistry(m Reader, path string, book SessionReader, workers WorkerLister
 }
 
 // Register adds or refreshes the entry of the caller of `oversire pace gate`. first is true when the caller is new.
+// The bind hook gets an entry with a key at its first call (OVERSIRE-1156).
 // A session of the oversire runtime and an Orca pane give a session entry with that book id. OpenCode names each
 // session by its own id: a subagent entry. Claude: a PreToolUse of the command with an agent id in the same session
 // in the last 30 s gives a subagent entry with that agent id. Else a session entry with the book id cli:<session>.
@@ -161,6 +171,15 @@ func (r *Registry) Register(req wire.PaceGateRequest) (Entry, bool, error) {
 	if req.Session == "" && req.OversireSession == "" && req.PaneKey == "" {
 		return Entry{}, false, server.Refuse(server.Invalid, "Run the command in an agent session. The env has no session id.")
 	}
+	e, first := r.register(req)
+	if first && e.Key != "" {
+		r.bind(e, "", nil)
+	}
+	return e, first, nil
+}
+
+// register adds or refreshes the entry of the caller. It gives a copy that the caller reads outside the lock.
+func (r *Registry) register(req wire.PaceGateRequest) (Entry, bool) {
 	now := r.clock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -194,15 +213,43 @@ func (r *Registry) Register(req wire.PaceGateRequest) (Entry, bool, error) {
 		e.Group, e.Key = req.Key, strings.ToUpper(req.Key)
 	}
 	r.saveLocked()
-	return *e, first, nil
+	return *e, first
+}
+
+// OnBind sets the hook that binds an entry to the ticket of its key: at the first call of an entry with a key, when
+// the agent id of a Claude subagent binds, and at each verdict of the gate (Keeper.Gate). nil turns it off.
+func (r *Registry) OnBind(f func(Bound)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onBind = f
+}
+
+// bind calls the hook of an entry with a key. The caller holds no lock: the hook goes to the conductor runs.
+func (r *Registry) bind(e Entry, verdict string, until *time.Time) {
+	r.mu.Lock()
+	f := r.onBind
+	r.mu.Unlock()
+	if f == nil || e.Key == "" {
+		return
+	}
+	f(Bound{Entry: e, Verdict: verdict, Until: until})
 }
 
 // PreTool follows each PreToolUse call. It binds the agent id of a Claude subagent, in both orders: the call
 // before Register stays pending, and the call after Register takes the session entry that Register made for it.
 // It learns the conductor of an OpenCode child. A refusal of the pace gate sets LastRefused and, in park, counts.
+// The bind hook gets the entry when the agent id of a Claude subagent binds (OVERSIRE-1156).
 func (r *Registry) PreTool(c hooks.PaceCall) {
+	if e, bound := r.preTool(c); bound {
+		r.bind(e, "", nil)
+	}
+}
+
+// preTool does the work of PreTool. bound is true when the call bound the agent id of a Claude subagent: e is then a
+// copy of its entry.
+func (r *Registry) preTool(c hooks.PaceCall) (e Entry, bound bool) {
 	if c.Session == "" && c.Agent == "" && c.Book == "" {
-		return
+		return Entry{}, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -211,35 +258,36 @@ func (r *Registry) PreTool(c hooks.PaceCall) {
 			delete(r.pending, s)
 		}
 	}
-	e := r.findLocked(c.Harness, c.Session, c.Agent, c.Book)
+	cur := r.findLocked(c.Harness, c.Session, c.Agent, c.Book)
 	if c.Redirect == "" && c.Agent != "" && isGateCall(c.Tool, c.Input) {
 		// The Register of this call follows.
 		r.pending[c.Session] = pendingBind{c.Agent, c.At}
 		// Register came first when the session has an entry that no call touched since. That entry is the one of
 		// the subagent that ran the command, not the one of its conductor: it goes, and the subagent gets its own.
-		if cur := r.byID["cli:"+c.Session]; cur != nil && cur.Kind == KindSession && cur.Seen.Equal(cur.Registered) && c.At.Sub(cur.Registered) <= bindWithin {
-			delete(r.byID, cur.ID)
+		if ses := r.byID["cli:"+c.Session]; ses != nil && ses.Kind == KindSession && ses.Seen.Equal(ses.Registered) && c.At.Sub(ses.Registered) <= bindWithin {
+			delete(r.byID, ses.ID)
 			if r.byID[c.Agent] == nil {
-				e = &Entry{ID: c.Agent, Kind: KindSubagent, Harness: c.Harness, Session: c.Session, Parent: c.Session, Agent: c.Agent,
-					Book: cur.Book, Key: cur.Key, Group: cur.Group, Account: cur.Account, Registered: cur.Registered}
-				r.byID[e.ID] = e
+				sub := &Entry{ID: c.Agent, Kind: KindSubagent, Harness: c.Harness, Session: c.Session, Parent: c.Session, Agent: c.Agent,
+					Book: ses.Book, Key: ses.Key, Group: ses.Group, Account: ses.Account, Registered: ses.Registered}
+				r.byID[sub.ID], cur, bound = sub, sub, true
 			}
 		}
 	}
-	if e == nil {
-		return
+	if cur == nil {
+		return Entry{}, false
 	}
-	if isOpenCode(c.Harness) && e.Kind == KindSubagent && e.ID == c.Agent && e.Parent == "" {
-		e.Parent = c.Session
+	if isOpenCode(c.Harness) && cur.Kind == KindSubagent && cur.ID == c.Agent && cur.Parent == "" {
+		cur.Parent = c.Session
 	}
-	e.Seen = c.At
+	cur.Seen = c.At
 	if c.Redirect == "pace" {
-		e.LastRefused = &Refused{Tool: c.Tool, Input: wire.Clip(string(c.Input), 200), At: c.At}
-		if e.stage == StagePark {
-			e.ParkRefusals++
+		cur.LastRefused = &Refused{Tool: c.Tool, Input: wire.Clip(string(c.Input), 200), At: c.At}
+		if cur.stage == StagePark {
+			cur.ParkRefusals++
 		}
 	}
 	r.saveLocked()
+	return *cur, bound
 }
 
 // Lookup gives the entry of a call with the pace of its account, and its book session. ok is false when no entry

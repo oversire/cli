@@ -96,6 +96,8 @@ func (k *Keeper) Gate(req wire.PaceGateRequest) (wire.PaceGateAnswer, error) {
 	if first {
 		a.Registered = &wire.PaceRegistration{Key: e.Key, Harness: e.Harness, Session: e.Session, Parent: e.Parent, Kind: string(e.Kind)}
 	}
+	// The ticket of the entry learns the verdict and the wake time (OVERSIRE-1156).
+	k.reg.bind(e, a.Verdict, a.Until)
 	return a, nil
 }
 
