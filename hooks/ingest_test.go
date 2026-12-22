@@ -198,26 +198,29 @@ func TestHookNoDaemon(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	url := "http://" + ln.Addr().String()
 	ln.Close()
-	spool := filepath.Join(t.TempDir(), "spool", "hooks.jsonl")
-	h := NewHook(url, spool)
-	h.Getenv = func(string) string { return "" }
-	var out bytes.Buffer
-	start := time.Now()
-	h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/Stop.json")), &out)
-	// The margin is for a loaded CI runner.
-	if d := time.Since(start); d > TotalTimeout+time.Second {
-		t.Fatalf("took %s", d)
-	}
-	if out.String() != "{}\n" {
-		t.Fatalf("stdout %q", out.String())
-	}
-	b, err := os.ReadFile(spool)
-	if err != nil || bytes.Count(b, []byte("\n")) != 1 {
-		t.Fatalf("spool: %v %s", err, b)
-	}
-	var line spoolLine
-	if err := json.Unmarshal(b, &line); err != nil || line.Harness != "claude" || !json.Valid(line.Payload) || line.At.IsZero() {
-		t.Fatalf("line: %v %+v", err, line)
+	for _, file := range []string{"Stop", "UserPromptSubmit"} {
+		spool := filepath.Join(t.TempDir(), "spool", "hooks.jsonl")
+		h := NewHook(url, spool)
+		h.Getenv = func(string) string { return "" }
+		var out bytes.Buffer
+		start := time.Now()
+		h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/"+file+".json")), &out)
+		// The margin is for a loaded CI runner.
+		if d := time.Since(start); d > TotalTimeout+time.Second {
+			t.Fatalf("%s took %s", file, d)
+		}
+		if out.String() != "{}\n" {
+			t.Fatalf("%s stdout %q", file, out.String())
+		}
+		b, err := os.ReadFile(spool)
+		if err != nil || bytes.Count(b, []byte("\n")) != 1 {
+			t.Fatalf("%s spool: %v %s", file, err, b)
+		}
+		var line spoolLine
+		if err := json.Unmarshal(b, &line); err != nil || line.Harness != "claude" || !json.Valid(line.Payload) || line.At.IsZero() ||
+			readPayload(line.Payload).HookEventName != file {
+			t.Fatalf("line: %v %+v", err, line)
+		}
 	}
 }
 

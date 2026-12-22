@@ -75,10 +75,20 @@ func (OpenCode) Reply() []byte { return []byte("{}\n") }
 // Asks tells that the call needs the answer of the daemon.
 func (OpenCode) Asks(event string) bool {
 	switch event {
-	case "StopFailure", LimitPending, LimitResume:
+	case "StopFailure", LimitPending, LimitResume, FeedbackPending:
 		return true
 	}
 	return false
+}
+
+// Feeds tells that FeedbackPending gives a text, and that the plugin confirms the prompt.
+func (OpenCode) Feeds(event string) (bool, bool) {
+	feeds := event == FeedbackPending
+	return feeds, feeds
+}
+
+func (OpenCode) Feed(_ string, it FeedItem, harnessSession string) wire.HookAnswer {
+	return wire.HookAnswer{Feedback: &wire.FeedbackOrder{Batch: it.Batch, SessionID: harnessSession, Text: it.Text}}
 }
 
 func (OpenCode) Deny(reason string) []byte { return denyReply(reason) }
