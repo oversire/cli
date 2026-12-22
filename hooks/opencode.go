@@ -23,7 +23,7 @@ var openCodePlugin = plugin{
 	file:     ".config/opencode/plugins/oversire-hook.js",
 	agentDir: ".config/opencode",
 	tmpl:     openCodeJS,
-	tools:    map[string]string{"shell": "Bash", "bash": "Bash", "edit": "Edit", "write": "Write"},
+	tools:    map[string]string{"shell": "Bash", "bash": "Bash", "edit": "Edit", "write": "Write", "task": "Task"},
 }
 
 var openCodeTUIPlugin = plugin{

@@ -112,3 +112,11 @@ func TestToolEventKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSubagentTool(t *testing.T) {
+	for name, want := range map[string]bool{"Task": true, "Agent": true, "Bash": false, "Read": false, "": false} {
+		if got := IsSubagentTool(name); got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+}

@@ -243,3 +243,50 @@ type PaceHold struct {
 	Until   *time.Time `json:"until,omitempty"`
 	Text    string     `json:"text"`
 }
+
+// The verdict of POST /v1/pace/gate. The gate route and its types are not in the contract: only the CLI and the
+// daemon use them.
+const (
+	PaceGo   = "go"
+	PacePark = "park"
+
+	WakeByConductor = "conductor" // the conductor session continues a subagent
+	WakeByDaemon    = "daemon"    // the daemon continues a session
+)
+
+// PaceGateRequest is the body of POST /v1/pace/gate: the caller of `oversire pace gate`, by its env values.
+type PaceGateRequest struct {
+	Harness         string `json:"harness,omitempty"`
+	Session         string `json:"session,omitempty"`         // the harness session id from the env
+	OversireSession string `json:"oversireSession,omitempty"` // OVERSIRE_SESSION: a session of the oversire runtime
+	PaneKey         string `json:"paneKey,omitempty"`         // ORCA_PANE_KEY: a session of an Orca pane
+	Cwd             string `json:"cwd,omitempty"`
+	Key             string `json:"key,omitempty"` // the item key of the worktree group of the caller
+	Account         string `json:"account,omitempty"`
+}
+
+// PaceRegistration tells a worker how the daemon registered it. Kind is session or subagent.
+type PaceRegistration struct {
+	Key     string `json:"key,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Session string `json:"session,omitempty"`
+	Parent  string `json:"parent,omitempty"`
+	Kind    string `json:"kind"`
+}
+
+// PaceGateAnswer is the answer of POST /v1/pace/gate. Verdict is go or park; Slow tells stage 2A with the verdict go.
+type PaceGateAnswer struct {
+	Verdict        string            `json:"verdict"`
+	Slow           bool              `json:"slow,omitempty"`
+	Account        string            `json:"account,omitempty"`
+	Label          string            `json:"label,omitempty"`
+	Window         string            `json:"window,omitempty"`
+	State          PaceLevel         `json:"state,omitempty"`
+	UsedPercent    float64           `json:"usedPercent,omitempty"`
+	LinePercent    float64           `json:"linePercent,omitempty"`
+	ReservePercent float64           `json:"reservePercent,omitempty"`
+	Until          *time.Time        `json:"until,omitempty"`
+	WakeBy         string            `json:"wakeBy,omitempty"`
+	Registered     *PaceRegistration `json:"registered,omitempty"`
+	Note           string            `json:"note,omitempty"`
+}

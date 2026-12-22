@@ -97,7 +97,11 @@ type RunbookStart struct {
 	Agents  map[string]AgentLaunch `json:"agents"`
 	StartAt string                 `json:"startAt,omitempty"`
 	Notes   string                 `json:"notes,omitempty"`
+	Origin  string                 `json:"origin,omitempty"` // who started the run: RunOriginAutopilot, or "" for you
 }
+
+// RunOriginAutopilot marks a run that the autopilot of the app started. The pace gate paces its steps.
+const RunOriginAutopilot = "autopilot"
 
 // RunState is the state of a RunbookRun. RunGate waits for approval. RunPaused needs the user.
 type RunState string
@@ -167,6 +171,7 @@ type RunbookRun struct {
 	Steps   []StepRun              `json:"steps"`
 	Started time.Time              `json:"started"`
 	Updated time.Time              `json:"updated"`
+	Origin  string                 `json:"origin,omitempty"` // as in RunbookStart
 }
 
 // Verdict is the result that the agent of a step gives.

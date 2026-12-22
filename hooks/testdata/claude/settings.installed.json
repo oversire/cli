@@ -93,7 +93,6 @@
         ]
       },
       {
-        "matcher": "AskUserQuestion|ExitPlanMode|Bash",
         "hooks": [
           {
             "type": "command",

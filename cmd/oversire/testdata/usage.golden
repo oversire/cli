@@ -258,6 +258,7 @@ Usage:
   oversire pace set [--account A] KIND=N... [--margin N] ...
                                                        set the reserve, the margin, the action at the reserve, the wake or the works that pacing holds
   oversire pace on|off [--account A]                   turn pacing on or off, for all accounts or for one
+  oversire pace gate [--account ID] [--json]           ask the pace at a safe point: go or park (a worker runs it)
   oversire artifact new [--name N] [--title T] [--kind page|canvas|doc|design-system] [--no-system] [--ticket KEY]... [--project P] [--json]
                                                        make an artifact, its draft folder and its link; --kind writes the starter files
   oversire artifact guide [design|canvas|page|doc|system|all]

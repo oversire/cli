@@ -57,12 +57,24 @@ type Approver interface {
 	Approve(r ApprovalRequest) *wire.HookApproval
 }
 
-// Gate decides if a tool call is refused. ciredirect.Gate and verify.Gate implement it.
+// Gate decides if a tool call is refused. ciredirect.Gate, verify.Gate and pace.Gate implement it.
 type Gate interface {
 	Refuse(cwd, tool string, input json.RawMessage) (reason string, refused bool)
 }
 
-// NamedGate is a Gate with the name that the refusal carries ("ci" or "verify").
+// GateCall is the identity and the tool of one PreToolUse call.
+type GateCall struct {
+	Harness, Session, Agent, Cwd, Tool string
+	Input                              json.RawMessage
+	Env                                wire.HookEnv
+}
+
+// CallGate is a Gate that also needs the identity of the call. A Gate that is not a CallGate keeps Refuse.
+type CallGate interface {
+	RefuseCall(c GateCall) (reason string, refused bool)
+}
+
+// NamedGate is a Gate with the name that the refusal carries ("pace", "ci" or "verify").
 type NamedGate struct {
 	Name string
 	Gate Gate
@@ -141,21 +153,29 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	}
 	event := readPayload(data).HookEventName
 	env := h.Env()
+	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
 	// PaneSession goes only to the book: agent-visor would make a hook row for an unknown name.
+	// The daemon counts the pace refusals of a visor session, so that one call goes to the book too.
+	paceRefusal := redirect == "pace" && env.OversireSession != ""
 	if h.Visor != nil && event != PaneSession {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
+			if paceRefusal {
+				h.post(ctx, harness, call)
+			}
 			_, _ = out.Write(reply)
 			return
 		}
 	}
 	if env.OversireSession != "" {
+		if paceRefusal {
+			h.post(ctx, harness, call)
+		}
 		_, _ = out.Write(reply)
 		return
 	}
-	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	if known {
 		if a, ok := hs.(Asking); ok && a.Asks(event) {
 			if answer, ok := h.ask(ctx, harness, call); ok {
@@ -183,7 +203,15 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
 			if p := readPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {
-					if reason, refused := g.Gate.Refuse(p.Cwd, p.ToolName, p.ToolInput); refused {
+					var reason string
+					var refused bool
+					if cg, ok := g.Gate.(CallGate); ok {
+						reason, refused = cg.RefuseCall(GateCall{Harness: harness, Session: p.SessionID, Agent: p.AgentID, Cwd: p.Cwd,
+							Tool: p.ToolName, Input: p.ToolInput, Env: h.Env()})
+					} else {
+						reason, refused = g.Gate.Refuse(p.Cwd, p.ToolName, p.ToolInput)
+					}
+					if refused {
 						return d.Deny(reason), g.Name, nil
 					}
 				}

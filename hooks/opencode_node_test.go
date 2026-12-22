@@ -3,6 +3,7 @@ package hooks
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,11 @@ case "$IN" in
 *slowcmd*) exec sleep 5 ;;
 *PreToolUse*"go test"*) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use verify"}}' ;;
 esac
+if [ "$FAKE_PARK" = "1" ]; then
+  case "$IN" in
+  *'"hook_event_name":"PreToolUse"'*) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Parked by pace until 01:23. End your turn with PARKED."}}' ;;
+  esac
+fi
 if [ "$FAKE_LIMITED" = "1" ]; then
   case "$IN" in
   *'"hook_event_name":"StopFailure"'*) printf '%s\n' '{"limited":true}'; exit 0 ;;
@@ -127,6 +133,108 @@ await sleep(100);
 await dispose();
 console.log(JSON.stringify({ ok, lines: lines() }));
 `
+
+// TestOpenCodePluginGatesAllTools: each tool goes through the gate, so the park of the pace gate refuses an edit and
+// a task (the subagent tool) too. A deny throws the reason of the gate.
+func TestOpenCodePluginGatesAllTools(t *testing.T) {
+	var out struct {
+		Edit, Task string
+		Lines      []map[string]any
+	}
+	runPluginEnv(t, openCodePlugin, "", driverHead+`
+const out = {};
+const ctx = fake(channel(), []);
+const dispose = await plugin.setup(ctx);
+const before = async (tool, input) => {
+  try { await hooks["execute.before"]({ tool, sessionID: "R", id: "x", input }); return "resolved"; } catch (e) { return e.message; }
+};
+out.edit = await before("edit", { path: "/work/a.go" });
+out.task = await before("task", { description: "x", prompt: "y" });
+await dispose();
+out.lines = lines();
+console.log(JSON.stringify(out));
+`, &out, "FAKE_PARK=1")
+	parked := "Parked by pace until 01:23. End your turn with PARKED."
+	if out.Edit != parked || out.Task != parked {
+		t.Fatalf("edit %q task %q", out.Edit, out.Task)
+	}
+	if len(out.Lines) != 2 || out.Lines[0]["tool_name"] != "edit" || out.Lines[1]["tool_name"] != "task" {
+		t.Fatalf("the gate got %v", out.Lines)
+	}
+}
+
+// TestOpenCodePluginAbortsAfterThreeParks: the third park refusal of a session aborts it one time. Two do not, and
+// a prompt of the session starts the count again.
+func TestOpenCodePluginAbortsAfterThreeParks(t *testing.T) {
+	var out struct {
+		Results      map[string]string
+		Aborts       []map[string]any
+		ClientAborts []map[string]any
+	}
+	runPluginEnv(t, openCodePlugin, "", driverHead+`
+const parkedDriver = async (ctx, tag, out) => {
+  const dispose = await plugin.setup(ctx);
+  const before = async (sessionID, id) => {
+    try { await hooks["execute.before"]({ tool: "shell", sessionID, id, input: { command: "ls" } }); return "resolved"; } catch (e) { return e.message; }
+  };
+  out[tag + "1"] = await before("R", "a");
+  out[tag + "2"] = await before("R", "b");
+  await hooks.prompt({ sessionID: "R", prompt: { text: "go on" } });
+  out[tag + "3"] = await before("R", "c");
+  out[tag + "4"] = await before("R", "d");
+  out[tag + "5"] = await before("R", "e");
+  out[tag + "6"] = await before("R", "f");
+  out[tag + "7"] = await before("R", "g");
+  await dispose();
+};
+const out = { results: {}, aborts: [], clientAborts: [] };
+const ctx = fake(channel(), []);
+ctx.session.abort = async (args) => { out.aborts.push(args); };
+await parkedDriver(ctx, "r", out.results);
+// The 1.x API: the client takes the session id in the path.
+const old = fake(channel(), []);
+old.client = { session: { abort: async (args) => { out.clientAborts.push(args); } } };
+await parkedDriver(old, "c", out.results);
+console.log(JSON.stringify(out));
+`, &out, "FAKE_PARK=1")
+	parked := "Parked by pace until 01:23. End your turn with PARKED."
+	for _, prefix := range []string{"r", "c"} {
+		for n := 1; n <= 7; n++ {
+			if got := out.Results[fmt.Sprintf("%s%d", prefix, n)]; got != parked {
+				t.Errorf("%s%d: %q", prefix, n, got)
+			}
+		}
+	}
+	// r1, r2: no abort. The prompt clears the count. r3, r4: no abort. r5: the abort. r6, r7: no second abort.
+	if len(out.Aborts) != 1 || out.Aborts[0]["sessionID"] != "R" {
+		t.Fatalf("aborts %v", out.Aborts)
+	}
+	if len(out.ClientAborts) != 1 || out.ClientAborts[0]["path"].(map[string]any)["id"] != "R" {
+		t.Fatalf("client aborts %v", out.ClientAborts)
+	}
+}
+
+// TestOpenCodePluginNoAbortInOversireSession: the daemon interrupts a session of the oversire runtime, so the plugin
+// does not abort it.
+func TestOpenCodePluginNoAbortInOversireSession(t *testing.T) {
+	var out struct {
+		Aborts []map[string]any
+	}
+	runPluginEnv(t, openCodePlugin, "", driverHead+`
+const ctx = fake(channel(), []);
+const out = { aborts: [] };
+ctx.session.abort = async (args) => { out.aborts.push(args); };
+const dispose = await plugin.setup(ctx);
+for (const id of ["a", "b", "c", "d"]) {
+  try { await hooks["execute.before"]({ tool: "shell", sessionID: "R", id, input: { command: "ls" } }); } catch {}
+}
+await dispose();
+console.log(JSON.stringify(out));
+`, &out, "FAKE_PARK=1", "OVERSIRE_SESSION=s1")
+	if len(out.Aborts) != 0 {
+		t.Fatalf("aborts %v", out.Aborts)
+	}
+}
 
 // runPlugin renders the plugin with the fake exe, runs the driver in node and gives its JSON output.
 func runPlugin(t *testing.T, exe, driver string, v any) {

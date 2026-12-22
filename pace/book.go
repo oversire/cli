@@ -148,6 +148,14 @@ func (b *Book) State(account string) (wire.PaceState, bool) {
 	return st, ok
 }
 
+// Settings gives the settings of the store, or the defaults with no store.
+func (b *Book) Settings() wire.PaceSettings {
+	if b.settings == nil {
+		return wire.DefaultPaceSettings()
+	}
+	return b.settings.Get()
+}
+
 // Hold gives why the new automatic starts of an account wait for a kind of work. It evaluates the account now.
 func (b *Book) Hold(account string, work wire.PaceWork) (wire.PaceHold, bool) {
 	page := b.evaluate()

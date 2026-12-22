@@ -106,6 +106,122 @@ func TestHookSendsTheRedirectKind(t *testing.T) {
 	}
 }
 
+// spyGate is a CallGate that keeps the identity of the last call. It refuses with reason when reason is set.
+type spyGate struct {
+	got    GateCall
+	reason string
+}
+
+func (g *spyGate) Refuse(_, _ string, _ json.RawMessage) (string, bool) { return "", false }
+
+func (g *spyGate) RefuseCall(c GateCall) (string, bool) {
+	g.got = c
+	return g.reason, g.reason != ""
+}
+
+const parkReason = "Parked by pace until 01:23. End your turn with PARKED."
+
+// agentPayload is a Claude PreToolUse of a subagent: a session id and an agent id.
+func agentPayload(tool, command string) []byte {
+	in, _ := json.Marshal(map[string]string{"command": command})
+	b, _ := json.Marshal(map[string]any{"session_id": "s1", "agent_id": "a1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": tool,
+		"tool_input": json.RawMessage(in)})
+	return b
+}
+
+func TestHookCallGateGetsTheIdentity(t *testing.T) {
+	h, _ := postSpy(t)
+	pace := &spyGate{}
+	h.Getenv = func(k string) string {
+		if k == "OVERSIRE_SESSION" {
+			return "os1"
+		}
+		return ""
+	}
+	h.Gates = []NamedGate{{"pace", pace}}
+	h.Run(context.Background(), "claude", bytes.NewReader(agentPayload("Bash", "ls")), &bytes.Buffer{})
+	c := pace.got
+	if c.Harness != "claude" || c.Session != "s1" || c.Agent != "a1" || c.Cwd != "/tmp" || c.Tool != "Bash" || !strings.Contains(string(c.Input), `"ls"`) ||
+		c.Env.OversireSession != "os1" {
+		t.Fatalf("the gate got %+v", c)
+	}
+}
+
+func TestHookPaceGateWinsOverVerify(t *testing.T) {
+	h, got := postSpy(t)
+	pace := &spyGate{reason: parkReason}
+	h.Gates = []NamedGate{{"pace", pace}, {"ci", ciredirect.NewGate()}, {"verify", verify.NewGate(func(string) string { return "" })}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
+	if r := denied(t, out.Bytes()); r != parkReason || got.Redirect != "pace" {
+		t.Fatalf("reason %q post %+v", r, got.Redirect)
+	}
+	// A gate that is not a CallGate keeps Refuse, and runs when the pace gate allows the call.
+	pace.reason = ""
+	out.Reset()
+	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "gh run watch 9")), &out)
+	if r := denied(t, out.Bytes()); !strings.Contains(r, "oversire ci wait 9") || got.Redirect != "ci" || pace.got.Tool != "Bash" {
+		t.Fatalf("reason %q post %+v", r, got.Redirect)
+	}
+}
+
+func TestHookPostsPaceRefusalOfOversireSession(t *testing.T) {
+	h, got := postSpy(t)
+	h.Getenv = func(k string) string {
+		if k == "OVERSIRE_SESSION" {
+			return "os1"
+		}
+		return ""
+	}
+	spy := &forwardSpy{}
+	h.Visor = spy
+	pace := &spyGate{reason: parkReason}
+	h.Gates = []NamedGate{{"pace", pace}}
+	var out bytes.Buffer
+	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "ls")), &out)
+	if spy.harness != "claude" || got.Redirect != "pace" || !got.Redirected || got.Env.OversireSession != "os1" {
+		t.Fatalf("forward %q post %+v", spy.harness, got)
+	}
+	// A visor session with no pane posts the pace refusal also without a visor.
+	*got, h.Visor = server.HookCall{}, nil
+	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "ls")), &out)
+	if got.Redirect != "pace" || readPayload(got.Payload).ToolName != "Bash" {
+		t.Fatalf("post %+v", got)
+	}
+	// A refusal of another gate changes nothing: the visor gets the call, the book does not.
+	*got, h.Visor, h.Gates = server.HookCall{}, spy, []NamedGate{{"verify", verify.NewGate(func(string) string { return "" })}}
+	out.Reset()
+	h.Run(context.Background(), "claude", bytes.NewReader(bashPayload("PreToolUse", "go test ./...")), &out)
+	if denied(t, out.Bytes()) == "" || spy.harness != "claude" || got.Redirected || len(got.Payload) != 0 {
+		t.Fatalf("post %+v", got)
+	}
+}
+
+func TestTurnEndedCountsPaceRedirects(t *testing.T) {
+	now := time.Unix(1000, 0)
+	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })
+	r := &rows{}
+	g := NewIngest(book, nil).WithEvents(r).WithClock(func() time.Time { now = now.Add(time.Second); return now })
+	for _, c := range []server.HookCall{
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"UserPromptSubmit","prompt":"go"}`)},
+		{Payload: bashPayload("PreToolUse", "go test ./x"), Redirected: true, Redirect: "pace"},
+		{Payload: []byte(`{"session_id":"s1","cwd":"/tmp","hook_event_name":"Stop"}`)},
+	} {
+		if _, err := g.Ingest(context.Background(), "claude", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pl map[string]any
+	for _, d := range r.got {
+		if d.Kind == wire.KindTurnEnded {
+			_ = json.Unmarshal(d.Payload, &pl)
+		}
+	}
+	if pl["paceRedirects"] != 1.0 || pl["ciRedirects"] != nil || pl["verifyRedirects"] != nil || pl["tools"] != 1.0 {
+		t.Fatalf("payload %v", pl)
+	}
+}
+
 func TestHookNoGate(t *testing.T) {
 	h, got := postSpy(t)
 	var out bytes.Buffer

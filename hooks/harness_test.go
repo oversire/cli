@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"os"
 	"path/filepath"
@@ -76,6 +77,59 @@ func TestClaudeInstallRemove(t *testing.T) {
 	}
 	if !bytes.Equal(back, orig) {
 		t.Fatalf("remove did not give the original bytes:\n%s", back)
+	}
+}
+
+// TestClaudeTableHooksAllTools: the PreToolUse hook of Claude has no matcher, so the pace gate sees each tool.
+func TestClaudeTableHooksAllTools(t *testing.T) {
+	if e, ok := claudeTable.wants("PreToolUse"); !ok || e.Matcher != "" {
+		t.Fatalf("PreToolUse event %+v", e)
+	}
+	var cfg struct {
+		Hooks map[string][]map[string]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal(read(t, "claude/settings.installed.json"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	ours := 0
+	for _, g := range cfg.Hooks["PreToolUse"] {
+		if strings.Contains(string(g["hooks"]), "oversire-hook") {
+			ours++
+			if _, has := g["matcher"]; has {
+				t.Fatalf("our PreToolUse group has a matcher: %s", g["matcher"])
+			}
+		}
+	}
+	if ours != 1 {
+		t.Fatalf("%d groups of ours in PreToolUse", ours)
+	}
+}
+
+// TestTableStateOutdatedOnMatcher: a matcher that differs from the table makes the hooks outdated, with no new Version.
+// So the daemon repairs the Claude hooks and Codex keeps its trust.
+func TestTableStateOutdatedOnMatcher(t *testing.T) {
+	installed := read(t, "claude/settings.installed.json")
+	old := bytes.Replace(installed, []byte("\"timeout\": 5\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\""),
+		[]byte("\"timeout\": 5\n          }\n        ],\n        \"matcher\": \"AskUserQuestion|ExitPlanMode|Bash\"\n      }\n    ],\n    \"PostToolUse\""), 1)
+	if bytes.Equal(old, installed) {
+		t.Fatal("the fixture changed: the matcher was not added back")
+	}
+	if s := (Claude{}).Status(old, nil); s.Hooks != wire.HooksOutdated {
+		t.Fatalf("the old matcher: %s", s.Hooks)
+	}
+	if got, err := (Claude{}).Install(old, testExe); err != nil || !bytes.Equal(got, installed) {
+		t.Fatalf("the repair changed the hooks: %v\n%s", err, got)
+	}
+	codex := read(t, "codex/hooks.installed.json")
+	p, err := codexTable.places(codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installed, outdated := codexTable.state(p); !installed || outdated || p["PreToolUse"].version != 2 || p["PreToolUse"].matcher != "request_user_input|Bash" {
+		t.Fatalf("codex %v %v %+v", installed, outdated, p["PreToolUse"])
+	}
+	if s := (Codex{}).Status(codex, read(t, "codex/config.trusted.toml")); s.Hooks != wire.HooksInstalled {
+		t.Fatalf("codex is still installed and trusted: %s", s.Hooks)
 	}
 }
 

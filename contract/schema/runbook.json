@@ -84,7 +84,8 @@
         "runbook": { "$ref": "#/$defs/Runbook" },
         "agents": { "description": "Each agent that a step names.", "type": "object", "additionalProperties": { "$ref": "#/$defs/AgentLaunch" } },
         "startAt": { "description": "The first step. The steps before it are skipped.", "$ref": "#/$defs/StepID" },
-        "notes": { "description": "Text for {notes} before the first note of a step.", "type": "string" }
+        "notes": { "description": "Text for {notes} before the first note of a step.", "type": "string" },
+        "origin": { "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.", "type": "string", "minLength": 1 }
       },
       "required": ["item", "repo", "runbook", "agents"],
       "additionalProperties": false
@@ -135,7 +136,8 @@
         "current": { "description": "The step that works, asks, or waits at the gate.", "$ref": "#/$defs/StepID" },
         "steps": { "type": "array", "items": { "$ref": "#/$defs/StepRun" } },
         "started": { "$ref": "#/$defs/Date" },
-        "updated": { "$ref": "#/$defs/Date" }
+        "updated": { "$ref": "#/$defs/Date" },
+        "origin": { "description": "Who started the run. autopilot: the autopilot of the app. Absent: you. Open set.", "type": "string", "minLength": 1 }
       },
       "required": ["id", "item", "machine", "runtime", "repo", "runbook", "agents", "state", "steps", "started", "updated"],
       "additionalProperties": false

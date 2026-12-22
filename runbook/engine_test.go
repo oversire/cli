@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/worker"
 )
 
 var t0 = time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
@@ -1061,5 +1062,46 @@ func TestStepLaunchCarriesAccount(t *testing.T) {
 	var e *Error
 	if _, err := g.e.Start(context.Background(), wire.RunbookStart{Item: other, Repo: "/r/app", Runbook: b, Agents: bad}); !errors.As(err, &e) || e.Kind != server.Invalid {
 		t.Fatalf("a bad account id: %v", err)
+	}
+}
+
+// OVERSIRE-1147: the run keeps the origin of the start, also after a restart of the daemon. A start by hand has none.
+func TestStartKeepsOrigin(t *testing.T) {
+	g := newRig(t, "")
+	r, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: small(0), Agents: agents, Origin: wire.RunOriginAutopilot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r = g.run(t, r.ID); r.Origin != wire.RunOriginAutopilot {
+		t.Fatalf("origin %q", r.Origin)
+	}
+	if got, ok := g.reopen().Get(r.ID); !ok || got.Origin != wire.RunOriginAutopilot {
+		t.Fatalf("after the restart %+v %v", got, ok)
+	}
+	if r = g.startFor(t, small(0), "OVERSIRE-9"); r.Origin != "" {
+		t.Fatalf("a start by hand has the origin %q", r.Origin)
+	}
+}
+
+// TestAutopilotStepPromptHasThePaceRule: the daemon paces the steps of a run that the autopilot started, so the
+// prompt of each step ends with the rule that makes its agent ask the pace. A run that you started keeps its prompts.
+func TestAutopilotStepPromptHasThePaceRule(t *testing.T) {
+	g := newRig(t, "")
+	r, err := g.e.Start(context.Background(), wire.RunbookStart{Item: item, Repo: "/r/app", Runbook: small(0), Agents: agents, Origin: wire.RunOriginAutopilot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = g.run(t, r.ID)
+	req := g.l.last()
+	if !strings.HasPrefix(req.Prompt, "Implement OVERSIRE-341. Then run "+DoneCommand(r.ID, "implement")+" --verdict done.") || !strings.HasSuffix(req.Prompt, "\n\n"+worker.PaceRule) {
+		t.Fatalf("prompt %q", req.Prompt)
+	}
+	g.done(t, r.ID, "implement", wire.VerdictDone, "Stored.")
+	if req = g.l.last(); !strings.HasSuffix(req.Prompt, "\n\n"+worker.PaceRule) {
+		t.Fatalf("the second step %q", req.Prompt)
+	}
+	g.startFor(t, small(0), "OVERSIRE-9")
+	if req = g.l.last(); strings.Contains(req.Prompt, "pace gate") || !strings.HasSuffix(req.Prompt, "--verdict done.") {
+		t.Fatalf("a run with no origin %q", req.Prompt)
 	}
 }

@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,11 +49,24 @@ type Answerer interface {
 	Answer(ev Event) wire.HookAnswer
 }
 
+// PaceCall is one PreToolUse call for the pace registry. Book is the session book id: OVERSIRE_SESSION, else BookID.
+type PaceCall struct {
+	Harness, Session, Agent, Book, Tool, Redirect string
+	Input                                         json.RawMessage
+	At                                            time.Time
+}
+
+// PaceSink gets each live PreToolUse call, also of a session of the oversire runtime (pace.Registry).
+type PaceSink interface {
+	PreTool(c PaceCall)
+}
+
 // Ingest turns hook calls into patches of the session book. It implements server.HookSink.
 type Ingest struct {
 	book      *sessions.Book
 	questions QuestionSink
 	sinks     []QuestionSink
+	pace      PaceSink
 	answerer  Answerer
 	ownPrompt func(session, prompt string) bool
 	byName    map[string]Harness
@@ -134,6 +148,12 @@ func (g *Ingest) AlsoTo(s QuestionSink) *Ingest {
 	return g
 }
 
+// WithPace sends each live PreToolUse call to s. nil turns it off.
+func (g *Ingest) WithPace(s PaceSink) *Ingest {
+	g.pace = s
+	return g
+}
+
 // WithAnswerer sets the answerer of the hook calls. nil turns it off.
 func (g *Ingest) WithAnswerer(a Answerer) *Ingest {
 	g.answerer = a
@@ -154,7 +174,23 @@ func (g *Ingest) WithClock(c func() time.Time) *Ingest {
 }
 
 func (g *Ingest) Ingest(_ context.Context, harness string, call server.HookCall) (wire.HookAnswer, error) {
-	return g.apply(harness, call, g.clock(), false)
+	at := g.clock()
+	g.paceCall(harness, call, at)
+	return g.apply(harness, call, at, false)
+}
+
+// paceCall gives a live PreToolUse call to the pace registry, also one of a session of the oversire runtime. The lines
+// of the spool and the held calls of a pane bind are old news: they do not go there.
+func (g *Ingest) paceCall(harness string, call server.HookCall, at time.Time) {
+	if g.pace == nil || !json.Valid(call.Payload) {
+		return
+	}
+	p := readPayload(call.Payload)
+	if p.HookEventName != "PreToolUse" {
+		return
+	}
+	g.pace.PreTool(PaceCall{Harness: harness, Session: p.SessionID, Agent: p.AgentID, Book: cmp.Or(call.Env.OversireSession, BookID(call.Env, p.SessionID)),
+		Tool: p.ToolName, Redirect: call.Redirect, Input: p.ToolInput, At: at})
 }
 
 // Transcript gives the last transcript_path of a session, or "".

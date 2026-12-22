@@ -9,6 +9,7 @@ const INSTANCE = `${process.pid}-${Date.now()}`;
 const PENDING_MS = 10 * 60 * 1000;
 const MAX_BODY = 4096;
 const SHELL_TOOLS = new Set(["shell", "bash", "Bash"]);
+const PARKED = "Parked by pace";
 const MAX_DEPTH = 8;
 const MAX_CACHE = 128;
 
@@ -66,9 +67,10 @@ function send(payload) {
   queue = queue.then(() => call(payload)).catch(() => {});
 }
 
-// gate asks the Go gate about a shell call and throws its reason when it refuses.
+// gate asks the Go gate about each call and throws its reason when it refuses. A shell call needs a string
+// input.command. The pace gate refuses each kind of tool near the reserve of the account.
 async function gate(sessionID, cwd, tool, input, extra = {}) {
-  if (!SHELL_TOOLS.has(tool) || typeof input?.command !== "string") return;
+  if (SHELL_TOOLS.has(tool) && typeof input?.command !== "string") return;
   const reply = await call({
     hook_event_name: "PreToolUse",
     session_id: sessionID,
@@ -96,6 +98,8 @@ async function setup(ctx) {
   const parents = new Map();
   const roots = new Map();
   const refused = new Set();
+  // parks counts the park refusals of a session. At the third, the plugin stops the session.
+  const parks = new Map();
   const idle = new Set();
   const limited = new Set();
   const own = new Set();
@@ -192,6 +196,17 @@ async function setup(ctx) {
     return { type, message, status, body: body.slice(0, MAX_BODY) };
   }
 
+  // abort stops the turn of a parked session. The API names of OpenCode 1.x and 2.x differ, so a failure lets the refusals end the turn.
+  async function abort(sessionID) {
+    try {
+      if (typeof ctx.session?.abort === "function") {
+        await ctx.session.abort({ sessionID });
+        return;
+      }
+      await ctx.client?.session?.abort?.({ path: { id: sessionID } });
+    } catch {}
+  }
+
   async function promptSession(sessionID, text) {
     if (typeof ctx.session?.prompt === "function") {
       await ctx.session.prompt({ sessionID, text, delivery: "queue" });
@@ -263,8 +278,6 @@ async function setup(ctx) {
   const regs = await Promise.all([
     ctx.tool.hook("execute.before", async (c) => {
       const tool = typeof c.tool === "string" ? c.tool : c.tool?.id;
-      const shell = SHELL_TOOLS.has(tool);
-      if (!shell && tool !== "question") return;
       idle.delete(c.sessionID);
       let who;
       try {
@@ -273,10 +286,6 @@ async function setup(ctx) {
         who = { session_id: c.sessionID, agent_id: "" };
       }
       const cwd = c.input?.workdir || baseDir();
-      if (!shell) {
-        send(payload("PreToolUse", who, cwd, { tool_name: tool, tool_input: c.input, tool_use_id: c.id }));
-        return;
-      }
       try {
         await gate(who.session_id, cwd, tool, c.input, {
           ...(who.agent_id ? { agent_id: who.agent_id } : {}),
@@ -285,6 +294,12 @@ async function setup(ctx) {
         });
       } catch (err) {
         if (c.id) refused.add(c.id);
+        // The daemon interrupts a session of the oversire runtime. Each other OpenCode session stops here, one time.
+        if (String(err?.message ?? err).startsWith(PARKED)) {
+          const n = (parks.get(c.sessionID) || 0) + 1;
+          parks.set(c.sessionID, n);
+          if (n === 3 && !process.env.OVERSIRE_SESSION) await abort(c.sessionID);
+        }
         throw err;
       }
     }),
@@ -314,6 +329,7 @@ async function setup(ctx) {
         const who = await identify(p?.sessionID);
         if (who.agent_id) return;
         idle.delete(p.sessionID);
+        parks.delete(p.sessionID);
         if (own.delete(p.sessionID)) {
           // The resume prompt of the plugin keeps the limit plan.
         } else {
@@ -412,6 +428,7 @@ async function setup(ctx) {
         }
         roots.delete(id);
         parents.delete(id);
+        parks.delete(id);
         return;
     }
   }

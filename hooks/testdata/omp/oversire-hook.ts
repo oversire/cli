@@ -53,17 +53,19 @@ function call(payload) {
 
 const sessionID = (ctx) => ctx?.sessionManager?.getSessionId?.();
 
-// omp blocks a call when a handler throws, so each failure here allows the call.
+// omp blocks a call when a handler throws, so each failure here allows the call. The gate reads each tool: the pace
+// gate refuses each kind of tool near the reserve of the account.
 export default function (pi) {
   pi.on("tool_call", async (event, ctx) => {
     try {
       const input = event?.input;
-      if (event?.toolName !== "bash" || typeof input?.command !== "string") return undefined;
+      const tool = event?.toolName;
+      if (typeof tool !== "string" || (tool === "bash" && typeof input?.command !== "string")) return undefined;
       const reply = await call({
         hook_event_name: "PreToolUse",
         session_id: sessionID(ctx),
-        cwd: input.cwd || ctx?.cwd,
-        tool_name: "bash",
+        cwd: input?.cwd || ctx?.cwd,
+        tool_name: tool,
         tool_input: input,
       });
       const out = reply?.hookSpecificOutput;

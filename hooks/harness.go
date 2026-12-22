@@ -72,7 +72,7 @@ type Claude struct{}
 var claudeTable = table{timeout: 5, events: []hookEvent{
 	{Name: "SessionStart"},
 	{Name: "UserPromptSubmit"},
-	{Name: "PreToolUse", Matcher: "AskUserQuestion|ExitPlanMode|Bash"},
+	{Name: "PreToolUse"},  // all tools: the pace gate refuses each tool near the reserve (OVERSIRE-1147)
 	{Name: "PostToolUse"}, // all tools: the counts of the turn (OVERSIRE-380)
 	{Name: "PermissionRequest"},
 	{Name: "Notification"},

@@ -359,6 +359,43 @@ func TestIngestTellsTheWatch(t *testing.T) {
 	}
 }
 
+// paceSink keeps the calls that the ingest gives to the pace registry.
+type paceSink struct{ calls []PaceCall }
+
+func (s *paceSink) PreTool(c PaceCall) { s.calls = append(s.calls, c) }
+
+func TestIngestGivesPreToolToPaceSink(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	s := &paceSink{}
+	g.WithPace(s)
+	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{})
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{})
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{OversireSession: "os1"})
+	if len(s.calls) != 2 || s.calls[0].Harness != "claude" || s.calls[0].Session == "" || s.calls[0].Agent == "" || s.calls[0].Book != "cli:"+s.calls[0].Session ||
+		s.calls[0].Tool == "" || s.calls[0].Redirect != "" || s.calls[0].At.IsZero() || len(s.calls[0].Input) == 0 || s.calls[1].Book != "os1" {
+		t.Fatalf("calls %+v", s.calls)
+	}
+	// A call that the hook refused names the gate, and a line of the spool is old news.
+	before := len(s.calls)
+	if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: bashPayload("PreToolUse", "go test ./..."), Redirected: true, Redirect: "pace"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "hooks.jsonl")
+	h := NewHook("http://127.0.0.1:1", path)
+	h.spool("claude", server.HookCall{Payload: bashPayload("PreToolUse", "ls"), Redirected: true, Redirect: "pace"})
+	if err := g.DrainSpool(path); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.calls) != before+1 || s.calls[before].Redirect != "pace" {
+		t.Fatalf("calls %+v", s.calls)
+	}
+	g.WithPace(nil)
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{})
+	if len(s.calls) != before+1 {
+		t.Fatalf("nil turns the sink off: %+v", s.calls)
+	}
+}
+
 func TestIngestOpenCodeTurn(t *testing.T) {
 	now := time.Unix(1000, 0)
 	book := sessions.NewBook("mbp", "", nil, func() time.Time { return now })

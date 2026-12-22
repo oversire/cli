@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -488,6 +489,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now)
 	workers.Log = c.log
 	srv.Handle(worker.NewRoutes(workers).Routes()...)
+	// The pace gate of the pre-tool hook (OVERSIRE-1147): the registry of the automatic work and the keeper of its gate file.
+	paceReg := pace.NewRegistry(paceBook, data, book, workerFolder(filepath.Join(data, "worker-sessions")), runbooks, time.Now)
+	paceReg.Log = c.log
+	paceGate := pace.NewKeeper(paceBook, paceReg, pace.GatePath(data), paceStop{reg}, time.Now)
+	paceGate.Log = c.log
+	ingest.WithPace(paceGate)
+	srv.Handle(paceGate.Routes()...)
 	vledger, err := verify.OpenLedger(filepath.Join(data, "verify.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -624,6 +632,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run}
+	tasks = append(tasks, paceGate.Run)
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}
@@ -762,6 +771,32 @@ func (c *cli) pruneCI(b *ci.Book, findings *finding.Store) func(context.Context)
 			}
 		}
 	}
+}
+
+// workerFolder reads the records of the worker folder at each call. The worker engine keeps its own store of the
+// same folder and reads it one time, so the pace registry does not share that cache.
+type workerFolder string
+
+func (d workerFolder) List() ([]worker.Record, error) { return worker.NewStore(string(d)).List() }
+
+// paceStop interrupts a parked worker for the pace gate. A session of the oversire runtime stops through its chat
+// source, as the worker engine does. The refusals end the turn of a session of each other runtime.
+type paceStop struct{ reg *runtime.Registry }
+
+func (p paceStop) Interrupt(ctx context.Context, s wire.DaemonSession) error {
+	if s.Runtime != wire.RuntimeOversire {
+		return runtime.ErrUnsupported
+	}
+	ctx, cancel := context.WithCancel(ctx) // ends the live feed of this call
+	defer cancel()
+	src, err := p.reg.Chat(ctx, s)
+	if errors.Is(err, term.ErrNoView) {
+		return server.Refuse(server.Conflict, "The session %s has no turns.", s.ID)
+	}
+	if err != nil {
+		return err
+	}
+	return src.Interrupt(ctx)
 }
 
 // orcaHints gives a hook of an Orca pane to the watcher and to the shared Orca read.
