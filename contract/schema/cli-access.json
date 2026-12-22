@@ -272,6 +272,54 @@
       "kind": "read"
     },
     {
+      "cli": "excluded",
+      "id": "conduct.list",
+      "kind": "read",
+      "reason": "copy of `conduct status`"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.openConductor",
+      "kind": "change",
+      "reason": "UI only: it shows the conductor session in its terminal"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.pause",
+      "kind": "change",
+      "reason": "copy of `conduct pause`"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.preview",
+      "kind": "read",
+      "reason": "copy of `conduct start --dry-run`"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.resume",
+      "kind": "change",
+      "reason": "copy of `conduct resume`"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.start",
+      "kind": "change",
+      "reason": "copy of `conduct start` (the CLI start makes the calling session the conductor; the app launches one)"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.status",
+      "kind": "read",
+      "reason": "copy of `conduct status RUN`"
+    },
+    {
+      "cli": "excluded",
+      "id": "conduct.stop",
+      "kind": "outward",
+      "reason": "copy of `conduct stop`"
+    },
+    {
       "cli": "allowed",
       "id": "epic.addItems",
       "kind": "change"
