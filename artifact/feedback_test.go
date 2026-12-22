@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -118,8 +120,7 @@ func delivered(e *env, id string) func() bool {
 // batch is delivered with the path runtime, and one row says so. The row has the count only.
 func TestSubmittedRuntimeSends(t *testing.T) {
 	e := newEnv(t, 0)
-	at := linkT0
-	e.clock(&at)
+	e.clock(linkT0)
 	rec := putPage(t, e, "ui-preview")
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	linkTo(t, e, "pane-1")
@@ -130,7 +131,7 @@ func TestSubmittedRuntimeSends(t *testing.T) {
 		t.Fatalf("text %q", got)
 	}
 	await(t, delivered(e, "b1"))
-	if d := delivery(t, e, "b1"); d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" || d.At == nil || !d.At.Equal(at) {
+	if d := delivery(t, e, "b1"); d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" || d.At == nil || !d.At.Equal(linkT0) {
 		t.Fatalf("delivery %+v", d)
 	}
 	e.sender.mu.Lock()
@@ -225,8 +226,7 @@ func TestSubmittedRoutesByTheLink(t *testing.T) {
 // tick after 30 s sends again, and delivers.
 func TestRuntimeFailRetries(t *testing.T) {
 	e := newEnv(t, 0)
-	at := linkT0
-	e.clock(&at)
+	clock := e.clock(linkT0)
 	rec := putPage(t, e, "ui-preview")
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	linkTo(t, e, "pane-1")
@@ -247,7 +247,7 @@ func TestRuntimeFailRetries(t *testing.T) {
 	if len(e.texts(0)) != 1 {
 		t.Fatal("a tick before 30 s sent the batch again")
 	}
-	at = at.Add(retryFor)
+	clock.advance(retryFor)
 	e.svc.feedback.kick(context.Background())
 	e.texts(2)
 	await(t, delivered(e, "b1"))
@@ -380,5 +380,269 @@ func TestSendingResetsAtStart(t *testing.T) {
 	await(t, func() bool { return delivery(t, e, "b1").State == wire.ArtifactDeliveryQueued })
 	if d := delivery(t, e, "b2"); d.State != wire.ArtifactDeliveryDone {
 		t.Fatalf("a delivered batch changed: %+v", d)
+	}
+}
+
+// wait starts a feedback wait of the artifact ui-preview in the background. cancel ends it. The channel gives the page
+// when the wait ends.
+func wait(e *env, w wire.ArtifactFeedbackWait) (context.CancelFunc, <-chan wire.ArtifactFeedbackPage) {
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan wire.ArtifactFeedbackPage, 1)
+	go func() {
+		page, _ := e.svc.feedback.Wait(ctx, "ui-preview", w)
+		out <- page
+	}()
+	return cancel, out
+}
+
+// waiterIsPresent tells if a feedback wait of the artifact of the record is present.
+func waiterIsPresent(e *env, rec Record) func() bool {
+	return func() bool { return e.svc.feedback.present(rec.ID) }
+}
+
+// endedWait runs one wait of the session h1 and ends it at once, so the artifact keeps a present waiter for the grace.
+func endedWait(t *testing.T, e *env, rec Record) {
+	t.Helper()
+	cancel, page := wait(e, wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	await(t, waiterIsPresent(e, rec))
+	cancel()
+	<-page
+}
+
+// noBatches is a sink that keeps each batch in the store, for a test that routes a batch by hand.
+type noBatches struct{}
+
+func (noBatches) BatchSubmitted(context.Context, artifacts.Batch) {}
+
+// TestSubmittedWaiterWins: an open wait and a link to an Orca pane: the waiter takes the batch, the runtime sends
+// nothing, and the link moves to the waiter.
+func TestSubmittedWaiterWins(t *testing.T) {
+	e := newEnv(t, 0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "orca", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	linkTo(t, e, "pane-1")
+	cancel, page := wait(e, wire.ArtifactFeedbackWait{Session: "h2", Harness: "claude"})
+	defer cancel()
+	await(t, waiterIsPresent(e, rec))
+	submit(t, e, rec.ID)
+	var got wire.ArtifactFeedbackPage
+	select {
+	case got = <-page:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter got no batch")
+	}
+	if len(got.Batches) != 1 || got.Batches[0].Batch != "b1" || got.Batches[0].Delivery != (wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathWait,
+		Session: "cli:h2", At: got.Batches[0].Delivery.At, Label: "Given to the waiting session"}) {
+		t.Fatalf("page %+v", got)
+	}
+	await(t, delivered(e, "b1"))
+	time.Sleep(100 * time.Millisecond)
+	if rec, _ = e.svc.book.Get(rec.ID); rec.Session == nil || rec.Session.Session != "cli:h2" || rec.Session.Cause != "wait" || len(e.texts(0)) != 0 {
+		t.Fatalf("link %+v texts %q", rec.Session, e.texts(0))
+	}
+}
+
+// TestWaitMovesTheLink: a wait from another session takes a queued batch and moves the link to that session. The
+// old link goes to the history, and one row says the move. A wait with no session keeps the link. A session that the
+// book does not know links by its harness session id. The same session again changes nothing.
+func TestWaitMovesTheLink(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		w       wire.ArtifactFeedbackWait
+		link    string // the book id of the link before the wait; "" links none
+		session string // the book id of the link after it; "" is a link by the harness session id
+		hs      string // the harness session id of the link after it
+		cause   string
+		history int
+		moves   int // the rows of a link with the cause wait
+	}{
+		{"another session", wire.ArtifactFeedbackWait{Session: "h2", Harness: "claude"}, "cli:h1", "cli:h2", "h2", "wait", 1, 1},
+		{"no session", wire.ArtifactFeedbackWait{}, "cli:h1", "cli:h1", "h1", "set", 0, 0},
+		{"unknown session", wire.ArtifactFeedbackWait{Session: "h9", Harness: "claude"}, "", "", "h9", "wait", 0, 1},
+		{"the same session", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"}, "cli:h1", "cli:h1", "h1", "set", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, 0)
+			rec := putPage(t, e, "ui-preview")
+			e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+			e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+			if tc.link != "" {
+				linkTo(t, e, tc.link)
+			}
+			submit(t, e, rec.ID)
+			page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", tc.w)
+			if err != nil || len(page.Batches) != 1 || page.Batches[0].Batch != "b1" || delivery(t, e, "b1").Path != wire.ArtifactPathWait {
+				t.Fatalf("%v %+v", err, page)
+			}
+			rec, _ = e.svc.book.Get(rec.ID)
+			if rec.Session == nil || rec.Session.Session != tc.session || rec.Session.HarnessSession != tc.hs || rec.Session.Cause != tc.cause || len(rec.Links) != tc.history {
+				t.Fatalf("link %+v history %+v", rec.Session, rec.Links)
+			}
+			var moves []wire.EventDraft
+			for _, r := range e.events.of(wire.KindArtifactSessionLinked) {
+				if strings.Contains(string(r.Payload), `"cause":"wait"`) {
+					moves = append(moves, r)
+				}
+			}
+			if len(moves) != tc.moves {
+				t.Fatalf("rows of a move: %+v", moves)
+			}
+			if tc.moves == 1 && tc.link != "" && (moves[0].Summary != "Moved the link of ui-preview to the claude session h2 that waits for feedback" ||
+				moves[0].ActorType != wire.ActorAgent || moves[0].Actor != "claude" || moves[0].Via != "cli" || moves[0].Session != "h2" ||
+				string(moves[0].Payload) != `{"cause":"wait","harness":"claude","id":"`+rec.ID+`","name":"ui-preview","previous":"cli:h1","session":"cli:h2","version":1}`) {
+				t.Fatalf("the row of the move: %+v", moves[0])
+			}
+		})
+	}
+}
+
+// TestWaitMakesTheChipLive: a wait makes the link of the artifact live while the waiter is present, and each change of
+// the presence sends one frame. Five seconds after the last call the link is queued again.
+func TestWaitMakesTheChipLive(t *testing.T) {
+	e := newEnv(t, 0)
+	clock := e.clock(linkT0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	linkTo(t, e, "cli:h1")
+	frames := func() int {
+		e.frames.mu.Lock()
+		defer e.frames.mu.Unlock()
+		return len(e.frames.got)
+	}
+	view := func() wire.ArtifactSessionLink {
+		rec, _ := e.svc.book.Get(rec.ID)
+		return e.svc.links.view(rec.ID, rec.Session)
+	}
+	before := frames()
+	cancel, page := wait(e, wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	await(t, func() bool { return frames() == before+1 })
+	if got := view(); got.State != wire.ArtifactSessionLive || got.Reason != "An agent waits for feedback." {
+		t.Fatalf("with a waiter: %+v", got)
+	}
+	cancel()
+	<-page
+	if got := view(); got.State != wire.ArtifactSessionLive {
+		t.Fatalf("in the grace: %+v", got)
+	}
+	clock.advance(waitGrace)
+	e.svc.feedback.kick(context.Background())
+	if got := view(); got.State != wire.ArtifactSessionQueued || got.Reason == "" || frames() != before+2 {
+		t.Fatalf("after the grace: %+v frames %d", got, frames()-before)
+	}
+}
+
+// TestWaitGraceKeepsWaiter: a waiter stays present for 5 s after its last call. A submit in that time reserves the
+// batch for it, and the next call takes it.
+func TestWaitGraceKeepsWaiter(t *testing.T) {
+	e := newEnv(t, 0)
+	clock := e.clock(linkT0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	endedWait(t, e, rec)
+	clock.advance(2 * time.Second)
+	submit(t, e, rec.ID)
+	await(t, func() bool { return delivery(t, e, "b1").State == wire.ArtifactDeliveryReserved })
+	if d := delivery(t, e, "b1"); d.Path != wire.ArtifactPathWait {
+		t.Fatalf("the reservation: %+v", d)
+	}
+	clock.advance(time.Second)
+	page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	if err != nil || len(page.Batches) != 1 || delivery(t, e, "b1").Path != wire.ArtifactPathWait || delivery(t, e, "b1").Session != "cli:h1" {
+		t.Fatalf("%v %+v", err, page)
+	}
+}
+
+// TestReservationExpires: a reservation lasts 30 s. A tick before its end keeps it. After it, the batch goes back to
+// queued, and the linked Orca pane gets it.
+func TestReservationExpires(t *testing.T) {
+	e := newEnv(t, 0)
+	clock := e.clock(linkT0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "orca", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	linkTo(t, e, "pane-1")
+	endedWait(t, e, rec)
+	submit(t, e, rec.ID)
+	await(t, func() bool { return delivery(t, e, "b1").State == wire.ArtifactDeliveryReserved })
+	e.svc.feedback.kick(context.Background())
+	if len(e.texts(0)) != 0 {
+		t.Fatal("a tick before the end of the reservation sent the batch")
+	}
+	clock.advance(reserveFor)
+	e.svc.feedback.kick(context.Background())
+	e.texts(1)
+	await(t, delivered(e, "b1"))
+	if d := delivery(t, e, "b1"); d.Path != wire.ArtifactPathRuntime || d.Session != "pane-1" {
+		t.Fatalf("delivery %+v", d)
+	}
+}
+
+// TestWaitTakesQueuedAtOnce: a wait takes a queued batch at once and links the artifact to the waiter. With no batch,
+// the wait ends with an empty page after max, or with the end of its context.
+func TestWaitTakesQueuedAtOnce(t *testing.T) {
+	e := newEnv(t, 0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	start := time.Now()
+	page, err := e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Max: "20ms"})
+	if err != nil || page.Batches == nil || len(page.Batches) != 0 || time.Since(start) < 20*time.Millisecond {
+		t.Fatalf("no batch: %v %+v", err, page)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if page, err = e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{}); err != nil || len(page.Batches) != 0 {
+		t.Fatalf("a canceled wait: %v %+v", err, page)
+	}
+	submit(t, e, rec.ID)
+	page, err = e.svc.feedback.Wait(context.Background(), "ui-preview", wire.ArtifactFeedbackWait{Session: "h1", Harness: "claude"})
+	if r, _ := e.svc.book.Get(rec.ID); err != nil || len(page.Batches) != 1 || r.Session == nil || r.Session.Session != "cli:h1" || r.Session.Cause != "wait" {
+		t.Fatalf("%v %+v link %+v", err, page, r.Session)
+	}
+}
+
+// TestWaitRefusals: a max above 25s, or not above 0, is Invalid. An unknown artifact is NotFound.
+func TestWaitRefusals(t *testing.T) {
+	e := newEnv(t, 0)
+	putPage(t, e, "ui-preview")
+	ctx := context.Background()
+	for _, max := range []string{"26s", "1m", "0", "-1s", "abc", "25"} {
+		if _, err := e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Max: max}); !server.Invalid.Of(err) || err.Error() != "The max is above 0 and at most 25s." {
+			t.Errorf("max %q gave %v", max, err)
+		}
+	}
+	if _, err := e.svc.feedback.Wait(ctx, "nope", wire.ArtifactFeedbackWait{}); !server.NotFound.Of(err) || err.Error() != "No artifact nope." {
+		t.Errorf("an unknown artifact gave %v", err)
+	}
+}
+
+// TestDeliverOnce: the hooks, a wait and a runtime send race on one queued batch. One path delivers it, and one row
+// says so.
+func TestDeliverOnce(t *testing.T) {
+	e := newEnv(t, 0)
+	rec := putPage(t, e, "ui-preview")
+	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	e.bookSession("cli:h2", wire.RuntimeCLI, "claude", "h2", wire.PhaseDone, wire.ReasonTurnEnd, 0)
+	linkTo(t, e, "pane-1")
+	e.svc.batches = noBatches{}
+	submit(t, e, rec.ID)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			e.svc.feedback.Take(ctx, hooks.FeedCall{Harness: "claude", Event: "Stop", Session: "pane-1", HarnessSession: "h1"})
+		}()
+		go func() {
+			defer wg.Done()
+			// A wait that loses the race ends by its max, so the test does not wait 25 s.
+			e.svc.feedback.Wait(ctx, "ui-preview", wire.ArtifactFeedbackWait{Session: "h2", Harness: "claude", Max: "200ms"})
+		}()
+		go func() { defer wg.Done(); e.svc.feedback.sendRuntime(ctx, rec.ID, "b1") }()
+	}
+	wg.Wait()
+	if d := delivery(t, e, "b1"); d.State != wire.ArtifactDeliveryDone || len(e.events.of(wire.KindArtifactFeedbackDelivered)) != 1 || len(e.texts(0)) > 1 {
+		t.Fatalf("delivery %+v texts %q", d, e.texts(0))
 	}
 }

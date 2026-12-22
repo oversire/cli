@@ -1,8 +1,10 @@
 package artifact
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -82,30 +85,194 @@ func anchorLine(a artifacts.Anchor) string {
 }
 
 // feedbackTick is the period of the check of the batches, and retryFor the time between two runtime sends of one
-// batch.
+// batch. A waiter stays present for waitGrace after its last call, so the next call of the CLI keeps it. A
+// reservation of a batch for a waiter lasts reserveFor.
 const (
 	feedbackTick = 5 * time.Second
 	retryFor     = 30 * time.Second
+	waitGrace    = 5 * time.Second
+	reserveFor   = 30 * time.Second
+	maxWait      = 25 * time.Second
 )
+
+// waiter is the state of the feedback waits of one artifact: the channels of its open calls and the time of its last
+// call.
+type waiter struct {
+	calls []chan string
+	last  time.Time
+}
 
 // Feedback gives each submitted batch of comments to the session of its agent by the best path that is open: a
 // feedback wait, a runtime send, the OpenCode plugin, or the hooks of Claude Code. It is the sink of the comment store
 // and the inbox of the hooks. The store delivers each batch one time: each change of its delivery is one claim.
 type Feedback struct {
 	s *Service
-	// mu keeps tried, the time of the last runtime send of each batch.
-	mu    sync.Mutex
-	tried map[string]time.Time
+	// mu keeps the waiters of each artifact, the end of the reservation of each batch, and the time of the last
+	// runtime send of each batch.
+	mu       sync.Mutex
+	waiters  map[string]*waiter
+	reserved map[string]time.Time
+	tried    map[string]time.Time
 }
 
 func newFeedback(s *Service) *Feedback {
-	return &Feedback{s: s, tried: map[string]time.Time{}}
+	return &Feedback{s: s, waiters: map[string]*waiter{}, reserved: map[string]time.Time{}, tried: map[string]time.Time{}}
 }
 
 // BatchSubmitted takes a batch that a submit made. It runs in the request of the browser, so it returns at once and
-// sends the batch in the background.
+// routes the batch in the background.
 func (f *Feedback) BatchSubmitted(ctx context.Context, b artifacts.Batch) {
-	go f.sendRuntime(context.WithoutCancel(ctx), b.ArtifactID, b.ID)
+	go f.route(context.WithoutCancel(ctx), b.ArtifactID, b.ID)
+}
+
+// route gives a submitted batch to the best path that is open. A waiter that is present gets a reservation, and its
+// open waits wake up. Else a linked session that takes typed text gets the message. Else the batch stays queued for
+// the plugin, the hooks, a wait or a read.
+func (f *Feedback) route(ctx context.Context, artifact, batch string) {
+	if !f.present(artifact) {
+		f.sendRuntime(ctx, artifact, batch)
+		return
+	}
+	d := wire.ArtifactDelivery{State: wire.ArtifactDeliveryReserved, Path: wire.ArtifactPathWait}
+	if ok, err := f.s.comments.Claim(ctx, batch, []string{wire.ArtifactDeliveryQueued}, d); err == nil && ok {
+		f.mu.Lock()
+		f.reserved[batch] = f.s.now().Add(reserveFor)
+		f.mu.Unlock()
+		f.wake(artifact, batch)
+	}
+}
+
+// Wait blocks until a batch of the artifact comes for the session of the waiter, or until max ends (25 s at most).
+// It first takes the oldest batch that waits, also one reserved for a wait. Else it marks the waiter present: a
+// submit then reserves the batch for it. With a batch and a session, the link of the artifact moves to that session
+// with the cause wait. With no session, the wait takes the batch and the link stays. A present waiter makes the link
+// of the artifact live.
+// Errors: NotFound for an unknown artifact; Invalid for a max that is not above 0 and at most 25s.
+func (f *Feedback) Wait(ctx context.Context, ref string, w wire.ArtifactFeedbackWait) (wire.ArtifactFeedbackPage, error) {
+	max := maxWait
+	if w.Max != "" {
+		d, err := time.ParseDuration(w.Max)
+		if err != nil || d <= 0 || d > maxWait {
+			return wire.ArtifactFeedbackPage{}, server.Refuse(server.Invalid, "The max is above 0 and at most 25s.")
+		}
+		max = d
+	}
+	rec, ok := f.s.book.Resolve(ref)
+	if !ok {
+		return wire.ArtifactFeedbackPage{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+	}
+	ch := f.arrive(rec.ID)
+	defer f.leave(rec.ID, ch)
+	// The session is an id of the session book, else a harness session id. The book may not know it yet.
+	ses, _ := f.s.links.find(SessionLink{Session: w.Session, HarnessSession: w.Session})
+	linked := w.Session != "" && (ses.ID != "" || w.Harness != "")
+	t := time.NewTimer(max)
+	defer t.Stop()
+	for {
+		batches, err := f.s.comments.Batches(ctx, BatchFilter{Artifact: rec.ID, States: []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}})
+		if err == nil && len(batches) > 0 {
+			d := wire.ArtifactDelivery{State: wire.ArtifactDeliveryDone, Path: wire.ArtifactPathWait, Session: cmp.Or(ses.ID, w.Session)}
+			if ok, err := f.s.comments.Claim(ctx, batches[0].ID, []string{wire.ArtifactDeliveryQueued, wire.ArtifactDeliveryReserved}, d); err == nil && ok {
+				if linked {
+					f.s.linkWait(ctx, rec, ses, w.Session, w.Harness)
+				}
+				fb, err := f.s.feedback.Show(ctx, batches[0].ID)
+				return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{fb}}, err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{}}, nil
+		case <-t.C:
+			return wire.ArtifactFeedbackPage{Batches: []wire.ArtifactFeedback{}}, nil
+		case <-ch:
+		}
+	}
+}
+
+// arrive marks a wait call of the artifact open. The first present waiter of the artifact sends a frame, so the chip
+// of the page shows the link live.
+func (f *Feedback) arrive(artifact string) chan string {
+	f.mu.Lock()
+	present := f.presentLocked(artifact)
+	ch := make(chan string, 1)
+	w := f.waiters[artifact]
+	if w == nil {
+		w = &waiter{}
+		f.waiters[artifact] = w
+	}
+	w.calls = append(w.calls, ch)
+	f.mu.Unlock()
+	if !present {
+		f.changed(artifact)
+	}
+	return ch
+}
+
+// leave ends a wait call of the artifact. The waiter stays present for waitGrace.
+func (f *Feedback) leave(artifact string, ch chan string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w := f.waiters[artifact]
+	w.last = f.s.now()
+	if i := slices.Index(w.calls, ch); i >= 0 {
+		w.calls = slices.Delete(w.calls, i, i+1)
+	}
+}
+
+// wake tells each open wait of the artifact that a batch waits for it.
+func (f *Feedback) wake(artifact, batch string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, ch := range f.waiters[artifact].calls {
+		select {
+		case ch <- batch:
+		default:
+		}
+	}
+}
+
+// present tells if a feedback wait of the artifact is open now, or ended less than waitGrace ago.
+func (f *Feedback) present(artifact string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.presentLocked(artifact)
+}
+
+func (f *Feedback) presentLocked(artifact string) bool {
+	w := f.waiters[artifact]
+	return w != nil && (len(w.calls) > 0 || f.s.now().Sub(w.last) < waitGrace)
+}
+
+// ended tells if the reservation of the batch is over. A daemon that restarted forgets a reservation, and its waiter.
+func (f *Feedback) ended(batch string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	until, ok := f.reserved[batch]
+	return !ok || !f.s.now().Before(until)
+}
+
+// endWaits forgets each waiter whose last call ended more than waitGrace ago, and sends a frame for its artifact.
+func (f *Feedback) endWaits() {
+	f.mu.Lock()
+	var gone []string
+	for id, w := range f.waiters {
+		if len(w.calls) == 0 && f.s.now().Sub(w.last) >= waitGrace {
+			delete(f.waiters, id)
+			gone = append(gone, id)
+		}
+	}
+	f.mu.Unlock()
+	for _, id := range gone {
+		f.changed(id)
+	}
+}
+
+// changed sends the frame of the artifact when the daemon knows it.
+func (f *Feedback) changed(artifact string) {
+	if rec, ok := f.s.book.Get(artifact); ok {
+		f.s.changed(rec)
+	}
 }
 
 // sendRuntime gives the batch to the linked session of the artifact as typed text: a claim to sending, the send, then
@@ -209,7 +376,7 @@ func (f *Feedback) Show(ctx context.Context, id string) (wire.ArtifactFeedback, 
 	if err != nil {
 		return wire.ArtifactFeedback{}, err
 	}
-	d.Label = deliveryLabel(d, f.s.links.view(rec.Session))
+	d.Label = deliveryLabel(d, f.s.links.view(rec.ID, rec.Session))
 	return wire.ArtifactFeedback{Batch: b.ID, Artifact: b.ArtifactID, Name: rec.Name, Version: b.Version, Count: len(list),
 		Message: feedbackMessage(rec, b, list), Delivery: d}, nil
 }
@@ -260,16 +427,27 @@ func (f *Feedback) Run(ctx context.Context) error {
 	}
 }
 
-// kick does the work that reads the session book: the frame of a link whose state changed, and a runtime send for
-// each queued batch whose linked session takes typed text.
+// kick does the work that reads the session book: the frame of a link whose state changed. A reservation that ended
+// goes back to queued. Then each queued batch goes to its linked session when the session takes typed text.
 func (f *Feedback) kick(ctx context.Context) {
+	f.endWaits()
 	f.s.checkLinks()
-	batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{wire.ArtifactDeliveryQueued}})
-	if err != nil {
-		return
-	}
-	for _, b := range batches {
-		f.sendRuntime(ctx, b.ArtifactID, b.ID)
+	for _, state := range []string{wire.ArtifactDeliveryReserved, wire.ArtifactDeliveryQueued} {
+		batches, err := f.s.comments.Batches(ctx, BatchFilter{States: []string{state}})
+		if err != nil {
+			return
+		}
+		for _, b := range batches {
+			if state == wire.ArtifactDeliveryReserved {
+				if !f.ended(b.ID) {
+					continue
+				}
+				if ok, err := f.s.comments.Claim(ctx, b.ID, []string{state}, wire.ArtifactDelivery{State: wire.ArtifactDeliveryQueued}); err != nil || !ok {
+					continue
+				}
+			}
+			f.sendRuntime(ctx, b.ArtifactID, b.ID)
+		}
 	}
 }
 

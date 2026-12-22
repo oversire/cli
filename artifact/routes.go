@@ -353,7 +353,7 @@ func (s *Service) webSessionRoute(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, hostSessionLink(s.links.view(rec.Session)))
+	server.WriteJSON(w, http.StatusOK, hostSessionLink(s.links.view(rec.ID, rec.Session)))
 }
 
 // webSessionsRoute answers GET /artifacts/{token}/session/sessions: the sessions that a person

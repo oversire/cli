@@ -174,6 +174,7 @@ func NewService(d Deps) (*Service, error) {
 		s.batches = s.feedback
 	}
 	s.comments.label = s.deliveryLabelOf
+	s.links.waits = s.feedback.present
 	// The export checks and builds with the elements of the host. A library that does not open
 	// leaves the export without it, as the put does.
 	s.elements, _ = elements.New(elements.FS())
@@ -692,7 +693,7 @@ func (s *Service) Feedback() *Feedback { return s.feedback }
 // artifact as the daemon reads it now.
 func (s *Service) deliveryLabelOf(id string, d wire.ArtifactDelivery) string {
 	rec, _ := s.book.Get(id)
-	return deliveryLabel(d, s.links.view(rec.Session))
+	return deliveryLabel(d, s.links.view(id, rec.Session))
 }
 
 // AddComment keeps a comment on a saved version of the artifact, or a reply. With no version, the
@@ -927,7 +928,7 @@ func (s *Service) changed(rec Record) {
 	// The frame makes the app read the row again, so the state of the link is sent from now.
 	state := wire.ArtifactSessionNone
 	if rec.Session != nil {
-		state = s.links.view(rec.Session).State
+		state = s.links.view(rec.ID, rec.Session).State
 	}
 	s.mu.Lock()
 	s.sent[rec.ID] = state
@@ -945,7 +946,7 @@ func (s *Service) row(rec Record) wire.ArtifactRow {
 			latest = v.N
 		}
 	}
-	link := s.links.view(rec.Session)
+	link := s.links.view(rec.ID, rec.Session)
 	row := wire.ArtifactRow{
 		ID: rec.ID, Name: rec.Name, Title: rec.Title, Tickets: nonNil(rec.Tickets), Project: rec.Project,
 		Machine: s.machine, Kind: rec.Kind, Tier: rec.Tier, Uses: rec.Uses,

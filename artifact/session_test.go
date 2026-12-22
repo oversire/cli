@@ -100,7 +100,7 @@ func TestLinkStateRules(t *testing.T) {
 			case tc.want == wire.ArtifactSessionBroken:
 				link = &SessionLink{HarnessSession: hs, Harness: "claude", Title: "Gone", By: "claude", Cause: "put"}
 			}
-			got := e.svc.links.view(link)
+			got := e.svc.links.view("a", link)
 			if got.State != tc.want || got.Reason != tc.wantText {
 				t.Fatalf("got %s %q, want %s %q", got.State, got.Reason, tc.want, tc.wantText)
 			}

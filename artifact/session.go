@@ -38,6 +38,8 @@ type sessionLinks struct {
 	sessions Sessions
 	sender   Sender
 	machine  string
+	// waits tells if a feedback wait of the artifact is present. NewService sets it: a present waiter makes a link live.
+	waits func(artifact string) bool
 }
 
 // linkable tells if a harness links to an artifact: Claude Code, and OpenCode in both its names.
@@ -56,9 +58,10 @@ func (l *sessionLinks) find(link SessionLink) (wire.DaemonSession, bool) {
 	return l.sessions.ByHarness(link.HarnessSession)
 }
 
-// view gives the link as the daemon reads it now. A link to a session that the book sees takes its
-// name from the book; a broken link keeps the name of the record.
-func (l *sessionLinks) view(link *SessionLink) wire.ArtifactSessionLink {
+// view gives the link of the artifact as the daemon reads it now. A link to a session that the book sees takes its
+// name from the book; a broken link keeps the name of the record. A present feedback wait makes a link that is not
+// broken live: the waiter gets the next batch at once.
+func (l *sessionLinks) view(artifact string, link *SessionLink) wire.ArtifactSessionLink {
 	if link == nil {
 		return wire.ArtifactSessionLink{State: wire.ArtifactSessionNone}
 	}
@@ -70,6 +73,9 @@ func (l *sessionLinks) view(link *SessionLink) wire.ArtifactSessionLink {
 		v.Session = &info
 	}
 	v.State, v.Reason = l.state(s, ok)
+	if v.State != wire.ArtifactSessionBroken && l.waits != nil && l.waits(artifact) {
+		v.State, v.Reason = wire.ArtifactSessionLive, "An agent waits for feedback."
+	}
 	return v
 }
 
@@ -230,7 +236,7 @@ func (s *Service) pageOf(ref string) (wire.ArtifactSessionPage, error) {
 }
 
 func (s *Service) sessionPage(rec Record) wire.ArtifactSessionPage {
-	page := wire.ArtifactSessionPage{Artifact: rec.ID, Link: s.links.view(rec.Session), History: []wire.ArtifactSessionLinkEntry{}, Sessions: s.links.candidates()}
+	page := wire.ArtifactSessionPage{Artifact: rec.ID, Link: s.links.view(rec.ID, rec.Session), History: []wire.ArtifactSessionLinkEntry{}, Sessions: s.links.candidates()}
 	for _, l := range rec.Links {
 		page.History = append(page.History, wire.ArtifactSessionLinkEntry{Session: s.links.kept(l), LinkedAt: l.At, Until: l.Until, By: l.By, Cause: l.Cause, Version: l.Version})
 	}
@@ -255,7 +261,7 @@ func (s *Service) setLink(ctx context.Context, ref string, in wire.ArtifactSessi
 		cause = "clear"
 	} else {
 		// A live or queued link to the same session stays. A broken link to it is made again.
-		keep = rec.Session != nil && rec.Session.names(target) && s.links.view(rec.Session).State != wire.ArtifactSessionBroken
+		keep = rec.Session != nil && rec.Session.names(target) && s.links.view(rec.ID, rec.Session).State != wire.ArtifactSessionBroken
 	}
 	if keep {
 		return s.sessionPage(rec), nil
@@ -320,14 +326,14 @@ func (s *Service) autoLink(rec *Record, caller *wire.MergeCaller, by, cause stri
 		switch cur := rec.Session; {
 		case cur != nil && cur.names(target):
 			result = wire.ArtifactLinkSame
-		case cur != nil && s.links.view(cur).State != wire.ArtifactSessionBroken:
+		case cur != nil && s.links.view(rec.ID, cur).State != wire.ArtifactSessionBroken:
 			result = wire.ArtifactLinkOther
 		default:
 			info := s.links.info(target)
 			prev, result = rec.setSession(&info, by, cause, s.now().UTC()), wire.ArtifactLinkLinked
 		}
 	}
-	return prev, &wire.ArtifactLinkNote{Result: result, Link: s.links.view(rec.Session)}
+	return prev, &wire.ArtifactLinkNote{Result: result, Link: s.links.view(rec.ID, rec.Session)}
 }
 
 // linkEvent writes artifact.session.linked for the link of rec: a nil link is a clear. prev is
@@ -359,7 +365,7 @@ func (s *Service) checkLinks() {
 		if rec.Session == nil {
 			continue
 		}
-		state := s.links.view(rec.Session).State
+		state := s.links.view(rec.ID, rec.Session).State
 		s.mu.Lock()
 		last := s.sent[rec.ID]
 		s.sent[rec.ID] = state

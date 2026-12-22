@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,11 +185,20 @@ func await(t *testing.T, cond func() bool) {
 	}
 }
 
-// clock gives the service and its store one clock that reads *at, so a test moves the time.
-func (e *env) clock(at *time.Time) {
-	now := func() time.Time { return *at }
+// clock gives the service and its store one clock that starts at t0. A goroutine can read it while the test moves it.
+func (e *env) clock(t0 time.Time) *fakeClock {
+	c := &fakeClock{}
+	c.at.Store(t0.UnixNano())
+	now := func() time.Time { return time.Unix(0, c.at.Load()).UTC() }
 	e.svc.now, e.comments.now = now, now
+	return c
 }
+
+// fakeClock is the clock of a test.
+type fakeClock struct{ at atomic.Int64 }
+
+// advance moves the clock by d.
+func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
