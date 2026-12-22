@@ -502,3 +502,155 @@ func TestCommentStoreImportJSON(t *testing.T) {
 		t.Errorf("a missing file gave %d %v", n, err)
 	}
 }
+
+// elementWith gives the anchor of the button with the data-oid and the text.
+func elementWith(oid, text string) artifacts.Anchor {
+	return artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: oid, Tag: "button", Text: text}}
+}
+
+// agentThread adds an open comment of an agent on version n of the artifact id, at the anchor a.
+func agentThread(t *testing.T, c *CommentStore, id string, n int, a artifacts.Anchor) artifacts.Comment {
+	t.Helper()
+	com, err := c.New(context.Background(), id, artifacts.CommentNewArgs{Version: n, Anchor: a, Text: "A thread."}, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return com
+}
+
+// TestCommentStoreAnchored: a report of a page takes a pending row and a row of the source, and sets the check to
+// layout. A report with no anchor keeps the anchor of the row unless its status is missing. A row of the layout
+// stays. A report on a version at the origin, on a comment of another artifact, or with a status that is not valid
+// is Invalid.
+func TestCommentStoreAnchored(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	a := agentThread(t, c, review, 1, elementWith("a", "Alpha"))
+	b := agentThread(t, c, review, 1, elementWith("b", "Alpha"))
+	other := agentThread(t, c, "other-7k2q", 1, elementWith("a", "Alpha"))
+	placed := artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "a", Path: "main > button", Tag: "button"}}
+	for id, status := range map[string]artifacts.AnchorStatus{a.ID: artifacts.AnchorPending, b.ID: artifacts.AnchorSame} {
+		m := artifacts.AnchorMatch{Version: 2, Status: status, Anchor: &placed, Check: artifacts.CheckSource}
+		if wrote, err := c.SaveMatch(ctx, id, m); err != nil || !wrote {
+			t.Fatalf("%s: wrote %v, %v", id, wrote, err)
+		}
+		// A row is written one time.
+		if wrote, err := c.SaveMatch(ctx, id, m); err != nil || wrote {
+			t.Fatalf("%s: wrote %v a second time, %v", id, wrote, err)
+		}
+	}
+	moved := artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "b", Path: "section > button", Tag: "button"}}
+	report := artifacts.CommentsAnchoredArgs{Version: 2, Reports: []artifacts.AnchorReport{
+		{CommentID: a.ID, Status: artifacts.AnchorMissing},
+		{CommentID: b.ID, Status: artifacts.AnchorChanged, Anchor: &moved, Changes: []string{"box"}},
+	}}
+	if n, err := c.Anchored(ctx, review, report); err != nil || n != 2 {
+		t.Fatalf("changed %d, %v", n, err)
+	}
+	want := map[string]string{
+		a.ID: `{"version":2,"status":"missing","check":"layout"}`,
+		b.ID: `{"version":2,"status":"changed","anchor":{"element":{"oid":"b","path":"section \u003e button","tag":"button"}},"changes":["box"],"check":"layout"}`,
+	}
+	rows := func() map[string]map[int]artifacts.AnchorMatch {
+		t.Helper()
+		got, err := c.matches(ctx, review, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for id, raw := range want {
+		if got, _ := json.Marshal(rows()[id][2]); string(got) != raw {
+			t.Errorf("%s: got %s, want %s", id, got, raw)
+		}
+	}
+	// A row of the layout stays.
+	if n, err := c.Anchored(ctx, review, report); err != nil || n != 0 {
+		t.Fatalf("a second report changed %d rows, %v", n, err)
+	}
+	// A report on a version at the origin, on a comment of another artifact, an unknown comment, or with a status
+	// that is not valid is Invalid. Each one changes nothing.
+	for name, in := range map[string]artifacts.CommentsAnchoredArgs{
+		"at the origin":    {Version: 1, Reports: []artifacts.AnchorReport{{CommentID: a.ID, Status: artifacts.AnchorSame}}},
+		"another artifact": {Version: 2, Reports: []artifacts.AnchorReport{{CommentID: other.ID, Status: artifacts.AnchorSame}}},
+		"unknown comment":  {Version: 2, Reports: []artifacts.AnchorReport{{CommentID: "c9", Status: artifacts.AnchorSame}}},
+		"bad status":       {Version: 2, Reports: []artifacts.AnchorReport{{CommentID: a.ID, Status: "bogus"}}},
+	} {
+		if _, err := c.Anchored(ctx, review, in); !server.Invalid.Of(err) {
+			t.Errorf("%s gave %v", name, err)
+		}
+	}
+	for id, raw := range want {
+		if got, _ := json.Marshal(rows()[id][2]); string(got) != raw {
+			t.Errorf("%s after the refused reports: got %s, want %s", id, got, raw)
+		}
+	}
+	if got := rows()[other.ID]; len(got) != 0 {
+		t.Errorf("the comment of the other artifact got rows: %+v", got)
+	}
+}
+
+// TestCommentsListAllVersions: all gives the threads of each version, newest first, with the match of each root in
+// version in, and Orphaned when the anchor is missing there. A thread that starts at or after in has no match. A
+// list by version keeps the order of the ids. The list of the bridge takes the version of the page.
+func TestCommentsListAllVersions(t *testing.T) {
+	n := 0
+	c, err := OpenCommentStore(t.TempDir(), func() time.Time { n++; return time.Unix(int64(n), 0).UTC() }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ctx := context.Background()
+	a := agentThread(t, c, review, 1, elementWith("a", "Alpha"))
+	b := agentThread(t, c, review, 1, elementWith("b", "Alpha"))
+	agentThread(t, c, review, 3, elementWith("a", "Alpha"))
+	if _, err := c.Reply(ctx, a.ID, "Done.", 0, agent); err != nil {
+		t.Fatal(err)
+	}
+	placed := artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "a", Path: "main > button", Tag: "button"}}
+	for id, m := range map[string]artifacts.AnchorMatch{
+		a.ID: {Version: 2, Status: artifacts.AnchorSame, Anchor: &placed, Check: artifacts.CheckSource},
+		b.ID: {Version: 2, Status: artifacts.AnchorMissing, Check: artifacts.CheckSource},
+	} {
+		if wrote, err := c.SaveMatch(ctx, id, m); err != nil || !wrote {
+			t.Fatalf("%s: wrote %v, %v", id, wrote, err)
+		}
+	}
+	// c3 is the thread of v3, c2 is missing in v2, c1 is at the same place, and c4 is the reply of c1.
+	list, err := c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 2)
+	if err != nil || commentIDs(list) != "c3 c2 c1 c4" {
+		t.Fatalf("%v %s", err, commentIDs(list))
+	}
+	if raw, _ := json.Marshal(list); !strings.Contains(string(raw), `"orphaned":true,"match":{"version":2,"status":"missing","check":"source"}`) ||
+		!strings.Contains(string(raw), `"orphaned":false,"match":{"version":2,"status":"same","anchor":`) ||
+		strings.Count(string(raw), `"match":`) != 2 {
+		t.Fatalf("the list: %s", raw)
+	}
+	for _, com := range list {
+		want := map[string]artifacts.AnchorStatus{"c1": artifacts.AnchorSame, "c2": artifacts.AnchorMissing}[com.ID]
+		if (com.Match == nil) != (want == "") || (com.Match != nil && (com.Match.Status != want || com.Match.Version != 2)) ||
+			com.Orphaned != (want == artifacts.AnchorMissing) {
+			t.Errorf("%s: match %+v, want status %q", com.ID, com.Match, want)
+		}
+	}
+	// In v3, the thread of v3 is at its own version: no match.
+	if list, err = c.listIn(ctx, review, 0, artifacts.CommentsListArgs{AllVersions: true}, 3); err != nil || commentIDs(list) != "c3 c2 c1 c4" {
+		t.Fatalf("%v %s", err, commentIDs(list))
+	}
+	for _, com := range list {
+		if com.Match != nil {
+			t.Errorf("%s has a match in v3: %+v", com.ID, com.Match)
+		}
+	}
+	// The threads of v1 keep the order of their ids, with their match in v2.
+	if list, err = c.listIn(ctx, review, 1, artifacts.CommentsListArgs{}, 2); err != nil || commentIDs(list) != "c1 c2 c4" {
+		t.Fatalf("%v %s", err, commentIDs(list))
+	}
+	// The bridge gives the list of the page: version 2 holds the threads of v2, here none.
+	if list, err = c.List(ctx, review, 2, artifacts.CommentsListArgs{}); err != nil || len(list) != 0 {
+		t.Fatalf("%v %s", err, commentIDs(list))
+	}
+	if list, err = c.List(ctx, review, 2, artifacts.CommentsListArgs{AllVersions: true}); err != nil || commentIDs(list) != "c3 c2 c1 c4" || list[2].Match == nil {
+		t.Fatalf("%v %s", err, commentIDs(list))
+	}
+}

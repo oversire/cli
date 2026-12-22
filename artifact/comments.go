@@ -106,6 +106,8 @@ func OpenCommentStore(root string, now func() time.Time, onChange func(CommentCh
 		CREATE INDEX IF NOT EXISTS comments_artifact ON comments (artifact);
 		CREATE TABLE IF NOT EXISTS batches (id INTEGER PRIMARY KEY AUTOINCREMENT, artifact TEXT NOT NULL, version INTEGER NOT NULL,
 			note TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL, ` + deliveryColumns + `);
+		CREATE TABLE IF NOT EXISTS comment_anchors (comment INTEGER, version INTEGER, status TEXT, check_by TEXT, anchor TEXT,
+			changes TEXT, at INTEGER, PRIMARY KEY(comment, version));
 		CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	for _, late := range [][2]string{{"batches", deliveryColumns}, {"comments", cropColumns}} {
 		if err == nil {
@@ -140,20 +142,171 @@ func addColumns(db *sql.DB, table, columns string) error {
 // Close closes the file of the comments.
 func (c *CommentStore) Close() error { return c.db.Close() }
 
-// List gives the comments of version n of the artifact id, pending ones too, in the order of
-// their ids. n 0 is each version. A draft has no comments: they go on a saved version only.
+// List is the comments capability of the bridge of a doc: n is the version of the page, so each root gets its match
+// in that version.
 func (c *CommentStore) List(ctx context.Context, id string, n int, args artifacts.CommentsListArgs) ([]artifacts.Comment, error) {
+	return c.listIn(ctx, id, n, args, n)
+}
+
+// listIn gives the comments of version n of the artifact id, pending ones too, in the order of their ids. n 0 is each
+// version. With AllVersions, it gives the threads of each version, newest first. Each root gets its match in version
+// in (0 is none): the stored row of its anchor, and Orphaned when the anchor is missing there. A thread that starts
+// after in gets no match. A draft has no comments: they go on a saved version only.
+func (c *CommentStore) listIn(ctx context.Context, id string, n int, args artifacts.CommentsListArgs, in int) ([]artifacts.Comment, error) {
 	if _, ok := draftID(id); ok {
 		return nil, nil
 	}
 	where, q := "artifact = ?", []any{id}
-	if n != 0 {
+	if n != 0 && !args.AllVersions {
 		where, q = where+" AND version = ?", append(q, n)
 	}
 	if args.State != "" {
 		where, q = where+" AND state = ?", append(q, args.State)
 	}
-	return c.query(ctx, where, q...)
+	list, err := c.query(ctx, where, q...)
+	if err != nil || (!args.AllVersions && in == 0) {
+		return list, err
+	}
+	if args.AllVersions {
+		// The newest thread comes first. Each reply stays under its root, in the order of the ids.
+		created := map[string]time.Time{}
+		for _, com := range list {
+			if com.ParentID == "" {
+				created[com.ID] = com.CreatedAt
+			}
+		}
+		thread := func(com artifacts.Comment) (time.Time, string) {
+			if com.ParentID != "" {
+				com.ID = com.ParentID
+			}
+			return created[com.ID], com.ID
+		}
+		slices.SortStableFunc(list, func(a, b artifacts.Comment) int {
+			x, xi := thread(a)
+			y, yi := thread(b)
+			if !x.Equal(y) {
+				return y.Compare(x)
+			}
+			return cmp.Compare(xi, yi)
+		})
+	}
+	if in == 0 {
+		return list, nil
+	}
+	rows, err := c.matches(ctx, id, in)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if m, ok := rows[list[i].ID][in]; ok {
+			list[i].Match, list[i].Orphaned = &m, m.Status == artifacts.AnchorMissing
+		}
+	}
+	return list, nil
+}
+
+// matches gives each stored match of the comments of the artifact id: by comment id, then by version. n 0 gives each
+// version.
+func (c *CommentStore) matches(ctx context.Context, artifactID string, n int) (map[string]map[int]artifacts.AnchorMatch, error) {
+	where, q := "c.artifact = ?", []any{artifactID}
+	if n != 0 {
+		where, q = where+" AND a.version = ?", append(q, n)
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT a.comment, a.version, a.status, a.check_by, a.anchor, a.changes FROM comment_anchors a
+		JOIN comments c ON c.id = a.comment WHERE `+where, q...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[int]artifacts.AnchorMatch{}
+	for rows.Next() {
+		var id int64
+		var m artifacts.AnchorMatch
+		var status, check string
+		var anchor, changes sql.NullString
+		if err := rows.Scan(&id, &m.Version, &status, &check, &anchor, &changes); err != nil {
+			return nil, err
+		}
+		m.Status, m.Check = artifacts.AnchorStatus(status), artifacts.AnchorCheck(check)
+		if anchor.Valid {
+			if err := json.Unmarshal([]byte(anchor.String), &m.Anchor); err != nil {
+				return nil, fmt.Errorf("comment c%d v%d: %w", id, m.Version, err)
+			}
+		}
+		if changes.Valid {
+			if err := json.Unmarshal([]byte(changes.String), &m.Changes); err != nil {
+				return nil, fmt.Errorf("comment c%d v%d: %w", id, m.Version, err)
+			}
+		}
+		key := "c" + strconv.FormatInt(id, 10)
+		if out[key] == nil {
+			out[key] = map[int]artifacts.AnchorMatch{}
+		}
+		out[key][m.Version] = m
+	}
+	return out, rows.Err()
+}
+
+// SaveMatch keeps the match m of the comment id in the version of m, one time: a row that is there stays. It gives
+// whether it wrote the row. Errors: the SQLite error.
+func (c *CommentStore) SaveMatch(ctx context.Context, comment string, m artifacts.AnchorMatch) (bool, error) {
+	n, _ := numID('c', comment)
+	res, err := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO comment_anchors (comment, version, status, check_by, anchor, changes, at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, n, m.Version, m.Status, cmp.Or(string(m.Check), string(artifacts.CheckSource)),
+		matchJSON(m.Anchor), matchJSON(m.Changes), c.now().UTC().UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	k, err := res.RowsAffected()
+	return k == 1, err
+}
+
+// Anchored keeps the reports of a page on version args.Version for the comments of the artifact id. A row that is
+// pending, or that the source found, takes its first report and becomes a row of the layout. A row of the layout does
+// not change. A report with no anchor keeps the anchor of the row, unless its status is missing. It gives the number of
+// rows that changed. Errors: Refuse Invalid for a report on a comment that is not a thread of the artifact, a status
+// that is not valid, or a version at or before the origin of its comment.
+func (c *CommentStore) Anchored(ctx context.Context, id string, args artifacts.CommentsAnchoredArgs) (int, error) {
+	changed := 0
+	for _, rep := range args.Reports {
+		n, _ := numID('c', rep.CommentID)
+		list, err := c.query(ctx, "id = ?", n)
+		if err != nil {
+			return changed, err
+		}
+		switch {
+		case len(list) == 0 || list[0].ArtifactID != id:
+			return changed, server.Refuse(server.Invalid, "The comment %s is not a thread of %s.", rep.CommentID, id)
+		case !rep.Status.Valid():
+			return changed, server.Refuse(server.Invalid, "The status %q is not one of same, changed, missing or pending.", rep.Status)
+		case args.Version <= list[0].Version:
+			return changed, server.Refuse(server.Invalid, "Version %d is not after v%d, where %s starts.", args.Version, list[0].Version, rep.CommentID)
+		}
+		res, err := c.db.ExecContext(ctx, `UPDATE comment_anchors SET status = ?, check_by = ?, at = ?,
+			anchor = COALESCE(?, CASE WHEN ? = ? THEN NULL ELSE anchor END), changes = ?
+			WHERE comment = ? AND version = ? AND (status = ? OR check_by = ?)`,
+			rep.Status, artifacts.CheckLayout, c.now().UTC().UnixMilli(), matchJSON(rep.Anchor), rep.Status, artifacts.AnchorMissing,
+			matchJSON(rep.Changes), n, args.Version, artifacts.AnchorPending, artifacts.CheckSource)
+		if err != nil {
+			return changed, err
+		}
+		if k, err := res.RowsAffected(); err != nil {
+			return changed, err
+		} else {
+			changed += int(k)
+		}
+	}
+	return changed, nil
+}
+
+// matchJSON gives the text of a column of a row of a match: the JSON of v, or nil (NULL) when v holds no value. The
+// JSON of an anchor or of the changes does not fail.
+func matchJSON(v any) any {
+	raw, _ := json.Marshal(v)
+	if s := string(raw); s != "null" && s != "[]" {
+		return s
+	}
+	return nil
 }
 
 // Add keeps a pending comment of a person on version n of the artifact id: the add of a doc
@@ -299,6 +452,9 @@ func (c *CommentStore) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	n, _ := numID('c', id)
+	if _, err := c.db.ExecContext(ctx, `DELETE FROM comment_anchors WHERE comment = ?`, n); err != nil {
+		return err
+	}
 	if _, err := c.db.ExecContext(ctx, `DELETE FROM comments WHERE id = ?`, n); err != nil {
 		return err
 	}
