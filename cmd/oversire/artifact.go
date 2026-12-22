@@ -20,6 +20,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/trebi-ai/trebi-artifacts"
+
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -61,6 +63,13 @@ const artifactHelp = `  oversire artifact new [--name N] [--title T] [--kind pag
                                                        link an artifact to tickets, or remove the links
   oversire artifact session <id|name> [--here | --set S | --clear] [--json]
                                                        show the link of the artifact to an agent session, or change it
+  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--json]
+                                                       list the comment threads of an artifact with their replies
+  oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
+                                                       add a comment on an element of a saved version: open from an agent, pending from a person
+  oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
+                                                       answer the thread c as the agent; --addressed names the version with the change
+  oversire artifact comment resolve <c> [--json]        end the thread c; only a person resolves
 `
 
 const artifactUsage = `usage:
@@ -86,6 +95,10 @@ const artifactUsage = `usage:
   oversire artifact share revoke <id|name> <share> [--json]
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
   oversire artifact session <id|name> [--here | --set S | --clear] [--json]
+  oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--json]
+  oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]
+  oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]
+  oversire artifact comment resolve <c> [--json]
 An artifact has its own id (a slug and four characters, for example login-flow-7k2q) and a name that is unique on
 the daemon. It links to zero or more tickets. Each command takes an id or a name in place of <id|name>.
 new makes an artifact and its draft folder on the machine of the daemon, and prints the folder and the link.
@@ -170,6 +183,13 @@ is broken: a live or queued link to another session stays, and the command says 
 id of the session book, or of a harness session id; --clear removes the link. new, put and pull link the artifact to
 the session of the caller when the artifact has no link, or its link is broken. Only Claude Code and OpenCode
 sessions link. Exit 2 for two of these flags, or for --here out of an agent session.
+comment reads and writes the review of an artifact. ls lists its threads: the id (c12), the state (pending, open,
+addressed or resolved), the version, the place, the author and the first line of the text, then each reply under its
+thread. add puts a comment on the element with the data-oid O (--oid), or on a board of a canvas (--board), of a saved
+version (--version, else the latest). An agent writes an open comment. A person writes a pending one, which Submit on
+the page sends. reply answers the thread c as the agent: the answer shows in the tray of the page with no reload.
+--addressed vN says that version N has the change: the thread becomes addressed. resolve ends a thread. Only a person
+resolves: an agent gets 403 and exit 1. A comment goes on a saved version only: run snapshot first.
 Exit codes: 0 published or ready for the MCP publish, 4 saved but not published (refused, waiting or wrong_account;
 the reason is on stderr), 2 usage, 3 no daemon.
 `
@@ -181,7 +201,7 @@ func init() {
 // ticketKeyRe matches a ticket key as a person types it: upper case.
 var ticketKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets|session>`.
+// artifact runs `oversire artifact <new|guide|system|put|snapshot|ls|open|publish|move|link|pending|pull|export|shared|share|tickets|session|comment>`.
 func (c *cli) artifact(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(artifactUsage)}
@@ -221,6 +241,8 @@ func (c *cli) artifact(ctx context.Context, args []string) error {
 		return c.artifactTickets(ctx, args[1:])
 	case "session":
 		return c.artifactSession(ctx, args[1:])
+	case "comment":
+		return c.artifactComment(ctx, args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown artifact command %q\n%s", args[0], artifactUsage)}
 }
@@ -926,12 +948,12 @@ func (c *cli) artifactExport(ctx context.Context, args []string) error {
 	return err
 }
 
-// artifactVersion reads the version of a link: v3 or 3.
+// artifactVersion reads a version as a person gives it: v3 or 3.
 func artifactVersion(s string) (int, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 {
-		return 0, fmt.Errorf("the version %q is not a version of the bundle: give v3 or 3", s)
+		return 0, fmt.Errorf("the version %q is not a version: give v3 or 3", s)
 	}
 	return n, nil
 }
@@ -1181,6 +1203,169 @@ func (c *cli) artifactTickets(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "%s now links to %s\n", row.Name, strings.Join(row.Tickets, ", "))
 	return nil
+}
+
+// artifactComment runs `oversire artifact comment <ls|add|reply|resolve>`.
+func (c *cli) artifactComment(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(artifactUsage)}
+	}
+	switch args[0] {
+	case "ls":
+		return c.artifactCommentLs(ctx, args[1:])
+	case "add":
+		return c.artifactCommentAdd(ctx, args[1:])
+	case "reply":
+		return c.artifactCommentReply(ctx, args[1:])
+	case "resolve":
+		return c.artifactCommentResolve(ctx, args[1:])
+	}
+	return &exitError{2, fmt.Errorf("unknown artifact comment command %q\n%s", args[0], artifactUsage)}
+}
+
+// commentStates are the states that `comment ls --state` takes.
+var commentStates = []string{"pending", "open", "addressed", "resolved"}
+
+// artifactCommentLs runs `oversire artifact comment ls <id|name> [--state S] [--version N] [--json]`: each thread of
+// the artifact on a line, and each reply under its thread.
+func (c *cli) artifactCommentLs(ctx context.Context, args []string) error {
+	f := c.newAppFlags("artifact comment ls")
+	state := f.fs.String("state", "", "the state of the comments: pending, open, addressed or resolved")
+	version := f.fs.Int("version", 0, "one saved version; the default is each version")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || (*state != "" && !slices.Contains(commentStates, *state)) || *version < 0 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	page, err := d.ArtifactComments(ctx, pos[0], *state, *version)
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(page)
+	}
+	if len(page.Comments) == 0 {
+		_, err = fmt.Fprintln(c.out, "No comments.")
+		return err
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSTATE\tVERSION\tPLACE\tAUTHOR\tTEXT")
+	for _, root := range page.Comments {
+		if root.ParentID == "" {
+			fmt.Fprintf(tw, "%s\t%s\tv%d\t%s\t%s\t%s\n", root.ID, root.State, root.Version, commentPlace(root.Anchor), root.Author, wire.ClipWithEllipsis(root.Text, 80))
+		}
+		for _, reply := range page.Comments {
+			if reply.ParentID == root.ID {
+				fmt.Fprintf(tw, "  %s\t%s\t\t\t%s\t%s\n", reply.ID, reply.State, reply.Author, wire.ClipWithEllipsis(reply.Text, 80))
+			}
+		}
+	}
+	return tw.Flush()
+}
+
+// commentPlace names the place of an anchor for a person, as the tray does.
+func commentPlace(a artifacts.Anchor) string {
+	switch {
+	case a.Quote != "":
+		return "Text · “" + a.Quote + "”"
+	case a.Element != nil:
+		if a.Element.Text != "" {
+			return fmt.Sprintf("Element · %s “%s”", cmp.Or(a.Element.Tag, a.Element.OID), a.Element.Text)
+		}
+		return "Element · " + cmp.Or(a.Element.Tag, a.Element.OID, a.Element.ID)
+	case a.Block != "":
+		return "Block · " + a.Block
+	case a.Board != "":
+		return "Board · " + a.Board
+	}
+	return "Comment"
+}
+
+// artifactCommentAdd runs `oversire artifact comment add <id|name> --oid O "<text>" [--version N] [--json]`. An
+// agent writes an open comment; a person writes a pending one.
+func (c *cli) artifactCommentAdd(ctx context.Context, args []string) error {
+	f := c.newAppFlags("artifact comment add")
+	version := f.fs.Int("version", 0, "the saved version of the comment; the default is the latest")
+	oid := f.fs.String("oid", "", "the data-oid of the element that the comment is on")
+	board := f.fs.String("board", "", "a board of a canvas, in place of --oid")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 2 || *version < 0 || (*oid == "") == (*board == "") {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.agent = f.agent()
+	com, err := d.ArtifactCommentAdd(ctx, pos[0], wire.ArtifactCommentNew{Version: *version, Board: *board, OID: *oid, Text: pos[1]})
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(com)
+	}
+	_, err = fmt.Fprintf(c.out, "Added %s (%s) on %s v%d.\n", com.ID, com.State, com.ArtifactID, com.Version)
+	return err
+}
+
+// artifactCommentReply runs `oversire artifact comment reply <c> "<text>" [--addressed vN] [--json]`: the answer of
+// the agent to the thread c. --addressed takes v5 or 5.
+func (c *cli) artifactCommentReply(ctx context.Context, args []string) error {
+	f := c.newAppFlags("artifact comment reply")
+	addressed := f.fs.String("addressed", "", "the version with the change that the answer names: v5 or 5")
+	pos, err := f.parse(args)
+	n := 0
+	if err == nil && *addressed != "" {
+		n, err = artifactVersion(*addressed)
+	}
+	if err != nil || len(pos) != 2 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.agent = f.agent()
+	com, err := d.ArtifactCommentReply(ctx, pos[0], wire.ArtifactCommentReply{Text: pos[1], Addressed: n})
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(com)
+	}
+	line := fmt.Sprintf("Answered %s with %s", com.ParentID, com.ID)
+	if n > 0 {
+		line += fmt.Sprintf(" (addressed in v%d)", n)
+	}
+	_, err = fmt.Fprintln(c.out, line+".")
+	return err
+}
+
+// artifactCommentResolve runs `oversire artifact comment resolve <c> [--json]`. Only a person resolves a thread: the
+// daemon answers 403 to an agent, and the command exits 1.
+func (c *cli) artifactCommentResolve(ctx context.Context, args []string) error {
+	f := c.newAppFlags("artifact comment resolve")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 {
+		return f.usage(artifactUsage, err)
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	d.agent = f.agent()
+	com, err := d.ArtifactCommentResolve(ctx, pos[0])
+	if err != nil {
+		return artifactErr(err)
+	}
+	if *f.json {
+		return c.ciJSON(com)
+	}
+	_, err = fmt.Fprintf(c.out, "Resolved %s on %s v%d.\n", com.ID, com.ArtifactID, com.Version)
+	return err
 }
 
 // artifactSession runs `oversire artifact session <id|name> [--here | --set S | --clear] [--json]`.
@@ -1445,6 +1630,45 @@ func (d daemonClient) SetArtifactSession(ctx context.Context, ref string, in wir
 	var page wire.ArtifactSessionPage
 	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/session", in, &page)
 	return page, err
+}
+
+// ArtifactComments gets GET /v1/artifacts/{id}/comments. A state and a version filter the comments; empty takes all.
+func (d daemonClient) ArtifactComments(ctx context.Context, ref, state string, version int) (artifacts.CommentsListResult, error) {
+	q := url.Values{}
+	if state != "" {
+		q.Set("state", state)
+	}
+	if version > 0 {
+		q.Set("version", strconv.Itoa(version))
+	}
+	path := "/v1/artifacts/" + url.PathEscape(ref) + "/comments"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out artifacts.CommentsListResult
+	err := d.call(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// ArtifactCommentAdd posts POST /v1/artifacts/{id}/comments.
+func (d daemonClient) ArtifactCommentAdd(ctx context.Context, ref string, in wire.ArtifactCommentNew) (artifacts.Comment, error) {
+	var com artifacts.Comment
+	err := d.call(ctx, http.MethodPost, "/v1/artifacts/"+url.PathEscape(ref)+"/comments", in, &com)
+	return com, err
+}
+
+// ArtifactCommentReply posts POST /v1/artifact-comments/{comment}/reply.
+func (d daemonClient) ArtifactCommentReply(ctx context.Context, comment string, in wire.ArtifactCommentReply) (artifacts.Comment, error) {
+	var com artifacts.Comment
+	err := d.call(ctx, http.MethodPost, "/v1/artifact-comments/"+url.PathEscape(comment)+"/reply", in, &com)
+	return com, err
+}
+
+// ArtifactCommentResolve posts POST /v1/artifact-comments/{comment}/resolve.
+func (d daemonClient) ArtifactCommentResolve(ctx context.Context, comment string) (artifacts.Comment, error) {
+	var com artifacts.Comment
+	err := d.call(ctx, http.MethodPost, "/v1/artifact-comments/"+url.PathEscape(comment)+"/resolve", nil, &com)
+	return com, err
 }
 
 // ArtifactInstall posts POST /v1/artifacts/{id}/systems. id and in.System are ids.

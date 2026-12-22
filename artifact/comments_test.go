@@ -1,0 +1,354 @@
+package artifact
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/trebi-ai/trebi-artifacts"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+// agent is an agent that answers a comment from the CLI.
+var agent = Actor{Type: wire.ActorAgent, Name: "claude", Via: "cli"}
+
+// cta is the anchor of the comment tests: the element with the data-oid cta-start.
+var cta = artifacts.Anchor{Element: &artifacts.ElementAnchor{OID: "cta-start", Tag: "button", Text: "Get started"}}
+
+// review is the artifact of the store tests.
+const review = "ui-preview-7k2q"
+
+// openComments opens a comment store under root. It closes at the end of the test.
+func openComments(t *testing.T, root string) *CommentStore {
+	t.Helper()
+	c, err := OpenCommentStore(root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// commentStore opens a comment store in a temporary folder.
+func commentStore(t *testing.T) *CommentStore {
+	t.Helper()
+	return openComments(t, t.TempDir())
+}
+
+// writeComment keeps a pending comment of a person on v1 of the artifact id.
+func writeComment(t *testing.T, c *CommentStore, id, text string) artifacts.Comment {
+	t.Helper()
+	com, err := c.New(context.Background(), id, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: text}, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return com
+}
+
+// listComments gives each comment of the artifact id.
+func listComments(t *testing.T, c *CommentStore, id string) []artifacts.Comment {
+	t.Helper()
+	list, err := c.List(context.Background(), id, 0, artifacts.CommentsListArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// TestCommentStorePending: a person writes a pending comment and an agent an open one, each with
+// its author. The file keeps them, so a new store reads them.
+func TestCommentStorePending(t *testing.T) {
+	root := t.TempDir()
+	c := openComments(t, root)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		by    Actor
+		id    string
+		state artifacts.CommentState
+		kind  string
+	}{
+		{"person", human, "c1", artifacts.CommentPending, artifacts.AuthorUser},
+		{"agent", agent, "c2", artifacts.CommentOpen, artifacts.AuthorAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			com, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "  Too close to the form. "}, tc.by)
+			if err != nil || com.ID != tc.id || com.ArtifactID != review || com.Version != 1 || com.State != tc.state || com.AuthorKind != tc.kind ||
+				com.Author != tc.by.Name || com.Revision != 1 || com.Text != "Too close to the form." || com.Anchor.Element == nil || com.Anchor.Element.OID != "cta-start" ||
+				!com.CreatedAt.Equal(com.UpdatedAt) {
+				t.Fatalf("%+v %v", com, err)
+			}
+		})
+	}
+	// A new store reads the file, with the times to the millisecond.
+	again := openComments(t, root)
+	first, _ := c.Get(ctx, "c1")
+	got, err := again.Get(ctx, "c1")
+	if err != nil || got.Text != first.Text || got.State != artifacts.CommentPending || !got.CreatedAt.Equal(first.CreatedAt.Truncate(time.Millisecond)) || c.Count(review) != 1 {
+		t.Fatalf("%+v %v count %d", got, err, c.Count(review))
+	}
+	// The bridge add of a doc writes a pending comment of the owner of this Mac.
+	doc, err := again.Add(ctx, "notes-7k2q", 3, artifacts.CommentsAddArgs{Anchor: artifacts.Anchor{Block: "b1"}, Text: "A note."})
+	if err != nil || doc.State != artifacts.CommentPending || doc.AuthorKind != artifacts.AuthorUser || doc.Version != 3 || doc.Author != again.owner {
+		t.Fatalf("%+v %v", doc, err)
+	}
+}
+
+// TestCommentStoreEditDelete: a person edits and deletes a pending comment. An open comment
+// changes no more.
+func TestCommentStoreEditDelete(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	writeComment(t, c, review, "First")
+	if _, err := c.Edit(ctx, "c1", "First, please move it."); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(ctx, "c1"); got.Text != "First, please move it." || got.Revision != 2 {
+		t.Fatalf("%+v", got)
+	}
+	writeComment(t, c, review, "Second")
+	if err := c.Delete(ctx, "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(ctx, "c2"); !server.NotFound.Of(err) {
+		t.Fatalf("the deleted comment is still there: %v", err)
+	}
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func() error{
+		"edit":   func() error { _, err := c.Edit(ctx, "c1", "Late"); return err },
+		"delete": func() error { return c.Delete(ctx, "c1") },
+	} {
+		if err := change(); !server.Conflict.Of(err) {
+			t.Errorf("the %s of an open comment gave %v", name, err)
+		}
+	}
+	if _, err := c.Edit(ctx, "c9", "x"); !server.NotFound.Of(err) {
+		t.Errorf("an unknown comment gave %v", err)
+	}
+}
+
+// TestCommentStoreSubmit: the pending comments of a version make one batch and become open. A
+// comment of another version stays pending. With no pending comment, the submit is invalid.
+func TestCommentStoreSubmit(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	writeComment(t, c, review, "One")
+	writeComment(t, c, review, "Two")
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 2, Anchor: cta, Text: "Other version"}, human); err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1, Note: " Please look. "}, human)
+	if err != nil || b.ID != "b1" || b.ArtifactID != review || b.Version != 1 || b.Note != "Please look." || b.Author != human.Name ||
+		!reflect.DeepEqual(b.Comments, []string{"c1", "c2"}) {
+		t.Fatalf("%+v %v", b, err)
+	}
+	for i, com := range listComments(t, c, review) {
+		// The comment of v2 (the third) stays pending with no batch.
+		want, rev, batch := artifacts.CommentOpen, int64(2), "b1"
+		if i == 2 {
+			want, rev, batch = artifacts.CommentPending, 1, ""
+		}
+		if com.State != want || com.Revision != rev || com.Batch != batch {
+			t.Fatalf("%+v", com)
+		}
+	}
+	if got, err := c.Batch(ctx, "b1"); err != nil || got.ID != "b1" || got.Note != b.Note || got.Author != b.Author || !reflect.DeepEqual(got.Comments, b.Comments) {
+		t.Fatalf("batch %+v %v", got, err)
+	}
+	if _, err := c.Batch(ctx, "b9"); !server.NotFound.Of(err) {
+		t.Errorf("an unknown batch gave %v", err)
+	}
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); !server.Invalid.Of(err) || err.Error() != "No pending comments." {
+		t.Fatalf("the second submit gave %v", err)
+	}
+	for name, in := range map[string]artifacts.CommentSubmitArgs{
+		"no version": {Note: "x"},
+		"long note":  {Version: 2, Note: strings.Repeat("é", MaxCommentText+1)},
+	} {
+		if _, err := c.Submit(ctx, review, in, human); !server.Invalid.Of(err) {
+			t.Errorf("%s gave %v", name, err)
+		}
+	}
+	// The comment of v2 makes the second batch.
+	if b, err = c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 2}, human); err != nil || b.ID != "b2" || !reflect.DeepEqual(b.Comments, []string{"c3"}) {
+		t.Fatalf("%+v %v", b, err)
+	}
+}
+
+// fakeBatches is the batch sink of ticket D in a test.
+type fakeBatches struct{ got []artifacts.Batch }
+
+func (f *fakeBatches) BatchSubmitted(_ context.Context, b artifacts.Batch) { f.got = append(f.got, b) }
+
+// TestCommentStoreReply: the answer of an agent is open, and it sets the root to addressed with
+// the version it names. The answer of a person is pending; its submit sets an addressed root
+// open again. A pending thread and a resolved thread take no reply.
+func TestCommentStoreReply(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	writeComment(t, c, review, "Too close.")
+	if _, err := c.Reply(ctx, "c1", "Done", 2, agent); !server.Conflict.Of(err) {
+		t.Fatalf("a reply to a pending thread gave %v", err)
+	}
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := c.Reply(ctx, "c1", "Moved it.", 2, agent)
+	if err != nil || reply.ID != "c2" || reply.ParentID != "c1" || reply.Version != 1 || reply.State != artifacts.CommentOpen || reply.AuthorKind != artifacts.AuthorAgent ||
+		reply.Author != agent.Name || reply.Addressed != 2 || reply.Anchor.Element == nil || reply.Anchor.Element.OID != "cta-start" {
+		t.Fatalf("%+v %v", reply, err)
+	}
+	if got, _ := c.Get(ctx, "c1"); got.State != artifacts.CommentAddressed || got.Addressed != 2 || got.Revision != 3 {
+		t.Fatalf("the root is not addressed: %+v", got)
+	}
+	late, err := c.Reply(ctx, "c1", "Thanks. One more thing.", 0, human)
+	if err != nil || late.ID != "c3" || late.State != artifacts.CommentPending || late.AuthorKind != artifacts.AuthorUser || late.Addressed != 0 {
+		t.Fatalf("%+v %v", late, err)
+	}
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(ctx, "c1"); got.State != artifacts.CommentOpen || got.Revision != 4 || got.Addressed != 2 {
+		t.Fatalf("the root is not open again: %+v", got)
+	}
+	if _, err := c.Reply(ctx, "c1", "  ", 0, agent); !server.Invalid.Of(err) {
+		t.Errorf("an empty reply gave %v", err)
+	}
+	if _, err := c.Reply(ctx, "c9", "x", 0, agent); !server.NotFound.Of(err) {
+		t.Errorf("an unknown comment gave %v", err)
+	}
+	if _, err := c.Resolve(ctx, "c1", human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Reply(ctx, "c1", "Late", 0, agent); !server.Conflict.Of(err) {
+		t.Errorf("a reply to a resolved thread gave %v", err)
+	}
+}
+
+// TestCommentStoreResolve: a root resolves once. A reply and a pending comment are refused.
+func TestCommentStoreResolve(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	writeComment(t, c, review, "One")
+	if _, err := c.Resolve(ctx, "c1", human); !server.Conflict.Of(err) {
+		t.Fatalf("the resolve of a pending comment gave %v", err)
+	}
+	if _, err := c.Submit(ctx, review, artifacts.CommentSubmitArgs{Version: 1}, human); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Reply(ctx, "c1", "Done", 0, agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Resolve(ctx, "c2", human); !server.Conflict.Of(err) {
+		t.Fatalf("the resolve of a reply gave %v", err)
+	}
+	root, err := c.Resolve(ctx, "c1", human)
+	if err != nil || root.ID != "c1" || root.State != artifacts.CommentResolved || root.Revision != 3 {
+		t.Fatalf("%+v %v", root, err)
+	}
+	if _, err := c.Resolve(ctx, "c1", human); !server.Conflict.Of(err) {
+		t.Errorf("the second resolve gave %v", err)
+	}
+	if _, err := c.Resolve(ctx, "c9", human); !server.NotFound.Of(err) {
+		t.Errorf("an unknown comment gave %v", err)
+	}
+}
+
+// TestCommentStoreLimits: a comment with no text, a text over the limit, a comment with no
+// place and a place over the limit are invalid. So is the 101st pending comment. An open comment
+// of an agent does not count.
+func TestCommentStoreLimits(t *testing.T) {
+	c := commentStore(t)
+	ctx := context.Background()
+	for name, in := range map[string]artifacts.CommentNewArgs{
+		"empty text": {Version: 1, Anchor: cta, Text: " \n "},
+		"long text":  {Version: 1, Anchor: cta, Text: strings.Repeat("é", MaxCommentText+1)},
+		"no place":   {Version: 1, Text: "Where?"},
+		"big place":  {Version: 1, Anchor: artifacts.Anchor{Block: strings.Repeat("a", MaxAnchorBytes+1)}, Text: "Here"},
+	} {
+		if _, err := c.New(ctx, review, in, human); !server.Invalid.Of(err) {
+			t.Errorf("%s gave %v", name, err)
+		}
+	}
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, ParentID: "c7", Text: "A reply"}, human); !server.NotFound.Of(err) {
+		t.Errorf("a reply to an unknown comment gave %v", err)
+	}
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "A question"}, agent); err != nil {
+		t.Fatal(err)
+	}
+	for range MaxPending {
+		writeComment(t, c, review, "Pending")
+	}
+	if _, err := c.New(ctx, review, artifacts.CommentNewArgs{Version: 1, Anchor: cta, Text: "One more"}, human); !server.Invalid.Of(err) || !strings.Contains(err.Error(), "100") {
+		t.Fatalf("the 101st pending comment gave %v", err)
+	}
+}
+
+// TestCommentStoreImportJSON: the file of the old store moves into the store one time. Open and
+// sent become open, and a reply points at the new id of its root. The file is renamed. A file
+// that does not decode stays, and gives an error.
+func TestCommentStoreImportJSON(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "comments.json")
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	com := func(id, state string) artifacts.Comment {
+		return artifacts.Comment{ID: id, ArtifactID: review, Version: 1, Anchor: cta, AuthorKind: artifacts.AuthorUser, Author: "you", State: artifacts.CommentState(state), Revision: 1, CreatedAt: at, UpdatedAt: at}
+	}
+	c1, c2, c3 := com("c1", "open"), com("c2", "sent"), com("c3", "resolved")
+	c1.Text, c2.Text, c3.Text = "First", "Second", "Third"
+	c4 := com("c4", "open")
+	c4.ParentID, c4.Text, c4.Anchor = "c3", "A reply", artifacts.Anchor{}
+	other := com("c9", "open")
+	other.ArtifactID, other.Text, other.Anchor = "aaa-1111", "Other artifact", artifacts.Anchor{}
+	raw, err := json.Marshal(map[string][]artifacts.Comment{"aaa-1111": {other}, review: {c1, c2, c3, c4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := openComments(t, root)
+	if n, err := c.ImportJSON(path); err != nil || n != 5 {
+		t.Fatalf("%d %v", n, err)
+	}
+	// The comments of aaa-1111 come first, so the ids of the review move by one.
+	list := listComments(t, c, review)
+	if len(list) != 4 || list[0].ID != "c2" || list[0].Text != "First" || list[0].State != artifacts.CommentOpen || !list[0].CreatedAt.Equal(at) ||
+		list[0].Anchor.Element == nil || list[0].Anchor.Element.OID != "cta-start" || list[1].State != artifacts.CommentOpen ||
+		list[2].ID != "c4" || list[2].State != artifacts.CommentResolved || list[3].ID != "c5" || list[3].ParentID != "c4" || c.Count(review) != 3 {
+		t.Fatalf("%+v count %d", list, c.Count(review))
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the old file stays: %v", err)
+	}
+	if _, err := os.Stat(path + ".imported"); err != nil {
+		t.Errorf("the renamed file is not there: %v", err)
+	}
+	if n, err := c.ImportJSON(path); err != nil || n != 0 {
+		t.Errorf("the second import gave %d %v", n, err)
+	}
+	// A file that does not decode stays, and gives an error. A missing file imports 0.
+	bad := filepath.Join(t.TempDir(), "comments.json")
+	if err := os.WriteFile(bad, []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other2 := openComments(t, t.TempDir())
+	if n, err := other2.ImportJSON(bad); err == nil || n != 0 {
+		t.Errorf("a bad file gave %d %v", n, err)
+	}
+	if _, err := os.Stat(bad); err != nil {
+		t.Errorf("the bad file is gone: %v", err)
+	}
+	if n, err := other2.ImportJSON(filepath.Join(t.TempDir(), "comments.json")); err != nil || n != 0 {
+		t.Errorf("a missing file gave %d %v", n, err)
+	}
+}

@@ -367,6 +367,10 @@ type hostCfg struct {
 		URL     string   `json:"url"`
 		Formats []string `json:"formats"`
 	} `json:"export"`
+	Comments *struct {
+		URL     string `json:"url"`
+		Version int    `json:"version"`
+	} `json:"comments"`
 }
 
 // hostConfig reads the config of the host page in body.

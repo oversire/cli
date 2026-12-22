@@ -115,7 +115,7 @@ type env struct {
 	app      *fakeApp
 	events   *fakeEvents
 	frames   *fakeFrames
-	comments *Comments
+	comments *CommentStore
 }
 
 const webBase = "http://127.0.0.1:7690"
@@ -140,7 +140,12 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 			t.Errorf("the daemon would drop these rows: %v", bad)
 		}
 	})
-	e.comments = NewComments(filepath.Join(root, "comments.json"), func(id string, count int) { e.svc.CommentAdded(id, count) })
+	var err error
+	e.comments, err = OpenCommentStore(root, nil, func(ch CommentChange) { e.svc.CommentChanged(ch) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.comments.Close() })
 	shares, err := NewShareBook(filepath.Join(root, "shares.json"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +167,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: fakeSender{}})
+		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: fakeSender{}, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,32 +625,6 @@ func TestTargetsPushNeedsAnApp(t *testing.T) {
 	}
 }
 
-func TestCommentsCountOnRow(t *testing.T) {
-	e := newEnv(t, 0)
-	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
-	id := e.svc.List(Filter{}).Artifacts[0].ID
-	for _, text := range []string{"First", "Second"} {
-		if _, err := e.comments.Add(context.Background(), id, 1, artifacts.CommentsAddArgs{Text: text}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if row := e.svc.List(Filter{}).Artifacts[0]; row.Comments != 2 {
-		t.Fatalf("row %+v", row)
-	}
-	if rows := e.events.of("artifact.commented"); len(rows) != 2 || rows[1].ActorType != wire.ActorHuman || !strings.Contains(string(rows[1].Payload), `"count":2`) {
-		t.Fatalf("commented %+v", rows)
-	}
-	list, err := e.comments.List(context.Background(), id, 0, artifacts.CommentsListArgs{})
-	if err != nil || len(list) != 2 || e.comments.Count(id) != 2 {
-		t.Fatalf("%v %d", err, len(list))
-	}
-	// The file holds the comments, so a new daemon reads them.
-	again := NewComments(filepath.Join(e.root, "comments.json"), nil)
-	if again.Count(id) != 2 {
-		t.Fatal("the comments file lost the comments")
-	}
-}
-
 func TestPublishAgain(t *testing.T) {
 	e := newEnv(t, 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}})
@@ -675,7 +654,9 @@ func TestRoutes(t *testing.T) {
 		"POST /v1/artifacts/{id}/publish": server.Member, "POST /v1/artifacts/{id}/snapshot": server.Member, "POST /v1/artifacts/{id}/export": server.Member,
 		"POST /v1/artifacts/{id}/shares": server.Member, "GET /v1/artifacts/{id}/shares": server.Member,
 		"POST /v1/artifacts/{id}/shares/{share}/revoke": server.Member,
-		"GET /v1/artifact-targets":                      server.Member, "PUT /v1/artifact-targets": server.Member,
+		"GET /v1/artifacts/{id}/comments":               server.Member, "POST /v1/artifacts/{id}/comments": server.Member,
+		"POST /v1/artifact-comments/{comment}/reply": server.Member, "POST /v1/artifact-comments/{comment}/resolve": server.Member,
+		"GET /v1/artifact-targets": server.Member, "PUT /v1/artifact-targets": server.Member,
 		"POST /v1/artifacts/move":      server.Member,
 		"POST /v1/artifacts/pull":      server.HostOnly,
 		"POST /v1/artifacts/{id}/link": server.LoopbackOnly, "GET /v1/artifacts/pending": server.HostOnly,

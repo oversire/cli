@@ -70,6 +70,11 @@ type Deps struct {
 	// give the state of the link of an artifact. Nil makes each link broken.
 	Sessions Sessions
 	Sender   Sender
+	// Comments is the comment store of the daemon. NewService imports the comments file of the
+	// old store into it.
+	Comments *CommentStore
+	// Batches takes each batch that a submit makes. Nil keeps the batch in the store.
+	Batches BatchSink
 }
 
 // Service keeps the artifacts of the daemon and publishes them to This Mac.
@@ -92,6 +97,9 @@ type Service struct {
 	hubs        *liveHubs
 	sums        *treeSums
 	links       *sessionLinks
+	comments    *CommentStore
+	batches     BatchSink
+	commentHub  *commentHub
 
 	loopback    string
 	renderer    artifacts.Renderer
@@ -118,6 +126,13 @@ func NewService(d Deps) (*Service, error) {
 	if rep.Moved > 0 {
 		log.Printf("artifact: moved %d records of the v1 book to the v2 book", rep.Moved)
 	}
+	// The migration re-keys the comments file, so the import reads it after the migration. A
+	// file that does not decode stays, and the daemon starts.
+	if n, err := d.Comments.ImportJSON(filepath.Join(d.Root, "comments.json")); err != nil {
+		log.Printf("artifact: the comments file %s stays: %v", filepath.Join(d.Root, "comments.json"), err)
+	} else if n > 0 {
+		log.Printf("artifact: moved %d comments of comments.json to comments.db", n)
+	}
 	book, err := OpenBook(filepath.Join(d.Root, "records.json"))
 	if err != nil {
 		return nil, err
@@ -136,6 +151,7 @@ func NewService(d Deps) (*Service, error) {
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
+		comments: d.Comments, batches: d.Batches, commentHub: newCommentHub(),
 		targets:  wire.ArtifactTargets{Projects: map[string]string{}},
 		loopback: d.Loopback, renderer: d.Renderer, findBrowser: d.FindBrowser, renderSlot: make(chan struct{}, 1),
 		renderWait: d.RenderWait,
@@ -635,27 +651,128 @@ func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 	return os.WriteFile(s.targetsPath, raw, 0o600)
 }
 
-// CommentAdded keeps the new count of the comments of an artifact and writes the event.
-func (s *Service) CommentAdded(id string, count int) {
-	rec, ok := s.book.Get(id)
+// Comments gives the comments of an artifact (an id or a unique name), of one version with
+// version 1 or more, and in one state. Errors: NotFound for an unknown artifact or version.
+func (s *Service) Comments(ref string, state artifacts.CommentState, version int) (artifacts.CommentsListResult, error) {
+	rec, ok := s.book.Resolve(ref)
+	if !ok {
+		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+	}
+	if version != 0 && !hasVersion(rec, version) {
+		return artifacts.CommentsListResult{}, server.Refuse(server.NotFound, "No version %d of %s.", version, rec.Name)
+	}
+	list, err := s.comments.List(context.Background(), rec.ID, version, artifacts.CommentsListArgs{State: state})
+	return artifacts.CommentsListResult{Comments: list}, err
+}
+
+// AddComment keeps a comment on a saved version of the artifact, or a reply. With no version, the
+// comment goes on the newest saved version. A top-level comment on a board names a board of the
+// canvas of that version.
+// Errors: NotFound for an unknown artifact or version; Invalid when the artifact has no version,
+// or the version has no such board; then the errors of CommentStore.New.
+func (s *Service) AddComment(ctx context.Context, ref string, in artifacts.CommentNewArgs, actor Actor) (artifacts.Comment, error) {
+	rec, ok := s.book.Resolve(ref)
+	if !ok {
+		return artifacts.Comment{}, server.Refuse(server.NotFound, "No artifact %s.", ref)
+	}
+	if in.Version == 0 {
+		if in.Version = latestVersion(rec); in.Version == 0 {
+			return artifacts.Comment{}, server.Refuse(server.Invalid, "Save a version of %s first.", rec.Name)
+		}
+	}
+	if !hasVersion(rec, in.Version) {
+		return artifacts.Comment{}, server.Refuse(server.NotFound, "No version %d of %s.", in.Version, rec.Name)
+	}
+	if board := in.Anchor.Board; in.ParentID == "" && board != "" && !s.hasBoard(rec, in.Version, board) {
+		return artifacts.Comment{}, server.Refuse(server.Invalid, "%s is not a board of %s v%d.", board, rec.Name, in.Version)
+	}
+	return s.comments.New(ctx, rec.ID, in, actor)
+}
+
+// hasBoard tells if board is a board of the canvas of version n of the artifact.
+func (s *Service) hasBoard(rec Record, n int, board string) bool {
+	fsys := s.bundleFS(rec, n, false)
+	if fsys == nil {
+		return false
+	}
+	raw, err := fs.ReadFile(fsys, "canvas.json")
+	var canvas struct {
+		Boards map[string]json.RawMessage `json:"boards"`
+	}
+	return err == nil && json.Unmarshal(raw, &canvas) == nil && canvas.Boards[board] != nil
+}
+
+// ReplyComment keeps the answer to the thread of a comment. Addressed names a saved version of
+// the artifact of the comment.
+// Errors: NotFound for an unknown comment or version; then the errors of CommentStore.Reply.
+func (s *Service) ReplyComment(ctx context.Context, comment string, in wire.ArtifactCommentReply, actor Actor) (artifacts.Comment, error) {
+	if in.Addressed != 0 {
+		root, err := s.comments.Get(ctx, comment)
+		if err != nil {
+			return artifacts.Comment{}, err
+		}
+		rec, ok := s.book.Get(root.ArtifactID)
+		if !ok || !hasVersion(rec, in.Addressed) {
+			return artifacts.Comment{}, server.Refuse(server.NotFound, "No version %d of %s.", in.Addressed, rec.Name)
+		}
+	}
+	return s.comments.Reply(ctx, comment, in.Text, in.Addressed, actor)
+}
+
+// CommentChanged keeps a change of the comment store after its commit: the count of the row, the
+// event of the change, the stream of the tray, the batch sink and the frame to the app. The
+// summary and the payload hold no text of a comment. An edit and a delete write no event. The
+// answer of a person to a thread writes the event of its add.
+func (s *Service) CommentChanged(ch CommentChange) {
+	rec, ok := s.book.Get(ch.ArtifactID)
 	if !ok {
 		return
 	}
-	now := s.now().UTC()
-	rec.Comments = count
-	rec.UpdatedAt = now
+	defer s.commentHub.publish(rec.ID, artifacts.CommentChange{ArtifactID: rec.ID, Comment: ch.Comment.ID, State: ch.Comment.State, Revision: ch.Comment.Revision})
+	if ch.Op == opEdited || ch.Op == opDeleted {
+		return
+	}
+	rec.Comments, rec.UpdatedAt = s.comments.Count(rec.ID), s.now().UTC()
 	if err := s.book.Put(rec); err != nil {
 		return
 	}
-	latest := 0
-	for _, v := range rec.Versions {
-		if v.N > latest {
-			latest = v.N
-		}
+	ctx, com, name, item := context.Background(), ch.Comment, rec.Name, eventItem(rec)
+	write := func(kind, summary string, payload map[string]any) {
+		s.event(ctx, rec, wire.ArtifactPut{}, kind, ch.Actor.Type, ch.Actor.Name, ch.Actor.Via, summary, payload)
 	}
-	s.event(context.Background(), rec, wire.ArtifactPut{}, "artifact.commented", wire.ActorHuman, "you", "web",
-		fmt.Sprintf("Commented %s v%d of %s (%d comments)", rec.Name, latest, firstTicket(rec), count),
-		map[string]any{"id": rec.ID, "name": rec.Name, "version": latest, "target": rec.Target, "tier": rec.Tier, "count": count})
+	switch ch.Op {
+	case opAdded:
+		payload := map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID, "anchor": com.Anchor.Kind(), "state": com.State}
+		what := "comment"
+		if com.ParentID != "" {
+			payload["parent"], what = com.ParentID, "reply"
+		}
+		write(wire.KindArtifactCommentAdded, fmt.Sprintf("Added a %s (%s) on %s v%d of %s", what, com.Anchor.Kind(), name, com.Version, item), payload)
+	case opSubmitted:
+		b := ch.Batch
+		word := "comments"
+		if len(b.Comments) == 1 {
+			word = "comment"
+		}
+		write(wire.KindArtifactFeedbackSubmitted, fmt.Sprintf("Submitted %d %s on %s v%d of %s", len(b.Comments), word, name, b.Version, item),
+			map[string]any{"id": rec.ID, "name": name, "version": b.Version, "batch": b.ID, "count": len(b.Comments), "note": b.Note != ""})
+		if s.batches != nil {
+			s.batches.BatchSubmitted(ctx, *b)
+		}
+	case opReplied:
+		if com.AuthorKind != artifacts.AuthorAgent {
+			return
+		}
+		payload := map[string]any{"id": rec.ID, "name": name, "comment": com.ParentID, "reply": com.ID}
+		summary := fmt.Sprintf("Answered %s on %s of %s", com.ParentID, name, item)
+		if com.Addressed > 0 {
+			payload["addressed"], summary = com.Addressed, fmt.Sprintf("%s (addressed in v%d)", summary, com.Addressed)
+		}
+		write(wire.KindArtifactCommentReplied, summary, payload)
+	case opResolved:
+		write(wire.KindArtifactCommentResolved, fmt.Sprintf("Resolved %s on %s v%d of %s", com.ID, name, com.Version, item),
+			map[string]any{"id": rec.ID, "name": name, "version": com.Version, "comment": com.ID})
+	}
 	s.changed(rec)
 }
 
