@@ -7,6 +7,9 @@ A page is one HTML file that links `house.css`. The starter of `oversire artifac
 - Link the house style in the head: `<link rel="stylesheet" href="house.css">`.
 - Put the title in `<title>` and in one `<h1>`.
 - Start with the `[YOUR HEADLINE]` section. Replace the bracket with the real text, then add the sections that the subject needs.
+- Set `data-oid` on each element that a person can point at: sections, tables and figures. Use a short name that stays the same in each
+  version, for example `data-oid="headline"`. Then a comment follows the element to the next version, also after a redesign. Use each
+  name one time in a page.
 - Use the tokens of `house.css` for each color, font, size and gap. See `oversire artifact guide design`.
 - A page is for a report, a plan or a comparison. Do not use a page for a UI preview: use a canvas. See `oversire artifact guide canvas`.
 - Run `oversire artifact put <id>` to make the page a version. The check gives Tier A to a page with no script.

@@ -9,6 +9,7 @@ const INSTANCE = `${process.pid}-${Date.now()}`;
 const PENDING_MS = 10 * 60 * 1000;
 const MAX_BODY = 4096;
 const SHELL_TOOLS = new Set(["shell", "bash", "Bash"]);
+const PARKED = "Parked by pace";
 const MAX_DEPTH = 8;
 const MAX_CACHE = 128;
 
@@ -66,9 +67,10 @@ function send(payload) {
   queue = queue.then(() => call(payload)).catch(() => {});
 }
 
-// gate asks the Go gate about a shell call and throws its reason when it refuses.
+// gate asks the Go gate about each call and throws its reason when it refuses. A shell call needs a string
+// input.command. The pace gate refuses each kind of tool near the reserve of the account.
 async function gate(sessionID, cwd, tool, input, extra = {}) {
-  if (!SHELL_TOOLS.has(tool) || typeof input?.command !== "string") return;
+  if (SHELL_TOOLS.has(tool) && typeof input?.command !== "string") return;
   const reply = await call({
     hook_event_name: "PreToolUse",
     session_id: sessionID,
@@ -96,9 +98,12 @@ async function setup(ctx) {
   const parents = new Map();
   const roots = new Map();
   const refused = new Set();
+  // parks counts the park refusals of a session. At the third, the plugin stops the session.
+  const parks = new Map();
   const idle = new Set();
   const limited = new Set();
   const own = new Set();
+  const known = new Set(); // the root sessions that can take a feedback text
   let model = "";
   let provider = "";
   const baseDir = () => ctx.location?.directory || process.cwd();
@@ -118,8 +123,9 @@ async function setup(ctx) {
     tickTimer.unref?.();
   }
 
+  // The tick runs while a session is limited or a root session can take a feedback text.
   function stopTick() {
-    if (!tickTimer) return;
+    if (!tickTimer || limited.size > 0 || known.size > 0) return;
     clearInterval(tickTimer);
     tickTimer = null;
   }
@@ -132,7 +138,13 @@ async function setup(ctx) {
 
   function dropLimited(id) {
     limited.delete(id);
-    if (limited.size === 0) stopTick();
+    stopTick();
+  }
+
+  function know(id) {
+    if (!id || known.has(id)) return;
+    known.add(id);
+    startTick();
   }
 
   async function parentOf(id) {
@@ -192,6 +204,17 @@ async function setup(ctx) {
     return { type, message, status, body: body.slice(0, MAX_BODY) };
   }
 
+  // abort stops the turn of a parked session. The API names of OpenCode 1.x and 2.x differ, so a failure lets the refusals end the turn.
+  async function abort(sessionID) {
+    try {
+      if (typeof ctx.session?.abort === "function") {
+        await ctx.session.abort({ sessionID });
+        return;
+      }
+      await ctx.client?.session?.abort?.({ path: { id: sessionID } });
+    } catch {}
+  }
+
   async function promptSession(sessionID, text) {
     if (typeof ctx.session?.prompt === "function") {
       await ctx.session.prompt({ sessionID, text, delivery: "queue" });
@@ -208,9 +231,26 @@ async function setup(ctx) {
     throw new Error("no prompt API");
   }
 
+  // pullFeedback asks the daemon for a text of a session, prompts the session, then confirms.
+  async function pullFeedback(sessionID) {
+    const reply = await call({ hook_event_name: "FeedbackPending", session_id: sessionID, instance: INSTANCE });
+    const order = reply?.feedback;
+    if (!order?.batch) return;
+    let ok = true;
+    let error = "";
+    try {
+      await promptSession(order.sessionId || sessionID, order.text);
+    } catch (err) {
+      ok = false;
+      error = String(err?.message ?? err);
+    }
+    send({ hook_event_name: "FeedbackSettled", session_id: sessionID, batch: order.batch, ok, ...(error ? { error } : {}) });
+  }
+
+  // One pass asks each limited session, then each known session. Two passes never run at once.
   async function tick() {
     if (ticking) return;
-    if (limited.size === 0) {
+    if (limited.size === 0 && known.size === 0) {
       stopTick();
       return;
     }
@@ -244,10 +284,11 @@ async function setup(ctx) {
           ...(error ? { error } : {}),
         });
       }
+      for (const sessionID of [...known]) await pullFeedback(sessionID);
     } finally {
       ticking = false;
     }
-    if (limited.size === 0) stopTick();
+    stopTick();
   }
 
   async function refreshPending() {
@@ -263,8 +304,6 @@ async function setup(ctx) {
   const regs = await Promise.all([
     ctx.tool.hook("execute.before", async (c) => {
       const tool = typeof c.tool === "string" ? c.tool : c.tool?.id;
-      const shell = SHELL_TOOLS.has(tool);
-      if (!shell && tool !== "question") return;
       idle.delete(c.sessionID);
       let who;
       try {
@@ -273,10 +312,6 @@ async function setup(ctx) {
         who = { session_id: c.sessionID, agent_id: "" };
       }
       const cwd = c.input?.workdir || baseDir();
-      if (!shell) {
-        send(payload("PreToolUse", who, cwd, { tool_name: tool, tool_input: c.input, tool_use_id: c.id }));
-        return;
-      }
       try {
         await gate(who.session_id, cwd, tool, c.input, {
           ...(who.agent_id ? { agent_id: who.agent_id } : {}),
@@ -285,6 +320,12 @@ async function setup(ctx) {
         });
       } catch (err) {
         if (c.id) refused.add(c.id);
+        // The daemon interrupts a session of the oversire runtime. Each other OpenCode session stops here, one time.
+        if (String(err?.message ?? err).startsWith(PARKED)) {
+          const n = (parks.get(c.sessionID) || 0) + 1;
+          parks.set(c.sessionID, n);
+          if (n === 3 && !process.env.OVERSIRE_SESSION) await abort(c.sessionID);
+        }
         throw err;
       }
     }),
@@ -314,6 +355,8 @@ async function setup(ctx) {
         const who = await identify(p?.sessionID);
         if (who.agent_id) return;
         idle.delete(p.sessionID);
+        parks.delete(p.sessionID);
+        know(p.sessionID);
         if (own.delete(p.sessionID)) {
           // The resume prompt of the plugin keeps the limit plan.
         } else {
@@ -357,6 +400,7 @@ async function setup(ctx) {
       const parent = data.parentID ?? data.info?.parentID ?? "";
       remember(parents, id, parent);
       if (parent) return;
+      know(id);
       const who = await identify(id);
       send(payload("SessionStart", who, data.directory ?? data.info?.directory, { source: "startup" }));
       return;
@@ -369,6 +413,7 @@ async function setup(ctx) {
     }
     const who = await identify(id);
     const root = !who.agent_id;
+    if (root) know(id);
     switch (type) {
       case "permission.asked": {
         const tool = data.permission ?? data.action ?? "";
@@ -386,6 +431,8 @@ async function setup(ctx) {
         if (!root || idle.has(id)) return;
         idle.add(id);
         send(payload("Stop", who, "", { is_interrupt: type === "session.execution.interrupted" }));
+        // The turn ended: a feedback text goes in now, not at the next tick.
+        await pullFeedback(id);
         return;
       case "session.error":
       case "session.execution.failed":
@@ -412,6 +459,9 @@ async function setup(ctx) {
         }
         roots.delete(id);
         parents.delete(id);
+        parks.delete(id);
+        known.delete(id);
+        stopTick();
         return;
     }
   }

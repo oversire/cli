@@ -23,6 +23,7 @@
     "testsRun": 2,
     "testsFailed": 1,
     "ciRedirects": 1,
+    "paceRedirects": 2,
     "testsVerified": 1,
     "testsLocal": 2,
     "verifyBypasses": 1,

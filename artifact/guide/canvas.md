@@ -52,6 +52,23 @@ A canvas is a set of HTML boards on one surface, with notes between them. Use a 
 - Leave 120 px between the last line of the notes of a row and the next row.
 - Use one `title1` note for each row. Put it 56 px above the top of its row, so that a line at `"size": 28` ends
   before the boards.
+- Set `data-oid` on each element that a person can point at: buttons, inputs, cards, titles and images. Use a short name that
+  stays the same in each version, for example `data-oid="cta"`. Then a comment follows the element to the next version, also
+  after a redesign. Use each name one time in a board.
+
+Example of a board file:
+
+```html
+<!doctype html>
+<html lang="en">
+<head><link rel="stylesheet" href="house.css"></head>
+<body>
+	<h1 data-oid="headline">Cart</h1>
+	<label>Quantity <input data-oid="qty" type="number" value="1"></label>
+	<button data-oid="cta">Checkout</button>
+</body>
+</html>
+```
 
 ## Limits
 

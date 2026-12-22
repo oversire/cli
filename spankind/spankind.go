@@ -29,6 +29,9 @@ type Tools struct {
 // subagentTools start a subagent. agent-wire has no such list.
 var subagentTools = []string{"Task", "Agent"}
 
+// IsSubagentTool tells if the tool starts a subagent. The pace gate reads the same list as the span kinds.
+func IsSubagentTool(name string) bool { return slices.Contains(subagentTools, name) }
+
 // Tool puts a tool call into a kind. The name is the tool name, or the command head for a shell call.
 func (k Tools) Tool(harness, cwd, name string, input json.RawMessage) (wire.SpanKind, string, string) {
 	if r, ok := agentwire.Hooks(agentwire.Harness(harness)); ok {

@@ -74,10 +74,11 @@ type table struct {
 	timeout int // seconds
 }
 
-// place is where our handler is in the table. exe is the binary that it calls, or "".
+// place is where our handler is in the table. exe is the binary that it calls, or "". matcher is the tool name
+// pattern of the group of our handler, or "" for all tools.
 type place struct {
 	group, handler, version int
-	exe                     string
+	exe, matcher            string
 }
 
 func (t table) group(e hookEvent, cmd string) (json.RawMessage, error) {
@@ -183,7 +184,7 @@ func (t table) places(cfg []byte) (map[string]place, error) {
 				if v, ok := commandVersion(h.command); ok {
 					if _, dup := out[m.Key]; !dup {
 						exe, _ := commandExe(h.command)
-						out[m.Key] = place{gi, hi, v, exe}
+						out[m.Key] = place{gi, hi, v, exe, matcherOf(g)}
 					}
 				}
 			}
@@ -207,13 +208,14 @@ func (t table) exes(cfg []byte) []string {
 	return out
 }
 
-// state compares the places with the events. Codex adds the trust check.
+// state compares the places with the events: the version, and the matcher of the group. Codex adds the trust check.
+// A new matcher needs no new Version, so Codex keeps its trust.
 func (t table) state(p map[string]place) (installed bool, outdated bool) {
 	if len(p) == 0 {
 		return false, false
 	}
 	for _, e := range t.events {
-		if pl, ok := p[e.Name]; !ok || pl.version != Version {
+		if pl, ok := p[e.Name]; !ok || pl.version != Version || pl.matcher != e.Matcher {
 			return true, true
 		}
 	}
@@ -257,6 +259,15 @@ func groupsOf(raw json.RawMessage) ([]json.RawMessage, error) {
 	}
 	err := json.Unmarshal(raw, &groups)
 	return groups, err
+}
+
+// matcherOf gives the tool name pattern of a group, or "" when it has none.
+func matcherOf(group json.RawMessage) string {
+	var g struct {
+		Matcher string `json:"matcher"`
+	}
+	_ = json.Unmarshal(group, &g)
+	return g.Matcher
 }
 
 type handlerRef struct {

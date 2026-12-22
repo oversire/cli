@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/ciredirect"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
@@ -236,6 +237,10 @@ func (c *cli) hook(ctx context.Context, args []string) error {
 	}
 	h := hooks.NewHook("http://127.0.0.1:"+strconv.Itoa(port), spool)
 	h.Visor = visorHook(os.Getenv, home)
+	// The pace gate is first: a parked worker must see why it stops, whatever the CI and Verify switches say.
+	if data != "" {
+		h.Gates = append(h.Gates, hooks.NamedGate{Name: "pace", Gate: pace.NewGate(pace.GatePath(data), h.Clock)})
+	}
 	if ciOn {
 		h.Gates = append(h.Gates, hooks.NamedGate{Name: "ci", Gate: ciredirect.NewGate()})
 	}

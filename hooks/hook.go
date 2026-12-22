@@ -57,12 +57,24 @@ type Approver interface {
 	Approve(r ApprovalRequest) *wire.HookApproval
 }
 
-// Gate decides if a tool call is refused. ciredirect.Gate and verify.Gate implement it.
+// Gate decides if a tool call is refused. ciredirect.Gate, verify.Gate and pace.Gate implement it.
 type Gate interface {
 	Refuse(cwd, tool string, input json.RawMessage) (reason string, refused bool)
 }
 
-// NamedGate is a Gate with the name that the refusal carries ("ci" or "verify").
+// GateCall is the identity and the tool of one PreToolUse call.
+type GateCall struct {
+	Harness, Session, Agent, Cwd, Tool string
+	Input                              json.RawMessage
+	Env                                wire.HookEnv
+}
+
+// CallGate is a Gate that also needs the identity of the call. A Gate that is not a CallGate keeps Refuse.
+type CallGate interface {
+	RefuseCall(c GateCall) (reason string, refused bool)
+}
+
+// NamedGate is a Gate with the name that the refusal carries ("pace", "ci" or "verify").
 type NamedGate struct {
 	Name string
 	Gate Gate
@@ -141,30 +153,43 @@ func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Wri
 	}
 	event := readPayload(data).HookEventName
 	env := h.Env()
+	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	// A visor session reports to its visor, not to the book. In a terminal, the hooks give its state.
 	// An Orca pane reports to the book too: the watcher and the questions read it there.
-	// PaneSession goes only to the book: agent-visor would make a hook row for an unknown name.
-	if h.Visor != nil && event != PaneSession {
+	// PaneSession and the feedback calls go only to the book: agent-visor would make a hook row for an unknown name.
+	// The daemon counts the pace refusals of a visor session, so that one call goes to the book too.
+	paceRefusal := redirect == "pace" && env.OversireSession != ""
+	if h.Visor != nil && event != PaneSession && event != FeedbackPending && event != FeedbackSettled {
 		h.Visor.Forward(ctx, harness, data)
 		if env.PaneKey == "" {
+			if paceRefusal {
+				h.post(ctx, harness, call)
+			}
 			_, _ = out.Write(reply)
 			return
 		}
 	}
 	if env.OversireSession != "" {
+		if paceRefusal {
+			h.post(ctx, harness, call)
+		}
 		_, _ = out.Write(reply)
 		return
 	}
-	call := server.HookCall{Env: env, Payload: data, Redirected: redirect != "", Redirect: redirect, Approval: approval}
 	if known {
 		if a, ok := hs.(Asking); ok && a.Asks(event) {
-			if answer, ok := h.ask(ctx, harness, call); ok {
+			answer, ok, reached := h.ask(ctx, harness, call)
+			if ok {
 				_, _ = out.Write(append(answer, '\n'))
 				return
 			}
 			_, _ = out.Write(reply)
-			if event == "StopFailure" {
-				h.spool(harness, call)
+			if !reached {
+				switch event {
+				case LimitPending, LimitResume, FeedbackPending: // a poll asks again
+				default:
+					h.spool(harness, call)
+				}
 			}
 			return
 		}
@@ -183,7 +208,15 @@ func (h *Hook) reply(harness string, data []byte, valid bool) (out []byte, redir
 		if d, ok := hs.(Denying); ok && valid && len(h.Gates) > 0 {
 			if p := readPayload(data); p.HookEventName == "PreToolUse" {
 				for _, g := range h.Gates {
-					if reason, refused := g.Gate.Refuse(p.Cwd, p.ToolName, p.ToolInput); refused {
+					var reason string
+					var refused bool
+					if cg, ok := g.Gate.(CallGate); ok {
+						reason, refused = cg.RefuseCall(GateCall{Harness: harness, Session: p.SessionID, Agent: p.AgentID, Cwd: p.Cwd,
+							Tool: p.ToolName, Input: p.ToolInput, Env: h.Env()})
+					} else {
+						reason, refused = g.Gate.Refuse(p.Cwd, p.ToolName, p.ToolInput)
+					}
+					if refused {
 						return d.Deny(reason), g.Name, nil
 					}
 				}
@@ -245,37 +278,39 @@ func (h *Hook) post(ctx context.Context, harness string, call server.HookCall) b
 	return resp.StatusCode < 500
 }
 
-// ask posts the call and gives the compact body when the daemon answers 200 with one JSON object of at most 64 KiB.
-func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) ([]byte, bool) {
+// ask posts the call. reached is true when the daemon answered with a status below 500. ok is true when the answer
+// is 200 with one JSON object of at most 64 KiB: then ask gives its compact body.
+func (h *Hook) ask(ctx context.Context, harness string, call server.HookCall) (answer []byte, ok, reached bool) {
 	body, err := json.Marshal(call)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.URL+"/v1/hooks/"+harness, bytes.NewReader(body))
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	defer resp.Body.Close()
+	reached = resp.StatusCode < 500
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
 	if err != nil || resp.StatusCode != http.StatusOK || len(data) > 64<<10 {
-		return nil, false
+		return nil, false, reached
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, false
+		return nil, false, reached
 	}
 	var b bytes.Buffer
 	if json.Compact(&b, trimmed) != nil {
-		return nil, false
+		return nil, false, reached
 	}
-	return b.Bytes(), true
+	return b.Bytes(), true, true
 }
 
 func (h *Hook) spool(harness string, call server.HookCall) {

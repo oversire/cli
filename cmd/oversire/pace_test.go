@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,12 +18,15 @@ import (
 	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/wire"
 )
 
 func init() {
 	coverRoute("GET /v1/pace", "pace")
 	coverRoute("PUT /v1/pace/settings", "pace set")
+	coverRoute("POST /v1/pace/gate", "pace gate")
 }
 
 // paceDaemon serves the pace routes from the fixture page and keeps the settings and the calls.
@@ -33,6 +40,9 @@ type paceDaemon struct {
 	status   int // a forced status for each call
 	calls    []string
 	bodies   []string
+	// gate answers POST /v1/pace/gate: the answer n, else the last one.
+	gate  []wire.PaceGateAnswer
+	gates []wire.PaceGateRequest
 }
 
 func newPaceDaemon(t *testing.T) *paceDaemon {
@@ -70,6 +80,15 @@ func (d *paceDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(wire.AgentAccountsPage{Accounts: d.accounts, Acks: []wire.AgentAccountAck{}, Levels: wire.DefaultAgentLimitLevels, Home: "mbp"})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/pace":
 		json.NewEncoder(w).Encode(wire.PacePage{Settings: d.settings, Accounts: d.states, Home: "mbp", At: time.Date(2026, 12, 21, 9, 5, 30, 0, time.UTC)})
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/pace/gate":
+		var req wire.PaceGateRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		d.gates = append(d.gates, req)
+		if len(d.gate) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(d.gate[min(len(d.gates)-1, len(d.gate)-1)])
 	case r.Method == http.MethodPut && r.URL.Path == "/v1/pace/settings":
 		body, _ := io.ReadAll(r.Body)
 		d.bodies = append(d.bodies, string(body))
@@ -300,5 +319,177 @@ func TestPaceErrors(t *testing.T) {
 	}
 	if err := c.pace(context.Background(), nil); exitCode(err) != 3 {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// gateCLI is a CLI in a Claude session of a worktree group, on the fake daemon d that answers the gate with answers.
+func gateCLI(t *testing.T, answers ...wire.PaceGateAnswer) (*cli, *bytes.Buffer, *paceDaemon) {
+	t.Helper()
+	c, out, _ := testCLI(t, "")
+	d := newPaceDaemon(t)
+	d.gate = answers
+	fakeDaemon(t, c, d)
+	c.getenv = func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "abc123"
+		}
+		return ""
+	}
+	c.wd = filepath.Join(t.TempDir(), ".wt", "oversire-1068", "cli")
+	c.clock = func() time.Time { return time.Date(2026, 12, 22, 0, 30, 0, 0, time.UTC) }
+	c.zone = time.UTC
+	return c, out, d
+}
+
+func TestPaceGatePrintsGoAndRegistered(t *testing.T) {
+	onPace := wire.PaceGateAnswer{Verdict: wire.PaceGo, Account: "claude-x", Label: "claude:glm", UsedPercent: 52, LinePercent: 55, WakeBy: wire.WakeByDaemon,
+		Registered: &wire.PaceRegistration{Key: "OVERSIRE-1068", Harness: "claude", Session: "abc123", Kind: "session"}}
+	slow := wire.PaceGateAnswer{Verdict: wire.PaceGo, Slow: true, Account: "claude-x", Label: "claude:glm", UsedPercent: 76, ReservePercent: 20}
+	unknown := wire.PaceGateAnswer{Verdict: wire.PaceGo, Note: "The account of this session is not known. It is not paced."}
+	c, out, d := gateCLI(t, onPace, slow, unknown)
+	for _, want := range []string{
+		"● go · claude:glm 52% · line 55%\nregistered OVERSIRE-1068 → claude abc123\n",
+		"◐ go, slow · claude:glm 76% · your reserve starts at 80% · start no tests and no subagents\n",
+		"● go · The account of this session is not known. It is not paced.\n",
+	} {
+		out.Reset()
+		if err := c.pace(context.Background(), []string{"gate"}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Fatalf("got %q\nwant %q", out.String(), want)
+		}
+	}
+	if len(d.gates) != 3 || d.gates[0] != (wire.PaceGateRequest{Harness: "claude", Session: "abc123", Cwd: c.wd, Key: "oversire-1068"}) ||
+		d.calls[0] != "POST /v1/pace/gate" || d.calls[1] != "POST /v1/pace/gate" {
+		t.Fatalf("calls %v requests %+v", d.calls, d.gates)
+	}
+}
+
+func TestPaceGateParkExits4(t *testing.T) {
+	until := time.Date(2026, 12, 22, 1, 23, 0, 0, time.UTC)
+	park := wire.PaceGateAnswer{Verdict: wire.PacePark, Account: "claude-x", Label: "claude:glm", UsedPercent: 80, Until: &until, WakeBy: wire.WakeByDaemon}
+	child := park
+	child.WakeBy, child.Until = wire.WakeByConductor, nil
+	c, out, _ := gateCLI(t, park, child)
+	err := c.pace(context.Background(), []string{"gate"})
+	if exitCode(err) != 4 || !errors.Is(err, errSilent) {
+		t.Fatalf("park: %v", err)
+	}
+	if want := "‖ park · claude:glm 80% reached your reserve · wake at 01:23\n" +
+		"End your turn now with the result PARKED. Your worktree stays.\nOverSire continues you when the pace allows.\n"; out.String() != want {
+		t.Fatalf("got %q\nwant %q", out.String(), want)
+	}
+	out.Reset()
+	if err := c.pace(context.Background(), []string{"gate"}); exitCode(err) != 4 {
+		t.Fatalf("park of a subagent: %v", err)
+	}
+	if want := "‖ park · claude:glm 80% reached your reserve\n" +
+		"End your turn now with the result PARKED. Your worktree stays.\nThe conductor continues you when the pace allows.\n"; out.String() != want {
+		t.Fatalf("got %q\nwant %q", out.String(), want)
+	}
+}
+
+func TestPaceGateJSON(t *testing.T) {
+	a := wire.PaceGateAnswer{Verdict: wire.PacePark, Slow: false, Account: "claude-x", Label: "claude:glm", Window: "five_hour", State: wire.PaceAtReserve,
+		UsedPercent: 80, LinePercent: 60, ReservePercent: 20, WakeBy: wire.WakeByDaemon, Registered: &wire.PaceRegistration{Key: "OVERSIRE-1068", Kind: "session"}}
+	c, out, _ := gateCLI(t, a)
+	if err := c.pace(context.Background(), []string{"gate", "--json"}); exitCode(err) != 4 {
+		t.Fatalf("park: %v", err)
+	}
+	var got wire.PaceGateAnswer
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, a) {
+		t.Fatalf("json %s %v", out.String(), err)
+	}
+}
+
+func TestPaceGateGoesOnWhenTheDaemonIsDown(t *testing.T) {
+	c, out, d := gateCLI(t)
+	// An old daemon has no gate route.
+	d.status = http.StatusNotFound
+	if err := c.pace(context.Background(), []string{"gate"}); err != nil || out.String() != "? no pace answer · go on\n" {
+		t.Fatalf("a 404: %v %q", err, out.String())
+	}
+	out.Reset()
+	if err := c.pace(context.Background(), []string{"gate", "--json"}); err != nil || out.String() != "{\"verdict\":\"go\",\"note\":\"no pace answer\"}\n" {
+		t.Fatalf("a 404 with --json: %v %q", err, out.String())
+	}
+	// No daemon answers.
+	c, out, _ = testCLI(t, "")
+	c.getenv = func(k string) string { return map[string]string{"CLAUDE_CODE_SESSION_ID": "abc123"}[k] }
+	closedPort(t, c)
+	if err := c.pace(context.Background(), []string{"gate"}); err != nil || out.String() != "? no pace answer · go on\n" {
+		t.Fatalf("no daemon: %v %q", err, out.String())
+	}
+	// Another error of the daemon is an error.
+	c, out, d = gateCLI(t)
+	d.status = http.StatusForbidden
+	if err := c.pace(context.Background(), []string{"gate"}); exitCode(err) != -1 {
+		t.Fatalf("a 403: %v", err)
+	}
+}
+
+func TestPaceGateRefusesBadUsage(t *testing.T) {
+	c, _, d := gateCLI(t)
+	for _, args := range [][]string{{"gate", "x"}, {"gate", "--bad"}, {"gate", "--account"}, {"gate", "x", "--json"}} {
+		if err := c.pace(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if len(d.calls) != 0 {
+		t.Fatalf("calls %v", d.calls)
+	}
+}
+
+// TestHookCommandPutsPaceGateFirst: the pace gate runs before the CI and the Verify gates, so a parked session sees
+// why it stops. A session that the gate file does not name gets the answer of the other gates.
+func TestHookCommandPutsPaceGateFirst(t *testing.T) {
+	payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"/tmp"}`
+	// hook runs the hook command with the session cli:s1 at the stage in the gate file.
+	hook := func(t *testing.T, command string, stage pace.Stage) string {
+		t.Helper()
+		c, out, _ := testCLI(t, fmt.Sprintf(payload, command))
+		data := closedPort(t, c)
+		f := pace.GateFile{At: time.Now(), Entries: []pace.GateEntry{{Kind: pace.KindSession, IDs: []string{"cli:s1"}, Stage: stage}}}
+		if err := pace.WriteGateFile(pace.GatePath(data), f); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.hook(context.Background(), []string{"claude"}); err != nil {
+			t.Fatal(err)
+		}
+		return hookDenyReason(t, out.String())
+	}
+	for _, command := range []string{"go test ./...", "gh run watch 9"} {
+		if reason := hook(t, command, pace.StagePark); !strings.HasPrefix(reason, "Parked by pace") {
+			t.Fatalf("%s at park: %q", command, reason)
+		}
+	}
+	// A session at go gets the refusal of the next gate.
+	if reason := hook(t, "go test ./...", pace.StageGo); !strings.Contains(reason, "oversire verify -- go test ./...") {
+		t.Fatalf("at go: %q", reason)
+	}
+}
+
+// hookDenyReason reads the reason of a deny reply.
+func hookDenyReason(t *testing.T, out string) string {
+	t.Helper()
+	var reply struct {
+		HookSpecificOutput struct {
+			PermissionDecision       string `json:"permissionDecision"`
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &reply); err != nil || reply.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("stdout %q: %v", out, err)
+	}
+	return reply.HookSpecificOutput.PermissionDecisionReason
+}
+
+// TestPaceStopRefusesOtherRuntimes: only a session of the oversire runtime stops through its chat source. The
+// refusals end the turn of a session of each other runtime.
+func TestPaceStopRefusesOtherRuntimes(t *testing.T) {
+	err := (paceStop{}).Interrupt(context.Background(), wire.DaemonSession{ID: "pane1", Runtime: wire.RuntimeOrca})
+	if !errors.Is(err, runtime.ErrUnsupported) {
+		t.Fatalf("an Orca session: %v", err)
 	}
 }

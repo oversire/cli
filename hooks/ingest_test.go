@@ -198,26 +198,29 @@ func TestHookNoDaemon(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	url := "http://" + ln.Addr().String()
 	ln.Close()
-	spool := filepath.Join(t.TempDir(), "spool", "hooks.jsonl")
-	h := NewHook(url, spool)
-	h.Getenv = func(string) string { return "" }
-	var out bytes.Buffer
-	start := time.Now()
-	h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/Stop.json")), &out)
-	// The margin is for a loaded CI runner.
-	if d := time.Since(start); d > TotalTimeout+time.Second {
-		t.Fatalf("took %s", d)
-	}
-	if out.String() != "{}\n" {
-		t.Fatalf("stdout %q", out.String())
-	}
-	b, err := os.ReadFile(spool)
-	if err != nil || bytes.Count(b, []byte("\n")) != 1 {
-		t.Fatalf("spool: %v %s", err, b)
-	}
-	var line spoolLine
-	if err := json.Unmarshal(b, &line); err != nil || line.Harness != "claude" || !json.Valid(line.Payload) || line.At.IsZero() {
-		t.Fatalf("line: %v %+v", err, line)
+	for _, file := range []string{"Stop", "UserPromptSubmit"} {
+		spool := filepath.Join(t.TempDir(), "spool", "hooks.jsonl")
+		h := NewHook(url, spool)
+		h.Getenv = func(string) string { return "" }
+		var out bytes.Buffer
+		start := time.Now()
+		h.Run(context.Background(), "claude", bytes.NewReader(read(t, "payloads/claude/"+file+".json")), &out)
+		// The margin is for a loaded CI runner.
+		if d := time.Since(start); d > TotalTimeout+time.Second {
+			t.Fatalf("%s took %s", file, d)
+		}
+		if out.String() != "{}\n" {
+			t.Fatalf("%s stdout %q", file, out.String())
+		}
+		b, err := os.ReadFile(spool)
+		if err != nil || bytes.Count(b, []byte("\n")) != 1 {
+			t.Fatalf("%s spool: %v %s", file, err, b)
+		}
+		var line spoolLine
+		if err := json.Unmarshal(b, &line); err != nil || line.Harness != "claude" || !json.Valid(line.Payload) || line.At.IsZero() ||
+			readPayload(line.Payload).HookEventName != file {
+			t.Fatalf("line: %v %+v", err, line)
+		}
 	}
 }
 
@@ -356,6 +359,43 @@ func TestIngestTellsTheWatch(t *testing.T) {
 	}
 	if got := last(); !got.Equal(time.Unix(5000, 0)) {
 		t.Fatalf("spool: %v", got)
+	}
+}
+
+// paceSink keeps the calls that the ingest gives to the pace registry.
+type paceSink struct{ calls []PaceCall }
+
+func (s *paceSink) PreTool(c PaceCall) { s.calls = append(s.calls, c) }
+
+func TestIngestGivesPreToolToPaceSink(t *testing.T) {
+	g, _, _, _ := newIngest(t)
+	s := &paceSink{}
+	g.WithPace(s)
+	ingest(t, g, "claude", "UserPromptSubmit", wire.HookEnv{})
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{})
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{OversireSession: "os1"})
+	if len(s.calls) != 2 || s.calls[0].Harness != "claude" || s.calls[0].Session == "" || s.calls[0].Agent == "" || s.calls[0].Book != "cli:"+s.calls[0].Session ||
+		s.calls[0].Tool == "" || s.calls[0].Redirect != "" || s.calls[0].At.IsZero() || len(s.calls[0].Input) == 0 || s.calls[1].Book != "os1" {
+		t.Fatalf("calls %+v", s.calls)
+	}
+	// A call that the hook refused names the gate, and a line of the spool is old news.
+	before := len(s.calls)
+	if _, err := g.Ingest(context.Background(), "claude", server.HookCall{Payload: bashPayload("PreToolUse", "go test ./..."), Redirected: true, Redirect: "pace"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "hooks.jsonl")
+	h := NewHook("http://127.0.0.1:1", path)
+	h.spool("claude", server.HookCall{Payload: bashPayload("PreToolUse", "ls"), Redirected: true, Redirect: "pace"})
+	if err := g.DrainSpool(path); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.calls) != before+1 || s.calls[before].Redirect != "pace" {
+		t.Fatalf("calls %+v", s.calls)
+	}
+	g.WithPace(nil)
+	ingest(t, g, "claude", "PreToolUse-subagent", wire.HookEnv{})
+	if len(s.calls) != before+1 {
+		t.Fatalf("nil turns the sink off: %+v", s.calls)
 	}
 }
 

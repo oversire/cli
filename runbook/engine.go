@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/worker"
 )
 
 const (
@@ -161,7 +162,7 @@ func (e *Engine) Start(ctx context.Context, s wire.RunbookStart) (wire.RunbookRu
 	}
 	now := e.now()
 	r := &wire.RunbookRun{ID: id, Item: s.Item, Title: s.Title, Machine: e.machine, Runtime: rt, Repo: s.Repo, Runbook: s.Runbook,
-		Place: s.Place, Tab: s.Tab, WorkDir: s.WorkDir, Agents: s.Agents, Notes: s.Notes, State: wire.RunRunning, Steps: []wire.StepRun{}, Started: now, Updated: now}
+		Place: s.Place, Tab: s.Tab, WorkDir: s.WorkDir, Agents: s.Agents, Notes: s.Notes, Origin: s.Origin, State: wire.RunRunning, Steps: []wire.StepRun{}, Started: now, Updated: now}
 	first := max(r.Runbook.Index(s.StartAt), 0)
 	for _, st := range r.Runbook.Steps[:first] {
 		r.Steps = append(r.Steps, wire.StepRun{Step: st.ID, Round: 1, State: wire.StepSkipped})
@@ -671,6 +672,10 @@ func (e *Engine) request(r *wire.RunbookRun, step string, round int) wire.Launch
 		group = e.Groups(r.Item.Key)
 	}
 	req := wire.LaunchRequest{Repo: r.Repo, Item: &item, Title: title, Key: stepKey(r.ID, step, round), Prompt: render(r, *st, round, group)}
+	if r.Origin == wire.RunOriginAutopilot {
+		// The daemon paces an automatic step: its agent asks the pace at each safe point.
+		req.Prompt += "\n\n" + worker.PaceRule
+	}
 	if tab {
 		req.Tab, req.WorkDir = r.Tab, r.WorkDir
 	}

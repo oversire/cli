@@ -62,7 +62,7 @@ type askTrack struct {
 
 type turnTrack struct {
 	n, tools, toolErrors, testsRun, testsFailed, ciRedirects, verifyRedirects int
-	testsVerified, testsLocal, verifyBypasses, hookBypasses                   int
+	paceRedirects, testsVerified, testsLocal, verifyBypasses, hookBypasses    int
 	id                                                                        string
 	at                                                                        time.Time
 	files                                                                     map[string]bool
@@ -79,7 +79,11 @@ func newRecorder(add EventAdder) *recorder {
 }
 
 // record makes the rows of one hook call. reason is the session reason after the call (the book patch).
+// The feedback calls of the plugin are polls, not session events.
 func (r *recorder) record(ev Event, p payload, session string, reason wire.SessionReason) {
+	if ev.Name == FeedbackPending || ev.Name == FeedbackSettled {
+		return
+	}
 	r.mu.Lock()
 	rows, spans := r.rows(ev, p, session, reason)
 	r.mu.Unlock()
@@ -218,7 +222,7 @@ func (r *recorder) rows(ev Event, p payload, session string, reason wire.Session
 		}
 		pl := map[string]any{"turn": t.n, "tools": t.tools, "durationSec": secs(at.Sub(t.at))}
 		for k, v := range map[string]int{"toolErrors": t.toolErrors, "filesEdited": len(t.files), "testsRun": t.testsRun, "testsFailed": t.testsFailed, "ciRedirects": t.ciRedirects, "verifyRedirects": t.verifyRedirects,
-			"testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
+			"paceRedirects": t.paceRedirects, "testsVerified": t.testsVerified, "testsLocal": t.testsLocal, "verifyBypasses": t.verifyBypasses, "hookBypasses": t.hookBypasses} {
 			if v > 0 {
 				pl[k] = v
 			}
@@ -434,6 +438,7 @@ func (t *turnTrack) add(o *turnTrack) {
 	t.testsFailed += o.testsFailed
 	t.ciRedirects += o.ciRedirects
 	t.verifyRedirects += o.verifyRedirects
+	t.paceRedirects += o.paceRedirects
 	t.testsVerified += o.testsVerified
 	t.testsLocal += o.testsLocal
 	t.verifyBypasses += o.verifyBypasses
@@ -455,6 +460,8 @@ func (t *turnTrack) count(p payload, redirect string) {
 	case redirect == "verify" && hookBypass:
 	case redirect == "verify":
 		t.verifyRedirects++
+	case redirect == "pace":
+		t.paceRedirects++
 	default:
 		t.ciRedirects++
 	}

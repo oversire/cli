@@ -162,6 +162,18 @@ func TestScaffoldPagePassesCheck(t *testing.T) {
 	}
 }
 
+func TestScaffoldPageHasDataOID(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(scaffoldDir(t, "page", "Pricing"), "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<h1 data-oid="headline">`, `<p data-oid="intro">`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("index.html has no %q", want)
+		}
+	}
+}
+
 func TestScaffoldDocPassesCheck(t *testing.T) {
 	dir := scaffoldDir(t, "doc", "Notes")
 	if got := scaffoldFiles(t, dir); !slices.Equal(got, []string{"doc.md", "trebi.json"}) {

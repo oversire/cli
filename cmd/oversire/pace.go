@@ -31,6 +31,7 @@ const paceHelp = `  oversire pace [ACCOUNT] [--json]                     show th
   oversire pace set [--account A] KIND=N... [--margin N] ...
                                                        set the reserve, the margin, the action at the reserve, the wake or the works that pacing holds
   oversire pace on|off [--account A]                   turn pacing on or off, for all accounts or for one
+  oversire pace gate [--account ID] [--json]           ask the pace at a safe point: go or park (a worker runs it)
 `
 
 func init() {
@@ -45,7 +46,7 @@ var paceMarks = map[wire.PaceLevel]string{
 	wire.PaceOff: "○ Off", wire.PaceUnread: "? Not read", wire.PaceFailed: "? Read failed",
 }
 
-// pace shows the pace of the accounts, or changes the settings. Phase 2 adds gate and wait.
+// pace shows the pace of the accounts, changes the settings, or answers a worker that asks the pace.
 func (c *cli) pace(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -53,9 +54,63 @@ func (c *cli) pace(ctx context.Context, args []string) error {
 			return c.paceSet(ctx, args[1:])
 		case "on", "off":
 			return c.paceSwitch(ctx, args[0] == "on", args[1:])
+		case "gate":
+			return c.paceGate(ctx, args[1:])
 		}
 	}
 	return c.paceStatus(ctx, args)
+}
+
+// exitPacePark ends `pace gate` after the park text. 0 is go.
+const exitPacePark = 4
+
+// paceGate asks the daemon whether the caller, a worker that OverSire started, goes on or parks. The worker runs it
+// at each safe point. Exit 0: go (slow is a go). Exit 4: park. A daemon that does not answer, or has no gate, lets
+// the worker go on: a failed check never parks work.
+func (c *cli) paceGate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("pace gate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	account := fs.String("account", "", "the agent account of this session, when the daemon cannot know it")
+	asJSON := fs.Bool("json", false, "print the answer as JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New(paceUsage)}
+	}
+	wd, err := c.workdir()
+	if err != nil {
+		return err
+	}
+	s := c.agentSession()
+	req := wire.PaceGateRequest{Harness: s.harness, Session: s.id, OversireSession: c.env("OVERSIRE_SESSION"), PaneKey: c.orcaEnv("ORCA_PANE_KEY"),
+		Cwd: wd, Account: *account}
+	if _, name, ok := ticket.GroupOf(wd); ok {
+		req.Key = name
+	}
+	d, err := c.agentClient()
+	if err != nil {
+		return err
+	}
+	var a wire.PaceGateAnswer
+	if err := d.call(ctx, http.MethodPost, "/v1/pace/gate", req, &a); err != nil {
+		if de, ok := errors.AsType[*daemonError](err); !errors.Is(err, ticket.ErrNoDaemon) && !(ok && de.Status == http.StatusNotFound && de.Plain) {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(c.out).Encode(wire.PaceGateAnswer{Verdict: wire.PaceGo, Note: "no pace answer"})
+		}
+		fmt.Fprintln(c.out, "? no pace answer · go on")
+		return nil
+	}
+	if *asJSON {
+		if err := json.NewEncoder(c.out).Encode(a); err != nil {
+			return err
+		}
+	} else {
+		c.limitsPrinter().paceGate(a)
+	}
+	if a.Verdict == wire.PacePark {
+		return &exitError{exitPacePark, errSilent}
+	}
+	return nil
 }
 
 func (c *cli) paceStatus(ctx context.Context, args []string) error {
@@ -464,6 +519,38 @@ func (p limitsPrinter) paceWindow(w wire.PaceWindow, width int) {
 		}
 	}
 	fmt.Fprintln(p.w, line)
+}
+
+// paceGate writes the answer of `oversire pace gate`. The registered line tells a new worker how the daemon knows it.
+func (p limitsPrinter) paceGate(a wire.PaceGateAnswer) {
+	name := strings.TrimSpace(a.Label + " " + percent(a.UsedPercent))
+	switch {
+	case a.Note != "":
+		fmt.Fprintf(p.w, "● go · %s\n", a.Note)
+	case a.Verdict == wire.PacePark:
+		fmt.Fprintf(p.w, "‖ park · %s reached your reserve", name)
+		if a.Until != nil {
+			fmt.Fprintf(p.w, " · wake at %s", p.at(*a.Until))
+		}
+		fmt.Fprintln(p.w)
+		fmt.Fprintln(p.w, "End your turn now with the result PARKED. Your worktree stays.")
+		if a.WakeBy == wire.WakeByConductor {
+			fmt.Fprintln(p.w, "The conductor continues you when the pace allows.")
+		} else {
+			fmt.Fprintln(p.w, "OverSire continues you when the pace allows.")
+		}
+	case a.Slow:
+		fmt.Fprintf(p.w, "◐ go, slow · %s · your reserve starts at %s · start no tests and no subagents\n", name, percent(100-a.ReservePercent))
+	default:
+		fmt.Fprintf(p.w, "● go · %s · line %s\n", name, percent(a.LinePercent))
+	}
+	if r := a.Registered; r != nil {
+		line := "registered " + cmp.Or(r.Key+" → ", "") + strings.TrimSpace(r.Harness+" "+r.Session)
+		if r.Parent != "" {
+			line += " (child of " + r.Parent + ")"
+		}
+		fmt.Fprintln(p.w, line)
+	}
 }
 
 // reserveText gives "20% of 5 h, 10% of week and month", or the three parts when the week and the month differ.

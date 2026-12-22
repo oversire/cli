@@ -252,6 +252,11 @@
             "type": "integer",
             "minimum": 0
           },
+          "paceRedirects": {
+            "description": "Tool calls that the pace gate refused.",
+            "type": "integer",
+            "minimum": 0
+          },
           "testsVerified": {
             "description": "Test and build commands that ran through oversire verify.",
             "type": "integer",
