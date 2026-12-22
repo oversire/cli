@@ -685,7 +685,7 @@ start    OVERSIRE-1071 · ` + filepath.Join(files, "prompts", "OVERSIRE-1071.md"
 		"You are a worker of the conductor run r-4a44bd (epic-4a44bd). You do one ticket: OVERSIRE-1070.",
 		"The spec is `" + spec + "`.", "The parent spec of OVERSIRE-1064 is `" + parent + "`: it holds the signatures of the shared types.",
 		"Your group: `" + filepath.Join(r.Root, ".wt", "oversire-1070") + "`. Worktrees on branch `oversire-1070` from `epic-4a44bd`:\n- `cli` in `" + filepath.Join(r.Root, ".wt", "oversire-1070", "cli") + "`\n",
-		"Symlinks, read-only: `oversire` -> `../epic-4a44bd/oversire`. Never edit through a symlink.",
+		"Symlinks, read-only: `oversire` -> `" + filepath.FromSlash("../epic-4a44bd/oversire") + "`. Never edit through a symlink.",
 		"Write `" + filepath.Join(files, "reports", "OVERSIRE-1070.json") + "` as JSON",
 	} {
 		if !strings.Contains(string(b), want) {

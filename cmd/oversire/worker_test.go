@@ -715,16 +715,23 @@ func TestWorkerStartWithRunUsesThePromptAndBinds(t *testing.T) {
 	if err := c.worker(ctx, []string{"start", "OVERSIRE-1068", "--harness", "codex", "--session", "ov1", "--run", "r-4a44bd"}); err != nil {
 		t.Fatal(err)
 	}
-	// With --harness, the agent of the run stays unused: no account.
+	// With --harness, the agent of the run stays unused: no account. A group that is not absolute on this OS
+	// (no drive letter on Windows) goes to the daemon as an absolute path.
 	got := rec.one(t, "/v1/workers")
-	if got.Body["dir"] != run.Tickets[0].Group || got.Body["plan"] != "# OVERSIRE-1068 Map canvas\n\nDraw the map.\n" || got.Body["run"] != "r-4a44bd" || got.Body["account"] != nil {
+	group := run.Tickets[0].Group
+	if !filepath.IsAbs(group) {
+		if abs, err := filepath.Abs(group); err == nil {
+			group = abs
+		}
+	}
+	if got.Body["dir"] != group || got.Body["plan"] != "# OVERSIRE-1068 Map canvas\n\nDraw the map.\n" || got.Body["run"] != "r-4a44bd" || got.Body["account"] != nil {
 		t.Fatalf("%+v", got)
 	}
 	p := rec.one(t, "/v1/runs/r-4a44bd/workers/OVERSIRE-1068")
 	if p.Method != "PATCH" || p.Body["kind"] != "session" || p.Body["session"] != "s1" || p.Body["harness"] != "codex" || p.Body["state"] != "working" || p.Body["account"] != nil {
 		t.Fatalf("%+v", p)
 	}
-	if out.String() != "Started the worker s1 for OVERSIRE-1068 in /w/.wt/oversire-1068.\n" {
+	if out.String() != "Started the worker s1 for OVERSIRE-1068 in "+group+".\n" {
 		t.Fatalf("output %q", out)
 	}
 	// With neither flag, the agent of the run gives the CLI, the model and the account.
@@ -733,7 +740,7 @@ func TestWorkerStartWithRunUsesThePromptAndBinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if calls := rec.calls; len(calls) != 7 || calls[4].Path != "/v1/agents/codex-general" || calls[5].Body["harness"] != "codex" || calls[5].Body["model"] != "gpt-5" ||
-		calls[5].Body["account"] != "codex:glm" || calls[6].Body["account"] != "codex:glm" || calls[6].Body["model"] != "gpt-5" || out.String() != "Started the worker s1 for OVERSIRE-1068 in /w/.wt/oversire-1068.\n" {
+		calls[5].Body["account"] != "codex:glm" || calls[6].Body["account"] != "codex:glm" || calls[6].Body["model"] != "gpt-5" || out.String() != "Started the worker s1 for OVERSIRE-1068 in "+group+".\n" {
 		t.Fatalf("%+v %q", calls, out)
 	}
 }
