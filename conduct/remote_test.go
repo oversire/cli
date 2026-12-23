@@ -143,7 +143,7 @@ func newMachines(t *testing.T) *machines {
 
 // remoteStart is the body of the start of OVERSIRE-1068 on mini. On the machines of the tests the roots differ,
 // so the body names the root of mini, as worker start --root does.
-var remoteStart = RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Account: "codex:glm", Prompt: "Draw the map.", Overseer: "ses_1"}
+var remoteStart = RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm", Prompt: "Draw the map.", Overseer: "ses_1"}
 
 func (m *machines) start() RemoteStart {
 	s := remoteStart
@@ -232,7 +232,7 @@ func TestStartHereFetchesMakesTheGroupAndStarts(t *testing.T) {
 		}
 	}
 	// The worker starts there with the prompt, the account and the run.
-	want := worker.StartRequest{Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Dir: group, Plan: "Draw the map.", Overseer: "ses_1",
+	want := worker.StartRequest{Key: "OVERSIRE-1068", Harness: "codex", Model: "gpt-5", Effort: "high", Dir: group, Plan: "Draw the map.", Overseer: "ses_1",
 		Account: "codex:glm", Run: "r-4a44bd"}
 	if len(m.starter.got) != 1 || m.starter.got[0] != want {
 		t.Fatalf("%+v", m.starter.got)

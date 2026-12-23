@@ -67,11 +67,11 @@ func inRoot(root, p string) string {
 	return root + "/" + p
 }
 
-// skipPath is true for folders that hold no source of the repo: vendored or built files.
+// skipPath is true for folders that hold no suite and no source of the repo: vendored files, built files and test data.
 func skipPath(p string) bool {
 	for _, part := range strings.Split(p, "/") {
 		switch part {
-		case "node_modules", "vendor", ".build", "build", "target", "dist", "DerivedData", "Pods", ".git":
+		case "node_modules", "vendor", ".build", "build", "target", "dist", "DerivedData", "Pods", ".git", "testdata":
 			return true
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -91,7 +92,7 @@ func conductRoutes(t *testing.T, runs ...wire.ConductRun) (*events.Store, []serv
 	routes := conduct.NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", rows.UsageSum).Routes()
 	return rows, append(routes,
 		server.Route{Pattern: "GET /v1/agents/{name}", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
-			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Account: "codex:glm"}})
+			server.WriteJSON(w, http.StatusOK, wire.AgentView{Def: wire.AgentDef{Name: r.PathValue("name"), CLI: "codex", Effort: "high", Account: "codex:glm"}})
 		}},
 	)
 }
@@ -458,6 +459,23 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.wd, ".wt")); err == nil {
 		t.Fatal("a dry run made the run worktree")
 	}
+	// With no set folder, the root of the run is the working folder, as a full path.
+	root := c.wd
+	c.wd = ""
+	t.Chdir(root)
+	out.Reset()
+	if err := c.dispatch(ctx, []string{"conduct", "start", "4a44bd", "--dry-run", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var here wire.ConductPreview
+	if err := json.Unmarshal(out.Bytes(), &here); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := filepath.EvalSymlinks(here.Run.Root)
+	if want, _ := filepath.EvalSymlinks(root); !filepath.IsAbs(here.Run.Root) || got != want {
+		t.Fatalf("root %q, want %q", here.Run.Root, root)
+	}
+	c.wd = root
 	// The scope was read with the epic, and the Markdown of each leaf gave its repos.
 	if call := app.calls[0]; call.Action != "epic.scope" || string(call.Args) != `{"epic":"4a44bd"}` {
 		t.Fatalf("%s %s", call.Action, call.Args)
@@ -1407,6 +1425,38 @@ merged   epic-4a44bd → main in cli, oversire (local, not pushed)`, short(gitOu
 	// A finish again refuses: the run is done.
 	if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); exitCode(err) != 1 || err.Error() != "The run is done." {
 		t.Fatalf("exit %d: %v", exitCode(err), err)
+	}
+}
+
+// The app refuses to close an epic that is done already: that is not a failure.
+func TestConductFinishNotesAFailedClose(t *testing.T) {
+	for _, tc := range []struct{ name, state, stderr string }{
+		{"the epic is done", "done", ""},
+		{"the epic has open items", "active", "The tracker did not close %s: 1 item is open.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testCLI(t, "")
+			errOut := &bytes.Buffer{}
+			c.errOut = errOut
+			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			app, _ := gateDaemon(t, c, r)
+			app.answer = func(call wire.AppCall) wire.AppCallResult {
+				if call.Action == "epic.show" {
+					return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(fmt.Sprintf(`{"state":%q}`, tc.state))}
+				}
+				return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "1 item is open."}
+			}
+			if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.stderr
+			if want != "" {
+				want = fmt.Sprintf(want, r.Scope.Item)
+			}
+			if got := errOut.String(); got != want {
+				t.Fatalf("stderr %q, want %q", got, want)
+			}
+		})
 	}
 }
 

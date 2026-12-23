@@ -42,6 +42,7 @@ type StartRequest struct {
 	Key      string        `json:"key"`
 	Harness  string        `json:"harness"`
 	Model    string        `json:"model,omitempty"`
+	Effort   string        `json:"effort,omitempty"`
 	Dir      string        `json:"dir"`
 	Plan     string        `json:"plan,omitempty"`
 	Overseer string        `json:"overseer"`
@@ -157,9 +158,12 @@ func (e *Engine) Start(ctx context.Context, r StartRequest) (Record, bool, error
 		}
 	}
 	dir := filepath.Clean(r.Dir)
-	started, err := e.orders.Launch(ctx, wire.RuntimeOversire, e.order("start"), wire.LaunchRequest{
+	// A start waits for a free slot for at most the budget of the worker.
+	ord := e.order("start")
+	ord.ExpiresAt = e.now().Add(cmpBudget(r.Budget))
+	started, err := e.orders.Launch(ctx, wire.RuntimeOversire, ord, wire.LaunchRequest{
 		Key: "work:" + key, Item: &wire.ItemRef{Key: key}, InPlace: true, Repo: dir,
-		Agent: r.Harness, Model: r.Model, Prompt: Prompt{Key: key, Plan: r.Plan, Run: r.Run}.String(), Overseer: r.Overseer,
+		Agent: r.Harness, Model: r.Model, Effort: r.Effort, Prompt: Prompt{Key: key, Plan: r.Plan, Run: r.Run}.String(), Overseer: r.Overseer,
 		DefinedAccount: r.Account,
 	})
 	if err != nil {

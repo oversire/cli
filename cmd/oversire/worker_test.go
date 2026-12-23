@@ -697,7 +697,7 @@ func sessionRun(t *testing.T) (wire.ConductRun, *recorder) {
 			x.Method == http.MethodPatch && strings.HasPrefix(x.Path, "/v1/runs/r-4a44bd/workers/"):
 			json.NewEncoder(w).Encode(run)
 		case x.Method == http.MethodGet && strings.HasPrefix(x.Path, "/v1/agents/"):
-			json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Account: "codex:glm"}})
+			json.NewEncoder(w).Encode(wire.AgentView{Def: wire.AgentDef{Name: strings.TrimPrefix(x.Path, "/v1/agents/"), CLI: "codex", Model: "gpt-5", Effort: "high", Account: "codex:glm"}})
 		default:
 			return false
 		}
@@ -788,7 +788,8 @@ func TestWorkerStartResolvesTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if calls := rec.calls; len(calls) != 4 || calls[0].Path != "/v1/agents/codex-general" || calls[1].Body["harness"] != "codex" || calls[1].Body["model"] != "gpt-5" ||
-		calls[1].Body["account"] != "codex:glm" || calls[1].Body["run"] != nil || calls[3].Body["model"] != "o3" {
+		calls[1].Body["account"] != "codex:glm" || calls[1].Body["run"] != nil || calls[1].Body["effort"] != "high" ||
+		calls[3].Body["model"] != "o3" || calls[3].Body["effort"] != "high" {
 		t.Fatalf("%+v", calls)
 	}
 	// An agent with no CLI cannot be a worker.
@@ -864,7 +865,7 @@ func TestWorkerStartOnAnotherMachine(t *testing.T) {
 	}
 	// The agent of the run gives the CLI and the account. The prompt has the group and the worktrees of the other
 	// machine. The worker cannot read the run folder there: the spec and the parent spec are in its prompt.
-	want := conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1070", Root: "/m", Harness: "codex", Account: "codex:glm", Overseer: "ov1"}
+	want := conduct.RemoteStart{Run: "r-4a44bd", Key: "OVERSIRE-1070", Root: "/m", Harness: "codex", Effort: "high", Account: "codex:glm", Overseer: "ov1"}
 	remoteGroup := filepath.Join("/m", ".wt", "oversire-1070")
 	prompt := body.Prompt
 	body.Prompt = ""

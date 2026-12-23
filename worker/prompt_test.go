@@ -12,6 +12,9 @@ func TestPromptHasThePaceRule(t *testing.T) {
 		"When it says park, end your turn with the result PARKED.\n- When the work is finished"; !strings.Contains(p, want) {
 		t.Fatalf("prompt %q", p)
 	}
+	if !strings.Contains(p, "Do not end your turn to wait for a command.") {
+		t.Fatalf("prompt %q", p)
+	}
 }
 
 // OVERSIRE-1156: a worker of a run reports with a JSON file, not with a note.

@@ -176,12 +176,9 @@ func (c *cli) verifyRun(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.stderr(), "Verify: this CLI is a client of %s; the command runs directly on this machine.\n", t)
 		return c.verifyDirect(ctx, argv)
 	}
-	dir := c.wd
-	if dir == "" {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
-			return err
-		}
+	dir, err := c.workdir()
+	if err != nil {
+		return err
 	}
 	if tool, hidden := verify.HidesExit(argv); hidden {
 		fmt.Fprintf(c.stderr(), "Verify: this script hides the exit code of `%s`, so its pass is not cached. Keep the pipe outside: oversire verify -- %s ... | tail\n", tool, tool)

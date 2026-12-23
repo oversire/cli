@@ -33,7 +33,7 @@ func (goList) Kind() wire.TestMapKind { return wire.TestMapGo }
 func (goList) Detect(files []string) []string {
 	var out []string
 	for _, r := range rootsOf(files, "go.mod") {
-		if !skipPath(r) && !strings.Contains("/"+r+"/", "/testdata/") {
+		if !skipPath(r) {
 			out = append(out, r)
 		}
 	}
@@ -197,7 +197,7 @@ func (goList) Stale(_ context.Context, dir string, g wire.TestGraph, changed []s
 		if slices.Contains(goManifests, f) {
 			return true, nil
 		}
-		if !strings.HasSuffix(f, ".go") || skipPath(f) || strings.Contains("/"+f, "/testdata/") {
+		if !strings.HasSuffix(f, ".go") || skipPath(f) {
 			continue
 		}
 		d := path.Dir(f)

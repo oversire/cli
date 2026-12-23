@@ -41,7 +41,9 @@ func wantKind(t *testing.T, err error, k server.RefusalKind) {
 
 func TestStartLaunchesAKeyedInPlaceSession(t *testing.T) {
 	r := newRig(t, nil)
-	rec, reused, err := r.e.Start(context.Background(), startReq())
+	req := startReq()
+	req.Effort = "high"
+	rec, reused, err := r.e.Start(context.Background(), req)
 	if err != nil || reused {
 		t.Fatalf("%v reused %v", err, reused)
 	}
@@ -50,8 +52,12 @@ func TestStartLaunchesAKeyedInPlaceSession(t *testing.T) {
 	}
 	l := r.orders.launches[0]
 	if l.Key != "work:OVERSIRE-12" || l.Item == nil || l.Item.Key != "OVERSIRE-12" || !l.InPlace || l.Repo != groupDir ||
-		l.Overseer != "ov1" || l.Agent != "codex" || l.Model != "gpt-5" {
+		l.Overseer != "ov1" || l.Agent != "codex" || l.Model != "gpt-5" || l.Effort != "high" {
 		t.Fatalf("request %+v", l)
+	}
+	// The start waits for a free slot for the budget of the worker.
+	if ord := r.orders.orders[0]; !ord.ExpiresAt.Equal(t0.Add(DefaultBudget)) {
+		t.Fatalf("order %+v", ord)
 	}
 	if !strings.HasPrefix(l.Prompt, "Build it.") || !strings.Contains(l.Prompt, "oversire worker done --verdict done|blocked") || !strings.Contains(l.Prompt, "Do not push.") {
 		t.Fatalf("prompt %q", l.Prompt)
@@ -232,8 +238,9 @@ func TestEachOrderHasANewID(t *testing.T) {
 	if err := r.e.Send(ctx, "s1", "two"); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.orders.sends) != 2 || r.orders.sends[0].Order == r.orders.sends[1].Order || !strings.HasPrefix(r.orders.sends[0].Order, "worker-send-") {
-		t.Fatalf("%+v", r.orders.sends)
+	if len(r.orders.sends) != 2 || r.orders.sends[0].Order == r.orders.sends[1].Order || !strings.HasPrefix(r.orders.sends[0].Order, "worker-send-") ||
+		!r.orders.orders[0].ExpiresAt.Equal(t0.Add(orderTTL)) {
+		t.Fatalf("%+v %+v", r.orders.sends, r.orders.orders)
 	}
 }
 

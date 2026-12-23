@@ -417,7 +417,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker start", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	harness := fs.String("harness", "", "the agent CLI of the worker, for example codex")
-	agent := fs.String("agent", "", "the OverSire agent of the worker: it gives the CLI, the model and the account")
+	agent := fs.String("agent", "", "the OverSire agent of the worker: it gives the CLI, the model, the effort and the account")
 	model := fs.String("model", "", "the model of the worker")
 	dir := fs.String("dir", "", "the folder of the worker; the default is the worktree group .wt/<key> of the workspace, or the group of the run; not for a worker on another machine")
 	plan := fs.String("plan", "", "the file with the plan of the worker; the default in a run is <Files>/prompts/<KEY>.md")
@@ -448,9 +448,6 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if c.wd == "" {
-		c.wd = wd
-	}
 	d, err := c.daemonClient()
 	if err != nil {
 		return err
@@ -475,13 +472,13 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 			*agent = runRec.Agent
 		}
 	}
-	account := ""
+	account, effort := "", ""
 	if *agent != "" {
 		var v wire.AgentView
 		if err := d.call(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(*agent), nil, &v); err != nil {
 			return agentErr(err)
 		}
-		*harness, account = v.Def.CLI, v.Def.Account
+		*harness, account, effort = v.Def.CLI, v.Def.Account, v.Def.Effort
 		if *model == "" {
 			*model = v.Def.Model
 		}
@@ -493,7 +490,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(workerUsage)}
 	}
 	if remote {
-		return c.workerStartThere(ctx, d, runRec, *w, *machine, cmp.Or(*root, runRec.Root), *harness, *model, account, *session)
+		return c.workerStartThere(ctx, d, runRec, *w, *machine, cmp.Or(*root, runRec.Root), *harness, *model, effort, account, *session)
 	}
 	folder := cmp.Or(*dir, group)
 	switch {
@@ -518,7 +515,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 		text = string(b)
 	}
 	// The call reads the body of a 409 itself: a hold of the pace comes in it.
-	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Dir: folder, Plan: text, Overseer: *session,
+	body, err := json.Marshal(worker.StartRequest{Key: key, Harness: *harness, Model: *model, Effort: effort, Dir: folder, Plan: text, Overseer: *session,
 		Budget: *budget, Account: account, Run: *run})
 	if err != nil {
 		return err
@@ -559,7 +556,7 @@ func (c *cli) workerStart(ctx context.Context, args []string) error {
 // the machine (workerMachines). The prompt is rendered again with the paths of that machine, the group of the ticket
 // on this machine goes, then the daemon asks the daemon of that machine (POST /v1/conduct/remote-workers), and
 // the run learns the session, the machine and the root.
-func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.ConductRun, w wire.ConductWorker, machine, root, harness, model, account, session string) error {
+func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.ConductRun, w wire.ConductWorker, machine, root, harness, model, effort, account, session string) error {
 	if !slices.Contains(run.WorkerMachines, machine) {
 		return &exitError{1, fmt.Errorf("The run %s does not let workers run on %s. Start the run with --worker-machines %s.", run.ID, machine, machine)}
 	}
@@ -574,7 +571,7 @@ func (c *cli) workerStartThere(ctx context.Context, d daemonClient, run wire.Con
 		return &exitError{1, err}
 	}
 	var got conduct.RemoteStarted
-	body := conduct.RemoteWorker{RemoteStart: conduct.RemoteStart{Run: run.ID, Key: w.Key, Root: root, Harness: harness, Model: model, Account: account,
+	body := conduct.RemoteWorker{RemoteStart: conduct.RemoteStart{Run: run.ID, Key: w.Key, Root: root, Harness: harness, Model: model, Effort: effort, Account: account,
 		Prompt: prompt, Overseer: session}, Machine: machine}
 	if err := d.call(ctx, http.MethodPost, "/v1/conduct/remote-workers", body, &got); err != nil {
 		return conductErr(err)

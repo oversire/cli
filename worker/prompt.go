@@ -24,6 +24,8 @@ func (p Prompt) String() string {
 	b.WriteString("- Stay in the worktree group of this folder. Do not change files outside it.\n")
 	b.WriteString("- Run the tests of each repository that you change.\n")
 	b.WriteString("- Do not push. Do not merge. Do not open a pull request.\n")
+	b.WriteString("- Do not end your turn to wait for a command. When a command moves to the background, read its output again until it ends, " +
+		"and keep each wait below 10 minutes. When it makes no progress, stop it and run it again, or report blocked.\n")
 	b.WriteString("- " + PaceRule + "\n")
 	b.WriteString("- When the work is finished, or when you cannot go on, run:\n")
 	b.WriteString(done)

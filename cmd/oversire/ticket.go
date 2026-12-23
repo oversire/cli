@@ -670,15 +670,19 @@ func prCell(prs []wire.ReviewPR) string {
 
 // sweepRoot is the root of the group of the folder, else the first parent with a .wt folder, else the folder.
 func (c *cli) sweepRoot() string {
-	if root, _, ok := ticket.GroupOf(c.wd); ok {
+	wd, err := c.workdir()
+	if err != nil {
+		return ""
+	}
+	if root, _, ok := ticket.GroupOf(wd); ok {
 		return root
 	}
-	for d := filepath.Clean(c.wd); ; d = filepath.Dir(d) {
+	for d := filepath.Clean(wd); ; d = filepath.Dir(d) {
 		if isDir(filepath.Join(d, ".wt")) {
 			return d
 		}
 		if filepath.Dir(d) == d {
-			return c.wd
+			return wd
 		}
 	}
 }

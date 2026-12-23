@@ -1198,9 +1198,22 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 	if run.Scope.Kind != wire.ConductEpic {
 		action, a = "item.setStatus", map[string]any{"key": run.Scope.Key, "status": "done"}
 	}
-	if res, err := c.callApp(ctx, f, action, a); err != nil || res.Status != wire.AppCallOK {
-		fmt.Fprintf(c.stderr(), "The tracker did not close %s: %v %s\n", run.Scope.Item, err, res.Summary)
+	res, err := c.callApp(ctx, f, action, a)
+	if err == nil && res.Status == wire.AppCallOK {
+		return nil
 	}
+	// The app also refuses to close an epic that is done already.
+	if err == nil && action == "epic.close" {
+		var epic struct{ State string }
+		if got, e := c.callApp(ctx, f, "epic.show", a); e == nil && json.Unmarshal(got.Data, &epic) == nil && epic.State == "done" {
+			return nil
+		}
+	}
+	why := res.Summary
+	if err != nil {
+		why = err.Error()
+	}
+	fmt.Fprintf(c.stderr(), "The tracker did not close %s: %s\n", run.Scope.Item, why)
 	return nil
 }
 

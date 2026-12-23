@@ -173,7 +173,7 @@ type sendCall struct {
 type fakeOrders struct {
 	mu       sync.Mutex
 	launches []wire.LaunchRequest
-	ids      []string // the order id of each call
+	orders   []runtime.Order // the order of each call
 	sends    []sendCall
 	stops    []wire.SessionRef
 	started  runtime.Started
@@ -183,21 +183,21 @@ type fakeOrders struct {
 func (o *fakeOrders) Launch(_ context.Context, _ string, ord runtime.Order, r wire.LaunchRequest) (runtime.Started, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.launches, o.ids = append(o.launches, r), append(o.ids, ord.ID)
+	o.launches, o.orders = append(o.launches, r), append(o.orders, ord)
 	return o.started, o.err
 }
 
 func (o *fakeOrders) Send(_ context.Context, rt string, ord runtime.Order, p wire.SendPayload) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.sends, o.ids = append(o.sends, sendCall{ord.ID, rt, p}), append(o.ids, ord.ID)
+	o.sends, o.orders = append(o.sends, sendCall{ord.ID, rt, p}), append(o.orders, ord)
 	return o.err
 }
 
 func (o *fakeOrders) Stop(_ context.Context, _ string, ord runtime.Order, s wire.SessionRef) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.stops, o.ids = append(o.stops, s), append(o.ids, ord.ID)
+	o.stops, o.orders = append(o.stops, s), append(o.orders, ord)
 	return o.err
 }
 

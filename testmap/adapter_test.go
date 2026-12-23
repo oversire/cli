@@ -72,7 +72,8 @@ func TestDiffSummary(t *testing.T) {
 
 func TestDetect(t *testing.T) {
 	files := []string{"oversire/Package.swift", "cli/go.mod", "cli/testdata/x/go.mod", "cloud/package.json", "cloud/package-lock.json",
-		"Cargo.toml", "vendor/x/go.mod", "README.md"}
+		"Cargo.toml", "vendor/x/go.mod", "README.md", "cli/testdata/x/Package.swift", "cli/testdata/x/package.json",
+		"cli/testdata/x/package-lock.json", "cli/testdata/x/Cargo.toml", "cli/testdata/x/App.xcodeproj/project.pbxproj"}
 	suites := Detect(Adapters(nil), files)
 	var ids []string
 	for _, s := range suites {
@@ -86,7 +87,7 @@ func TestDetect(t *testing.T) {
 			t.Errorf("suites %v have no %s", ids, want)
 		}
 	}
-	if slices.Contains(ids, "go:vendor/x") || slices.Contains(ids, "go:cli/testdata/x") {
+	if slices.Contains(ids, "go:vendor/x") || slices.ContainsFunc(ids, func(id string) bool { return strings.Contains(id, "testdata") }) {
 		t.Errorf("suites %v hold a vendored or testdata module", ids)
 	}
 }

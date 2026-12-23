@@ -45,6 +45,7 @@ type RemoteStart struct {
 	Root     string `json:"root,omitempty"` // the workspace root on the machine of the worker; empty: the root of the run
 	Harness  string `json:"harness"`
 	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
 	Account  string `json:"account,omitempty"`
 	Prompt   string `json:"prompt"`
 	Overseer string `json:"overseer"`
@@ -169,7 +170,7 @@ func (rm *Remote) StartHere(ctx context.Context, caller server.Caller, s RemoteS
 		return out, err
 	}
 	rm.kit.ready(ctx, root, out.Group, repos)
-	rec, _, err := rm.workers.Start(ctx, worker.StartRequest{Key: s.Key, Harness: s.Harness, Model: s.Model, Dir: out.Group, Plan: s.Prompt,
+	rec, _, err := rm.workers.Start(ctx, worker.StartRequest{Key: s.Key, Harness: s.Harness, Model: s.Model, Effort: s.Effort, Dir: out.Group, Plan: s.Prompt,
 		Overseer: s.Overseer, Account: s.Account, Run: s.Run})
 	if err != nil {
 		return out, err

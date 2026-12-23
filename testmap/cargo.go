@@ -30,7 +30,7 @@ func (cargo) Kind() wire.TestMapKind { return wire.TestMapCargo }
 func (cargo) Detect(files []string) []string {
 	var out []string
 	for _, r := range rootsOf(files, "Cargo.toml") {
-		if skipPath(r) || strings.Contains("/"+r+"/", "/testdata/") {
+		if skipPath(r) {
 			continue
 		}
 		if !slices.ContainsFunc(out, func(top string) bool { return top == "." || strings.HasPrefix(r, top+"/") }) {
