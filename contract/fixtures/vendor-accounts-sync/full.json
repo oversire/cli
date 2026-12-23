@@ -1,0 +1,9 @@
+{
+  "accounts": [
+    { "account": { "provider": "plane", "id": "example" }, "values": { "workspace": "example", "host": "api.plane.so" }, "token": "example-token" },
+    { "account": { "provider": "github", "id": "github.com" }, "values": {} }
+  ],
+  "projects": [
+    { "identifier": "OVERSIRE", "account": { "provider": "plane", "id": "example" } }
+  ]
+}

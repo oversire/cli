@@ -72,6 +72,8 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[VendorActionArgs](t, "vendor-action-args")
 	roundTrip[VendorAccountRow](t, "vendor-account-row")
 	roundTrip[VendorChange](t, "vendor-change")
+	roundTrip[VendorAccountsSync](t, "vendor-accounts-sync")
+	roundTrip[VendorAccountsSyncResult](t, "vendor-accounts-sync-result")
 	roundTrip[ProjectReview](t, "project-review")
 	roundTrip[ProjectLinks](t, "project-links")
 	roundTrip[ProjectRunbooks](t, "project-runbooks")

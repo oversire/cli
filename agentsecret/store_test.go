@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// fakeSecurity is /usr/bin/security for the darwin backend. It keeps each item by account and records each argv.
+// fakeSecurity is /usr/bin/security for the darwin backend. It keeps each item by service and account and records each argv.
 type fakeSecurity struct {
 	mu    sync.Mutex
 	items map[string]string
@@ -25,7 +25,7 @@ type fakeSecurity struct {
 	stdin []string
 }
 
-var addCmd = regexp.MustCompile(`-a "((?:[^"\\]|\\.)*)" -w "([^"]*)"`)
+var addCmd = regexp.MustCompile(`-s (\S+) -a "((?:[^"\\]|\\.)*)" -w "([^"]*)"`)
 
 func (f *fakeSecurity) Run(_ context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
 	f.mu.Lock()
@@ -38,15 +38,15 @@ func (f *fakeSecurity) Run(_ context.Context, exe string, args []string, stdin [
 	switch {
 	case len(args) == 1 && args[0] == "-i":
 		m := addCmd.FindStringSubmatch(string(stdin))
-		acct := strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(m[1])
-		f.items[acct] = m[2]
+		acct := strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(m[2])
+		f.items[m[1]+"/"+acct] = m[3]
 	case args[0] == "find-generic-password":
-		if v, ok := f.items[args[4]]; ok {
+		if v, ok := f.items[args[2]+"/"+args[4]]; ok {
 			return []byte(v + "\n"), nil, nil
 		}
 		return nil, []byte("not found"), os.ErrNotExist
 	case args[0] == "delete-generic-password":
-		delete(f.items, args[4])
+		delete(f.items, args[2]+"/"+args[4])
 	}
 	return nil, nil, nil
 }
@@ -60,7 +60,7 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 		t.Run("goos="+goos, func(t *testing.T) {
 			dir := t.TempDir()
 			sec := &fakeSecurity{}
-			s, err := NewStore(NewKeychain(sec, goos, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s, err := NewStore(NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 				t.Fatalf("index mode = %v, %v", fi.Mode(), err)
 			}
 			// A new Store reads the index again.
-			s2, err := NewStore(NewKeychain(sec, goos, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
+			s2, err := NewStore(NewKeychain(sec, goos, Service, filepath.Join(dir, "agent-secrets"), noLook), filepath.Join(dir, "agent-secrets.json"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,10 +95,28 @@ func TestStoreRoundTripsQuotesAndNewLines(t *testing.T) {
 	}
 }
 
+func TestKeychainServicesKeepTheirOwnValues(t *testing.T) {
+	sec, dir, ctx := &fakeSecurity{}, t.TempDir(), context.Background()
+	services := []string{Service, "oversire.other"}
+	vault := func(service string) *Keychain {
+		return NewKeychain(sec, "darwin", service, filepath.Join(dir, service), noLook)
+	}
+	for _, s := range services {
+		if err := vault(s).Set(ctx, "one", "value of "+s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range services {
+		if v, err := vault(s).Get(ctx, "one"); err != nil || v != "value of "+s {
+			t.Fatalf("%s: %q, %v", s, v, err)
+		}
+	}
+}
+
 func TestStoreDeleteAndDropAgent(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	s, err := NewStore(NewKeychain(nil, "", dir, noLook), filepath.Join(dir, "index.json"), func() time.Time { return now })
+	s, err := NewStore(NewKeychain(nil, "", Service, dir, noLook), filepath.Join(dir, "index.json"), func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +169,7 @@ func oldIndex(t *testing.T) (dir string, v *countVault) {
 	if err := os.WriteFile(filepath.Join(dir, "index.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	v = &countVault{Vault: NewKeychain(nil, "", filepath.Join(dir, "v"), noLook), gets: map[string]int{}}
+	v = &countVault{Vault: NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), gets: map[string]int{}}
 	ctx := context.Background()
 	for acct, value := range map[string]string{
 		"shared/claude/ANTHROPIC_AUTH_TOKEN":        "sk-ant-api-OLD-VALUE",

@@ -590,8 +590,16 @@ func TestDeliverCountsLoopbackClients(t *testing.T) {
 	if !f.s.HasClient(false) || f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "x"}) != 0 {
 		t.Fatal("a Tailscale client counts as the app of this Mac")
 	}
+	if n := f.s.Joins(); n != 0 {
+		t.Fatal("joins after a Tailscale connect:", n)
+	}
 	local := dial(t, f.loop.URL, nil)
 	waitClients(t, f.s, 2)
+	// A request that is not a WebSocket does not count.
+	call(t, "GET", f.loop.URL+"/v1/connect", "")
+	if n := f.s.Joins(); n != 1 {
+		t.Fatal("joins after a loopback connect:", n)
+	}
 	if !f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "appCall"}) != 1 {
 		t.Fatal("no loopback client")
 	}

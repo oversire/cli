@@ -1,5 +1,7 @@
 package wire
 
+import "log/slog"
+
 // VendorRunArgs is the args of the app call vendor.run (app-call.json VendorRunArgs). Set Project or Account.
 type VendorRunArgs struct {
 	Project string   `json:"project,omitempty"`
@@ -111,4 +113,44 @@ type VendorSkillOutput struct {
 	Path      string `json:"path,omitempty"`
 	Reference string `json:"reference"`
 	Markdown  string `json:"markdown"`
+}
+
+// VendorAccountsSync is the body of PUT /v1/vendor-accounts (daemon.json VendorAccountsSync).
+// Nil Projects keeps the stored links.
+type VendorAccountsSync struct {
+	Accounts []VendorAccountSecret `json:"accounts"`
+	Projects *[]VendorProjectLink  `json:"projects,omitempty"`
+}
+
+// VendorAccountSecret is one account of the app with its token. The token is a secret.
+type VendorAccountSecret struct {
+	Account AccountID         `json:"account"`
+	Values  map[string]string `json:"values"`
+	Token   string            `json:"token,omitempty"`
+}
+
+// LogValue leaves the token out.
+func (v VendorAccountSecret) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("account", v.Account.Provider+":"+v.Account.ID), slog.Any("values", v.Values))
+}
+
+// String leaves the token out.
+func (v VendorAccountSecret) String() string { return v.LogValue().String() }
+
+// VendorProjectLink ties a project identifier to the account of its tracker.
+type VendorProjectLink struct {
+	Identifier string    `json:"identifier"`
+	Account    AccountID `json:"account"`
+}
+
+// VendorAccountsSyncResult is the answer of PUT /v1/vendor-accounts. Accounts is the number that the daemon keeps.
+type VendorAccountsSyncResult struct {
+	Accounts int                    `json:"accounts"`
+	Refused  []VendorAccountRefusal `json:"refused"`
+}
+
+// VendorAccountRefusal is a row that the daemon did not take. Reason is needsToken or noTokenAllowed.
+type VendorAccountRefusal struct {
+	Account AccountID `json:"account"`
+	Reason  string    `json:"reason"`
 }
