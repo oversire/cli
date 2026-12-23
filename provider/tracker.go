@@ -1,0 +1,132 @@
+package provider
+
+import (
+	"context"
+	"time"
+
+	"github.com/oversire/cli/wire"
+)
+
+// Tracker is the layer of the work items.
+type Tracker interface {
+	Provider
+	Projects(ctx context.Context) ([]Project, error)
+	Statuses(ctx context.Context, p wire.ProjectRef) ([]StatusOption, error)
+	// Items: newest activity first, up to limit, plus each open item. A zero since has no limit in time.
+	Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]Item, error)
+	Index(ctx context.Context, p wire.ProjectRef) ([]ItemStub, error)
+	Item(ctx context.Context, i wire.ItemRef) (Item, error)
+	Comments(ctx context.Context, i wire.ItemRef) ([]Comment, error)                  // oldest first
+	Create(ctx context.Context, p wire.ProjectRef, d ItemDraft) (wire.ItemRef, error) // release 2
+	Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPatch) error           // release 2
+	Comment(ctx context.Context, i wire.ItemRef, markdown string) error               // release 2
+}
+
+// MemberLister has no capability.
+type MemberLister interface {
+	Members(ctx context.Context) ([]wire.PersonDetail, error)
+}
+
+type IntakeTriager interface {
+	// Intake: no statuses means pending.
+	Intake(ctx context.Context, p wire.ProjectRef, statuses ...IntakeStatus) ([]IntakeItem, error)
+	IntakeDetail(ctx context.Context, p wire.ProjectRef, i IntakeItem) (IntakeDetail, error)
+	// IntakeDetails: work item id → detail of each pending item, in one listing. It can leave out an item.
+	IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[string]IntakeDetail, error)
+	IntakeURL(p wire.ProjectRef) string
+	Triage(ctx context.Context, p wire.ProjectRef, i IntakeItem, a IntakeAction) error // release 2
+}
+
+type IntakeCreator interface {
+	CreateIntake(ctx context.Context, p wire.ProjectRef, d ItemDraft) (wire.ItemRef, IntakeItem, error) // release 2
+}
+
+type AttachmentReader interface {
+	Attachments(ctx context.Context, i wire.ItemRef) ([]Attachment, error) // oldest first
+	AttachmentURL(ctx context.Context, i wire.ItemRef, a Attachment) (string, error)
+}
+
+type AttachmentUploader interface {
+	Attach(ctx context.Context, i wire.ItemRef, f Upload) (id string, err error) // release 2
+}
+
+type AssetResolver interface {
+	AssetURL(ctx context.Context, id string) (string, error)
+	AssetIDs(markdown string) []string
+}
+
+type TimelineReader interface {
+	// Timeline: oldest first. statuses and current let a vendor with no status names fill them.
+	Timeline(ctx context.Context, i wire.ItemRef, statuses []StatusOption, current string) ([]ActivityEntry, error)
+}
+
+type LabelManager interface {
+	Labels(ctx context.Context, p wire.ProjectRef) ([]StatusOption, error)
+	ItemLabelIDs(ctx context.Context, i wire.ItemRef) ([]string, error)
+	CreateLabel(ctx context.Context, p wire.ProjectRef, name, color string) (id string, err error) // release 2
+}
+
+type LinkManager interface {
+	Links(ctx context.Context, i wire.ItemRef) ([]string, error)
+	AddLink(ctx context.Context, i wire.ItemRef, url, title string) error // release 2
+}
+
+type RelationManager interface {
+	Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRelation, error)
+	Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error // adds, then removes; release 2
+}
+
+type ItemSearcher interface {
+	// SearchItems: nil projects searches the account. An empty query gives no items.
+	SearchItems(ctx context.Context, query string, projects []wire.ProjectRef, limit int) ([]Item, error)
+}
+
+type ItemKeyResolver interface {
+	ItemByKey(ctx context.Context, key string) (wire.ItemRef, error) // ErrNotFound for an unknown key
+}
+
+type EpicTracker interface {
+	Epics(ctx context.Context, p wire.ProjectRef) ([]Epic, error)                 // all states; Unsupported(CapEpics) when off
+	CreateEpic(ctx context.Context, p wire.ProjectRef, d EpicDraft) (Epic, error) // release 2
+	UpdateEpic(ctx context.Context, e Epic, patch EpicPatch) (Epic, error)        // release 2
+	SetEpic(ctx context.Context, i wire.ItemRef, epicID string) error             // "" removes; release 2
+}
+
+type EpicUpdater interface {
+	PostEpicUpdate(ctx context.Context, e Epic, h EpicHealth, markdown string) error // "": no health; release 2
+}
+
+type SettingsReader interface {
+	Settings(ctx context.Context, p wire.ProjectRef) (ProjectSettings, error)
+}
+
+type SettingsEditor interface {
+	SettingsReader
+	EditableSettings() []SettingsField                                                // release 2
+	UpdateSettings(ctx context.Context, p wire.ProjectRef, patch SettingsPatch) error // release 2
+}
+
+type WebhookManager interface {
+	Webhooks(ctx context.Context) ([]Webhook, error)
+	RegisterWebhook(ctx context.Context, url string) (Webhook, error)
+	UnregisterWebhook(ctx context.Context, id string) error
+}
+
+type LiveKind string
+
+const (
+	LiveAlive   LiveKind = "alive"
+	LiveChanged LiveKind = "changed" // poll from the cursor
+	LiveResync  LiveKind = "resync"  // drop the cursor and read all
+)
+
+type LiveSignal struct {
+	Kind LiveKind
+	ID   string // for Last-Event-ID
+}
+
+type LiveFeeder interface {
+	LiveFeedTimeout() time.Duration // the longest silence of a stream that is up
+	// LiveFeed blocks until the stream ends. A stream that ends gives an error.
+	LiveFeed(ctx context.Context, lastID string, got func(LiveSignal)) error
+}
