@@ -47,7 +47,7 @@ func TestImports(t *testing.T) {
 		"only cmd/oversire imports an adapter": func(i goImport) bool {
 			local, _ := strings.CutPrefix(i.path, module)
 			a := adapterOf(local)
-			return a != "" && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
+			return a != "" && !i.test && i.dir != "cmd/oversire" && adapterOf(i.dir) != a &&
 				!(adapterOf(i.dir) == "provider/actions" && a == "provider/github")
 		},
 		"no production file imports providertest": func(i goImport) bool {

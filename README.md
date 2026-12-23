@@ -817,6 +817,14 @@ The `vendor` commands use the actions `vendor.list` (a read), `vendor.skill` (a 
 
 `vendor.install` and `vendor.remove` (args `VendorActionArgs`, data `VendorChange`) follow the same loopback rule. The app checks the SHA-256 of the archive against the signed Trebi catalog or the `checksums.txt` of the release, unpacks only the binary, checks its `--version`, and moves the version folder in with one rename. `vendor.run` uses the OverSire copy first, and the PATH copy only when the OverSire copy is old and the PATH copy is not. Install and remove write one `vendor.installed` or `vendor.removed` event row.
 
+The daemon runs the `vendor.list`, `vendor.run`, `vendor.skill`, `vendor.install` and `vendor.remove` calls itself when it is the home and has a current copy of the accounts (see "Vendor accounts"). The app can then be closed, and a machine with no app can be the home. The commands, the texts, the limits, the exit codes and the event rows are the same as in the app. The call goes to the app as before when:
+
+- the copy is not current;
+- a call needs the project links (`vendor ls`, `vendor.skill`, `vendor run --project`), the copy has none, and an app can run on this machine;
+- `vendor run` needs a token that the copy does not have, and an app can run on this machine.
+
+`vendor install` and `vendor remove` run only from a CLI on the home machine. The daemon keeps its copies of the vendor CLIs in `~/.config/oversire/vendors`, the folder of the app. With `OVERSIRE_DAEMON_HOME`, the folder is `<that folder>/vendors`. On Linux, `vendor install` needs a release for the platform of the machine.
+
 The `vendor account` commands run the actions `vendorAccount.list` and `vendorAccount.check` (reads, in the allowed list, so an agent may run them) and `vendorAccount.add` and `vendorAccount.remove` (settings, in the human-only list). The app runs them with the same desk as Settings › Accounts and sync, so the page and the commands write the same rows. The data of `list`, `check` and `add` is `VendorAccountRow` (no token). The args of `add` are `VendorAccountAddArgs`. The token is in the args of the app call, and the daemon logs no args. `add` and `remove` run only on the Mac of the tokens: a client Mac refuses them and names the home Mac, and a member call or a remote CLI call gets `notAllowed`. Each change writes one `account.changed` or `account.removed` event row with `scope: vendor`. A row holds no token. `check` and `ls` write no row.
 
 The `cloud login`, `cloud logout`, `cloud on` and `cloud off` commands run the actions `cloud.login`, `cloud.logout` and `cloud.setEnabled` (settings, in the human-only list). The app runs them with the same control as Settings › Accounts and sync, so the page and the commands write the same rows. The data of `cloud.login` is `CloudLoginResult` (the URL, the device id and the role, no token). The pairing code is in the args of the app call, and the daemon logs no args. The three actions run only on the Mac of the device token: a client Mac refuses them and names the home Mac, and a member call or a remote CLI call gets `notAllowed`. `cloud login` and `cloud logout` write one `account.changed` or `account.removed` event row with `scope: cloud`. `cloud on` and `cloud off` write one `settings.changed` row with `section: cloud` when the value changes. A row holds no pairing code and no device token. `oversire accounts` runs no new action: it reads `vendorAccount.list`, `cloud.status` and `GET /v1/agent-accounts`.
@@ -1805,6 +1813,16 @@ The layout:
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
 | `proc` | The child process runner. |
+| `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
+| `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
+
+### The GitHub login
+
+`provider/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
+
+- launchd (macOS): `gh auth login` keeps the token in the Keychain. The service PATH has the Homebrew folders.
+- systemd (Linux): run `gh auth login` as the user of the unit. A user unit cannot always reach the keyring. Then use `gh auth login --insecure-storage`, which keeps the token in `~/.config/gh/hosts.yml`.
+- Docker: give `GH_TOKEN` to the container, or mount the `gh` config folder and set `GH_CONFIG_DIR`.
 
 ## Ticket skill
 

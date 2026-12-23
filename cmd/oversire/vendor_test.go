@@ -4,12 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -325,6 +332,58 @@ func TestAppCallReadsLargeAnswer(t *testing.T) {
 	}
 	if out.Len() != len(big) {
 		t.Fatal(out.Len())
+	}
+}
+
+type noRows struct{}
+
+func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
+
+// daemonAnswers gives the relay of the app daemon the vendor calls of a daemon with one gh account. gh is a
+// script that writes to both streams and exits with 4.
+func daemonAnswers(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n[ \"$1\" = --version ] && echo 'gh version 2.1.0' && exit 0\necho x\necho bad >&2\nexit 4\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := vendors.NewAccounts(vendors.Options{Path: filepath.Join(dir, "accounts.json"), Log: slog.New(slog.DiscardHandler),
+		Joins: func() uint64 { return 0 }, AppHere: func() bool { return false }, Home: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := []wire.VendorProjectLink{}
+	if _, err := accounts.Sync(context.Background(), wire.VendorAccountsSync{Projects: &links,
+		Accounts: []wire.VendorAccountSecret{{Account: wire.AccountID{Provider: "github", ID: "o"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	install := vendors.NewInstaller(vendors.InstallerOptions{Run: proc.Local{}, Root: filepath.Join(dir, "vendors")})
+	appRelay.Local = vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: providers(), Run: proc.Local{},
+		Install: install, Rows: noRows{}, Machine: "mbp", Environ: os.Getenv, Paths: []string{dir},
+		Now: time.Now, Log: slog.New(slog.DiscardHandler)})
+}
+
+func TestVendorRunIsTheSameFromTheDaemonAndTheApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	for _, from := range []string{"daemon", "app"} {
+		t.Run(from, func(t *testing.T) {
+			c, out, errOut, app := vendorCLI(t)
+			answerWith(app, wire.AppCallOK, "gh exit 4.",
+				vendorOut(t, wire.VendorRunOutput{Vendor: "gh", Account: "github:o", Exit: 4, Stdout: "x\n", Stderr: "bad\n"}))
+			if from == "daemon" {
+				daemonAnswers(t)
+			}
+			err := c.dispatch(context.Background(), []string{"vendor", "run", "--account", "o", "--", "pr", "view"})
+			if exitCode(err) != 1 || err.Error() != "gh exited with 4" || out.String() != "x\n" || errOut.String() != "bad\n" {
+				t.Fatalf("%v, out %q, err %q", err, out, errOut)
+			}
+			if asked := app.count() > 0; asked != (from == "app") {
+				t.Fatal("the app got", app.count(), "calls")
+			}
+		})
 	}
 }
 

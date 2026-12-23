@@ -116,7 +116,7 @@ func (u *Updater) Check(ctx context.Context) (Result, error) {
 	if err := VerifyChecksum(sums, name, archive); err != nil {
 		return r, err
 	}
-	bin, err := extract(archive, u.binaryName(), u.goos == "windows")
+	bin, err := Extract(archive, u.binaryName(), u.goos == "windows")
 	if err != nil {
 		return r, err
 	}
@@ -265,7 +265,8 @@ func VerifyChecksum(sums []byte, name string, data []byte) error {
 	return fmt.Errorf("update: checksums.txt has no %s", name)
 }
 
-func extract(archive []byte, name string, isZip bool) ([]byte, error) {
+// Extract gives the file with the base name name of a tar.gz, or of a zip.
+func Extract(archive []byte, name string, isZip bool) ([]byte, error) {
 	if isZip {
 		zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 		if err != nil {
