@@ -639,3 +639,54 @@ func TestCallRunsOnTheAppOfHome(t *testing.T) {
 		t.Fatal("a call with a client went to home")
 	}
 }
+
+// localFunc is the local answer of a daemon.
+type localFunc func(context.Context, wire.AppCall) (wire.AppCallResult, bool, error)
+
+func (f localFunc) Take(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
+	return f(ctx, c)
+}
+
+func TestLocalAnswerComesFirst(t *testing.T) {
+	takes := localFunc(func(_ context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
+		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "daemon " + string(c.Args)}, true, nil
+	})
+	declines := localFunc(func(context.Context, wire.AppCall) (wire.AppCallResult, bool, error) {
+		return wire.AppCallResult{}, false, nil
+	})
+	slow := localFunc(func(ctx context.Context, _ wire.AppCall) (wire.AppCallResult, bool, error) {
+		<-ctx.Done()
+		return wire.AppCallResult{}, true, ctx.Err()
+	})
+	for _, tc := range []struct {
+		name   string
+		local  LocalCaller
+		app    bool // an app is connected
+		status int
+		body   string
+		sent   int // frames to the app
+		home   int
+	}{
+		{name: "the daemon answers", local: takes, app: true, status: 200, body: `"summary":"daemon {}"`},
+		{name: "a declined call goes to the app", local: declines, app: true, status: 200, body: `"summary":"app"`, sent: 1},
+		{name: "a declined call of a member goes to home", local: declines, status: 200, body: "from home.", home: 1},
+		{name: "the daemon is too slow", local: slow, app: true, status: 504, body: "The app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &fakeApp{}
+			r, home := workerRelay(app, &fakeOpener{err: ErrNoApp})
+			r.hasApp, r.Local, r.wait = func() bool { return tc.app }, tc.local, 200*time.Millisecond
+			app.answer = func(c wire.AppCall) {
+				r.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "app"})
+			}
+			loop, _ := rig(t, r)
+			status, body := post(t, loop.URL+"/v1/app-calls", `{"action":"vendor.list"}`)
+			if status != tc.status || !strings.Contains(body, tc.body) || app.count() != tc.sent || home.count() != tc.home {
+				t.Fatal(status, body, app.count(), home.count())
+			}
+			if status == 200 && tc.home == 0 && !strings.Contains(body, `"id":"c-`) {
+				t.Fatal("no id", body)
+			}
+		})
+	}
+}
