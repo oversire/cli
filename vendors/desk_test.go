@@ -430,3 +430,50 @@ func TestDeskLive(t *testing.T) {
 	w.sync(list(secretRow("github-actions:oversire", "", map[string]string{"owner": "oversire"})))
 	w.ok(oneCall("check", "github-actions:oversire"))
 }
+
+func TestAccountHooks(t *testing.T) {
+	w := newDesk(t)
+	var changed [][]string
+	var checked []string
+	w.a.o.OnChange = func(ids []wire.AccountID) {
+		names := []string{}
+		for _, id := range ids {
+			names = append(names, id.Provider+":"+id.ID)
+		}
+		changed = append(changed, names)
+	}
+	w.desk.o.OnCheck = func(id wire.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
+	w.desk.o.Live = func(id wire.AccountID) string { return "live " + id.ID }
+	for _, c := range []struct {
+		name string
+		row  wire.VendorAccountSecret
+		want []string
+	}{
+		{"a new account", secretRow("plane:acme", "one", acme), []string{"plane:acme"}},
+		{"a new token", secretRow("plane:acme", "two", acme), []string{"plane:acme"}},
+		{"the same list", secretRow("plane:acme", "two", acme), []string{}},
+		{"a refused row", secretRow("plane:acme", "", map[string]string{"workspace": "other"}), []string{}},
+	} {
+		changed = nil
+		w.sync(list(c.row))
+		if !reflect.DeepEqual(changed, [][]string{c.want}) {
+			t.Errorf("%s: %q", c.name, changed)
+		}
+	}
+	w.sync(list(secretRow("plane:acme", "two", acme)))
+	w.ok(oneCall("check", "plane:acme"))
+	w.probe = provider.ErrUnauthorized
+	w.sync(list(secretRow("plane:acme", "three", acme))) // a new adapter gets the error
+	w.take(oneCall("check", "plane:acme"))
+	if !reflect.DeepEqual(checked, []string{"plane:acme"}) {
+		t.Error("checked", checked)
+	}
+	if rows := data[[]wire.VendorAccountRow](t, w.ok(deskCall("list", nil))); len(rows) != 1 || rows[0].Live != "live acme" {
+		t.Errorf("%+v", rows)
+	}
+	changed = nil
+	w.ok(oneCall("remove", "plane:acme"))
+	if !reflect.DeepEqual(changed, [][]string{{"plane:acme"}}) {
+		t.Error("remove", changed)
+	}
+}

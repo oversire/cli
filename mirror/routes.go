@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,19 +38,21 @@ type Routes struct {
 	holder Holder
 	self   func() wire.GroupMember
 	online func(Source) bool
-	notify func(msg any)
+	// appReads is false while the daemon writes the docs of DaemonKind.
+	appReads func() bool
+	notify   func(msg any)
 }
 
 // NewRoutes makes the mirror routes. self gives this machine, for a loopback caller. online tells if a WebSocket client
 // of the source is connected. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(s *Store, g Group, h Holder, self func() wire.GroupMember, online func(Source) bool, notify func(msg any)) *Routes {
+func NewRoutes(s *Store, g Group, h Holder, self func() wire.GroupMember, online func(Source) bool, appReads func() bool, notify func(msg any)) *Routes {
 	if online == nil {
 		online = func(Source) bool { return false }
 	}
 	if notify == nil {
 		notify = func(any) {}
 	}
-	return &Routes{store: s, group: g, holder: h, self: self, online: online, notify: notify}
+	return &Routes{store: s, group: g, holder: h, self: self, online: online, appReads: appReads, notify: notify}
 }
 
 type notHome struct {
@@ -177,6 +180,13 @@ func (r *Routes) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	was := r.store.Head().Ready
+	dropped := 0
+	// A late batch of the app must not undo the docs of the daemon, and only the daemon says that they are complete.
+	if !r.appReads() {
+		n := len(p.Docs)
+		p.Docs = slices.DeleteFunc(p.Docs, func(d wire.MirrorDoc) bool { return DaemonKind(d.Kind) })
+		dropped, p.Ready = n-len(p.Docs), was
+	}
 	res, err := r.store.Put(p, r.caller(req))
 	switch {
 	case errors.Is(err, ErrEpoch):
@@ -192,6 +202,7 @@ func (r *Routes) put(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errorBody{Error: err.Error()})
 		return
 	}
+	res.Same += dropped
 	if res.Applied > 0 || res.Head.Ready && !was {
 		r.notify(wire.MirrorFrame{Type: wire.FrameMirror, Head: res.Head.Head, Epoch: res.Head.Epoch})
 	}

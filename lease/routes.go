@@ -75,6 +75,9 @@ func (r *Routes) acquire(w http.ResponseWriter, req *http.Request) {
 	}
 	// The route sets take, so the home app replaces a holder from before this rule.
 	lr.Take = true
+	if req.URL.Query().Get("reads") == wire.ReadsDaemon {
+		lr.Reads = wire.ReadsDaemon
+	}
 	l, err := r.book.Acquire(req.PathValue("name"), lr)
 	switch {
 	case errors.Is(err, ErrBadInput):

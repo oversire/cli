@@ -31,7 +31,7 @@ type Book struct {
 	mu     sync.Mutex
 	byName map[string]wire.Lease
 
-	// OnChange gets the lease after a new holder or a release. A renew does not call it.
+	// OnChange gets the lease after a new holder, a release, another Reads, and a renew of an ended lease.
 	OnChange func(wire.Lease)
 }
 
@@ -58,17 +58,19 @@ func (b *Book) Acquire(name string, r wire.LeaseRequest) (wire.Lease, error) {
 		b.mu.Unlock()
 		return cur, ErrHeld
 	}
-	next := wire.Lease{Name: name, Holder: r.Holder, HolderName: r.HolderName, Epoch: cur.Epoch, Until: now.Add(time.Duration(r.TTLSeconds) * time.Second).UTC()}
+	next := wire.Lease{Name: name, Holder: r.Holder, HolderName: r.HolderName, Epoch: cur.Epoch, Until: now.Add(time.Duration(r.TTLSeconds) * time.Second).UTC(), Reads: r.Reads}
 	moved := !ok || cur.Holder != r.Holder
 	if moved {
 		next.Epoch++
 	}
+	// The hand-over of the reads does not watch an ended lease, so its holder must show again.
+	changed := moved || cur.Reads != r.Reads || !now.Before(cur.Until)
 	err := b.setLocked(next)
 	b.mu.Unlock()
 	if err != nil {
 		return wire.Lease{}, err
 	}
-	if moved {
+	if changed {
 		b.changed(next)
 	}
 	return next, nil
@@ -102,6 +104,14 @@ func (b *Book) Get(name string) (wire.Lease, bool) {
 	defer b.mu.Unlock()
 	l, ok := b.byName[name]
 	return l, ok && b.clock().Before(l.Until)
+}
+
+// Last gives the stored lease, also after its end or its release.
+func (b *Book) Last(name string) (wire.Lease, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, ok := b.byName[name]
+	return l, ok
 }
 
 func (b *Book) setLocked(l wire.Lease) error {

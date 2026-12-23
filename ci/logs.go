@@ -22,19 +22,20 @@ type flight struct {
 	err  error
 }
 
-// Logs is the log cache in front of the app.
+// Logs is the log cache in front of the daemon reader and the app.
 type Logs struct {
 	app
 	book *Book
 	x    *Index
+	read Reader
 	lim  *Limiter
 
 	mu      sync.Mutex
 	flights map[string]*flight
 }
 
-func NewLogs(book *Book, x *Index, calls Caller, lim *Limiter, self func() wire.GroupMember) *Logs {
-	return &Logs{app: app{calls: calls, self: self}, book: book, x: x, lim: lim, flights: map[string]*flight{}}
+func NewLogs(book *Book, x *Index, calls Caller, read Reader, lim *Limiter, self func() wire.GroupMember) *Logs {
+	return &Logs{app: app{calls: calls, self: self}, book: book, x: x, read: read, lim: lim, flights: map[string]*flight{}}
 }
 
 // Get gives the last lines of the log of a job. A miss, an open log older than 20 s and fresh send one ci.log call.
@@ -74,7 +75,7 @@ func (l *Logs) view(c CachedLog, lines int, cached bool) wire.CILogView {
 		CIFreshness: l.x.Freshness(c.Repo)}
 }
 
-// fetch asks the app for the log. One call serves all callers of the job at the same time.
+// fetch reads the log. One call serves all callers of the job at the same time.
 func (l *Logs) fetch(ctx context.Context, repo, jobID string, fresh bool) (CachedLog, error) {
 	key := repo + "/" + jobID
 	l.mu.Lock()
@@ -114,15 +115,10 @@ func (l *Logs) run(ctx context.Context, key string, f *flight, repo, jobID strin
 			return
 		}
 	}
-	data, err := l.call(ctx, "ci.log", map[string]any{"repo": repo, "jobId": jobID, "lines": maxLogLines})
+	v, err := l.vendorLog(ctx, repo, jobID)
 	if err != nil {
 		l.lim.Forget(lim)
 		f.err = err
-		return
-	}
-	var v wire.CILogView
-	if err := json.Unmarshal(data, &v); err != nil {
-		f.err = &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no log for job " + jobID + "."}
 		return
 	}
 	info, _ := l.x.Job(repo, jobID)
@@ -131,4 +127,24 @@ func (l *Logs) run(ctx context.Context, key string, f *flight, repo, jobID strin
 		run = info.Run
 	}
 	f.err = l.book.PutLog(CachedLog{Repo: repo, Job: jobID, Run: run, Lines: v.Lines, Complete: v.Complete || info.Completed, Fetched: l.x.now()})
+}
+
+// vendorLog gives the clean log of a job, from the daemon reader or from the app.
+func (l *Logs) vendorLog(ctx context.Context, repo, jobID string) (v wire.CILogView, err error) {
+	if active(l.read) {
+		raw, err := l.read.Log(ctx, repo, jobID)
+		if err != nil {
+			return v, err
+		}
+		v.Lines = CleanLog(raw, maxLogLines)
+		return v, nil
+	}
+	data, err := l.call(ctx, "ci.log", map[string]any{"repo": repo, "jobId": jobID, "lines": maxLogLines})
+	if err != nil {
+		return v, err
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return v, &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no log for job " + jobID + "."}
+	}
+	return v, nil
 }

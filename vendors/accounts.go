@@ -61,6 +61,8 @@ type Options struct {
 	AppHere func() bool   // this machine has an app
 	Home    func() bool   // this machine is home
 	Log     *slog.Logger
+	// OnChange gets the accounts whose record or token changed, after each good Sync, Save and Remove. It can be nil.
+	OnChange func(changed []wire.AccountID)
 }
 
 // row is one account of the index file.
@@ -110,12 +112,19 @@ func NewAccounts(o Options) (*Accounts, error) {
 
 // Sync makes the copy the same as the list of the app and writes only the differences. One call runs at a time.
 // After an error the copy is not current.
-func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.VendorAccountsSyncResult, error) {
+func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (res wire.VendorAccountsSyncResult, err error) {
 	// Read before the work: a connect or an Expect in the middle of the call makes the copy not current.
 	joins, expects := a.o.Joins(), a.expects.Load()
+	var changed []wire.AccountID
+	// The first defer runs last: OnChange reads the accounts, so it comes after the unlock.
+	defer func() {
+		if err == nil {
+			a.changed(changed)
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	res := wire.VendorAccountsSyncResult{Refused: []wire.VendorAccountRefusal{}}
+	res = wire.VendorAccountsSyncResult{Refused: []wire.VendorAccountRefusal{}}
 	a.readRoleLocked()
 	if !a.home {
 		return res, ErrNotHome
@@ -143,8 +152,10 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.V
 			}
 			continue
 		}
+		wrote := false
 		if s.Token != "" {
-			if err := a.keepLocked(ctx, name, old.HasToken, s.Token); err != nil {
+			var err error
+			if wrote, err = a.keepLocked(ctx, name, old.HasToken, s.Token); err != nil {
 				a.dropListLocked()
 				// Not the cause: the text of a child process can hold the value.
 				return res, fmt.Errorf("The secret store did not keep the token of %s.", name)
@@ -152,6 +163,9 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.V
 		}
 		rec.HasToken = s.Token != "" || old.HasToken
 		next.Accounts[name] = row{Record: rec}
+		if wrote || !known || old.Stale || old.HasToken != rec.HasToken || !maps.Equal(old.Values, rec.Values) {
+			changed = append(changed, s.Account)
+		}
 	}
 	var gone []string
 	for name, r := range a.idx.Accounts {
@@ -162,6 +176,7 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.V
 			next.Accounts[name] = r
 		} else {
 			gone = append(gone, name)
+			changed = append(changed, r.Account)
 		}
 	}
 	if !reflect.DeepEqual(a.idx, next) {
@@ -182,12 +197,17 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.V
 }
 
 // Save writes the token and then the record of an account that the daemon adds. The token is not empty.
-func (a *Accounts) Save(ctx context.Context, id wire.AccountID, values map[string]string, token string) error {
+func (a *Accounts) Save(ctx context.Context, id wire.AccountID, values map[string]string, token string) (err error) {
+	defer func() {
+		if err == nil {
+			a.changed([]wire.AccountID{id})
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rec := Record{Account: id, Values: maps.Clone(values), Origin: FromDaemon, HasToken: true}
 	name := rec.Name()
-	if err := a.keepLocked(ctx, name, a.idx.Accounts[name].HasToken, token); err != nil {
+	if _, err := a.keepLocked(ctx, name, a.idx.Accounts[name].HasToken, token); err != nil {
 		// Not the cause: the text of a child process can hold the value.
 		return fmt.Errorf("The secret store did not keep the token of %s.", name)
 	}
@@ -201,7 +221,12 @@ func (a *Accounts) Save(ctx context.Context, id wire.AccountID, values map[strin
 }
 
 // Remove deletes the record, its token and the value in memory. false: there is no record.
-func (a *Accounts) Remove(ctx context.Context, id wire.AccountID) (bool, error) {
+func (a *Accounts) Remove(ctx context.Context, id wire.AccountID) (removed bool, err error) {
+	defer func() {
+		if removed {
+			a.changed([]wire.AccountID{id})
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	name := Record{Account: id}.Name()
@@ -229,19 +254,25 @@ func (a *Accounts) writeLocked(next index) error {
 	return nil
 }
 
-// keepLocked gives the token to the vault when it is not the stored one.
-func (a *Accounts) keepLocked(ctx context.Context, name string, stored bool, token string) error {
+func (a *Accounts) changed(ids []wire.AccountID) {
+	if a.o.OnChange != nil {
+		a.o.OnChange(ids)
+	}
+}
+
+// keepLocked gives the token to the vault when it is not the stored one. wrote tells that it did.
+func (a *Accounts) keepLocked(ctx context.Context, name string, stored bool, token string) (wrote bool, err error) {
 	if stored {
 		if v, err := a.readLocked(ctx, name); err == nil && v == token {
-			return nil
+			return false, nil
 		}
 	}
 	delete(a.tokens, name)
 	if err := a.o.Vault.Set(ctx, name, token); err != nil {
-		return err
+		return false, err
 	}
 	a.tokens[name] = token
-	return nil
+	return true, nil
 }
 
 // readLocked reads the vault one time, then keeps the value in memory.

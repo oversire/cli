@@ -72,6 +72,8 @@ type expected struct {
 // Index is the CI view of the mirror feed in memory. It also writes the runs to the Book.
 type Index struct {
 	Log *slog.Logger
+	// DaemonReads tells that this daemon reads the vendors. It can be nil.
+	DaemonReads func() bool
 
 	feed   Feed
 	book   *Book
@@ -272,7 +274,11 @@ func (x *Index) Repo(repo string) (wire.CIRepoState, error) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	if x.state == nil {
-		return wire.CIRepoState{}, textError{ErrNoCIData, "The OverSire app on " + x.SourceMachine() + " sends no CI data. Update the app."}
+		text := "The OverSire app on " + x.SourceMachine() + " sends no CI data. Update the app."
+		if x.daemonReads() {
+			text = "The daemon has no CI data yet. Run oversire data status."
+		}
+		return wire.CIRepoState{}, textError{ErrNoCIData, text}
 	}
 	for _, s := range x.state.Repos {
 		if strings.EqualFold(s.Repo, repo) {
@@ -281,6 +287,8 @@ func (x *Index) Repo(repo string) (wire.CIRepoState, error) {
 	}
 	return wire.CIRepoState{}, textError{ErrUntracked, "OverSire does not track " + repo + ". Add the repo in Settings › Code hosts."}
 }
+
+func (x *Index) daemonReads() bool { return x.DaemonReads != nil && x.DaemonReads() }
 
 // Freshness gives the freshness fields of the answers for a repo.
 func (x *Index) Freshness(repo string) wire.CIFreshness {
@@ -296,7 +304,8 @@ func (x *Index) Freshness(repo string) wire.CIFreshness {
 		}
 	}
 	limit := StaleAfter
-	if f.Source == wire.CISourceWebhook {
+	// The daemon reads a quiet repo each 5 minutes, so the short limit would call it stale again and again.
+	if f.Source == wire.CISourceWebhook || x.daemonReads() {
 		limit = StaleAfterWebhook
 	}
 	f.Stale = !x.online() || x.now().Sub(f.AsOf) > limit

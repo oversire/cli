@@ -361,6 +361,7 @@ const (
 	FeatureArtifacts        = "artifacts"          // the /v1/artifacts routes, /a/, /_t/, /h/, /artifacts/ and /bridge
 	FeatureArbor            = "arbor"              // DaemonInfo.Arbor and the /v1/arbor routes
 	FeatureVendorAccounts   = "vendor-accounts"    // PUT /v1/vendor-accounts (loopback only)
+	FeatureVendorData       = "vendor-data"        // the daemon can read the vendors: GET /v1/vendor-data and reads=daemon
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir
 )
@@ -685,7 +686,12 @@ type LeaseRequest struct {
 	HolderName string `json:"holderName"`
 	TTLSeconds int    `json:"ttlSeconds"`
 	Take       bool   `json:"take,omitempty"` // Ignored by the route. Apps before OVERSIRE-1019 send it.
+	// Reads is the query value reads: the strict decode of an old daemon refuses a new body field.
+	Reads string `json:"-"`
 }
+
+// ReadsDaemon is the Reads of an app that takes the vendor data from the daemon.
+const ReadsDaemon = "daemon"
 
 // Limits of LeaseRequest.TTLSeconds.
 const (
@@ -700,4 +706,5 @@ type Lease struct {
 	HolderName string    `json:"holderName"`
 	Epoch      int       `json:"epoch"`
 	Until      time.Time `json:"until"`
+	Reads      string    `json:"reads,omitempty"` // ReadsDaemon or empty
 }

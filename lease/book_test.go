@@ -111,3 +111,53 @@ func TestBadRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestAcquireReads(t *testing.T) {
+	daemon := func(r wire.LeaseRequest) wire.LeaseRequest { r.Reads = wire.ReadsDaemon; return r }
+	for _, c := range []struct {
+		name  string
+		next  wire.LeaseRequest
+		after time.Duration
+		calls int // of OnChange, for the second acquire
+		reads string
+	}{
+		{"the same value", daemon(req("a", false)), time.Second, 0, wire.ReadsDaemon},
+		{"another value", req("a", false), time.Second, 1, ""},
+		{"a renew after the end", daemon(req("a", false)), 2 * time.Minute, 1, wire.ReadsDaemon},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, clk, path := newBook(t)
+			first, err := b.Acquire("automations", daemon(req("a", false)))
+			if err != nil || first.Reads != wire.ReadsDaemon {
+				t.Fatalf("%+v %v", first, err)
+			}
+			calls := 0
+			b.OnChange = func(wire.Lease) { calls++ }
+			clk.add(c.after)
+			l, err := b.Acquire("automations", c.next)
+			if err != nil || l.Reads != c.reads || l.Epoch != first.Epoch || calls != c.calls {
+				t.Fatalf("%+v %v, %d calls", l, err, calls)
+			}
+			if again, ok := NewBook(path, clk.Now).Last("automations"); !ok || again.Reads != c.reads {
+				t.Fatalf("after a load: %+v", again)
+			}
+		})
+	}
+	t.Run("Last after the end and after a release", func(t *testing.T) {
+		b, clk, _ := newBook(t)
+		if _, ok := b.Last("automations"); ok {
+			t.Fatal("no lease yet")
+		}
+		for name, end := range map[string]func(){
+			"ended":    func() { clk.add(2 * time.Minute) },
+			"released": func() { _ = b.Release("automations", "a") },
+		} {
+			_, _ = b.Acquire("automations", daemon(req("a", false)))
+			end()
+			_, held := b.Get("automations")
+			if l, ok := b.Last("automations"); held || !ok || l.Reads != wire.ReadsDaemon {
+				t.Fatalf("%s: %+v %v %v", name, l, ok, held)
+			}
+		}
+	})
+}

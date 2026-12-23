@@ -677,7 +677,8 @@
         "holder": { "type": "string", "minLength": 1, "maxLength": 200 },
         "holderName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "epoch": { "description": "Increases at each new holder. A renew keeps it.", "type": "integer", "minimum": 1 },
-        "until": { "$ref": "#/$defs/Date" }
+        "until": { "$ref": "#/$defs/Date" },
+        "reads": { "description": "daemon: the holder takes the vendor data from the home daemon. Absent: the holder reads the vendors.", "enum": ["daemon"] }
       },
       "required": ["name", "holder", "holderName", "epoch", "until"],
       "additionalProperties": false

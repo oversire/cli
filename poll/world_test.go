@@ -368,6 +368,13 @@ func (w *world) registry() *provider.Registry {
 
 // start runs the poller. The test ends it.
 func (w *world) start(t *testing.T) *poll.Poller {
+	w.build()
+	w.run(t)
+	return w.poller
+}
+
+// build makes the poller and does not run it.
+func (w *world) build() *poll.Poller {
 	w.poller = poll.New(poll.Config{
 		Registry: w.registry(), Env: provider.Env{Gates: w.gates},
 		Accounts: func() []vendors.Record { w.mu.Lock(); defer w.mu.Unlock(); return w.records },
@@ -381,7 +388,6 @@ func (w *world) start(t *testing.T) *poll.Poller {
 		},
 		Tried: func() error { w.mu.Lock(); defer w.mu.Unlock(); w.tried++; return w.triedErr },
 	})
-	w.run(t)
 	return w.poller
 }
 

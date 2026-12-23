@@ -25,6 +25,10 @@ type DeskOptions struct {
 	Machine   string
 	Now       func() time.Time
 	Log       *slog.Logger
+	// OnCheck gets the account of a check that passed. It can be nil.
+	OnCheck func(id wire.AccountID)
+	// Live gives the state of the live feed of an account, for the list. It can be nil.
+	Live func(id wire.AccountID) string
 }
 
 // Desk answers the vendor account app calls in the daemon (appcall.LocalCaller) and makes the adapters of the
@@ -96,14 +100,18 @@ func (d *Desk) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult,
 func (d *Desk) Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error) {
 	records := d.o.Accounts.List()
 	i := slices.IndexFunc(records, func(r Record) bool { return r.Account == id })
-	if i < 0 {
+	desc, _ := d.o.Providers.Descriptor(id.Provider)
+	// gh keeps the login of the GitHub vendors, so they need no saved account: a home with no app has none.
+	gh := slices.Contains(desc.Auth, "cli:gh")
+	values := map[string]string{"owner": id.ID}
+	switch {
+	case i >= 0:
+		values = records[i].Values
+	case !gh:
 		return nil, fmt.Errorf("OverSire has no account %s.", Record{Account: id}.Name())
 	}
-	values := records[i].Values
-	desc, _ := d.o.Providers.Descriptor(id.Provider)
 	token, err := d.o.Accounts.Token(ctx, id)
-	// gh keeps the login of the GitHub vendors.
-	if err != nil && !slices.Contains(desc.Auth, "cli:gh") {
+	if err != nil && !gh {
 		return nil, err
 	}
 	d.mu.Lock()
@@ -199,7 +207,11 @@ func (d *Desk) row(r Record) wire.VendorAccountRow {
 	}
 	slices.Sort(projects)
 	state, user, problem := d.State(r.Account)
-	return wire.VendorAccountRow{ID: r.Name(), Provider: r.Account.Provider, DisplayName: desc.Name, Layer: string(desc.Layer),
+	live := ""
+	if d.o.Live != nil {
+		live = d.o.Live(r.Account)
+	}
+	return wire.VendorAccountRow{Live: live, ID: r.Name(), Provider: r.Account.Provider, DisplayName: desc.Name, Layer: string(desc.Layer),
 		Values: values, Auth: append([]string{}, desc.Auth...), Secret: secret, State: state, User: user, Error: problem, Projects: projects}
 }
 
@@ -251,6 +263,9 @@ func (d *Desk) check(ctx context.Context, call wire.AppCall) wire.AppCallResult 
 		return failed(call, "Account "+name+" failed: "+reason(err)+".")
 	}
 	d.keep(r.Account, lastCheck{state: "ok", user: who.Person.Name})
+	if d.o.OnCheck != nil {
+		d.o.OnCheck(r.Account)
+	}
 	return result(call, wire.AppCallOK, "Account "+r.Name()+" is ok"+connected(who.Person.Name)+".", d.row(r))
 }
 
