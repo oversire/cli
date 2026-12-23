@@ -248,7 +248,7 @@ func TestRoutesWakeOnPut(t *testing.T) {
 	go func() { a.x.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
-	mr := mirror.NewRoutes(a.feed, putGroup{}, putHolder{}, putGroup{}.Self, nil, func(any) { a.x.Wake() })
+	mr := mirror.NewRoutes(a.feed, putGroup{}, putHolder{}, putGroup{}.Self, nil, func() bool { return true }, func(any) { a.x.Wake() })
 	mux := http.NewServeMux()
 	for _, r := range mr.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)

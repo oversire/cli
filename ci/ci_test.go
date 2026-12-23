@@ -292,6 +292,24 @@ func TestFreshnessWebhookLimit(t *testing.T) {
 	}
 }
 
+func TestIndexFreshWithNoApp(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		daemon, want bool
+	}{{"the daemon reads", true, false}, {"the app reads", false, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.x.DaemonReads = func() bool { return c.daemon }
+			polled := t0.Add(-9 * time.Minute)
+			e.put(mdoc(wire.MirrorCIState, "home", wire.CIStateDoc{AsOf: t0, Source: wire.CISourcePoll,
+				Repos: []wire.CIRepoState{{Repo: "o/r", CI: "GitHub Actions", Capabilities: []string{}, PolledAt: &polled}}}))
+			if f := e.x.Freshness("o/r"); f.Stale != c.want {
+				t.Fatalf("%+v", f)
+			}
+		})
+	}
+}
+
 func TestBookKeepsOldRuns(t *testing.T) {
 	e := newEnv(t)
 	var a, b []wire.CIRun

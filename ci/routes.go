@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/membercall"
+	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -95,11 +96,24 @@ func (a app) send(ctx context.Context, call wire.MemberCall) (json.RawMessage, e
 	return res.Data, nil
 }
 
+// Reader reads from the vendor in this daemon. *poll.Reader has it.
+type Reader interface {
+	Active() bool
+	Refresh(ctx context.Context, repo string) error
+	Jobs(ctx context.Context, repo, run string, attempt int) (wire.CIJobsDoc, error)
+	Log(ctx context.Context, repo, job string) (string, error) // raw
+	Workflows(ctx context.Context, repo string) (wire.CIWorkflows, error)
+	Watch(ws []wire.CIWatch)
+}
+
+func active(r Reader) bool { return r != nil && r.Active() }
+
 // Routes serves /v1/ci: the reads, the wait and the writes.
 type Routes struct {
 	app
 	x    *Index
 	logs *Logs
+	read Reader
 	lim  *Limiter
 	fwd  *Forward
 	// findings gives the open findings of a repo. Nil gives 0.
@@ -108,8 +122,8 @@ type Routes struct {
 	freshWait time.Duration
 }
 
-func NewRoutes(x *Index, logs *Logs, calls Caller, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
-	return &Routes{app: app{calls: calls, self: self}, x: x, logs: logs, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
+func NewRoutes(x *Index, logs *Logs, calls Caller, read Reader, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
+	return &Routes{app: app{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
 }
 
 // Routes gives the routes. A member daemon sends each request to home.
@@ -181,7 +195,14 @@ func (r *Routes) fail(w http.ResponseWriter, err error) { failWith(w, err, r.x.S
 func failWith(w http.ResponseWriter, err error, source string) {
 	var soon tooSoonError
 	var app *appError
+	var vendor *provider.Error
 	switch {
+	case errors.Is(err, provider.ErrNotFound):
+		server.WriteError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, provider.ErrRateLimited):
+		server.WriteError(w, http.StatusTooManyRequests, err.Error())
+	case errors.As(err, &vendor):
+		server.WriteError(w, http.StatusBadGateway, err.Error())
 	case errors.Is(err, ErrUntracked):
 		server.WriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrNoCIData):
@@ -218,11 +239,17 @@ func (r *Routes) limited(key, what string, fetch func() error) error {
 	return nil
 }
 
-// refresh asks the app to fetch the runs of the repo once. It then waits for the next change of the index.
+// refresh reads the runs of the repo once, in the daemon or in the app. It then waits for the next change of the index.
 func (r *Routes) refresh(ctx context.Context, repo string) error {
 	return r.limited("refresh:"+repo, "repo", func() error {
 		changed := r.x.Changed()
-		if _, err := r.call(ctx, "ci.refresh", map[string]any{"repo": repo}); err != nil {
+		var err error
+		if active(r.read) {
+			err = r.read.Refresh(ctx, repo)
+		} else {
+			_, err = r.call(ctx, "ci.refresh", map[string]any{"repo": repo})
+		}
+		if err != nil {
 			return err
 		}
 		r.x.Wake()
@@ -235,9 +262,13 @@ func (r *Routes) refresh(ctx context.Context, repo string) error {
 	})
 }
 
-// fetchJobs asks the app for the jobs of one attempt.
+// fetchJobs reads the jobs of one attempt, in the daemon or in the app.
 func (r *Routes) fetchJobs(ctx context.Context, repo, run string, attempt int, fresh bool) (doc wire.CIJobsDoc, err error) {
 	err = r.limited("run:"+repo+"/"+run, "run", func() error {
+		if active(r.read) {
+			doc, err = r.read.Jobs(ctx, repo, run, attempt)
+			return err
+		}
 		data, err := r.call(ctx, "ci.jobs", map[string]any{"repo": repo, "runId": run, "attempt": attempt, "fresh": fresh})
 		if err != nil {
 			return err
@@ -404,12 +435,18 @@ func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
 	}
 	if !ok || q.flag("fresh") {
 		err = r.limited("workflows:"+st.Repo, "repo", func() error {
-			data, err := r.call(req.Context(), "ci.workflows", map[string]any{"repo": st.Repo})
-			if err != nil {
-				return err
-			}
-			if err := json.Unmarshal(data, &wf); err != nil {
-				return &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no workflows."}
+			if active(r.read) {
+				if wf, err = r.read.Workflows(req.Context(), st.Repo); err != nil {
+					return err
+				}
+			} else {
+				data, err := r.call(req.Context(), "ci.workflows", map[string]any{"repo": st.Repo})
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal(data, &wf); err != nil {
+					return &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no workflows."}
+				}
 			}
 			wf.Repo = st.Repo
 			return r.x.book.PutWorkflows(wf)

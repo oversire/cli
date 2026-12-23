@@ -39,10 +39,13 @@ type SourceFinder interface {
 	Source() (mirror.Source, bool)
 }
 
-// Watches is the watch book of the home daemon. The source app polls the commits in it. The book is in memory only.
+// Watches is the watch book of the home daemon. The daemon reader or the source app polls the commits in it.
+// The book is in memory only.
 type Watches struct {
 	// Self names this machine for a request from loopback.
 	Self func() string
+	// Reader polls the commits while it is active. It can be nil.
+	Reader Reader
 
 	index   RollupIndex
 	deliver func(match func(server.Caller) bool, msg any) int
@@ -165,8 +168,15 @@ func (w *Watches) frame() wire.CIFrame {
 	return wire.CIFrame{Type: "ci", Event: "watches", Watches: w.live()}
 }
 
-// send gives the full list to the source app. Without an app it does nothing: the app reads the list when it connects.
+// send gives the full list to the reader, and to the source app when the reader is not active. The reader keeps
+// the list for its next start. Without an app it does nothing: the app reads the list when it connects.
 func (w *Watches) send(f wire.CIFrame) {
+	if w.Reader != nil {
+		w.Reader.Watch(f.Watches)
+		if w.Reader.Active() {
+			return
+		}
+	}
 	if src, ok := w.source.Source(); ok {
 		w.deliver(src.Match, f)
 	}
