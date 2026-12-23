@@ -598,6 +598,9 @@ func (p *Poller) Refresh(ctx context.Context, r wire.VendorRefresh) (wire.Vendor
 	done := make(chan []wire.VendorFailure, len(jobs))
 	for _, j := range jobs {
 		if r.Hint {
+			if p.hooked(j.repo) { // the daemon has the same signal from the hub
+				continue
+			}
 			j.request(p.now().Add(time.Second))
 			continue
 		}

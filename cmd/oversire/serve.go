@@ -497,14 +497,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		_, catalog := feed.Catalog()
 		return settings && catalog
 	}
+	cloudHints := &homeHints{c: c,
+		home:    func() bool { _, _, self := store.MirrorHome(); return self },
+		got:     func(e []wire.ProviderEvent) { poller.Hint(e) },
+		changed: func() { poller.PlanChanged() },
+	}
 	plan := func() poll.Plan {
 		settings, ok := feed.Settings()
 		catalog, has := feed.Catalog()
 		if !ok || !has {
 			return poll.Plan{}
 		}
-		// The daemon has no cloud link, so no repo is hooked.
-		return docs.PlanOf(settings, catalog, nil, func(string) bool { return false })
+		return docs.PlanOf(settings, catalog, nil, cloudHints.Hooked)
 	}
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
@@ -843,7 +847,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run, artifactSvc.Feedback().Run, artifactSvc.Crops().Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
-		outbox.Run, retier.Run, alertReporter.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
+		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run}
 	tasks = append(tasks, paceGate.Run, paceWake.Run)

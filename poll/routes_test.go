@@ -26,6 +26,8 @@ func (homeAt) Self() wire.GroupMember               { return wire.GroupMember{Ma
 func TestVendorDataRoutes(t *testing.T) {
 	bubble(t, "state and refresh", func(t *testing.T, w *world) {
 		w.repo("o/r")
+		w.repo("o/h")
+		w.plan.Repos[1].Hooked = true
 		w.plan.Projects = []poll.Project{{Project: provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}, ID: "p1"}, Identifier: "KEY"}}}
 		w.build()
 		h := newHand(t)
@@ -78,6 +80,21 @@ func TestVendorDataRoutes(t *testing.T) {
 			t.Fatal(code, body)
 		}
 
+		// A hint of the app: the daemon has the signal of a hooked repo itself.
+		wait(30 * time.Second)
+		for _, c := range []struct {
+			repo  string
+			reads int
+		}{{"o/h", 0}, {"o/r", 1}} {
+			before := w.count("poll-host", c.repo)
+			if code, body := do("POST", refresh, `{"repos":["`+c.repo+`"],"hint":true}`); code != 200 {
+				t.Fatal(code, body)
+			}
+			wait(2 * time.Second)
+			if n := w.count("poll-host", c.repo) - before; n != c.reads {
+				t.Error(c.repo, "reads", n)
+			}
+		}
 	})
 	t.Run("a member forwards the read", func(t *testing.T) {
 		var asked []string
