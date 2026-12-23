@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"net"
@@ -17,7 +18,7 @@ import (
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
-	"github.com/trebi-ai/trebi-artifacts"
+	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/accountimport"
 	"github.com/oversire/cli/agentaccount"
@@ -77,6 +78,9 @@ const spoolInterval = 10 * time.Second
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
+// trebiCatalogKey signs the index of the Trebi catalog, where plane-cli comes from.
+const trebiCatalogKey = "Av6bL0fDX2i7hUF5ioVDsznuNX6OJE8hzMc82/wj7oM="
+
 func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	rows, err := events.Open(filepath.Join(data, "events.db"), time.Now)
@@ -425,6 +429,22 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	srv.Handle(vendorAccounts.Routes()...)
+	// The vendor commands run here when the copy of the accounts is current. The app uses the same folder of copies.
+	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
+	if home := config.Home(); home != "" {
+		vendorRoot = filepath.Join(home, "vendors")
+	}
+	catalogKey, err := base64.StdEncoding.DecodeString(trebiCatalogKey)
+	if err != nil {
+		return nil, err
+	}
+	// The downloads follow redirects and have no token.
+	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
+		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
+	// Not proc.Logged: the args of a vendor command do not go to the log.
+	appCalls.Local = vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: providers(), Run: proc.Local{},
+		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log})
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
