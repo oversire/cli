@@ -1,5 +1,5 @@
 // Package mirror keeps the mirror feed of the home daemon (OVERSIRE-525). The app that holds the automations lease
-// (the source) puts the provider data in it. Each client app reads it with a cursor. The daemon does not read the bodies.
+// (the source) or the daemon puts the provider data in it. Each client app reads it with a cursor.
 package mirror
 
 import (
@@ -43,6 +43,7 @@ var (
 	ErrEpoch    = errors.New("the epoch is not the epoch of the mirror")
 	ErrTooLarge = errors.New("the batch is too large")
 	ErrBadDoc   = errors.New("the doc is not valid")
+	ErrAppReads = errors.New("An app reads for itself.")
 )
 
 // Source is the sender of the last accepted put. App is put.Source, the app device that holds the lease.
@@ -204,38 +205,9 @@ func (s *Store) Put(p wire.MirrorPut, src Source) (wire.MirrorPutResult, error) 
 		return wire.MirrorPutResult{}, ErrEpoch
 	}
 	now := s.clock().UnixMilli()
-	var applied, same int
-	for _, d := range p.Docs {
-		var body any // NULL for a tombstone
-		hash := ""
-		if !d.Deleted {
-			var b bytes.Buffer
-			if err := json.Compact(&b, d.Body); err != nil {
-				return wire.MirrorPutResult{}, fmt.Errorf("%w: %s/%s: %v", ErrBadDoc, d.Kind, d.ID, err)
-			}
-			sum := sha256.Sum256(b.Bytes())
-			hash, body = hex.EncodeToString(sum[:]), b.String()
-		}
-		var curHash string
-		var curV int
-		var curDeleted bool
-		err := tx.QueryRow("SELECT hash, v, deleted FROM docs WHERE kind = ? AND id = ?", string(d.Kind), d.ID).Scan(&curHash, &curV, &curDeleted)
-		found := err == nil
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return wire.MirrorPutResult{}, err
-		}
-		if d.Deleted && (!found || curDeleted) || !d.Deleted && found && !curDeleted && curHash == hash && curV == d.V {
-			same++
-			continue
-		}
-		m.head++
-		if _, err := tx.Exec(`INSERT INTO docs (kind, id, v, hash, seq, at, stored, deleted, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(kind, id) DO UPDATE SET v = excluded.v, hash = excluded.hash, seq = excluded.seq, at = excluded.at,
-				stored = excluded.stored, deleted = excluded.deleted, body = excluded.body`,
-			string(d.Kind), d.ID, d.V, hash, m.head, d.At.UnixMilli(), now, d.Deleted, body); err != nil {
-			return wire.MirrorPutResult{}, err
-		}
-		applied++
+	applied, err := apply(tx, &m, p.Docs, now)
+	if err != nil {
+		return wire.MirrorPutResult{}, err
 	}
 	// A new source has to send all its docs and say so.
 	m.ready = p.Ready || m.ready && m.source == p.Source
@@ -247,7 +219,130 @@ func (s *Store) Put(p wire.MirrorPut, src Source) (wire.MirrorPutResult, error) 
 	if err := tx.Commit(); err != nil {
 		return wire.MirrorPutResult{}, err
 	}
-	return wire.MirrorPutResult{Head: s.Head(), Applied: applied, Same: same}, nil
+	return wire.MirrorPutResult{Head: s.Head(), Applied: applied, Same: len(p.Docs) - applied}, nil
+}
+
+// PutDaemon writes docs of the daemon in one transaction. It keeps the source and takes the present epoch.
+// ready can only go from false to true. When may is false, nothing is written and the error is ErrAppReads.
+func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool, may func() bool) (wire.MirrorPutResult, error) {
+	if err := check(wire.MirrorPut{Docs: docs}); err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	defer tx.Rollback()
+	// Inside the transaction: the store has one connection, so a reader of the index waits for this write.
+	if !may() {
+		return wire.MirrorPutResult{}, ErrAppReads
+	}
+	m, err := readMeta(tx)
+	if err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	now := s.clock().UnixMilli()
+	applied, err := apply(tx, &m, docs, now)
+	if err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	if _, err := tx.Exec("UPDATE meta SET head = ?, ready = ?, published_at = ? WHERE id = 1", m.head, m.ready || ready, now); err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return wire.MirrorPutResult{}, err
+	}
+	return wire.MirrorPutResult{Head: s.Head(), Applied: applied, Same: len(docs) - applied}, nil
+}
+
+// apply writes the docs that changed and moves m.head. It gives the number of them.
+func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (applied int, err error) {
+	for _, d := range docs {
+		var body any // NULL for a tombstone
+		hash := ""
+		if !d.Deleted {
+			var b bytes.Buffer
+			if err := json.Compact(&b, d.Body); err != nil {
+				return 0, fmt.Errorf("%w: %s/%s: %v", ErrBadDoc, d.Kind, d.ID, err)
+			}
+			sum := sha256.Sum256(b.Bytes())
+			hash, body = hex.EncodeToString(sum[:]), b.String()
+		}
+		var curHash string
+		var curV int
+		var curDeleted bool
+		err := tx.QueryRow("SELECT hash, v, deleted FROM docs WHERE kind = ? AND id = ?", string(d.Kind), d.ID).Scan(&curHash, &curV, &curDeleted)
+		found := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if d.Deleted && (!found || curDeleted) || !d.Deleted && found && !curDeleted && curHash == hash && curV == d.V {
+			continue
+		}
+		m.head++
+		if _, err := tx.Exec(`INSERT INTO docs (kind, id, v, hash, seq, at, stored, deleted, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(kind, id) DO UPDATE SET v = excluded.v, hash = excluded.hash, seq = excluded.seq, at = excluded.at,
+				stored = excluded.stored, deleted = excluded.deleted, body = excluded.body`,
+			string(d.Kind), d.ID, d.V, hash, m.head, d.At.UnixMilli(), now, d.Deleted, body); err != nil {
+			return 0, err
+		}
+		applied++
+	}
+	return applied, nil
+}
+
+// DaemonKind tells if the daemon writes the docs of this kind while it polls.
+func DaemonKind(k wire.MirrorKind) bool {
+	return k.Valid() && k != wire.MirrorSettings && k != wire.MirrorCatalog
+}
+
+const docColumns = "kind, id, v, hash, seq, at, deleted, body"
+
+func scanDoc(row interface{ Scan(...any) error }) (wire.MirrorDoc, error) {
+	var d wire.MirrorDoc
+	var at int64
+	var body sql.NullString
+	if err := row.Scan(&d.Kind, &d.ID, &d.V, &d.Hash, &d.Seq, &at, &d.Deleted, &body); err != nil {
+		return wire.MirrorDoc{}, err
+	}
+	d.At = time.UnixMilli(at).UTC()
+	if body.Valid {
+		d.Body = json.RawMessage(body.String)
+	}
+	return d, nil
+}
+
+// Doc gives one doc, also a tombstone.
+func (s *Store) Doc(kind wire.MirrorKind, id string) (wire.MirrorDoc, bool) {
+	d, err := scanDoc(s.db.QueryRow("SELECT "+docColumns+" FROM docs WHERE kind = ? AND id = ?", string(kind), id))
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			s.fail("doc", err)
+		}
+		return wire.MirrorDoc{}, false
+	}
+	return d, true
+}
+
+// Docs gives the live docs of a kind whose id starts with prefix, by id.
+func (s *Store) Docs(kind wire.MirrorKind, prefix string) ([]wire.MirrorDoc, error) {
+	rows, err := s.db.Query("SELECT "+docColumns+" FROM docs WHERE kind = ? AND id >= ? AND id < ? AND deleted = 0 ORDER BY id",
+		string(kind), prefix, prefix+"\U0010FFFF")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []wire.MirrorDoc
+	for rows.Next() {
+		d, err := scanDoc(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // Head gives the state of the feed. SourceOnline is not set: the routes know it.
@@ -333,7 +428,7 @@ func (s *Store) Page(after int64, limit int, epoch string, f Filter) (wire.Mirro
 	}
 	cond, kargs := f.where()
 	args := append([]any{after}, kargs...)
-	rows, err := s.db.Query("SELECT kind, id, v, hash, seq, at, deleted, body FROM docs WHERE seq > ?"+cond+" ORDER BY seq LIMIT ?",
+	rows, err := s.db.Query("SELECT "+docColumns+" FROM docs WHERE seq > ?"+cond+" ORDER BY seq LIMIT ?",
 		append(args, limit+1)...)
 	if err != nil {
 		return wire.MirrorPage{}, err
@@ -342,21 +437,15 @@ func (s *Store) Page(after int64, limit int, epoch string, f Filter) (wire.Mirro
 	p := wire.MirrorPage{Epoch: m.epoch, Docs: []wire.MirrorDoc{}}
 	size := 0
 	for rows.Next() {
-		var d wire.MirrorDoc
-		var at int64
-		var body sql.NullString
-		if err := rows.Scan(&d.Kind, &d.ID, &d.V, &d.Hash, &d.Seq, &at, &d.Deleted, &body); err != nil {
+		d, err := scanDoc(rows)
+		if err != nil {
 			return wire.MirrorPage{}, err
 		}
-		if len(p.Docs) == limit || len(p.Docs) > 0 && size+len(body.String) > pageBytes {
+		if len(p.Docs) == limit || len(p.Docs) > 0 && size+len(d.Body) > pageBytes {
 			p.More = true
 			break
 		}
-		d.At = time.UnixMilli(at).UTC()
-		if body.Valid {
-			d.Body = json.RawMessage(body.String)
-		}
-		size += len(body.String)
+		size += len(d.Body)
 		p.Docs = append(p.Docs, d)
 	}
 	if err := rows.Err(); err != nil {

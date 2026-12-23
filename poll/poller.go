@@ -98,7 +98,7 @@ type job struct {
 	project Project
 	watch   wire.CIWatch
 	adapter provider.Provider // of a repo: as long as the feed. Else: of the last read.
-	me      string            // the user of adapter
+	me      wire.PersonRef    // the user of adapter
 
 	pace    *schedule
 	due     time.Time // zero: not scheduled
@@ -283,7 +283,7 @@ func (p *Poller) load() {
 		}
 		for _, j := range p.jobs {
 			if j.account == id {
-				j.adapter, j.me = nil, ""
+				j.adapter, j.me = nil, wire.PersonRef{}
 				j.request(p.now())
 			}
 		}

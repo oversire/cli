@@ -1,0 +1,16 @@
+{
+  "actor": "ann",
+  "at": "2026-11-21T11:00:00.123Z",
+  "change": {
+    "status": {
+      "from": "Todo",
+      "to": "Done"
+    }
+  },
+  "id": "plane/ws/p1|i1|Status: Todo → Done|1795258800",
+  "itemId": "i1",
+  "projectKey": "plane/ws/p1",
+  "text": "Status: Todo → Done",
+  "unread": true,
+  "url": "https://plane.test/i1"
+}
