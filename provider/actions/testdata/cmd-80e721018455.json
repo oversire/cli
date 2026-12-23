@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "repos/acme/app/actions/runs/77/jobs?per_page=100"
+  ],
+  "status": 0,
+  "stderr": "",
+  "stdout": "HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1792148400\r\n\r\n{\"jobs\":[{\"id\":9,\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"html_url\":\"https://github.com/acme/app/actions/runs/77/job/9\",\"runner_name\":\"r1\",\"run_attempt\":2,\"steps\":[{\"name\":\"Checkout\",\"status\":\"completed\",\"conclusion\":\"success\"},{\"name\":\"Run tests\",\"status\":\"completed\",\"conclusion\":\"failure\"}]},{\"id\":10,\"name\":\"lint\",\"status\":\"completed\",\"conclusion\":\"success\",\"run_attempt\":2,\"steps\":[]}]}"
+}

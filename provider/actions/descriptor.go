@@ -13,5 +13,6 @@ func Descriptor() provider.Descriptor {
 			{Key: "token", Label: "Token", Kind: provider.FieldSecret, Optional: true, Help: "Empty uses gh auth."},
 		},
 		Auth: []string{"cli:gh", "token"},
+		Make: func(a provider.Account, env provider.Env) (provider.Provider, error) { return New(a, env), nil },
 	}
 }
