@@ -2,12 +2,15 @@ package review
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
@@ -587,5 +590,93 @@ func TestUpdatePRPartial(t *testing.T) {
 	prs[1].State = wire.PRMerged
 	if res, err = r.UpdatePR(ctx, "OS-5", wire.PRUpdate{PRs: prs[1:], Cleanup: true}); err != nil || !res.Merged || !res.Removed {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// stopRunner runs git, and calls hit before the first command that has the word at.
+type stopRunner struct {
+	at   string
+	hit  func()
+	once sync.Once
+}
+
+func (r *stopRunner) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
+	if slices.Contains(args, r.at) {
+		r.once.Do(r.hit)
+	}
+	return proc.Local{}.Run(ctx, exe, args, stdin)
+}
+
+func TestMergeCallerGone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		at    string // the git command where the caller goes away; empty is before the merge
+		block bool   // the fast-forward of cli fails
+		want  bool
+	}{
+		{"in the first merge", "merge", false, true},
+		{"in a merge that goes back", "merge", true, false},
+		{"before the merge", "", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWS(t)
+			ov, cli := w.repo("oversire"), w.repo("cli")
+			g := w.group("os-5", "cli", "oversire")
+			old := []string{w.git(ov, "rev-parse", "main"), w.git(cli, "rev-parse", "main")}
+			head := []string{
+				w.commit(filepath.Join(g, "oversire"), "App part", map[string]string{"a.swift": "let a = 1\n"}),
+				w.commit(filepath.Join(g, "cli"), "CLI part", map[string]string{"x.txt": "mine\n"}),
+			}
+			if c.block {
+				w.write(filepath.Join(cli, "x.txt"), "local\n")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := newRig(t, w.root)
+			if c.at == "" {
+				cancel()
+			} else {
+				r.run = &stopRunner{at: c.at, hit: cancel}
+				r.Engine = r.engine(w.root)
+			}
+			res, err := r.Merge(ctx, "OS-5", wire.MergeRequest{})
+			if res.Merged != c.want || (c.at == "") != errors.Is(err, context.Canceled) {
+				t.Fatalf("%+v %v", res, err)
+			}
+			want := old
+			if c.want {
+				want = head
+			}
+			if got := []string{w.git(ov, "rev-parse", "main"), w.git(cli, "rev-parse", "main")}; !slices.Equal(got, want) {
+				t.Fatalf("%v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestCloseWaitsForMerge(t *testing.T) {
+	t.Parallel()
+	w := newWS(t)
+	app := w.repo("app")
+	g := w.group("app-1", "app")
+	head := w.commit(filepath.Join(g, "app"), "Work", map[string]string{"n.go": "package lib\n"})
+	started, goOn := make(chan struct{}), make(chan struct{})
+	r := newRig(t, w.root)
+	r.run = &stopRunner{at: "merge", hit: func() { close(started); <-goOn }}
+	r.Engine = r.engine(w.root)
+	go func() { _, _ = r.Merge(context.Background(), "APP-1", wire.MergeRequest{}) }()
+	<-started
+	closed := make(chan bool)
+	go func() { closed <- r.Close(20 * time.Second) }()
+	select {
+	case <-closed:
+		t.Fatal("closed in the middle of a merge")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(goOn)
+	if !<-closed || w.git(app, "rev-parse", "main") != head {
+		t.Fatal("the merge did not end")
 	}
 }

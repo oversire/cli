@@ -144,6 +144,7 @@ type cli struct {
 	git     func(ctx context.Context, dir string, args ...string) (string, error) // runs git; nil is the real git
 	tty     func(io.Writer) bool                                                  // tells if out is a terminal; nil checks the file
 	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
+	atStop  func()                                                                // waits for work that must not stop in the middle; serveTasks sets it
 	moved   update.Result                                                         // the move that ended run, with errMoved
 	restart func(exe string) error                                                // starts the new binary; nil is restart
 	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one

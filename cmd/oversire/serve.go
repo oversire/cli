@@ -785,6 +785,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}, Events: capt, Bindings: bindings, MergeRows: rows})
 	reviews.Log = c.log
 	srv.Handle(review.NewRoutes(reviews).Routes()...)
+	// launchd kills the process 20 s after the stop signal.
+	c.atStop = func() {
+		if !reviews.Close(15 * time.Second) {
+			c.log.Warn("stop: a review merge still runs")
+		}
+	}
 	daemonExe, _ := os.Executable()
 	arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
 	srv.Handle(arborKeeper.Routes()...)

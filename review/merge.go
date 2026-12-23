@@ -9,10 +9,26 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
+
+// Close waits for a merge that runs, at most limit, and lets no new one start. It tells if no merge runs.
+func (e *Engine) Close(limit time.Duration) bool {
+	idle := make(chan struct{})
+	go func() {
+		e.send.Lock()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
 
 // part is one group of a merge and the key of its review.
 type part struct {
@@ -74,6 +90,11 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 	agent := m.Caller != nil && (m.Caller.Session != "" || m.Caller.HarnessSession != "" || self.ID != "")
 	e.send.Lock()
 	defer e.send.Unlock()
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	// The caller can go away now. A git that stops in the middle also stops the rollback.
+	ctx = context.WithoutCancel(ctx)
 	many := len(m.Items) > 0
 	var parts []part
 	if many {

@@ -158,6 +158,7 @@ func (c *cli) run(ctx context.Context) error {
 			return err
 		}
 		tasks = append(tasks, serve...)
+		defer c.atStop()
 	}
 	// After the serve block: it sets the event sink of the loop.
 	go updates.Run(ctx)
