@@ -33,7 +33,7 @@ func CodeHost(ctx context.Context, h provider.CodeHost, o CodeHostOptions) error
 	}
 	repo := repos[0].Ref
 	r.expect(!slices.ContainsFunc(repos, func(x provider.Repo) bool { return x.Ref.Account != h.Account() }), "a repo has an other account")
-	changes, err := h.Changes(ctx, repo, provider.ChangeFilter{Limit: 5})
+	changes, err := h.Changes(ctx, repo, provider.ChangeFilter{Mine: true, ReviewRequested: true, Limit: 5})
 	if !r.step("changes", err) {
 		return r.err()
 	}

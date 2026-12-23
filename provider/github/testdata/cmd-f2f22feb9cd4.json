@@ -1,0 +1,15 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=30",
+    "-H",
+    "If-None-Match: W/\"poll\""
+  ],
+  "status": 1,
+  "stderr": "gh: HTTP 304",
+  "stdout": "HTTP/2.0 304 Not Modified\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1790852400\r\n\r\n"
+}

@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "repos/acme/app/commits/6dcb09b5b57875f334f61aebed695e2e4193db5e"
+  ],
+  "status": 0,
+  "stderr": "",
+  "stdout": "HTTP/2.0 200 OK\nEtag: W/\"commit\"\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1790852400\r\n\r\n{\"sha\":\"6dcb09b5b57875f334f61aebed695e2e4193db5e\",\"commit\":{\"message\":\"Fix the login loop\\n\"}}"
+}
