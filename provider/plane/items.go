@@ -135,6 +135,99 @@ func (t *tracker) Item(ctx context.Context, i wire.ItemRef) (provider.Item, erro
 	return item, nil
 }
 
+// itemBody is the body of a new item. It leaves out each empty value.
+func itemBody(d provider.ItemDraft) map[string]any {
+	body := map[string]any{}
+	for key, value := range map[string]string{"name": d.Title, "state": d.Status, "priority": d.Priority,
+		"parent": d.Parent, "start_date": d.StartDate, "target_date": d.DueDate} {
+		if value != "" {
+			body[key] = value
+		}
+	}
+	if d.BodyMarkdown != "" {
+		body["description_html"] = html(d.BodyMarkdown)
+	}
+	if len(d.Labels) > 0 {
+		body["labels"] = d.Labels
+	}
+	return body
+}
+
+// patchBody leaves out each nil field. An empty parent or date clears, and so does an empty list.
+func patchBody(p wire.ItemPatch) map[string]any {
+	body := map[string]any{}
+	for key, value := range map[string]*string{"name": p.Title, "state": p.Status, "priority": p.Priority} {
+		if value != nil {
+			body[key] = *value
+		}
+	}
+	for key, value := range map[string]*string{"parent": p.Parent, "start_date": p.StartDate, "target_date": p.DueDate} {
+		if value != nil {
+			body[key] = orNull(*value)
+		}
+	}
+	if p.BodyMarkdown != nil {
+		body["description_html"] = html(*p.BodyMarkdown)
+	}
+	for key, value := range map[string][]string{"assignees": p.Assignees, "labels": p.Labels} {
+		if value != nil {
+			body[key] = value
+		}
+	}
+	return body
+}
+
+func orNull(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (t *tracker) Create(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, error) {
+	if d.Estimate != "" {
+		return wire.ItemRef{}, provider.Unsupported(provider.CapEstimate)
+	}
+	defer t.dropIndex(p.ID)
+	var r struct {
+		ID       ref `json:"id"`
+		Sequence int `json:"sequence_id"`
+	}
+	if err := t.post(ctx, t.projectPath(p)+"issues/", itemBody(d), &r); err != nil {
+		return wire.ItemRef{}, err
+	}
+	if r.ID == "" {
+		return wire.ItemRef{}, provider.Decoding("Plane gave no id for the new item")
+	}
+	return t.madeRef(ctx, p, string(r.ID), r.Sequence)
+}
+
+// madeRef is the ref of a new item.
+func (t *tracker) madeRef(ctx context.Context, p wire.ProjectRef, id string, sequence int) (wire.ItemRef, error) {
+	identifier, err := t.identifier(ctx, p)
+	if err != nil {
+		return wire.ItemRef{}, err
+	}
+	return t.newRef(p, id, identifier+"-"+strconv.Itoa(sequence)), nil
+}
+
+func (t *tracker) Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPatch) error {
+	if patch.Estimate != nil {
+		return provider.Unsupported(provider.CapEstimate)
+	}
+	body := patchBody(patch)
+	if len(body) == 0 {
+		return nil
+	}
+	defer t.dropIndex(i.Project.ID)
+	return t.patch(ctx, t.itemPath(i), body)
+}
+
+func (t *tracker) Comment(ctx context.Context, i wire.ItemRef, markdown string) error {
+	defer t.dropIndex(i.Project.ID)
+	return t.post(ctx, t.itemPath(i)+"comments/", map[string]string{"comment_html": html(markdown)}, nil)
+}
+
 // Comments gives the comments oldest first.
 func (t *tracker) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comment, error) {
 	d, err := t.directory(ctx)
@@ -172,8 +265,9 @@ func (t *tracker) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comm
 // Index gives all items of a project with only the fields for the tree. It is kept for 10 s.
 func (t *tracker) Index(ctx context.Context, p wire.ProjectRef) ([]provider.ItemStub, error) {
 	var kept cached[[]provider.ItemStub]
-	t.with(p.ID, func(s *project) { kept = s.index })
-	if t.fresh(kept.at, indexAge) {
+	var stale bool
+	t.with(p.ID, func(s *project) { kept, stale = s.index, s.stale })
+	if !stale && t.fresh(kept.at, indexAge) {
 		return slices.Clone(kept.value), nil
 	}
 	return t.readIndex(ctx, p)
@@ -181,6 +275,8 @@ func (t *tracker) Index(ctx context.Context, p wire.ProjectRef) ([]provider.Item
 
 // readIndex reads the v1 list, which has last_activity_at. Only v2 has module_ids, so a second read gets them.
 func (t *tracker) readIndex(ctx context.Context, p wire.ProjectRef) ([]provider.ItemStub, error) {
+	var writes int
+	t.with(p.ID, func(s *project) { writes = s.writes })
 	query := url.Values{"fields": {"id,parent,state,last_activity_at,sequence_id"}}
 	list, err := t.api.list(ctx, t.projectPath(p)+"issues/", query, maxIndex, nil)
 	if err != nil {
@@ -210,7 +306,11 @@ func (t *tracker) readIndex(ctx context.Context, p wire.ProjectRef) ([]provider.
 		}
 		out = append(out, s)
 	}
-	t.with(p.ID, func(s *project) { s.index = cached[[]provider.ItemStub]{out, t.env.Now()} })
+	t.with(p.ID, func(s *project) {
+		if s.writes == writes {
+			s.index, s.stale = cached[[]provider.ItemStub]{out, t.env.Now()}, false
+		}
+	})
 	return slices.Clone(out), nil
 }
 

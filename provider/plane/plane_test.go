@@ -77,7 +77,10 @@ type tracker interface {
 	provider.ItemSearcher
 	provider.ItemKeyResolver
 	provider.EpicTracker
-	provider.SettingsReader
+	provider.SettingsEditor
+	provider.IntakeCreator
+	provider.AttachmentUploader
+	provider.WebhookManager
 }
 
 func build(t *testing.T, a provider.Account, e provider.Env) tracker {
@@ -175,7 +178,7 @@ func TestConformance(t *testing.T) {
 	check(t, providertest.Provider(ctx, mk))
 	p, err := mk(providertest.Normal)
 	check(t, err)
-	check(t, providertest.TrackerReads(ctx, p.(provider.Tracker)))
+	check(t, providertest.Tracker(ctx, p.(provider.Tracker)))
 }
 
 const host = "https://api.plane.so/api/v1/workspaces/ocral"
@@ -842,26 +845,6 @@ func TestBody(t *testing.T) {
 		if got.Body != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got.Body, c.want)
 		}
-	}
-}
-
-func TestReadOnly(t *testing.T) {
-	s, _, p := start(t)
-	_, errCreate := p.Create(ctx, project, provider.ItemDraft{Title: "x"})
-	_, errLabel := p.CreateLabel(ctx, project, "x", "")
-	_, errEpic := p.CreateEpic(ctx, project, provider.EpicDraft{})
-	_, errUpdate := p.UpdateEpic(ctx, provider.Epic{}, provider.EpicPatch{})
-	for i, err := range []error{errCreate, errLabel, errEpic, errUpdate,
-		p.Update(ctx, ref("i1"), wire.ItemPatch{}), p.Comment(ctx, ref("i1"), "x"),
-		p.Triage(ctx, project, provider.IntakeItem{}, provider.IntakeAction{}), p.AddLink(ctx, ref("i1"), "", ""),
-		p.Relate(ctx, ref("i1"), wire.RelationPatch{}), p.SetEpic(ctx, ref("i1"), ""),
-	} {
-		if !errors.Is(err, provider.ErrUnsupported) {
-			t.Errorf("write %d: %v", i, err)
-		}
-	}
-	if calls := s.taken(); len(calls) != 0 {
-		t.Error(calls)
 	}
 }
 

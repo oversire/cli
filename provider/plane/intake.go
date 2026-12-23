@@ -168,4 +168,94 @@ func (t *tracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[str
 	return out, nil
 }
 
+// CreateIntake uses v1: only v1 gives the number of the new item.
+func (t *tracker) CreateIntake(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, provider.IntakeItem, error) {
+	var none provider.IntakeItem
+	if d.Estimate != "" {
+		return wire.ItemRef{}, none, provider.Unsupported(provider.CapEstimate)
+	}
+	defer t.dropIndex(p.ID)
+	var r struct {
+		ID        ref    `json:"id"`
+		Issue     ref    `json:"issue"`
+		Source    string `json:"source"`
+		CreatedAt string `json:"created_at"`
+		Detail    struct {
+			ID       ref    `json:"id"`
+			Name     string `json:"name"`
+			Sequence int    `json:"sequence_id"`
+		} `json:"issue_detail"`
+	}
+	if err := t.post(ctx, t.projectPath(p)+"intake-issues/", map[string]any{"issue": itemBody(d)}, &r); err != nil {
+		return wire.ItemRef{}, none, t.intakeError(ctx, p, err)
+	}
+	work := string(cmp.Or(r.Issue, r.Detail.ID))
+	if r.ID == "" || work == "" {
+		return wire.ItemRef{}, none, provider.Decoding("Plane gave no id for the new intake item")
+	}
+	item, err := t.madeRef(ctx, p, work, r.Detail.Sequence)
+	if err != nil {
+		return wire.ItemRef{}, none, err
+	}
+	made := provider.IntakeItem{ID: string(r.ID), WorkItemID: work, Name: cmp.Or(r.Detail.Name, d.Title),
+		CreatedAt: parseTime(r.CreatedAt), Source: r.Source}
+	if made.CreatedAt.IsZero() {
+		made.CreatedAt = t.env.Now()
+	}
+	return item, made, nil
+}
+
+// intakeError names an intake that is off. Plane gives no clear error for it, so the project tells.
+func (t *tracker) intakeError(ctx context.Context, p wire.ProjectRef, cause error) error {
+	var r struct {
+		Identifier string `json:"identifier"`
+		IntakeView *bool  `json:"intake_view"`
+	}
+	if t.get(ctx, t.projectPath(p), nil, &r) != nil || r.IntakeView == nil || *r.IntakeView {
+		return cause
+	}
+	return provider.Vendor(provider.CodeIntakeOff, "Intake is off for "+cmp.Or(r.Identifier, p.Key, "the project")+" in Plane.")
+}
+
+// Triage has the work item id in its path. The plain intake route refuses a status, so a status goes to /status/.
+func (t *tracker) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem, a provider.IntakeAction) error {
+	status := func(s provider.IntakeStatus) map[string]any { return map[string]any{"status": intakeCodes[s]} }
+	var body map[string]any // nil: delete
+	switch a.Kind {
+	case "update":
+		item := wire.ItemRef{Project: p, ID: i.WorkItemID}
+		if err := t.Update(ctx, item, a.Patch); err != nil {
+			return err
+		}
+		return t.Relate(ctx, item, wire.RelationPatch{Add: a.Relations})
+	case "delete":
+	case "accept":
+		body = status(provider.IntakeAccepted)
+	case "decline":
+		body = status(provider.IntakeDeclined)
+	case "pending":
+		body = status(provider.IntakePending)
+	case "snooze":
+		body = status(provider.IntakeSnoozed)
+		body["snoozed_till"] = a.Until.UTC().Format("2006-01-02T15:04:05Z")
+	case "duplicate":
+		body = status(provider.IntakeDuplicate)
+		body["duplicate_to"] = a.DuplicateOf
+	default:
+		return provider.Unsupported(provider.CapIntake)
+	}
+	defer t.dropIndex(p.ID)
+	path := t.projectPath(p) + "intake-issues/" + i.WorkItemID + "/"
+	var err error
+	if body == nil {
+		err = t.delete(ctx, path)
+	} else {
+		err = t.patch(ctx, path+"status/", body)
+	}
+	if err == nil {
+		t.with(p.ID, func(s *project) { delete(s.pending, i.WorkItemID) })
+	}
+	return err
+}
+
 func (t *tracker) IntakeURL(p wire.ProjectRef) string { return t.api.projectWeb(p.ID) + "/intake" }

@@ -8,8 +8,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +29,8 @@ const (
 
 type api struct {
 	host, web, workspace, token string
-	http                        provider.HTTP
+	http                        provider.HTTP // through the gate
+	plain                       provider.HTTP // no key and no gate, for storage
 	log                         *slog.Logger
 }
 
@@ -193,6 +198,55 @@ func decodeRows[T any](list []row) ([]T, error) {
 		}
 	}
 	return out, nil
+}
+
+const uploadTimeout = 2 * time.Minute
+
+// upload sends a file to the storage form of an attachment. The address is signed, so no error holds it.
+func (a *api) upload(ctx context.Context, address string, fields map[string]any, f provider.Upload) error {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if value, ok := fields[key].(string); ok {
+			if err := form.WriteField(key, value); err != nil {
+				return err
+			}
+		}
+	}
+	// The file is the last part: storage ignores each field after it.
+	part, err := form.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {multipart.FileContentDisposition("file", f.Name)}, "Content-Type": {f.MimeType},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(f.Data); err != nil {
+		return err
+	}
+	if err := form.Close(); err != nil {
+		return err
+	}
+	limited, cancel := context.WithTimeout(ctx, uploadTimeout)
+	defer cancel()
+	silent := &provider.Error{Kind: provider.ErrTransport, Message: "Storage gave no answer for " + f.Name}
+	req, err := http.NewRequestWithContext(limited, http.MethodPost, address, &body)
+	if err != nil {
+		return silent
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	resp, err := a.plain.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return silent
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		status := strconv.Itoa(resp.StatusCode)
+		return provider.Vendor(status, "Storage gave HTTP "+status+" for "+f.Name)
+	}
+	return nil
 }
 
 // page is one answer of a list: a plain array, {results} of v1 or {data} of v2.
