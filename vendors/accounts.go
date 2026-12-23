@@ -1,5 +1,5 @@
 // Package vendors keeps the vendor accounts of this machine and their tokens (OVERSIRE-1236).
-// The app of the machine gives the list. A token goes only to the secret store of the machine:
+// The app of the machine gives the list. With no app, Desk adds and removes them. A token goes only to the secret store of the machine:
 // no log line, error or index file holds one.
 package vendors
 
@@ -179,6 +179,54 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (wire.V
 	}
 	res.Accounts = len(next.Accounts)
 	return res, nil
+}
+
+// Save writes the token and then the record of an account that the daemon adds. The token is not empty.
+func (a *Accounts) Save(ctx context.Context, id wire.AccountID, values map[string]string, token string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec := Record{Account: id, Values: maps.Clone(values), Origin: FromDaemon, HasToken: true}
+	name := rec.Name()
+	if err := a.keepLocked(ctx, name, a.idx.Accounts[name].HasToken, token); err != nil {
+		// Not the cause: the text of a child process can hold the value.
+		return fmt.Errorf("The secret store did not keep the token of %s.", name)
+	}
+	next := a.idx
+	next.Accounts = maps.Clone(a.idx.Accounts)
+	if next.Accounts == nil {
+		next.Accounts = map[string]row{}
+	}
+	next.Accounts[name] = row{Record: rec}
+	return a.writeLocked(next)
+}
+
+// Remove deletes the record, its token and the value in memory. false: there is no record.
+func (a *Accounts) Remove(ctx context.Context, id wire.AccountID) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	name := Record{Account: id}.Name()
+	if _, ok := a.idx.Accounts[name]; !ok {
+		return false, nil
+	}
+	next := a.idx
+	next.Accounts = maps.Clone(a.idx.Accounts)
+	delete(next.Accounts, name)
+	// The record goes first: Vault.Delete gives no error.
+	if err := a.writeLocked(next); err != nil {
+		return false, err
+	}
+	a.o.Vault.Delete(ctx, name)
+	delete(a.tokens, name)
+	return true, nil
+}
+
+func (a *Accounts) writeLocked(next index) error {
+	if err := config.WriteJSON(a.o.Path, next); err != nil {
+		a.o.Log.Error("vendors: save the account list", "err", err)
+		return errors.New("The daemon did not save the account list.")
+	}
+	a.idx = next
+	return nil
 }
 
 // keepLocked gives the token to the vault when it is not the stored one.

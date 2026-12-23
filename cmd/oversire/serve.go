@@ -52,6 +52,7 @@ import (
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
@@ -75,6 +76,18 @@ import (
 
 // spoolInterval is how often the daemon reads the hook spool.
 const spoolInterval = 10 * time.Second
+
+// localCallers asks each caller in order. The first that takes a call answers it.
+type localCallers []appcall.LocalCaller
+
+func (l localCallers) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult, bool, error) {
+	for _, caller := range l {
+		if res, handled, err := caller.Take(ctx, call); handled || err != nil {
+			return res, handled, err
+		}
+	}
+	return wire.AppCallResult{}, false, nil
+}
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
@@ -442,9 +455,21 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
 		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
 	// Not proc.Logged: the args of a vendor command do not go to the log.
-	appCalls.Local = vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: providers(), Run: proc.Local{},
-		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
-		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log})
+	registry := providers()
+	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
+	// to another host.
+	providerEnv := provider.Env{
+		HTTP:   &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
+		Now: time.Now, Log: c.log,
+	}
+	appCalls.Local = localCallers{
+		vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
+			Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+			Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log}),
+		vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry, Env: providerEnv,
+			AppHere: func() bool { return appOpener.State().CanOpen }, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log}),
+	}
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service

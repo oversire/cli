@@ -442,8 +442,8 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 	if err != nil {
 		return wire.AppCallResult{}, err
 	}
-	// The daemon can answer a vendor command with no app, and the CLI cannot know who answers.
-	if !strings.HasPrefix(action, "vendor.") {
+	// The daemon can answer these calls with no app, and the CLI cannot know who answers.
+	if !strings.HasPrefix(action, "vendor.") && action != "vendorAccount.list" && action != "vendorAccount.check" {
 		c.noteAppOpen(ctx, d)
 	}
 	if strings.HasPrefix(action, "item.") || strings.HasPrefix(action, "epic.") || strings.HasPrefix(action, "intake.") {

@@ -273,6 +273,18 @@ type target struct {
 	project string // the identifier of --project
 }
 
+// matching gives the records that name can be: <provider>:<id> or <id>, with no case difference. An id can hold
+// a colon (a Big Timer server with a port).
+func matching(records []Record, name string) []Record {
+	var out []Record
+	for _, r := range records {
+		if strings.EqualFold(name, r.Account.ID) || strings.EqualFold(name, r.Name()) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // resolve finds the account of the args. why is the refusal.
 func (c *Calls) resolve(a wire.VendorRunArgs) (t target, why string) {
 	records := c.o.Accounts.List()
@@ -299,14 +311,11 @@ func (c *Calls) resolve(a wire.VendorRunArgs) (t target, why string) {
 		}
 		t.record, t.project = records[n], links[i].Identifier
 	default:
-		// <provider>:<id> or <id>. An id can hold a colon (a Big Timer server with a port).
-		var found, withCLI []Record
-		for _, r := range records {
-			if strings.EqualFold(a.Account, r.Account.ID) || strings.EqualFold(a.Account, r.Name()) {
-				found = append(found, r)
-				if _, ok := c.cliOf(r.Account.Provider); ok {
-					withCLI = append(withCLI, r)
-				}
+		found := matching(records, a.Account)
+		var withCLI []Record
+		for _, r := range found {
+			if _, ok := c.cliOf(r.Account.Provider); ok {
+				withCLI = append(withCLI, r)
 			}
 		}
 		switch {

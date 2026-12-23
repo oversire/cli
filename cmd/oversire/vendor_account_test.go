@@ -5,11 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
 
@@ -255,5 +265,54 @@ func TestVendorAccountUsage(t *testing.T) {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+// The daemon gives the same text and exit code as the app.
+func TestVendorAccountDaemonAnswers(t *testing.T) {
+	c, out, app := accountCLI(t, "tok\n")
+	answers := providertest.NewAnswers()
+	answers.On("GET", "https://bt.example.com/v1/me",
+		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
+		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
+		providertest.Answer{Status: http.StatusUnauthorized})
+	home := func() bool { return true }
+	here := func() bool { return false }
+	accounts, err := vendors.NewAccounts(vendors.Options{
+		Vault: agentsecret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
+		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Joins: func() uint64 { return 0 }, AppHere: here, Home: home, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appRelay.Local = vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(),
+		Env:     provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log},
+		AppHere: here, Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log})
+	for _, tc := range []struct {
+		args []string
+		want string // the output, or the error
+		code int
+	}{
+		{[]string{"add", "bigtimer", "--server", "https://bt.example.com"}, "Account bigtimer:bt.example.com added. Connected as Ada.\n", 0},
+		{[]string{"ls"}, `1 vendor account.
+ACCOUNT                  PROVIDER  STATE  USER  PROJECTS  DETAIL
+bigtimer:bt.example.com  bigtimer  ok     Ada   -         server=https://bt.example.com
+`, 0},
+		{[]string{"check", "bt.example.com"}, "Account bigtimer:bt.example.com is ok. Connected as Ada.\n", 0},
+		{[]string{"check", "bt.example.com"}, "Account bt.example.com failed: The token is not valid.", 1},
+		{[]string{"rm", "bt.example.com"}, "Account bigtimer:bt.example.com removed.\n", 0},
+		{[]string{"rm", "bt.example.com"}, "OverSire has no account bt.example.com. Run oversire vendor account ls.", 1},
+	} {
+		out.Reset()
+		err := c.dispatch(context.Background(), append([]string{"vendor", "account"}, tc.args...))
+		got, code := out.String(), 0
+		if err != nil {
+			got, code = err.Error(), exitCode(err)
+		}
+		if got != tc.want || code != tc.code {
+			t.Errorf("%v: exit %d %q", tc.args, code, got)
+		}
+	}
+	if app.count() != 0 {
+		t.Error("the app got a call")
 	}
 }
