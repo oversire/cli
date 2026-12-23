@@ -8,16 +8,19 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
 
 const refProbes = 8 // GETs in other projects for one call
 
-// relationKinds is in the order of the Plane types. Plane also has start and finish kinds; OverSire drops them.
-var relationKinds = []struct {
+type relationKind struct {
 	plane string
 	kind  wire.RelationKind
-}{
+}
+
+// relationKinds is sorted by both names. Plane also has start and finish kinds; OverSire drops them.
+var relationKinds = []relationKind{
 	{"blocked_by", wire.RelBlockedBy}, {"blocking", wire.RelBlocks},
 	{"duplicate", wire.RelDuplicate}, {"relates_to", wire.RelRelatesTo},
 }
@@ -41,6 +44,40 @@ func (t *tracker) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRel
 		}
 	}
 	return out, nil
+}
+
+// Relate adds before it removes. Plane removes by the other item only, so a remove takes each kind between the two.
+func (t *tracker) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error {
+	added := map[wire.RelationKind][]string{}
+	for _, r := range p.Add {
+		if !slices.ContainsFunc(relationKinds, func(k relationKind) bool { return k.kind == r.Kind }) {
+			return provider.Unsupported(provider.CapRelations)
+		}
+		added[r.Kind] = append(added[r.Kind], r.Item.ID)
+	}
+	removed := []string{}
+	for _, r := range p.Remove {
+		removed = append(removed, r.Item.ID)
+	}
+	slices.Sort(removed)
+	if len(added) == 0 && len(removed) == 0 {
+		return nil
+	}
+	defer t.dropIndex(i.Project.ID)
+	path := t.projectPath(i.Project) + "work-items/" + i.ID + "/relations/"
+	for _, k := range relationKinds {
+		if ids := added[k.kind]; len(ids) > 0 {
+			if err := t.post(ctx, path, map[string]any{"relation_type": k.plane, "issues": ids}, nil); err != nil {
+				return err
+			}
+		}
+	}
+	for _, other := range slices.Compact(removed) {
+		if err := t.post(ctx, path+"remove/", map[string]string{"related_issue": other}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *tracker) newRef(p wire.ProjectRef, id, key string) wire.ItemRef {

@@ -60,6 +60,8 @@ type project struct {
 	index      cached[[]provider.ItemStub] // a zero time: no index yet
 	members    map[string][]string         // item id → its modules, the epic first; nil: no good read
 	items      map[string]provider.Item
+	writes     int  // counts the writes, so that an index read that began before one is not kept
+	stale      bool // a write made the index old
 	fullAt     time.Time
 	pending    map[string]bool // work item ids that are pending in the intake
 }
@@ -91,7 +93,7 @@ func newTracker(a provider.Account, env provider.Env) (*tracker, error) {
 	gate := env.Gates.Get(id+":"+workspace, limits)
 	return &tracker{
 		api: api{host: host, web: web, workspace: workspace, token: a.Token, log: env.Log,
-			http: gate.HTTP(timeout{env.HTTP})},
+			http: gate.HTTP(timeout{env.HTTP}), plain: env.HTTP},
 		env: env, account: account,
 		projects: map[string]*project{}, refs: map[string]wire.ItemRef{}, misses: map[string]time.Time{},
 	}, nil
@@ -118,6 +120,23 @@ func (t *tracker) with(projectID string, f func(*project)) {
 		t.projects[projectID] = p
 	}
 	f(p)
+}
+
+// dropIndex follows each write, also a failed one: Plane can have the change with no answer.
+func (t *tracker) dropIndex(projectID string) {
+	t.with(projectID, func(s *project) { s.writes, s.stale = s.writes+1, true })
+}
+
+func (t *tracker) post(ctx context.Context, path string, body, out any) error {
+	return t.api.send(ctx, http.MethodPost, path, nil, body, out)
+}
+
+func (t *tracker) patch(ctx context.Context, path string, body any) error {
+	return t.api.send(ctx, http.MethodPatch, path, nil, body, nil)
+}
+
+func (t *tracker) delete(ctx context.Context, path string) error {
+	return t.api.send(ctx, http.MethodDelete, path, nil, nil, nil)
 }
 
 func (t *tracker) fresh(at time.Time, age time.Duration) bool {
@@ -409,6 +428,25 @@ func (t *tracker) Labels(ctx context.Context, p wire.ProjectRef) ([]provider.Sta
 	return out, nil
 }
 
+func (t *tracker) CreateLabel(ctx context.Context, p wire.ProjectRef, name, color string) (string, error) {
+	defer t.dropIndex(p.ID)
+	var r struct {
+		ID ref `json:"id"`
+	}
+	if err := t.post(ctx, t.projectPath(p)+"labels/", map[string]string{"name": name, "color": color}, &r); err != nil {
+		return "", err
+	}
+	if r.ID == "" {
+		return "", provider.Decoding("Plane gave no id for the new label")
+	}
+	return string(r.ID), nil
+}
+
+func (t *tracker) AddLink(ctx context.Context, i wire.ItemRef, link, title string) error {
+	defer t.dropIndex(i.Project.ID)
+	return t.post(ctx, t.itemPath(i)+"links/", map[string]string{"url": link, "title": title}, nil)
+}
+
 func (t *tracker) itemPath(i wire.ItemRef) string {
 	return t.projectPath(i.Project) + "issues/" + i.ID + "/"
 }
@@ -466,7 +504,7 @@ type attachmentRow struct {
 }
 
 func (t *tracker) Attachments(ctx context.Context, i wire.ItemRef) ([]provider.Attachment, error) {
-	path := t.api.v2() + "/projects/" + i.Project.ID + "/work-items/" + i.ID + "/attachments/"
+	path := t.attachmentsPath(i)
 	p, err := t.api.page(ctx, path, url.Values{"per_page": {"100"}})
 	if err != nil {
 		return nil, err
@@ -494,6 +532,40 @@ func (t *tracker) Attachments(ctx context.Context, i wire.ItemRef) ([]provider.A
 	}
 	slices.SortStableFunc(out, func(a, b provider.Attachment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return out, nil
+}
+
+func (t *tracker) attachmentsPath(i wire.ItemRef) string {
+	return t.api.v2() + "/projects/" + i.Project.ID + "/work-items/" + i.ID + "/attachments/"
+}
+
+// Attach asks Plane for a storage form, sends the file to storage, then marks the file as uploaded.
+func (t *tracker) Attach(ctx context.Context, i wire.ItemRef, f provider.Upload) (string, error) {
+	defer t.dropIndex(i.Project.ID)
+	var r struct {
+		AssetID    ref `json:"asset_id"`
+		Attachment struct {
+			ID ref `json:"id"`
+		} `json:"attachment"`
+		Form struct {
+			URL    string         `json:"url"`
+			Fields map[string]any `json:"fields"`
+		} `json:"upload_data"`
+	}
+	path := t.attachmentsPath(i)
+	if err := t.post(ctx, path, map[string]any{"name": f.Name, "size": len(f.Data), "type": f.MimeType}, &r); err != nil {
+		return "", err
+	}
+	asset := string(cmp.Or(r.AssetID, r.Attachment.ID))
+	if asset == "" || r.Form.URL == "" {
+		return "", provider.Decoding("Plane gave no upload form for " + f.Name)
+	}
+	if err := t.api.upload(ctx, r.Form.URL, r.Form.Fields, f); err != nil {
+		return "", err
+	}
+	if err := t.patch(ctx, path+asset+"/", map[string]bool{"is_uploaded": true}); err != nil {
+		return "", err
+	}
+	return asset, nil
 }
 
 // AttachmentURL uses the asset route, which also signs an attachment id.

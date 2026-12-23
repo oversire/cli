@@ -1,6 +1,7 @@
 package plane_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,7 +29,7 @@ type reply struct {
 	body   string
 }
 
-// server is a Plane in memory. lists and objects are by path.
+// server is a Plane in memory. lists and objects are by path. server_writes_test.go has the writes.
 type server struct {
 	mu      sync.Mutex
 	url     string
@@ -36,6 +37,12 @@ type server struct {
 	objects map[string]any
 	fails   map[string]reply // by a part of "path?query"
 	calls   []string         // "path?query"
+	writes  []string         // "METHOD path body"
+	pending map[string]obj   // the work items of the intake
+	lost    string           // by a part of the path: the write happens, the answer is a 500
+	upload  string           // the address of the storage
+	ticks   int
+	made    int
 }
 
 func at(hour int) string { return fmt.Sprintf("2026-10-16T%02d:00:00Z", hour) }
@@ -51,7 +58,7 @@ func item(id string, n int, state string, hour int, more ...any) obj {
 
 func newServer(t *testing.T) *server {
 	ada := obj{"id": "u1", "display_name": "Ada", "email": "ada@x.dev"}
-	s := &server{fails: map[string]reply{}, lists: map[string][]obj{
+	s := &server{fails: map[string]reply{}, pending: map[string]obj{}, lists: map[string][]obj{
 		v1 + "/projects/": {
 			{"id": "P1", "name": "Engine", "identifier": "ENG", "archived_at": nil},
 			{"id": "P2", "name": "Attic", "identifier": "OLD", "archived_at": at(1)},
@@ -60,6 +67,8 @@ func newServer(t *testing.T) *server {
 			{"id": "s1", "name": "Todo", "color": "#888888", "group": "unstarted", "sequence": 1}},
 		p1 + "labels/":             {{"id": "l1", "name": "bug", "color": "#EF4444"}},
 		p1 + "members/":            {ada},
+		p1 + "intake-issues/":      {},
+		v2 + "/webhooks/":          {},
 		p1 + "issues/":             {item("i1", 1, "s1", 10), item("i2", 2, "s2", 9, "parent", "i1")},
 		p1 + "issues/i1/comments/": {{"id": "c1", "actor": "u2", "created_at": at(11), "comment_html": "<p>Hi</p>"}},
 		p1 + "issues/i1/links/":    {{"id": "k1", "url": "https://x.dev"}},
@@ -80,6 +89,7 @@ func newServer(t *testing.T) *server {
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	s.url = h.URL
+	s.upload = s.storage(t)
 	return s
 }
 
@@ -107,6 +117,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	path := r.URL.Path
+	if r.Method != http.MethodGet {
+		s.write(w, r)
+		return
+	}
 	if path == p1+"issues/w9/" {
 		send(404, obj{"error": "Work item is pending intake", "error_code": "WORK_ITEM_PENDING_INTAKE"})
 		return
@@ -125,6 +139,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	list, ok := s.lists[path]
 	if !ok {
+		if o, found := s.read(path, q.Get("search")); found {
+			send(200, o)
+			return
+		}
 		send(404, obj{"detail": "no route " + path})
 		return
 	}
@@ -134,7 +152,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	size, _ := strconv.Atoi(q.Get("per_page"))
 	if strings.HasPrefix(path, v2) {
 		offset, _ := strconv.Atoi(q.Get("offset"))
-		end := min(len(list), offset+size)
+		end := min(len(list), offset+cmp.Or(size, len(list)))
 		out := obj{"data": list[min(offset, len(list)):end], "next": nil}
 		if end < len(list) {
 			out["next"] = "more"

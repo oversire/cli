@@ -3,7 +3,13 @@ package plane
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
@@ -104,4 +110,150 @@ func (t *tracker) Settings(ctx context.Context, p wire.ProjectRef) (provider.Pro
 		out.Priorities = append(out.Priorities, o.ID)
 	}
 	return out, nil
+}
+
+// The estimate is a scheme id, not a switch, so it has no key here.
+var featureKeys = map[string]string{
+	"iterations": "cycle_view", "modules": "module_view", "intake": "intake_view",
+	"pages": "page_view", "timeTracking": "is_time_tracking_enabled",
+}
+
+func (t *tracker) EditableSettings() []provider.SettingsField {
+	return []provider.SettingsField{"name", "description", "logo", "lead", "defaultAssignee", "visibility", "features", "labels"}
+}
+
+// logoProps is the reverse of projectRow.logo. Plane has no image logos.
+func logoProps(l provider.ProjectLogo) (map[string]any, error) {
+	switch l.Kind {
+	case "":
+		return map[string]any{}, nil
+	case "emoji":
+		var points []string
+		for _, r := range l.Value {
+			points = append(points, strconv.Itoa(int(r)))
+		}
+		return map[string]any{"in_use": "emoji", "emoji": map[string]string{"value": strings.Join(points, "-")}}, nil
+	case "icon":
+		icon := map[string]string{"name": l.Value}
+		if l.Color != "" {
+			icon["color"] = l.Color
+		}
+		return map[string]any{"in_use": "icon", "icon": icon}, nil
+	}
+	return nil, provider.Unsupported(provider.CapProjectSettingsEdit)
+}
+
+func settingsBody(patch provider.SettingsPatch) (map[string]any, error) {
+	body := map[string]any{}
+	if patch.Name != nil {
+		body["name"] = *patch.Name
+	}
+	if patch.Description != nil {
+		body["description_html"] = html(*patch.Description)
+	}
+	if patch.Logo != nil {
+		props, err := logoProps(*patch.Logo)
+		if err != nil {
+			return nil, err
+		}
+		body["logo_props"] = props
+	}
+	if patch.Lead != nil {
+		body["project_lead"] = orNull(*patch.Lead)
+	}
+	if patch.DefaultAssignee != nil {
+		body["default_assignee"] = orNull(*patch.DefaultAssignee)
+	}
+	if patch.Visibility != nil {
+		network := 0
+		if *patch.Visibility == "public" {
+			network = 2
+		}
+		body["network"] = network
+	}
+	for feature, on := range patch.Features {
+		if key, ok := featureKeys[feature]; ok {
+			body[key] = on
+		} else if feature == "estimates" && !on {
+			body["estimate"] = nil
+		}
+	}
+	return body, nil
+}
+
+func (t *tracker) UpdateSettings(ctx context.Context, p wire.ProjectRef, patch provider.SettingsPatch) error {
+	body, err := settingsBody(patch)
+	if err != nil {
+		return err
+	}
+	if len(body) > 0 {
+		defer func() {
+			t.dropIndex(p.ID)
+			t.with(p.ID, func(s *project) { s.modulesOn = cached[bool]{} }) // the patch can switch Modules
+		}()
+		if err := t.patch(ctx, t.projectPath(p), body); err != nil {
+			return err
+		}
+	}
+	for _, l := range patch.NewLabels {
+		if _, err := t.CreateLabel(ctx, p, l.Name, l.Color); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hookScopes: Plane takes exact event names, not patterns.
+var hookScopes = []string{"project.created", "project.updated", "project.archived", "project.deleted",
+	"workitem.created", "workitem.updated", "workitem.archived", "workitem.deleted",
+	"workitem.comment.created", "workitem.comment.updated", "workitem.comment.deleted"}
+
+// Only an admin of the workspace can use the webhooks.
+func (t *tracker) hooksPath() string { return t.api.v2() + "/webhooks/" }
+
+func (t *tracker) Webhooks(ctx context.Context) ([]provider.Webhook, error) {
+	page, err := t.api.page(ctx, t.hooksPath(), nil)
+	if err != nil {
+		return nil, err
+	}
+	out := []provider.Webhook{}
+	for _, data := range page.Results {
+		var r struct {
+			ID     ref    `json:"id"`
+			URL    string `json:"url"`
+			Active bool   `json:"is_active"`
+		}
+		if json.Unmarshal(data, &r) != nil {
+			return nil, provider.Decoding("a Plane webhook has a wrong type")
+		}
+		if r.ID != "" && r.URL != "" {
+			out = append(out, provider.Webhook{ID: string(r.ID), URL: r.URL, Active: r.Active})
+		}
+	}
+	return out, nil
+}
+
+// RegisterWebhook: Plane shows the secret only in this answer.
+func (t *tracker) RegisterWebhook(ctx context.Context, address string) (provider.Webhook, error) {
+	body := map[string]any{"name": "OverSire relay", "url": address, "is_active": true,
+		"content_type": "application/json", "scopes": hookScopes}
+	var r struct {
+		ID     ref    `json:"id"`
+		Secret string `json:"secret_key"`
+	}
+	if err := t.api.send(ctx, http.MethodPost, t.hooksPath(), url.Values{"fields": {"all"}}, body, &r); err != nil {
+		return provider.Webhook{}, err
+	}
+	if r.ID == "" || r.Secret == "" {
+		return provider.Webhook{}, provider.Decoding("Plane gave no secret for the new webhook")
+	}
+	return provider.Webhook{ID: string(r.ID), URL: address, Secret: r.Secret, Active: true}, nil
+}
+
+func (t *tracker) UnregisterWebhook(ctx context.Context, id string) error {
+	err := t.delete(ctx, t.hooksPath()+id+"/")
+	if errors.Is(err, provider.ErrNotFound) {
+		return nil
+	}
+	return err
 }
