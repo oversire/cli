@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -411,7 +412,7 @@ func TestAnswerFiles(t *testing.T) {
 		"modes": func(t *testing.T, r *rig) {
 			get(t, r, "a", `1`)
 			for file, mode := range map[string]os.FileMode{dir(r): 0o700, filepath.Join(dir(r), kept(r, "a")): 0o600} {
-				if info, err := os.Stat(file); err != nil || info.Mode().Perm() != mode {
+				if info, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != mode {
 					t.Fatal(file, err)
 				}
 			}
