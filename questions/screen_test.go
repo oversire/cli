@@ -1,7 +1,6 @@
 package questions
 
 import (
-	"cmp"
 	"encoding/json"
 	"github.com/trebi-ai/agent-wire/tui"
 	"os"
@@ -13,8 +12,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// OVERSIRE_SCREENS reads the screens from another folder, for example ../../oversire/Contract/fixtures/claude-screens.
-var screensDir = cmp.Or(os.Getenv("OVERSIRE_SCREENS"), filepath.Join("..", "contract", "fixtures", "claude-screens"))
+var screensDir = filepath.Join("..", "contract", "fixtures", "claude-screens")
 
 func screen(t *testing.T, name string) []string {
 	t.Helper()

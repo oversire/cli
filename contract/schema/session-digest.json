@@ -40,7 +40,7 @@
       "description": "A turn is a human prompt and the agent output until the next human prompt. The reader skips meta lines, sidechain lines, compaction summaries, tool results and notices (a prompt that starts with '<', but not '<pasted'). A prompt that starts with '[Request interrupted' marks the turn before it. A turn without agent text is left out.",
       "type": "object",
       "properties": {
-        "harness": { "description": "The AgentBinder harness, for example claude.", "type": "string", "minLength": 1 },
+        "harness": { "description": "The agent-wire harness name, for example claude.", "type": "string", "minLength": 1 },
         "sessionId": { "description": "The harness session id.", "type": "string", "minLength": 1 },
         "source": { "description": "Where the digest comes from. A reader that does not know a value keeps it.", "enum": ["file", "orca-terminal", "runner"] },
         "turns": { "description": "The number of turns in the session.", "type": "integer", "minimum": 0 },

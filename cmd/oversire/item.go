@@ -75,7 +75,7 @@ const (
 	maxAreas       = 6
 )
 
-// areaName is the pattern of Contract/schema/suggestion.json.
+// areaName is the pattern of contract/schema/suggestion.json.
 var areaName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 // stringsFlag is a flag that you can repeat.

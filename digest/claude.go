@@ -6,7 +6,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Claude is the AgentBinder harness name of Claude Code.
+// Claude is the agent-wire harness name of Claude Code.
 const Claude = "claude"
 
 const (

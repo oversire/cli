@@ -9,7 +9,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// TestLinksCases runs the shared cases of Contract/fixtures/arbor-links. The Swift builder in the app uses the same files.
+// TestLinksCases runs the shared cases of contract/fixtures/arbor-links. The Swift builder in the app uses the same files.
 func TestLinksCases(t *testing.T) {
 	dir := filepath.Join("..", "contract", "fixtures", "arbor-links")
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))

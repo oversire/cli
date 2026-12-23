@@ -48,8 +48,8 @@ There is no other syntax. A single `{` or `}` is plain text.
 
 ## Rules
 
-- The output of each prompt must not change by accident. `Tests/OverSireAITests/PromptGoldenTests.swift` renders each prompt
+- The output of each prompt must not change by accident. `oversire/Tests/OverSireAITests/PromptGoldenTests.swift` renders each prompt
   with fixed inputs and compares the result with `Golden/prompts.json`.
-- `cloud/src/contract/prompts/` holds a copy. `npm run contract:check` compares it.
-- In the app, `Sources/OverSireAI/Prompts/PromptFiles.swift` holds the files as Swift text.
-  `scripts/gen-prompts.sh` writes it. `ContractTests` checks that it is current.
+- `oversire/Contract/prompts/` and `cloud/src/contract/prompts/` hold copies. `scripts/contract-check.sh` in cli compares them.
+- In the app, `oversire/Sources/OverSireAI/Prompts/PromptFiles.swift` holds the files as Swift text.
+  `oversire/scripts/gen-prompts.sh` writes it. `ContractTests` checks that it is current.

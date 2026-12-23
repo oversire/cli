@@ -1522,7 +1522,7 @@ How a round goes:
 - An idle session gets the prompt now (`sent`). A session in a turn gets it at the end of the turn (`queued`). When the session ended, a new session starts in the same folder with the agent of the submit, else the agent of the last session (`newSession`). A second round waits behind the first. A failed delivery goes into `error` of the round. The call still works.
 - Merge checks first: no session in a turn other than `caller`, clean worktrees, primary checkouts on a branch, and commits to merge. A primary checkout can have changes that are not committed, but not in a file that the branch changes. Then each repo in merge order rebases on its base when it is behind, and the base takes the branch with `merge --ff-only`. All or none: a rebase conflict aborts the rebase, puts each merged base back to its old head and sets the state `conflict`. `removeGroup` removes each worktree with git, deletes the merged branch and the links, then removes the empty group folder. A folder with other files stays. With `caller`, pending or submitted comments of the user are 409.
 - `MergeRequest.items` merges the groups of the key and its sub-items from the parent review (OVERSIRE-592). Each item is the key or a sub-item of it. The checks of all groups run first. Then the groups merge in order: the sub-items in key order, then the key. A later group rebases on the base that an earlier group moved. All or none: a conflict puts each base back to its first old head and sets the state `conflict` on the review of that group. The error starts with its key. Each `RepoMerge` has its `item`. Each group gets `review.merged`, its `git.merge` rows and its `item.shipped` row. An item that is not a sub-item is 400. An item with no group is 404.
-- The config `review.order` sets the merge order, for example `{"review":{"order":["agent-binder","oversire","cloud","cli"]}}`. Other repos come after, in alphabetic order.
+- The config `review.order` sets the merge order, for example `{"review":{"order":["agent-binder","cli","oversire","cloud"]}}`. Other repos come after, in alphabetic order.
 - The daemon keeps each review in `<data>/reviews/<kind>-<KEY>.json` and the roots in `<data>/reviews/roots.json`. The files are JSON in place of SQLite: one small file for each review, written atomically.
 
 The agent commands call the loopback API:
@@ -1760,7 +1760,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 go vet ./...
 go test ./...
 OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
-scripts/contract-check.sh   # compare contract/ with ../oversire/Contract (OVERSIRE_APP overrides)
+scripts/contract-check.sh   # compare the copies in ../oversire and ../cloud with contract/
 ```
 
 `go.mod` has `toolchain go1.26.5`. Go 1.21 or later downloads this toolchain by itself.
@@ -1768,8 +1768,7 @@ scripts/contract-check.sh   # compare contract/ with ../oversire/Contract (OVERS
 
 Set `OVERSIRE_DAEMON_HOME` to use another config folder, for example for a test run.
 
-`contract/` is a copy of `Contract/` from [oversire/oversire](https://github.com/oversire/oversire): `schema/`, `fixtures/` and `prompts/`.
-Do not edit it here. Change the contract in the app first, then copy it again and run the tests.
+`contract/` owns the wire contract. See [contract/README.md](contract/README.md).
 The `wire` tests decode and encode each fixture of `work-order/`, `runner-message/`, `runner-session/`, `launch-request/`, the daemon types and `session-ask/` and `session-ask-reply/`.
 The `digest` tests read each `session-digest/claude/<case>.jsonl` and compare the digest with `session-digest/<case>.json`.
 

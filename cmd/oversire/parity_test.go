@@ -214,7 +214,7 @@ func TestInternalCommands(t *testing.T) {
 	}
 }
 
-// cliAccess is Contract/schema/cli-access.json.
+// cliAccess is contract/schema/cli-access.json.
 type cliAccess struct {
 	Actions []struct {
 		ID      string `json:"id"`

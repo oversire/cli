@@ -266,7 +266,7 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "cli": { "description": "The base CLI: an AgentBinder Harness raw value. Absent: a terminal-only agent.", "type": "string", "minLength": 1, "maxLength": 64 },
+        "cli": { "description": "The base CLI: an agent-wire harness name. Absent: a terminal-only agent.", "type": "string", "minLength": 1, "maxLength": 64 },
         "command": { "description": "The start command template. Absent: the derived command (harness, mode, flags).", "type": "string", "minLength": 1, "maxLength": 2000 },
         "account": { "description": "The AgentAccountDef id. Absent: the login of the Mac for the harness.", "$ref": "#/$defs/AgentAccountDefID" },
         "model": { "description": "Absent: Auto, the default of the CLI.", "type": "string", "minLength": 1, "maxLength": 200 },
@@ -304,7 +304,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/AgentAccountDefID" },
         "label": { "description": "Absent: the harness and the name, for example Claude · Btd.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "harness": { "description": "An AgentBinder Harness raw value. It equals the part of id before the colon.", "type": "string", "minLength": 1, "maxLength": 32 },
+        "harness": { "description": "An agent-wire harness name. It equals the part of id before the colon.", "type": "string", "minLength": 1, "maxLength": 32 },
         "provider": { "$ref": "#/$defs/AgentProvider" },
         "login": { "$ref": "#/$defs/AgentAccountLogin" },
         "secretKey": { "description": "The env key of the secret, for example CLAUDE_CODE_OAUTH_TOKEN. Required when login is not subscription. Absent for subscription.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 200 },

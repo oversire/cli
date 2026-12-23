@@ -69,10 +69,10 @@ Orders from the hub need the runtime id in `runtimes` of `allow.json`. Orders fr
 
 When the runtime gives a feature that no capability names yet:
 
-1. Add the capability to `Capability` in `oversire/Sources/OverSireCore` and to `oversire/Contract/` first.
-2. Copy the contract to `contract/` and run `scripts/contract-check.sh`.
-3. Add the interface and its `Cap...` const here, and the route.
-4. Add the call to `MachineRuntime` in the app.
+1. Add the capability to `contract/` first.
+2. Copy the contract to `oversire` and `cloud`, and run `scripts/contract-check.sh`.
+3. Add the interface, its `Cap...` const and the route.
+4. If the app uses it, add it to `Capability` in `OverSireCore` and to `MachineRuntime`. The freeze rule of the root AGENTS.md applies.
 
 ## 7. Events
 
@@ -81,7 +81,7 @@ Each session of the runtime gives event rows (see `oversire/docs/events.md`). Th
 - The session states go through `working`, `waiting` (with a reason), `limited` and `done` or `failed`. A missing state gives a missing row.
 - Set `Key` (the start key, for example `work:OVERSIRE-12`), `Cwd` and `Branch` on the session. The writer finds the item from them.
 - A runtime with its own event stream (as the hooks of a harness) can write richer rows. Give the session the source `hook`, so that the book rows stop for it. Write `turn.started` and `turn.ended` with the same `corr`, and `wait.started` and `wait.ended` with the same `corr`. Fold tool calls into the counts of `turn.ended`. Do not write one row for each tool call.
-- A new kind goes into `oversire/Contract/schema/event-kinds.json` first. `scripts/event-kinds-check.sh` fails on a kind that is not in the catalog.
+- A new kind goes into `contract/schema/event-kinds.json` first. `scripts/event-kinds-check.sh` fails on a kind that is not in the catalog.
 
 ## 8. Usage
 

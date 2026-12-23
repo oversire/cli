@@ -36,7 +36,7 @@ Use read-only commands only. Do not change files.
 
 ## 5. Propose
 
-Use the kinds and the rules of the Groom prompt (`Contract/prompts/groom.md`):
+Use the kinds and the rules of the Groom prompt (`cli/contract/prompts/groom.md`):
 
 - The kinds are merge, done, obsolete, fold, relate and vague.
 - Find the groups of items that tell the same problem.

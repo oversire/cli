@@ -59,7 +59,7 @@
         "id": { "description": "Stable on the machine. Orca: the pane key <tabId>:<leafId>. CLI: cli:<harness session id>. oversire runtime: the session id s-….", "type": "string", "minLength": 1 },
         "machine": { "$ref": "#/$defs/MachineName" },
         "runtime": { "description": "orca, oversire or cli (a harness outside a runtime). Open set.", "type": "string", "minLength": 1 },
-        "harness": { "description": "An agent-wire or AgentBinder harness name, for example claude or codex.", "type": "string", "minLength": 1 },
+        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
         "workspace": { "description": "The Orca worktreeId, or the oversire workspace id.", "type": "string" },
         "terminal": { "description": "The Orca terminal handle (term_…).", "type": "string" },
         "harnessSession": { "description": "The harness session id (Claude session_id).", "type": "string" },
@@ -106,7 +106,7 @@
       "description": "The answer of GET /v1/agents/{agent}/models (Member): the models of one CLI on the machine. Also the answer of GET /v1/runtimes/{id}/agents/{agent}/models?repo= (Member): the models of one agent kind of a runtime, with the source orca. HTTP 404: the daemon does not know the agent or the runtime. HTTP 501: the runtime does not list agent kinds. A source that cannot list gives an empty list and a reason.",
       "type": "object",
       "properties": {
-        "agent": { "description": "The base CLI: an agent-wire or AgentBinder harness name, or the id of a runtime agent kind (RuntimeAgent.id).", "type": "string", "minLength": 1 },
+        "agent": { "description": "The base CLI: an agent-wire harness name, or the id of a runtime agent kind (RuntimeAgent.id).", "type": "string", "minLength": 1 },
         "models": { "type": "array", "items": { "$ref": "#/$defs/AgentModel" } },
         "source": { "description": "wire: the CLI gave the list through agent-wire. orca: Orca gave the list for an agent kind. none: no list. Open set.", "type": "string", "minLength": 1 },
         "reason": { "description": "Why the list is empty.", "type": "string" }

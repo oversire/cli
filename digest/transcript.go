@@ -12,7 +12,7 @@ import (
 	"github.com/trebi-ai/agent-wire"
 )
 
-// Codex is the AgentBinder harness name of Codex.
+// Codex is the agent-wire harness name of Codex.
 const Codex = "codex"
 
 // TranscriptReader reads a harness session through the stored-session reader of agent-wire.

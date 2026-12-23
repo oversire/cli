@@ -56,8 +56,8 @@ Do these steps when Claude Code changes its screen, or when a test of a new paus
 
    ```bash
    cd cli
-   OVERSIRE_RECORD_SCREENS=1 OVERSIRE_SCREENS=../oversire/Contract/fixtures/claude-screens go test ./questions -run TestScreensMatchTheExpectFiles
+   OVERSIRE_RECORD_SCREENS=1 go test ./questions -run TestScreensMatchTheExpectFiles
    ```
 
 8. Add a test for the keys to `questions/screen_test.go` if the keys change.
-9. Copy the contract to the CLI and the cloud. Then run the Go tests of the package `questions` again.
+9. Copy the contract to the app and the cloud.

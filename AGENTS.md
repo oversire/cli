@@ -5,7 +5,7 @@ Rules for coding agents in this repository. Also read the AGENTS.md of the works
 ## Build and test
 
 - Run `go vet ./... && go test ./cmd/oversire/` while you work. Run `go test ./...` before the handoff.
-- Run `scripts/contract-check.sh` after a change of `contract/`. Edit the contract in `oversire/Contract/` first, then copy it.
+- `contract/` owns the wire contract. Edit it here first, then copy it to `oversire/Contract/` and `cloud/src/contract/`. Run `scripts/contract-check.sh`. See `contract/README.md`.
 
 ## CLI parity
 
@@ -26,7 +26,7 @@ Each family of commands has its own file in `cmd/oversire/`. A new family change
 1. Make `<family>.go`. Add a usage const and a `func init()` that calls `addFamily(family{name, order, usage, run})`. `run` is a method of `*cli`, for example `(*cli).session`. `main.go` finds it by `name`. Take a free `order` (see the comment of `family` in `main.go`). `usageText()` joins the usage of the families by `order`.
 2. Make `<family>_test.go`. Its `init()` calls `coverRoute(pattern, cmd)` for each daemon route and `coverAction(id, cmd)` for each app action that the command runs. A name that the CLI builds from parts goes in `builtIDs` in `parity_test.go`. A route that is a protocol goes in `internalRoute(pattern, reason)`.
 3. Delete `parity_gaps_<family>_test.go` in the same change. It holds the `gap(...)` entries of the family.
-4. Only for an action that the app catalog has already. Move the ids of the family in `AppCalls` (`oversire/Sources/OverSireApp/app_calls.swift`) from `excluded` to `allowed` or `humanOnly`. Edit only the block of the family. Then run `OVERSIRE_WRITE_CONTRACT=1 swift test --filter AppActionsParityTests` in `oversire/`, and copy `Contract/schema/cli-access.json` to `contract/schema/` here and to `cloud/src/contract/schema/`.
+4. Only for an action that the app catalog has already (the exception until OVERSIRE-1185). Move the ids of the family in `AppCalls` (`oversire/Sources/OverSireApp/app_calls.swift`) from `excluded` to `allowed` or `humanOnly`. Edit only the block of the family. Then run `OVERSIRE_WRITE_CONTRACT=1 swift test --filter AppActionsParityTests` in `oversire/`, and copy `Contract/schema/cli-access.json` to `contract/schema/` here and to `cloud/src/contract/schema/`.
 5. Keep `testdata/usage.golden`. Each line of that file must stay in the usage text, in the same order. Change a line there only when you change that line of the usage.
 6. `main()` runs `ticket`, `hook`, `visor` and `digest` before `dispatch`. Their families have no `run`.
 
