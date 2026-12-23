@@ -1,0 +1,17 @@
+{
+  "runs": [
+    {
+      "createdAt": "2026-11-21T10:00:00Z",
+      "displayTitle": "Fix",
+      "event": "push",
+      "headBranch": "main",
+      "headSha": "a",
+      "id": "1",
+      "name": "CI",
+      "number": 1,
+      "status": "queued",
+      "updatedAt": "2026-11-21T10:00:00Z",
+      "url": "https://code.test/r/1"
+    }
+  ]
+}

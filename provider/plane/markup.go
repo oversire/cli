@@ -1,0 +1,645 @@
+package plane
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// This is a port of PlaneMarkup.swift. The app and the daemon write the same docs, so the output is byte-equal.
+
+// markdown turns the editor HTML of Plane into Markdown. name gives the name of a mentioned user, or "".
+func markdown(html string, name func(id string) string) string {
+	var w writer
+	for i := 0; i < len(html); {
+		if html[i] == '<' {
+			end := strings.IndexByte(html[i:], '>')
+			if end < 0 {
+				w.text(html[i:]) // an open "<" is text
+				break
+			}
+			t := parseTag(html[i+1 : i+end])
+			i += end + 1
+			if t.name == "mention-component" && !t.closing {
+				who := name(t.attrs["entity_identifier"])
+				if entity, ok := t.attrs["entity_name"]; who == "" && ok && entity != "user_mention" {
+					who = entity
+				} else if who == "" {
+					who = "someone"
+				}
+				w.text("@" + who)
+				continue
+			}
+			w.tag(t)
+			continue
+		}
+		next := strings.IndexByte(html[i:], '<')
+		if next < 0 {
+			next = len(html) - i
+		}
+		w.text(decodeEntities(html[i : i+next]))
+		i += next
+	}
+	return w.finish()
+}
+
+// entities is the list of the Swift code, with amp last. html.UnescapeString decodes more.
+var entities = [][2]string{{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", `"`}, {"&#39;", "'"}, {"&#x27;", "'"},
+	{"&nbsp;", " "}, {"&#160;", " "}, {"&amp;", "&"}}
+
+func decodeEntities(s string) string {
+	if !strings.Contains(s, "&") {
+		return s
+	}
+	for _, e := range entities {
+		s = strings.ReplaceAll(s, e[0], e[1])
+	}
+	return s
+}
+
+type tag struct {
+	name    string
+	closing bool
+	attrs   map[string]string
+}
+
+var (
+	tagNameRE = regexp.MustCompile(`^[\p{L}\p{N}-]*`)
+	attrRE    = regexp.MustCompile(`([\p{L}\p{M}\p{N}_:-]+)[\s\p{Z}]*=[\s\p{Z}]*("([^"]*)"|'([^']*)'|([^\s\p{Z}>]+))`)
+)
+
+func parseTag(raw string) tag {
+	s, closing := strings.CutPrefix(trimAll(raw), "/")
+	s = strings.TrimSuffix(s, "/")
+	name := tagNameRE.FindString(s)
+	t := tag{name: strings.ToLower(name), closing: closing, attrs: map[string]string{}}
+	for _, m := range attrRE.FindAllStringSubmatch(s[len(name):], -1) {
+		t.attrs[strings.ToLower(m[1])] = decodeEntities(m[3] + m[4] + m[5])
+	}
+	return t
+}
+
+type listLevel struct {
+	ordered bool
+	n       int
+}
+
+type table struct{ row, cells int }
+
+type writer struct {
+	out      []byte
+	lists    []listLevel
+	links    []string
+	quotes   []int
+	pre      bool
+	itemOpen bool // a list marker was written and the item has no text yet
+	table    *table
+}
+
+func (w *writer) add(s ...string) {
+	for _, part := range s {
+		w.out = append(w.out, part...)
+	}
+}
+
+// ends: as in Swift, "\r\n" is one character, so it does not end with "\n".
+func (w *writer) ends(s string) bool {
+	tail := string(w.out[max(0, len(w.out)-len(s)-1):])
+	return strings.HasSuffix(tail, s) && !(strings.HasPrefix(s, "\n") && tail == "\r"+s)
+}
+
+func (w *writer) newLine() {
+	if !w.ends("\n") {
+		w.add("\n")
+	}
+}
+
+func (w *writer) indent() string { return strings.Repeat("  ", max(0, len(w.lists)-1)) }
+
+// isSpace is CharacterSet.whitespaces of Swift. It has the zero width space.
+func isSpace(r rune) bool { return r == '\t' || r == '\u200b' || unicode.Is(unicode.Zs, r) }
+
+// trimAll trims as CharacterSet.whitespacesAndNewlines of Swift does.
+func trimAll(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' })
+}
+
+func (w *writer) text(t string) {
+	if w.pre {
+		w.add(t)
+		return
+	}
+	flat := strings.ReplaceAll(t, "\n", " ")
+	if w.table != nil {
+		flat = strings.ReplaceAll(flat, "|", `\|`)
+	}
+	if strings.TrimFunc(flat, isSpace) == "" && (len(w.out) == 0 || w.ends("\n") || w.ends(" ")) {
+		return
+	}
+	w.add(flat)
+	w.itemOpen = false
+}
+
+// block makes a blank line before a block, or one new line inside a list.
+func (w *writer) block() {
+	if len(w.out) == 0 {
+		return
+	}
+	if len(w.lists) > 0 {
+		w.newLine()
+		return
+	}
+	for !w.ends("\n\n") {
+		w.add("\n")
+	}
+}
+
+var inCell = []string{"p", "div", "br", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+var marks = map[string]string{"strong": "**", "b": "**", "em": "_", "i": "_", "s": "~~", "del": "~~", "strike": "~~"}
+
+func (w *writer) tag(t tag) {
+	open := !t.closing
+	// A table cell holds one line. Its paragraphs and breaks become spaces.
+	if w.table != nil && slices.Contains(inCell, t.name) {
+		if (t.name == "br" || !open) && !w.ends(" ") {
+			w.add(" ")
+		}
+		return
+	}
+	switch t.name {
+	case "table":
+		if open {
+			w.block()
+			w.table = &table{}
+		} else {
+			w.table = nil
+			w.add("\n")
+		}
+	case "p", "div":
+		switch {
+		case open && w.itemOpen:
+		case open && len(w.lists) > 0:
+			w.newLine()
+			w.add(w.indent(), "  ")
+		case open:
+			w.block()
+		case len(w.lists) == 0:
+			w.add("\n\n")
+		}
+	case "h1", "h2", "h3", "h4", "h5", "h6":
+		if open {
+			w.block()
+			level, _ := strconv.Atoi(t.name[1:])
+			w.add(strings.Repeat("#", level), " ")
+		} else {
+			w.add("\n\n")
+		}
+	case "br":
+		if len(w.lists) == 0 {
+			w.add("\n")
+		} else {
+			w.add("\n", w.indent(), "  ")
+		}
+	case "strong", "b", "em", "i", "s", "del", "strike":
+		w.add(marks[t.name])
+	case "code":
+		if !w.pre {
+			w.add("`")
+		}
+	case "pre":
+		if open {
+			w.block()
+			lang, ok := strings.CutPrefix(t.attrs["class"], "language-")
+			if !ok {
+				lang = ""
+			}
+			w.add("```", lang, "\n")
+			w.pre = true
+		} else {
+			w.pre = false
+			w.newLine()
+			w.add("```\n\n")
+		}
+	case "a":
+		if open {
+			w.links = append(w.links, t.attrs["href"])
+			w.add("[")
+			return
+		}
+		href := ""
+		if n := len(w.links); n > 0 {
+			href, w.links = w.links[n-1], w.links[:n-1]
+		}
+		w.add("](", href, ")")
+	case "img", "image-component":
+		// Plane keeps the asset id in src.
+		if src := t.attrs["src"]; open && src != "" {
+			w.add("![](", src, ")")
+		}
+	case "ul", "ol":
+		if open {
+			if len(w.lists) == 0 {
+				w.block()
+			}
+			w.lists = append(w.lists, listLevel{ordered: t.name == "ol"})
+			return
+		}
+		if len(w.lists) > 0 {
+			w.lists = w.lists[:len(w.lists)-1]
+		}
+		if len(w.lists) == 0 {
+			w.add("\n\n")
+		}
+	case "li":
+		if open && len(w.lists) > 0 {
+			w.listItem(t)
+		}
+	case "blockquote":
+		if open {
+			w.block()
+			w.quotes = append(w.quotes, len(w.out))
+		} else {
+			w.closeQuote()
+		}
+	case "hr":
+		if open {
+			w.block()
+			w.add("---\n\n")
+		}
+	case "tr":
+		w.tableRow(open)
+	case "td", "th":
+		if !open && w.table != nil {
+			for w.ends(" ") && !w.ends("| ") {
+				w.out = w.out[:len(w.out)-1]
+			}
+			w.add(" | ")
+			w.table.cells++
+		}
+	}
+}
+
+func (w *writer) listItem(t tag) {
+	if len(w.out) > 0 {
+		w.newLine()
+	}
+	l := &w.lists[len(w.lists)-1]
+	l.n++
+	marker := "- "
+	if l.ordered {
+		marker = strconv.Itoa(l.n) + ". "
+	}
+	if checked, ok := t.attrs["data-checked"]; ok {
+		if checked == "true" {
+			marker += "[x] "
+		} else {
+			marker += "[ ] "
+		}
+	}
+	w.add(w.indent(), marker)
+	w.itemOpen = true
+}
+
+func (w *writer) closeQuote() {
+	n := len(w.quotes)
+	if n == 0 {
+		return
+	}
+	start := w.quotes[n-1]
+	w.quotes = w.quotes[:n-1]
+	if start > len(w.out) {
+		return
+	}
+	body := trimAll(string(w.out[start:]))
+	w.out = w.out[:start]
+	w.add("> ", strings.ReplaceAll(body, "\n", "\n> "), "\n\n")
+}
+
+func (w *writer) tableRow(open bool) {
+	switch {
+	case w.table == nil:
+	case open:
+		w.add("| ")
+		w.table.cells = 0
+	default:
+		for w.ends(" ") {
+			w.out = w.out[:len(w.out)-1]
+		}
+		w.add("\n")
+		if w.table.row == 0 {
+			w.add("|", strings.Repeat(" --- |", max(1, w.table.cells)), "\n")
+		}
+		w.table.row++
+	}
+}
+
+// Swift looks for a blank run with no "\r\n" in it, then cuts each run.
+var (
+	blankRun   = regexp.MustCompile(`(?:^|[^\r\n])\n{3}|\r\n\n{3}`)
+	blankLines = regexp.MustCompile(`\n{3,}`)
+)
+
+func (w *writer) finish() string {
+	lines := strings.Split(string(w.out), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	out := strings.Join(lines, "\n")
+	for blankRun.MatchString(out) {
+		out = blankLines.ReplaceAllString(out, "\n\n")
+	}
+	return trimAll(out)
+}
+
+// html turns Markdown into the editor HTML of Plane.
+func html(markdown string) string {
+	return blocks(strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n"))
+}
+
+func trim(s string) string { return strings.TrimFunc(s, isSpace) }
+
+var separatorRE = regexp.MustCompile(`^:?-+:?$`)
+
+func blocks(lines []string) string {
+	var out strings.Builder
+	for i := 0; i < len(lines); {
+		line := lines[i]
+		trimmed := trim(line)
+		if trimmed == "" {
+			i++
+			continue
+		}
+		if fence, ok := strings.CutPrefix(trimmed, "```"); ok {
+			var code []string
+			for i++; i < len(lines) && !strings.HasPrefix(trim(lines[i]), "```"); i++ {
+				code = append(code, lines[i])
+			}
+			i++
+			class := ""
+			if lang := trim(fence); lang != "" {
+				class = ` class="language-` + escape(lang) + `"`
+			}
+			out.WriteString("<pre><code" + class + ">" + escape(strings.Join(code, "\n")) + "</code></pre>")
+			continue
+		}
+		if level, text, ok := heading(trimmed); ok {
+			h := "h" + strconv.Itoa(level)
+			out.WriteString("<" + h + ">" + inline(text) + "</" + h + ">")
+			i++
+			continue
+		}
+		if len(trimmed) >= 3 && (strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "*") == "") {
+			out.WriteString("<hr>")
+			i++
+			continue
+		}
+		if strings.HasPrefix(trimmed, ">") {
+			var quoted []string
+			for ; i < len(lines) && strings.HasPrefix(trim(lines[i]), ">"); i++ {
+				quoted = append(quoted, strings.TrimPrefix(trim(lines[i])[1:], " "))
+			}
+			out.WriteString("<blockquote>" + blocks(quoted) + "</blockquote>")
+			continue
+		}
+		if head := cells(line); head != nil && i+1 < len(lines) && separates(cells(lines[i+1]), len(head)) {
+			rows := [][]string{head}
+			for i += 2; i < len(lines) && cells(lines[i]) != nil; i++ {
+				rows = append(rows, cells(lines[i]))
+			}
+			writeTable(&out, rows)
+			continue
+		}
+		if _, ok := parseListLine(line); ok {
+			var items []listLine
+			for ; i < len(lines); i++ {
+				if item, ok := parseListLine(lines[i]); ok {
+					items = append(items, item)
+				} else if trim(lines[i]) != "" && strings.HasPrefix(lines[i], " ") {
+					items[len(items)-1].text += "\n" + trim(lines[i])
+				} else {
+					break
+				}
+			}
+			writeList(&out, items)
+			continue
+		}
+		var para []string
+		for ; i < len(lines); i++ {
+			t := trim(lines[i])
+			_, _, isHeading := heading(t)
+			_, isItem := parseListLine(lines[i])
+			if t == "" || strings.HasPrefix(t, "```") || strings.HasPrefix(t, ">") || isHeading || isItem {
+				break
+			}
+			para = append(para, inline(t))
+		}
+		out.WriteString("<p>" + strings.Join(para, "<br>") + "</p>")
+	}
+	return out.String()
+}
+
+// cells gives the cells of a table row such as "| a | b |", else nil. A "\|" stays in its cell.
+func cells(line string) []string {
+	t, ok := strings.CutPrefix(trim(line), "|")
+	if !ok {
+		return nil
+	}
+	if !strings.HasSuffix(t, `\|`) {
+		t = strings.TrimSuffix(t, "|")
+	}
+	out := strings.Split(strings.ReplaceAll(t, `\|`, "\x02"), "|")
+	for i, c := range out {
+		out[i] = trim(strings.ReplaceAll(c, "\x02", "|"))
+	}
+	return out
+}
+
+func separates(row []string, width int) bool {
+	return len(row) == width && !slices.ContainsFunc(row, func(c string) bool { return !separatorRE.MatchString(c) })
+}
+
+// writeTable makes the first row the head. Each row gets the width of the head.
+func writeTable(out *strings.Builder, rows [][]string) {
+	out.WriteString("<table><tbody>")
+	tag := "th"
+	for _, row := range rows {
+		out.WriteString("<tr>")
+		for n := range rows[0] {
+			cell := ""
+			if n < len(row) {
+				cell = inline(row[n])
+			}
+			out.WriteString("<" + tag + "><p>" + cell + "</p></" + tag + ">")
+		}
+		out.WriteString("</tr>")
+		tag = "td"
+	}
+	out.WriteString("</tbody></table>")
+}
+
+func heading(s string) (level int, text string, ok bool) {
+	rest := strings.TrimLeft(s, "#")
+	level = len(s) - len(rest)
+	text, ok = strings.CutPrefix(rest, " ")
+	return level, text, ok && level >= 1 && level <= 6
+}
+
+type listLine struct {
+	indent  int
+	ordered bool
+	checked string // "true" or "false" for a task, else ""
+	text    string
+}
+
+var listRE = regexp.MustCompile(`^([ \t]*)(?:[-*+]|(\p{N}{1,9})[.)]) (.*)$`)
+
+func parseListLine(line string) (listLine, bool) {
+	m := listRE.FindStringSubmatch(line)
+	if m == nil {
+		return listLine{}, false
+	}
+	l := listLine{indent: len(m[1]) + 3*strings.Count(m[1], "\t"), ordered: m[2] != "", text: m[3]}
+	for box, checked := range map[string]string{"[ ] ": "false", "[x] ": "true", "[X] ": "true"} {
+		if rest, ok := strings.CutPrefix(l.text, box); ok && !l.ordered {
+			l.checked, l.text = checked, rest
+			break
+		}
+	}
+	return l, true
+}
+
+// writeList puts the items that are deeper than the first one into the item above them.
+func writeList(out *strings.Builder, items []listLine) {
+	var level []int // the items of this level
+	for i := 0; i < len(items); {
+		level = append(level, i)
+		for i++; i < len(items) && items[i].indent > items[0].indent; i++ {
+		}
+	}
+	tasks := !slices.ContainsFunc(level, func(i int) bool { return items[i].checked == "" })
+	open, end := "<ul>", "</ul>"
+	switch {
+	case tasks:
+		open = `<ul data-type="taskList">`
+	case items[0].ordered:
+		open, end = "<ol>", "</ol>"
+	}
+	out.WriteString(open)
+	for n, i := range level {
+		next := len(items)
+		if n+1 < len(level) {
+			next = level[n+1]
+		}
+		if tasks {
+			out.WriteString(`<li data-type="taskItem" data-checked="` + items[i].checked + `"><p>`)
+		} else {
+			out.WriteString("<li><p>")
+		}
+		for k, part := range strings.Split(items[i].text, "\n") {
+			if k > 0 {
+				out.WriteString("<br>")
+			}
+			out.WriteString(inline(part))
+		}
+		out.WriteString("</p>")
+		if i+1 < next {
+			writeList(out, items[i+1:next])
+		}
+		out.WriteString("</li>")
+	}
+	out.WriteString(end)
+}
+
+// These are \s and . of Swift. Go has no look-around: (X|X.*?X) is a text with no space at its ends.
+const (
+	lineEnds = `\n\v\f\r\x{85}\x{2028}\x{2029}`
+	spaces   = `\s\v\x{85}\p{Z}`
+	solid    = `[^` + spaces + `]`
+	wrapped  = `(` + solid + `|` + solid + `[^` + lineEnds + `]*?` + solid + `)`
+)
+
+var inlineRules = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`!\[[^\]]*\]\(([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})\)`), `<image-component src="${1}"></image-component>`},
+	{regexp.MustCompile(`!\[([^\]]*)\]\(([^)` + spaces + `]+)\)`), `<img src="${2}" alt="${1}">`},
+	{regexp.MustCompile(`\[([^\]]+)\]\(([^)` + spaces + `]+)\)`), `<a href="${2}">${1}</a>`},
+	{regexp.MustCompile(`\*\*` + wrapped + `\*\*|__` + wrapped + `__`), `<strong>${1}${2}</strong>`},
+	{regexp.MustCompile(`~~` + wrapped + `~~`), `<s>${1}</s>`},
+}
+
+var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
+
+func escape(s string) string { return escaper.Replace(s) }
+
+// inline takes the code spans out first, so their text keeps its * and _.
+func inline(text string) string {
+	parts := strings.Split(text, "`")
+	if n := len(parts); n%2 == 0 { // the last mark is alone, so it is text
+		parts[n-2] += "`" + parts[n-1]
+		parts = parts[:n-1]
+	}
+	var s strings.Builder
+	var codes []string // pairs of a mark and its code span
+	for n, part := range parts {
+		if n%2 == 0 {
+			s.WriteString(escape(part))
+			continue
+		}
+		mark := "\x01" + strconv.Itoa(n) + "\x01"
+		codes = append(codes, mark, "<code>"+escape(part)+"</code>")
+		s.WriteString(mark)
+	}
+	out := s.String()
+	for _, rule := range inlineRules {
+		out = rule.re.ReplaceAllString(out, rule.to)
+	}
+	return strings.NewReplacer(codes...).Replace(italic(out))
+}
+
+// wordRune is \w of the Swift expression, and "*".
+func wordRune(r rune) bool {
+	return r == '*' || r == '\u200c' || r == '\u200d' || unicode.In(r, unicode.L, unicode.M, unicode.Nd, unicode.Nl, unicode.Pc, unicode.Other_Alphabetic)
+}
+
+func isLineEnd(r rune) bool { return r >= '\n' && r <= '\r' || r == 0x85 || r == 0x2028 || r == 0x2029 }
+
+// italic finds "_x_" and "*x*" with no word on the outer side of a mark and no space on the inner side.
+func italic(s string) string {
+	var out strings.Builder
+	done := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '*' && s[i] != '_' {
+			continue
+		}
+		before, _ := utf8.DecodeLastRuneInString(s[:i])
+		first, size := utf8.DecodeRuneInString(s[i+1:])
+		if i > 0 && wordRune(before) || size == 0 || unicode.IsSpace(first) {
+			continue
+		}
+		end := len(s) // the text does not go over the end of a line
+		if n := strings.IndexFunc(s[i+1:], isLineEnd); n >= 0 {
+			end = i + 1 + n
+		}
+		for j := i + 1 + size; j < end; j++ {
+			if s[j] != s[i] {
+				continue
+			}
+			last, _ := utf8.DecodeLastRuneInString(s[:j])
+			after, more := utf8.DecodeRuneInString(s[j+1:])
+			if unicode.IsSpace(last) || more > 0 && wordRune(after) {
+				continue
+			}
+			out.WriteString(s[done:i] + "<em>" + s[i+1:j] + "</em>")
+			done, i = j+1, j
+			break
+		}
+	}
+	out.WriteString(s[done:])
+	return out.String()
+}

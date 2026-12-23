@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -91,6 +92,8 @@ type Server struct {
 	nets    map[netip.Addr]*http.Server
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
+
+	joins atomic.Uint64 // see Joins
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -212,6 +215,9 @@ func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
 		}
 	}
 }
+
+// Joins gives the number of loopback clients that connected to /v1/connect since the start of the daemon.
+func (s *Server) Joins() uint64 { return s.joins.Load() }
 
 // HasCaller tells if a connected WebSocket client matches.
 func (s *Server) HasCaller(match func(Caller) bool) bool {
@@ -640,8 +646,15 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 // gives the source app the full list of CI watches.
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	caller, _ := CallerFrom(r.Context())
+	// Count before the accept: a list that comes right after the connect must not be older than its connect.
+	if caller.Loopback {
+		s.joins.Add(1)
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
+		if caller.Loopback {
+			s.joins.Add(^uint64(0))
+		}
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -61,8 +61,16 @@ type HomeCaller interface {
 	Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error)
 }
 
+// LocalCaller answers a call in the daemon (vendors.Calls). handled false: the call goes to the app.
+// err is the error of ctx: the time ended or the caller left.
+type LocalCaller interface {
+	Take(ctx context.Context, c wire.AppCall) (res wire.AppCallResult, handled bool, err error)
+}
+
 type Relay struct {
 	Log *slog.Logger
+	// Local answers some calls before the app. Nil: no local answer.
+	Local LocalCaller
 	// Opener opens the app for a call. Nil: no open, the call gets ErrNoApp.
 	Opener Opener
 	// Home gets the calls that no app on this Mac can run. Nil: no forward.
@@ -87,9 +95,21 @@ func New(notify func(loopbackOnly bool, msg any) int, hasApp func() bool, wait t
 
 // Do gives the call a new id, sends it to the app and waits for its result. The wait starts after an open.
 // The end of the wait gives context.DeadlineExceeded. An error of the Opener must not wrap it.
-// An app on this Mac comes first. The call goes to home only when the open answers that no app is here, and
+// Local comes first, with a wait of its own. Else an app on this Mac comes first. The call goes to home only when the open answers that no app is here, and
 // the call has no client.
 func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error) {
+	c.ID = newID()
+	if len(c.Args) == 0 {
+		c.Args = json.RawMessage("{}")
+	}
+	if r.Local != nil {
+		localCtx, cancel := context.WithTimeout(ctx, r.wait)
+		res, handled, err := r.Local.Take(localCtx, c)
+		cancel()
+		if handled || err != nil {
+			return res, err
+		}
+	}
 	if !r.hasApp() {
 		err := ErrNoApp
 		if r.Opener != nil {
@@ -102,10 +122,6 @@ func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, err
 			}
 			return wire.AppCallResult{}, err
 		}
-	}
-	c.ID = newID()
-	if len(c.Args) == 0 {
-		c.Args = json.RawMessage("{}")
 	}
 	ch := make(chan wire.AppCallResult, 1)
 	r.mu.Lock()

@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "repos/acme/app/check-runs/9/annotations"
+  ],
+  "status": 0,
+  "stderr": "",
+  "stdout": "HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1792148400\r\n\r\n[{\"message\":\"expected 1, got 2\",\"path\":\"pkg/a_test.go\",\"start_line\":14,\"annotation_level\":\"failure\"},{\"message\":\"Node 16 is old\",\"path\":\".github\",\"annotation_level\":\"warning\"},{\"message\":\"Process completed with exit code 1.\",\"path\":\".github\",\"start_line\":1,\"annotation_level\":\"failure\"}]"
+}

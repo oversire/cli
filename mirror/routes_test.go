@@ -40,6 +40,7 @@ type fixture struct {
 	mu     sync.Mutex
 	frames []any
 	online func(Source) bool
+	daemon bool // the daemon reads the vendors
 	caller server.Caller
 }
 
@@ -58,7 +59,7 @@ func newFixture(t *testing.T, g *fakeGroup) *fixture {
 	if g == nil {
 		g = &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}
 	}
-	routes := NewRoutes(s, g, f.holder, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func(m any) {
+	routes := NewRoutes(s, g, f.holder, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return !f.daemon }, func(m any) {
 		f.mu.Lock()
 		f.frames = append(f.frames, m)
 		f.mu.Unlock()
@@ -421,5 +422,35 @@ func TestRoutesWithCI(t *testing.T) {
 	}
 	if n := count("/v1/mirror/docs?with=ci"); n != 2 {
 		t.Errorf("docs with=ci: %d", n)
+	}
+}
+
+// While the daemon reads, a late batch of the app changes no vendor data and not the ready state.
+func TestPutWhileTheDaemonReads(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		doc          wire.MirrorDoc
+		ready        bool
+		stored, same int
+	}{
+		{"a runs doc", doc(wire.MirrorRuns, "o/r", `{}`), true, 0, 1},
+		{"a runs tombstone", wire.MirrorDoc{Kind: wire.MirrorRuns, ID: "o/r", V: 1, At: time.Now(), Deleted: true}, false, 0, 1},
+		{"a settings doc", doc(wire.MirrorSettings, "home", `{}`), true, 1, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.daemon, f.caller = true, mbaApp
+			was := f.store.Head().Ready
+			p := put(f.store, c.doc)
+			p.Ready = c.ready
+			code, data, _ := f.do(t, http.MethodPut, "/v1/mirror/docs", p)
+			var res wire.MirrorPutResult
+			if err := json.Unmarshal(data, &res); code != 200 || err != nil {
+				t.Fatalf("%d %s", code, data)
+			}
+			if res.Applied != c.stored || res.Same != c.same || f.store.Head().Ready != was {
+				t.Fatalf("%+v ready %v", res, f.store.Head().Ready)
+			}
+		})
 	}
 }

@@ -1,0 +1,41 @@
+{
+  "ended": [
+    {
+      "additions": 0,
+      "author": {
+        "login": "ann"
+      },
+      "baseRefName": "main",
+      "createdAt": "2026-11-20T10:00:00Z",
+      "deletions": 0,
+      "headRefName": "eng-1",
+      "isDraft": false,
+      "labels": [],
+      "mergeSha": "abc",
+      "number": 6,
+      "state": "MERGED",
+      "title": "ENG-1 fix",
+      "updatedAt": "2026-11-21T10:00:00Z",
+      "url": "https://code.test/7"
+    }
+  ],
+  "prs": [
+    {
+      "additions": 0,
+      "author": {
+        "login": "ann"
+      },
+      "baseRefName": "main",
+      "createdAt": "2026-11-20T10:00:00Z",
+      "deletions": 0,
+      "headRefName": "eng-1",
+      "isDraft": false,
+      "labels": [],
+      "number": 7,
+      "state": "OPEN",
+      "title": "ENG-1 fix",
+      "updatedAt": "2026-11-21T10:00:00Z",
+      "url": "https://code.test/7"
+    }
+  ]
+}

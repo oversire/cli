@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "user"
+  ],
+  "status": 1,
+  "stderr": "gh: HTTP 401",
+  "stdout": "HTTP/2.0 401 Unauthorized\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1790852400\r\n\r\n{\"message\":\"Bad credentials\"}"
+}

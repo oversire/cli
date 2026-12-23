@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/vendor-data.json",
+  "title": "OverSire vendor data",
+  "description": "The poll of the vendors on the home daemon: the state of the accounts, and the request for a read.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Date": { "type": "string", "format": "date-time" },
+    "VendorAccountState": {
+      "description": "The poll state of one account.",
+      "type": "object",
+      "properties": {
+        "account": { "$ref": "refs.json#/$defs/AccountID" },
+        "ready": { "description": "Each feed of the account had a first read.", "type": "boolean" },
+        "polledAt": { "$ref": "#/$defs/Date" },
+        "blockedUntil": { "description": "The vendor allows no call before this time.", "$ref": "#/$defs/Date" },
+        "error": { "type": "string" },
+        "live": { "description": "Only an account with a live feed.", "enum": ["off", "connecting", "live", "retrying", "stopped"] }
+      },
+      "required": ["account", "ready"],
+      "additionalProperties": false
+    },
+    "VendorDataState": {
+      "description": "Who reads the vendor data, and if it is complete.",
+      "type": "object",
+      "properties": {
+        "ready": { "type": "boolean" },
+        "polling": { "type": "boolean" },
+        "reader": { "enum": ["daemon", "app", "none"] },
+        "missing": { "description": "What has no data.", "type": "array", "items": { "type": "string" } },
+        "accounts": { "type": "array", "items": { "$ref": "#/$defs/VendorAccountState" } }
+      },
+      "required": ["ready", "polling", "reader", "missing", "accounts"],
+      "additionalProperties": false
+    },
+    "VendorMark": {
+      "description": "Names the actor of a change that the app or an agent made.",
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["item", "epic", "run"] },
+        "id": { "type": "string", "minLength": 1 },
+        "attempt": { "description": "Only a run.", "type": "integer", "minimum": 1 },
+        "status": { "description": "The status option id that the app wrote. The poll then gives no state row.", "type": "string" },
+        "actorType": { "$ref": "event.json#/$defs/ActorType" },
+        "actor": { "type": "string" },
+        "via": { "type": "string" }
+      },
+      "required": ["kind", "id", "actorType"],
+      "additionalProperties": false
+    },
+    "VendorRefresh": {
+      "description": "A request for a read now.",
+      "type": "object",
+      "properties": {
+        "projects": { "type": "array", "items": { "$ref": "refs.json#/$defs/ProjectRef" } },
+        "repos": { "type": "array", "items": { "type": "string" } },
+        "wait": { "description": "The most seconds that the answer waits for the reads.", "type": "integer", "minimum": 0, "maximum": 60 },
+        "marks": { "type": "array", "items": { "$ref": "#/$defs/VendorMark" } },
+        "hint": { "description": "Read soon and answer at once.", "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "VendorRefreshAnswer": {
+      "type": "object",
+      "properties": {
+        "done": { "description": "Each read ended.", "type": "boolean" },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "place": { "description": "A repo, or <account id>/<project id>.", "type": "string" },
+              "error": { "type": "string" }
+            },
+            "required": ["place", "error"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["done", "failed"],
+      "additionalProperties": false
+    }
+  }
+}

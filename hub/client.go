@@ -20,6 +20,30 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+const (
+	pingEvery   = 30 * time.Second
+	minBackoff  = time.Second
+	maxBackoff  = 5 * time.Minute
+	stableAfter = time.Minute
+)
+
+// backoff is the wait between two connects.
+type backoff struct{ min, max, stable, wait time.Duration }
+
+func newBackoff(first, last, stable time.Duration) *backoff {
+	return &backoff{first, last, stable, first}
+}
+
+// next gives the wait after a connection that lasted this long.
+func (b *backoff) next(lasted time.Duration) time.Duration {
+	if lasted > b.stable {
+		b.wait = b.min
+	}
+	d := time.Duration(float64(b.wait) * (0.8 + 0.4*rand.Float64()))
+	b.wait = min(b.wait*2, b.max)
+	return d
+}
+
 // ErrUnauthorized means the hub does not know the token. Pair the runner again.
 var ErrUnauthorized = errors.New("The hub refused the token (401). Pair again with `oversire hub pair`.")
 
@@ -86,7 +110,7 @@ func NewClient(hub, token, version string, runtimes Runtimes, allow Allow, journ
 		hub: strings.TrimRight(hub, "/"), token: token, version: version,
 		runtimes: runtimes, allow: allow, journal: journal, status: status,
 		HTTPClient: http.DefaultClient, Log: slog.Default(), Now: time.Now,
-		PingEvery: 30 * time.Second, MinBackoff: time.Second, MaxBackoff: 5 * time.Minute, StableAfter: time.Minute,
+		PingEvery: pingEvery, MinBackoff: minBackoff, MaxBackoff: maxBackoff, StableAfter: stableAfter,
 		sessions: newSessionBox(),
 	}
 	c.runner = orders.NewRunner(runtimes, allow, journal, func() time.Time { return c.Now() })
@@ -118,7 +142,7 @@ func ConnectURL(hub string) string {
 // Orders keep ctx, so a lost socket does not stop a launch. Run returns after the orders end.
 func (c *Client) Run(ctx context.Context) error {
 	defer c.orders.Wait()
-	wait := c.MinBackoff
+	retry := newBackoff(c.MinBackoff, c.MaxBackoff, c.StableAfter)
 	for {
 		start := c.Now()
 		err := c.session(ctx)
@@ -131,17 +155,13 @@ func (c *Client) Run(ctx context.Context) error {
 		if errors.Is(err, ErrUnauthorized) || errors.As(err, &refused) {
 			return err
 		}
-		if c.Now().Sub(start) > c.StableAfter {
-			wait = c.MinBackoff
-		}
-		jittered := time.Duration(float64(wait) * (0.8 + 0.4*rand.Float64()))
-		c.Log.Warn("hub connection lost", "err", err, "retry", jittered.Round(time.Millisecond))
+		wait := retry.next(c.Now().Sub(start))
+		c.Log.Warn("hub connection lost", "err", err, "retry", wait.Round(time.Millisecond))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(jittered):
+		case <-time.After(wait):
 		}
-		wait = min(wait*2, c.MaxBackoff)
 	}
 }
 
@@ -172,7 +192,7 @@ func (c *Client) session(ctx context.Context) error {
 	if err := c.write(sctx, conn, hello); err != nil {
 		return err
 	}
-	go c.ping(sctx, conn, cancel)
+	go keepAlive(sctx, conn, c.PingEvery, cancel)
 
 	pushing := false
 	for {
@@ -211,8 +231,9 @@ func (c *Client) session(ctx context.Context) error {
 	}
 }
 
-func (c *Client) ping(ctx context.Context, conn *websocket.Conn, cancel func()) {
-	t := time.NewTicker(c.PingEvery)
+// keepAlive sends a ping each time. A failed write cancels the connection.
+func keepAlive(ctx context.Context, conn *websocket.Conn, every time.Duration, cancel func()) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

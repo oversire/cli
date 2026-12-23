@@ -186,3 +186,20 @@ func TestAnyMemberReadsTheHolder(t *testing.T) {
 		t.Fatalf("read the holder from another machine: %d %s", code, data)
 	}
 }
+
+// An old daemon refuses an unknown field, so the app sends reads in the query.
+func TestAcquireOldBody(t *testing.T) {
+	srv := serve(t, &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"})
+	body := map[string]any{"holder": "a", "holderName": "mbp", "ttlSeconds": 90}
+	for query, want := range map[string]string{"?reads=daemon": wire.ReadsDaemon, "?reads=app": "", "": ""} {
+		code, data := call(t, srv, http.MethodPost, automations+query, body)
+		var l wire.Lease
+		if err := json.Unmarshal(data, &l); code != 200 || err != nil || l.Reads != want {
+			t.Fatalf("%q: %d %s", query, code, data)
+		}
+	}
+	body["reads"] = wire.ReadsDaemon
+	if code, data := call(t, srv, http.MethodPost, automations, body); code != 400 {
+		t.Fatalf("%d %s", code, data)
+	}
+}

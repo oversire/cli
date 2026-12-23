@@ -1,0 +1,26 @@
+{
+  "activityAt": "2026-11-21T12:00:00.000Z",
+  "assignees": [
+    "ann"
+  ],
+  "body": "Text <b> & more",
+  "commentCount": 0,
+  "commentsAt": "2026-11-21T11:00:00.123Z",
+  "createdAt": "2026-11-21T12:00:00.000Z",
+  "fields": {
+    "Priority": "high"
+  },
+  "id": "i2",
+  "key": "ENG-1",
+  "labels": [],
+  "lastComment": {
+    "author": "ann",
+    "createdAt": "2026-11-21T11:00:00.123Z",
+    "id": "c1",
+    "url": "https://plane.test/c1"
+  },
+  "mentionsMe": false,
+  "title": "Bare",
+  "updatedAt": "2026-11-21T11:00:00.123Z",
+  "url": "https://plane.test/i1"
+}

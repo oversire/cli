@@ -1,0 +1,31 @@
+{
+  "epics": [],
+  "fetchedAt": "2026-11-21T11:00:00.123Z",
+  "fields": [],
+  "index": [],
+  "intake": [],
+  "items": [],
+  "me": "ann",
+  "meId": "u1",
+  "statusOptions": [
+    {
+      "color": "#fff",
+      "group": "unstarted",
+      "id": "s1",
+      "name": "Todo"
+    }
+  ],
+  "summary": {
+    "closed": false,
+    "identifier": "ENG",
+    "ref": {
+      "account": {
+        "id": "ws",
+        "provider": "plane"
+      },
+      "id": "p1"
+    },
+    "title": "Engine",
+    "url": "https://plane.test/ws/p1"
+  }
+}
