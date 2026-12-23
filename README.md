@@ -629,6 +629,7 @@ Each route has one of four access modes:
 A paired CLI is an `oversire` CLI on another machine with no daemon of its own (feature `cli-clients` in `GET /v1/whoami`). It joins the group as a device of kind `cli` (`POST /v1/group/requests` or `POST /v1/group/join` with `"kind":"cli"`). It gets a credential, but no secret and no roster entry. Its name is "oversire CLI on <machine>". With its credential it has the rights of loopback on the daemon, except the host-only routes. The host-only routes stay on the machine of the daemon:
 
 - the hook ingest `POST /v1/hooks/{harness}`;
+- the vendor accounts `PUT /v1/vendor-accounts` (only the app of this Mac sends them);
 - the result of an app call `POST /v1/app-calls/{id}/result` (only the app of this Mac posts it);
 - the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
 
@@ -825,6 +826,12 @@ The `autopilot` commands run nine actions, all in the allowed list. The reads ar
 `agent` is `<harness> <session>`. The commands take it from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OPENCODE_SESSION_ID` (harness `opencode`), else from `$OVERSIRE_SESSION` (harness `agent`). When both harness vars are set, Claude wins. With none of these, the agent is absent: a human ran the command.
 
 The text output is the summary of the app, then a table for `epic list`, `epic show`, `epic plan` and `epic scope`. `item show` prints the Markdown after the summary. `--json` prints the whole `AppCallResult`, with `data` as the app sent it. `item show --json` prints only `data` of `item.get`, the item object. The exit code is 0 for `ok`, 1 for `failed` or `notAllowed` (and for a timeout), 2 for bad usage, and 3 when no daemon answers, no app is connected, the daemon cannot reach the home (see "On a machine with no app"), or the daemon has no app calls.
+
+### Vendor accounts
+
+The app of this machine gives its vendor accounts to its own daemon with `PUT /v1/vendor-accounts` (host only, at most 1 MiB, feature `vendor-accounts`). The body is `VendorAccountsSync` and the answer is `VendorAccountsSyncResult` (`contract/schema/daemon.json`). A daemon that is not home answers 409.
+
+The tokens go to the secret store of the machine (service `oversire.vendor`, account `<provider>:<id>`), else to a 0600 file for each account in `<data>/vendor-secrets/`. `<data>/vendor-accounts.json` holds the accounts and the project links, with no token. The daemon keeps no GitHub token.
 
 ### Events
 

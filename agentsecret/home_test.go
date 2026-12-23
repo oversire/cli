@@ -81,7 +81,7 @@ func newHome(t *testing.T, g *fakeGroup) *homeFixture {
 	t.Helper()
 	dir := t.TempDir()
 	index := filepath.Join(dir, "index.json")
-	st, err := NewStore(NewKeychain(nil, "", filepath.Join(dir, "v"), noLook), index, nil)
+	st, err := NewStore(NewKeychain(nil, "", Service, filepath.Join(dir, "v"), noLook), index, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

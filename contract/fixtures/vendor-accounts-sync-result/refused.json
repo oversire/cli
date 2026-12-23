@@ -1,0 +1,7 @@
+{
+  "accounts": 1,
+  "refused": [
+    { "account": { "provider": "plane", "id": "example" }, "reason": "needsToken" },
+    { "account": { "provider": "github", "id": "github.com" }, "reason": "noTokenAllowed" }
+  ]
+}

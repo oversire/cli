@@ -64,6 +64,7 @@ import (
 	"github.com/oversire/cli/testmap"
 	"github.com/oversire/cli/update"
 	"github.com/oversire/cli/usage"
+	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
@@ -175,7 +176,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	groupSecrets := secret.New(proc.Local{}, goos, secret.Group, filepath.Join(c.paths.Dir, "group.secret"), exec.LookPath)
 	orcaCLI.WithPairing(orca.NewPairing(secret.New(proc.Local{}, goos, secret.Orca, filepath.Join(c.paths.Dir, "orca.pairing"), exec.LookPath)))
+	var vendorAccounts *vendors.Accounts
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
+		if vendorAccounts != nil {
+			go vendorAccounts.GroupChanged() // the group store holds its lock here, and GroupChanged reads it
+		}
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
 		}
@@ -216,7 +221,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciClient := &http.Client{Timeout: 330 * time.Second}
 	ciFwd := ci.NewForward(store, ciClient)
 	// The agent secrets live on home. A daemon that is not home forwards the key routes and resolves through home.
-	secretValues, err := agentsecret.NewStore(agentsecret.NewKeychain(proc.Local{}, goos, filepath.Join(data, "agent-secrets"), exec.LookPath),
+	secretValues, err := agentsecret.NewStore(agentsecret.NewKeychain(proc.Local{}, goos, agentsecret.Service, filepath.Join(data, "agent-secrets"), exec.LookPath),
 		filepath.Join(data, "agent-secrets.json"), time.Now)
 	if err != nil {
 		return nil, err
@@ -351,7 +356,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -407,6 +412,19 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	appCalls.Home = appcall.NewForward(store, &http.Client{Transport: homeTransport})
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
+	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
+		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
+		Path:  filepath.Join(data, "vendor-accounts.json"), Joins: srv.Joins, Log: c.log,
+		AppHere: func() bool { return appOpener.State().CanOpen },
+		Home: func() bool {
+			id, home := store.Info()
+			return id == "" || home == store.Self().Machine
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	srv.Handle(vendorAccounts.Routes()...)
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service

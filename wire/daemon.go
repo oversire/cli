@@ -360,6 +360,7 @@ const (
 	FeatureCLIClients       = "cli-clients"        // the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all
 	FeatureArtifacts        = "artifacts"          // the /v1/artifacts routes, /a/, /_t/, /h/, /artifacts/ and /bridge
 	FeatureArbor            = "arbor"              // DaemonInfo.Arbor and the /v1/arbor routes
+	FeatureVendorAccounts   = "vendor-accounts"    // PUT /v1/vendor-accounts (loopback only)
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir
 )

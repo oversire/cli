@@ -31,20 +31,21 @@ const Service = "oversire.agent-env"
 // Keychain keeps one value for each account in the Keychain (secret.Store), with a 0600 file for each account as the fallback.
 // The value is base64 in the item, because secret.Store refuses quotes, backslashes and new lines.
 type Keychain struct {
-	run  secret.Runner
-	goos string
-	dir  string
-	look func(string) (string, error)
+	run     secret.Runner
+	goos    string
+	service string
+	dir     string
+	look    func(string) (string, error)
 }
 
-// NewKeychain makes the Keychain. dir holds the fallback files. goos "" uses the files only.
-func NewKeychain(run secret.Runner, goos, dir string, look func(string) (string, error)) *Keychain {
-	return &Keychain{run: run, goos: goos, dir: dir, look: look}
+// NewKeychain makes the Keychain of one service. dir holds the fallback files. goos "" uses the files only.
+func NewKeychain(run secret.Runner, goos, service, dir string, look func(string) (string, error)) *Keychain {
+	return &Keychain{run: run, goos: goos, service: service, dir: dir, look: look}
 }
 
 func (k *Keychain) item(account string) *secret.Store {
 	sum := sha256.Sum256([]byte(account))
-	return secret.New(k.run, k.goos, Service, filepath.Join(k.dir, hex.EncodeToString(sum[:16])), k.look)
+	return secret.New(k.run, k.goos, k.service, filepath.Join(k.dir, hex.EncodeToString(sum[:16])), k.look)
 }
 
 func (k *Keychain) Set(ctx context.Context, account, value string) error {

@@ -1,0 +1,5 @@
+{
+  "accounts": [
+    { "account": { "provider": "bigtimer", "id": "bigtimer.example.com" }, "values": { "host": "bigtimer.example.com" }, "token": "example-token" }
+  ]
+}
