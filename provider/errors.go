@@ -78,10 +78,15 @@ func StatusError(status int, h http.Header, message string) error {
 	case status == http.StatusNotFound:
 		return &Error{Kind: ErrNotFound}
 	case status == http.StatusTooManyRequests:
-		seconds, _ := strconv.Atoi(h.Get("Retry-After"))
-		return RateLimited(time.Duration(max(seconds, 0)) * time.Second)
+		return RateLimited(retryAfter(h))
 	}
 	return Vendor(strconv.Itoa(status), message)
+}
+
+// retryAfter gives 0 when the header has no number of seconds.
+func retryAfter(h http.Header) time.Duration {
+	seconds, _ := strconv.Atoi(h.Get("Retry-After"))
+	return time.Duration(max(seconds, 0)) * time.Second
 }
 
 // Code gives "" when err has no code.

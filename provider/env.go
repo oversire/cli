@@ -24,6 +24,7 @@ type Env struct {
 	// on a redirect to a different host.
 	HTTP     HTTP
 	Runner   Runner
+	Gates    *Gates
 	CacheDir string // folder for the caches of the adapters; "": the adapter keeps no answers
 	Now      func() time.Time
 	Log      *slog.Logger
