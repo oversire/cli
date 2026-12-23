@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -34,9 +35,11 @@ func New(a provider.Account, env provider.Env) *CodeHost {
 	return &CodeHost{client: NewClient(env), account: a, last: map[string]lastChanges{}}
 }
 
-func (h *CodeHost) ID() string                   { return vendorID }
-func (h *CodeHost) Account() wire.AccountID      { return h.account.ID }
-func (h *CodeHost) Flags() []provider.Capability { return nil }
+func (h *CodeHost) ID() string              { return vendorID }
+func (h *CodeHost) Account() wire.AccountID { return h.account.ID }
+func (h *CodeHost) Flags() []provider.Capability {
+	return []provider.Capability{provider.CapChangeActions}
+}
 
 func (h *CodeHost) PollPolicy() provider.PollPolicy {
 	return provider.PollPolicy{MinInterval: 15 * time.Second, RequestsPerHour: 5000}
@@ -109,9 +112,33 @@ func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string
 	return strings.TrimSpace(*c.Commit.Message), nil
 }
 
-// Perform stays in the app until OVERSIRE-1235.
-func (h *CodeHost) Perform(context.Context, wire.ChangeRef, wire.ChangeAction) error {
-	return provider.Unsupported(provider.CapChangeActions)
+// Perform makes one REST call. It does not send the call again after an error.
+func (h *CodeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeAction) error {
+	pull := fmt.Sprintf("repos/%s/pulls/%d", c.Repo.Path, c.Number)
+	method, path := http.MethodPost, pull+"/reviews"
+	body := map[string]string{"body": a.Body}
+	switch a.Type {
+	case wire.ChangeApprove:
+		body["event"] = "APPROVE"
+		if a.Body == "" {
+			delete(body, "body")
+		}
+	case wire.ChangeRequestChanges:
+		body["event"] = "REQUEST_CHANGES"
+	case wire.ChangeComment:
+		path = fmt.Sprintf("repos/%s/issues/%d/comments", c.Repo.Path, c.Number)
+	case wire.ChangeMerge:
+		// GitHub uses its default method for an empty one.
+		if !slices.Contains([]wire.MergeMethod{wire.MethodMerge, wire.MethodSquash, wire.MethodRebase}, a.Method) {
+			return provider.Vendor("method", fmt.Sprintf("Unknown merge method %q", a.Method))
+		}
+		method, path, body = http.MethodPut, pull+"/merge", map[string]string{"merge_method": string(a.Method)}
+	case wire.ChangeClose:
+		method, path, body = http.MethodPatch, pull, map[string]string{"state": "closed"}
+	default:
+		return provider.Vendor("action", fmt.Sprintf("Unknown action %q", a.Type))
+	}
+	return h.client.Send(ctx, method, path, body, nil)
 }
 
 // ChangesOfBranch gives the 20 newest pull requests of a branch, in all states.

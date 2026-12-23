@@ -1,4 +1,4 @@
-// Package github reads GitHub through the gh CLI and its login. The daemon holds no GitHub token.
+// Package github reads and writes GitHub through the gh CLI and its login. The daemon holds no GitHub token.
 package github
 
 import (

@@ -54,7 +54,7 @@ func TestConformance(t *testing.T) {
 		t.Error(err)
 	}
 	h, _ := mk(providertest.Normal)
-	o := providertest.CodeHostOptions{SHA: sha, ReadOnly: true}
+	o := providertest.CodeHostOptions{SHA: sha}
 	if err := providertest.CodeHost(t.Context(), h.(provider.CodeHost), o); err != nil {
 		t.Error(err)
 	}
@@ -548,6 +548,150 @@ func TestPoll(t *testing.T) {
 		if _, err := New(acme(repos), r.env).Poll(t.Context(), ""); provider.Code(err) != "repos" {
 			t.Error(repos, err)
 		}
+	}
+}
+
+// sentBodies gives "METHOD path body" for each call.
+func sentBodies(t *testing.T, r *rig) []string {
+	var out []string
+	for _, req := range r.sent() {
+		line := req.Method + " " + req.URL.String()
+		if req.Body != nil {
+			data, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line += " " + string(data)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func TestPerform(t *testing.T) {
+	const pull = "repos/acme/app/pulls/7"
+	for name, tt := range map[string]struct {
+		action wire.ChangeAction
+		want   string // "": no call
+	}{
+		"approve": {wire.ChangeAction{Type: wire.ChangeApprove}, `POST ` + pull + `/reviews {"event":"APPROVE"}`},
+		"approve with a body": {wire.ChangeAction{Type: wire.ChangeApprove, Body: "ok"},
+			`POST ` + pull + `/reviews {"body":"ok","event":"APPROVE"}`},
+		"request changes": {wire.ChangeAction{Type: wire.ChangeRequestChanges, Body: "no"},
+			`POST ` + pull + `/reviews {"body":"no","event":"REQUEST_CHANGES"}`},
+		"comment": {wire.ChangeAction{Type: wire.ChangeComment, Body: "hi"},
+			`POST repos/acme/app/issues/7/comments {"body":"hi"}`},
+		"merge": {wire.ChangeAction{Type: wire.ChangeMerge, Method: wire.MethodSquash},
+			`PUT ` + pull + `/merge {"merge_method":"squash"}`},
+		"close":                   {wire.ChangeAction{Type: wire.ChangeClose}, `PATCH ` + pull + ` {"state":"closed"}`},
+		"an unknown action":       {wire.ChangeAction{Type: "reopen"}, ""},
+		"a merge with no method":  {wire.ChangeAction{Type: wire.ChangeMerge}, ""},
+		"a merge with an unknown": {wire.ChangeAction{Type: wire.ChangeMerge, Method: "fast"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			method, rest, _ := strings.Cut(tt.want, " ")
+			path, _, _ := strings.Cut(rest, " ")
+			r.answers.On(method, path, reply(200, "{}", ""))
+			h := New(acme(""), r.env)
+			err := h.Perform(t.Context(), wire.ChangeRef{Repo: h.RepoRef("acme/app"), Number: 7}, tt.action)
+			if tt.want == "" {
+				if !errors.Is(err, provider.ErrVendor) || len(r.sent()) != 0 {
+					t.Fatal(err, sentBodies(t, r))
+				}
+				return
+			}
+			if got := sentBodies(t, r); err != nil || !slices.Equal(got, []string{tt.want}) {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+// pullAnswer is the answer of a write of pull request 7.
+func pullAnswer(draft bool) string {
+	return fmt.Sprintf(`{"number":7,"state":"open","draft":%t,"node_id":"PR_7"}`, draft)
+}
+
+func TestOpenChange(t *testing.T) {
+	const (
+		text  = "Secret text of the body"
+		post  = "POST repos/acme/app/pulls"
+		heads = "GET repos/acme/app/pulls?state=all&per_page=20&head=acme%3Aoversire-1%2Fx"
+		exist = `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom",` +
+			`"message":"A pull request already exists for acme:oversire-1/x."}]}`
+	)
+	sent := func(base string) string {
+		return post + ` {"base":"` + base + `","body":"` + text + `","draft":false,"head":"oversire-1/x","title":"T"}`
+	}
+	for name, tt := range map[string]struct {
+		base, open, list string // list: the pull requests of the head
+		status           int
+		want             []string
+		fails            error
+	}{
+		"with a base":             {base: "dev", status: 201, open: pullAnswer(false), want: []string{sent("dev")}},
+		"with the default branch": {status: 201, open: pullAnswer(false), want: []string{"GET repos/acme/app", sent("trunk")}},
+		"an open one": {base: "dev", status: 422, open: exist,
+			list: `[{"number":3,"state":"closed"},{"number":7,"state":"open"}]`,
+			want: []string{sent("dev"), heads, `PATCH repos/acme/app/pulls/7 {"base":"dev","body":"` + text + `","title":"T"}`}},
+		"no open one": {base: "dev", status: 422, open: exist, list: `[{"number":3,"state":"closed"}]`,
+			want: []string{sent("dev"), heads}, fails: provider.ErrVendor},
+		"a different 422": {base: "dev", status: 422, open: `{"message":"Validation Failed"}`,
+			want: []string{sent("dev")}, fails: provider.ErrVendor},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			fake := r.env.Runner
+			r.env.Runner = run(func(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, error) {
+				if strings.Contains(strings.Join(args, " "), text) {
+					t.Error("the body is in the arguments")
+				}
+				return fake.Run(ctx, "gh", args, stdin)
+			})
+			r.answers.On("GET", "repos/acme/app", reply(200, `{"default_branch":"trunk"}`, ""))
+			r.answers.On("POST", "repos/acme/app/pulls", reply(tt.status, tt.open, ""))
+			r.answers.On("GET", strings.TrimPrefix(heads, "GET "), reply(200, tt.list, ""))
+			r.answers.On("PATCH", "repos/acme/app/pulls/7", reply(200, pullAnswer(false), ""))
+			h := New(acme(""), r.env)
+			c, err := h.OpenChange(t.Context(), h.RepoRef("acme/app"),
+				provider.ChangeDraft{Head: "oversire-1/x", Base: tt.base, Title: "T", Body: text})
+			if !errors.Is(err, tt.fails) || err == nil && c.Number != 7 {
+				t.Fatal(c, err)
+			}
+			if got := sentBodies(t, r); !slices.Equal(got, tt.want) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestUpdateChange(t *testing.T) {
+	const patch = "PATCH repos/acme/app/pulls/7 "
+	for name, tt := range map[string]struct {
+		base  string
+		draft bool
+		want  []string
+	}{
+		"ready":   {base: "dev", want: []string{patch + `{"base":"dev","body":"B","title":"T"}`}},
+		"no base": {want: []string{patch + `{"body":"B","title":"T"}`}},
+		"a draft": {draft: true, want: []string{patch + `{"body":"B","title":"T"}`,
+			`POST graphql {"query":` + strconv.Quote(readyMutation) + `,"variables":{"id":"PR_7"}}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.answers.On("PATCH", "repos/acme/app/pulls/7", reply(200, pullAnswer(tt.draft), ""))
+			r.answers.On("POST", "graphql", reply(200, `{"data":{"markPullRequestReadyForReview":{}}}`, ""))
+			h := New(acme(""), r.env)
+			c, err := h.UpdateChange(t.Context(), h.RepoRef("acme/app"), 7,
+				provider.ChangeDraft{Base: tt.base, Title: "T", Body: "B"})
+			if err != nil || c.Number != 7 || c.IsDraft {
+				t.Fatal(c, err)
+			}
+			if got := sentBodies(t, r); !slices.Equal(got, tt.want) {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 
