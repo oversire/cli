@@ -1,0 +1,39 @@
+{
+  "fetchedAt": "2026-11-21T11:00:00.123Z",
+  "fields": [
+    {
+      "id": "state",
+      "name": "Status",
+      "options": [
+        {
+          "color": "#fff",
+          "group": "unstarted",
+          "id": "s1",
+          "name": "Todo"
+        }
+      ]
+    }
+  ],
+  "items": [],
+  "statusOptions": [
+    {
+      "color": "#fff",
+      "group": "unstarted",
+      "id": "s1",
+      "name": "Todo"
+    }
+  ],
+  "summary": {
+    "closed": false,
+    "identifier": "ENG",
+    "ref": {
+      "account": {
+        "id": "ws",
+        "provider": "plane"
+      },
+      "id": "p1"
+    },
+    "title": "Engine",
+    "url": "https://plane.test/ws/p1"
+  }
+}

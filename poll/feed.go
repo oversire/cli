@@ -30,7 +30,7 @@ type reading struct {
 	account wire.AccountID
 	plan    Plan
 	adapter provider.Provider
-	me      string
+	me      wire.PersonRef
 	project Project
 	watch   wire.CIWatch
 	direct  bool
@@ -413,7 +413,7 @@ func (r *reading) desk(ctx context.Context) (provider.Tracker, error) {
 		return nil, &provider.Error{Kind: provider.ErrUnsupported}
 	}
 	if r.adapter != p {
-		r.adapter, r.me = p, ""
+		r.adapter, r.me = p, wire.PersonRef{}
 	}
 	return t, nil
 }
@@ -423,20 +423,21 @@ func (r *reading) readProject(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if r.me == "" {
+	if r.me.Name == "" {
 		// With no name, no comment counts as news of the user. The next read asks again.
 		if who, err := t.Probe(ctx); err == nil {
-			r.me = who.Person.Name
+			r.me = who.Person
 		}
 	}
 	var old *TrackerRead
 	if doc, ok := r.p.c.Docs.Project(r.project.Ref); ok {
 		old = &doc
 	}
-	read, err := ReadProject(ctx, t, r.project.Project, old, r.plan.ItemLimit, r.me, r.p.now)
+	read, err := ReadProject(ctx, t, r.project.Project, old, r.plan.ItemLimit, r.me.Name, r.p.now)
 	if err != nil {
 		return err
 	}
+	read.Me, read.HasPriority = r.me, provider.Has(t, provider.CapPriority)
 	place := r.project.Ref.StoreKey()
 	marks, commentMarks := r.p.marksOf(place, read.FetchedAt)
 	diffs := Diff(old, read, r.project.Categories)
@@ -452,7 +453,7 @@ func (r *reading) readProject(ctx context.Context) error {
 	rows := TrackerRows(c, others, old, read, marks)
 	// old nil: the intake rows are in the list above.
 	rows = append(rows, TrackerRows(c, comments, nil, read, commentMarks)...)
-	rows = append(rows, EpicRows(c, old, read, marks, r.me)...)
+	rows = append(rows, EpicRows(c, old, read, marks, r.me.Name)...)
 	if err := r.write(ctx, rows); err != nil {
 		return err
 	}

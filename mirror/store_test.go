@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -417,5 +419,81 @@ func TestPutAcceptsCIKinds(t *testing.T) {
 	res, err := s.Put(put(s, doc(wire.MirrorCIState, "home", `{"repos":[]}`)), Source{})
 	if err != nil || res.Applied != 1 {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func yes() bool { return true }
+
+func TestPutDaemon(t *testing.T) {
+	item := doc(wire.MirrorItem, "p/A-1", `{"a":1}`)
+	for _, c := range []struct {
+		name  string
+		docs  []wire.MirrorDoc
+		ready bool
+		may   bool
+		err   error
+		head  int64
+		is    bool // ready after the call
+	}{
+		{name: "a new doc keeps ready", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`)}, may: true, head: 2, is: true},
+		{name: "ready never goes down", may: true, head: 1, is: true},
+		{name: "the same hash gives no new head", docs: []wire.MirrorDoc{item}, may: true, head: 1, is: true},
+		{name: "one bad doc writes nothing", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`), doc(wire.MirrorItem, "", `{}`)}, may: true, err: ErrBadDoc, head: 1, is: true},
+		{name: "an app reads", docs: []wire.MirrorDoc{doc(wire.MirrorItem, "p/A-2", `{}`)}, err: ErrAppReads, head: 1, is: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mirror.db")
+			s, err := Open(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := Source{Device: "d1", Loopback: true}
+			if _, err := s.Put(put(s, item), src); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.PutDaemon(nil, true, yes); err != nil {
+				t.Fatal(err)
+			}
+			epoch := s.Head().Epoch
+			if _, err := s.PutDaemon(c.docs, c.ready, func() bool { return c.may }); !errors.Is(err, c.err) {
+				t.Fatalf("err %v", err)
+			}
+			s.Close()
+			if s, err = Open(path, nil); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			h := s.Head()
+			if h.Head != c.head || h.Ready != c.is || h.Epoch != epoch || h.Source != "app-1" || h.AppVersion != "1.0" {
+				t.Fatalf("head %+v", h)
+			}
+			if got, ok := s.Source(); !ok || got.Device != "d1" || !got.Loopback {
+				t.Fatalf("source %+v", got)
+			}
+		})
+	}
+}
+
+func TestIndexAfterTheSwitch(t *testing.T) {
+	s, _ := newStore(t)
+	var may atomic.Bool
+	may.Store(true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			if _, err := s.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorItem, fmt.Sprintf("p/A-%d", i), `{}`)}, false, may.Load); err != nil {
+				return
+			}
+		}
+	}()
+	for s.Head().Head < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	may.Store(false)
+	index := s.Index(false)
+	<-done
+	if got := s.Index(false); len(got.Docs) != len(index.Docs) || got.Head != index.Head {
+		t.Fatalf("the index after the switch had %d docs, then %d", len(index.Docs), len(got.Docs))
 	}
 }

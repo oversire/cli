@@ -28,6 +28,9 @@ type TrackerRead struct {
 	Index         []provider.ItemStub     `json:"index,omitzero"`
 	Intake        []provider.IntakeItem   `json:"intake,omitzero"`
 	Epics         []provider.Epic         `json:"epics,omitzero"`
+	// For the docs, not in the JSON. Me is empty when the tracker did not tell.
+	Me          wire.PersonRef `json:"-"`
+	HasPriority bool           `json:"-"`
 }
 
 func (r TrackerRead) option(id string) (provider.StatusOption, bool) {
