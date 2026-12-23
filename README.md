@@ -1805,6 +1805,16 @@ The layout:
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
 | `proc` | The child process runner. |
+| `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
+| `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
+
+### The GitHub login
+
+`provider/github` runs `gh` and holds no GitHub token. `gh` reads its login as the daemon user.
+
+- launchd (macOS): `gh auth login` keeps the token in the Keychain. The service PATH has the Homebrew folders.
+- systemd (Linux): run `gh auth login` as the user of the unit. A user unit cannot always reach the keyring. Then use `gh auth login --insecure-storage`, which keeps the token in `~/.config/gh/hosts.yml`.
+- Docker: give `GH_TOKEN` to the container, or mount the `gh` config folder and set `GH_CONFIG_DIR`.
 
 ## Ticket skill
 
