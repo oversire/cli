@@ -1,0 +1,113 @@
+package provider
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Capability is an optional part of a provider. The strings are those of the app.
+type Capability string
+
+// The flags: they have no interface.
+const (
+	CapPriority      Capability = "priority"
+	CapSubItems      Capability = "subItems"
+	CapDates         Capability = "dates"
+	CapEstimate      Capability = "estimate"
+	CapChangeActions Capability = "changeActions"
+	CapRerun         Capability = "rerun"
+	CapCancel        Capability = "cancel"
+	CapAnnotations   Capability = "annotations"
+)
+
+// Each of these has one interface.
+const (
+	CapIntake              Capability = "intake"
+	CapIntakeCreate        Capability = "intakeCreate"
+	CapAttachments         Capability = "attachments"
+	CapAttachmentsRead     Capability = "attachmentsRead"
+	CapTimeline            Capability = "timeline"
+	CapLabels              Capability = "labels"
+	CapLinks               Capability = "links"
+	CapRelations           Capability = "relations"
+	CapAssets              Capability = "assets"
+	CapWebhooks            Capability = "webhooks"
+	CapLiveFeed            Capability = "liveFeed"
+	CapProjectSettings     Capability = "projectSettings"
+	CapProjectSettingsEdit Capability = "projectSettingsEdit"
+	CapItemSearch          Capability = "itemSearch"
+	CapItemKeys            Capability = "itemKeys"
+	CapEpics               Capability = "epics"
+	CapEpicHealth          Capability = "epicHealth"
+	CapDeleteBranch        Capability = "deleteBranch"
+	CapOpenChange          Capability = "openChange"
+	CapChangeSearch        Capability = "changeSearch"
+	CapCollaborators       Capability = "collaborators"
+	CapCommitChecks        Capability = "commitChecks"
+	CapChangeFiles         Capability = "changeFiles"
+	CapRerunJob            Capability = "rerunJob"
+	CapDispatch            Capability = "dispatch"
+	CapGates               Capability = "gates"
+	CapCommitPolling       Capability = "commitPolling"
+	CapLogs                Capability = "logs"
+)
+
+var interfaces = map[Capability]func(Provider) bool{
+	CapIntake:              is[IntakeTriager],
+	CapIntakeCreate:        is[IntakeCreator],
+	CapAttachments:         is[AttachmentUploader],
+	CapAttachmentsRead:     is[AttachmentReader],
+	CapTimeline:            is[TimelineReader],
+	CapLabels:              is[LabelManager],
+	CapLinks:               is[LinkManager],
+	CapRelations:           is[RelationManager],
+	CapAssets:              is[AssetResolver],
+	CapWebhooks:            is[WebhookManager],
+	CapLiveFeed:            is[LiveFeeder],
+	CapProjectSettings:     is[SettingsReader],
+	CapProjectSettingsEdit: is[SettingsEditor],
+	CapItemSearch:          is[ItemSearcher],
+	CapItemKeys:            is[ItemKeyResolver],
+	CapEpics:               is[EpicTracker],
+	CapEpicHealth:          is[EpicUpdater],
+	CapDeleteBranch:        is[BranchDeleter],
+	CapOpenChange:          is[ChangeOpener],
+	CapChangeSearch:        is[ChangeSearcher],
+	CapCollaborators:       is[CollaboratorLister],
+	CapCommitChecks:        is[CommitChecker],
+	CapChangeFiles:         is[ChangeFilesReader],
+	CapRerunJob:            is[JobRerunner],
+	CapDispatch:            is[Dispatcher],
+	CapGates:               is[GateApprover],
+	CapCommitPolling:       is[CommitPoller],
+	CapLogs:                is[LogReader],
+}
+
+func is[T any](p Provider) bool {
+	_, ok := p.(T)
+	return ok
+}
+
+// Capabilities gives the flags and the interfaces of p, sorted.
+func Capabilities(p Provider) []Capability {
+	out := slices.Clone(p.Flags())
+	for c, has := range interfaces {
+		if has(p) {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func Has(p Provider, c Capability) bool { return slices.Contains(Capabilities(p), c) }
+
+// CheckFlags gives an error when Flags names a capability that has an interface.
+func CheckFlags(p Provider) error {
+	for _, c := range p.Flags() {
+		if _, ok := interfaces[c]; ok {
+			return fmt.Errorf("The provider %s names %s in Flags, but %s has an interface.", p.ID(), c, c)
+		}
+	}
+	return nil
+}

@@ -1,6 +1,8 @@
 // Package wire holds the Go types of the OverSire wire contract (contract/schema).
 package wire
 
+import "encoding/json"
+
 type AccountID struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
@@ -27,6 +29,57 @@ type WorkspaceRef struct {
 type SessionRef struct {
 	Workspace WorkspaceRef `json:"workspace"`
 	ID        string       `json:"id"`
+}
+
+type PersonRef struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Login string `json:"login,omitempty"`
+}
+
+// PersonDetail is one person, joined from trackers, code hosts and machines.
+type PersonDetail struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Login    string   `json:"login,omitempty"`
+	Email    string   `json:"email,omitempty"`
+	Sources  []string `json:"sources,omitempty"`
+	Machines []string `json:"machines,omitempty"`
+}
+
+type RepoRef struct {
+	Account AccountID `json:"account"`
+	Path    string    `json:"path"` // "org/repo"
+	URL     string    `json:"url"`
+}
+
+// ChangeRef is a pull request or a merge request.
+type ChangeRef struct {
+	Repo   RepoRef `json:"repo"`
+	Number int     `json:"number"`
+	URL    string  `json:"url"`
+}
+
+type RunRef struct {
+	Account AccountID `json:"account"`
+	Repo    *RepoRef  `json:"repo,omitempty"`
+	ID      string    `json:"id"`
+	Attempt int       `json:"attempt"`
+}
+
+type JobRef struct {
+	Run RunRef `json:"run"`
+	ID  string `json:"id"`
+}
+
+func ChangeSubject(r ChangeRef) SubjectRef {
+	b, _ := json.Marshal(r)
+	return SubjectRef{Kind: "change", Ref: b}
+}
+
+func RunSubject(r RunRef) SubjectRef {
+	b, _ := json.Marshal(r)
+	return SubjectRef{Kind: "run", Ref: b}
 }
 
 // LaunchRequest starts an agent in a runtime workspace.
