@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "POST",
+    "repos/acme/app/actions/runs/77/cancel"
+  ],
+  "status": 0,
+  "stderr": "",
+  "stdout": "HTTP/2.0 202 Accepted\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1792148400\r\n\r\n{}"
+}
