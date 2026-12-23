@@ -1,0 +1,10 @@
+{
+  "ready": false,
+  "polling": true,
+  "reader": "daemon",
+  "missing": ["example/webapp"],
+  "accounts": [
+    { "account": { "provider": "bigtimer", "id": "bigtimer.example.com" }, "ready": true, "polledAt": "2026-10-29T16:00:00Z", "live": "live" },
+    { "account": { "provider": "github", "id": "example" }, "ready": false, "blockedUntil": "2026-10-29T16:05:00Z", "error": "rate limited" }
+  ]
+}

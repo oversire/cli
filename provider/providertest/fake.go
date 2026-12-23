@@ -3,6 +3,7 @@ package providertest
 import (
 	"context"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -18,6 +19,8 @@ type fake struct {
 	account wire.AccountID
 	mu      sync.Mutex
 	ticks   int
+	events  []wire.ProviderEvent // of the next Poll
+	polls   int
 }
 
 func (f *fake) ID() string                   { return f.account.Provider }
@@ -35,12 +38,24 @@ func (f *fake) Probe(context.Context) (provider.Identity, error) {
 	return provider.Identity{Person: fakePerson}, nil
 }
 
-// Poll gives no events: the fakes have only the state.
+// Emit makes the next Poll give these events.
+func (f *fake) Emit(events ...wire.ProviderEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, events...)
+}
+
+// Poll gives the events of Emit, each one time.
 func (f *fake) Poll(_ context.Context, since provider.Cursor) (provider.EventPage, error) {
 	if f.Err != nil {
 		return provider.EventPage{}, f.Err
 	}
-	return provider.EventPage{Cursor: "1", Baseline: since == ""}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.polls++
+	page := provider.EventPage{Events: f.events, Cursor: provider.Cursor(strconv.Itoa(f.polls)), Baseline: since == ""}
+	f.events = nil
+	return page, nil
 }
 
 // tick gives a time that is later than the one before. The caller holds mu.

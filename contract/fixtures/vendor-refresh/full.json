@@ -1,0 +1,9 @@
+{
+  "projects": [{ "account": { "provider": "plane", "id": "example" }, "id": "p1", "key": "OVERSIRE" }],
+  "repos": ["example/webapp"],
+  "wait": 30,
+  "marks": [
+    { "kind": "item", "id": "i1", "status": "s2", "actorType": "agent", "actor": "claude", "via": "cli@studio" },
+    { "kind": "run", "id": "812", "attempt": 2, "actorType": "human" }
+  ]
+}
