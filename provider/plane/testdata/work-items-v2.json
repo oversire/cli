@@ -1,0 +1,23 @@
+{
+ "data": [
+  {
+   "id": "i1",
+   "module_ids": [
+    "m2",
+    "m1"
+   ]
+  },
+  {
+   "id": "i2",
+   "module_ids": [
+    "m3"
+   ]
+  }
+ ],
+ "next": null,
+ "previous": null,
+ "total_count": 2,
+ "pagination": {
+  "style": "offset"
+ }
+}

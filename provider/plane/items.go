@@ -1,0 +1,584 @@
+package plane
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/wire"
+)
+
+const (
+	maxIndex  = 5000
+	maxTree   = 2000
+	singles   = 3  // up to this many changed items load one by one
+	listExtra = 10 // rows below the last wanted position
+)
+
+type itemRow struct {
+	ID              ref      `json:"id"`
+	Name            *string  `json:"name"`
+	SequenceID      int      `json:"sequence_id"`
+	ArchivedAt      string   `json:"archived_at"`
+	State           ref      `json:"state"`
+	Priority        string   `json:"priority"`
+	TargetDate      string   `json:"target_date"`
+	StartDate       string   `json:"start_date"`
+	Assignees       []person `json:"assignees"`
+	Labels          []label  `json:"labels"`
+	DescriptionHTML string   `json:"description_html"`
+	CreatedBy       person   `json:"created_by"`
+	UpdatedBy       person   `json:"updated_by"`
+	CreatedAt       string   `json:"created_at"`
+	UpdatedAt       string   `json:"updated_at"`
+	LastActivityAt  string   `json:"last_activity_at"`
+	Parent          ref      `json:"parent"`
+}
+
+// itemReader makes items of one project from its rows.
+type itemReader struct {
+	t          *tracker
+	identifier string
+	names      map[string]string
+}
+
+func (t *tracker) reader(ctx context.Context, p wire.ProjectRef) (itemReader, error) {
+	d, err := t.directory(ctx)
+	if err != nil {
+		return itemReader{}, err
+	}
+	identifier, err := t.identifier(ctx, p)
+	return itemReader{t, identifier, d.names}, err
+}
+
+func (r itemReader) name(id string) string { return r.names[id] }
+
+func (r itemReader) person(p person) string {
+	return cmp.Or(p.DisplayName, r.names[string(p.ID)], string(p.ID))
+}
+
+// item gives false for a row with no id or no name.
+func (r itemReader) item(row itemRow) (provider.Item, bool) {
+	if row.ID == "" || row.Name == nil {
+		return provider.Item{}, false
+	}
+	key := r.identifier + "-" + strconv.Itoa(row.SequenceID)
+	fields := map[string]string{}
+	for k, v := range map[string]string{
+		provider.FieldPriority: priority(row.Priority), provider.FieldDue: row.TargetDate, provider.FieldStart: row.StartDate,
+	} {
+		if v != "" {
+			fields[k] = v
+		}
+	}
+	assignees := []string{}
+	for _, a := range row.Assignees {
+		if name := r.person(a); name != "" {
+			assignees = append(assignees, name)
+		}
+	}
+	updated := parseTime(cmp.Or(row.UpdatedAt, row.LastActivityAt))
+	if updated.IsZero() {
+		updated = r.t.env.Now()
+	}
+	activity := parseTime(row.LastActivityAt)
+	if activity.IsZero() {
+		activity = updated
+	}
+	return provider.Item{
+		ID: string(row.ID), Key: key, Title: *row.Name, URL: r.t.api.itemURL(key), StatusOptionID: string(row.State),
+		Fields: fields, Assignees: assignees, Labels: labelNames(row.Labels),
+		Author: r.person(row.CreatedBy), UpdatedBy: r.person(row.UpdatedBy),
+		UpdatedAt: updated, ActivityAt: activity, CreatedAt: parseTime(row.CreatedAt),
+		Body: markdown(row.DescriptionHTML, r.name), ParentID: string(row.Parent),
+	}, true
+}
+
+// listed gives the items of rows of a list. Archived items are not in a list.
+func (r itemReader) listed(list []row) ([]provider.Item, error) {
+	found, err := decodeRows[itemRow](list)
+	if err != nil {
+		return nil, err
+	}
+	out := []provider.Item{}
+	for _, row := range found {
+		if item, ok := r.item(row); ok && row.ArchivedAt == "" {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+var expand = url.Values{"expand": {"assignees,labels"}}
+
+// newestFirst: Plane ignores order_by=-last_activity_at and sorts by creation. It obeys -updated_at.
+var newestFirst = url.Values{"expand": {"assignees,labels"}, "order_by": {"-updated_at"}}
+
+func (t *tracker) Item(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
+	r, err := t.reader(ctx, i.Project)
+	if err != nil {
+		return provider.Item{}, err
+	}
+	var row itemRow
+	if err := t.get(ctx, t.itemPath(i), expand, &row); err != nil {
+		return provider.Item{}, err
+	}
+	item, ok := r.item(row)
+	if !ok {
+		return provider.Item{}, provider.Decoding("Plane gave no work item")
+	}
+	return item, nil
+}
+
+// Comments gives the comments oldest first.
+func (t *tracker) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comment, error) {
+	d, err := t.directory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := t.api.list(ctx, t.itemPath(i)+"comments/", nil, 500, nil)
+	if err != nil {
+		return nil, err
+	}
+	found, err := decodeRows[struct {
+		ID        ref    `json:"id"`
+		Actor     ref    `json:"actor"`
+		CreatedBy ref    `json:"created_by"`
+		CreatedAt string `json:"created_at"`
+		HTML      string `json:"comment_html"`
+	}](list)
+	if err != nil {
+		return nil, err
+	}
+	out := []provider.Comment{}
+	for _, c := range found {
+		who := string(cmp.Or(c.Actor, c.CreatedBy))
+		at := parseTime(c.CreatedAt)
+		if at.IsZero() {
+			at = t.env.Now()
+		}
+		out = append(out, provider.Comment{ID: string(c.ID), Author: cmp.Or(d.names[who], who), CreatedAt: at, URL: i.URL,
+			Body: markdown(c.HTML, func(id string) string { return d.names[id] })})
+	}
+	slices.SortStableFunc(out, func(a, b provider.Comment) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out, nil
+}
+
+// Index gives all items of a project with only the fields for the tree. It is kept for 10 s.
+func (t *tracker) Index(ctx context.Context, p wire.ProjectRef) ([]provider.ItemStub, error) {
+	var kept cached[[]provider.ItemStub]
+	t.with(p.ID, func(s *project) { kept = s.index })
+	if t.fresh(kept.at, indexAge) {
+		return slices.Clone(kept.value), nil
+	}
+	return t.readIndex(ctx, p)
+}
+
+// readIndex reads the v1 list, which has last_activity_at. Only v2 has module_ids, so a second read gets them.
+func (t *tracker) readIndex(ctx context.Context, p wire.ProjectRef) ([]provider.ItemStub, error) {
+	query := url.Values{"fields": {"id,parent,state,last_activity_at,sequence_id"}}
+	list, err := t.api.list(ctx, t.projectPath(p)+"issues/", query, maxIndex, nil)
+	if err != nil {
+		return nil, err
+	}
+	found, err := decodeRows[itemRow](list)
+	if err != nil {
+		return nil, err
+	}
+	members, err := t.epicMembers(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	identifier, err := t.identifier(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := []provider.ItemStub{}
+	for _, r := range found {
+		s := provider.ItemStub{ID: string(r.ID), ParentID: string(r.Parent), StateID: string(r.State),
+			ActivityAt: parseTime(r.LastActivityAt)}
+		if m := members[s.ID]; len(m) > 0 {
+			s.EpicID = m[0]
+		}
+		if r.SequenceID != 0 {
+			s.Key = identifier + "-" + strconv.Itoa(r.SequenceID)
+		}
+		out = append(out, s)
+	}
+	t.with(p.ID, func(s *project) { s.index = cached[[]provider.ItemStub]{out, t.env.Now()} })
+	return slices.Clone(out), nil
+}
+
+// epicMembers gives item id → its modules, the epic first. It is empty when Modules are off or never loaded.
+func (t *tracker) epicMembers(ctx context.Context, p wire.ProjectRef) (map[string][]string, error) {
+	var on cached[bool]
+	var old map[string][]string
+	t.with(p.ID, func(s *project) { on, old = s.modulesOn, s.members })
+	if t.fresh(on.at, statusAge) && !on.value {
+		t.with(p.ID, func(s *project) { s.members = nil })
+		return nil, nil
+	}
+	query := url.Values{"fields": {"id,module_ids"}, "module_id__isnull": {"false"}}
+	list, err := t.api.listOffset(ctx, t.api.v2()+"/projects/"+p.ID+"/work-items/", query, 200, maxIndex)
+	var found []struct {
+		ID      ref   `json:"id"`
+		Modules []ref `json:"module_ids"`
+	}
+	if err == nil {
+		found, err = decodeRows[struct {
+			ID      ref   `json:"id"`
+			Modules []ref `json:"module_ids"`
+		}](list)
+	}
+	switch {
+	case err == nil:
+	case stops(ctx, err):
+		return nil, err
+	case old == nil:
+		return nil, nil
+	default:
+		t.with(p.ID, func(s *project) { s.modulesOn = cached[bool]{} })
+		if _, switchErr := t.modulesEnabled(ctx, p); switchErr != nil {
+			return nil, switchErr
+		}
+		return nil, err
+	}
+	out := map[string][]string{}
+	several := false
+	for _, r := range found {
+		for _, m := range r.Modules {
+			out[string(r.ID)] = append(out[string(r.ID)], string(m))
+		}
+		several = several || len(r.Modules) > 1
+	}
+	if several {
+		if err := t.orderByModules(ctx, p, out); err != nil {
+			return nil, err
+		}
+	}
+	t.with(p.ID, func(s *project) { s.members = out })
+	return out, nil
+}
+
+// orderByModules puts the modules of each item in the order of the module list.
+func (t *tracker) orderByModules(ctx context.Context, p wire.ProjectRef, members map[string][]string) error {
+	var kept cached[[]provider.Epic]
+	t.with(p.ID, func(s *project) { kept = s.modules })
+	modules := kept.value
+	if !t.fresh(kept.at, modulesAge) {
+		var err error
+		if modules, err = t.readModules(ctx, p); err != nil {
+			if stops(ctx, err) {
+				return err
+			}
+			return nil // the order of Plane stays
+		}
+	}
+	order := map[string]int{}
+	for i, m := range modules {
+		order[m.ID] = i + 1
+	}
+	last := func(id string) int { return cmp.Or(order[id], len(modules)+1) }
+	for _, ids := range members {
+		slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(last(a), last(b)) })
+	}
+	return nil
+}
+
+// wanted gives the limit stubs with the newest activity, plus each open stub, newest first.
+// A state that is not in closed counts as open. With a nil closed, only the limit counts.
+func wanted(index []provider.ItemStub, closed map[string]bool, since time.Time, limit int) []provider.ItemStub {
+	sorted := slices.Clone(index)
+	slices.SortStableFunc(sorted, func(a, b provider.ItemStub) int { return b.ActivityAt.Compare(a.ActivityAt) })
+	out := []provider.ItemStub{}
+	for n, s := range sorted {
+		open := closed != nil && !closed[s.StateID]
+		recent := since.IsZero() || s.ActivityAt.IsZero() || !s.ActivityAt.Before(since)
+		if (n < limit || open) && recent {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// tree is the index of one project by id and by parent.
+type tree struct {
+	byID map[string]provider.ItemStub
+	kids map[string][]string
+}
+
+func newTree(index []provider.ItemStub) tree {
+	t := tree{map[string]provider.ItemStub{}, map[string][]string{}}
+	for _, s := range index {
+		t.byID[s.ID] = s
+		if s.ParentID != "" {
+			t.kids[s.ParentID] = append(t.kids[s.ParentID], s.ID)
+		}
+	}
+	return t
+}
+
+// complete gives the ids, their parents, and the sub-items of each.
+func (t tree) complete(ids map[string]bool) map[string]bool {
+	out := maps.Clone(ids)
+	for id := range ids {
+		for parent := t.byID[id].ParentID; parent != "" && !out[parent]; parent = t.byID[parent].ParentID {
+			out[parent] = true
+		}
+	}
+	queue := slices.Collect(maps.Keys(out))
+	for len(queue) > 0 {
+		id := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		for _, kid := range t.kids[id] {
+			if !out[kid] {
+				out[kid] = true
+				queue = append(queue, kid)
+			}
+		}
+	}
+	return out
+}
+
+func rowIDs(list []row) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range list {
+		out[string(r.id)] = true
+	}
+	return out
+}
+
+func contains(have, want map[string]bool) bool {
+	for id := range want {
+		if !have[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// Items gives the newest items up to limit, each open item, and the items that complete each tree.
+// Between full lists, the index tells which items changed. Only those load again.
+func (t *tracker) Items(ctx context.Context, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+	r, err := t.reader(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	var previous map[string]provider.Item
+	var fullAt, indexedAt time.Time
+	t.with(p.ID, func(s *project) { previous, fullAt, indexedAt = s.items, s.fullAt, s.index.at })
+	index, err := t.readIndex(ctx, p)
+	if err != nil {
+		if !indexedAt.IsZero() || stops(ctx, err) {
+			return nil, err
+		}
+		return t.newestItems(ctx, r, p, since, limit)
+	}
+
+	var closed map[string]bool
+	states, err := t.Statuses(ctx, p)
+	if err != nil && stops(ctx, err) {
+		return nil, err
+	}
+	if len(states) > 0 {
+		closed = map[string]bool{}
+		for _, s := range states {
+			closed[s.ID] = s.Group == "completed" || s.Group == "cancelled"
+		}
+	}
+	want := wanted(index, closed, since, limit)
+	nodes := newTree(index)
+	l := loader{t: t, r: r, project: p, previous: previous, pending: t.pending(p.ID)}
+	loaded := map[string]bool{}
+	for _, s := range want {
+		loaded[s.ID] = true
+	}
+
+	full := len(previous) == 0 || !t.fresh(fullAt, fullEvery)
+	if !full {
+		need, depth := map[string]bool{}, 0
+		for n, s := range want {
+			if prev, ok := previous[s.ID]; ok && !s.ActivityAt.IsZero() && prev.ActivityAt.Equal(s.ActivityAt) {
+				l.items = append(l.items, prev)
+				continue
+			}
+			need[s.ID] = true
+			depth = n + listExtra // changed items have the newest activity, so they are near the top
+		}
+		if err := l.load(ctx, need, depth); err != nil {
+			return nil, err
+		}
+	} else {
+		ids := nodes.complete(loaded)
+		maps.DeleteFunc(ids, func(id string, _ bool) bool { return l.pending[id] })
+		if err := l.fromList(ctx, ids, max(len(index), limit)); err != nil {
+			return nil, err
+		}
+		if err := l.load(ctx, l.missing(ids), 0); err != nil {
+			return nil, err
+		}
+		loaded = ids
+	}
+
+	// The parents and the sub-items of the loaded items. An item that did not change stays.
+	need := map[string]bool{}
+	for id := range nodes.complete(loaded) {
+		if loaded[id] {
+			continue
+		}
+		if prev, ok := previous[id]; ok && prev.ActivityAt.Equal(nodes.byID[id].ActivityAt) {
+			l.items = append(l.items, prev)
+		} else {
+			need[id] = true
+		}
+	}
+	if err := l.load(ctx, need, maxTree); err != nil {
+		if stops(ctx, err) {
+			return nil, err
+		}
+		for id := range need {
+			l.keep(id)
+		}
+	}
+
+	var members map[string][]string
+	t.with(p.ID, func(s *project) { members = s.members })
+	out := newestByID(l.items)
+	for i := range out {
+		out[i].EpicID, out[i].OtherEpicIDs = "", nil
+		if m := members[out[i].ID]; len(m) > 0 {
+			out[i].EpicID = m[0]
+			if len(m) > 1 {
+				out[i].OtherEpicIDs = slices.Clone(m[1:])
+			}
+		}
+	}
+	t.keepItems(p.ID, out, full)
+	return out, nil
+}
+
+// newestItems is the read with no index. It gives no epics.
+func (t *tracker) newestItems(ctx context.Context, r itemReader, p wire.ProjectRef, since time.Time, limit int) ([]provider.Item, error) {
+	list, err := t.api.list(ctx, t.projectPath(p)+"issues/", newestFirst, limit, nil)
+	if err != nil {
+		return nil, err
+	}
+	items, err := r.listed(list)
+	if err != nil {
+		return nil, err
+	}
+	out := newestByID(slices.DeleteFunc(items, func(i provider.Item) bool { return i.ActivityAt.Before(since) }))
+	t.keepItems(p.ID, out, true)
+	return out, nil
+}
+
+func (t *tracker) keepItems(projectID string, items []provider.Item, full bool) {
+	byID := map[string]provider.Item{}
+	for _, i := range items {
+		byID[i.ID] = i
+	}
+	t.with(projectID, func(s *project) {
+		s.items = byID
+		if full {
+			s.fullAt = t.env.Now()
+		}
+	})
+}
+
+// newestByID gives each id one time, newest activity first, then by id.
+func newestByID(items []provider.Item) []provider.Item {
+	slices.SortStableFunc(items, func(a, b provider.Item) int {
+		return cmp.Or(b.ActivityAt.Compare(a.ActivityAt), cmp.Compare(a.ID, b.ID))
+	})
+	seen := map[string]bool{}
+	out := []provider.Item{}
+	for _, i := range items {
+		if !seen[i.ID] {
+			seen[i.ID] = true
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// loader collects the items of one Items call.
+type loader struct {
+	t        *tracker
+	r        itemReader
+	project  wire.ProjectRef
+	previous map[string]provider.Item
+	pending  map[string]bool
+	listed   map[string]bool // the ids that a list gave
+	items    []provider.Item
+}
+
+func (l *loader) keep(id string) {
+	if prev, ok := l.previous[id]; ok {
+		l.items = append(l.items, prev)
+	}
+}
+
+func (l *loader) missing(ids map[string]bool) map[string]bool {
+	out := maps.Clone(ids)
+	maps.DeleteFunc(out, func(id string, _ bool) bool { return l.listed[id] })
+	return out
+}
+
+// fromList reads the newest list until it has all ids, up to depth rows.
+func (l *loader) fromList(ctx context.Context, ids map[string]bool, depth int) error {
+	list, err := l.t.api.list(ctx, l.t.projectPath(l.project)+"issues/", newestFirst, depth,
+		func(got []row) bool { return contains(rowIDs(got), ids) })
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, func(r row) bool { return !ids[string(r.id)] })
+	items, err := l.r.listed(list)
+	if err != nil {
+		return err
+	}
+	l.listed = rowIDs(list)
+	l.items = append(l.items, items...)
+	return nil
+}
+
+// load gets the items of need: a few one by one, more from the list, depth rows deep.
+// The list order is not the activity order, so an item can be below depth. It then loads alone.
+func (l *loader) load(ctx context.Context, need map[string]bool, depth int) error {
+	need = maps.Clone(need)
+	maps.DeleteFunc(need, func(id string, _ bool) bool { return l.pending[id] })
+	l.listed = nil
+	if len(need) > singles && depth > 0 {
+		if err := l.fromList(ctx, need, depth); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.missing(need))) {
+		var row itemRow
+		err := l.t.get(ctx, l.t.projectPath(l.project)+"issues/"+id+"/", expand, &row)
+		switch {
+		case err == nil:
+			if item, ok := l.r.item(row); ok && row.ArchivedAt == "" {
+				l.items = append(l.items, item)
+			}
+		case stops(ctx, err):
+			return err
+		case provider.Code(err) == provider.CodePendingIntake:
+			l.pending[id] = true
+			l.t.with(l.project.ID, func(s *project) {
+				if s.pending == nil {
+					s.pending = map[string]bool{}
+				}
+				s.pending[id] = true
+			})
+		case gone(err):
+		default:
+			l.keep(id)
+		}
+	}
+	return nil
+}
