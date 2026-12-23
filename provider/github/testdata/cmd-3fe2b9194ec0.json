@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "-i",
+    "-X",
+    "GET",
+    "repos/acme/app/pulls/12/files?per_page=100&page=1"
+  ],
+  "status": 0,
+  "stderr": "",
+  "stdout": "HTTP/2.0 200 OK\nEtag: W/\"files\"\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4900\r\nX-Ratelimit-Reset: 1790852400\r\n\r\n[{\"filename\":\"login.go\",\"status\":\"modified\",\"additions\":3,\"deletions\":1,\"patch\":\"@@ -1 +1,3 @@\\n-a\\n+b\\n+c\\n+d\"}]"
+}

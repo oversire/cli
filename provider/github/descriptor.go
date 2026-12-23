@@ -10,9 +10,8 @@ func Descriptor() provider.Descriptor {
 		Fields: []provider.Field{
 			{Key: "owner", Label: "Owner", Kind: provider.FieldText, Help: "A user or an org."},
 			{Key: "repos", Label: "Repos", Kind: provider.FieldText, Optional: true, Help: "owner/repo, comma separated"},
-			{Key: "token", Label: "Token", Kind: provider.FieldSecret, Optional: true, Help: "Empty uses gh auth."},
 		},
-		Auth: []string{"cli:gh", "token"},
+		Auth: []string{"cli:gh"},
 		CLI: &provider.VendorCLI{
 			Binary: "gh",
 			PassEnv: []string{"SHELL", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
@@ -22,5 +21,6 @@ func Descriptor() provider.Descriptor {
 				{"codespace", "ssh"}, {"skill"}},
 			Release: &provider.VendorRelease{Homebrew: "gh"},
 		},
+		Make: func(a provider.Account, env provider.Env) (provider.Provider, error) { return New(a, env), nil },
 	}
 }
