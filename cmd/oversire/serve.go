@@ -749,6 +749,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	cause := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
+	acts.Add(ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
+		settings: prefs.book, oplog: oplog, device: device, rows: capt}).Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)

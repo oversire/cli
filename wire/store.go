@@ -12,6 +12,7 @@ const StoreSchema = 2
 var StoreSchemasAccepted = []int{1, 2}
 
 const (
+	CollectionIgnored        = "ignored-failures"
 	CollectionReadMarks      = "read-marks"
 	CollectionQueueLaneState = "queue-lane-state"
 )
@@ -30,6 +31,13 @@ type QueueLaneState struct {
 	LastStarted string    `json:"lastStarted,omitempty"` // item key
 	Error       string    `json:"error,omitempty"`       // why the lane cannot start
 	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// IgnoredFailure is a record of ignored-failures (store.json $defs.IgnoredFailure): a failed or stuck run that the
+// status light does not count. The id is the run URL, #, and the attempt, with #stuck for a run that is not completed.
+type IgnoredFailure struct {
+	ID string    `json:"id"`
+	At time.Time `json:"at"`
 }
 
 // StoreOpKind is put or delete.
