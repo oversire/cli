@@ -111,6 +111,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
 	var runbookBooks *runbook.Definitions
+	var runs *runbook.Runs
 	places := events.NewResolver(rows, func(run string) string {
 		if runbooks == nil {
 			return ""
@@ -566,11 +567,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
 	folders = newFolderJob(binder, board, store, c.log)
-	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
+	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
 			return b, nil
-		}}, oplog, device).Actions()...)
+		}}, oplog, device)
+	acts.Add(starts.Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -695,8 +697,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(cat.Actions()...)
 	var projectActions []action.Spec
 	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
-		func() *runbook.Engine { return runbooks }, cfg.Machine(), capt)
+		func(ctx context.Context, id string) error { return runs.InUse(ctx, id) }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
+	runs = runbook.NewRuns(store, runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks}), runbookBooks)
+	acts.Add(runs.Actions()...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
@@ -848,7 +852,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
-	srv.Handle(runbook.NewRoutes(runbooks).Routes()...)
+	srv.Handle(runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log

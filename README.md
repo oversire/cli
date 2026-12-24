@@ -323,7 +323,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runbook fix ID (--step STEP [--pick N] \| --all)` | Fix a problem of a runbook: `--step` applies fix `pick` (default 0) of the problem of that step, `--all` the first fix of each problem that has one. A typo of an agent name becomes the near agent, or the strong agent `claude-max` is made (opus · max). `check` lists the fixes. |
 | `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
 | `oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab\|workspace]` | Start a run on an item. `--in tab` opens each step as a pane of the tab of the epic in the main workspace; `--in workspace` gives each step its own Orca workspace. With no flag, the setting of the project applies (`oversire project sessions`). Only a human can run it. |
-| `oversire runbook status KEY` | Show the last run of an item: its state and each step. |
+| `oversire runbook status KEY` | Show the open run of an item, else its last run: its state and each step. |
 | `oversire runbook approve\|pause\|resume KEY` | Open the gate of a run, pause it, or let it go on. |
 | `oversire runbook stop KEY` | End a run for good. Only a human can run it. |
 | `oversire runbook retry\|skip KEY [--step STEP]` | Run a step again, or skip it. The default is the current step. |
@@ -1545,7 +1545,7 @@ A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one 
 
 The runbooks are in the shared settings (`projects.runtime.runbooks`). The daemon checks and changes them (`runbook.*` actions). When it takes the automations lease, a list with the old names gets Plan and Ship, and Fix comes one time.
 
-All routes need member access. A daemon credential only reads: a change gets 403.
+All routes need member access. A daemon credential only reads: a change gets 403. The home daemon can change runs. An agent cannot start or stop a run: it gets 403.
 
 | Route | What it does |
 |---|---|
@@ -1575,7 +1575,7 @@ How a run goes:
 - The daemon stops an `oversire` step session 10 s after the verdict, because it holds a session slot. An Orca terminal of a workspace stays open. In the place `tab`, the daemon also closes the Orca pane of the step 10 s after the verdict, so a finished step leaves the tab.
 - After a restart, a step that is still `starting` with no session after 2 min pauses the run. A step whose session the book does not know 60 s after the start pauses the run. A step on the `oversire` runtime does not wait: the runtime reports its sessions before the runbooks start.
 
-The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY and go through the app, which writes the events. The daemon routes by run id do the same work. `runbook runs` and `runbook step` call those routes. The other `runbook` commands are daemon actions.
+The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY. The home daemon runs them, with no app: it reads the runs of each machine of the group and calls the routes above on the machine of the run. When that machine is offline, the command gives an error. `runbook runs` and `runbook step` call the routes by run id. The other `runbook` commands are daemon actions too.
 
 `oversire step done` calls the loopback API. It prints `Step <n> of <m> <Step name>: <verdict>. Next: <next step, or done, or the run state>.` The note is cut to 300 characters. On a refusal it writes the error of the daemon to stderr and exits with 1.
 

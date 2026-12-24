@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/oversire/cli/action"
@@ -511,8 +514,19 @@ func (noAccounts) Account(string) (wire.AgentAccountDef, bool, error) {
 	return wire.AgentAccountDef{}, false, nil
 }
 
-// TestStarter starts runs from the definitions, through the real routes of the engine of each machine.
-func TestStarter(t *testing.T) {
+// groupRig is a group of mbp (home), mini and a machine that never answers, with a Starter on mbp.
+type groupRig struct {
+	home, mini *rig
+	down       *atomic.Bool // mini does not answer
+	machines   *group.Store
+	books      *Definitions
+	starter    *Starter
+	edit       func(settings.Section, func(map[string]any))
+	must       func(error)
+}
+
+func newGroupRig(t *testing.T) *groupRig {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -523,7 +537,19 @@ func TestStarter(t *testing.T) {
 	device := func() string { return "mbp" }
 	home, mini := newRig(t, ""), newRig(t, "")
 	homeURL, _ := serve(t, home.e)
-	miniURL, _ := serve(t, mini.e)
+	// mini takes the calls of the home daemon. down makes it not answer.
+	down := &atomic.Bool{}
+	mux := http.NewServeMux()
+	for _, r := range NewRoutes(mini.e, func() string { return "mbp" }).Routes() {
+		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+			if down.Load() {
+				panic(http.ErrAbortHandler)
+			}
+			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{DeviceID: "d-mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"})))
+		})
+	}
+	miniServer := httptest.NewServer(mux)
+	t.Cleanup(miniServer.Close)
 
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), home.c.now)
 	must(err)
@@ -566,7 +592,8 @@ func TestStarter(t *testing.T) {
 	machines := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{}, nil, nil)
 	must(machines.EnsureCreated(self))
 	must(machines.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Group: wire.Group{ID: "g1", Home: "mbp",
-		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniURL, Roles: []string{"serve"}}},
+		Members: []wire.GroupMember{self, {Machine: "mini", Host: miniServer.URL, Roles: []string{"serve"}},
+			{Machine: "gone", Host: "http://127.0.0.1:1", Roles: []string{"serve"}}},
 		Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}))
 
 	index := binding.NewIndex("mbp", nil)
@@ -590,6 +617,13 @@ func TestStarter(t *testing.T) {
 		runtime["runbooks"] = plain(list)
 	})
 	starter := NewStarter(StartOptions{Desk: desk, Board: board, Books: books})
+	return &groupRig{home: home, mini: mini, down: down, machines: machines, books: books, starter: starter, edit: edit, must: must}
+}
+
+// TestStarter starts runs from the definitions, through the real routes of the engine of each machine.
+func TestStarter(t *testing.T) {
+	g := newGroupRig(t)
+	home, mini, edit, starter, must := g.home, g.mini, g.edit, g.starter, g.must
 	start := func(key string, a RunAsk) (wire.RunbookRun, error) {
 		return starter.Start(t.Context(), byPerson, key, a)
 	}

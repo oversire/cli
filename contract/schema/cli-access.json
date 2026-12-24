@@ -281,52 +281,6 @@
     },
     {
       "cli": "allowed",
-      "id": "runbook.approve",
-      "kind": "change"
-    },
-    {
-      "cli": "excluded",
-      "id": "runbook.markDone",
-      "kind": "change",
-      "reason": "copy of `step done`"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.pause",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.resume",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.retry",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.skip",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.start",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.status",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.stop",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
       "id": "status.approve",
       "kind": "change"
     },

@@ -10,10 +10,13 @@ import (
 
 const maxBody = 1 << 20
 
-// Routes serves the runbook runs of the engine. All routes are for members. A daemon of the group only reads.
-type Routes struct{ engine *Engine }
+// Routes serves the runbook runs of the engine. All routes are for members. A member daemon only reads.
+type Routes struct {
+	engine *Engine
+	home   func() string
+}
 
-func NewRoutes(e *Engine) *Routes { return &Routes{engine: e} }
+func NewRoutes(e *Engine, home func() string) *Routes { return &Routes{engine: e, home: home} }
 
 // errorBody is the body of each refused call. Problems are only in a 400 for a runbook that is not valid.
 type errorBody struct {
@@ -25,18 +28,21 @@ func (rt *Routes) Routes() []server.Route {
 	member := func(p string, h http.HandlerFunc) server.Route {
 		return server.Route{Pattern: p, Access: server.Member, Handle: h}
 	}
-	// A daemon of the group only reads: only an app or loopback changes a run.
+	// An app, loopback and the daemon of the home change a run.
 	app := func(h http.HandlerFunc) http.HandlerFunc {
-		return server.RefuseDaemon("Only an app changes a runbook run.", h)
+		return server.RefuseDaemonUnlessHome(rt.home, "Only an app changes a runbook run.", h)
+	}
+	human := func(id string, h http.HandlerFunc) http.HandlerFunc {
+		return server.HumanOnly("An agent cannot run "+id+". Ask the user to run it.", app(h))
 	}
 	return []server.Route{
-		member("POST /v1/runbook-runs", app(rt.start)),
+		member("POST /v1/runbook-runs", human("runbook.start", rt.start)),
 		member("GET /v1/runbook-runs", rt.list),
 		member("GET /v1/runbook-runs/{id}", rt.get),
 		member("POST /v1/runbook-runs/{id}/approve", app(rt.run(rt.engine.Approve))),
 		member("POST /v1/runbook-runs/{id}/pause", app(rt.run(rt.engine.Pause))),
 		member("POST /v1/runbook-runs/{id}/resume", app(rt.run(rt.engine.Resume))),
-		member("POST /v1/runbook-runs/{id}/stop", app(rt.stop)),
+		member("POST /v1/runbook-runs/{id}/stop", human("runbook.stop", rt.stop)),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/done", app(rt.done)),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/retry", app(rt.step(rt.engine.Retry))),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/skip", app(rt.step(rt.engine.Skip))),
