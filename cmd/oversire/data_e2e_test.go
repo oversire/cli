@@ -125,10 +125,6 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	}
 	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", nil, nil); return code == 200 })
 
-	account := func(vendor string) wire.VendorAccountSecret {
-		return wire.VendorAccountSecret{Account: wire.AccountID{Provider: vendor, ID: "o"}, Values: map[string]string{"owner": "o"}}
-	}
-	must("PUT", "/v1/vendor-accounts", wire.VendorAccountsSync{Accounts: []wire.VendorAccountSecret{account("github"), account("github-actions")}}, nil)
 	lease := func(query string) {
 		must("POST", "/v1/leases/automations"+query, wire.LeaseRequest{Holder: "app-1", HolderName: "mbp", TTLSeconds: 600}, nil)
 	}

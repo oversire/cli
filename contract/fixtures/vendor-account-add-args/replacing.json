@@ -1,0 +1,1 @@
+{ "provider": "bigtimer", "values": { "server": "https://timer.acme.test" }, "replacing": "bigtimer:old.acme.test" }

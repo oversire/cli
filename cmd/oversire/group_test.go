@@ -74,6 +74,11 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book)
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
+	mux.HandleFunc("POST /v1/actions/vendorAccount.list", func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{Status: wire.AppCallOK, Data: json.RawMessage(`[
+			{"id":"plane:acme","provider":"plane","values":{"workspace":"acme"},"secret":"missing"},
+			{"id":"github:flarco","provider":"github","secret":"gh"}]`)})
+	})
 	return store, joins, leases
 }
 
@@ -131,7 +136,8 @@ func TestGroupCommands(t *testing.T) {
 		t.Fatal(s)
 	}
 	// The home asks mba to copy the stores, then it moves. The answer names the count of the copy.
-	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba. 3 records moved.\nThe old home was offline.") {
+	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba. 3 records moved.\nThe old home was offline.") ||
+		!strings.HasSuffix(s, "mba has no token for plane:acme. Run there: oversire vendor account add plane --workspace acme --replace\n") {
 		t.Fatal(s)
 	}
 	if _, home := store.Info(); home != "mba" {

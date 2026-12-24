@@ -793,7 +793,7 @@
       "additionalProperties": false
     },
     "VendorAccountsSync": {
-      "description": "The body of PUT /v1/vendor-accounts: the vendor accounts of the app of this machine. Loopback only, at most 1 MiB. An account of the app that is not in accounts goes away. An absent projects keeps the stored links; an empty list clears them. HTTP 409: this daemon is not home.",
+      "description": "The body of PUT /v1/vendor-accounts: the vendor accounts of an app of release 1. Loopback only, at most 1 MiB. The daemon takes the tracker accounts only while it does not own the accounts. A tracker account of the app that is not in accounts goes away. The daemon does not read projects or GitHub accounts. HTTP 409: this daemon is not home. HTTP 503: the daemon owns the accounts.",
       "type": "object",
       "properties": {
         "accounts": { "type": "array", "items": { "$ref": "#/$defs/VendorAccountSecret" } },

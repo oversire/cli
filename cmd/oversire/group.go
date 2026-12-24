@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -136,6 +137,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if move.Offline {
 			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
 		}
+		c.printNoTokens(ctx, rest[0])
 		return nil
 	case "recover-home":
 		return c.groupRecoverHome(ctx, d, rest)
@@ -165,6 +167,32 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// printNoTokens names the accounts that the new home has no token for, because a token does not move.
+func (c *cli) printNoTokens(ctx context.Context, home string) {
+	f := c.newAppFlags("group home")
+	data, err := c.appData(ctx, f, "vendorAccount.list")
+	// The new home learns of the move a moment later.
+	for try := 0; err != nil && try < 5 && ctx.Err() == nil; try++ {
+		time.Sleep(time.Second)
+		data, err = c.appData(ctx, f, "vendorAccount.list")
+	}
+	var rows []wire.VendorAccountRow
+	if err != nil || json.Unmarshal(data, &rows) != nil {
+		fmt.Fprintf(c.out, "OverSire cannot read the accounts of %s. Run there: oversire vendor account ls\n", home)
+		return
+	}
+	for _, r := range rows {
+		if r.Secret != "missing" {
+			continue
+		}
+		fix := "oversire vendor account add " + r.Provider
+		for _, k := range slices.Sorted(maps.Keys(r.Values)) {
+			fix += " --" + k + " " + r.Values[k]
+		}
+		fmt.Fprintf(c.out, "%s has no token for %s. Run there: %s --replace\n", home, r.ID, fix)
+	}
 }
 
 // groupTakeState is for a home whose app cannot run the new version. The daemon refuses an agent.

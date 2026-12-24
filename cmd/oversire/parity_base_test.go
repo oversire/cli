@@ -79,6 +79,7 @@ func init() {
 	internalRoutesFor("the transport of each app command (`oversire item`, `epic`, `project` and the rest send the call here)", "POST /v1/app-calls")
 	internalRoutesFor("the app posts the result of a call", "POST /v1/app-calls/{id}/result")
 	internalRoutesFor("a protocol between the app and its own daemon: the list of the vendor accounts", "PUT /v1/vendor-accounts")
+	internalRoutesFor("a move of home: the new home copies the accounts of the old home", "GET /v1/vendor-accounts")
 	internalRoutesFor("the app pushes its worktree bindings (`oversire item bind` sets one through the app)", "PUT /v1/worktree-bindings")
 	internalRoutesFor("the app sends the item links", "POST /v1/events/links")
 	internalRoutesFor("the outbox of a member daemon sends its usage rows to home", "POST /v1/usage/rows")

@@ -44,7 +44,6 @@ var (
 // no app does not send them to home.
 var ThisMac = map[string]bool{
 	"app.loginItem": true, "app.setLoginItem": true,
-	"vendorAccount.add": true, "vendorAccount.remove": true,
 }
 
 // Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse

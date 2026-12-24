@@ -3,14 +3,18 @@ package vendors
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
@@ -18,6 +22,7 @@ import (
 	"github.com/oversire/cli/provider/github"
 	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -30,20 +35,24 @@ type fakeTracker struct {
 func (f fakeTracker) ID() string              { return f.account.Provider }
 func (f fakeTracker) Account() wire.AccountID { return f.account }
 
-// deskWorld is a home daemon with no app, fake trackers and a fake gh.
+// deskWorld is the home daemon mba with fake trackers and a fake gh.
 type deskWorld struct {
 	*env
-	desk  *Desk
-	rows  *fakeRows
-	probe error    // the answer of each tracker probe
-	made  []string // the token of each tracker adapter
-	gh    *providertest.Answers
+	desk   *Desk
+	book   *action.Book
+	rows   *fakeRows
+	probe  error    // the answer of each tracker probe
+	made   []string // the token of each tracker adapter
+	gh     *providertest.Answers
+	forget error    // the answer of Forget
+	steps  []string // the calls of Forget and Dropped, with the token state at the call
 }
+
+var deskTime = time.UnixMilli(1_700_000_000_000)
 
 func newDesk(t *testing.T) *deskWorld {
 	t.Helper()
 	w := &deskWorld{env: newEnv(t), rows: &fakeRows{}, gh: providertest.NewAnswers()}
-	w.appHere = false
 	w.gh.On("GET", "user", providertest.Answer{Body: `{"id":1,"login":"ada","name":"Ada"}`})
 	fake := func(d provider.Descriptor) provider.Descriptor {
 		real := d.Make
@@ -60,13 +69,28 @@ func newDesk(t *testing.T) *deskWorld {
 		return d
 	}
 	log := slog.New(slog.NewTextHandler(&w.log, nil))
+	step := func(name, account string) {
+		_, token := w.vault.values[account]
+		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
+	}
 	w.desk = NewDesk(DeskOptions{
 		Accounts:  w.a,
 		Providers: provider.NewRegistry(fake(plane.Descriptor()), fake(bigtimer.Descriptor()), github.Descriptor(), actions.Descriptor()),
 		Env: provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
 			Now: time.Now, Log: log},
-		AppHere: func() bool { return w.appHere }, Rows: w.rows, Machine: "mba", Now: time.Now, Log: log,
+		Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
+		Forget: func(_ context.Context, workspace string) error {
+			step("forget", "plane:"+workspace)
+			return w.forget
+		},
+		Dropped: func(_ context.Context, _ server.Who, id wire.AccountID) error {
+			step("dropped", id.Provider+":"+id.ID)
+			return nil
+		},
 	})
+	// The app of this Mac is connected: it takes no vendor account call.
+	w.book = action.NewBook(action.Options{AppHere: func() bool { return true }, Machine: "mba", Log: log})
+	w.book.Add(w.desk.Actions()...)
 	return w
 }
 
@@ -79,6 +103,11 @@ func addCall(vendor, token string, values map[string]string, replace bool) wire.
 	return deskCall("add", wire.VendorAccountAddArgs{Provider: vendor, Values: values, Token: token, Replace: replace})
 }
 
+// editCall is the save of the account form: it names the account that it changes.
+func editCall(replacing, token string, values map[string]string) wire.AppCall {
+	return deskCall("add", wire.VendorAccountAddArgs{Provider: "plane", Values: values, Token: token, Replacing: replacing})
+}
+
 func oneCall(action, account string) wire.AppCall {
 	return deskCall(action, map[string]string{"account": account})
 }
@@ -88,8 +117,19 @@ var acme = map[string]string{"workspace": "acme"}
 // take wants an answer of the daemon.
 func (w *deskWorld) take(c wire.AppCall) wire.AppCallResult {
 	w.t.Helper()
-	res, handled, err := w.desk.Take(context.Background(), c)
+	res, handled, err := w.book.Take(context.Background(), c)
 	if !handled || err != nil || res.ID != c.ID {
+		w.t.Fatal(handled, err, res)
+	}
+	return res
+}
+
+// click is a click in the app of a Mac.
+func (w *deskWorld) click(machine string, c wire.AppCall) wire.AppCallResult {
+	w.t.Helper()
+	res, handled, err := w.book.TakeMember(context.Background(),
+		wire.MemberCall{ID: c.ID, Action: c.Action, Args: c.Args, From: wire.MemberCaller{Machine: machine}})
+	if !handled || err != nil {
 		w.t.Fatal(handled, err, res)
 	}
 	return res
@@ -104,62 +144,42 @@ func (w *deskWorld) ok(c wire.AppCall) wire.AppCallResult {
 	return res
 }
 
-func TestDeskDecides(t *testing.T) {
-	appRow := func(w *deskWorld) {
-		w.appHere = true
-		w.sync(list(acct("plane:app", "1", "t")))
-	}
-	daemonAccount := func(w *deskWorld) {
-		w.ok(addCall("plane", "t", acme, false))
-		appRow(w)
-	}
+func TestDeskAccess(t *testing.T) {
 	remote := func(c wire.AppCall) wire.AppCall { c.Client = &wire.MemberCaller{Machine: "mbp"}; return c }
 	agent := func(c wire.AppCall) wire.AppCall { c.Agent = "claude s1"; return c }
+	const client = "This Mac is a client. Run it on the home Mac mba."
 	for _, tc := range []struct {
 		name    string
-		setup   func(*deskWorld)
 		call    wire.AppCall
-		app     bool   // the desk declines
+		click   string // the Mac of a click in the app
 		refusal string // of a notAllowed answer
-		stale   bool   // the copy is not current after the call
 	}{
-		{name: "an other action", call: wire.AppCall{ID: "c-1", Action: "vendor.list"}, app: true},
-		{name: "not home", setup: func(w *deskWorld) { w.home = false }, call: deskCall("list", nil), app: true},
-		{name: "a list with no current copy", setup: func(w *deskWorld) { w.appHere = true }, call: deskCall("list", nil), app: true, stale: true},
-		{name: "a check with no current copy", setup: func(w *deskWorld) { w.appHere = true }, call: oneCall("check", "x"), app: true, stale: true},
-		{name: "an agent adds", setup: appRow, call: agent(addCall("plane", "t", acme, false)),
+		{name: "an add with the app connected", call: addCall("plane", "t", map[string]string{"workspace": "two"}, false)},
+		{name: "an agent adds", call: agent(addCall("plane", "t", acme, false)),
 			refusal: "An agent cannot run vendorAccount.add. Ask the user to run it."},
-		{name: "a remove from an other machine", setup: appRow, call: remote(oneCall("remove", "app")),
+		{name: "a remove from an other machine", call: remote(oneCall("remove", "app")),
 			refusal: "vendorAccount.remove runs only from a CLI on mba."},
-		{name: "an add with an app", setup: appRow, call: addCall("plane", "t", acme, false), app: true, stale: true},
-		{name: "a remove of an app account", setup: appRow, call: oneCall("remove", "plane:app"), app: true, stale: true},
-		{name: "a remove of an unknown account", setup: appRow, call: oneCall("remove", "nope"), app: true, stale: true},
-		{name: "a remove of a daemon account", setup: daemonAccount, call: oneCall("remove", "acme")},
-		{name: "a list from an other machine", setup: appRow, call: remote(agent(deskCall("list", nil)))},
+		{name: "a click on a client Mac adds", call: addCall("plane", "t", acme, false), click: "mbp", refusal: client},
+		{name: "a click on a client Mac removes", call: oneCall("remove", "plane:app"), click: "mbp", refusal: client},
+		{name: "a click on the home Mac", call: oneCall("remove", "plane:app"), click: "mba"},
+		{name: "a remove of an account from the app", call: oneCall("remove", "plane:app")},
+		{name: "a list from an other machine", call: remote(agent(deskCall("list", nil)))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newDesk(t)
-			if tc.setup != nil {
-				tc.setup(w)
+			w.sync(list(acct("plane:app", "1", "t")))
+			var res wire.AppCallResult
+			if tc.click != "" {
+				res = w.click(tc.click, tc.call)
+			} else {
+				res = w.take(tc.call)
 			}
-			res, handled, err := w.desk.Take(context.Background(), tc.call)
-			if err != nil || handled == tc.app {
-				t.Fatal(handled, err, res)
+			want := wire.AppCallOK
+			if tc.refusal != "" {
+				want = wire.AppCallNotAllowed
 			}
-			if tc.refusal != "" && (res.Status != wire.AppCallNotAllowed || res.Summary != tc.refusal) {
+			if res.Status != want || tc.refusal != "" && res.Summary != tc.refusal {
 				t.Error(res.Status, res.Summary)
-			}
-			if handled && tc.refusal == "" && res.Status != wire.AppCallOK {
-				t.Error(res.Status, res.Summary)
-			}
-			if w.a.Current() == tc.stale {
-				t.Error("current", !tc.stale)
-			}
-			if tc.stale {
-				w.sync(list())
-				if !w.a.Current() {
-					t.Error("not current after a list")
-				}
 			}
 		})
 	}
@@ -168,33 +188,51 @@ func TestDeskDecides(t *testing.T) {
 func TestAdd(t *testing.T) {
 	const follow = " accounts follow the repo picker. Add or remove them in Settings › Accounts and sync."
 	bt := map[string]string{"server": "https://bt.example.com:8443/"}
+	other := map[string]string{"workspace": "other"}
+	exists := func(w *deskWorld) { w.ok(addCall("plane", "old", acme, false)) }
+	two := func(w *deskWorld) { exists(w); w.ok(addCall("plane", "theirs", other, false)) }
 	for _, tc := range []struct {
 		name    string
-		exists  bool // plane:acme is there, with the token "old"
+		setup   func(*deskWorld)
 		call    wire.AppCall
 		probe   error
 		status  wire.AppCallStatus
 		summary string
 		token   string // of plane:acme after the call
+		moved   string // of plane:other after the call
+		rows    int    // the rows of a good call; 0 is 1
 	}{
 		{name: "good", call: addCall(" Plane ", " tok ", acme, false), status: wire.AppCallOK, summary: "Account plane:acme added. Connected as Me.", token: "tok"},
 		{name: "a server with a slash", call: addCall("bigtimer", "tok", bt, false), status: wire.AppCallOK,
 			summary: "Account bigtimer:bt.example.com:8443 added. Connected as Me."},
-		{name: "replace", exists: true, call: addCall("plane", "new", acme, true), status: wire.AppCallOK,
+		{name: "replace", setup: exists, call: addCall("plane", "new", acme, true), status: wire.AppCallOK,
 			summary: "Account plane:acme saved. Connected as Me.", token: "new"},
-		{name: "exists", exists: true, call: addCall("plane", "new", acme, false),
+		{name: "replace with a token of spaces", setup: exists, status: wire.AppCallOK,
+			call:    addCall("plane", "  ", map[string]string{"workspace": "acme", "host": "https://other.example.com"}, true),
+			summary: "Account plane:acme saved. Connected as Me.", token: "old"},
+		{name: "edit with no token", setup: exists, call: editCall("plane:acme", "", acme), status: wire.AppCallOK,
+			summary: "Account plane:acme saved. Connected as Me.", token: "old"},
+		{name: "edit with another workspace", setup: exists, call: editCall("plane:acme", "", other), status: wire.AppCallOK,
+			summary: "Account plane:other saved. Connected as Me.", moved: "old", rows: 2},
+		{name: "edit to a workspace that exists", setup: two, call: editCall("plane:acme", "", other),
+			summary: "OverSire has the account plane:other already. To change it, run oversire vendor account add with --replace.",
+			token:   "old", moved: "theirs"},
+		{name: "edit of an unknown account", call: editCall("plane:nope", "tok", acme),
+			summary: "OverSire has no account plane:nope. Run oversire vendor account ls."},
+		{name: "edit of an account of another vendor", setup: func(w *deskWorld) { w.ok(addCall("bigtimer", "tok", bt, false)) },
+			call: editCall("bigtimer:bt.example.com:8443", "", acme), summary: "bigtimer:bt.example.com:8443 is not an account of Plane."},
+		{name: "replace with no stored token", setup: func(w *deskWorld) { w.sync(list(secretRow("plane:acme", "", acme))) },
+			call: addCall("plane", "", acme, true), summary: "Fill in API token."},
+		{name: "exists", setup: exists, call: addCall("plane", "new", acme, false),
 			summary: "OverSire has the account plane:acme already. To change it, run oversire vendor account add with --replace.", token: "old"},
 		{name: "replace with no account", call: addCall("plane", "new", acme, true),
 			summary: "OverSire has no account plane:acme. Run oversire vendor account ls."},
 		{name: "a failed probe", call: addCall("plane", "tok", acme, false), probe: provider.ErrUnauthorized, status: wire.AppCallFailed,
 			summary: "The token is not valid. Nothing was saved."},
-		{name: "a failed probe of a replace", exists: true, call: addCall("plane", "new", acme, true), probe: provider.ErrUnauthorized,
+		{name: "a failed probe of a replace", setup: exists, call: addCall("plane", "new", acme, true), probe: provider.ErrUnauthorized,
 			status: wire.AppCallFailed, summary: "The token is not valid. Nothing was saved.", token: "old"},
 		{name: "a bad server", call: addCall("bigtimer", "tok", map[string]string{"server": "http://bt.example.com"}, false),
 			status: wire.AppCallFailed, summary: "A server that is not local needs an https URL. Nothing was saved."},
-		{name: "a new host and a token of spaces", exists: true,
-			call:    addCall("plane", "  ", map[string]string{"workspace": "acme", "host": "https://other.example.com"}, true),
-			summary: "Fill in API token.", token: "old"},
 		{name: "no field", call: addCall("plane", "", nil, false), summary: "Fill in Workspace, API token."},
 		{name: "a bad URL", call: addCall("bigtimer", "tok", map[string]string{"server": "ftp://x"}, false),
 			summary: "Server URL must start with https:// or http://"},
@@ -207,8 +245,8 @@ func TestAdd(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newDesk(t)
-			if tc.exists {
-				w.ok(addCall("plane", "old", acme, false))
+			if tc.setup != nil {
+				tc.setup(w)
 			}
 			before := len(w.rows.all())
 			w.probe, w.made = tc.probe, nil
@@ -219,15 +257,18 @@ func TestAdd(t *testing.T) {
 			if res.Status != tc.status || res.Summary != tc.summary {
 				t.Errorf("%s %q", res.Status, res.Summary)
 			}
-			if got := w.token("plane:acme"); got != tc.token {
-				t.Errorf("token %q, want %q", got, tc.token)
+			if got, moved := w.token("plane:acme"), w.token("plane:other"); got != tc.token || moved != tc.moved {
+				t.Errorf("tokens %q %q, want %q %q", got, moved, tc.token, tc.moved)
 			}
-			wrote := len(w.rows.all()) - before
-			if ok := res.Status == wire.AppCallOK; ok != (wrote == 1) {
+			rows := 0
+			if res.Status == wire.AppCallOK {
+				rows = max(1, tc.rows)
+			}
+			if wrote := len(w.rows.all()) - before; wrote != rows {
 				t.Error("rows", wrote)
 			}
-			if strings.HasPrefix(tc.summary, "Fill in") && len(w.made) != 0 {
-				t.Error("a probe with no token")
+			if tc.setup == nil && strings.HasPrefix(tc.summary, "Fill in") && len(w.made) != 0 {
+				t.Error("an adapter with no token")
 			}
 		})
 	}
@@ -243,9 +284,14 @@ func TestAddRowAndSavedValues(t *testing.T) {
 	}
 	want := map[string]any{"scope": "vendor", "account": "plane:acme", "provider": "plane", "action": "created", "secret": true,
 		"fields": []any{"host", "workspace"}}
-	if row.Kind != wire.KindAccountChanged || row.ID != "account:mba:c-1" || row.ActorType != wire.ActorHuman || row.Via != "cli" ||
+	if row.Kind != wire.KindAccountChanged || row.ID != "account:mba:1700000000000" || row.ActorType != wire.ActorHuman || row.Via != "cli" ||
 		!reflect.DeepEqual(payload, want) {
 		t.Errorf("%+v %v", row, payload)
+	}
+	// A save of the form with no token keeps the token, and the row names the app.
+	w.click("mba", editCall("plane:acme", "", map[string]string{"workspace": "acme", "host": "https://plane.example.com"}))
+	if row = w.rows.all()[1]; row.Via != "app@mba" || string(row.Payload) != `{"account":"plane:acme","action":"saved","provider":"plane","scope":"vendor"}` {
+		t.Error(row.Via, string(row.Payload))
 	}
 	w.open() // the record is in the index file, as one of the daemon
 	saved := []Record{{Account: wire.AccountID{Provider: "plane", ID: "acme"}, Origin: FromDaemon, HasToken: true,
@@ -291,8 +337,8 @@ func TestAddHidesTheToken(t *testing.T) {
 
 func TestDeskCheck(t *testing.T) {
 	synced := func(w *deskWorld) {
+		w.plan.Owners = map[string][]string{"oversire": nil}
 		w.sync(list(acct("plane:acme", "1", "tok"), acct("bigtimer:acme", "1", "tok"),
-			wire.VendorAccountSecret{Account: wire.AccountID{Provider: "github-actions", ID: "oversire"}, Values: map[string]string{"owner": "oversire"}},
 			wire.VendorAccountSecret{Account: wire.AccountID{Provider: "plane", ID: "bare"}, Values: map[string]string{"workspace": "bare"}}))
 	}
 	for _, tc := range []struct {
@@ -342,23 +388,23 @@ func TestDeskCheck(t *testing.T) {
 
 func TestDeskList(t *testing.T) {
 	w := newDesk(t)
-	in := list(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
-		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"}),
-		secretRow("github:flarco", "", map[string]string{"owner": "flarco"}))
-	in.Projects = &[]wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}
-	w.sync(in)
+	w.sync(list(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
+		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"})))
+	w.plan = Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
+		Links: []wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
 	res := w.ok(deskCall("list", nil))
 	row := func(id, name, layer, auth, secret string, values map[string]string, projects ...string) wire.VendorAccountRow {
 		vendor, _, _ := strings.Cut(id, ":")
-		return wire.VendorAccountRow{ID: id, Provider: vendor, DisplayName: name, Layer: layer, Values: values, Auth: []string{auth},
+		return wire.VendorAccountRow{ID: id, Provider: vendor, DisplayName: name, Layer: layer, Values: values, Auth: strings.Fields(auth),
 			Secret: secret, State: "notChecked", Projects: append([]string{}, projects...)}
 	}
 	want := []wire.VendorAccountRow{
 		row("bigtimer:bt.example.com", "Big Timer", "tracker", "token", "missing", map[string]string{"server": "https://bt.example.com"}),
-		row("github:flarco", "GitHub", "codeHost", "cli:gh", "gh", map[string]string{"owner": "flarco"}),
+		row("github-actions:flarco", "GitHub Actions", "ci", "cli:gh token", "gh", map[string]string{"owner": "flarco", "repos": "flarco/a"}),
+		row("github:flarco", "GitHub", "codeHost", "cli:gh", "gh", map[string]string{"owner": "flarco", "repos": "flarco/a"}),
 		row("plane:acme", "Plane", "tracker", "token", "set", map[string]string{"workspace": "acme"}, "OVERSIRE", "SLING"),
 	}
-	if got := data[[]wire.VendorAccountRow](t, res); res.Summary != "3 vendor accounts." || !reflect.DeepEqual(got, want) {
+	if got := data[[]wire.VendorAccountRow](t, res); res.Summary != "4 vendor accounts." || !reflect.DeepEqual(got, want) {
 		t.Errorf("%s %+v", res.Summary, got)
 	}
 }
@@ -366,21 +412,34 @@ func TestDeskList(t *testing.T) {
 func TestDeskRemove(t *testing.T) {
 	w := newDesk(t)
 	w.ok(addCall("plane", "tok", acme, false))
-	w.sync(list(secretRow("github:flarco", "", map[string]string{"owner": "flarco"})))
-	if res := w.take(oneCall("remove", "flarco")); res.Status != wire.AppCallNotAllowed || !strings.Contains(res.Summary, "repo picker") {
+	w.plan.Owners = map[string][]string{"flarco": nil}
+	if res := w.take(oneCall("remove", "github:flarco")); res.Status != wire.AppCallNotAllowed || !strings.Contains(res.Summary, "repo picker") {
 		t.Error(res)
 	}
+	// A webhook that stays does not stop the removal.
+	w.forget = errors.New("no cloud")
 	res := w.ok(oneCall("remove", "acme"))
 	if res.Summary != "Account plane:acme removed." || data[wire.VendorAccountRow](t, res).ID != "plane:acme" {
 		t.Error(res.Summary, string(res.Data))
 	}
+	// The webhook goes while the token is there, and the picks go after it.
+	if want := []string{"forget plane:acme true", "dropped plane:acme false"}; !slices.Equal(w.steps, want) {
+		t.Errorf("%q", w.steps)
+	}
 	w.open()
-	if len(w.a.List()) != 1 || len(w.vault.values) != 0 {
+	if len(w.a.stored()) != 0 || len(w.vault.values) != 0 {
 		t.Error("the account or its token is there", w.a.List(), len(w.vault.values))
 	}
 	row := w.rows.all()[1]
 	if row.Kind != wire.KindAccountRemoved || string(row.Payload) != `{"account":"plane:acme","provider":"plane","scope":"vendor"}` {
 		t.Error(row.Kind, string(row.Payload))
+	}
+	// Big Timer has no webhook.
+	w.steps = nil
+	w.ok(addCall("bigtimer", "tok", map[string]string{"server": "https://bt.example.com"}, false))
+	w.ok(oneCall("remove", "bt.example.com"))
+	if want := []string{"dropped bigtimer:bt.example.com false"}; !slices.Equal(w.steps, want) {
+		t.Errorf("%q", w.steps)
 	}
 }
 
@@ -427,7 +486,7 @@ func TestDeskLive(t *testing.T) {
 		}
 		w.ok(addCall(vendor, login.token, login.values, false))
 	}
-	w.sync(list(secretRow("github-actions:oversire", "", map[string]string{"owner": "oversire"})))
+	w.plan.Owners = map[string][]string{"oversire": nil}
 	w.ok(oneCall("check", "github-actions:oversire"))
 }
 

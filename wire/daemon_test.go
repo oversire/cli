@@ -70,6 +70,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[VendorSkillArgs](t, "vendor-skill-args")
 	roundTrip[VendorSkillOutput](t, "vendor-skill-output")
 	roundTrip[VendorActionArgs](t, "vendor-action-args")
+	roundTrip[VendorAccountAddArgs](t, "vendor-account-add-args")
 	roundTrip[VendorAccountRow](t, "vendor-account-row")
 	roundTrip[VendorChange](t, "vendor-change")
 	roundTrip[VendorAccountsSync](t, "vendor-accounts-sync")

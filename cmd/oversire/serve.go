@@ -85,18 +85,6 @@ import (
 // spoolInterval is how often the daemon reads the hook spool.
 const spoolInterval = 10 * time.Second
 
-// localCallers asks each caller in order. The first that takes a call answers it.
-type localCallers []appcall.LocalCaller
-
-func (l localCallers) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult, bool, error) {
-	for _, caller := range l {
-		if res, handled, err := caller.Take(ctx, call); handled || err != nil {
-			return res, handled, err
-		}
-	}
-	return wire.AppCallResult{}, false, nil
-}
-
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
 // trebiCatalogKey signs the index of the Trebi catalog, where plane-cli comes from.
@@ -206,9 +194,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var poller *poll.Poller
 	var keeper *lease.Keeper
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
-		if vendorAccounts != nil {
-			go vendorAccounts.GroupChanged() // the group store holds its lock here, and GroupChanged reads it
-		}
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
@@ -485,21 +470,31 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(prefs.book.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
+	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
+	var feed *docs.Book
+	var keepers *docs.CI
+	var board *work.Board
+	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
+	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
+		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:  filepath.Join(data, "vendor-accounts.json"), Joins: srv.Joins, Log: c.log,
+		Path:  filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Owns: keeper.Owns,
+		Plan: func() vendors.Plan {
+			lists, _ := feed.Catalog()
+			return accountPlan(prefs.book.Now(), lists)
+		},
 		OnChange: func(ids []wire.AccountID) {
 			poller.AccountsChanged(ids)
 			cat.AccountsChanged(ids)
 			handover.Wake()
 			prefs.write(ctx)
 		},
-		AppHere: func() bool { return appOpener.State().CanOpen },
-		Home:    isHome,
 	})
 	if err != nil {
 		return nil, err
 	}
+	syncer.WithHomeTaker(vendorAccounts)
 	srv.Handle(vendorAccounts.Routes()...)
 	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
@@ -522,21 +517,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
 		Now: time.Now, Log: c.log,
 	}
+	var webhooks *hub.Hooks
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry, Env: providerEnv,
-		AppHere: func() bool { return appOpener.State().CanOpen }, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log,
+		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
+		Forget: func(ctx context.Context, workspace string) error { return webhooks.Forget(ctx, workspace) },
 		OnCheck: func(id wire.AccountID) {
 			poller.AccountsChanged([]wire.AccountID{id})
 			handover.Wake()
 			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
-	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
-	var feed *docs.Book
-	var keepers *docs.CI
-	var board *work.Board
-	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
-	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
-		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	board, relations, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
@@ -572,7 +562,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		return docs.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
 	}
-	var webhooks *hub.Hooks
 	stateSync, webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if isHome() {
@@ -671,10 +660,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		prefs.importDoc()
 		planMoved()
 	}).Routes()...)
+	acts.Add(desk.Actions()...)
 	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
 		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
 		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
-	appCalls.Local = localCallers{acts, desk}
+	appCalls.Local = acts
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service

@@ -13,22 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
 )
-
-func init() {
-	coverAction("vendorAccount.list", "vendor account ls")
-	coverAction("vendorAccount.add", "vendor account add")
-	coverAction("vendorAccount.check", "vendor account check")
-	coverAction("vendorAccount.remove", "vendor account rm")
-}
 
 const accountRows = `[
  {"id":"plane:acme","provider":"plane","displayName":"Plane","layer":"tracker","values":{"workspace":"acme","host":"https://plane.example.com"},"auth":["token"],"secret":"set","state":"ok","user":"Ada","projects":["ACME","OPS"]},
@@ -268,25 +263,29 @@ func TestVendorAccountUsage(t *testing.T) {
 	}
 }
 
-// The daemon gives the same text and exit code as the app.
+// The daemon of the home "mbp" runs the commands through the action route, with no app.
 func TestVendorAccountDaemonAnswers(t *testing.T) {
-	c, out, app := accountCLI(t, "tok\n")
+	c, out, _ := testCLI(t, "tok\n")
+	c.errOut = &bytes.Buffer{}
 	answers := providertest.NewAnswers()
 	answers.On("GET", "https://bt.example.com/v1/me",
 		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
 		providertest.Answer{Body: `{"member":{"uuid":"u","name":"Ada"},"token":{"scopes":["write"]}}`},
 		providertest.Answer{Status: http.StatusUnauthorized})
-	home := func() bool { return true }
-	here := func() bool { return false }
+	yes := func() bool { return true }
 	accounts, err := vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
-		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Joins: func() uint64 { return 0 }, AppHere: here, Home: home, Log: c.log})
+		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Owns: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	appRelay.Local = vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(),
-		Env:     provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log},
-		AppHere: here, Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log})
+	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	book.Add(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(),
+		Env:  provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log},
+		Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
+		Forget:  func(context.Context, string) error { return nil },
+		Dropped: func(context.Context, server.Who, wire.AccountID) error { return nil }}).Actions()...)
+	app := appDaemon(t, c, book.Routes()...)
 	for _, tc := range []struct {
 		args []string
 		want string // the output, or the error
@@ -314,5 +313,13 @@ bigtimer:bt.example.com  bigtimer  ok     Ada   -         server=https://bt.exam
 	}
 	if app.count() != 0 {
 		t.Error("the app got a call")
+	}
+
+	ft := newFakeTarget(t, book.Routes()...)
+	paired, _ := clientCLI(t, "")
+	pairByCode(t, paired, ft)
+	if err := runArgs(paired, "vendor", "account", "rm", "bt.example.com"); exitCode(err) != 1 ||
+		err.Error() != "vendorAccount.remove runs only from a CLI on mbp." {
+		t.Error(err)
 	}
 }

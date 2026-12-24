@@ -29,8 +29,6 @@ const (
 	installWait = 50 * time.Second
 )
 
-const notHere = "The accounts are not here yet. Start the OverSire app one time."
-
 // Runner is proc.Local.
 type Runner interface {
 	Exec(ctx context.Context, c proc.Cmd) (proc.Exit, error)
@@ -80,14 +78,6 @@ func (c *Calls) Actions() []action.Spec {
 			return run(ctx, call)
 		}
 	}
-	current := func(run actionRun) actionRun {
-		return cliOnly(func(ctx context.Context, call action.Call) (action.Answer, error) {
-			if !c.o.Accounts.Current() {
-				return action.Answer{}, errors.New(notHere)
-			}
-			return run(ctx, call)
-		})
-	}
 	change := func(remove bool) actionRun {
 		return cliOnly(func(ctx context.Context, call action.Call) (action.Answer, error) { return c.change(ctx, call, remove) })
 	}
@@ -96,7 +86,7 @@ func (c *Calls) Actions() []action.Spec {
 		{ID: "vendor.install", Title: "Install a vendor CLI", Kind: action.Change, Command: "vendor install", Args: vendor, HostOnly: true,
 			Help: "Installs the newest checked vendor CLI in the OverSire folder of the home machine. Install gh with Homebrew.", Run: change(false)},
 		{ID: "vendor.list", Title: "List the vendor CLIs", Kind: action.Read, Command: "vendor ls",
-			Help: "Lists the vendor CLIs with the version, the state, the accounts and the projects.", Run: current(c.list)},
+			Help: "Lists the vendor CLIs with the version, the state, the accounts and the projects.", Run: cliOnly(c.list)},
 		{ID: "vendor.remove", Title: "Remove a vendor CLI", Kind: action.Change, Command: "vendor remove", Args: vendor, HostOnly: true,
 			Help: "Deletes the OverSire copy of a vendor CLI. The PATH copy stays.", Run: change(true)},
 		{ID: "vendor.run", Title: "Run a vendor CLI", Kind: action.Change, Command: "vendor run",
@@ -106,23 +96,10 @@ func (c *Calls) Actions() []action.Spec {
 				{Name: "account", Type: action.String, Help: "<provider>:<id> or <id>."},
 				{Name: "args", Type: action.Strings, Required: true, Help: "The command of the vendor CLI, then its flags."},
 				{Name: "cwd", Type: action.String, Help: "The working folder, on the home machine."},
-			}, Run: current(c.run)},
+			}, Run: cliOnly(c.run)},
 		{ID: "vendor.skill", Title: "Show how to use a vendor CLI", Kind: action.Read, Command: "vendor skill", Args: vendor,
-			Help: "Gives the text that tells how to use a vendor CLI through OverSire.", Run: current(c.skill)},
+			Help: "Gives the text that tells how to use a vendor CLI through OverSire.", Run: cliOnly(c.skill)},
 	}
-}
-
-func refused(call wire.AppCall, summary string) wire.AppCallResult {
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: summary}
-}
-
-func failed(call wire.AppCall, summary string) wire.AppCallResult {
-	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallFailed, Summary: summary}
-}
-
-func result(call wire.AppCall, status wire.AppCallStatus, summary string, data any) wire.AppCallResult {
-	b, _ := json.Marshal(data) // the data types of the vendor calls always marshal
-	return wire.AppCallResult{ID: call.ID, Status: status, Summary: summary, Data: b}
 }
 
 // cliOf gives the descriptor of a vendor that has a CLI.
@@ -183,8 +160,7 @@ func (c *Calls) uses(vendor string) (accounts, projects []string) {
 			accounts = append(accounts, r.Name())
 		}
 	}
-	links, _ := c.o.Accounts.Projects()
-	for _, l := range links {
+	for _, l := range c.o.Accounts.Projects() {
 		if l.Account.Provider == vendor {
 			projects = append(projects, l.Identifier)
 		}
@@ -274,7 +250,7 @@ func (c *Calls) resolve(a wire.VendorRunArgs) (t target, why string) {
 	case a.Project != "" && a.Account != "":
 		return t, "Give --project or --account, not both."
 	case a.Project != "":
-		links, _ := c.o.Accounts.Projects()
+		links := c.o.Accounts.Projects()
 		i := slices.IndexFunc(links, func(l wire.VendorProjectLink) bool { return strings.EqualFold(l.Identifier, a.Project) })
 		if i < 0 {
 			return t, "OverSire has no loaded project " + a.Project + "."
@@ -329,9 +305,6 @@ func (c *Calls) run(ctx context.Context, call action.Call) (action.Answer, error
 	var a wire.VendorRunArgs
 	if call.Decode(&a) != nil || a.Args == nil {
 		return refuse("Give --project or --account, and the command after --.")
-	}
-	if _, linked := c.o.Accounts.Projects(); a.Project != "" && a.Account == "" && !linked {
-		return action.Answer{}, errors.New(notHere)
 	}
 	t, why := c.resolve(a)
 	if why != "" {

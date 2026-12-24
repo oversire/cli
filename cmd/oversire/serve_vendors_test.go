@@ -42,16 +42,16 @@ func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) 
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	no := func() bool { return false }
+	id := wire.AccountID{Provider: "plane", ID: "ocral"}
 	accounts, err := vendors.NewAccounts(vendors.Options{Vault: &memSecrets{m: map[string]string{}},
-		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Joins: func() uint64 { return 0 }, AppHere: no,
-		Home: func() bool { return true }, Log: log})
+		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true }, Owns: func() bool { return true },
+		Plan: func() vendors.Plan {
+			return vendors.Plan{Links: []wire.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
+		}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := wire.AccountID{Provider: "plane", ID: "ocral"}
-	links := []wire.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}
-	if _, err := accounts.Sync(context.Background(), wire.VendorAccountsSync{Projects: &links, Accounts: []wire.VendorAccountSecret{
-		{Account: id, Token: "plane_api_0123456789abcdef", Values: map[string]string{"workspace": "ocral"}}}}); err != nil {
+	if err := accounts.Save(context.Background(), id, map[string]string{"workspace": "ocral"}, "plane_api_0123456789abcdef"); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
