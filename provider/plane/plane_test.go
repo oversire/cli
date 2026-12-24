@@ -220,6 +220,12 @@ func TestFixtures(t *testing.T) {
 			list, err := p.Projects(ctx)
 			return pick(list, func(p provider.Project) string { return p.Identifier }), err
 		}, `["OVERSIRE","SLING","TREBI"]`},
+		{"item", map[string]string{members: `[]`, base + "issues/d8138b63/?expand=assignees%2Clabels": `{"id":"d8138b63","name":"Fix",` +
+			`"priority":"urgent","start_date":"2026-10-01","created_at":"2026-09-30T08:00:00Z",` +
+			`"assignees":[{"id":"u1","display_name":"Ada"}],"labels":[{"name":"bug"}]}`}, func(p tracker) (any, error) {
+			i, err := p.Item(ctx, work)
+			return []any{i.Assignees, i.Labels, i.Fields, i.CreatedAt}, err
+		}, `[["Ada"],["bug"],{"Priority":"Urgent","Start":"2026-10-01"},"2026-09-30T08:00:00Z"]`},
 		{"states", map[string]string{base + "states/?per_page=100": "states"}, func(p tracker) (any, error) {
 			list, err := p.Statuses(ctx, ocral)
 			return pick(list, func(s provider.StatusOption) string { return s.Name }), err
@@ -460,11 +466,25 @@ func done(n, hour int, more ...any) obj {
 func TestItems(t *testing.T) {
 	five := []obj{open(1, 5), open(2, 4), open(3, 3), open(4, 2), open(5, 1)}
 	changed := []obj{open(1, 9), open(2, 8), open(3, 7), open(4, 6), open(5, 1)}
+	// The list is by creation: i15 is first and i1 is last.
+	fifteen := func(hour func(n int) int) (out []obj) {
+		for n := 15; n > 0; n-- {
+			out = append(out, open(n, hour(n)))
+		}
+		return out
+	}
+	// The one open item below the limit is on page 2 of 3.
+	long := []obj{done(1, 9)}
+	for n := 2; n <= 250; n++ {
+		long = append(long, done(n, 8))
+	}
+	long[149] = open(150, 1)
 	for _, c := range []struct {
 		name   string
 		first  []obj // the read before; nil: none
 		rows   []obj
 		limit  int
+		since  time.Time
 		change func(*server, *clock)
 		keys   string
 		loads  string
@@ -492,6 +512,26 @@ func TestItems(t *testing.T) {
 			keys: `["ENG-1"]`, loads: `[]`},
 		{name: "a rate limit", first: five, rows: []obj{open(1, 5), open(2, 9), open(3, 3), open(4, 2), open(5, 1)},
 			change: func(s *server, _ *clock) { s.fail("issues/i2/", 429, `{}`) }, loads: `["i2"]`, err: provider.ErrRateLimited},
+		{name: "an unknown state is open", rows: []obj{done(1, 9), item("i2", 2, "gone", 1)}, limit: 1,
+			keys: `["ENG-1","ENG-2"]`, loads: `["list"]`},
+		{name: "only the limit when the states fail", rows: []obj{done(1, 9), open(2, 1)}, limit: 1,
+			change: func(s *server, _ *clock) { s.fail("states/", 500, `{}`) }, keys: `["ENG-1"]`, loads: `["list"]`},
+		{name: "since", rows: []obj{open(1, 9), open(2, 1)}, since: time.Date(2026, 10, 16, 5, 0, 0, 0, time.UTC),
+			keys: `["ENG-1"]`, loads: `["list"]`},
+		{name: "a changed item below the list depth", first: fifteen(func(int) int { return 9 }),
+			rows: fifteen(func(n int) int {
+				switch {
+				case n == 1:
+					return 12
+				case n >= 12:
+					return 11
+				}
+				return 9
+			}),
+			keys: `["ENG-1","ENG-12","ENG-13","ENG-14","ENG-15","ENG-10","ENG-11",` +
+				`"ENG-2","ENG-3","ENG-4","ENG-5","ENG-6","ENG-7","ENG-8","ENG-9"]`, loads: `["list","i1"]`},
+		{name: "the list stops at the last wanted item", rows: long, limit: 1,
+			keys: `["ENG-1","ENG-150"]`, loads: `["list","list"]`},
 		{name: "an archived item", rows: []obj{open(1, 5), item("i2", 2, "s1", 4, "archived_at", at(1))}, keys: `["ENG-1"]`, loads: `["list"]`},
 	} {
 		s, clk, p := start(t)
@@ -507,7 +547,7 @@ func TestItems(t *testing.T) {
 		if c.change != nil {
 			c.change(s, clk)
 		}
-		list, err := p.Items(ctx, project, time.Time{}, limit)
+		list, err := p.Items(ctx, project, c.since, limit)
 		if !errors.Is(err, c.err) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -642,6 +682,12 @@ func TestEpics(t *testing.T) {
 			t.Errorf("%s: %d reads of epic members, %v", c.name, n, err)
 		}
 	}
+	s, _, p := start(t)
+	s.set(p1v2+"work-items/", obj{"id": "i1", "module_ids": []string{"m2", "m1"}})
+	s.set(p1v2+"modules/", obj{"id": "m1", "name": "A", "sort_order": 1}, obj{"id": "m2", "name": "B", "sort_order": 2})
+	list, err := p.Items(ctx, project, time.Time{}, 50)
+	check(t, err)
+	equal(t, "an item in two modules", []any{list[0].ID, list[0].EpicID, list[0].OtherEpicIDs}, `["i1","m1",["m2"]]`)
 }
 
 func TestRelations(t *testing.T) {

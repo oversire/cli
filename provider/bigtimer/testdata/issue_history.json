@@ -29,6 +29,48 @@
   ],
   "changes": [
     {
+      "id": 17,
+      "seq": 9823,
+      "entity": "issue",
+      "uuid": "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6071",
+      "version": 6,
+      "field": "size",
+      "old": null,
+      "new": "\"M\"",
+      "actor_uuid": null,
+      "channel": "app",
+      "token_id": null,
+      "at": "2026-10-25T17:02:00Z"
+    },
+    {
+      "id": 16,
+      "seq": 9822,
+      "entity": "issue",
+      "uuid": "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6071",
+      "version": 5,
+      "field": "due_date",
+      "old": null,
+      "new": "\"2026-12-01\"",
+      "actor_uuid": null,
+      "channel": "app",
+      "token_id": null,
+      "at": "2026-10-25T17:01:00Z"
+    },
+    {
+      "id": 15,
+      "seq": 9821,
+      "entity": "issue",
+      "uuid": "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6071",
+      "version": 4,
+      "field": "assignee_uuid",
+      "old": "\"019a0000-0000-7000-8000-000000000002\"",
+      "new": null,
+      "actor_uuid": null,
+      "channel": "app",
+      "token_id": null,
+      "at": "2026-10-25T17:00:00Z"
+    },
+    {
       "id": 14,
       "seq": 9820,
       "entity": "issue",
