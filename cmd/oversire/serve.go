@@ -319,6 +319,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err := bindings.Load(oplog); err != nil {
 		c.log.Warn("worktree bindings", "err", err)
 	}
+	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
 	var stateSync *homestore.CloudSync
 	// OnApply keeps one callback.
 	oplog.OnApply(func(ops []wire.StoreOp, head int) {
@@ -327,7 +328,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			srv.Notify(false, map[string]any{"type": "store", "head": head})
 		}
 		secretHome.Forget(ops)
-		bindings.Apply(ops)
+		boundOps(ops)
 		if _, _, self := store.HomeEndpoint(); self {
 			pricesBook.Forget(ops)
 		}
@@ -541,7 +542,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) })
+		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()

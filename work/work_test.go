@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -155,7 +156,16 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 			}
 			return r.at
 		}})
+	bindings := binding.NewIndex("mbp", nil)
+	oplog.OnApply(func(ops []wire.StoreOp, _ int) { bindings.Apply(ops) })
+	binder := binding.NewBinder(binding.Options{Index: bindings, Settings: set, Now: clock,
+		Records: store.NewCollection[wire.WorktreeBinding](oplog, wire.CollectionWorktreeBindings, device),
+		Rows: func(ctx context.Context, who server.Who, row wire.EventDraft) error {
+			r.board.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
+			return nil
+		}})
 	r.book = action.NewBook(action.Options{Machine: "mbp"})
+	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
 	r.book.Add(work.NewReads(r.board).Actions()...)
 	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
 	return r

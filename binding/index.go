@@ -1,5 +1,5 @@
-// Package binding keeps the worktree bindings of the home store in memory (OVERSIRE-587).
-// The app writes them. The review engine and the runbooks read them to find the group of an item.
+// Package binding makes the worktree bindings and keeps those of the home store in memory (OVERSIRE-587, 1264).
+// The review engine and the runbooks read them to find the group of an item.
 package binding
 
 import (
@@ -23,8 +23,8 @@ type Records interface {
 }
 
 // Index holds the bindings by key. machine is the machine of this daemon.
-// byKey comes from the home store. pushed comes from PUT /v1/worktree-bindings: the app sends it when the
-// home store is not on this daemon (a cloud home). A binding of the home store wins.
+// byKey comes from the home store. pushed comes from PUT /v1/worktree-bindings: the home sends it to each member.
+// A binding of the home store wins.
 type Index struct {
 	log     *slog.Logger
 	machine string
@@ -165,6 +165,9 @@ func (x *Index) All() []wire.WorktreeBinding {
 	return x.filter(func(wire.WorktreeBinding) bool { return true })
 }
 
+// Page is the page of all bindings, for the sender of the home.
+func (x *Index) Page() any { return wire.WorktreeBindingsPage{Bindings: x.All()} }
+
 // At gives the own-mode binding of this machine whose folder is dir or holds it. The longest folder wins.
 func (x *Index) At(dir string) (wire.WorktreeBinding, bool) {
 	dir = filepath.Clean(dir)
@@ -217,7 +220,7 @@ func sortByKey(bs []wire.WorktreeBinding) []wire.WorktreeBinding {
 }
 
 // Routes serves GET /v1/worktree-bindings (the query key=, parent= or dir= narrows the page),
-// and PUT /v1/worktree-bindings (the app sends all bindings).
+// and PUT /v1/worktree-bindings (the home sends all bindings).
 func (x *Index) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "GET /v1/worktree-bindings", Access: server.Member, Handle: x.list},

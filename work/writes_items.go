@@ -54,11 +54,11 @@ func (w *ItemWrites) Actions() []action.Spec {
 	estimate := arg("estimate", action.String, "The estimate in the units of the tracker, for example M for Big Timer. `none` or an empty text removes it.")
 	spec := func(id, title, command, help string, run itemRun, args ...action.Arg) action.Spec {
 		return action.Spec{ID: id, Title: title, Kind: action.Change, Command: command, Help: help,
-			Args: append([]action.Arg{key}, args...), Run: w.whole("", run)}
+			Args: append([]action.Arg{key}, args...), Run: w.b.whole("", run)}
 	}
 	// once makes a repeat of a call that did not get its answer write no second time.
 	once := func(s action.Spec, run itemRun) action.Spec {
-		s.Run = w.whole(s.ID, run)
+		s.Run = w.b.whole(s.ID, run)
 		return s
 	}
 	closeSub := spec("item.closeSubItems", "Close sub-items", "item close-sub-items",
@@ -122,7 +122,7 @@ func (w *ItemWrites) Actions() []action.Spec {
 }
 
 // whole runs a write to its end, also when the caller leaves. An id makes a repeat of the call wait for the first one.
-func (w *ItemWrites) whole(id string, run itemRun) itemRun {
+func (b *Board) whole(id string, run itemRun) itemRun {
 	return func(ctx context.Context, c action.Call) (action.Answer, error) {
 		once := ""
 		if id != "" {
@@ -130,7 +130,7 @@ func (w *ItemWrites) whole(id string, run itemRun) itemRun {
 			sum := sha256.Sum256(raw)
 			once = hex.EncodeToString(sum[:])
 		}
-		return w.b.Finish(ctx, once, func(ctx context.Context) (action.Answer, error) { return run(provider.WithUser(ctx), c) })
+		return b.Finish(ctx, once, func(ctx context.Context) (action.Answer, error) { return run(provider.WithUser(ctx), c) })
 	}
 }
 

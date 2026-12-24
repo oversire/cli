@@ -312,16 +312,6 @@
     },
     {
       "cli": "allowed",
-      "id": "item.bindWorktree",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "item.create",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "item.setEpic",
       "kind": "change"
     },

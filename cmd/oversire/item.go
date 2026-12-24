@@ -67,7 +67,8 @@ working folder. --share-parent-group puts a sub-item in the group of its parent.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command, but item epic and item context run in the app on this Mac.
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const (
 	maxBodyBytes   = 1 << 20
@@ -932,7 +933,7 @@ func (c *cli) printSearch(data json.RawMessage) error {
 
 // itemHelp is the part of the main usage text for item.
 const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
-                                                       list the loaded items (the app on this Mac runs each item command)
+                                                       list the loaded items
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY> [--project P]               print an item and its comments as Markdown
   oversire item history <KEY> [--limit N]              show the history of an item
