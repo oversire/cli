@@ -166,10 +166,6 @@ func TestVerifyFindingsUsageErrors(t *testing.T) {
 	}
 }
 
-func init() {
-	coverAction("finding.fix", "verify findings fix")
-}
-
 func TestFindingFix(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)

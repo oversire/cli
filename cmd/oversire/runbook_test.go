@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/launch"
@@ -19,6 +20,7 @@ import (
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -220,6 +222,13 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
+	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Log: c.log}).Actions()...)
+	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { findings.Close() })
+	acts.Add(finding.NewFixer(finding.FixOptions{Findings: finding.NewRoutes(findings, nil, nil, nil, nil)}).Actions()...)
 
 	events := sessions.NewBook("mbp", "", eventlog.New(10), nil)
 	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(wire.RunbookRun) {}, nil)
@@ -246,6 +255,12 @@ func TestRunbookRunsOfTheDaemon(t *testing.T) {
 		{"runbook status OVERSIRE-12", "One on OVERSIRE-12: Do (step 1 of 1), "},
 		{"runbook stop OVERSIRE-12 --harness claude --session s1", "An agent cannot run runbook.stop."},
 		{"runbook stop OVERSIRE-12", "stopped."},
+		// The cleanup and the fix of a finding are actions of the daemon too (OVERSIRE-1272).
+		{"worktree rm OVERSIRE-13", "OverSire has no loaded item OVERSIRE-13."},
+		{"worktree rm OVERSIRE-13 --dry-run", "OverSire has no loaded item OVERSIRE-13."},
+		{"worktree rm OVERSIRE-13 --harness claude --session s1", "An agent cannot run worktree.remove."},
+		{"verify findings fix vf_none --mode item", "No finding has this id."},
+		{"verify findings fix vf_none --harness claude --session s1", "An agent cannot run finding.fix."},
 	} {
 		out.Reset()
 		got := ""

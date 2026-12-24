@@ -107,6 +107,30 @@ func folderData(b wire.WorktreeBinding) map[string]any {
 	return d
 }
 
+// Known gives the names that are labels of the project. A failed read gives none.
+func (c *Creates) Known(ctx context.Context, project string, names []string) []string {
+	s, err := c.b.Project(project)
+	if err != nil {
+		return nil
+	}
+	t, err := c.b.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return nil
+	}
+	lm, err := Need[provider.LabelManager](c.b, t, "labels")
+	if err != nil {
+		return nil
+	}
+	all, err := lm.Labels(ctx, s.Summary.Ref)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		_, ok := findOption(all, n)
+		return !ok
+	})
+}
+
 // Create makes the item at its tracker and binds its folder. It does all checks before the first write. After the item
 // is there, a failure is not an error: the summary tells it.
 func (c *Creates) Create(ctx context.Context, w server.Who, d NewItem) (Made, error) {

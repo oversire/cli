@@ -65,6 +65,9 @@ type AgentsSettings struct {
 	EnhanceVague  bool   `json:"enhanceVague"`
 	IntakePrompt  string `json:"intakePrompt"`
 	IntakeScratch bool   `json:"intakeScratch"`
+	Cleanup       struct {
+		RunHooks bool `json:"runHooks"` // orca worktree rm --run-hooks
+	} `json:"cleanup"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
