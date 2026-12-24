@@ -43,6 +43,17 @@
       "required": ["project", "updatedAt"],
       "additionalProperties": false
     },
+    "ReadMark": {
+      "description": "Collection read-marks. The id is the item key in upper case.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "Item key, for example OVERSIRE-2.", "type": "string" },
+        "readAt": { "description": "When the user read the item. Absent: not read.", "$ref": "#/$defs/Date" },
+        "lookedAt": { "description": "The last look at the item page.", "$ref": "#/$defs/Date" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
     "QueueTrigger": {
       "description": "Collection queue-triggers. The id is the key.",
       "type": "object",

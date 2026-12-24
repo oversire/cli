@@ -107,7 +107,7 @@ func TestGroupCommands(t *testing.T) {
 		caller, ok := store.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id})
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
 		default:

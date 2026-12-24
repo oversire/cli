@@ -153,7 +153,7 @@ func TestRejectsBadBatches(t *testing.T) {
 		want string
 	}{
 		{"schema", body(with(func(o *wire.StoreOp) { o.Schema = 9 })), "unknown store schema 9"},
-		{"local collection", body(with(func(o *wire.StoreOp) { o.Collection = "queue-lane-state" })), "ops[0]: queue-lane-state does not sync"},
+		{"local collection", body(with(func(o *wire.StoreOp) { o.Collection = "snapshots" })), "ops[0]: snapshots does not sync"},
 		{"hub only", body(with(func(o *wire.StoreOp) { o.Collection = "work-orders" })), "ops[0]: only the hub writes work-orders"},
 		{"bad record", body(wire.StoreOp{Schema: 2, Collection: "suggestions", ID: "s", Op: wire.StorePut, Record: bad, HLC: put.HLC, Device: "mac"}),
 			"ops[0].record.state: not one of open, accepted, dismissed, expired, done, failed"},
@@ -282,6 +282,7 @@ func TestRecordFixturesPass(t *testing.T) {
 		"queue-trigger": "queue-triggers", "ai-output": "ai-outputs", "agent-def": "agents", "agent-account-def": "agent-accounts",
 		"worktree-binding": "worktree-bindings", "rate-card": "rate-cards", "account-pricing": "agent-prices",
 		"queue-autopilot": "queue-autopilot", "queue-autopilot-item": "queue-autopilot-items", "queue-autopilot-global": "queue-autopilot-global",
+		"queue-lane-state": "queue-lane-state", "read-mark": "read-marks",
 	}
 	for kind, collection := range kinds {
 		paths, _ := filepath.Glob(filepath.Join("..", "contract", "fixtures", kind, "*.json"))
@@ -490,8 +491,8 @@ func TestShapeAgentPrices(t *testing.T) {
 	}
 }
 
-// OVERSIRE-1098: the three autopilot collections sync. Each record fixture passes, and the shapes refuse a bad record.
-func TestShapeQueueAutopilot(t *testing.T) {
+// The collections of the queue and the read marks sync. Each record fixture passes, and the shapes refuse a bad record.
+func TestShapeQueueAndReadMarks(t *testing.T) {
 	put := func(collection, id string, record []byte) []byte {
 		op := wire.StoreOp{Schema: 2, Collection: collection, ID: id, Op: wire.StorePut, Record: record, HLC: hlc(1, 0, "mac"), Device: "mac"}
 		b, _ := json.Marshal(map[string]any{"ops": []wire.StoreOp{op}})
@@ -501,6 +502,7 @@ func TestShapeQueueAutopilot(t *testing.T) {
 		{"queue-autopilot", "plane/ocral/b1f0c2d4", "queue-autopilot", "on"},
 		{"queue-autopilot-items", "OVERSIRE-1099", "queue-autopilot-item", "running-ship"},
 		{"queue-autopilot-global", "all", "queue-autopilot-global", "paused"},
+		{"read-marks", "OVERSIRE-1256", "read-mark", "read"},
 	} {
 		ops, err := DecodeOps(put(c.collection, c.id, fixture(t, c.kind, c.name+".json")))
 		if err != nil || len(ops) != 1 || ops[0].Collection != c.collection {
@@ -519,6 +521,8 @@ func TestShapeQueueAutopilot(t *testing.T) {
 		"empty stop":    {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"stopped","stop":""}`, "stop: empty"},
 		"long note":     {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"stopped","note":"` + strings.Repeat("é", 201) + `"}`, "note: not 0 to 200 characters"},
 		"unknown field": {"queue-autopilot-items", "OVERSIRE-1099", `{` + item + `,"state":"running","agent":"claude"}`, "agent: unknown field"},
+		"mark no id":    {"read-marks", "OVERSIRE-1256", `{"readAt":"2026-12-23T09:00:00Z"}`, "id: missing"},
+		"mark bad time": {"read-marks", "OVERSIRE-1256", `{"id":"OVERSIRE-1256","readAt":"today"}`, "readAt: not an ISO 8601 date-time"},
 		"not a sync":    {"queue-autopilot-item", "OVERSIRE-1099", `{` + item + `,"state":"running"}`, "does not sync"},
 	} {
 		if _, err := DecodeOps(put(c.collection, c.id, []byte(c.record))); err == nil || !strings.Contains(err.Error(), c.want) {

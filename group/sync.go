@@ -415,7 +415,16 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 	for i := range cands {
 		cands[i].verify = true
 	}
+	old := fmt.Errorf("%s runs an old oversire. Update it, then make it the home.", machine)
 	base, code, err := s.reach(ctx, m, cands, func(base string) (int, error) {
+		// The copy of an older daemon refuses the newest collections, and one refused op stops it.
+		var info wire.DaemonInfo
+		if c, err := s.peers.do(ctx, http.MethodGet, base+"/v1/whoami", "", nil, &info); err != nil {
+			return c, err
+		}
+		if !slices.Contains(info.Features, wire.FeatureActions) {
+			return http.StatusOK, old
+		}
 		refused := 0
 		for _, token := range s.store.Tokens() {
 			c, err := copier.do(ctx, http.MethodPost, base+"/v1/group/take-home", token, map[string]string{}, &out)
@@ -432,7 +441,7 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 	case base == "":
 		return homeMove{}, fmt.Errorf("%s does not answer. The home does not change.", machine)
 	case errors.As(err, &re) && re.Code == http.StatusNotFound:
-		return homeMove{}, fmt.Errorf("%s runs an old oversire. Update it, then make it the home.", machine)
+		return homeMove{}, old
 	case err != nil:
 		return homeMove{}, err
 	case code != http.StatusOK:
