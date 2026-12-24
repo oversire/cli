@@ -85,6 +85,8 @@ type ChangeAction struct {
 	Type   ChangeActionType `json:"type"`
 	Body   string           `json:"body,omitempty"`
 	Method MergeMethod      `json:"method,omitempty"`
+	// HeadSHA is the head that a merge expects. A merge of another head is refused.
+	HeadSHA string `json:"headSha,omitempty"`
 }
 
 // MarshalJSON writes body also when it is empty for comment and request-changes: the schema needs it.

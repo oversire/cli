@@ -174,6 +174,9 @@ func (h *CodeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeA
 			return provider.Vendor("method", fmt.Sprintf("Unknown merge method %q", a.Method))
 		}
 		method, path, body = http.MethodPut, pull+"/merge", map[string]string{"merge_method": string(a.Method)}
+		if a.HeadSHA != "" {
+			body["sha"] = a.HeadSHA // GitHub answers 409 when the head moved
+		}
 	case wire.ChangeClose:
 		method, path, body = http.MethodPatch, pull, map[string]string{"state": "closed"}
 	default:

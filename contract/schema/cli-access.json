@@ -343,46 +343,6 @@
     },
     {
       "cli": "allowed",
-      "id": "pr.approve",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.close",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.comment",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.deleteBranch",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.merge",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "pr.requestChanges",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
       "id": "project.addLabel",
       "kind": "change"
     },
@@ -470,16 +430,6 @@
       "cli": "humanOnly",
       "id": "queue.start",
       "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "review.mergePR",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "review.openPR",
-      "kind": "change"
     },
     {
       "cli": "allowed",

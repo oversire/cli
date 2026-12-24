@@ -590,6 +590,8 @@ func TestPerform(t *testing.T) {
 			`POST repos/acme/app/issues/7/comments {"body":"hi"}`},
 		"merge": {wire.ChangeAction{Type: wire.ChangeMerge, Method: wire.MethodSquash},
 			`PUT ` + pull + `/merge {"merge_method":"squash"}`},
+		"merge of one head": {wire.ChangeAction{Type: wire.ChangeMerge, Method: wire.MethodSquash, HeadSHA: "9fceb02"},
+			`PUT ` + pull + `/merge {"merge_method":"squash","sha":"9fceb02"}`},
 		"close":                   {wire.ChangeAction{Type: wire.ChangeClose}, `PATCH ` + pull + ` {"state":"closed"}`},
 		"an unknown action":       {wire.ChangeAction{Type: "reopen"}, ""},
 		"a merge with no method":  {wire.ChangeAction{Type: wire.ChangeMerge}, ""},

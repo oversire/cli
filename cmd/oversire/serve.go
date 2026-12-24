@@ -911,6 +911,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}, Events: capt, Bindings: bindings, MergeRows: rows})
 	reviews.Log = c.log
 	srv.Handle(review.NewRoutes(reviews).Routes()...)
+	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, plan: plan, changes: feed.Changes,
+		reviews: reviews, log: c.log}).Actions()...)
 	// launchd kills the process 20 s after the stop signal.
 	c.atStop = func() {
 		if !reviews.Close(15 * time.Second) {

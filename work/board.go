@@ -214,6 +214,17 @@ func (b *Board) Item(key string) (Item, error) {
 	return Item{}, action.NotAllowed("OverSire has no loaded item %s.", key)
 }
 
+// repos gives the tracked repos by name, with no case.
+func (b *Board) repos() []string {
+	c, _ := b.o.Docs.Catalog()
+	var out []string
+	for _, r := range docs.PlanOf(b.o.Settings.Now(), c, nil, func(string) bool { return false }).Repos {
+		out = append(out, r.Path)
+	}
+	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
+	return out
+}
+
 func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
 	var none T
 	p, err := b.o.Vendors.Provider(ctx, account)
@@ -265,13 +276,13 @@ func Need[T any](b *Board, p provider.Provider, what string) (T, error) {
 
 // Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
-// verb makes the id of the row unique with the time.
+// A row with no id gets one: verb makes it unique with the time.
 func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
 	if row != nil {
 		d, at := *row, b.o.Now()
 		d.At, d.Machine = at, b.o.Machine()
 		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person
-		d.ID = fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli())
+		d.ID = cmp.Or(d.ID, fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli()))
 		b.o.Rows.Add("", d)
 	}
 	if len(r.Projects) == 0 && len(r.Repos) == 0 {

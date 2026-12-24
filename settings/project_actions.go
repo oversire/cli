@@ -250,10 +250,7 @@ func (a *ProjectActions) reviewOf(ctx context.Context, p provider.Project) actio
 	root := a.root(p)
 	mode, reason := detect(root)
 	r := wire.ProjectReview{Project: p.Identifier, Mode: cmp.Or(s.Mode, "auto"), Detected: reason, Root: root,
-		Repos: repos(ctx, root, s.Bases), Merge: cmp.Or(s.Merge, "squash"), ShipMerges: true, Cleanup: true}
-	if ship := cmp.Or(s.ShipMerges, s.LandMerges); ship != nil {
-		r.ShipMerges = *ship
-	}
+		Repos: repos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
 	if s.Cleanup != nil {
 		r.Cleanup = *s.Cleanup
 	}
