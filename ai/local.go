@@ -36,19 +36,17 @@ type Limits interface {
 }
 
 // noTools gives the arguments that turn the tools of a CLI off. Only a CLI in this table can run a job.
-// A CLI that fails the live test (live_test.go) leaves the table.
+// A CLI is in the table only after a pass of the live test (live_test.go). pi has no pass yet.
 func noTools(harness string) (args []string, ok bool) {
 	switch agentwire.Harness(harness) {
 	case agentwire.Claude:
 		return []string{"--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"}, true
-	case agentwire.Pi:
-		return []string{"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-context-files"}, true
 	}
 	return nil, false
 }
 
 func notPermitted(harness string) string {
-	return harness + " cannot run with its tools off. Choose claude or pi, or set an API key."
+	return harness + " cannot run with its tools off. Choose claude, or set an API key."
 }
 
 // childEnv empties each variable that a job does not need. agent-wire gives the child the environment of the
@@ -61,8 +59,6 @@ func childEnv(harness string, environ []string) map[string]string {
 	switch agentwire.Harness(harness) {
 	case agentwire.Claude:
 		prefixes = append(prefixes, "ANTHROPIC_", "CLAUDE_")
-	case agentwire.Pi:
-		prefixes = append(prefixes, "PI_")
 	}
 	env := map[string]string{}
 	for _, kv := range environ {

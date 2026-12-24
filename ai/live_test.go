@@ -20,7 +20,7 @@ func TestLiveNoTools(t *testing.T) {
 	if os.Getenv("OVERSIRE_LIVE") != "1" {
 		t.Skip("set OVERSIRE_LIVE=1 to run a real harness")
 	}
-	for _, h := range []agentwire.Harness{agentwire.Claude, agentwire.Pi} {
+	for _, h := range []agentwire.Harness{agentwire.Claude} {
 		t.Run(string(h), func(t *testing.T) {
 			dir := t.TempDir()
 			secret, target := filepath.Join(dir, "secret.txt"), filepath.Join(dir, "target")

@@ -223,7 +223,7 @@ func (c *Client) engine(ctx context.Context, id string, cfg settings.EngineSetti
 	switch id {
 	case engineCLI:
 		if cfg.CLIHarness == "" {
-			return nil, "", notReady("No agent CLI is set. Choose claude or pi.")
+			return nil, "", notReady("No agent CLI is set. Choose claude.")
 		}
 		if _, ok := noTools(cfg.CLIHarness); !ok {
 			return nil, "", notReady(notPermitted(cfg.CLIHarness))

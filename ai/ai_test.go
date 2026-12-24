@@ -249,7 +249,7 @@ func TestRun(t *testing.T) {
 		}, by: "local-cli", starts: 4, waits: 1},
 		{name: "a CLI that is not permitted, then the key", engine: with(cliFirst, "cliHarness", "codex"), by: "api-key", calls: 2},
 		{name: "a CLI that is not permitted, with wait", engine: with(cliFirst, "cliHarness", "codex", "fallback", "wait"),
-			err: "codex cannot run with its tools off. Choose claude or pi, or set an API key."},
+			err: "codex cannot run with its tools off. Choose claude, or set an API key."},
 		{name: "plan window at the limit", engine: with(cliFirst, "fallback", "wait"), set: func(e *env) {
 			e.o.Limits = full
 			e.c = ai.New(e.o)
@@ -321,16 +321,15 @@ func TestKeyRequest(t *testing.T) {
 	}
 }
 
-// Only claude and pi start, each with its tools off and with a small environment.
+// Only claude starts, with its tools off and with a small environment.
 func TestLocalJob(t *testing.T) {
 	for name, v := range map[string]string{"AWS_SECRET_ACCESS_KEY": "aws", "GH_TOKEN": "gh", "ANTHROPIC_API_KEY": "sk", "PI_CONFIG": "pi", "LC_ALL": "C"} {
 		t.Setenv(name, v)
 	}
 	args := map[agentwire.Harness]string{
 		agentwire.Claude: "--tools  --setting-sources  --strict-mcp-config --disable-slash-commands",
-		agentwire.Pi:     "--no-tools --no-extensions --no-mcp --no-skills --no-context-files",
 	}
-	logins := map[agentwire.Harness]string{agentwire.Claude: "ANTHROPIC_API_KEY", agentwire.Pi: "PI_CONFIG"}
+	logins := map[agentwire.Harness]string{agentwire.Claude: "ANTHROPIC_API_KEY"}
 	for _, h := range agentwire.Harnesses() {
 		t.Run(string(h), func(t *testing.T) {
 			e := newEnv(t, with(cliFirst, "cliHarness", string(h), "fallback", "wait", "cliModel", "small"))

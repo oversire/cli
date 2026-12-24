@@ -392,7 +392,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
 | `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
 | `oversire ai status [--json]` | Show the AI engine of the home daemon: which engine is on, why one waits, and the tasks and tokens of today. |
-| `oversire ai clis [--refresh] [--json]` | List the agent CLIs of the home machine. Only Claude Code and Pi can do a short AI job: they run with their tools off. |
+| `oversire ai clis [--refresh] [--json]` | List the agent CLIs of the home machine. Only Claude Code can do a short AI job: it runs with its tools off. |
 | `oversire ai test [--engine api-key\|local-cli] [--json]` | Send a short call to an AI engine. A pass turns the engine on and tells the daemon to trust the address of the AI service. A person only. |
 | `oversire ai key set` and `oversire ai key rm` `[--json]` | Keep or delete the API key of the AI service on this machine. `set` reads the key from stdin, never from an argument. A person only. |
 | `oversire cloud status [--json]` | Show the OverSire Cloud state that the home machine holds: on or off, the connection, the hub health and devices, and the state sync. It does not call the cloud. It runs on the home machine. |
