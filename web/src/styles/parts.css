@@ -73,6 +73,314 @@ kbd {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 
+/* Forms */
+.fld {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.fld > label {
+  font-size: 12px;
+  font-weight: 500;
+}
+.inp,
+.sel,
+.ta {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.inp,
+.sel {
+  height: 32px;
+  padding: 0 10px;
+}
+.ta {
+  min-height: 110px;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.inp::placeholder,
+.ta::placeholder {
+  color: var(--mute);
+}
+.inp:focus-visible,
+.sel:focus-visible,
+.ta:focus-visible {
+  outline-offset: 0;
+}
+[aria-invalid="true"] {
+  border-color: var(--ver);
+  box-shadow: inset 0 0 0 1px var(--ver);
+}
+.ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.ck,
+.sw,
+.opt input {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+}
+.ck {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--edge);
+  border-radius: 5px;
+}
+.ck:checked {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.ck:checked::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border: solid var(--panel);
+  border-width: 0 0 1.75px 1.75px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.sw {
+  position: relative;
+  width: 32px;
+  height: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--edge);
+}
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--panel);
+  transition: left 0.15s;
+}
+.sw:checked {
+  background: var(--ink);
+}
+.sw:checked::after {
+  left: 15px;
+}
+.seg,
+.chips,
+.opts {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.seg {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.seg label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mute);
+  cursor: pointer;
+}
+.seg input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.seg label:has(:checked) {
+  background: var(--raise);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.seg label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mute);
+  background: var(--soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip:hover {
+  color: var(--ink);
+}
+.chip[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+.opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--soft);
+  cursor: pointer;
+}
+.opt:hover,
+.opt:has(:checked) {
+  background: var(--sel);
+}
+.opt:has(:checked) {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.opt:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.opt input {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--edge);
+  border-radius: 8px;
+}
+.opt input:checked {
+  border: 5px solid var(--ink);
+}
+.opt input:focus-visible {
+  outline: none;
+}
+.opt b,
+.opt b + span {
+  display: block;
+}
+
+/* Small marks */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font: 500 11px / 1 var(--mono);
+  color: var(--mute);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  white-space: nowrap;
+}
+.ava {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  font: 600 9px / 1 var(--sans);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.pj img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.box {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--sel);
+}
+.bar > i {
+  height: 100%;
+  border-radius: 1px;
+  background: var(--c, var(--ink));
+}
+.slots {
+  display: inline-flex;
+  gap: 3px;
+}
+.slots i {
+  width: 16px;
+  height: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+.slots i.on {
+  border-color: var(--sky);
+  background: var(--sky);
+}
+.lane {
+  position: relative;
+  height: 8px;
+}
+.lane i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+}
+.lane i.work {
+  background: var(--sky);
+}
+.lane i.wait {
+  background: repeating-linear-gradient(135deg, var(--org) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1.5px var(--org);
+}
+.lane.end i.work {
+  background: var(--edge);
+}
+.lane i.other {
+  top: 3px;
+  bottom: 3px;
+  border-radius: 1px;
+  background: var(--edge);
+}
+
 /* Rows: no box and no line. The link of a row covers the row. */
 .sec {
   display: flex;
@@ -361,6 +669,30 @@ dialog[open] {
   .tab {
     height: 44px;
     min-width: 44px;
+  }
+  .inp,
+  .sel {
+    height: 44px;
+  }
+  .inp,
+  .sel,
+  .ta {
+    font-size: 16px;
+  }
+  .ctl {
+    min-height: 44px;
+  }
+  .seg label,
+  .chip {
+    height: 44px;
+  }
+  .chip {
+    border-radius: 22px;
+  }
+  .row > .ck::before {
+    content: "";
+    position: absolute;
+    inset: -14px;
   }
   .mi {
     height: 44px;
