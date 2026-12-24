@@ -56,6 +56,14 @@ type ArtifactRow struct {
 // ArtifactsPage is the answer of GET /v1/artifacts.
 type ArtifactsPage struct {
 	Artifacts []ArtifactRow `json:"artifacts"`
+	// Machines are the machines of an ?all=1 list.
+	Machines []ArtifactsMachine `json:"machines,omitempty"`
+}
+
+// ArtifactsMachine is one machine of an ?all=1 list. Error says why it gave no rows.
+type ArtifactsMachine struct {
+	Machine string `json:"machine"`
+	Error   string `json:"error,omitempty"`
 }
 
 // ArtifactVersion is one stored version of an artifact. Local is the This Mac link of that version.

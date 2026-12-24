@@ -286,13 +286,16 @@ Usage:
   oversire artifact put [<id|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to T] [--json]
                                                        store the folder as a new version of an artifact and publish it; with no folder, save the draft
   oversire artifact snapshot <id|name> [--json]        save the newest state of the draft as a version with the label snapshot
-  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--json]
-                                                       list the newest artifacts; a filter or an id or name narrows the rows
+  oversire artifact ls [<id|name>] [--ticket KEY] [--project P] [--state S] [--limit N] [--all] [--machine M] [--json]
+                                                       list the newest artifacts; a filter or an id or name narrows the rows;
+                                                       on the home, --all adds the artifacts of the other machines
   oversire artifact open <id|name> [--local|--live]   open the published copy, or the This Mac link (--live is an alias of --local)
-  oversire artifact publish <id|name> [--json]        publish the latest version again to its target
-  oversire artifact move --project P --to T [--json]
+  oversire artifact publish <id|name> [--machine M] [--json]
+                                                       publish the latest version again to its target
+  oversire artifact move --project P --to T [--machine M] [--json]
                                                        move each artifact of a project to another target
-  oversire artifact move <id|name> --to T [--json]    move one artifact to another target
+  oversire artifact move <id|name> --to T [--machine M] [--json]
+                                                       move one artifact to another target
   oversire artifact link <id|name> --claude S --version V [--account A] [--bundle] [--json]
                                                        report the publish that the agent made on claude.ai
   oversire artifact pending [--json]                  list the artifacts that wait for this Claude session
@@ -300,15 +303,17 @@ Usage:
                                                        import a Claude page into an artifact
   oversire artifact export <id|name> [--format pdf|png|html|md|docx] [--version N|--draft] [--board PATH] [--paper letter|a4] [-o FILE] [--json]
                                                        save the artifact as a file; the default format is the first of its kind (pdf)
-  oversire artifact shared <id|name> [--json]         mark the Claude page as shared (a person confirms the share in claude.ai)
-  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--json]
+  oversire artifact shared <id|name> [--machine M] [--json]
+                                                       mark the Claude page as shared (a person confirms the share in claude.ai)
+  oversire artifact share new <id|name> [--version N] [--label L] [--reuse] [--machine M] [--json]
                                                        make a tailnet share link of the artifact (read-only); print the link
-  oversire artifact share ls <id|name> [--json]       list the share links of the artifact, with the revoked ones
-  oversire artifact share revoke <id|name> <share> [--json]
+  oversire artifact share ls <id|name> [--machine M] [--json]
+                                                       list the share links of the artifact, with the revoked ones
+  oversire artifact share revoke <id|name> <share> [--machine M] [--json]
                                                        revoke a share link; the link stops at the next load
   oversire artifact tickets <id|name> [--add KEY]... [--remove KEY]... [--json]
                                                        link an artifact to tickets, or remove the links
-  oversire artifact session <id|name> [--here | --set S | --clear] [--json]
+  oversire artifact session <id|name> [--here | --set S | --clear] [--machine M] [--json]
                                                        show the link of the artifact to an agent session, or change it
   oversire artifact comment ls <id|name> [--state pending|open|addressed|resolved] [--version N] [--in vN] [--json]
                                                        list the comment threads of an artifact with their replies, and where each anchor is in a newer version

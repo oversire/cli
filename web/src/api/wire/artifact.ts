@@ -326,8 +326,14 @@ export type ArtifactVersion = {
   tier: ArtifactTier
 }
 
+export type ArtifactsMachine = {
+  error?: string
+  machine: string
+}
+
 export type ArtifactsPage = {
   artifacts: ArtifactRow[]
+  machines?: ArtifactsMachine[]
 }
 
 export type Key = string
