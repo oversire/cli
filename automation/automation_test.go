@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/automation"
+	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -125,11 +126,25 @@ func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, er
 	return nil, nil
 }
 
-// tracker is the fake tracker. fail is the answer of each status write.
+// tracker is the fake tracker with a review status. fail is the answer of each status write.
 type tracker struct {
 	*providertest.FakeTracker
 	fail   error
-	writes int
+	writes int // of items and epics
+	blocks int // the writes that changed a block
+}
+
+func (t *tracker) Statuses(ctx context.Context, p wire.ProjectRef) ([]provider.StatusOption, error) {
+	list, err := t.FakeTracker.Statuses(ctx, p)
+	return append(list, provider.StatusOption{ID: "review", Name: "In Review", Group: "started"}), err
+}
+
+func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (bool, error) {
+	changed, err := t.FakeTracker.SetBlock(ctx, i, markdown)
+	if changed {
+		t.blocks++
+	}
+	return changed, err
 }
 
 func (t *tracker) Update(ctx context.Context, i wire.ItemRef, p wire.ItemPatch) error {
@@ -161,6 +176,10 @@ type rig struct {
 	now       time.Time
 	since     time.Time
 	owns      bool
+	oplog     *store.OpLog
+	vendor    *vendors
+	bindings  *binding.Index
+	binds     *binding.Binder
 }
 
 // newRig has the fake project. FAKE-1 is in progress and has the open sub-item FAKE-3.
@@ -176,6 +195,7 @@ func newRig(t *testing.T) *rig {
 	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
+	r.oplog = oplog
 	r.settings, err = settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noSettingsRows{}})
 	r.must(err)
 	r.f = &tracker{FakeTracker: providertest.NewFakeTracker()}
@@ -188,7 +208,8 @@ func newRig(t *testing.T) *rig {
 	r.must(err)
 	r.docs = docs.New(docs.Config{Store: m, Now: clock})
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
-	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: r.settings, Store: oplog, Rows: r.writer,
+	r.vendor = &vendors{r.f}
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: r.vendor, Settings: r.settings, Store: oplog, Rows: r.writer,
 		Machine: func() string { return "mbp" }, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
@@ -245,6 +266,11 @@ func (r *rig) appFile(name, body string, age time.Duration) {
 	r.must(os.WriteFile(path, []byte(body), 0o600))
 	at := time.Now().Add(-age)
 	r.must(os.Chtimes(path, at, at))
+}
+
+// lose removes a memory file, as on a new home.
+func (r *rig) lose(name string) error {
+	return os.Remove(filepath.Join(r.data, "automation", name+".json"))
 }
 
 func (r *rig) memory(name string) string {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oversire/cli/config"
@@ -21,6 +22,7 @@ import (
 
 // Memory keeps what each job did, one file for each job.
 type Memory struct {
+	mu  sync.Mutex // for a file of two jobs
 	dir string
 	old *store.Adopter // the files of the app
 }

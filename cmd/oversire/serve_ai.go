@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/group"
@@ -160,29 +162,62 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.
 	return aijobs.NewRunner(o, d.explain, aijobs.NewDigest(o, facts), findings), status
 }
 
-// links gives the words of the pull request and of the CI of an item: the latest run of each workflow.
-func (d jobsServe) links(key string) (pr, ci string) {
+// itemWork gives for each item its pull requests and the latest run of each workflow, newest first.
+func (d jobsServe) itemWork() map[string]automation.WorkState {
 	plan := d.plan()
-	pr, ci = "none", "none"
-	latest := map[string]wire.CIRun{}
+	out := map[string]automation.WorkState{}
+	latest := map[[3]string]wire.CIRun{} // by item, repo and workflow
 	for _, repo := range plan.Repos {
 		links := plan.Links
 		list, _ := d.feed.Changes(repo.Path)
 		links.Changes = map[string][]provider.ChangeRequest{repo.Path: list}
 		for _, c := range list {
-			if pr == "none" && links.OfChange(repo.Path, c) == key {
-				pr = fmt.Sprintf("#%d %s", c.Number, strings.ToLower(c.State))
-			}
+			key := links.OfChange(repo.Path, c)
+			w := out[key]
+			w.PRs = append(w.PRs, automation.PullRequest{Repo: repo.Path, ChangeRequest: c})
+			out[key] = w
 		}
 		runs, _ := d.feed.Runs(repo.Path)
 		for _, r := range runs {
-			id := repo.Path + "|" + cmp.Or(r.WorkflowName, r.Name)
-			if links.OfRun(repo.Path, r) == key && r.CreatedAt >= latest[id].CreatedAt {
+			id := [3]string{links.OfRun(repo.Path, r), repo.Path, cmp.Or(r.WorkflowName, r.Name)}
+			if r.CreatedAt >= latest[id].CreatedAt {
 				latest[id] = r
 			}
 		}
 	}
-	for _, r := range latest {
+	for id, r := range latest {
+		w := out[id[0]]
+		w.Runs = append(w.Runs, r)
+		out[id[0]] = w
+	}
+	delete(out, "") // no item
+	for _, w := range out {
+		slices.SortFunc(w.Runs, func(a, b wire.CIRun) int {
+			return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(a.URL, b.URL))
+		})
+	}
+	return out
+}
+
+// work gives the items with a session, with their runs and pull requests.
+func (d jobsServe) work() map[string]automation.WorkState {
+	items, out := d.itemWork(), map[string]automation.WorkState{}
+	for key, s := range automation.SessionsByItem(d.sessions.all()) {
+		w := items[key]
+		w.Session = &s
+		out[key] = w
+	}
+	return out
+}
+
+// links gives the words of the pull request and of the CI of an item.
+func (d jobsServe) links(key string) (pr, ci string) {
+	w := d.itemWork()[key]
+	pr, ci = "none", "none"
+	if len(w.PRs) > 0 {
+		pr = fmt.Sprintf("#%d %s", w.PRs[0].Number, strings.ToLower(w.PRs[0].State))
+	}
+	for _, r := range w.Runs {
 		switch {
 		case r.Status != "completed":
 			return pr, "Running"

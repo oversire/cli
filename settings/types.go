@@ -64,19 +64,31 @@ type AgentsSettings struct {
 	CI           CIRights `json:"ci"`
 	PR           PRRights `json:"pr"`
 	// Enhance of intake items (OVERSIRE-1287).
-	EnhanceVague  bool   `json:"enhanceVague"`
-	IntakePrompt  string `json:"intakePrompt"`
-	IntakeScratch bool   `json:"intakeScratch"`
+	EnhanceVague  bool              `json:"enhanceVague"`
+	IntakePrompt  string            `json:"intakePrompt"`
+	IntakeScratch bool              `json:"intakeScratch"`
+	WriteBack     WriteBackSettings `json:"writeBack"`
+}
+
+// WriteBackSettings holds the switches of the write-back to the tracker.
+type WriteBackSettings struct {
+	Enabled        bool `json:"enabled"`
+	Links          bool `json:"links"`
+	Labels         bool `json:"labels"`
+	Block          bool `json:"block"`
+	MoveToReview   bool `json:"moveToReview"`
+	SessionComment bool `json:"sessionComment"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
 type AIJobsSettings struct {
-	CIExplain   bool `json:"ciExplain"`
-	Flaky       bool `json:"flaky"` // run a new failure of a flaky workflow one time again
-	Digest      bool `json:"digest"`
-	DigestHour  int  `json:"digestHour"`
-	AgentChecks bool `json:"agentChecks"`
-	IntakeAgent bool `json:"intakeAgent"` // the Enhance agent is on
+	CIExplain      bool `json:"ciExplain"`
+	Flaky          bool `json:"flaky"` // run a new failure of a flaky workflow one time again
+	Digest         bool `json:"digest"`
+	DigestHour     int  `json:"digestHour"`
+	AgentChecks    bool `json:"agentChecks"`
+	IntakeAgent    bool `json:"intakeAgent"` // the Enhance agent is on
+	SessionSummary bool `json:"sessionSummary"`
 }
 
 type CIRights struct {

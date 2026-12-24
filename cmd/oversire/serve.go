@@ -345,7 +345,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
 	var enhancer *enhance.Enhance
-	var folders *folderJob
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -358,7 +357,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
 			func(ctx context.Context) error { return enhancer.Run(ctx) },
-			func(ctx context.Context) error { return folders.Run(ctx) },
 			func(ctx context.Context) error { return auto.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
@@ -502,7 +500,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		board.Changed()
 		srv.Notify(false, m)
 		ciIndex.Wake()
-		folders.Kick()
 		auto.Wake()
 		select {
 		case polled <- struct{}{}:
@@ -570,7 +567,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
-	folders = newFolderJob(binder, board, store, c.log)
 	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
@@ -831,6 +827,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
 			rerun:   ops.Rerun,
+
+			work:     jobsRead.work,
+			web:      web.Get,
+			sessions: jobsRead.sessions.all,
+			history:  jobsRead.sessions.history,
+			ai:       jobOptions.AI,
+			group:    store,
+			bindings: bindings,
+			binder:   binder,
 		})
 	srv.Handle(memory.Routes()...)
 	syncer.WithHomeTaker(memory)

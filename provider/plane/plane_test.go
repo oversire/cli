@@ -81,6 +81,7 @@ type tracker interface {
 	provider.IntakeCreator
 	provider.AttachmentUploader
 	provider.WebhookManager
+	provider.BlockWriter
 }
 
 func build(t *testing.T, a provider.Account, e provider.Env) tracker {
