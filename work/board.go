@@ -113,6 +113,12 @@ func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
 	return Snap{ProjectSnapshot: s, categories: set.Project(s.Summary.Identifier).Categories}
 }
 
+// Finished tells that the item is closed, and all its sub-items at all levels are closed.
+func (b *Board) Finished(i Item) bool {
+	s := withCategories(i.Project, b.o.Settings.Now())
+	return s.finished(i.Item, s.OpenBelow())
+}
+
 // Category gives the category of the status of an item, with the categories of the user.
 func (b *Board) Category(i Item) provider.StatusCategory {
 	return withCategories(i.Project, b.o.Settings.Now()).group(i.Item.StatusOptionID)

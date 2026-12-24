@@ -9,10 +9,9 @@ import (
 	"github.com/oversire/cli/action"
 )
 
-// Actions are the starts of sessions. Only a person starts one.
+// Actions are the starts of sessions and the talk to them.
 func (d *Desk) Actions() []action.Spec {
-	arg := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
-	return []action.Spec{
+	return append([]action.Spec{
 		{ID: "session.start", Title: "Start session", Kind: action.Outward, Command: "session start", HumanOnly: true, Run: d.start,
 			Help: "Starts a coding agent session for the item on the sessions machine. `in` tab (the default of the project) opens a pane of the " +
 				"tab of its epic in the main workspace, `in` workspace opens an own Orca workspace. `root` is the workspace path; without it the " +
@@ -33,7 +32,11 @@ func (d *Desk) Actions() []action.Spec {
 				{Name: "keys", Type: action.Strings, Help: "The item keys, 1 to 20, in the order of the plan. They belong to one project.", Required: true},
 				arg("why", "One sentence in the prompt, for example why the items are one chain."),
 			}},
-	}
+	}, d.talk()...)
+}
+
+func arg(name, help string) action.Arg {
+	return action.Arg{Name: name, Type: action.String, Help: help}
 }
 
 func (d *Desk) start(ctx context.Context, c action.Call) (action.Answer, error) {

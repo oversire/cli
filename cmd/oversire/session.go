@@ -48,9 +48,9 @@ const sessionUsage = `usage:
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
-ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
-start and plan need no app: the daemon starts the session. send, reveal, history, tail and result are app actions: the app
-on this Mac runs them. start, send and plan run only when a human runs the command.
+ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
+start, plan, send, reveal, history and tail need no app: the daemon runs them. result is an app action: the app on
+this Mac runs it. start, send and plan run only when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
 session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
@@ -195,7 +195,7 @@ func (c *cli) sessionClient() (sessionClient, error) {
 	return sessionClient{d}, err
 }
 
-// sessionLs lists the sessions of the daemon. For another machine it asks the app, which holds the group sessions.
+// sessionLs lists the sessions of the daemon. For another machine it runs session.list, which reads the group.
 func (c *cli) sessionLs(ctx context.Context, args []string) error {
 	fs := sessionFlags("ls")
 	machine := fs.String("machine", "", "the machine to list; the default is this machine")
@@ -261,7 +261,7 @@ func sessionState(s wire.DaemonSession) string {
 	return string(s.State)
 }
 
-// sessionLsRemote lists the sessions of another machine of the group from the app.
+// sessionLsRemote lists the sessions of another machine of the group with session.list.
 func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) error {
 	f := c.newAppFlags("session ls")
 	*f.json = asJSON
@@ -622,7 +622,7 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 	return nil
 }
 
-// sessionApp runs the session actions of the app that take an item key: start, send, reveal, history and tail.
+// sessionApp runs the session actions that take an item key: start, send, reveal, history and tail.
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	f := c.newAppFlags("session " + sub)
 	var root, agent, model string

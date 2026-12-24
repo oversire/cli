@@ -36,11 +36,11 @@ A runbook file is JSON: {"name", "steps": [{"name", "agent", "prompt", "pauseBef
 A patch file is a JSON array of ops. Run oversire runbook show ID to see the format and the agent names.
 fix takes --step STEP, with --pick N for the second fix, or --all for the first fix of each problem. Run oversire runbook check ID to see the fixes.
 retry and skip take the current step when you give no --step. - reads the file from stdin.
-The daemon runs the runbook commands. The app on this Mac still runs start, status, approve, pause, resume, stop, retry and skip.
+The daemon runs the runbook commands, with no app. stop also stops the session of the live step.
 The daemon keeps 20 changes for undo, and a restart drops them. Only a human runs rm, start and stop.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// runbookActions maps a command to its app action.
+// runbookActions maps a command to its action.
 var runbookActions = map[string]string{
 	"ls": "runbook.list", "show": "runbook.get", "check": "runbook.validate", "create": "runbook.create",
 	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "fix": "runbook.fix", "rm": "runbook.delete",

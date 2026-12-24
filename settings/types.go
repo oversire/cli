@@ -72,6 +72,9 @@ type AgentsSettings struct {
 	StartLabel string            `json:"startLabel"`
 	BotUser    string            `json:"botUser"`
 	WriteBack  WriteBackSettings `json:"writeBack"`
+	Cleanup    struct {
+		RunHooks bool `json:"runHooks"` // orca worktree rm --run-hooks
+	} `json:"cleanup"`
 }
 
 // WriteBackSettings holds the switches of the write-back to the tracker.

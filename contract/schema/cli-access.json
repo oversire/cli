@@ -101,11 +101,6 @@
       "reason": "copy of `conduct stop`"
     },
     {
-      "cli": "humanOnly",
-      "id": "finding.fix",
-      "kind": "outward"
-    },
-    {
       "cli": "excluded",
       "id": "finding.get",
       "kind": "read",
@@ -159,11 +154,6 @@
       "reason": "copy of `group remove`"
     },
     {
-      "cli": "allowed",
-      "id": "machine.sessions",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "machine.setHome",
       "kind": "settings",
@@ -171,22 +161,7 @@
     },
     {
       "cli": "allowed",
-      "id": "order.get",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "order.start",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
       "id": "question.answer",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "question.answerRemote",
       "kind": "change"
     },
     {
@@ -197,88 +172,6 @@
     {
       "cli": "allowed",
       "id": "question.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.approve",
-      "kind": "change"
-    },
-    {
-      "cli": "excluded",
-      "id": "runbook.markDone",
-      "kind": "change",
-      "reason": "copy of `step done`"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.pause",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.resume",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.retry",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.skip",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.start",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.status",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.stop",
-      "kind": "outward"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.ask",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.history",
-      "kind": "read"
-    },
-    {
-      "cli": "excluded",
-      "id": "session.list",
-      "kind": "read",
-      "reason": "copy of `session ls`"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.read",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.reveal",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.send",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.tail",
       "kind": "read"
     },
     {
@@ -310,11 +203,6 @@
       "cli": "allowed",
       "id": "work.context",
       "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "worktree.remove",
-      "kind": "outward"
     }
   ],
   "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1. thisMac marks an action that a daemon with no app keeps on its Mac (OVERSIRE-1027).",

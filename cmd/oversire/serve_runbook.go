@@ -13,8 +13,8 @@ import (
 )
 
 // openRunbooks makes the runbook definitions of the home, and their actions with those of the project settings
-// (OVERSIRE-1277). engine gives the runs of this machine and lanes the queue: both exist after the start of serve.
-func openRunbooks(ctx context.Context, book *settings.Book, src settings.ProjectSources, shared *agents.Catalog, engine func() *runbook.Engine,
+// (OVERSIRE-1277). inUse reads the runs of the group and lanes the queue: both work after the start of serve.
+func openRunbooks(ctx context.Context, book *settings.Book, src settings.ProjectSources, shared *agents.Catalog, inUse func(ctx context.Context, id string) error,
 	lanes func() ([]wire.QueueLane, error), machine string, rows settings.Rows) (*runbook.Definitions, []action.Spec) {
 	projects := settings.NewProjectActions(book, src)
 	var books *runbook.Definitions
@@ -24,11 +24,9 @@ func openRunbooks(ctx context.Context, book *settings.Book, src settings.Project
 			_, err := shared.Put(d, who)
 			return err
 		},
-		InUse: func(_ context.Context, id string) error {
-			for _, r := range engine().List("") {
-				if r.State.Open() && r.Runbook.ID == id {
-					return fmt.Errorf("%s has an open run of %s. Stop the run first.", r.Item.Key, r.Runbook.Name)
-				}
+		InUse: func(ctx context.Context, id string) error {
+			if err := inUse(ctx, id); err != nil {
+				return err
 			}
 			all, err := lanes()
 			if err != nil {

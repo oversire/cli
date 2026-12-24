@@ -40,6 +40,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/enhance"
@@ -113,6 +114,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
 	var runbookBooks *runbook.Definitions
+	var runs *runbook.Runs
 	places := events.NewResolver(rows, func(run string) string {
 		if runbooks == nil {
 			return ""
@@ -571,7 +573,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
-	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
+	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
 			return b, nil
@@ -701,7 +703,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(cat.Actions()...)
 	var projectActions []action.Spec
 	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
-		func() *runbook.Engine { return runbooks }, func() ([]wire.QueueLane, error) { return works.Lanes() }, cfg.Machine(), capt)
+		func(ctx context.Context, id string) error { return runs.InUse(ctx, id) },
+		func() ([]wire.QueueLane, error) { return works.Lanes() }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
 	queueOptions := queue.Options{Board: board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
 		Books: runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: c.log,
@@ -715,6 +718,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	works = openQueue(queueOptions)
 	acts.Add(openAutopilot(works, queueOptions, rows, cfg.Machine()).Actions()...)
 	acts.Add(works.Actions()...)
+	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
+	runs = runbook.NewRuns(store, starter, runbookBooks)
+	acts.Add(runs.Actions()...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
@@ -893,7 +899,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
-	srv.Handle(runbook.NewRoutes(runbooks).Routes()...)
+	srv.Handle(runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
@@ -1016,7 +1022,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return roots
 	}
 	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
-	srv.Handle(binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now).Routes()...)
+	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
+	srv.Handle(scanner.Routes()...)
+	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
+		Runs: runs, Group: store, Cmds: c.cmds, ItemOf: itemOf, Log: c.log}).Actions()...)
 
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
 	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
@@ -1040,7 +1049,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	findingRunner.Log = c.log
 	// Only the runs of this daemon are known. A fix run on another machine gets the 14-day rule.
 	findings.RunEnds = runbooks
-	srv.Handle(finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify).Routes()...)
+	findingRoutes := finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify)
+	srv.Handle(findingRoutes.Routes()...)
+	acts.Add(findingFixer(finding.FixOptions{Findings: findingRoutes, Settings: prefs.book}, acts,
+		work.NewCreates(board, binder), starter, runbookBooks).Actions()...)
 
 	drain := func(ctx context.Context) error {
 		t := time.NewTicker(spoolInterval)

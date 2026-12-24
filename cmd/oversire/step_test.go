@@ -72,7 +72,7 @@ func stepDaemon(t *testing.T, c *cli) (base string, frames <-chan wire.RunbookRu
 	engine := runbook.NewEngine(runbook.NewStore(filepath.Join(t.TempDir(), "runbooks")), &bookLauncher{book: book}, onePicker{}, book, "mbp",
 		func(r wire.RunbookRun) { srv.Notify(false, map[string]any{"type": "runbookRun", "run": r}) }, nil)
 	engine.Log = c.log
-	srv.Handle(runbook.NewRoutes(engine).Routes()...)
+	srv.Handle(runbook.NewRoutes(engine, func() string { return "" }).Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()

@@ -99,6 +99,12 @@ func (e notAllowed) Error() string { return string(e) }
 // NotAllowed gives the error of a call that did not run. Each other error of an action gives the status failed.
 func NotAllowed(format string, a ...any) error { return notAllowed(fmt.Sprintf(format, a...)) }
 
+// Refused tells if err is the error of a call that did not run.
+func Refused(err error) bool {
+	_, ok := errors.AsType[notAllowed](err)
+	return ok
+}
+
 // Set changes a field of a record when a call gives a value.
 func Set[T any](field, given *T) {
 	if given != nil {
@@ -314,7 +320,7 @@ func result(id string, a Answer, err error) wire.AppCallResult {
 	}
 	if err != nil {
 		res.Status, res.Summary = wire.AppCallFailed, err.Error()
-		if _, ok := errors.AsType[notAllowed](err); ok {
+		if Refused(err) {
 			res.Status = wire.AppCallNotAllowed
 		}
 	}

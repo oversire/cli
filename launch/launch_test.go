@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -49,11 +50,31 @@ type daemon struct {
 	live   []wire.DaemonSession
 	old    bool // it refuses an order of home
 	url    string
+	calls  []string // what a talk did on the machine
+	runs   []wire.RunbookRun
+	screen bool // it can show a terminal
+}
+
+func (d *daemon) did(format string, a ...any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, fmt.Sprintf(format, a...))
 }
 
 func (d *daemon) Has(id string) bool { return id == "oversire" }
 
 func (d *daemon) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult, error) {
+	switch p := o.Payload.(type) {
+	case wire.SendPayload:
+		d.did("send %s %s", p.Session.ID, p.Text)
+		return &wire.WorkOrderResult{}, nil
+	case wire.ReadPayload:
+		d.did("read %s %d", p.Session.ID, p.Lines)
+		return &wire.WorkOrderResult{Lines: []string{"$ go test", "ok"}}, nil
+	case wire.HistoryPayload:
+		d.did("history %s", p.Session.ID)
+		return &wire.WorkOrderResult{Digest: &wire.SessionDigest{Turns: 3}}, nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.starts = append(d.starts, o.Payload.(wire.LaunchRequest))
@@ -116,6 +137,7 @@ func serve(t *testing.T, machine string, caller server.Caller) *daemon {
 	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: d.live})
 	})
+	d.talk(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	d.url = srv.URL
@@ -235,7 +257,7 @@ func newRig(t *testing.T) *rig {
 	board := work.NewBoard(work.Options{Docs: d, Settings: r.set, Rows: r.writer, Machine: device, Now: clock})
 	binder := binding.NewBinder(binding.Options{Index: index, Settings: r.set, Now: clock, Records: r.bindings,
 		Rows: func(context.Context, server.Who, wire.EventDraft) error { return nil }})
-	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Group: machines, Links: r.links,
+	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Agents: catalog, Binder: binder, Bindings: index, Group: machines, Links: r.links,
 		Now: clock, PlanBook: func(string) (wire.Runbook, error) {
 			if r.noPlan {
 				return wire.Runbook{}, errors.New("no book")
@@ -261,6 +283,23 @@ func (r *rig) edit(s settings.Section, change func(map[string]any)) {
 // project sets the settings of FAKE.
 func (r *rig) project(values map[string]any) {
 	r.edit(settings.Projects, func(v map[string]any) { v["settings"] = map[string]any{"FAKE": values} })
+}
+
+func (r *rig) link(key, pane, machine string) {
+	r.t.Helper()
+	l := wire.AgentLink{Key: key, Pane: pane, Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: "w1"}}
+	if err := r.links.Put(key, l); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// bind gives key the folder dir of mbp.
+func (r *rig) bind(key, dir string) {
+	r.t.Helper()
+	b := wire.WorktreeBinding{Key: key, Machine: "mbp", Root: "/code/fake", Group: dir, Branch: "door", Mode: wire.WorktreeOwn, Source: "link"}
+	if err := r.bindings.Put(key, b); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *rig) sessionsOn(machine string) {

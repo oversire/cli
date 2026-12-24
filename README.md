@@ -270,7 +270,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire verify push-check <remote> <url>` | The pre-push hook runs it. It reads the refs on stdin and checks for a full pass of each pushed tree. See "CI attestation". |
 | `oversire verify push-check status [--json]` | Show the pre-push hook of each repo: `installed`, `removed`, `foreign` (with the line to add) or `none`. |
 | `oversire verify stats [--days 7\|30] [--org O] [--json]` | Show the use of Verify on home: requests, runs, cache hits, shared runs, time saved, waits, slots of each machine and a table of repos. `GET /v1/verify/stats`. The block `bypass` comes from the `turn.ended` rows of the events table: the test and build commands of the agents through Verify, local, with `OVERSIRE_VERIFY=off` (escapes, a part of local) and refused by the gate, and the Orca turns that no hook saw. The text has one line for the totals and a table for the agents and for the repos (at most 20 rows each). |
-| `oversire verify findings fix ID [--mode item\|session] [--project P] [--json]` | Make a tracker item for a finding. The mode `session` (default) also starts the Fix runbook. The app does it (`finding.fix`). An agent cannot run it: the app refuses it. |
+| `oversire verify findings fix ID [--mode item\|session] [--project P] [--json]` | Make a tracker item for a finding. The mode `session` (default) also starts the Fix runbook. The daemon on home does it (`finding.fix`), with no app. An agent cannot run it: the daemon refuses it. |
 | `oversire testmap show [--repo R] [--json]` | Show the test map of a repo: the suites, the rules, the unit counts, the unmapped files and the map errors. The default repo is the origin of the git folder. |
 | `oversire testmap explain [--json] -- CMD` | Show the units that the map selects for a test command in this folder, with the pass of each unit. It runs nothing. |
 | `oversire testmap refresh [--repo R]` | Read the build graphs of the checkout of R on this machine again and send them to home. |
@@ -293,7 +293,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]` | Remove a worktree workspace. This deletes its worktree folder from the disk and closes its terminals and sessions. A folder workspace closes, and its folder stays. The main checkout stays. A worktree with changes stays, unless `--force` deletes the changes. |
 | `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
 | `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
-| `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item. The app runs it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
+| `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item, its Orca cards and panes, and its merged branches. The daemon on home does it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. |
+| `oversire worktree rm KEY --dry-run` | Show each cleanup line with its id, if it is safe, and why. It removes nothing. An agent can run it. |
 | `oversire group show [--json]` | Show the machines and the devices of the group (daemons, apps and CLIs), with the time of the last call of each device. Each machine shows its role: `home`, `worker` or `client`. The last line tells who runs the automations, or why they are paused. |
 | `oversire group invite` | Make an invite code for a new machine. |
 | `oversire group requests`, `approve <id>`, `deny <id>` | List and decide the join requests. |
@@ -304,7 +305,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire group take-state [--yes]` | Give the state to the daemon of the home when its app cannot run a new version. It asks one time: the daemon uses its own copy, and changes that only the app has come later, when you open it. An agent cannot run it. |
 | `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
 | `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
-| `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
+| `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group (`machine.sessions`). The daemon runs the `machine` commands, with no app. An offline machine gives a notice. |
 | `oversire machine read M SESSION [--lines N] [--json]` | Show the state of a session on M and its last screen lines (1 to 200, default 40). |
 | `oversire machine order M ID [--json]` | Show the state and the result of a work order on M. |
 | `oversire machine ask M SESSION "<text>" [--timeout SEC] [--write] [--json]` | Type the text into a session on M and print the reply. Read-only unless `--write`. The timeout is 10 to 55 s (default 50). A human only: an agent gets a refusal. |
@@ -323,7 +324,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runbook fix ID (--step STEP [--pick N] \| --all)` | Fix a problem of a runbook: `--step` applies fix `pick` (default 0) of the problem of that step, `--all` the first fix of each problem that has one. A typo of an agent name becomes the near agent, or the strong agent `claude-max` is made (opus · max). `check` lists the fixes. |
 | `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
 | `oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab\|workspace]` | Start a run on an item. `--in tab` opens each step as a pane of the tab of the epic in the main workspace; `--in workspace` gives each step its own Orca workspace. With no flag, the setting of the project applies (`oversire project sessions`). Only a human can run it. |
-| `oversire runbook status KEY` | Show the last run of an item: its state and each step. |
+| `oversire runbook status KEY` | Show the open run of an item, else its last run: its state and each step. |
 | `oversire runbook approve\|pause\|resume KEY` | Open the gate of a run, pause it, or let it go on. |
 | `oversire runbook stop KEY` | End a run for good. Only a human can run it. |
 | `oversire runbook retry\|skip KEY [--step STEP]` | Run a step again, or skip it. The default is the current step. |
@@ -559,7 +560,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire worker read <id or KEY> [--reader NAME] [--limit N] [--json]` | Show the turns of a worker session since the last read of the reader, as a short fold. `--json` prints the raw turns. See "Workers". |
 | `oversire worker wait (<id or KEY> \| --run R) [--reader NAME] [--timeout 8m]` | Block until the worker needs an action, then print the new turns as `worker read` does and move the cursor. With `--run`, the command waits on each session worker of the run that works or is parked: the first wake wins, and the key of the ticket comes before the turns. A worker on another machine has no record here: the command reads the run until its ticket leaves `working`, then prints the new state of the ticket. The timeout is at most 9m. Exit code 0 is a wake, 3 is the end of the timeout (it prints only the header), 2 is bad usage. After a stall wake, the output starts with a `Stalled:` line. |
 | `oversire worker brief <id or KEY>` | Print the summary of a run for a new overseer: the plan, the decisions, the last report, the failed tools, the open request and the diff. It moves no cursor. |
-| `oversire session ls [--machine M] [--json]` | List the sessions of the daemon (`GET /v1/sessions`). With `--machine` for another machine, the app on this Mac gives the group sessions. |
+| `oversire session ls [--machine M] [--json]` | List the sessions of the daemon (`GET /v1/sessions`). With `--machine` for another machine, the daemon asks each machine of the group (`session.list`). |
 | `oversire session show <id\|KEY> [--json]` | Show one session (`GET /v1/sessions/{id}`). A KEY finds the live session of that item, else the newest one. |
 | `oversire session ask <id\|KEY> "<text>" [--timeout 3m] [--write] [--json]` | Send a text and print the reply of the turn (`POST /v1/sessions/{id}/ask`). The agent answers read-only unless `--write`. The timeout is 10 min at most. |
 | `oversire session turns <id\|KEY> [--after N] [--limit N] [--json]` | Show one page of the turns of a chat session (`GET /v1/sessions/{id}/turns`). |
@@ -567,9 +568,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session handover <id\|KEY> --view chat\|terminal` | Move a session to the chat or the terminal view (`POST /v1/sessions/{id}/handover`). |
 | `oversire session answer <id> --permission P --allow\|--deny` or `--question Q --item I ("<text>" \| --choice LABEL...) [--note N]` | Answer the open permission or question of a session of a direct order (`POST /v1/runner-sessions/{id}/permission` and `/answer`). |
 | `oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab\|workspace]` | The daemon starts the session (`session.start`), also when the app is closed. `--agent` is an agent name, or `orca:<id>` for an agent kind of Orca; `--model` is the model of that start. A second start gets the live session of the item. It runs only when a human runs the command. |
-| `oversire session send KEY "<text>"` | App action `session.send`. It runs only when a human runs the command. |
+| `oversire session send KEY "<text>"` | The daemon types the text into the session of the item, on the machine where it runs (`session.send`). It runs only when a human runs the command. |
 | `oversire session plan KEY [KEY...] [--why TEXT]` | The daemon starts one Plan session (`session.plan`, OVERSIRE-1088) for many items of one project, in the given order (1 to 20 keys). The agent of step 1 of the Plan runbook of the project plans each item, and each plan comes to Work › Review. `--why` is one sentence in the prompt. It runs only when a human runs the command. |
-| `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | App actions `session.reveal`, `session.history` and `session.tail`. The app calls `POST /v1/reveal` for `reveal`. |
+| `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | The daemon runs `session.reveal`, `session.history` and `session.tail`. `reveal` shows the terminal in Orca, only on the machine of the session. |
 | `oversire session keep-going <id\|KEY> [on\|off] [--json]` | Turn Keep going on or off for one session (`PUT /v1/sessions/{id}/keep-going`). With no `on` or `off`, print the state and the counts (`GET /v1/sessions/{id}`). |
 | `oversire session resume <id\|KEY> [--at <HH:MM\|RFC 3339>] [--json]` | Resume a limited session now, or plan a resume at a time (`POST /v1/sessions/{id}/resume`). |
 | `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
@@ -1564,7 +1565,7 @@ A runbook is a fixed list of steps on one item (OVERSIRE-349). Each step is one 
 
 The runbooks are in the shared settings (`projects.runtime.runbooks`). The daemon checks and changes them (`runbook.*` actions). When it takes the automations lease, a list with the old names gets Plan and Ship, and Fix comes one time.
 
-All routes need member access. A daemon credential only reads: a change gets 403.
+All routes need member access. A daemon credential only reads: a change gets 403. The home daemon can change runs. An agent cannot start or stop a run: it gets 403.
 
 | Route | What it does |
 |---|---|
@@ -1594,7 +1595,7 @@ How a run goes:
 - The daemon stops an `oversire` step session 10 s after the verdict, because it holds a session slot. An Orca terminal of a workspace stays open. In the place `tab`, the daemon also closes the Orca pane of the step 10 s after the verdict, so a finished step leaves the tab.
 - After a restart, a step that is still `starting` with no session after 2 min pauses the run. A step whose session the book does not know 60 s after the start pauses the run. A step on the `oversire` runtime does not wait: the runtime reports its sessions before the runbooks start.
 
-The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY and go through the app, which writes the events. The daemon routes by run id do the same work. `runbook runs` and `runbook step` call those routes. The other `runbook` commands are daemon actions.
+The run controls of `oversire runbook` (`start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip`) take an item KEY. The home daemon runs them, with no app: it reads the runs of each machine of the group and calls the routes above on the machine of the run. When that machine is offline, the command gives an error. `runbook runs` and `runbook step` call the routes by run id. The other `runbook` commands are daemon actions too.
 
 `oversire step done` calls the loopback API. It prints `Step <n> of <m> <Step name>: <verdict>. Next: <next step, or done, or the run state>.` The note is cut to 300 characters. On a refusal it writes the error of the daemon to stderr and exits with 1.
 

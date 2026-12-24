@@ -74,6 +74,7 @@ type RemoteError struct {
 	Code    int
 	Message string
 	Status  string
+	Body    []byte // the whole answer, for a route that gives more than a text
 }
 
 func (e *RemoteError) Error() string {
@@ -138,7 +139,7 @@ func (c peerClient) do(ctx context.Context, method, url, token string, body, out
 	if resp.StatusCode/100 != 2 {
 		var e errorBody
 		_ = json.Unmarshal(data, &e)
-		return resp.StatusCode, &RemoteError{Code: resp.StatusCode, Message: e.Error, Status: e.Status}
+		return resp.StatusCode, &RemoteError{Code: resp.StatusCode, Message: e.Error, Status: e.Status, Body: data}
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
