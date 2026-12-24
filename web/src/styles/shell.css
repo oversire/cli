@@ -1,0 +1,326 @@
+.shell {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+
+/* The sidebar, on the ground. */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  padding: 12px 10px;
+}
+.side > * {
+  flex: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 4px 0 7px;
+  margin-bottom: 10px;
+}
+.brand b {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.side h2 {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mute);
+  padding: 16px 9px 6px;
+}
+.navrow {
+  position: relative;
+  display: flex;
+}
+.nav {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--mute);
+  font-weight: 500;
+  text-decoration: none;
+}
+.nav:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.nav[aria-current] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  font-weight: 600;
+}
+.nav .count,
+.nav .st {
+  margin-left: auto;
+}
+.nav .st {
+  gap: 5px;
+  font: 600 11px / 1 var(--mono);
+}
+.nav .st .g {
+  width: 10px;
+  height: 10px;
+}
+/* The button of the menu of a row shows on the focus and under the pointer. */
+.btn.navmenu {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  opacity: 0;
+  background: var(--sel);
+}
+.navrow:hover .navmenu,
+.navrow:focus-within .navmenu {
+  opacity: 1;
+}
+.pj {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font: 600 10px / 1 var(--sans);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--h, #888) 34%, var(--panel));
+}
+.side > .grow {
+  flex: 1;
+  min-height: 24px;
+}
+.foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px 0;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+/* The one raised sheet. */
+.sheet {
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  margin: 8px 8px 8px 0;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.pg {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 1320px;
+  padding: 30px 40px 56px;
+}
+.hd {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.hd p {
+  margin-top: 5px;
+  color: var(--mute);
+}
+.hd .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.crumb a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.crumb a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.crumb a + a::before {
+  content: "/";
+  margin-right: 8px;
+}
+.facts > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.facts dt {
+  width: 96px;
+  flex: none;
+  font-size: 12px;
+  color: var(--mute);
+}
+/* The states before the shell: no access, and no daemon. */
+.gate {
+  height: 100%;
+  overflow: auto;
+  background: var(--panel);
+}
+
+/* Search and commands */
+.palette > .dg {
+  gap: 0;
+  padding: 0;
+}
+.palette > .dg > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.palette .ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  box-shadow: 0 1px var(--line);
+}
+.palette .ask:focus-within {
+  box-shadow: 0 2px var(--focus);
+}
+.palette input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  outline: 0;
+  background: none;
+  font-size: 16px;
+}
+.palette .list {
+  height: min(372px, 60vh);
+  overflow: auto;
+  padding: 8px;
+}
+.palette .mi {
+  height: 36px;
+}
+.palette .mi.sel {
+  background: var(--sel);
+}
+.palette .where {
+  margin-left: auto;
+}
+.palette .mi kbd {
+  margin-left: 0;
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 4px 32px;
+}
+.keys > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.keys dt {
+  flex: 1;
+}
+
+.tabbar {
+  display: none;
+}
+
+/* The phone: one column and a bar. */
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .side {
+    display: none;
+  }
+  .sheet {
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .tabbar {
+    display: flex;
+    padding: 0 6px env(safe-area-inset-bottom);
+    background: var(--panel);
+    box-shadow: 0 -1px var(--line);
+  }
+  .tabbar a {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 56px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--mute);
+    text-decoration: none;
+  }
+  .tabbar a[aria-current] {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .tabbar .i {
+    width: 19px;
+    height: 19px;
+  }
+  .tabbar .g {
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 7px);
+    width: 11px;
+    height: 11px;
+  }
+  .pg {
+    gap: 18px;
+    padding: 16px 18px 32px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  .hd {
+    flex-wrap: wrap;
+  }
+  .hd > .grow {
+    flex: 1 0 100%;
+  }
+  .hd .acts {
+    justify-content: flex-start;
+  }
+  .crumb a {
+    min-height: 44px;
+  }
+  .palette .mi {
+    height: 44px;
+  }
+}

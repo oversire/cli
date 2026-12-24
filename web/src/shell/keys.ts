@@ -6,6 +6,10 @@ const CODES: Record<string, string> = { '[': 'BracketLeft', ']': 'BracketRight' 
 const LEADER = 'g' // the first key of each two-key sequence
 const SEQUENCE_MS = 1000
 
+export function isMac(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform)
+}
+
 function codeOf(key: string): string | undefined {
   if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`
   if (/^[0-9]$/.test(key)) return `Digit${key}`
