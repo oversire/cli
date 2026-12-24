@@ -72,6 +72,8 @@ type rig struct {
 	log    []string // the marks and reads that the board asks for
 	onRead func() error
 	reads  []wire.VendorRefresh // the same reads, as values
+	failed []wire.VendorFailure // the failed places of each read
+	onHLC  func()               // runs one time, while the store gives a write its clock
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
@@ -89,7 +91,14 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), clock)
 	must(err)
 	t.Cleanup(func() { m.Close() })
-	oplog, err := store.Open(filepath.Join(dir, "store.db"), clock)
+	r := &rig{t: t, rows: &rows{}, at: now}
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), func() time.Time {
+		if f := r.onHLC; f != nil {
+			r.onHLC = nil
+			f()
+		}
+		return now
+	})
 	must(err)
 	t.Cleanup(func() { oplog.Close() })
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
@@ -127,7 +136,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	at := func(id string) *provider.Item {
 		return &items[slices.IndexFunc(items, func(i provider.Item) bool { return i.ID == id })]
 	}
-	r := &rig{t: t, store: oplog, settings: set, f: f, rows: &rows{}, at: now}
+	r.store, r.settings, r.f = oplog, set, f
 	// FAKE-1 has no creation time.
 	at("i1").CreatedAt, at("i1").UpdatedBy, at("i3").UpdatedBy = time.Time{}, "Ann", "Ann"
 
@@ -168,6 +177,9 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	r.book = action.NewBook(action.Options{Machine: "mbp"})
 	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
 	r.book.Add(work.NewReads(r.board).Actions()...)
+	r.book.Add(work.NewEpicWrites(r.board).Actions()...)
+	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
+	r.book.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
 	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
 	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
 	r.book.Add(work.NewPeople(r.board, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)

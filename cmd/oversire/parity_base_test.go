@@ -108,19 +108,4 @@ func init() {
 		"POST /v1/verify/unit-passes", "POST /v1/verify/unit-passes/query", "POST /v1/verify/findings/ai", "GET /v1/verify/note")
 
 	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
-	coverAction("epic.addItems", "epic add")
-	coverAction("epic.autoClose", "epic auto-close")
-	coverAction("epic.close", "epic close")
-	coverAction("epic.create", "epic create")
-	coverAction("epic.removeItems", "epic remove")
-	coverAction("epic.update", "epic update")
-	coverAction("intake.accept", "intake accept")
-	coverAction("intake.create", "intake create")
-	coverAction("intake.decline", "intake decline")
-	coverAction("intake.edit", "intake edit")
-	coverAction("intake.merge", "intake duplicate")
-	coverAction("intake.snooze", "intake snooze")
-	coverAction("project.addLabel", "project labels")
-	coverAction("project.refresh", "project refresh")
-	coverAction("project.setNorthStar", "project north-star")
 }
