@@ -14,6 +14,6 @@ Work in the group folder <root>/.wt/app-1. Do not merge.
 Make the change for each comment and commit it to the branch of the repo.
 Then answer each comment with its id:
   oversire review reply --key APP-1 <id> "<what you did>"
-Run the tests.
+Run only the impacted tests, through `oversire verify -- <command>`. A test is impacted when it covers code of your diff: the tests of the changed packages, modules or files, of the direct callers of a changed exported name, and of the readers of a changed shared file (a contract, a schema, a fixture). The impacted tests must cover each changed behavior. Do not run a full suite. Do not run a test again when its inputs did not change.
 At the end, hand off for review:
   oversire review ready --key APP-1 --note "<one line>"

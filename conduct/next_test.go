@@ -86,7 +86,7 @@ func TestPreviewLines(t *testing.T) {
 		"  scope    5 leaf tickets in 0 parents · oversire, cli",
 		"  branch   epic-4a44bd from main in each repo",
 		"  workers  subagents of the conductor · slots 4 (pace allows 4 starts now)",
-		"  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main",
+		"  gates    1 localized · 2 after merges that touch merged files · 3 impacted tests of all suites, then merge to main",
 		"  pace     opencode:glm lets the starts now",
 		"  forecast About 20 m: 2 tickets left, 40 m each, 4 slots.",
 	}
@@ -105,7 +105,7 @@ func TestPreviewLines(t *testing.T) {
 		"  scope    1 leaf ticket in 0 parents · oversire, cli",
 		"  branch   epic-4a44bd from main in each repo",
 		"  workers  session workers (codex-general, codex:glm) · slots 4 (pace holds the new starts until " + until.Local().Format("15:04") + ")",
-		"  gates    1 localized · 2 after each merge · 3 full suites and selftest (+1 extra checks), then stop for you",
+		"  gates    1 localized · 2 after each merge · 3 impacted tests of all suites (+1 extra checks), then stop for you",
 		"  pace     held: ahead of its pace",
 		"  forecast none before 3 merged tickets",
 		"  problem  The run r-4a44bd is open for this scope.",

@@ -614,7 +614,7 @@ func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
 		"git merge --abort",
 		"worktree remove <root>/.wt/<sub>/<repo>",
 		"A blocker is Done only after its merge into the parent branch.",
-		"Localized tests are the default.",
+		ImpactedTests,
 		"with no `--full`",
 		"cli-access.json",
 		"Tests use fakes for the services of this machine",
@@ -644,7 +644,7 @@ func TestShipBodyRunsSlotsSubagents(t *testing.T) {
 			"At most N subagents at one time on sub-items that are not blocked and share no file. N is the `--slots N` of the arguments, else 3 (1 to 4)",
 			"One group `.wt/<sub>/` for each sub-item, on the branch `<sub>` from the parent branch.",
 			"only the smallest test set",
-			"the full suite only when the diff needs it",
+			"only the impacted tests",
 			"merge each sub-item branch into the parent branch `<key>`, in the parent group",
 			"oversire item relate <SUB> --blocked-by <OTHER>` for their relations",
 		} {

@@ -4,7 +4,7 @@ Rules for coding agents in this repository. Also read the AGENTS.md of the works
 
 ## Build and test
 
-- Run `go vet ./... && go test ./cmd/oversire/` while you work. Run `go test ./...` before the handoff.
+- Run `go vet ./...` and only the impacted tests: the packages that you change and the packages that call a changed exported name. Do not run `go test ./...`. CI runs it.
 - `contract/` owns the wire contract. Edit it here first, then copy it to `oversire/Contract/` and `cloud/src/contract/`. Run `scripts/contract-check.sh`. See `contract/README.md`.
 
 ## CLI parity

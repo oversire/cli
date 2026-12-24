@@ -38,7 +38,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - At most N subagents at one time on sub-items that are not blocked and share no file. N is the `--slots N` of the arguments, else 3 (1 to 4), or the number that the user gives.
   - In the group of each sub-item, only the smallest test set: the tests of its spec by name, and a build of the changed packages. No whole package and no full suite.
   - A read of each diff, the merge of each sub-item into the parent branch, the removal of its group, and `oversire item done <SUB>`.
-  - The tests on the parent branch, one time, when all sub-items are merged: localized tests by default, the full suite only when the diff needs it ("The tests of the parent branch" of `work`).
+  - The tests on the parent branch, one time, when all sub-items are merged: only the impacted tests ("The tests of the parent branch" of `work`).
 - Commit all changes in the parent group. The hand-off and the merge use only the parent group.
 - Stop S2 applies.
 
@@ -73,7 +73,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
   - Exit 0: the merge is done. Go on.
   - Exit 4: stop S3.
   - Exit 1: read the text. If it names a worktree of the group with changes that are not committed, commit them and run the merge one more time. Else stop S4.
-- For each repo with the result `rebased`, run the test commands of the parent branch step again in its primary checkout `<root>/<repo>`. Run the full suite only when the new base commits change the same packages or targets. Stop S5 applies.
+- For each repo with the result `rebased`, run the impacted tests of the parent branch step again in its primary checkout `<root>/<repo>`. Verify answers at once for the tests whose inputs did not change. Stop S5 applies.
 {{end -}}
 
 ## 6. Close

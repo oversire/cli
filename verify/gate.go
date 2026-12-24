@@ -197,6 +197,7 @@ func reason(replacement string) string {
 	return "OverSire refused this command. Use: " + replacement + "\n" +
 		"Verify runs tests in one queue for all agents at low priority, shares a run with the same input, and answers at once when the same input passed. " +
 		"The output and the exit code are the same.\n" +
+		"Run only the tests that cover your change, not a full suite.\n" +
 		"Keep the rest of the line (cd, pipes) outside of Verify: a pipe or `; echo $?` in `sh -c` hides a failure."
 }
 
