@@ -70,6 +70,7 @@ An optional part is an interface. The type of the adapter gives the capability: 
 | `deleteBranch`, `openChange`, `changeSearch` | `BranchDeleter`, `ChangeOpener`, `ChangeSearcher` |
 | `collaborators`, `commitChecks`, `changeFiles` | `CollaboratorLister`, `CommitChecker`, `ChangeFilesReader` |
 | `rerunJob`, `dispatch`, `gates`, `commitPolling`, `logs` | `JobRerunner`, `Dispatcher`, `GateApprover`, `CommitPoller`, `LogReader` |
+| `block` | `BlockWriter`: one marked part at the end of the body of an item, for the write-back. The rest of the body stays byte for byte. |
 
 A capability with no interface is a flag: `priority`, `subItems`, `dates`, `estimate`, `changeActions`, `rerun`, `cancel` and `annotations`. Give the flags in `Flags`. Do not put a capability that has an interface in `Flags`. Without `changeActions`, `rerun` or `cancel`, `Perform` gives `Unsupported` of that capability.
 

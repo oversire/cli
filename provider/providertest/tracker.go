@@ -182,6 +182,13 @@ func Tracker(ctx context.Context, t provider.Tracker) error {
 			}
 		}
 	}
+	if w, ok := t.(provider.BlockWriter); ok {
+		for _, want := range []bool{true, false} {
+			changed, err := w.SetBlock(ctx, ref, "- Session: done")
+			r.step("block", err)
+			r.expect(changed == want, "block changed %t, not %t", changed, want)
+		}
+	}
 	r.timeline(ctx, t, ref)
 	for _, err := range []error{Settings(ctx, t, p), Relations(ctx, t, ref), Epics(ctx, t, ref)} {
 		if err != nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
+	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
@@ -199,6 +200,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var handover *poll.Handover
 	var poller *poll.Poller
 	var keeper *lease.Keeper
+	var auto *automation.Runner
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if handover != nil {
 			handover.Wake() // the home can change
@@ -326,6 +328,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if stateSync != nil {
 			stateSync.Kick()
 		}
+		auto.Wake()
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
@@ -343,7 +346,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
 	var enhancer *enhance.Enhance
-	var folders *folderJob
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -356,7 +358,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
 			func(ctx context.Context) error { return enhancer.Run(ctx) },
-			func(ctx context.Context) error { return folders.Run(ctx) }}})
+			func(ctx context.Context) error { return auto.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -501,8 +503,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		board.Changed()
 		srv.Notify(false, m)
 		ciIndex.Wake()
-		folders.Kick()
 		queued.Kick()
+		auto.Wake()
 		select {
 		case polled <- struct{}{}:
 		default:
@@ -569,7 +571,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
-	folders = newFolderJob(binder, board, store, c.log)
 	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
@@ -725,6 +726,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			cat.Publish(ctx)
 		}
 		planMoved()
+		auto.Wake()
 	})
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
@@ -817,8 +819,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
-	acts.Add(ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
-		settings: prefs.book, oplog: oplog, device: device, rows: capt}).Actions()...)
+	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
+		settings: prefs.book, oplog: oplog, device: device, rows: capt})
+	acts.Add(ops.Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
@@ -829,7 +832,32 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
-	watched = jobsRead.watched
+	auto, memory, flaky := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
+		data, c.paths.Dir, automationParts{
+			runs: func() map[string][]wire.CIRun {
+				out := map[string][]wire.CIRun{}
+				for _, repo := range plan().Repos {
+					out[repo.Path], _ = feed.Runs(repo.Path)
+				}
+				return out
+			},
+			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			watched: jobsRead.watched,
+			rerun:   ops.Rerun,
+
+			work:     jobsRead.work,
+			web:      web.Get,
+			sessions: jobsRead.sessions.all,
+			history:  jobsRead.sessions.history,
+			ai:       jobOptions.AI,
+			group:    store,
+			bindings: bindings,
+			binder:   binder,
+		})
+	srv.Handle(memory.Routes()...)
+	syncer.WithHomeTaker(memory)
+	// A failure that gets a re-run has no AI reason yet.
+	watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead

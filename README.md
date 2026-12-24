@@ -346,7 +346,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire epic close <epic> [--project P]` | Set the epic to done. An epic with open items does not close. |
 | `oversire epic add <epic> KEY... [--project P]` | Put items in the epic. An item in another epic moves. Without `--project`, the project of the keys is used. |
 | `oversire epic remove KEY... [--project P]` | Take items out of their epic. |
-| `oversire epic auto-close [on\|off] [--project P]` | Show or set Epic auto-close for a project. On: the app sets an epic to done when all its items are done. Only the Mac that runs the automations does it. Off: the epic stays open. |
+| `oversire epic auto-close [on\|off] [--project P]` | Show or set Epic auto-close for a project. On: the daemon sets an epic to done when all its items are done. The home does it. Off: the epic stays open. |
 | `oversire epic usage <epic> [--by item\|phase\|agent\|model\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an epic: the epic work and all its items. `<epic>` is a tracker key or an `EPIC-` key. Default `--by item`. See "Usage totals". |
 | `oversire queue ls [--project P] [--json]` | List the queue lanes: slots, running items, the pins, and the entries in map order with their start condition, their pin and why each has its place (`pinned`, `critical`, `slack N d`, `not planned`). The daemon runs the `queue` and `plan` commands, also with the app closed. |
 | `oversire queue add KEY [KEY...] [--runbook ID]` | Put items in the queue lane of their project, in the given order: the first key goes to its priority place, each next key right after it. Keys that are in the queue stay where they are. The daemon writes one `queue.added` row for each item that joins the queue. |
@@ -1099,6 +1099,23 @@ The home member of the group keeps named leases in `<data>/leases.json`, also wh
 | `GET /v1/leases/{name}` | Answers the `Lease`. 404: nobody holds it. Each member can read the holder. `oversire group show` uses it. |
 
 The routes need member access. A member that is not home answers 409 `{"error":"<machine> is home","home":"<machine>"}`, as the store routes do. Each new holder sends the frame `{"type":"lease","lease":…}` on `GET /v1/connect`. The app renews each 30 s with a time limit of 90 s. A Mac that sleeps or quits gives the lease back.
+
+### Automations
+
+The daemon of the home runs the automatic work while it holds the lease `automations` (package `automation`). Each job looks at the start, after a change of the work and each minute. A job uses only a project that the daemon read after the start of the jobs.
+
+| Job | What it does | Switch (default) |
+| --- | --- | --- |
+| Parent guard | A Done parent with open sub-items that closed less than 7 days ago goes back to its last open state, with one comment. It does so one time until the item is finished, at most for 30 days. | `oversire settings set projects reopenOpenParents=false` (on) |
+| Epic auto-close | An open epic with all items done goes to Done. It does so one time until an item of the epic opens, at most for 30 days. | `oversire epic auto-close off --project P` (on) |
+| Flaky re-run | A workflow is flaky when it failed and then passed on one commit, or passed on a later attempt. A mark holds 14 days. A new failure of attempt 1 of a flaky workflow gets one run of the failed jobs, when no agent session works on its item. It gets no AI reason. | `oversire settings set aiJobs flaky=false` (on) |
+| Write-back | An open item with an agent session gets links to its pull requests and runs one time, the label `session:*`, and the OverSire block in its text. An item with a new worktree binding gets the block too. The block and the status get at most one write in 2 minutes. | `oversire settings set agents writeBack.enabled=false` (on). Parts: `writeBack.links`, `writeBack.labels`, `writeBack.block` (on) and `writeBack.moveToReview` (off) |
+| Session summary | A session that ends its work gets one AI comment on its item. One item gets one comment. | `oversire settings set agents writeBack.sessionComment=false` and `oversire settings set aiJobs sessionSummary=false` (both on) |
+| Binds | A worktree of a machine of the group with changes and a sure guess of its item is bound to it. A guess from a branch name alone does not count. It also binds the review folders of the sub-items and writes the parents again. | None |
+
+Each job keeps what it did in a file of `<data>/automation` (`guard.json`, `epics.json`, `flaky.json` and `writeback.json`). The marks of the flaky workflows are records `ci-flaky` of `ai-outputs`. It writes the file before it writes to the tracker. A file that is not valid stops its job, and the log names the file. Each job takes the marks of the file of the app (`parent-guard.json`, `epic-autoclose.json`, `ci-assist.json` and `writeback.json` in `~/.config/oversire`) when the app changed it. A new home copies the files with `GET /v1/automations/memory` (member, daemons only, internal).
+
+A home that never had an app starts with the defaults. They act when the first tracker account is there: the parent guard, the close of done epics, the flaky re-run (`oversire settings set aiJobs flaky=false`), the write-back (`oversire settings set agents writeBack.enabled=false`) and the start label `agent` (`oversire settings set agents startLabel=`).
 
 ### Agent accounts
 

@@ -1,0 +1,271 @@
+package automation
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+// Deps are the parts of the daemon that the jobs use.
+type Deps struct {
+	Board    *work.Board
+	Since    func() time.Time // the start of the jobs
+	Settings *settings.Book
+	Memory   *Memory
+	Owns     func() bool // this daemon holds the automation lease; a job asks before each write
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// projects gives the projects that were read after the jobs started. Older data can make a wrong write.
+func (d Deps) projects() ([]work.Snap, error) {
+	all, err := d.Board.Projects()
+	since := d.Since()
+	return slices.DeleteFunc(all, func(s work.Snap) bool { return !s.FetchedAt.After(since) }), err
+}
+
+// refused tells that the vendor did not do the write. With a time-out or a stop, the answer is not known.
+func refused(err error) bool {
+	for _, kind := range []error{provider.ErrUnauthorized, provider.ErrForbidden, provider.ErrNotFound, provider.ErrRateLimited, provider.ErrUnsupported} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return errors.Is(err, provider.ErrVendor) && !strings.HasPrefix(provider.Code(err), "5")
+}
+
+const (
+	closeWindow = 7 * 24 * time.Hour  // only a close in this time counts
+	markLife    = 30 * 24 * time.Hour // a mark ends after this time
+)
+
+type guardMemory struct {
+	LastOpen map[string]string    `json:"lastOpen"` // item id → the last open state
+	Reopened map[string]time.Time `json:"reopened"` // item id → the time of the reopen
+}
+
+// ParentGuard moves a Done parent with open sub-items back to its last open state (OVERSIRE-397).
+// It does so one time until the item is finished, so a tool that closes the item again does not make a loop.
+type ParentGuard struct{ d Deps }
+
+func NewParentGuard(d Deps) *ParentGuard { return &ParentGuard{d} }
+
+func (g *ParentGuard) Look(ctx context.Context) error {
+	m := guardMemory{LastOpen: map[string]string{}, Reopened: map[string]time.Time{}}
+	if err := g.d.Memory.Load("guard", &m); err != nil {
+		return err
+	}
+	err := g.d.Memory.adopt("guard", "parent-guard.json", &m, func(data []byte) error {
+		var old struct {
+			LastOpen map[string]string    `json:"lastOpen"`
+			Reopened map[string]appleTime `json:"reopened"`
+		}
+		if err := json.Unmarshal(data, &old); err != nil {
+			return err
+		}
+		maps.Copy(m.LastOpen, old.LastOpen)
+		addMarks(m.Reopened, old.Reopened)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	snaps, err := g.d.projects()
+	if err != nil {
+		return err
+	}
+	now := g.d.Now()
+	for _, s := range snaps {
+		below := s.OpenBelow()
+		for _, i := range s.Items {
+			switch closed := s.Closed(i.StatusOptionID); {
+			case closed && !below[i.ID]:
+				delete(m.LastOpen, i.ID)
+				delete(m.Reopened, i.ID)
+			case !closed && i.StatusOptionID != "":
+				m.LastOpen[i.ID] = i.StatusOptionID
+			}
+		}
+	}
+	maps.DeleteFunc(m.Reopened, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
+	if err := g.d.Memory.Save("guard", m); err != nil {
+		return err
+	}
+	if !g.d.Settings.Now().Projects.ReopenOpenParents {
+		return nil
+	}
+	var errs []error
+	for _, s := range snaps {
+		below := s.OpenBelow()
+		for _, i := range s.Items {
+			if _, done := m.Reopened[i.ID]; done || !s.Closed(i.StatusOptionID) || !below[i.ID] || now.Sub(i.ActivityAt) >= closeWindow || !g.d.Owns() {
+				continue
+			}
+			if err := g.reopen(ctx, s, i, m); err != nil {
+				errs = append(errs, fmt.Errorf("Parent guard: could not reopen %s: %w", i.Key, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// reopen keeps the order of each write: mark, write, row. Then it adds the comment.
+func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i provider.Item, m guardMemory) error {
+	it := work.Item{Project: s.ProjectSnapshot, Item: i}
+	to, ok := g.d.Board.Named(it, m.LastOpen[i.ID])
+	if !ok || s.Closed(to.ID) {
+		if to, ok = g.d.Board.Named(it, "progress"); !ok {
+			return nil
+		}
+	}
+	t, err := g.d.Board.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return err
+	}
+	live, err := t.Item(ctx, it.Ref())
+	if err != nil || live.StatusOptionID != i.StatusOptionID {
+		return err // the feed is old: the next poll tells the state
+	}
+	m.Reopened[i.ID] = g.d.Now()
+	if err := g.d.Memory.Save("guard", m); err != nil {
+		return err
+	}
+	open := s.OpenDescendants(i.ID)
+	n, are, them := len(open), "sub-items are", "them"
+	if n == 1 {
+		are, them = "sub-item is", "it"
+	}
+	who := server.Who{Type: wire.ActorSystem, Name: "parent-guard", Via: "daemon"}
+	why := work.Cause{Reason: "open-sub-items", Text: fmt.Sprintf("%d %s open", n, are)}
+	if err := g.d.Board.SetStatusFor(ctx, who, it, to, false, why); err != nil {
+		if refused(err) {
+			delete(m.Reopened, i.ID)
+			err = errors.Join(err, g.d.Memory.Save("guard", m))
+		}
+		return err
+	}
+	var keys []string
+	for _, id := range open {
+		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return i.ID == id }); n >= 0 {
+			keys = append(keys, s.Items[n].Key)
+		}
+	}
+	list := ""
+	if len(keys) > 0 {
+		list = ": " + strings.Join(keys[:min(5, len(keys))], ", ")
+		if len(keys) > 5 {
+			list += ", …"
+		}
+	}
+	text := fmt.Sprintf("OverSire moved this item back to %s. %d %s open%s. Close %s first, or close this item again to keep it Done.",
+		to.Name, n, are, list, them)
+	if err := t.Comment(ctx, it.Ref(), text); err != nil {
+		g.d.Log.Warn("automations: parent guard: no comment", "item", i.Key, "err", err) // the reopen stays
+	}
+	return nil
+}
+
+// addMarks adds the marks of the app. For one key, the later time wins.
+func addMarks(marks map[string]time.Time, old map[string]appleTime) {
+	for k, at := range old {
+		if t := at.Time(); t.After(marks[k]) {
+			marks[k] = t
+		}
+	}
+}
+
+type epicMemory struct {
+	Closed map[string]time.Time `json:"closed"` // "<store key>/<epic id>" → the time of the close
+}
+
+// EpicClose sets an open epic with all items done to Done. It does so one time for each change to "all items done":
+// an epic that a user opens again stays open until an item opens.
+type EpicClose struct{ d Deps }
+
+func NewEpicClose(d Deps) *EpicClose { return &EpicClose{d} }
+
+func (c *EpicClose) Look(ctx context.Context) error {
+	m := epicMemory{Closed: map[string]time.Time{}}
+	if err := c.d.Memory.Load("epics", &m); err != nil {
+		return err
+	}
+	err := c.d.Memory.adopt("epics", "epic-autoclose.json", &m, func(data []byte) error {
+		var old struct {
+			Closed map[string]appleTime `json:"closed"`
+		}
+		if err := json.Unmarshal(data, &old); err != nil {
+			return err
+		}
+		addMarks(m.Closed, old.Closed)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	snaps, err := c.d.projects()
+	if err != nil {
+		return err
+	}
+	now := c.d.Now()
+	key := func(s work.Snap, e provider.Epic) string { return s.Summary.Ref.StoreKey() + "/" + e.ID }
+	for _, s := range snaps {
+		for _, e := range s.Epics {
+			if open, _ := s.Progress(e); open > 0 {
+				delete(m.Closed, key(s, e))
+			}
+		}
+	}
+	maps.DeleteFunc(m.Closed, func(_ string, at time.Time) bool { return now.Sub(at) >= markLife })
+	if err := c.d.Memory.Save("epics", m); err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range snaps {
+		if on := c.d.Settings.Now().Project(s.Summary.Identifier).CloseDoneEpics; on != nil && !*on {
+			continue
+		}
+		for _, e := range s.Epics {
+			k := key(s, e)
+			_, ready := s.Progress(e)
+			if _, done := m.Closed[k]; done || !ready || !c.d.Owns() {
+				continue
+			}
+			t, err := c.d.Board.Tracker(ctx, s.Summary.Ref.Account)
+			if err != nil {
+				errs = append(errs, err)
+				break
+			}
+			epics, ok := t.(provider.EpicTracker)
+			if !ok || !provider.Has(t, provider.CapEpics) {
+				break
+			}
+			m.Closed[k] = now
+			if err := c.d.Memory.Save("epics", m); err != nil {
+				return err
+			}
+			who := server.Who{Type: wire.ActorSystem, Name: "epic-auto-close", Via: "daemon"}
+			if err := c.d.Board.CloseEpic(ctx, who, s.Summary.Ref, epics, e); err != nil {
+				errs = append(errs, fmt.Errorf("Epic auto-close: could not close %s: %w", e.Title, err))
+				if refused(err) {
+					delete(m.Closed, k)
+					if err := c.d.Memory.Save("epics", m); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -30,6 +30,7 @@ type ProjectSettings struct {
 	PlanRunbook    string          `json:"planRunbook"` // empty: the runbook plan
 	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
 	Queue          QueueRules      `json:"queue"`
+	CloseDoneEpics *bool           `json:"closeDoneEpics"`
 }
 
 // QueueRules are the queue rules of a project.

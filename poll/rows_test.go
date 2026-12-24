@@ -245,6 +245,7 @@ func TestRunRows(t *testing.T) {
 		{"rerun", []wire.CIRun{ciRun("completed", "failure", 1)}, []wire.CIRun{queued}, nil, "fritz", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
 		{"rerun with a mark", nil, []wire.CIRun{queued}, mark(2), "codex", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
 		{"a mark of another attempt", nil, []wire.CIRun{queued}, mark(3), "fritz", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
+		{"a re-run of the daemon", nil, []wire.CIRun{queued}, []wire.VendorMark{{Kind: "run", ID: "812", Attempt: 2, ActorType: wire.ActorSystem, Actor: "flaky", Via: "daemon"}}, "flaky", []string{"gha:812:2:rerun", "gha:812:2:queued"}},
 		{"cancelled and old", nil, []wire.CIRun{ciRun("completed", "cancelled", 1), old}, nil, "github-actions", []string{"gha:812:1:started", "gha:812:1:completed"}},
 	} {
 		rows := poll.RunRows(rowContext, "github-actions", "oversire/cli", c.old, c.new, c.marks, func(wire.CIRun) string { return "OVERSIRE-374" })

@@ -38,6 +38,8 @@ type ProjectsSettings struct {
 	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
 	Orca            OrcaSettings               `json:"orca"`
 	Runtime         RuntimeSettings            `json:"runtime"`
+
+	ReopenOpenParents bool `json:"reopenOpenParents"` // the parent guard
 }
 
 // OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.
@@ -66,18 +68,31 @@ type AgentsSettings struct {
 	IntakePrompt  string `json:"intakePrompt"`
 	IntakeScratch bool   `json:"intakeScratch"`
 	// The work queue (OVERSIRE-1273).
-	Slots      map[string]int `json:"slots"` // by project store key
-	StartLabel string         `json:"startLabel"`
-	BotUser    string         `json:"botUser"`
+	Slots      map[string]int    `json:"slots"` // by project store key
+	StartLabel string            `json:"startLabel"`
+	BotUser    string            `json:"botUser"`
+	WriteBack  WriteBackSettings `json:"writeBack"`
+}
+
+// WriteBackSettings holds the switches of the write-back to the tracker.
+type WriteBackSettings struct {
+	Enabled        bool `json:"enabled"`
+	Links          bool `json:"links"`
+	Labels         bool `json:"labels"`
+	Block          bool `json:"block"`
+	MoveToReview   bool `json:"moveToReview"`
+	SessionComment bool `json:"sessionComment"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
 type AIJobsSettings struct {
-	CIExplain   bool `json:"ciExplain"`
-	Digest      bool `json:"digest"`
-	DigestHour  int  `json:"digestHour"`
-	AgentChecks bool `json:"agentChecks"`
-	IntakeAgent bool `json:"intakeAgent"` // the Enhance agent is on
+	CIExplain      bool `json:"ciExplain"`
+	Flaky          bool `json:"flaky"` // run a new failure of a flaky workflow one time again
+	Digest         bool `json:"digest"`
+	DigestHour     int  `json:"digestHour"`
+	AgentChecks    bool `json:"agentChecks"`
+	IntakeAgent    bool `json:"intakeAgent"` // the Enhance agent is on
+	SessionSummary bool `json:"sessionSummary"`
 }
 
 type CIRights struct {

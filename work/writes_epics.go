@@ -115,12 +115,23 @@ func (w *EpicWrites) target(ctx context.Context, c action.Call, in any, of *epic
 	return hit, t, err
 }
 
-// wrote follows a write to an epic: it shows the epic, writes the row, and reads the project again with the actor of
-// the change.
-func (w *EpicWrites) wrote(ctx context.Context, who server.Who, p wire.ProjectRef, e provider.Epic, row *wire.EventDraft) {
+// CloseEpic sets an epic to done. The poll writes its row with who.
+func (b *Board) CloseEpic(ctx context.Context, who server.Who, p wire.ProjectRef, t provider.EpicTracker, e provider.Epic) error {
+	done := provider.EpicDone
+	e, err := t.UpdateEpic(ctx, e, provider.EpicPatch{State: &done})
+	if err != nil {
+		return err
+	}
+	b.showEpicChange(p, e)
+	b.epicWrote(ctx, who, p, e, nil)
+	return nil
+}
+
+// epicWrote follows a write to an epic: it writes the row, and reads the project again with the actor of the change.
+func (b *Board) epicWrote(ctx context.Context, who server.Who, p wire.ProjectRef, e provider.Epic, row *wire.EventDraft) {
 	m := mark(who, e.ID, "")
 	m.Kind = "epic"
-	w.b.Wrote(ctx, who, "epic-update", row, wire.VendorRefresh{Projects: []wire.ProjectRef{p}, Marks: []wire.VendorMark{m}})
+	b.Wrote(ctx, who, "epic-update", row, wire.VendorRefresh{Projects: []wire.ProjectRef{p}, Marks: []wire.VendorMark{m}})
 }
 
 // move puts the items in the epic, or takes them out with an empty id. Each item gets its mark. The project is read
@@ -212,7 +223,7 @@ func (w *EpicWrites) create(ctx context.Context, c action.Call) (action.Answer, 
 		return action.Answer{}, err
 	}
 	w.b.ShowEpic(s.Summary.Ref, e)
-	w.wrote(ctx, c.Who, s.Summary.Ref, e, nil)
+	w.b.epicWrote(ctx, c.Who, s.Summary.Ref, e, nil)
 	return action.Answer{Summary: "Epic " + e.Title + " is made.",
 		Data: map[string]any{"id": e.ID, "shortId": w.b.shortIDs()[epicSlot(e)]}}, nil
 }
@@ -286,7 +297,7 @@ func (w *EpicWrites) update(ctx context.Context, c action.Call) (action.Answer, 
 		}
 		if err := updater.PostEpicUpdate(ctx, e, health, note); err != nil {
 			if change {
-				w.wrote(ctx, c.Who, p, e, nil)
+				w.b.epicWrote(ctx, c.Who, p, e, nil)
 			}
 			return action.Answer{}, err
 		}
@@ -319,7 +330,7 @@ func (w *EpicWrites) update(ctx context.Context, c action.Call) (action.Answer, 
 	row := &wire.EventDraft{Kind: "epic.updated", Item: hit.Epic.EventKey(), Project: strings.ToLower(hit.Project.Summary.Identifier),
 		Summary: title + " updated: " + strings.Join(fields, ", ")}
 	row.Payload, _ = json.Marshal(payload) // strings only
-	w.wrote(ctx, c.Who, p, e, row)
+	w.b.epicWrote(ctx, c.Who, p, e, row)
 	return action.Answer{Summary: "Epic " + title + " is updated."}, nil
 }
 
@@ -338,13 +349,9 @@ func (w *EpicWrites) close(ctx context.Context, c action.Call) (action.Answer, e
 	case open > 1:
 		return action.Answer{}, action.NotAllowed("%d items are open.", open)
 	}
-	done := provider.EpicDone
-	e, err := t.UpdateEpic(ctx, hit.Epic, provider.EpicPatch{State: &done})
-	if err != nil {
+	if err := w.b.CloseEpic(ctx, c.Who, hit.Project.Summary.Ref, t, hit.Epic); err != nil {
 		return action.Answer{}, err
 	}
-	w.b.showEpicChange(hit.Project.Summary.Ref, e)
-	w.wrote(ctx, c.Who, hit.Project.Summary.Ref, e, nil)
 	return action.Answer{Summary: "Epic " + hit.Epic.Title + " is done."}, nil
 }
 

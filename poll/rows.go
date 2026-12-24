@@ -133,7 +133,7 @@ func RunRows(c RowContext, ci, repo string, old, new []wire.CIRun, marks []wire.
 				d.ActorType, d.Actor = wire.ActorHuman, r.ActorLogin
 			}
 			i := slices.IndexFunc(marks, func(m wire.VendorMark) bool {
-				return m.Kind == "run" && m.ID == r.ID && m.Attempt == attempt && m.ActorType != wire.ActorSystem
+				return m.Kind == "run" && m.ID == r.ID && m.Attempt == attempt
 			})
 			if i >= 0 {
 				m := marks[i]

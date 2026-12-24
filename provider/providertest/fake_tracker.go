@@ -200,6 +200,25 @@ func (t *FakeTracker) Update(_ context.Context, ref wire.ItemRef, p wire.ItemPat
 	return nil
 }
 
+// SetBlock keeps the block between two marker lines at the end of the body.
+func (t *FakeTracker) SetBlock(_ context.Context, ref wire.ItemRef, markdown string) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i, err := t.item(ref.ID)
+	if err != nil {
+		return false, err
+	}
+	text, _, _ := strings.Cut(i.Body, fakeBlockStart)
+	body := text + fakeBlockStart + markdown
+	if body == i.Body {
+		return false, nil
+	}
+	i.Body = body
+	return true, nil
+}
+
+const fakeBlockStart = "\n\nOverSire block\n"
+
 func (t *FakeTracker) Comment(_ context.Context, ref wire.ItemRef, markdown string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

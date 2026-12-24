@@ -235,7 +235,7 @@ func (in *Insights) items(projects []Snap, w week) (map[string]any, int, error) 
 	var progress, todo int
 	mine := map[string]bool{} // "store key|item id" of each item of the user
 	for _, p := range projects {
-		below, loaded := p.openBelow(), map[string]bool{}
+		below, loaded := p.OpenBelow(), map[string]bool{}
 		for _, i := range p.Items {
 			loaded[i.ID] = true
 		}

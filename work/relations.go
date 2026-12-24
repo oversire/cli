@@ -206,7 +206,7 @@ func (r *Relations) scan() {
 		queued[k] = true
 	}
 	for _, s := range projects {
-		below := s.openBelow()
+		below := s.OpenBelow()
 		for _, i := range s.Items {
 			k := strings.ToUpper(i.Key)
 			rec, ok := r.records[k]

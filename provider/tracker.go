@@ -79,6 +79,11 @@ type LinkManager interface {
 	AddLink(ctx context.Context, i wire.ItemRef, url, title string) error // release 2
 }
 
+// BlockWriter keeps one marked part at the end of the body of an item. The rest of the body stays byte for byte.
+type BlockWriter interface {
+	SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (changed bool, err error)
+}
+
 type RelationManager interface {
 	Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRelation, error)
 	Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error // adds, then removes; release 2
