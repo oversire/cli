@@ -110,6 +110,7 @@ type cloudStatus struct {
 	Hub         *statusHub `json:"hub,omitempty"`
 	Device      string     `json:"device,omitempty"`
 	SignedIn    bool       `json:"signedIn"`
+	Sync        any        `json:"sync,omitempty"`
 }
 
 type statusHub struct {
@@ -181,6 +182,11 @@ func (a *Account) status(context.Context, action.Call) (action.Answer, error) {
 	summary := "OverSire Cloud is off."
 	if out.Enabled {
 		summary = "OverSire Cloud: " + out.State + "."
+	}
+	// With live updates off, the line above tells it all.
+	if live.Sync != nil && (f.On || f.Device == "") {
+		out.Sync = live.Sync
+		summary += " " + live.SyncText
 	}
 	return action.Answer{Summary: summary, Data: out}, nil
 }

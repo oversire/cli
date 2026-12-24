@@ -143,32 +143,37 @@ func TestHints(t *testing.T) {
 				}
 			},
 			Hooked: func(repos []string) { note("hooked %v live=%t", repos, h.Live()) },
+			Stored: func() { note("stored") },
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); _ = h.Run(ctx) }()
 		defer func() { cancel(); <-done }()
 
-		poke := func() {
+		send := func(frame string) {
 			mu.Lock()
 			c := sock
 			mu.Unlock()
-			if err := c.Write(t.Context(), websocket.MessageText, []byte(`{"type":"poke","head":1}`)); err != nil {
+			if err := c.Write(t.Context(), websocket.MessageText, []byte(frame)); err != nil {
 				t.Fatal(err)
 			}
 		}
+		poke := func() { send(`{"type":"poke","head":1}`) }
 		drop := func() {
 			mu.Lock()
 			c := sock
 			mu.Unlock()
 			c.CloseNow()
 		}
-		up := []string{"connect", "health", "hooked [o/r] live=true"}
+		up := []string{"connect", "stored", "health", "hooked [o/r] live=true"}
 
 		took(append(up, "events 0")...)
 		page("0", 1, "a")
 		poke()
 		took("events 0", "got a", `ack {"seq":1}`)
+
+		send(`{"type":"store","head":2}`)
+		took("stored")
 
 		mu.Lock()
 		pages["1"] = wire.EventsPage{Next: 9, Truncated: true}

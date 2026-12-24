@@ -34,6 +34,8 @@ type HintsConfig struct {
 	Got func([]wire.ProviderEvent)
 	// Hooked gets the hooked repos at each read of them, and again when the socket ends.
 	Hooked func(repos []string)
+	// Stored runs at each connect and when the store of the hub changed. It must not block. nil: no one reads the store.
+	Stored func()
 }
 
 // Hints listens to the hub. A signal only tells what to read again.
@@ -118,6 +120,11 @@ func (h *Hints) session(ctx context.Context) error {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
+	stored := h.c.Stored
+	if stored == nil {
+		stored = func() {}
+	}
+	stored()
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -133,11 +140,17 @@ func (h *Hints) session(ctx context.Context) error {
 			var m struct {
 				Type string `json:"type"`
 			}
-			if json.Unmarshal(data, &m) == nil && m.Type == "poke" {
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			switch m.Type {
+			case "poke":
 				select {
 				case poke <- struct{}{}:
 				default:
 				}
+			case "store":
+				stored()
 			}
 		}
 	}()

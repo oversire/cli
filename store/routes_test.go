@@ -49,8 +49,16 @@ func newHome(t *testing.T, machine, homeMachine string) *home {
 	h := &home{log: openLog(t), group: &fakeGroup{g: wire.Group{ID: "g", Home: homeMachine}, self: machine}}
 	h.routes = NewRoutes(h.log, h.group, nil)
 	h.log.OnApply(func(_ []wire.StoreOp, head int) { h.heads = append(h.heads, head) })
+	h.srv = httptest.NewServer(storeHandler(t, h.routes))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+// storeHandler serves the store routes to a loopback caller.
+func storeHandler(t *testing.T, routes *Routes) http.Handler {
+	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range h.routes.Routes() {
+	for _, r := range routes.Routes() {
 		if r.Access != server.Member {
 			t.Fatalf("%s: access %v", r.Pattern, r.Access)
 		}
@@ -58,9 +66,7 @@ func newHome(t *testing.T, machine, homeMachine string) *home {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
-	h.srv = httptest.NewServer(mux)
-	t.Cleanup(h.srv.Close)
-	return h
+	return mux
 }
 
 func (h *home) call(t *testing.T, method, path string, body any) (int, []byte) {
@@ -146,6 +152,9 @@ func TestTakeHome(t *testing.T) {
 	del := storeOp(t, "delete.json")
 	del.ID = "gone"
 	mustApply(t, old.log, del)
+	credits := put
+	credits.Collection, credits.ID, credits.Record = "billing", "credits", fixture(t, "billing-state", "minimal.json")
+	mustApply(t, old.log, credits)
 
 	// The new home has an older and a newer value of two records.
 	next := newHome(t, "mbp", "mba")
@@ -155,11 +164,14 @@ func TestTakeHome(t *testing.T) {
 	mustApply(t, next.log, older, newer)
 
 	n, offline, err := next.routes.TakeHome(t.Context(), old.srv.URL, "token")
-	if err != nil || offline || n != PageLimit+2 {
+	if err != nil || offline || n != PageLimit+3 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
+	if _, ok, err := next.log.Record("billing", "credits"); err != nil || !ok {
+		t.Fatal("a record that only the hub writes moves too", err)
+	}
 	all := mustPull(t, next.log, 0, PageLimit+10)
-	if len(all.Ops) != PageLimit+2 {
+	if len(all.Ops) != PageLimit+3 {
 		t.Fatal(len(all.Ops))
 	}
 	for _, op := range all.Ops {

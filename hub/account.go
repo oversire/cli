@@ -46,6 +46,8 @@ type Live struct {
 	Health    json.RawMessage // the last answer of GET /v1/health
 	LastEvent time.Time
 	LastPoll  time.Time
+	Sync      any    // the state of the state sync; nil: it does not run
+	SyncText  string // with Sync only
 }
 
 // AccountOptions configures the Account. All fields are necessary.

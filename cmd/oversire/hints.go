@@ -20,6 +20,7 @@ type homeHints struct {
 	home    func() bool
 	got     func([]wire.ProviderEvent)
 	changed func()        // Hooked can give another answer
+	stored  func()        // the store of the hub changed; nil: no one reads it
 	kick    chan struct{} // the sign-in changed
 
 	mu     sync.Mutex
@@ -112,7 +113,7 @@ func (h *homeHints) Run(ctx context.Context) error {
 // start runs the hints of one credential. stop returns after they end.
 func (h *homeHints) start(ctx context.Context, url, token string, signed bool) (stop func()) {
 	hints := hub.NewHints(hub.HintsConfig{Hub: url, Token: token, HTTP: http.DefaultClient, Now: time.Now,
-		Log: h.c.log, Got: h.got, Hooked: h.keep})
+		Log: h.c.log, Got: h.got, Hooked: h.keep, Stored: h.stored})
 	h.mu.Lock()
 	h.hints, h.signed, h.repos = hints, signed, nil
 	h.mu.Unlock()

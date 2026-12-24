@@ -39,7 +39,8 @@ var Synced = []string{
 	"queue-autopilot", "queue-autopilot-items", "queue-autopilot-global", "queue-lane-state", "read-marks",
 }
 
-// HubOnly are the synced collections that only the cloud hub writes. A daemon refuses them.
+// HubOnly are the synced collections that only the cloud hub writes. A daemon refuses a write of a client. The cloud
+// sync and a move of the home bring them.
 var HubOnly = []string{"billing", "work-orders", "runners", "runner-sessions", "area-claims"}
 
 // DecodeOps reads the body of POST /v1/store/ops. A bad op rejects the whole batch.
@@ -56,7 +57,11 @@ func DecodeOps(body []byte) ([]wire.StoreOp, error) {
 		if err := wire.Decode(raw, &op); err != nil {
 			return nil, fmt.Errorf("ops[%d]: %v", i, err)
 		}
-		if err := check(op, fmt.Sprintf("ops[%d]", i)); err != nil {
+		path := fmt.Sprintf("ops[%d]", i)
+		if err := check(op, path); err != nil {
+			return nil, err
+		}
+		if err := hubWrites(op, path); err != nil {
 			return nil, err
 		}
 		ops = append(ops, op)
@@ -83,8 +88,6 @@ func check(op wire.StoreOp, path string) error {
 		return fmt.Errorf("unknown store schema %d", op.Schema)
 	case !slices.Contains(Synced, op.Collection):
 		return fmt.Errorf("%s: %s does not sync", path, op.Collection)
-	case slices.Contains(HubOnly, op.Collection):
-		return fmt.Errorf("%s: only the hub writes %s", path, op.Collection)
 	}
 	if op.Record == nil {
 		if op.Op == wire.StorePut {
@@ -109,6 +112,14 @@ func check(op wire.StoreOp, path string) error {
 	}
 	if s, ok := recordShapes[op.Collection]; ok {
 		return s(rec, path+".record")
+	}
+	return nil
+}
+
+// hubWrites refuses a write of this daemon or of a client to a collection of HubOnly.
+func hubWrites(op wire.StoreOp, path string) error {
+	if slices.Contains(HubOnly, op.Collection) {
+		return fmt.Errorf("%s: only the hub writes %s", path, op.Collection)
 	}
 	return nil
 }
@@ -310,6 +321,8 @@ func (l *OpLog) Pull(after, limit int) (wire.StorePull, error) {
 		return wire.StorePull{}, err
 	}
 	reset := after > 0 && after < pruned
+	// Before the query: a write between the two comes again in the next pull, and is never lost.
+	head := l.Head()
 	var rows *sql.Rows
 	const cols = "SELECT seq, collection, id, hlc, device, op, record, schema FROM records"
 	if reset {
@@ -341,7 +354,7 @@ func (l *OpLog) Pull(after, limit int) (wire.StorePull, error) {
 	if more {
 		return wire.StorePull{Ops: ops[:limit], Cursor: seqs[limit-1], More: true}, nil
 	}
-	return wire.StorePull{Ops: ops, Cursor: max(after, l.Head()), Reset: reset}, nil
+	return wire.StorePull{Ops: ops, Cursor: max(after, head), Reset: reset}, nil
 }
 
 // Prune drops tombstones and log rows older than TombstoneTTL.
