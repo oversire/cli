@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { ArtifactCopy, ArtifactRow } from '../../api/wire/artifact'
+import { ago, answer, copyMark, filtersOf, listRows, sessionMark, viewer } from './state'
+
+const AT = '2026-12-01T10:00:00Z'
+const LATER = '2026-12-02T10:00:00Z'
+
+const row = (id: string, more: Partial<ArtifactRow> = {}): ArtifactRow => ({
+  comments: 0,
+  id,
+  latest: 1,
+  local: `http://127.0.0.1:7690/artifacts/${id}`,
+  machine: 'mbp',
+  name: id,
+  target: 'mac',
+  tickets: [],
+  updatedAt: AT,
+  ...more,
+})
+
+const copy = (more: Partial<ArtifactCopy> = {}): ArtifactCopy => ({
+  at: AT,
+  state: 'published',
+  target: 'mac',
+  version: 2,
+  ...more,
+})
+
+describe('copyMark', () => {
+  it.each<[Partial<ArtifactRow>, string, string]>([
+    [{}, 'queue', 'No version yet'],
+    [{ copy: copy() }, 'pass', 'Published · v2'],
+    [{ target: 'claude:work', copy: copy() }, 'pass', 'Published · v2 · shared with the org'],
+    [{ copy: copy({ private: true }) }, 'you', 'Private · share in claude.ai · v2'],
+    [{ copy: copy({ static: true }) }, 'pass', 'Static copy · v2 · the charts do not update on Claude'],
+    [{ target: 'claude:work', copy: copy({ state: 'waiting' }) }, 'wait', 'Waiting for Claude · work · v2'],
+    [{ copy: copy({ state: 'refused', reason: 'too large' }) }, 'stop', 'Not published · too large'],
+    [{ copy: copy({ state: 'failed', unchecked: true }) }, 'fail', 'Failed · account not checked'],
+  ])('%j', (more, state, text) => {
+    expect(copyMark(row('a', more))).toEqual({ state, text })
+  })
+})
+
+it('sessionMark names the session and the state', () => {
+  const session = { id: 's1', harness: 'claude', title: 'Fix' }
+  expect(sessionMark({ state: 'live', session })).toEqual({
+    state: 'pass',
+    text: 'Linked · claude · “Fix” · live',
+  })
+  expect(sessionMark({ state: 'broken' })).toEqual({ state: 'fail', text: 'Link broken' })
+  expect(sessionMark({ state: 'none' }).text).toBe('Not linked')
+})
+
+describe('listRows', () => {
+  const rows = [
+    row('old', { kind: 'doc', tickets: ['ACME-1'], copy: copy() }),
+    row('draft', { kind: 'canvas', project: 'WEB', draft: { at: LATER, files: 1, bytes: 1 } }),
+    row('wait', { kind: 'doc', tickets: ['WEB-2'], copy: copy({ state: 'waiting' }) }),
+    row('bad', { copy: copy({ state: 'failed' }) }),
+  ]
+  it.each<[string, string[]]>([
+    ['', ['draft', 'bad', 'old', 'wait']],
+    ['kind=doc', ['old', 'wait']],
+    ['state=draftChanged', ['draft']],
+    ['state=noVersion', ['draft']],
+    ['state=waiting', ['wait']],
+    ['state=published', ['old']],
+    ['state=notPublished', ['bad']],
+    ['ticket=acme-1', ['old']],
+    ['id=bad', ['bad']],
+  ])('%s', (query, want) => {
+    expect(listRows(rows, filtersOf({}, new URLSearchParams(query))).map((r) => r.id)).toEqual(want)
+  })
+
+  it('a project takes its own rows and the rows of its tickets', () => {
+    const got = listRows(rows, filtersOf({ project: 'web' }, new URLSearchParams()))
+    expect(got.map((r) => r.id)).toEqual(['draft', 'wait'])
+  })
+
+  it('answers with what needs a look first', () => {
+    expect(answer(rows)).toBe('1 artifact waits for a target')
+    expect(answer([rows[1], rows[3]] as ArtifactRow[])).toBe('1 artifact is not published')
+    expect(answer([])).toBe('0 artifacts')
+  })
+})
+
+it.each([
+  ['http://127.0.0.1:7690/artifacts/t', 'mbp', { href: '/artifacts/t' }],
+  [
+    'http://mini.tail1.ts.net:7690/artifacts/t',
+    'mini',
+    { href: 'http://mini.tail1.ts.net:7690/artifacts/t' },
+  ],
+  ['http://127.0.0.1:7690/artifacts/t', 'mini', { off: 'Tailscale is off on mini.' }],
+])('viewer of %s on %s', (link, machine, want) => {
+  expect(viewer(link, machine, 'mbp')).toEqual(want)
+})
+
+it('ago counts minutes, hours and days', () => {
+  const now = Date.parse(LATER)
+  const times = [0, 5, 130, 3000].map((m) => ago(now - m * 60_000, now))
+  expect(times).toEqual(['now', '5 min ago', '2 h ago', '2 d ago'])
+})
