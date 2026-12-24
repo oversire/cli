@@ -18,6 +18,7 @@ import (
 
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
@@ -43,6 +44,8 @@ type Options struct {
 	Desk     *launch.Desk
 	Runs     *runbook.Runs
 	Group    *group.Store
+	Reviews  *review.Engine    // removes a worktree group
+	Watch    *gitwatch.Watcher // gets the actor of each removal of a worktree
 	Cmds     review.Runner
 	ItemOf   func(repo string, r provider.ChangeRequest) string
 	Log      *slog.Logger
@@ -114,6 +117,9 @@ func (c *Cleaner) Pending(ctx context.Context) (map[string][]wire.CleanupLine, e
 	}
 	return out, nil
 }
+
+// Machine is this machine.
+func (c *Cleaner) Machine() string { return c.o.Group.Self().Machine }
 
 // finished tells that the item key is loaded and closed, with all its sub-items.
 func (c *Cleaner) finished(key string) bool {
@@ -197,7 +203,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 }
 
 func (c *Cleaner) readMain(ctx context.Context, dir string) mainCheckout {
-	m := mainCheckout{dir: dir, base: c.base(ctx, dir)}
+	m := mainCheckout{dir: dir, base: c.git.Base(ctx, dir)}
 	if url, err := c.git.Run(ctx, dir, "config", "--get", "remote.origin.url"); err == nil {
 		m.repo, _ = gitrepo.ParseRemote(url)
 	}
@@ -223,21 +229,6 @@ func (c *Cleaner) readMain(ctx context.Context, dir string) mainCheckout {
 		m.remote = slices.DeleteFunc(m.remote, func(n string) bool { return n == "HEAD" })
 	}
 	return m
-}
-
-// base is the default branch of a checkout: the branch of origin/HEAD when it is there locally, then main, then
-// master. "" when there is none.
-func (c *Cleaner) base(ctx context.Context, dir string) string {
-	var names []string
-	if head, err := c.git.Run(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		names = append(names, strings.TrimPrefix(head, "origin/"))
-	}
-	for _, name := range append(names, "main", "master") {
-		if _, err := c.git.Run(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
-			return name
-		}
-	}
-	return ""
 }
 
 // checkout is what git tells of a folder now.
@@ -266,7 +257,7 @@ func (c *Cleaner) checkout(ctx context.Context, dir string) checkout {
 	if out.risk != "" {
 		return out
 	}
-	base := c.base(ctx, dir)
+	base := c.git.Base(ctx, dir)
 	if base == "" {
 		out.risk = "OverSire finds no base branch."
 		return out

@@ -861,6 +861,32 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
+	var order review.Order
+	if cfg.Review != nil {
+		order = cfg.Review.Order
+	}
+	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
+	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
+		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
+		Notify: func(ev wire.ReviewEvent) {
+			srv.Notify(false, ev)
+			if arborKeeper != nil {
+				arborKeeper.Kick()
+			}
+		}, Events: capt, Bindings: bindings, MergeRows: rows})
+	reviews.Log = c.log
+	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
+	roots := func(ctx context.Context) []string {
+		roots, _ := reviewStore.Roots()
+		for _, r := range reg.Repos(ctx).Repos {
+			roots = append(roots, r.Path)
+		}
+		return roots
+	}
+	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
+	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
+		Runs: runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
 	auto, memory, flaky := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
 			runs: func() map[string][]wire.CIRun {
@@ -882,6 +908,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			group:    store,
 			bindings: bindings,
 			binder:   binder,
+
+			cleaner: cleaner,
+			linked:  starts.Linked,
 		})
 	srv.Handle(memory.Routes()...)
 	syncer.WithHomeTaker(memory)
@@ -1009,20 +1038,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	mapRoutes.Explain = broker.Explain
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
-	var order review.Order
-	if cfg.Review != nil {
-		order = cfg.Review.Order
-	}
-	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
-	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
-		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
-		Notify: func(ev wire.ReviewEvent) {
-			srv.Notify(false, ev)
-			if arborKeeper != nil {
-				arborKeeper.Kick()
-			}
-		}, Events: capt, Bindings: bindings, MergeRows: rows})
-	reviews.Log = c.log
 	srv.Handle(review.NewRoutes(reviews, func() string { _, home := store.Info(); return home }).Routes()...)
 	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
@@ -1036,19 +1051,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
 	srv.Handle(arborKeeper.Routes()...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
-	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
-	roots := func(ctx context.Context) []string {
-		roots, _ := reviewStore.Roots()
-		for _, r := range reg.Repos(ctx).Repos {
-			roots = append(roots, r.Path)
-		}
-		return roots
-	}
-	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
-	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	srv.Handle(scanner.Routes()...)
-	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
-		Runs: runs, Group: store, Cmds: c.cmds, ItemOf: itemOf, Log: c.log}).Actions()...)
+	acts.Add(cleaner.Actions()...)
 
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
 	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)

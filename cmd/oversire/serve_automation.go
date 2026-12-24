@@ -9,6 +9,7 @@ import (
 	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/server"
@@ -32,6 +33,10 @@ type automationParts struct {
 	group    *group.Store
 	bindings *binding.Index
 	binder   *binding.Binder
+
+	// The clean up of finished items. linked gives the workspace of the last session of an item.
+	cleaner *cleanup.Cleaner
+	linked  func(key string) (string, bool)
 }
 
 // openAutomations makes the automatic jobs of the home daemon and their memory. The keeper runs them while this daemon
@@ -50,12 +55,14 @@ func openAutomations(d automation.Deps, data, appHome string, p automationParts)
 	writeBack := automation.NewWriteBack(d, p.work, p.bindings, p.web)
 	note := automation.NewSessionNote(d, p.sessions, p.ai, p.history)
 	binds := automation.NewBinds(d, p.group, p.bindings, p.binder)
+	sweep := automation.NewSweep(d, p.cleaner, p.linked)
 	runner = automation.NewRunner(d.Log,
 		automation.Job{Name: "parent guard", Look: guard.Look},
 		automation.Job{Name: "epic auto-close", Look: epics.Look},
 		automation.Job{Name: "flaky re-run", Look: flaky.Look},
 		automation.Job{Name: "write-back", Look: writeBack.Look},
 		automation.Job{Name: "session summary", Look: note.Look},
-		automation.Job{Name: "binds", Look: binds.Look})
+		automation.Job{Name: "binds", Look: binds.Look},
+		automation.Job{Name: "clean up", Look: sweep.Look})
 	return runner, d.Memory, flaky
 }

@@ -42,6 +42,21 @@ func (g Git) Exit(ctx context.Context, dir string, args ...string) (string, int,
 	return strings.TrimRight(string(out), "\n"), code, fmt.Errorf("git %s: %s", args[0], text)
 }
 
+// Base is the default branch of a checkout: the branch of origin/HEAD when it is there locally, then main, then
+// master. "" when there is none.
+func (g Git) Base(ctx context.Context, dir string) string {
+	var names []string
+	if head, err := g.Run(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		names = append(names, strings.TrimPrefix(head, "origin/"))
+	}
+	for _, name := range append(names, "main", "master") {
+		if _, err := g.Run(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+			return name
+		}
+	}
+	return ""
+}
+
 // Changed gives the paths that the worktree dir changed since it left the HEAD of repo:
 // the diff from the merge base to the work tree (deletes and both names of a rename included), plus untracked files.
 func (g Git) Changed(ctx context.Context, repo, dir string) ([]string, error) {

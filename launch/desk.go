@@ -84,6 +84,12 @@ func (d *Desk) Machine() string {
 	return cmp.Or(d.o.Settings.Now().Sessions.Sessions, d.o.Group.Self().Machine)
 }
 
+// Linked gives the workspace of the last session that was started for the item key.
+func (d *Desk) Linked(key string) (workspace string, ok bool) {
+	l, ok, err := d.o.Links.Get(key)
+	return l.Workspace.ID, ok && err == nil
+}
+
 // Start starts the agent of the item key. One item has one live Work session.
 func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (Started, error) {
 	it, err := d.o.Board.Item(key)

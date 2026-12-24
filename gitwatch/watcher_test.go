@@ -247,6 +247,43 @@ func TestWatcherWorktrees(t *testing.T) {
 	}
 }
 
+// TestExpectedRemoval gives the row of a removal the actor that was told before it.
+func TestExpectedRemoval(t *testing.T) {
+	t.Parallel()
+	root, out, mk := setup(t, nil)
+	ctx := context.Background()
+	app, w := filepath.Join(root, "app"), mk()
+	for _, tc := range []struct {
+		name   string
+		expect bool
+		fails  bool // the folder stays at the first try, and a person removes it by hand
+		actor  wire.ActorType
+		who    string
+	}{
+		{name: "expected", expect: true, actor: wire.ActorSystem, who: "cleanup"},
+		{name: "not expected", actor: wire.ActorHuman},
+		{name: "cancelled", expect: true, fails: true, actor: wire.ActorHuman},
+	} {
+		dir := filepath.Join(root, "quick")
+		git(t, app, "worktree", "add", "-q", "-B", "quick", dir)
+		w.Refresh(ctx)
+		w.Scan(ctx)
+		out.take()
+		if tc.expect {
+			cancel := w.Expect(dir, wire.ActorSystem, "cleanup")
+			if tc.fails {
+				cancel()
+			}
+		}
+		git(t, app, "worktree", "remove", dir)
+		w.Scan(ctx)
+		got := byKind(out.take())[wire.KindWorktreeRemoved]
+		if len(got) != 1 || got[0].ActorType != tc.actor || got[0].Actor != tc.who {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+	}
+}
+
 func TestFetchFastForwardIsAMerge(t *testing.T) {
 	t.Parallel()
 	root, out, mk := setup(t, nil)

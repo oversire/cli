@@ -124,6 +124,7 @@ func TestCleanerRunSafety(t *testing.T) {
 		tree   = wire.CleanupWorktree
 		local  = wire.CleanupLocalBranch
 		remote = wire.CleanupRemoteBranch
+		group  = wire.CleanupGroup
 	)
 	openRun := wire.RunbookRun{Item: wire.ItemRef{Key: "FAKE-1"}, State: wire.RunRunning, Runbook: wire.Runbook{Name: "Ship"}}
 	live := func(r *rig) { r.session(r.mbp, "working", r.wt) }
@@ -165,6 +166,13 @@ func TestCleanerRunSafety(t *testing.T) {
 		}, line: tree, want: "FAKE-4 is not finished."},
 		{name: "the workspace is now a main checkout", change: func(r *rig) { r.mbp.spaces[0].Kind = wire.KindMain }, line: tree,
 			want: "It is a main checkout."},
+		{name: "nothing changed: worktree group", line: group},
+		{name: "an open sub-item of a worktree group", change: func(r *rig) {
+			r.must(r.index.Put([]wire.WorktreeBinding{
+				{Key: "FAKE-4", Parent: "FAKE-1", Machine: "mbp", Root: r.root, Group: r.group, Branch: "b", Mode: wire.WorktreeParent}}))
+		}, line: group, want: "FAKE-4 is not finished."},
+		{name: "force: a changed worktree group stays", change: func(r *rig) { r.write(filepath.Join(r.group, "fake"), "new.txt") }, line: group,
+			force: true, want: "fake: 1 file with changes."},
 		{name: "a commit after the merge", change: func(r *rig) { r.commitOrigin("fake-1/pushed") }, line: remote,
 			want: "It has a commit after the merge of PR #1."},
 
@@ -188,6 +196,10 @@ func TestCleanerRunSafety(t *testing.T) {
 				d = r.mini
 			}
 			r.leftovers(d)
+			if tc.line == group {
+				r.group = filepath.Join(filepath.Dir(r.main), ".wt", "fake-1")
+				r.add(filepath.Join(r.group, "fake"), "fake-1/group")
+			}
 			lines, err := r.cleaner.Lines(t.Context(), "FAKE-1")
 			r.must(err)
 			i := slices.IndexFunc(lines, func(l wire.CleanupLine) bool { return l.Kind == tc.line })
@@ -207,6 +219,10 @@ func TestCleanerRunSafety(t *testing.T) {
 			}
 			gone := tc.want == ""
 			switch tc.line {
+			case group:
+				if _, err := os.Stat(r.group); (err != nil) != gone {
+					t.Errorf("group gone: %v, want %v", err != nil, gone)
+				}
 			case tree:
 				_, err := os.Stat(r.wt)
 				if (err != nil) != gone {
@@ -412,7 +428,9 @@ func (w worktrees) Worktrees() []gitwatch.Worktree {
 
 type noSessions struct{}
 
-func (noSessions) All() []wire.DaemonSession { return nil }
+func (noSessions) All() []wire.DaemonSession             { return nil }
+func (noSessions) Get(string) (wire.DaemonSession, bool) { return wire.DaemonSession{}, false }
+func (noSessions) Watch() (<-chan string, func())        { return nil, func() {} }
 
 // rig is the home mbp with a member mini. main is the checkout of the project FAKE with the origin fake/app. FAKE-1 and
 // FAKE-5 are done, FAKE-2 is open, FAKE-3 is done with the open sub-item FAKE-4.
@@ -420,6 +438,7 @@ type rig struct {
 	t                  *testing.T
 	root, main, origin string
 	wt                 string // the worktree of leftovers
+	group              string // the folder of a worktree group
 	mbp, mini          *daemon
 	host               *codeHost
 	set                *settings.Book
@@ -502,7 +521,11 @@ func newRig(t *testing.T) *rig {
 	desk := launch.NewDesk(launch.Options{Board: board, Settings: r.set, Bindings: r.index, Group: machines,
 		Links: store.NewCollection[wire.AgentLink](oplog, wire.CollectionAgentLinks, func() string { return "mbp" }), Now: time.Now})
 	runs := runbook.NewRuns(machines, runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: board}), nil)
+	reviews := review.NewEngine(review.Deps{Store: review.NewStore(filepath.Join(root, "state", "reviews")), Git: review.NewGit(proc.Local{}),
+		Sessions: noSessions{}, Machine: "mbp"})
+	watch := gitwatch.NewWatcher(nil, nil, nil, nil, nil, filepath.Join(root, "state", "gitwatch.json"), nil)
 	r.cleaner = NewCleaner(Options{Board: board, Settings: r.set, Bindings: r.index, Desk: desk, Runs: runs, Group: machines, Cmds: proc.Local{},
+		Reviews: reviews, Watch: watch,
 		Scanner: binding.NewScanner(worktrees{r}, review.NewGit(proc.Local{}), gitwatch.ReadMark, noSessions{}, time.Now),
 		ItemOf:  func(string, provider.ChangeRequest) string { return "" },
 		Log:     slog.New(slog.DiscardHandler)})

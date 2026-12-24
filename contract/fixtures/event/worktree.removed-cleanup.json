@@ -1,0 +1,19 @@
+{
+  "seq": 231,
+  "id": "worktree:/Users/dev/Projects/oversire/.wt/oversire-374/cli:removed:1796044620000",
+  "at": "2026-12-14T13:17:00Z",
+  "seenAt": "2026-12-14T13:17:01Z",
+  "kind": "worktree.removed",
+  "item": "OVERSIRE-374",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mini",
+  "actorType": "system",
+  "actor": "cleanup",
+  "via": "git",
+  "summary": "Removed worktree cli on oversire-374",
+  "payload": {
+    "worktree": "/Users/dev/Projects/oversire/.wt/oversire-374/cli",
+    "branch": "oversire-374"
+  }
+}
