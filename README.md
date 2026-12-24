@@ -1443,13 +1443,13 @@ All routes need member access. A daemon credential only reads: a change gets 403
 
 | Route | What it does |
 |---|---|
-| `POST /v1/runbook-runs` | Body `RunbookStart`. Starts the run and answers 201 with the `RunbookRun`. 400: the runbook is not valid. 409: the item has an open run. |
+| `POST /v1/runbook-runs` | Body `RunbookStart`. Starts the run and answers 201 with the `RunbookRun`. 400: the runbook is not valid. 403: the caller is an agent. 409: the item has an open run. |
 | `GET /v1/runbook-runs?item=<KEY>&open=1` | The runs as a JSON array, newest first. `item` and `open` are optional. |
 | `GET /v1/runbook-runs/{id}` | One `RunbookRun`. 404: no such run. |
 | `POST /v1/runbook-runs/{id}/approve` | Starts the step that waits at a gate (`pauseBefore`). |
 | `POST /v1/runbook-runs/{id}/pause` | Pauses the run. A live step goes on, and the run stops after it. |
 | `POST /v1/runbook-runs/{id}/resume` | Goes on. A step that ended, failed or is blocked starts again as a new round. After the round limit of a review, the fix step and the review run one more round. |
-| `POST /v1/runbook-runs/{id}/stop` | Ends the run and stops the session of the live step. The workspace stays. |
+| `POST /v1/runbook-runs/{id}/stop` | Ends the run and stops the session of the live step. The workspace stays. 403: the caller is an agent. |
 | `POST /v1/runbook-runs/{id}/steps/{step}/done` | Body `StepDone` `{verdict, note?}`. A review takes `pass`, `gaps` or `blocked`. Other steps take `done`, `skipped` or `blocked`. 400: a wrong verdict. 409: the step is not the current step. |
 | `POST /v1/runbook-runs/{id}/steps/{step}/retry` | Starts a new round of the step. 409: a step runs now. |
 | `POST /v1/runbook-runs/{id}/steps/{step}/skip` | Skips the current step, or a later step before it starts. |

@@ -29,14 +29,17 @@ func (rt *Routes) Routes() []server.Route {
 	app := func(h http.HandlerFunc) http.HandlerFunc {
 		return server.RefuseDaemon("Only an app changes a runbook run.", h)
 	}
+	human := func(cmd string, h http.HandlerFunc) http.HandlerFunc {
+		return server.HumanOnly("An agent cannot run runbook "+cmd+". Ask the user to run it.", app(h))
+	}
 	return []server.Route{
-		member("POST /v1/runbook-runs", app(rt.start)),
+		member("POST /v1/runbook-runs", human("start", rt.start)),
 		member("GET /v1/runbook-runs", rt.list),
 		member("GET /v1/runbook-runs/{id}", rt.get),
 		member("POST /v1/runbook-runs/{id}/approve", app(rt.run(rt.engine.Approve))),
 		member("POST /v1/runbook-runs/{id}/pause", app(rt.run(rt.engine.Pause))),
 		member("POST /v1/runbook-runs/{id}/resume", app(rt.run(rt.engine.Resume))),
-		member("POST /v1/runbook-runs/{id}/stop", app(rt.stop)),
+		member("POST /v1/runbook-runs/{id}/stop", human("stop", rt.stop)),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/done", app(rt.done)),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/retry", app(rt.step(rt.engine.Retry))),
 		member("POST /v1/runbook-runs/{id}/steps/{step}/skip", app(rt.step(rt.engine.Skip))),

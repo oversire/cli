@@ -127,6 +127,13 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 
+	// An agent does not start or stop a run, also with a direct call.
+	for _, path := range []string{"/v1/runbook-runs", "/v1/runbook-runs/" + id + "/stop"} {
+		if code, body := send(t, "POST", loop+path, startBody(t, "OVERSIRE-8", linear()), server.AgentHeader, "claude"); code != 403 || !strings.Contains(body, "An agent cannot run runbook") {
+			t.Error("agent", path, code, body)
+		}
+	}
+
 	// Tailscale: no credential is 401, an app changes runs, a daemon only reads.
 	if code, _ := send(t, "GET", tailnet+"/v1/runbook-runs", ""); code != 401 {
 		t.Fatal("no credential", code)
