@@ -959,9 +959,9 @@ func (w *ItemWrites) attach(ctx context.Context, c action.Call) (action.Answer, 
 	return action.Answer{Summary: in.Name + " is attached to " + wr.key() + ".", Data: map[string]any{"id": id}}, nil
 }
 
-// cleanAreas keeps the tags that are areas: at most 6, lower case, no repeats. The rules are those of ItemAreas.clean
+// CleanAreas keeps the tags that are areas: at most 6, lower case, no repeats. The rules are those of ItemAreas.clean
 // in the app.
-func cleanAreas(tags []string) []string {
+func CleanAreas(tags []string) []string {
 	out := []string{}
 	for _, t := range tags {
 		tag := strings.ReplaceAll(strings.TrimSpace(strings.ToLower(t)), " ", "-")
@@ -991,7 +991,7 @@ func (w *ItemWrites) setAreas(ctx context.Context, c action.Call) (action.Answer
 		Source    string       `json:"source"`
 		UpdatedAt time.Time    `json:"updatedAt"`
 	}
-	ref, areas := it.Ref(), cleanAreas(in.Areas)
+	ref, areas := it.Ref(), CleanAreas(in.Areas)
 	// No tags keeps a record: the user chose none.
 	records := store.NewCollection[record](w.b.o.Store, "item-areas", w.b.o.Machine)
 	if err := records.Put(ref.ItemAreasID(), record{ref.ItemAreasID(), ref, areas, "user", w.b.now()}); err != nil {

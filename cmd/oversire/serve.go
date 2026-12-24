@@ -55,6 +55,7 @@ import (
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/prices"
@@ -349,6 +350,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var cat *catalog.Book
 	var jobs *aijobs.Runner
 	var status *aijobs.Status
+	var signals *planner.Signals
 	var watched func(repo string, run wire.CIRun) bool
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
@@ -358,7 +360,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
 			func(ctx context.Context) error { return stateSync.Run(ctx) },
 			func(ctx context.Context) error { return jobs.Run(ctx) },
-			func(ctx context.Context) error { return status.Run(ctx) }}})
+			func(ctx context.Context) error { return status.Run(ctx) },
+			func(ctx context.Context) error { return signals.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -599,6 +602,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	// The news of the home for the Planner (OVERSIRE-1289).
+	signals = planner.NewSignals(planner.Options{Sessions: book, Board: board, Settings: prefs.book, Bindings: bindings,
+		Git: review.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
+		Paths: homestore.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
+		Areas: homestore.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
+	acts.Add(signals.Actions()...)
 	planChanged := make(chan struct{}, 1)
 	handover = poll.NewHandover(poll.HandoverConfig{
 		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },

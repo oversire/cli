@@ -197,6 +197,24 @@ func TestInsights(t *testing.T) {
 	}
 }
 
+func TestAreaScan(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"area", "scan"}, `{}`},
+		{[]string{"area", "scan", "acme"}, `{"project":"ACME"}`},
+	} {
+		call, args, _, err := runMisc(t, ``, tc.argv...)
+		if err != nil || call.Action != "area.scan" || args != tc.want {
+			t.Error(tc.argv, err, call.Action, args)
+		}
+	}
+	if _, _, _, err := runMisc(t, ``, "area"); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
 func TestGroomUndo(t *testing.T) {
 	data := `{"undone":["ACME-1"],"left":["ACME-2"],"failed":{"ACME-3":"no access"}}`
 	call, args, out, err := runMisc(t, data, "groom", "undo", "acme")

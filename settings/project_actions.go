@@ -148,9 +148,9 @@ func (a *ProjectActions) match(c action.Call) (provider.Project, error) {
 		if root == "" {
 			continue
 		}
-		root = filepath.Clean(expand(root))
+		root = filepath.Clean(Expand(root))
 		if !slices.ContainsFunc(in.Dirs, func(d string) bool {
-			rel, err := filepath.Rel(root, filepath.Clean(expand(d)))
+			rel, err := filepath.Rel(root, filepath.Clean(Expand(d)))
 			return err == nil && filepath.IsLocal(rel)
 		}) {
 			continue
@@ -188,7 +188,8 @@ func (a *ProjectActions) root(p provider.Project) string {
 	return cmp.Or(s.Projects.Orca.Roots[p.Ref.StoreKey()], s.Project(p.Identifier).OrcaRoot)
 }
 
-func expand(path string) string {
+// Expand puts the home folder in place of a ~ at the start of a path.
+func Expand(path string) string {
 	if path == "~" || strings.HasPrefix(path, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, strings.TrimPrefix(path, "~"))
@@ -208,7 +209,7 @@ func repos(ctx context.Context, root string, bases map[string]string) []wire.Pro
 	if root == "" {
 		return out
 	}
-	path := expand(root)
+	path := Expand(root)
 	add := func(dir, folder string) {
 		r := wire.ProjectReviewRepo{Folder: folder, Base: bases[folder]}
 		raw, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "remote.origin.url").Output()
@@ -233,7 +234,7 @@ func repos(ctx context.Context, root string, bases map[string]string) []wire.Pro
 
 // detect tells what Auto sees in the workspace folder: pr, local, or "" when it cannot tell.
 func detect(root string) (mode, reason string) {
-	path := expand(root)
+	path := Expand(root)
 	switch {
 	case root == "":
 		return "", noRoot
