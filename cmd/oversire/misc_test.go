@@ -16,9 +16,7 @@ func init() {
 	coverAction("item.setEpic", "item epic")
 	coverAction("intake.triageAll", "intake triage-all")
 	coverAction("intake.delete", "intake delete")
-	coverAction("people.get", "people show")
 	coverAction("project.updateSettings", "project settings")
-	coverAction("insights.summary", "insights")
 	coverAction("groom.undo", "groom undo")
 }
 

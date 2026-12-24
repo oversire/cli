@@ -21,6 +21,9 @@ import (
 )
 
 func (r *rig) refresh(_ context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+	r.mu.Lock()
+	r.reads = append(r.reads, vr)
+	r.mu.Unlock()
 	for _, m := range vr.Marks {
 		r.note("mark " + m.ID + " " + cmp.Or(m.Status, "-") + " " + cmp.Or(m.Actor, string(m.ActorType)))
 	}
@@ -30,7 +33,7 @@ func (r *rig) refresh(_ context.Context, vr wire.VendorRefresh) (wire.VendorRefr
 	if r.onRead != nil {
 		return wire.VendorRefreshAnswer{}, r.onRead()
 	}
-	return wire.VendorRefreshAnswer{}, nil
+	return wire.VendorRefreshAnswer{Done: true}, nil
 }
 
 func (r *rig) note(line string) {

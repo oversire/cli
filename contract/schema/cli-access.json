@@ -47,12 +47,6 @@
       "thisMac": true
     },
     {
-      "cli": "excluded",
-      "id": "app.refresh",
-      "kind": "change",
-      "reason": "member only: a client app asks the home app for a mirror"
-    },
-    {
       "cli": "humanOnly",
       "id": "app.setLoginItem",
       "kind": "settings",
@@ -217,11 +211,6 @@
     },
     {
       "cli": "allowed",
-      "id": "insights.summary",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "intake.accept",
       "kind": "change"
     },
@@ -301,12 +290,6 @@
       "reason": "copy of `group home`"
     },
     {
-      "cli": "excluded",
-      "id": "mirror.read",
-      "kind": "read",
-      "reason": "member only: a client app reads the mirror of the home app"
-    },
-    {
       "cli": "allowed",
       "id": "order.get",
       "kind": "read"
@@ -315,16 +298,6 @@
       "cli": "humanOnly",
       "id": "order.start",
       "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "people.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "people.list",
-      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -570,11 +543,6 @@
     {
       "cli": "allowed",
       "id": "runbook.validate",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "search.all",
       "kind": "read"
     },
     {

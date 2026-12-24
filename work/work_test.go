@@ -71,6 +71,7 @@ type rig struct {
 	mu     sync.Mutex
 	log    []string // the marks and reads that the board asks for
 	onRead func() error
+	reads  []wire.VendorRefresh // the same reads, as values
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
@@ -168,7 +169,21 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
 	r.book.Add(work.NewReads(r.board).Actions()...)
 	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
+	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
+	r.book.Add(work.NewPeople(r.board, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
 	return r
+}
+
+// track adds a repo to the tracked repos.
+func (r *rig) track(repo string) {
+	r.t.Helper()
+	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Repos, func(v map[string]any) error {
+		v["repos"] = []any{repo}
+		return nil
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // call runs the action as a CLI does, or as a click in the app.
@@ -236,6 +251,7 @@ func TestReads(t *testing.T) {
 			r.t.Fatal(err)
 		}
 	}
+	tracked := func(r *rig) { r.track("fake/app") }
 	const (
 		no     = wire.AppCallNotAllowed
 		noItem = "Give the key of an item, for example OVERSIRE-12."
@@ -331,6 +347,14 @@ func TestReads(t *testing.T) {
 		{name: "people", id: "project.people", args: `{"project":"FAKE"}`, summary: "1 people in FAKE.",
 			data: `[{"id":"me","name":"Me","me":true}]`},
 		{name: "no people", id: "project.people", args: `{"project":"FAKE"}`, wrap: asBare, status: no, summary: "Fake has no member list."},
+
+		{name: "people of all sources", id: "people.list", args: `{}`, setup: tracked, summary: "1 people.",
+			data: `[{"id":"me","name":"Me","login":"me","sources":["fake-tracker:fake","fake-code:fake","machines"],"machines":["mbp","mba"]}]`},
+		{name: "people with no settings", id: "people.list", args: `{"project":"FAKE"}`, wrap: asBare, summary: "1 people.",
+			data: `[{"id":"me","name":"Me","sources":["machines"]}]`},
+		{name: "people of no project", id: "people.list", args: `{"project":"NOPE"}`, status: no, summary: "OverSire has no loaded project NOPE."},
+		{name: "person by login", id: "people.get", args: `{"login":"me"}`, summary: "Me", data: `{"id":"me","sources":["fake-tracker:fake","machines"]}`},
+		{name: "no person", id: "people.get", args: `{"id":"zed"}`, status: no, summary: "No person zed."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.wrap)
