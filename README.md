@@ -323,7 +323,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runbook undo` | Undo the last runbook change. A value that changed again stays. The daemon keeps 20 changes, and a restart drops them. |
 | `oversire runbook fix ID (--step STEP [--pick N] \| --all)` | Fix a problem of a runbook: `--step` applies fix `pick` (default 0) of the problem of that step, `--all` the first fix of each problem that has one. A typo of an agent name becomes the near agent, or the strong agent `claude-max` is made (opus · max). `check` lists the fixes. |
 | `oversire runbook rm ID` | Delete a runbook. Only a human can run it. |
-| `oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab\|workspace]` | Start a run on an item. `--in tab` opens each step as a pane of the tab of the epic in the main workspace; `--in workspace` gives each step its own Orca workspace. With no flag, the setting of the project applies (`oversire project sessions`). Only a human can run it. |
+| `oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab\|workspace] [--root DIR]` | Start a run on an item. `--in tab` opens each step as a pane of the tab of the epic in the main workspace; `--in workspace` gives each step its own Orca workspace. With no flag, the setting of the project applies (`oversire project sessions`). `--root` gives the Orca workspace folder for a project with no saved one. Only a human can run it. |
 | `oversire runbook status KEY` | Show the open run of an item, else its last run: its state and each step. |
 | `oversire runbook approve\|pause\|resume KEY` | Open the gate of a run, pause it, or let it go on. |
 | `oversire runbook stop KEY` | End a run for good. Only a human can run it. |

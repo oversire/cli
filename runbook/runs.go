@@ -184,7 +184,7 @@ func (r *Runs) Actions() []action.Spec {
 			Help: "Starts a runbook run on the item, on the sessions machine. `id`: the runbook (default: the default of the " +
 				"project). `at`: the first step; the steps before are skipped.",
 			Args: []action.Arg{key, str("id", "The runbook id, for example ship."), str("at", "A step id."),
-				str("in", "tab or workspace. Empty: the project setting.")}},
+				str("in", "tab or workspace. Empty: the project setting."), str("root", "The Orca workspace folder.")}},
 		{ID: "runbook.status", Title: "Runbook run", Kind: action.Read, Command: "runbook status", Args: []action.Arg{key}, Run: r.status,
 			Help: "Reads the last runbook run of an item: its state, the current step, and each step with its rounds, verdict and note."},
 		control("approve", "Approve step", action.Change, "Approves the gate of the run of the item: the step that waits starts."),
@@ -197,7 +197,7 @@ func (r *Runs) Actions() []action.Spec {
 	}
 }
 
-type runArgs struct{ Key, ID, At, In, Step, Verdict, Note string }
+type runArgs struct{ Key, ID, At, In, Root, Step, Verdict, Note string }
 
 func decodeRun(c action.Call) (in runArgs, err error) {
 	if err := c.Decode(&in); err != nil {
@@ -218,7 +218,7 @@ func (r *Runs) begin(ctx context.Context, c action.Call) (action.Answer, error) 
 	if run, ok, _ := r.All(ctx).Of(in.Key); ok && run.State.Open() {
 		return action.Answer{}, action.NotAllowed("%s has an open run of %s. Stop it first.", in.Key, run.Runbook.Name)
 	}
-	run, err := r.start.Start(ctx, c.Who, in.Key, RunAsk{Runbook: in.ID, At: in.At, In: in.In})
+	run, err := r.start.Start(ctx, c.Who, in.Key, RunAsk{Runbook: in.ID, At: in.At, In: in.In, Root: in.Root})
 	if err != nil {
 		return action.Answer{}, err
 	}

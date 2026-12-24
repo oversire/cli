@@ -2,6 +2,7 @@ package runbook
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -19,8 +20,9 @@ type StartOptions struct {
 	Books *Definitions
 }
 
-// RunAsk is what a caller of Start chooses. An empty field takes the default. In is tab or workspace.
-type RunAsk struct{ Runbook, At, In, Notes, Origin string }
+// RunAsk is what a caller of Start chooses. An empty field takes the default. In is tab or workspace. Root is the
+// workspace folder, saved when the project has none.
+type RunAsk struct{ Runbook, At, In, Root, Notes, Origin string }
 
 // Starter starts runbook runs from the definitions on the sessions machine.
 type Starter struct{ o StartOptions }
@@ -47,13 +49,16 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 	}
 	in := strings.ToLower(a.In)
 	if in != "" && in != string(wire.PlaceTab) && in != string(wire.PlaceWorkspace) {
-		return run, action.NotAllowed("in is tab or workspace.")
+		return run, errors.New("in is tab or workspace.")
 	}
 	check, _ := books.checker()
 	if errs := lines(check(b), levelError); errs != "" {
 		return run, action.NotAllowed("%s has problems.\n%s", b.Name, errs)
 	}
-	place, err := s.o.Desk.Place(ctx, who, it, "", in)
+	if err := s.o.Desk.KeepRoot(ctx, who, it.Project, a.Root); err != nil {
+		return run, err
+	}
+	place, err := s.o.Desk.Place(ctx, who, it, a.Root, in)
 	if err != nil {
 		return run, err
 	}

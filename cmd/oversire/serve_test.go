@@ -138,7 +138,8 @@ func TestServeFeatures(t *testing.T) {
 		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg wire.ActionArg) bool { return arg.Secret })
 	}
 	// A family that serve does not add is not in the table.
-	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all"} {
+	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
+		"runbook.start", "runbook.approve", "project.runbooks"} {
 		if _, ok := secret[id]; !ok {
 			t.Errorf("the table has no %s", id)
 		}
