@@ -552,6 +552,116 @@ kbd {
   pointer-events: none;
 }
 
+/* A log with search, a filter and Follow. */
+.logw {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.logbar {
+  flex-wrap: wrap;
+}
+.logbar .inp {
+  width: 210px;
+  height: 28px;
+}
+.chip .i {
+  width: 12px;
+  height: 12px;
+}
+.logbox {
+  position: relative;
+  min-width: 0;
+}
+.log {
+  height: min(360px, 60vh);
+  overflow: auto;
+  padding: 10px 0;
+  border-radius: 10px;
+  font: 400 12px / 19px var(--mono);
+  background: var(--soft);
+  overflow-anchor: none;
+  tab-size: 8;
+}
+.log .l {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  padding-right: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log.timed .l {
+  grid-template-columns: 90px minmax(0, 1fr);
+}
+/* One height for each line, so the place of each line is known. */
+.log.virt .l {
+  width: max-content;
+  min-width: 100%;
+  height: 19px;
+  white-space: pre;
+}
+.log .no {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  height: 19px;
+  padding-right: 8px;
+  color: var(--mute);
+  user-select: none;
+}
+.log .kind {
+  display: flex;
+  align-items: center;
+  width: 11px;
+}
+.log .kind > svg {
+  width: 11px;
+  height: 11px;
+  --on: var(--soft);
+}
+.log .k-cmd {
+  color: var(--sky);
+}
+.log .k-ok {
+  color: var(--grn);
+}
+.log .k-err {
+  color: var(--ver);
+  background: var(--del);
+}
+.log .k-ask {
+  color: var(--org);
+}
+.log .k-note {
+  color: var(--mute);
+}
+.log mark {
+  border-radius: 2px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--org) 45%, var(--soft));
+}
+.pill {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 15px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--panel);
+  background: var(--ink);
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
 /* Rows: no box and no line. The link of a row covers the row. */
 .sec {
   display: flex;
@@ -858,6 +968,14 @@ dialog[open] {
     height: 44px;
   }
   .chip {
+    border-radius: 22px;
+  }
+  .logbar .inp {
+    width: 100%;
+    height: 44px;
+  }
+  .pill {
+    height: 44px;
     border-radius: 22px;
   }
   .row > .ck::before {

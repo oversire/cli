@@ -107,7 +107,10 @@ export function slotTabs(slot: Slot): SlotTab[] {
 }
 
 const mounted = signal<Command[][]>([])
-export const pageCommands: ReadonlySignal<Command[]> = computed(() => mounted.value.flat())
+// Two views with the same command give one. The last one that mounted wins.
+export const pageCommands: ReadonlySignal<Command[]> = computed(() => [
+  ...new Map(mounted.value.flat().map((c) => [c.id, c])).values(),
+])
 
 // The keys work while the view is mounted. The palette shows these commands first.
 export function useKeys(commands: Command[]): void {
