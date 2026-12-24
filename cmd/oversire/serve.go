@@ -499,7 +499,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(keeper.Routes(store)...)
 	srv.Handle(asks.Routes()...)
 	srv.Handle(kg.Routes()...)
-	srv.Handle(res.Routes()...)
+	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
 	appCalls.Log = c.log
 	appOpener := appopen.New(appopen.Options{Paths: c.paths, GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
@@ -912,6 +912,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
+	srv.Handle(needsServe{machine: cfg.Machine(), acts: acts, runs: runs, starts: starts, keyOf: keyOf, places: places, status: status,
+		board: board, feed: feed, plan: plan, oplog: oplog, device: device, log: c.log}.book().Routes(ciFwd.Wrap)...)
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
@@ -1019,7 +1021,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
-	srv.Handle(runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()...)
+	stepRoutes := runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()
+	srv.Handle(onMember(store, stepRoutes, "POST /v1/runbook-runs/{id}/steps/{step}/done")...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log

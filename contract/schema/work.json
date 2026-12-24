@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/work.json",
+  "title": "OverSire work pages",
+  "description": "The data of the reads that the web pages of home, items, projects and epics use (OVERSIRE-1304).",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "NeedsKind": {
+      "description": "Why a row waits for the user, in rank order. Open set.",
+      "type": "string"
+    },
+    "NeedsAct": {
+      "description": "One button of a row. With no path, the button opens the page of the row.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "path": { "description": "A POST route of the daemon.", "type": "string", "pattern": "^/v1/" },
+        "body": { "description": "The body of the POST.", "type": "object" },
+        "ask": { "description": "Ask this question before the POST.", "type": "string" }
+      },
+      "required": ["label"],
+      "additionalProperties": false
+    },
+    "NeedsRow": {
+      "type": "object",
+      "properties": {
+        "id": { "description": "kind|key|seconds. A new event gives a new id, so a snooze does not hide it.", "type": "string" },
+        "kind": { "$ref": "#/$defs/NeedsKind" },
+        "key": { "description": "An item key, or a name of a run, a pull request or a repo.", "type": "string" },
+        "title": { "description": "The title of the item. Empty: not known.", "type": "string" },
+        "reason": { "type": "string" },
+        "detail": { "description": "A second line. A row of a different machine names it here.", "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "page": { "description": "The web page, a path below /ui/, or the address of a pull request.", "type": "string" },
+        "watched": { "description": "A session works on the failed run.", "type": "boolean" },
+        "acts": { "type": "array", "items": { "$ref": "#/$defs/NeedsAct" } }
+      },
+      "required": ["id", "kind", "key", "title", "reason", "at", "page", "acts"],
+      "additionalProperties": false
+    },
+    "NeedsSnooze": {
+      "description": "The body of POST /v1/needs/snooze. No hours: one day.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "hours": { "type": "integer", "minimum": 0, "maximum": 8760 }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "NeedsList": {
+      "description": "The answer of GET /v1/needs: one row for each key, the most urgent first.",
+      "type": "object",
+      "properties": {
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/NeedsRow" } },
+        "working": { "description": "The sessions that work now.", "type": "integer", "minimum": 0 },
+        "waiting": { "description": "The rows where an agent waits for the user.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["rows", "working", "waiting"],
+      "additionalProperties": false
+    }
+  }
+}
