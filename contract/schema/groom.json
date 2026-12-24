@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/groom.json",
   "title": "OverSire Groom",
-  "description": "The result of a Groom session (OVERSIRE-336): the JSON object in the oversire-result block of its last message. The agent proposes a cleanup of the open items of one project. The app writes only the lines that the user selects.",
+  "description": "The result of a Groom session (OVERSIRE-336): the JSON object in the oversire-result block of its last message. The agent proposes a cleanup of the open items of one project. The daemon writes only the lines that the user selects. GroomReview is the record that the daemon keeps of one run.",
   "x-oversire-schema": 1,
   "$defs": {
     "GroomKind": {
@@ -47,6 +47,45 @@
         "findings": { "description": "Short facts about the set.", "type": "array", "items": { "type": "string" } }
       },
       "required": ["proposals"],
+      "additionalProperties": false
+    },
+    "GroomReview": {
+      "description": "The body of the ai-outputs record of kind groom-review. The subject is the store key of the project. A record with no result has a state.",
+      "type": "object",
+      "properties": {
+        "result": { "$ref": "#/$defs/GroomResult" },
+        "keys": { "description": "The keys of the input, in upper case.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "intake": {
+          "description": "The IntakeItem of each intake key.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "workItemId": { "type": "string" },
+              "name": { "type": "string" },
+              "priority": { "type": "string" },
+              "createdAt": { "type": "string", "format": "date-time" },
+              "author": { "type": "string" },
+              "source": { "type": "string" },
+              "status": { "type": "string" },
+              "snoozedUntil": { "type": "string", "format": "date-time" }
+            },
+            "required": ["id", "workItemId", "name", "createdAt"],
+            "additionalProperties": false
+          }
+        },
+        "open": { "description": "The count of the items in the input.", "type": "integer", "minimum": 0 },
+        "scope": { "enum": ["intake", "all"] },
+        "skipped": { "description": "The keys that are not in the input, because they are busy.", "type": "array", "items": { "type": "string" } },
+        "rounds": { "description": "1, plus one for each ask again.", "type": "integer", "minimum": 1 },
+        "worked": { "description": "The seconds of work, without the time of the questions.", "type": "number", "minimum": 0 },
+        "at": { "description": "running: the start of the turn. Else: the end of the turn.", "type": "string", "format": "date-time" },
+        "state": { "description": "Open set. running or failed. A record with a result has none.", "type": "string" },
+        "error": { "description": "failed: the text for the user.", "type": "string" },
+        "reply": { "description": "failed: the last text of the agent, cut to fit.", "type": "string" }
+      },
+      "required": ["keys", "intake", "open", "scope", "skipped", "rounds", "worked", "at"],
       "additionalProperties": false
     }
   }

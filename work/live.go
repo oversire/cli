@@ -37,6 +37,8 @@ type Live struct {
 	rel   *Relations
 	repos Repos
 	logs  JobLogs
+	// changed gives the items that changed after the last Groom of a project.
+	changed func(ctx context.Context, project string) ([]string, error)
 
 	mu      sync.Mutex
 	choices map[string]keptOptions // by store key
@@ -58,8 +60,8 @@ type keptImage struct {
 	url string
 }
 
-func NewLive(b *Board, rel *Relations, repos Repos, logs JobLogs) *Live {
-	return &Live{b: b, rel: rel, repos: repos, logs: logs, choices: map[string]keptOptions{}, images: map[string]keptImage{}}
+func NewLive(b *Board, rel *Relations, repos Repos, logs JobLogs, changed func(context.Context, string) ([]string, error)) *Live {
+	return &Live{b: b, rel: rel, repos: repos, logs: logs, changed: changed, choices: map[string]keptOptions{}, images: map[string]keptImage{}}
 }
 
 // liveArgs are the args of all words of mirror.read.
@@ -541,12 +543,9 @@ func (l *Live) jobLog(ctx context.Context, in liveArgs) (any, error) {
 	return strings.Join(v.Lines, "\n"), err
 }
 
-// groomChanged gives no item until the daemon has the journal of OVERSIRE-1286.
-func (l *Live) groomChanged(_ context.Context, in liveArgs) (any, error) {
-	if _, err := l.b.Project(in.Project); err != nil {
-		return nil, err
-	}
-	return []string{}, nil
+// groomChanged is the read of an older app. A new app runs groom.last.
+func (l *Live) groomChanged(ctx context.Context, in liveArgs) (any, error) {
+	return l.changed(ctx, in.Project)
 }
 
 // relations gives the relations of the items that have a record, by upper-case key.

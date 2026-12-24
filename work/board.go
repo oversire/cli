@@ -138,6 +138,20 @@ func (b *Board) Vision(p wire.ProjectRef) (string, error) {
 	return v.Text, nil
 }
 
+// Areas gives the area tags of the items by their upper-case key.
+func (b *Board) Areas() (map[string][]string, error) {
+	type record struct {
+		Item  wire.ItemRef `json:"item"`
+		Areas []string     `json:"areas"`
+	}
+	all, err := store.NewCollection[record](b.o.Store, "item-areas", b.o.Machine).All()
+	out := map[string][]string{}
+	for _, r := range all {
+		out[strings.ToUpper(r.Item.Key)] = r.Areas
+	}
+	return out, err
+}
+
 // Projects gives the loaded projects by identifier.
 func (b *Board) Projects() ([]Snap, error) {
 	refs, err := b.o.Docs.ProjectRefs()

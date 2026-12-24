@@ -1,0 +1,15 @@
+{
+  "keys": ["FAKE-1"],
+  "intake": {
+    "FAKE-1": { "id": "in-1", "workItemId": "w-1", "name": "JSON output", "createdAt": "2026-12-01T09:00:00Z" }
+  },
+  "open": 1,
+  "scope": "intake",
+  "skipped": [],
+  "rounds": 1,
+  "worked": 60,
+  "at": "2026-12-24T10:01:00Z",
+  "state": "failed",
+  "error": "The agent gave no result.",
+  "reply": "I cannot read the file."
+}

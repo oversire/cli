@@ -47,6 +47,7 @@ import (
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
@@ -348,6 +349,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
 	var enhancer *enhance.Enhance
+	var grooms *groom.Groom
+	var groomRuns *groom.Runs
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -360,7 +363,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
 			func(ctx context.Context) error { return enhancer.Run(ctx) },
-			func(ctx context.Context) error { return auto.Run(ctx) }}})
+			func(ctx context.Context) error { return auto.Run(ctx) },
+			func(ctx context.Context) error { return groomRuns.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -573,6 +577,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
+	grooms, groomRuns = c.openGroom(groom.RunOptions{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
+		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,
+		Busy: func(ctx context.Context, key string) bool { return works.Busy(ctx, key) }}, oplog, device, data)
+	acts.Add(grooms.Actions()...)
+	acts.Add(groomRuns.Actions()...)
 	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
@@ -820,7 +829,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
-	acts.Add(work.NewLive(board, relations, poller, ciLogs).Actions()...)
+	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
 	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,

@@ -252,8 +252,8 @@ func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, 
 		return Session{}, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", p.Summary.Identifier)
 	}
 	key := keyPrefix + s.id
-	if err := e.free(ctx, key, s.key); err != nil {
-		return Session{}, err
+	if !Free(ctx, e.o.Sessions, e.o.Launch, func() runtime.Order { return e.order("stop") }, e.o.Log, key) {
+		return Session{}, action.NotAllowed("Enhance runs for %s already.", s.key)
 	}
 	rt, err := e.o.Runtimes.Pick(ctx, "")
 	if err != nil {
@@ -295,24 +295,24 @@ func (s subject) prompt(template, vision string) string {
 	return ai.Fill("enhance", template, wire.AIInput{Text: cmp.Or(wire.Clip(s.body, bodyMax), "(no description)"), Context: context})
 }
 
-// free ends the old sessions of a start key. A session that works or waits refuses the start.
-func (e *Enhance) free(ctx context.Context, key, name string) error {
-	for _, s := range e.o.Sessions.All() {
-		if s.Key != key || e.o.Sessions.Ended(s.ID) {
+// Free ends the old sessions of a start key. A session that works or waits keeps its key: Free then gives false.
+func Free(ctx context.Context, book *sessions.Book, launch Launcher, order func() runtime.Order, log *slog.Logger, key string) bool {
+	for _, s := range book.All() {
+		if s.Key != key || book.Ended(s.ID) {
 			continue
 		}
 		if busy(s.State) {
-			return action.NotAllowed("Enhance runs for %s already.", name)
+			return false
 		}
 		ref := s.Ref()
 		ref.ID = cmp.Or(s.Terminal, s.ID)
 		// A session that is gone does not stop. Its key becomes free all the same.
-		if err := e.o.Launch.Stop(ctx, s.Runtime, e.order("stop"), ref); err != nil {
-			e.o.Log.Debug("enhance: stop the old session", "session", s.ID, "err", err)
+		if err := launch.Stop(ctx, s.Runtime, order(), ref); err != nil {
+			log.Debug("start key: stop the old session", "session", s.ID, "err", err)
 		}
-		e.o.Sessions.Unkey(ref.ID)
+		book.Unkey(ref.ID)
 	}
-	return nil
+	return true
 }
 
 func busy(p wire.SessionPhase) bool {

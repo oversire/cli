@@ -120,17 +120,6 @@
     },
     {
       "cli": "excluded",
-      "id": "groom.apply",
-      "kind": "change",
-      "reason": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`"
-    },
-    {
-      "cli": "allowed",
-      "id": "groom.undo",
-      "kind": "change"
-    },
-    {
-      "cli": "excluded",
       "id": "machine.installHooks",
       "kind": "settings",
       "reason": "copy of `hooks install`"
