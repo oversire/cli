@@ -85,6 +85,7 @@ import (
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	webui "github.com/oversire/cli/web"
+	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -463,6 +464,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
+	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+		*group.Store
+		*group.Joins
+		*group.Syncer
+	}{store, joins, syncer}, func(id string) { srv.Drop(id) }, time.Now)
+	srv.Browsers = browsers
+	srv.Handle(browsers.Routes(srv)...)
 	srv.Handle(storeRoutes.Routes()...)
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)

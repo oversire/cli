@@ -28,7 +28,7 @@ var (
 	// or read the vendors again.
 	webFullReads = []string{"ci.explain", "run.explain", "account.check", "ci.refresh", "app.refresh"}
 	// The host-only routes that a paired browser with full access calls. A browser on loopback calls them all.
-	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}"}
+	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}", "PUT /v1/web/devices/{id}"}
 )
 
 // WebRightsRoutes gives each entry of the rights lists, so that a test finds an entry that names nothing.

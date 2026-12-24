@@ -1,6 +1,7 @@
 package server
 
 import (
+	"maps"
 	"mime"
 	"net/http"
 	"net/netip"
@@ -118,16 +119,56 @@ func (s *Server) PageOrigin(r *http.Request) string {
 	return "http://" + host
 }
 
-// sessionToken gives the token of the session cookie of a request with no Authorization header.
-func (s *Server) sessionToken(r *http.Request) string {
+// SessionToken gives the token of the session cookie of a request with no Authorization header.
+func (s *Server) SessionToken(r *http.Request) string {
 	if r.Header.Get("Authorization") != "" {
 		return ""
 	}
-	c, err := r.Cookie("oversire_" + strconv.Itoa(s.listenPort()))
+	c, err := r.Cookie(s.cookie(r).Name)
 	if err != nil {
 		return ""
 	}
 	return c.Value
+}
+
+// cookie gives the session cookie of the listener of r, with no value. This is the only place with its name and flags.
+func (s *Server) cookie(_ *http.Request) *http.Cookie {
+	return &http.Cookie{Name: "oversire_" + strconv.Itoa(s.listenPort()), Path: "/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode}
+}
+
+// sessionLife is the Max-Age of the session cookie. Each GET /v1/web/session sets it again.
+const sessionLife = 90 * 24 * 60 * 60
+
+// SetWebCookie gives the browser of r its session token.
+func (s *Server) SetWebCookie(w http.ResponseWriter, r *http.Request, token string) {
+	c := s.cookie(r)
+	c.Value, c.MaxAge = token, sessionLife
+	http.SetCookie(w, c)
+}
+
+// ClearWebCookie removes the session cookie from the browser of r.
+func (s *Server) ClearWebCookie(w http.ResponseWriter, r *http.Request) {
+	c := s.cookie(r)
+	c.MaxAge = -1
+	http.SetCookie(w, c)
+}
+
+// PageURL gives the address of the web app on the tailnet, or "" when the daemon has no tailnet listener.
+func (s *Server) PageURL() string {
+	var names []string
+	if s.Names != nil {
+		names = s.Names()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	addrs := slices.SortedFunc(maps.Keys(s.nets), netip.Addr.Compare) // IPv4 comes first
+	if len(addrs) == 0 {
+		return ""
+	}
+	if len(names) > 0 {
+		return "http://" + strings.ToLower(names[0]) + ":" + strconv.Itoa(s.port) + "/ui/"
+	}
+	return "http://" + netip.AddrPortFrom(addrs[0], uint16(s.port)).String() + "/ui/"
 }
 
 // verifyBrowser gives the caller of a session token.

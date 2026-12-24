@@ -400,13 +400,18 @@ func (s *Server) revokeLoop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			s.mu.Lock()
-			for c := range s.clients {
-				if !c.caller.Loopback && c.caller.DeviceID == id {
-					go c.conn.Close(CloseRevoked, "device revoked")
-				}
-			}
-			s.mu.Unlock()
+			s.Drop(id)
+		}
+	}
+}
+
+// Drop closes the sockets of the device id with CloseRevoked.
+func (s *Server) Drop(deviceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		if !c.caller.Loopback && c.caller.DeviceID == deviceID {
+			go c.conn.Close(CloseRevoked, "device revoked")
 		}
 	}
 }
@@ -511,7 +516,7 @@ func (s *Server) onTailnet(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		token := ""
 		if isAPI(req) {
-			token = s.sessionToken(req)
+			token = s.SessionToken(req)
 			if fromBrowser(req, token != "") {
 				if why := browserRefusal(req, "http", s.tailnetHosts(), route.Images); why != "" {
 					WriteError(w, http.StatusForbidden, why)

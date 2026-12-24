@@ -231,7 +231,7 @@ export type DeviceCredential = {
   token: string
 }
 
-export type DeviceKind = "daemon" | "app" | "cli"
+export type DeviceKind = "daemon" | "app" | "cli" | "web"
 
 export type EventsPage = {
   events: providerEvent.ProviderEvent[]

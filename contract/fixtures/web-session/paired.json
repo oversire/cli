@@ -1,0 +1,9 @@
+{
+  "machine": "mbp",
+  "home": "mbp",
+  "local": false,
+  "access": "answer",
+  "deviceId": "7A8B9C0D1E2F3A4B",
+  "name": "Safari on iPhone",
+  "https": "https://mbp.example.ts.net:7443/ui/"
+}

@@ -220,6 +220,7 @@ const (
 	KindAppOpened                 = "app.opened"
 	KindDevicePaired              = "device.paired"
 	KindDeviceRevoked             = "device.revoked"
+	KindDeviceAccessChanged       = "device.access_changed"
 	KindSettingsChanged           = "settings.changed"
 	KindProjectSettingsChanged    = "project.settings_changed"
 	KindSessionLimited            = "session.limited"

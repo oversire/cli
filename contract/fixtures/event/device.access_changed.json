@@ -1,0 +1,19 @@
+{
+  "seq": 2401,
+  "id": "device:7A8B9C0D1E2F3A4B:access:1798099200000",
+  "at": "2026-12-24T08:00:00Z",
+  "seenAt": "2026-12-24T08:00:00Z",
+  "kind": "device.access_changed",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "daemon",
+  "summary": "Changed Safari on iPhone to read and answer",
+  "payload": {
+    "deviceId": "7A8B9C0D1E2F3A4B",
+    "name": "Safari on iPhone",
+    "kind": "web",
+    "machine": "browser",
+    "access": "answer"
+  }
+}

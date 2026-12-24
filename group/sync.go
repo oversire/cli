@@ -731,8 +731,18 @@ func (s *Syncer) Discover(ctx context.Context, peers []server.Peer) []wire.Daemo
 // revoked writes the device.revoked row of d. by is remove or leave.
 func (s *Syncer) revoked(d wire.GroupDevice, by string, who server.Who) {
 	if s.Rows != nil {
-		s.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "Revoked ", by, who, s.store.clock()))
+		s.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceRevoked, "revoked", "Revoked "+d.Name,
+			map[string]string{"by": by}, who, s.store.clock()))
 	}
+}
+
+// LeaveDevice removes the device id on its own request: a leave of an app or a CLI, or the sign out of a browser.
+func (s *Syncer) LeaveDevice(id string, who server.Who) error {
+	d, err := s.store.Leave(id)
+	if err == nil {
+		s.revoked(d, "leave", who)
+	}
+	return err
 }
 
 // daemonCaller gives the caller when it is a daemon of the group on Tailscale.
@@ -756,9 +766,9 @@ func (s *Syncer) Routes() []server.Route {
 				writeErr(w, ErrNoGroup)
 				return
 			}
-			// An old app cannot decode the kind cli: it gets the cli devices only when it asks.
+			// An old app cannot decode a later kind: it gets the cli and web devices only when it asks.
 			if c, _ := server.CallerFrom(r.Context()); !c.IsDaemon() && r.URL.Query().Get("devices") != "all" {
-				g.Devices = slices.DeleteFunc(g.Devices, func(d wire.GroupDevice) bool { return d.Kind == wire.DeviceCLI })
+				g.Devices = slices.DeleteFunc(g.Devices, func(d wire.GroupDevice) bool { return d.Kind == wire.DeviceCLI || d.Kind == wire.DeviceWeb })
 			}
 			server.WriteJSON(w, http.StatusOK, g)
 		}},
@@ -768,11 +778,7 @@ func (s *Syncer) Routes() []server.Route {
 				writeErr(w, ErrNotFound)
 				return
 			}
-			d, err := s.store.Leave(c.DeviceID)
-			if err == nil {
-				s.revoked(d, "leave", server.WhoCalls(r, s.store.Self().Machine))
-			}
-			reply(w, ok, err)
+			reply(w, ok, s.LeaveDevice(c.DeviceID, server.WhoCalls(r, s.store.Self().Machine)))
 		}},
 		{Pattern: "POST /v1/group/poke", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			c, isDaemon := daemonCaller(r)
