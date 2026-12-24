@@ -381,6 +381,177 @@ kbd {
   background: var(--edge);
 }
 
+/* The strip: lanes in time. */
+.stripw {
+  display: grid;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr);
+  gap: 12px;
+}
+.lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 140px;
+  font-weight: 500;
+}
+.lanes > div {
+  height: 28px;
+  line-height: 28px;
+}
+.strip {
+  overflow: auto hidden;
+}
+.plot {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  user-select: none;
+}
+.tk,
+.mk,
+.nowt {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font: 400 11px / 16px var(--mono);
+  color: var(--mute);
+  white-space: nowrap;
+}
+.gl,
+.mk::after,
+.nowl {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.mk {
+  bottom: 0;
+  pointer-events: none;
+}
+.mk::after {
+  content: "";
+  top: 18px;
+  left: 50%;
+  border-left: 1px dashed var(--edge);
+  background: none;
+}
+.nowl {
+  z-index: 2;
+  background: var(--ink);
+  pointer-events: none;
+}
+.nowt {
+  top: -20px;
+  left: 50%;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--panel);
+}
+.sb {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  font: 500 11px / 1.3 var(--sans);
+  text-align: left;
+  white-space: nowrap;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--edge) 32%, var(--panel));
+  cursor: pointer;
+}
+.sb:hover {
+  filter: brightness(1.1);
+}
+.sb:focus-visible {
+  z-index: 3;
+  outline-offset: -2px;
+}
+.sb.sm {
+  padding: 0 0 0 5px;
+}
+.sb.xs {
+  padding: 0;
+}
+.sb .g {
+  width: 11px;
+  height: 11px;
+}
+.sb .g .spin {
+  animation: none;
+}
+/* Each state has a border or a fill pattern, not only a color. */
+.sb.run {
+  border-right: 3px solid var(--sky);
+  border-radius: 6px 0 0 6px;
+  background: color-mix(in srgb, var(--sky) 30%, var(--panel));
+}
+.sb.you {
+  border: 3px double var(--org);
+  background: color-mix(in srgb, var(--org) 22%, var(--panel));
+}
+.sb.fail {
+  border: 2px solid var(--ver);
+  background: color-mix(in srgb, var(--ver) 28%, var(--panel));
+}
+.sb.warn {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--org) 36%, var(--panel)) 0 6px,
+    color-mix(in srgb, var(--org) 10%, var(--panel)) 6px 12px
+  );
+}
+.sb.wait {
+  border: 2px dotted var(--edge);
+  background: none;
+}
+.sb.queue {
+  border: 1px dashed var(--edge);
+  background: none;
+}
+.sb.stop {
+  border: 1px solid var(--edge);
+  color: var(--mute);
+  background: none;
+}
+.sb.idle {
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--edge) 28%, var(--panel)) 0 3px,
+    var(--panel) 3px 7px
+  );
+}
+.sb.plan {
+  border: 2px dashed var(--pur);
+  background: color-mix(in srgb, var(--pur) 18%, var(--panel));
+}
+.sb[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.gh {
+  position: absolute;
+  height: 28px;
+  border: 1px dashed color-mix(in srgb, var(--sky) 60%, transparent);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+}
+.tip {
+  position: absolute;
+  z-index: 5;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* Rows: no box and no line. The link of a row covers the row. */
 .sec {
   display: flex;

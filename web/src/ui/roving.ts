@@ -12,6 +12,31 @@ export function nextIndex(key: string, at: number, off: boolean[], axis: 'x' | '
   return i >= 0 && i < off.length ? i : undefined
 }
 
+// The block that a key moves to from at. Left, Right, Home and End stay in the lane. Up and Down go to
+// the next lane with blocks, to the block that is nearest in time. The blocks are in the order of lane, start.
+export function nextBlock(
+  key: string,
+  blocks: { row: number; left: number; width: number }[],
+  at: number,
+): number | undefined {
+  const here = blocks[at]
+  if (!here) return undefined
+  const lane = blocks.flatMap((b, i) => (b.row === here.row ? [i] : []))
+  const to = nextIndex(
+    key,
+    lane.indexOf(at),
+    lane.map(() => false),
+    'x',
+  )
+  if (to !== undefined) return lane[to]
+  const by = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+  const rows = [...new Set(blocks.map((b) => b.row))]
+  const row = by ? rows[rows.indexOf(here.row) + by] : undefined
+  const center = (b: { left: number; width: number }) => b.left + b.width / 2
+  const far = (i: number) => Math.abs(center(blocks[i] ?? here) - center(here))
+  return blocks.flatMap((b, i) => (b.row === row ? [i] : [])).sort((a, b) => far(a) - far(b))[0]
+}
+
 function move(e: KeyboardEvent, items: HTMLElement[], axis: 'x' | 'y'): void {
   const at = items.indexOf(document.activeElement as HTMLElement)
   if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return
