@@ -109,6 +109,7 @@ func TestMirrorRead(t *testing.T) {
 		{"images", `"project":"fake/p1","markdown":"![door](asset-1)"`},
 		{"changeFiles", `"repo":"fake/app","number":1`},
 		{"commitMessage", `"repo":"fake/app","sha":"abc1234"`},
+		{"run", `"repo":"fake/app","runId":"4"`},
 		{"jobs", `"repo":"fake/app","runId":"4"`},
 		{"failures", `"repo":"fake/app","runId":"4","jobs":[{"id":"4-build","name":"build","conclusion":"failure"}]`},
 		{"jobLog", `"repo":"fake/app","jobId":"4-build"`},

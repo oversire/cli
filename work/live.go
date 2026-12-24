@@ -100,6 +100,7 @@ var liveWords = map[string]func(*Live, context.Context, liveArgs) (any, error){
 	"attachmentLink":  (*Live).attachmentLink,
 	"images":          (*Live).resolveImages,
 	"commitMessage":   (*Live).commitMessage,
+	"run":             (*Live).run,
 	"jobs":            (*Live).jobs,
 	"failures":        (*Live).failures,
 	"jobLog":          (*Live).jobLog,
@@ -130,10 +131,10 @@ func (l *Live) Actions() []action.Spec {
 				arg("ref", action.Object, "The item ref, for attachments and attachmentLink."),
 				arg("attachment", action.Object, "The file, for attachmentLink."),
 				arg("markdown", action.String, "The text with asset ids, for images."),
-				arg("repo", action.String, "The repo, for changeFiles, commitMessage, jobs, failures and jobLog."),
+				arg("repo", action.String, "The repo, for changeFiles, commitMessage, run, jobs, failures and jobLog."),
 				arg("number", action.Int, "The number of the change, for changeFiles."),
 				arg("sha", action.String, "The commit, for commitMessage."),
-				arg("runId", action.String, "The run id, for jobs and failures."),
+				arg("runId", action.String, "The run id, for run, jobs and failures."),
 				arg("jobId", action.String, "The job id, for jobLog."),
 				arg("jobs", action.Objects, "The jobs of the run, for failures."),
 			}},
@@ -534,6 +535,14 @@ func (l *Live) jobs(ctx context.Context, in liveArgs) (any, error) {
 	}
 	list, err := c.Jobs(ctx, run)
 	return nonNil(list), err
+}
+
+func (l *Live) run(ctx context.Context, in liveArgs) (any, error) {
+	c, ref, err := l.ci(in.Repo, in.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return c.Run(ctx, ref)
 }
 
 // failures gives no failure for a failed read.
