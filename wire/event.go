@@ -193,6 +193,8 @@ const (
 	KindAutopilotResumedAll       = "autopilot.resumed_all"
 	KindAutopilotItemStarted      = "autopilot.item_started"
 	KindAutopilotItemSkipped      = "autopilot.item_skipped"
+	KindAutopilotItemStopped      = "autopilot.item_stopped"
+	KindAutopilotItemMerged       = "autopilot.item_merged"
 	KindRunbookStepStarted        = "runbook.step_started"
 	KindRunbookStepEnded          = "runbook.step_ended"
 	KindRunbookChanged            = "runbook.changed"

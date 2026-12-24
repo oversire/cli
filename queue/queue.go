@@ -237,10 +237,10 @@ func (v *view) running() []string {
 	return slices.Sorted(maps.Keys(out))
 }
 
-func (v *view) slots() int { return v.q.slots(v.snap.Summary.Ref.StoreKey()) }
+func (v *view) slots() int { return v.q.Slots(v.snap.Summary.Ref.StoreKey()) }
 
-// slots gives how many sessions of the project of the store key run at a time.
-func (q *Queue) slots(pk string) int {
+// Slots gives how many sessions of the project of the store key run at a time.
+func (q *Queue) Slots(pk string) int {
 	n, ok := q.o.Settings.Now().Agents.Slots[pk]
 	if !ok {
 		return defaultSlots

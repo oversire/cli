@@ -42,6 +42,9 @@
   "limited": [
     { "agent": "claude:btd", "resetsAt": "2026-12-22T05:00:00Z" }
   ],
+  "holds": [
+    { "step": "ship", "agents": ["claude:btd"], "until": "2026-12-22T05:00:00Z" }
+  ],
   "mergedToday": [
     { "key": "OVERSIRE-1090", "what": "plan+code", "at": "2026-12-21T08:30:00Z", "took": 9600 }
   ],

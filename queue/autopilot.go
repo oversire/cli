@@ -39,13 +39,6 @@ const (
 	StepMerge Step = "merge"
 )
 
-// StepHold is the agents that hold a step, until a time when one is known.
-type StepHold struct {
-	Step   Step
-	Agents []string
-	Until  *time.Time
-}
-
 // Scope is what a turn on chooses. An empty field keeps the value of the switch, or takes the default.
 type Scope struct {
 	Slots int
@@ -83,7 +76,7 @@ type AutopilotOptions struct {
 	// Rows gives the autopilot.item_started rows of a project, the oldest first.
 	Rows   func(ctx context.Context, project string) ([]wire.Event, error)
 	Ready  func() bool // the sessions machine can run agents
-	Holds  func(project string) []StepHold
+	Holds  func(project string) []wire.AutopilotHold
 	Limits func() []wire.AutopilotLimited
 	Runs   func(ctx context.Context) ([]wire.RunbookRun, error) // the open runs
 	Now    func() time.Time
@@ -266,7 +259,7 @@ func (a *Autopilot) turnOn(ctx context.Context, who server.Who, p work.Snap, s S
 	if err := a.put(r); err != nil {
 		return err
 	}
-	id, slots := p.Summary.Identifier, a.o.Queue.slots(r.Project)
+	id, slots := p.Summary.Identifier, a.o.Queue.Slots(r.Project)
 	payload := map[string]any{"project": id, "slots": slots}
 	summary := "Autopilot of " + id + " on, " + number(slots, "slot")
 	if r.Plans != "" {
@@ -536,6 +529,41 @@ func (a *Autopilot) items(pk string) ([]wire.QueueAutopilotItem, error) {
 	}
 	slices.SortFunc(out, func(x, y wire.QueueAutopilotItem) int { return work.KeyOrder(x.Key, y.Key) })
 	return out, err
+}
+
+// The engine of the automations reads and changes the records through the next calls.
+
+// Records gives the switch of each project, by store key, and the global pause.
+func (a *Autopilot) Records() (map[string]wire.QueueAutopilot, wire.QueueAutopilotGlobal, error) {
+	records, err := a.o.Records.All()
+	if err != nil {
+		return nil, wire.QueueAutopilotGlobal{}, err
+	}
+	g, err := a.global()
+	return records, g, err
+}
+
+// Items gives the items that autopilot took in all projects, by key.
+func (a *Autopilot) Items() ([]wire.QueueAutopilotItem, error) { return a.items("") }
+
+// EditItem changes the record of key and writes it when change tells so. ok is false when there is no record. A skip
+// of a person cannot come between the read and the write.
+func (a *Autopilot) EditItem(key string, change func(r *wire.QueueAutopilotItem, ok bool) bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r, ok, err := a.o.Items.Get(key)
+	if err != nil || !change(&r, ok) {
+		return err
+	}
+	r.UpdatedAt = a.now()
+	return a.o.Items.Put(key, r)
+}
+
+// DeleteItem removes the record of key.
+func (a *Autopilot) DeleteItem(key string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.o.Items.Delete(key)
 }
 
 // by gives the writer of a record: human, or the name of the agent.

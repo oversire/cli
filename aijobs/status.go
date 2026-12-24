@@ -446,6 +446,11 @@ func (j *Status) read(ctx context.Context, key string, s wire.DaemonSession, tri
 	r := Record{ID: wire.RandomHex(8), Key: key, Reply: reply, At: j.o.Now().UTC().Truncate(time.Millisecond), Trigger: trigger,
 		ByAI: true, Phase: phase, Message: msg, Since: since.UTC().Truncate(time.Millisecond),
 		Read: readText(digest, body != "", live), Handled: "open", Partial: partial}
+	// With the AI mode auto, a quiet session with a done result frees its queue slot with no question (OVERSIRE-1296).
+	if phase == "quiet" && reply.State == "done" && j.hooks.Release != nil && j.o.Settings.Now().Agents.AIMode == "auto" {
+		approved(&r)
+		j.hooks.Release(key)
+	}
 	return j.put(r, before)
 }
 

@@ -23,12 +23,20 @@ type AutopilotStatus struct {
 	Running        []AutopilotRunning  `json:"running,omitempty"`
 	NeedsYou       []AutopilotNeedsYou `json:"needsYou,omitempty"`
 	Limited        []AutopilotLimited  `json:"limited,omitempty"`
+	Holds          []AutopilotHold     `json:"holds,omitempty"` // the steps that wait for one of the limited agents
 	MergedToday    []AutopilotMerged   `json:"mergedToday,omitempty"`
 	Next           []AutopilotNext     `json:"next,omitempty"`
 	Ready          int                 `json:"ready,omitempty"`
 	Waiting        int                 `json:"waiting,omitempty"`
 	ForecastEnd    string              `json:"forecastEnd,omitempty"` // a day, YYYY-MM-DD
 	Refusal        string              `json:"refusal,omitempty"`     // why on does not apply
+}
+
+// AutopilotHold is one step that waits for the end of a hold on its agents.
+type AutopilotHold struct {
+	Step   string     `json:"step"` // plan or ship
+	Agents []string   `json:"agents"`
+	Until  *time.Time `json:"until,omitempty"`
 }
 
 // AutopilotScope is the items that autopilot takes: the ready items of one epic, or a list of item keys.

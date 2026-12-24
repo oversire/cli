@@ -132,11 +132,12 @@ type tracker struct {
 	fail   error
 	writes int // of items and epics
 	blocks int // the writes that changed a block
+	extra  []provider.StatusOption
 }
 
 func (t *tracker) Statuses(ctx context.Context, p wire.ProjectRef) ([]provider.StatusOption, error) {
 	list, err := t.FakeTracker.Statuses(ctx, p)
-	return append(list, provider.StatusOption{ID: "review", Name: "In Review", Group: "started"}), err
+	return append(append(list, t.extra...), provider.StatusOption{ID: "review", Name: "In Review", Group: "started"}), err
 }
 
 func (t *tracker) SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (bool, error) {

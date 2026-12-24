@@ -112,6 +112,14 @@ func (d *Definitions) Ship(project string) (wire.Runbook, bool) {
 	return books[0], true
 }
 
+// AgentOf gives the agent that runs a step. A name that does not exist runs the default agent (OVERSIRE-1080).
+func (d *Definitions) AgentOf(name string) string {
+	if slices.Contains(d.o.Agents(), name) {
+		return name
+	}
+	return d.o.Settings.Now().Projects.Runtime.Agent
+}
+
 // Plan gives the runbook that plans an item of the project: the one of the project, else plan.
 func (d *Definitions) Plan(project string) (wire.Runbook, bool) {
 	books := d.books()

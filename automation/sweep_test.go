@@ -148,7 +148,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	return r
 }
 
-func (r *sweepRig) set(section settings.Section, change func(map[string]any)) {
+func (r *rig) set(section settings.Section, change func(map[string]any)) {
 	r.t.Helper()
 	_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, section, func(v map[string]any) error {
 		change(v)

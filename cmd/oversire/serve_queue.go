@@ -27,10 +27,11 @@ func openQueue(o queue.Options) *queue.Queue {
 	return queue.New(o)
 }
 
-// openAutopilot makes the Autopilot switch over the parts of the queue (OVERSIRE-1273). The engine of the automations
-// gives the holds, the limits and the runs.
-func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string) *queue.Autopilot {
+// openAutopilot makes the Autopilot switch over the parts of the queue (OVERSIRE-1273). parts gives what the status
+// reads from the engine of the automations.
+func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string, parts queue.AutopilotOptions) *queue.Autopilot {
 	return queue.NewAutopilot(queue.AutopilotOptions{Queue: q, Board: o.Board, Settings: o.Settings, Books: o.Books, Machine: machine,
+		Holds: parts.Holds, Limits: parts.Limits, Runs: parts.Runs,
 		Records: store.NewCollection[wire.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
 		Items:   store.NewCollection[wire.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
 		Global:  store.NewCollection[wire.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
