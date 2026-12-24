@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
@@ -74,7 +75,8 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <
 	}
 	engine := review.NewEngine(deps)
 	engine.Log = c.log
-	srv.Handle(review.NewRoutes(engine, func() string { return "" }).Routes()...)
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	srv.Handle(review.NewRoutes(engine, review.RouteDeps{Machines: machines}).Routes()...)
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

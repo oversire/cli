@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -20,13 +21,25 @@ import (
 // the daemon of home.
 func serve(t *testing.T, e *Engine) (loop, tailnet string) {
 	t.Helper()
+	return serveDeps(t, e, RouteDeps{})
+}
+
+// serveDeps is serve with the route parts of d. With no d.Machines, mbp is the home of a group of one.
+func serveDeps(t *testing.T, e *Engine, d RouteDeps) (loop, tailnet string) {
+	t.Helper()
+	if d.Machines == nil {
+		d.Machines = myMachines(t, "mbp")
+	}
+	if d.Settings == nil {
+		d.Settings = func() settings.Settings { return settings.Settings{} }
+	}
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	callers := map[string]server.Caller{
 		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(wire.DeviceApp)},
 		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon), Machine: "mini"},
 		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"},
 	}
-	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
+	for _, r := range NewRoutes(e, d).Routes() {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})

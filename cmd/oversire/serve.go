@@ -1106,7 +1106,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	mapRoutes.Explain = broker.Explain
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
-	srv.Handle(review.NewRoutes(reviews, func() string { _, home := store.Info(); return home }).Routes()...)
+	srv.Handle(review.NewRoutes(reviews, review.RouteDeps{Machines: store, Acts: acts, Settings: prefs.book.Now, Arbor: func() *wire.ArborInfo {
+		if arborKeeper != nil { // made after the routes
+			return arborKeeper.Info()
+		}
+		return nil
+	}}).Routes()...)
 	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
 	// launchd kills the process 20 s after the stop signal.

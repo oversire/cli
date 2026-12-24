@@ -31,6 +31,8 @@ type ProjectSettings struct {
 	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
 	Queue          QueueRules      `json:"queue"`
 	CloseDoneEpics *bool           `json:"closeDoneEpics"`
+	// FoldSubitems shows the code reviews of the sub-items in the row of the parent. Absent: on.
+	FoldSubitems *bool `json:"foldSubitems,omitempty"`
 }
 
 // QueueRules are the queue rules of a project.

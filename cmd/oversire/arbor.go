@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,13 +26,13 @@ const arborUsage = `usage:
   oversire arbor [status] [--json]
   oversire arbor on|off [--json]
   oversire arbor sync [--json]
-  oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]`
+  oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--machine M] [--json]`
 
 // arborHelp is the part of the main usage text for arbor.
 const arborHelp = `  oversire arbor status                                show the Arbor hub of this machine: state, owner, version, addresses and folders
   oversire arbor on|off                                turn on or off the Arbor hub of the daemon (a daemon setting)
   oversire arbor sync                                  start the Arbor hub now when none runs, and add the review folders
-  oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]
+  oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--machine M] [--json]
                                                        print the Arbor address of the changes of a review, or of one file at a line
 `
 
@@ -167,13 +168,14 @@ func (c *cli) printArbor(f *appFlags, s wire.ArborState) error {
 	return nil
 }
 
-// arborLink runs `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]`.
+// arborLink runs `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--machine M] [--json]`.
 func (c *cli) arborLink(ctx context.Context, args []string) error {
 	fail := func(msg string) error { return &exitError{2, errors.New(msg + "\n" + arborUsage)} }
 	fs := flag.NewFlagSet("arbor link", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	item := fs.String("item", "", "the sub-item for a file that is in two parts")
 	old := fs.Bool("old", false, "the old side of the diff for the line")
+	machine := fs.String("machine", "", "the machine of the group that has the review")
 	asJSON := fs.Bool("json", false, "print JSON")
 	var pos []string
 	rest := args
@@ -209,8 +211,15 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var det wire.ReviewDetail
-	if err := d.call(ctx, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+"?kind=code&fold=1", nil, &det); err != nil {
+	q := url.Values{"kind": {"code"}, "fold": {"1"}}
+	if *machine != "" {
+		q.Set("machine", *machine)
+	}
+	get := func(more string, out any) error {
+		err := d.call(ctx, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+more+"?"+q.Encode(), nil, out)
+		if err == nil {
+			return nil
+		}
 		if errors.Is(err, ticket.ErrNoDaemon) {
 			return &exitError{3, err}
 		}
@@ -219,59 +228,66 @@ func (c *cli) arborLink(ctx context.Context, args []string) error {
 		}
 		return &exitError{1, err}
 	}
-	local := c.machine()
-	machine := det.Summary.Machine
-	if machine == "" {
-		machine = local
+	var links wire.ReviewLinks
+	if err := get("/links", &links); err != nil {
+		return err
 	}
-	if det.Summary.Machine != "" && machine != local {
-		return &exitError{1, fmt.Errorf("%s is on %s. Run oversire arbor link there.", key, machine)}
+	if links.Refusal != "" {
+		return &exitError{1, errors.New(links.Refusal)}
 	}
-	var st wire.ArborState
-	if err := d.call(ctx, http.MethodGet, "/v1/arbor", nil, &st); err != nil {
-		return arborErr(err)
-	}
-	base, refusal := arborLinkBase(st, machine)
-	if refusal != "" {
-		return &exitError{1, errors.New(refusal)}
-	}
-	if len(pos) == 2 {
-		var matches []wire.ReviewFile
-		for _, f := range det.Files {
-			if f.Repo != repo || f.Path != path {
-				continue
+	part := strings.ToUpper(*item)
+	if len(pos) == 1 {
+		if part == key && !slices.ContainsFunc(links.Changes, func(l wire.ReviewChangesLink) bool { return l.Part == part }) {
+			part = "" // not a folded review: the item is the whole review
+		}
+		var out []arborlinks.Link
+		for _, l := range links.Changes {
+			if l.Part == part {
+				out = append(out, arborlinks.Link{Title: l.Title, URL: l.URL})
 			}
-			if *item != "" && !strings.EqualFold(f.Item, *item) {
-				continue
-			}
-			matches = append(matches, f)
 		}
-		if len(matches) == 0 {
-			return &exitError{1, fmt.Errorf("%s has no file %s/%s.", key, repo, path)}
-		}
-		if len(matches) > 1 {
-			return &exitError{1, fmt.Errorf("%s/%s is in more than one part of %s. Give --item SUB.", repo, path, key)}
-		}
-		link, ok := arborlinks.File(base, det.Summary, matches[0], line, *old)
-		if !ok {
-			return &exitError{1, fmt.Errorf("%s has no Arbor link for %s/%s.", key, repo, path)}
+		if len(out) == 0 {
+			return &exitError{1, fmt.Errorf("%s has no changes in Arbor.", key)}
 		}
 		if *asJSON {
-			return c.printJSON(arborlinks.Link{Title: path + " on " + machine, URL: link})
+			return c.printJSON(out)
 		}
-		fmt.Fprintln(c.out, link)
+		for _, l := range out {
+			fmt.Fprintln(c.out, l.URL)
+		}
 		return nil
 	}
-	links := arborlinks.Changes(base, det.Summary, strings.ToUpper(*item))
-	if len(links) == 0 {
-		return &exitError{1, fmt.Errorf("%s has no changes in Arbor.", key)}
+	var matches []wire.ReviewFileLink
+	for _, f := range links.Files {
+		if f.Repo == repo && f.Path == path && (part == "" || f.Item == part) {
+			matches = append(matches, f)
+		}
+	}
+	if len(matches) == 0 {
+		return &exitError{1, fmt.Errorf("%s has no Arbor link for %s/%s.", key, repo, path)}
+	}
+	if len(matches) > 1 {
+		return &exitError{1, fmt.Errorf("%s/%s is in more than one part of %s. Give --item SUB.", repo, path, key)}
+	}
+	// The line mark needs the state of the file.
+	var det wire.ReviewDetail
+	if err := get("", &det); err != nil {
+		return err
+	}
+	link := matches[0].URL
+	i := slices.IndexFunc(det.Files, func(f wire.ReviewFile) bool { return f.Repo == repo && f.Path == path && f.Item == matches[0].Item })
+	// The view of a merged range has no lines.
+	if line > 0 && i >= 0 && !det.Files[i].Binary && strings.Contains(link, "/-/diff/") {
+		side := "#L"
+		if *old || det.Files[i].Status == wire.FileDeleted {
+			side = "#O"
+		}
+		link += side + strconv.Itoa(line)
 	}
 	if *asJSON {
-		return c.printJSON(links)
+		return c.printJSON(arborlinks.Link{Title: path + " on " + det.Summary.Machine, URL: link})
 	}
-	for _, l := range links {
-		fmt.Fprintln(c.out, l.URL)
-	}
+	fmt.Fprintln(c.out, link)
 	return nil
 }
 
@@ -294,25 +310,6 @@ func parseArborFileArg(arg string) (repo, path string, line int, err error) {
 		return "", "", 0, errors.New("Give the file as REPO/PATH[:LINE].")
 	}
 	return repo, path, line, nil
-}
-
-// arborLinkBase gives the loopback base of the Arbor hub of this machine, or the reason that there is none.
-func arborLinkBase(st wire.ArborState, machine string) (base, refusal string) {
-	switch st.State {
-	case wire.ArborRunning, wire.ArborStarting:
-		if st.Loopback == "" {
-			return "", "Arbor does not run on " + machine + "."
-		}
-		return strings.TrimRight(st.Loopback, "/"), ""
-	case wire.ArborOff:
-		return "", "Arbor is off on " + machine + "."
-	case wire.ArborOld:
-		return "", "Arbor on " + machine + " is too old. Run arbor server restart there."
-	case wire.ArborUnsupported:
-		return "", "Arbor is not supported on " + machine + "."
-	default:
-		return "", "Arbor does not run on " + machine + "."
-	}
 }
 
 // arborWorker is the hidden `oversire arbor worker` command. The Arbor hub starts it as a child process for each
