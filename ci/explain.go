@@ -241,7 +241,7 @@ func (e *Explainer) Actions() []action.Spec {
 			{Name: "force", Type: action.Bool, Help: "Ask the AI engine again."},
 		}}
 	old := spec
-	old.ID = "run.explain"
+	old.ID, old.Command, old.AppOnly = "run.explain", "", "copy of `ci explain`"
 	return []action.Spec{spec, old}
 }
 

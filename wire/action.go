@@ -1,6 +1,10 @@
 package wire
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // ActionKind tells what an action does (app-call.json).
 type ActionKind string
@@ -45,6 +49,44 @@ type ActionInfo struct {
 	HumanOnly bool        `json:"humanOnly,omitempty"`
 	HomeOnly  bool        `json:"homeOnly,omitempty"`
 	AppOnly   string      `json:"appOnly,omitempty"`
+}
+
+// Text gives the text of one operation for an LLM: the help and MCP show it.
+func (a ActionInfo) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s", a.ID, a.Kind)
+	if a.Command != "" {
+		b.WriteString("  oversire " + a.Command)
+	}
+	b.WriteString("\n  " + a.Help)
+	argText(&b, a.Args, "  ")
+	if a.HumanOnly {
+		b.WriteString("\n  Only a person runs it.")
+	}
+	if a.HomeOnly {
+		b.WriteString("\n  Runs only on the home machine.")
+	}
+	return b.String()
+}
+
+// argText writes one line for each arg, in columns. The fields of an object follow with more indent.
+func argText(b *strings.Builder, args []ActionArg, indent string) {
+	types := make([]string, len(args))
+	names, width := 0, 0
+	for i, a := range args {
+		types[i] = string(a.Type)
+		if a.Required {
+			types[i] += ", required"
+		}
+		names, width = max(names, len(a.Name)), max(width, len(types[i]))
+	}
+	for i, a := range args {
+		fmt.Fprintf(b, "\n%s%-*s  %-*s  %s", indent, names, a.Name, width, types[i], a.Help)
+		if len(a.Enum) > 0 {
+			b.WriteString(" One of: " + strings.Join(a.Enum, ", ") + ".")
+		}
+		argText(b, a.Fields, indent+"  ")
+	}
 }
 
 type ActionsPage struct {

@@ -130,9 +130,44 @@ func TestServeFeatures(t *testing.T) {
 	if ar.StatusCode != http.StatusOK || err != nil || actions.Actions == nil {
 		t.Fatalf("actions gave %d %v", ar.StatusCode, err)
 	}
+	secret := map[string]bool{}
 	for _, a := range actions.Actions {
 		if a.Command != "" && !usageCovers(a.Command) {
 			t.Errorf("%s: %q is not in the usage text", a.ID, a.Command)
+		}
+		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg wire.ActionArg) bool { return arg.Secret })
+	}
+	// The tools of MCP stay small, and no tool takes a secret.
+	mr, err := http.Post(base+"/v1/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := io.ReadAll(mr.Body)
+	mr.Body.Close()
+	var tools struct {
+		Result struct {
+			Tools []struct {
+				Name, Description string
+				InputSchema       struct {
+					Properties struct{ Action struct{ Enum []string } }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(list, &tools); err != nil || mr.StatusCode != http.StatusOK {
+		t.Fatalf("tools gave %d %v", mr.StatusCode, err)
+	}
+	if n := len(tools.Result.Tools); n == 0 || n > 128 || len(list) > 40_000 {
+		t.Errorf("%d tools in %d bytes", n, len(list))
+	}
+	for _, tool := range tools.Result.Tools {
+		if tool.Description == "" {
+			t.Errorf("the tool %s has no description", tool.Name)
+		}
+		for _, name := range tool.InputSchema.Properties.Action.Enum {
+			if secret[tool.Name+"."+name] {
+				t.Errorf("the tool %s takes a secret with %s", tool.Name, name)
+			}
 		}
 	}
 	if info.Listen.Web != base {

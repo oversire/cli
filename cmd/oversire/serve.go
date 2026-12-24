@@ -485,7 +485,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	appCalls.Hint = keeper.Hint
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
-		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
+		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Version: version, Log: c.log})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)

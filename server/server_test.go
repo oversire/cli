@@ -277,6 +277,8 @@ func TestLoopbackGuard(t *testing.T) {
 		{"post no type", "POST", "/v1/ack", `{"seq":1}`, nil, 403},
 		{"post json", "POST", "/v1/ack", `{"seq":1}`, []string{"Content-Type", "application/json; charset=utf-8"}, 200},
 		{"origin on 404", "GET", "/nothing", "", []string{"Origin", "https://x"}, 403},
+		{"delete of MCP with no body", "DELETE", "/v1/mcp", "", nil, 404}, // the guard lets it pass; the fixture has no such route
+		{"delete with no type", "DELETE", "/v1/ack", "", nil, 403},
 	}
 	for _, c := range cases {
 		if code, b := call(t, c.method, f.loop.URL+c.path, c.body, c.header...); code != c.code {

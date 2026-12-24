@@ -417,7 +417,7 @@ func (s *Server) closeClients(code websocket.StatusCode, reason string) {
 // guard stops calls from web pages on loopback: an Origin, a Host of another name (DNS rebinding), or a write that is not JSON.
 // A page path (a prefix of HandleWeb) takes a same-origin request with an Origin and a write with no JSON content type: the host page
 // posts a comment from the daemon origin. On /v1 and each other path, a browser fetch (Sec-Fetch-Site same-origin, same-site or
-// cross-site) gets 403 too.
+// cross-site) gets 403 too. A DELETE on /v1/mcp has no body: an AI client ends its session with it and gets 405.
 func (s *Server) guard(port int, next http.Handler) http.Handler {
 	p := strconv.Itoa(port)
 	hosts := []string{"127.0.0.1:" + p, "[::1]:" + p, "localhost:" + p}
@@ -444,7 +444,7 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
-		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")):
+		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
 		case browserFetch(r.Header.Get("Sec-Fetch-Site")):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
