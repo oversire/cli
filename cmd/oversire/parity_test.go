@@ -32,13 +32,7 @@ var (
 )
 
 // builtIDs are the action ids that the CLI builds from parts, so no string literal holds them.
-var builtIDs = map[string]string{
-	"intake.accept":  `"intake." + sub`,
-	"intake.decline": `"intake." + sub`,
-	"intake.delete":  `"intake." + sub`,
-	"intake.snooze":  `"intake." + sub`,
-	"intake.edit":    `"intake." + sub`,
-}
+var builtIDs = map[string]string{}
 
 func put[V any](t map[string]V, table, key string, v V) {
 	if _, ok := t[key]; ok {

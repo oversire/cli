@@ -108,12 +108,6 @@ func init() {
 
 	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
 	coverAction("people.list", "people list")
-	coverAction("intake.accept", "intake accept")
-	coverAction("intake.create", "intake create")
-	coverAction("intake.decline", "intake decline")
-	coverAction("intake.edit", "intake edit")
-	coverAction("intake.merge", "intake duplicate")
-	coverAction("intake.snooze", "intake snooze")
 	coverAction("review.mergePR", "review merge")
 	coverAction("review.openPR", "review ready")
 	coverAction("search.all", "item search")

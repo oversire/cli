@@ -178,6 +178,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	r.book.Add(work.NewReads(r.board).Actions()...)
 	r.book.Add(work.NewEpicWrites(r.board).Actions()...)
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
+	r.book.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
 	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
 	return r
 }

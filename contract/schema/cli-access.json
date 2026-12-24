@@ -192,41 +192,6 @@
     },
     {
       "cli": "allowed",
-      "id": "intake.accept",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "intake.create",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "intake.decline",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "intake.delete",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "intake.edit",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "intake.merge",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "intake.snooze",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "intake.triageAll",
       "kind": "change"
     },

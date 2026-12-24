@@ -28,7 +28,7 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			return nil
 		}})
 	return b, rel, slices.Concat(work.NewReads(b).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
-		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions())
+		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
 }
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of
