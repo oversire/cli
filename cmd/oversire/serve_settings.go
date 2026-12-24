@@ -3,11 +3,13 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/mirror"
@@ -61,6 +63,15 @@ func (h *homeSettings) importDoc() {
 	if _, err := h.book.Import(d.Body); err != nil {
 		h.c.log.Warn("settings: import the doc of the app", "err", err)
 	}
+}
+
+// openCatalog makes the catalog book. A book with no cache takes the lists of the last catalog doc.
+func (h *homeSettings) openCatalog(path string, put func(context.Context, json.RawMessage) error) *catalog.Book {
+	book := catalog.New(catalog.Options{Path: path, Vendors: h.desk, Settings: h.book, Put: put, Log: h.c.log})
+	if d, ok := h.mirrors.Doc(wire.MirrorCatalog, "home"); ok && !d.Deleted {
+		book.Import(d.Body)
+	}
+	return book
 }
 
 // write puts the settings doc in the mirror, while the daemon owns.

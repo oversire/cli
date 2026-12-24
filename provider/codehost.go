@@ -57,6 +57,11 @@ type ChangeRequest struct {
 	Mine           bool          `json:"-"`
 }
 
+// OwnerLister gives the owners whose repos the login can pick.
+type OwnerLister interface {
+	Owners(ctx context.Context) (user string, orgs []string, err error)
+}
+
 type BranchDeleter interface {
 	ChangesOfBranch(ctx context.Context, r wire.RepoRef, branch string) ([]ChangeRequest, error) // all states, newest first
 	DeleteBranch(ctx context.Context, r wire.RepoRef, name string) error                         // no error when it is gone; release 2

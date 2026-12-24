@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/catalog"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/wire"
+)
+
+type fakeVendors struct{}
+
+func (fakeVendors) Accounts() []wire.AccountID {
+	return []wire.AccountID{{Provider: "fake-tracker", ID: "fake"}, {Provider: "fake-code", ID: "fake"}}
+}
+
+func (fakeVendors) Layer(id wire.AccountID) provider.Layer {
+	if id.Provider == "fake-tracker" {
+		return provider.LayerTracker
+	}
+	return provider.LayerCodeHost
+}
+
+func (fakeVendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+	if id.Provider == "fake-tracker" {
+		return providertest.NewFakeTracker(), nil
+	}
+	return providertest.NewFakeCodeHost(), nil
+}
+
+// The commands run on a real catalog of the daemon.
+func TestCatalogCommands(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	set, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: fakeVendors{}, Settings: set,
+		Put: func(context.Context, json.RawMessage) error { return nil }, Log: c.log}).Actions()...)
+	appDaemon(t, c, acts.Routes()...)
+	for _, tc := range []struct {
+		args string
+		out  string // a part of the output, or of the error
+	}{
+		{"project catalog-refresh", "Fetched 1 workspace."},
+		{"repo catalog-refresh", "Fetched the repos of all owners."},
+		{"project track fake/FAKE", "Tracked fake/FAKE."},
+		{"project ls --available fake", "fake/FAKE  tracked  Fake project"},
+		{"project untrack fake --all", "Untracked all projects of fake."},
+		{"repo track fake-org --all", "Tracked all repos of fake-org."},
+		{"repo ls --available", "fake/app  tracked"},
+		{"repo untrack fake/app", "fake/app is not tracked."},
+		{"project ls", "oversire project ls --available"},
+		{"repo frob", "oversire repo ls --available"},
+	} {
+		out.Reset()
+		words := strings.Fields(tc.args)
+		run := c.project
+		if words[0] == "repo" {
+			run = c.repo
+		}
+		got := ""
+		if err := run(t.Context(), words[1:]); err != nil {
+			got = err.Error()
+		}
+		if got += out.String(); !strings.Contains(got, tc.out) {
+			t.Errorf("%s: %q, want %q", tc.args, got, tc.out)
+		}
+	}
+}

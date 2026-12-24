@@ -30,7 +30,7 @@ func TestCapabilities(t *testing.T) {
 	}{
 		{providertest.NewFakeTracker(), "attachments attachmentsRead dates epicHealth epics estimate intake intakeCreate itemKeys itemSearch " +
 			"labels links priority projectSettings projectSettingsEdit relations subItems timeline"},
-		{providertest.NewFakeCodeHost(), "changeActions changeFiles changeSearch collaborators commitChecks deleteBranch openChange"},
+		{providertest.NewFakeCodeHost(), "changeActions changeFiles changeSearch collaborators commitChecks deleteBranch openChange owners"},
 		{providertest.NewFakeCI(), "cancel commitPolling dispatch gates logs rerun rerunJob"},
 	} {
 		var got []string

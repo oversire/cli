@@ -793,6 +793,19 @@ The daemon of the home keeps the settings that all clients share, in `settings.j
 
 An agent may change each section. It may not remove a runbook. Each change writes a `settings.changed` row. `GET /v1/settings` (member) gives the sections of the file with their hashes. A new home copies them with it.
 
+### Project and repo catalog
+
+The daemon of the home reads the projects of each tracker account and the repos of each GitHub owner, one time each day and on request (package `catalog`). It keeps them in `catalog.json` and writes the mirror doc `catalog/home`. The apps show this list.
+
+| Command | What it does |
+|---|---|
+| `oversire project ls --available [ACCOUNT] [--json]` | List the projects of the tracker accounts, and which are tracked (`project.available`). |
+| `oversire project track\|untrack ACCOUNT/KEY` | Track a project, or stop. `ACCOUNT --all` tracks all projects of an account, also new ones. |
+| `oversire project catalog-refresh [ACCOUNT]` | Read the projects again. |
+| `oversire repo ls --available [OWNER] [--json]` | List the repos of the owners, and which are tracked (`repo.available`). |
+| `oversire repo track\|untrack OWNER/NAME` | Track a repo, or stop. `OWNER --all` tracks all repos of an owner, also new ones. |
+| `oversire repo catalog-refresh [OWNER]` | Read the owners and their repos again. |
+
 ### App calls
 
 The `oversire epic`, `oversire project`, `oversire item`, `oversire intake`, `oversire people`, `oversire activity`, `oversire app` and `oversire vendor` commands ask the OverSire app on this Mac to run an action of its action catalog (OVERSIRE-485). The bodies are in `contract/schema/app-call.json`. The feature is `app-calls` in `GET /v1/whoami`.

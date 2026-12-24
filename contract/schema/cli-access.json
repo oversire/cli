@@ -748,12 +748,6 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
-      "id": "project.catalogRefresh",
-      "kind": "change",
-      "reason": "UI only: it fills the project pickers of a client"
-    },
-    {
       "cli": "allowed",
       "id": "project.labels",
       "kind": "read"
@@ -892,12 +886,6 @@
       "cli": "humanOnly",
       "id": "queue.start",
       "kind": "outward"
-    },
-    {
-      "cli": "excluded",
-      "id": "repo.catalogRefresh",
-      "kind": "change",
-      "reason": "UI only: it fills the repo pickers of a client"
     },
     {
       "cli": "allowed",

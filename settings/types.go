@@ -31,6 +31,8 @@ type ProjectsSettings struct {
 	PollMinutes     int                        `json:"pollMinutes"`
 	ItemsPerProject int                        `json:"itemsPerProject"`
 	Settings        map[string]ProjectSettings `json:"settings"` // by upper-case project identifier
+	Picked          []string                   `json:"picked"`   // as account/project id, the first wins a key
+	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
 }
 
 // ProjectSettings is one entry of projects.settings.

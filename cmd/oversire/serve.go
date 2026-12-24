@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -35,6 +36,7 @@ import (
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
@@ -333,11 +335,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	mirrors.Log = c.log
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
+	var cat *catalog.Book
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
-		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
+		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
+		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
@@ -474,6 +478,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Path:  filepath.Join(data, "vendor-accounts.json"), Joins: srv.Joins, Log: c.log,
 		OnChange: func(ids []wire.AccountID) {
 			poller.AccountsChanged(ids)
+			cat.AccountsChanged(ids)
 			handover.Wake()
 			prefs.write(ctx)
 		},
@@ -594,8 +599,20 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		default:
 		}
 	}
-	prefs.book.Watch(func([]settings.Section) {
+	cat = prefs.openCatalog(filepath.Join(data, "catalog.json"), func(ctx context.Context, body json.RawMessage) error {
+		if !keeper.Owns() {
+			return nil
+		}
+		err := feed.PutCatalog(ctx, body)
+		planMoved()
+		return err
+	})
+	acts.Add(cat.Actions()...)
+	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)
+		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
+			cat.Publish(ctx)
+		}
 		planMoved()
 	})
 	ciRead = poll.NewReader(poller, handover, keepers)

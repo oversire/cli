@@ -127,6 +127,28 @@ func (d *Desk) Provider(ctx context.Context, id wire.AccountID) (provider.Provid
 	return p, nil
 }
 
+// Accounts gives the accounts that Provider can make: the saved ones, and each gh vendor with no saved account.
+func (d *Desk) Accounts() []wire.AccountID {
+	var out []wire.AccountID
+	for _, r := range d.o.Accounts.List() {
+		out = append(out, r.Account)
+	}
+	for _, layer := range []provider.Layer{provider.LayerCodeHost, provider.LayerCI} {
+		for _, desc := range d.o.Providers.Descriptors(layer) {
+			if slices.Contains(desc.Auth, "cli:gh") && !slices.ContainsFunc(out, func(id wire.AccountID) bool { return id.Provider == desc.ID }) {
+				out = append(out, wire.AccountID{Provider: desc.ID})
+			}
+		}
+	}
+	return out
+}
+
+// Layer gives the layer of the vendor of an account.
+func (d *Desk) Layer(id wire.AccountID) provider.Layer {
+	desc, _ := d.o.Providers.Descriptor(id.Provider)
+	return desc.Layer
+}
+
 // State gives the last check of an account: notChecked, ok or failed.
 func (d *Desk) State(id wire.AccountID) (state, user, problem string) {
 	d.mu.Lock()
