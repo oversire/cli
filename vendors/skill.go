@@ -38,7 +38,7 @@ func (p skillPage) helpForms() string {
 func (p skillPage) header() string {
 	cli := p.d.CLI
 	bin := cli.Binary
-	intro := "The OverSire app on this Mac runs " + bin + " for you."
+	intro := "OverSire runs " + bin + " for you."
 	if cli.TokenEnv != "" {
 		intro += " Do not run " + bin + " directly: it has no token outside OverSire."
 	}
@@ -56,19 +56,19 @@ func (p skillPage) header() string {
 		}
 	}
 	if len(sets) > 0 {
-		lines = append(lines, "The app sets: "+strings.Join(sets, ", ")+".")
+		lines = append(lines, "OverSire sets: "+strings.Join(sets, ", ")+".")
 	}
 	if cli.TokenEnv == "" {
 		lines = append(lines, bin+" keeps its own login. OverSire has no token for it.")
 	}
 	var flags []string
 	if len(cli.LockedFlags) > 0 {
-		flags = append(flags, "The app refuses these flags: "+strings.Join(cli.LockedFlags, ", ")+".")
+		flags = append(flags, "OverSire refuses these flags: "+strings.Join(cli.LockedFlags, ", ")+".")
 	}
 	if len(cli.ProjectFlags) > 0 {
 		lead := "With --project, also: "
 		if len(cli.LockedFlags) == 0 {
-			lead = "The app refuses these flags with --project: "
+			lead = "OverSire refuses these flags with --project: "
 		}
 		flags = append(flags, lead+strings.Join(cli.ProjectFlags, ", ")+".")
 	}
@@ -80,9 +80,9 @@ func (p skillPage) header() string {
 		for i, d := range cli.DeniedCommands {
 			denied[i] = strings.Join(d, " ")
 		}
-		lines = append(lines, "The app refuses these commands: "+strings.Join(denied, ", ")+".")
+		lines = append(lines, "OverSire refuses these commands: "+strings.Join(denied, ", ")+".")
 	}
-	accounts := "Accounts: none. Add one in Settings › Providers."
+	accounts := "Accounts: none. Add one with `oversire vendor account add`."
 	if len(p.accounts) > 0 {
 		accounts = "Accounts: " + strings.Join(p.accounts, ", ") + "."
 	}
@@ -91,7 +91,7 @@ func (p skillPage) header() string {
 		projects = strings.Join(p.projects, ", ")
 	}
 	lines = append(lines, accounts+" Projects: "+projects+".", p.installLine(),
-		fmt.Sprintf("The app sends no stdin and gives no TTY. The output has at most %d MB. The command has %d s.",
+		fmt.Sprintf("OverSire sends no stdin and gives no TTY. The output has at most %d MB. The command has %d s.",
 			maxStdout>>20, int(runWait.Seconds())))
 	return fmt.Sprintf("# %s (%s): %s through OverSire\n\n%s\n\n- %s\n", p.d.Name, p.d.ID, bin, intro, strings.Join(lines, "\n- "))
 }

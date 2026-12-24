@@ -3,8 +3,8 @@ package vendors
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,8 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -26,6 +28,8 @@ const (
 	// installWait is under the 60 s of the relay. A longer install goes on.
 	installWait = 50 * time.Second
 )
+
+const notHere = "The accounts are not here yet. Start the OverSire app one time."
 
 // Runner is proc.Local.
 type Runner interface {
@@ -48,10 +52,9 @@ type CallsOptions struct {
 	Environ   func(string) string
 	Paths     []string // the folders of a PATH copy
 	Now       func() time.Time
-	Log       *slog.Logger
 }
 
-// Calls answers the vendor app calls in the daemon, with the copy of the accounts (appcall.LocalCaller).
+// Calls runs the vendor actions of the daemon, with the copy of the accounts.
 type Calls struct {
 	o      CallsOptions
 	probes prober
@@ -64,78 +67,49 @@ func NewCalls(o CallsOptions) *Calls {
 	return &Calls{o: o, probes: prober{run: o.Run, environ: o.Environ}, gates: map[string]chan struct{}{}}
 }
 
-// Take answers a vendor call. handled false: the app answers it. err is the error of ctx.
-func (c *Calls) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult, bool, error) {
-	switch call.Action {
-	case "vendor.list", "vendor.run", "vendor.skill", "vendor.install", "vendor.remove":
-	default:
-		return wire.AppCallResult{}, false, nil
-	}
-	a := c.o.Accounts
-	// Not home: the relay sends the call to home. Not current: the app has the newer list.
-	if !a.o.Home() || !a.Current() {
-		return wire.AppCallResult{}, false, nil
-	}
-	remote := call.Client != nil && call.Client.Machine != c.o.Machine
-	change := call.Action == "vendor.install" || call.Action == "vendor.remove"
-	if remote && change {
-		return refused(call, call.Action+" runs only from a CLI on "+c.o.Machine+"."), true, nil
-	}
-	var run wire.VendorRunArgs
-	valid := json.Unmarshal(call.Args, &run) == nil && run.Args != nil
-	if a.o.AppHere() && c.appAnswers(ctx, call.Action, run, valid) {
-		return wire.AppCallResult{}, false, nil
-	}
-	start := c.o.Now()
-	var res wire.AppCallResult
-	exit, err := -1, error(nil)
-	switch {
-	case change:
-		res, err = c.change(ctx, call)
-	case call.Action == "vendor.list":
-		res = c.list(ctx, call)
-		err = ctx.Err()
-	case call.Action == "vendor.skill":
-		res = c.skill(ctx, call)
-		err = ctx.Err()
-	case !valid:
-		res = refused(call, "Give --project or --account, and the command after --.")
-	default:
-		res, exit, err = c.run(ctx, call, run, remote)
-	}
-	log := []any{"id", call.ID, "action", call.Action, "ms", c.o.Now().Sub(start).Milliseconds()}
-	if exit >= 0 {
-		log = append(log, "exit", exit)
-	}
-	if err != nil {
-		c.o.Log.Warn("vendors: no result", append(log, "err", err)...)
-		return wire.AppCallResult{}, true, err
-	}
-	c.o.Log.Info("vendors: call", append(log, "status", res.Status)...)
-	return res, true, nil
-}
+type actionRun = func(context.Context, action.Call) (action.Answer, error)
 
-// appAnswers tells that the copy misses a part that the app has.
-func (c *Calls) appAnswers(ctx context.Context, action string, run wire.VendorRunArgs, valid bool) bool {
-	_, linked := c.o.Accounts.Projects()
-	switch action {
-	case "vendor.list", "vendor.skill":
-		return !linked
-	case "vendor.run":
-		if !valid {
-			return false
+// Actions gives the vendor entries of the action table.
+func (c *Calls) Actions() []action.Spec {
+	// A member app runs none of them: only the CLI reaches a token.
+	cliOnly := func(run actionRun) actionRun {
+		return func(ctx context.Context, call action.Call) (action.Answer, error) {
+			if call.Door != action.DoorCLI {
+				return action.Answer{}, action.NotAllowed("A vendor command runs only from the CLI.")
+			}
+			return run(ctx, call)
 		}
-		if run.Project != "" && !linked {
-			return true
-		}
-		t, why := c.resolve(run)
-		if why != "" || t.d.CLI.TokenEnv == "" {
-			return false
-		}
-		_, err := c.o.Accounts.Token(ctx, t.record.Account)
-		return err != nil
 	}
-	return false
+	current := func(run actionRun) actionRun {
+		return cliOnly(func(ctx context.Context, call action.Call) (action.Answer, error) {
+			if !c.o.Accounts.Current() {
+				return action.Answer{}, errors.New(notHere)
+			}
+			return run(ctx, call)
+		})
+	}
+	change := func(remove bool) actionRun {
+		return cliOnly(func(ctx context.Context, call action.Call) (action.Answer, error) { return c.change(ctx, call, remove) })
+	}
+	vendor := []action.Arg{{Name: "vendor", Type: action.String, Required: true, Help: "The PROVIDER of vendor ls: plane, bigtimer or github."}}
+	return []action.Spec{
+		{ID: "vendor.install", Title: "Install a vendor CLI", Kind: action.Change, Command: "vendor install", Args: vendor, HostOnly: true,
+			Help: "Installs the newest checked vendor CLI in the OverSire folder of the home machine. Install gh with Homebrew.", Run: change(false)},
+		{ID: "vendor.list", Title: "List the vendor CLIs", Kind: action.Read, Command: "vendor ls",
+			Help: "Lists the vendor CLIs with the version, the state, the accounts and the projects.", Run: current(c.list)},
+		{ID: "vendor.remove", Title: "Remove a vendor CLI", Kind: action.Change, Command: "vendor remove", Args: vendor, HostOnly: true,
+			Help: "Deletes the OverSire copy of a vendor CLI. The PATH copy stays.", Run: change(true)},
+		{ID: "vendor.run", Title: "Run a vendor CLI", Kind: action.Change, Command: "vendor run",
+			Help: "Runs the vendor CLI of an account with its token. Give project or account. Read vendor skill first.",
+			Args: []action.Arg{
+				{Name: "project", Type: action.String, Help: "The project identifier. It picks the tracker account."},
+				{Name: "account", Type: action.String, Help: "<provider>:<id> or <id>."},
+				{Name: "args", Type: action.Strings, Required: true, Help: "The command of the vendor CLI, then its flags."},
+				{Name: "cwd", Type: action.String, Help: "The working folder, on the home machine."},
+			}, Run: current(c.run)},
+		{ID: "vendor.skill", Title: "Show how to use a vendor CLI", Kind: action.Read, Command: "vendor skill", Args: vendor,
+			Help: "Gives the text that tells how to use a vendor CLI through OverSire.", Run: current(c.skill)},
+	}
 }
 
 func refused(call wire.AppCall, summary string) wire.AppCallResult {
@@ -219,7 +193,7 @@ func (c *Calls) uses(vendor string) (accounts, projects []string) {
 	return accounts, projects
 }
 
-func (c *Calls) list(ctx context.Context, call wire.AppCall) wire.AppCallResult {
+func (c *Calls) list(ctx context.Context, _ action.Call) (action.Answer, error) {
 	vendors := map[string]bool{}
 	for _, r := range c.o.Accounts.List() {
 		vendors[r.Account.Provider] = true
@@ -239,23 +213,23 @@ func (c *Calls) list(ctx context.Context, call wire.AppCall) wire.AppCallResult 
 	if len(rows) == 1 {
 		plural = ""
 	}
-	return result(call, wire.AppCallOK, fmt.Sprintf("%d vendor CLI%s.", len(rows), plural), rows)
+	return action.Answer{Summary: fmt.Sprintf("%d vendor CLI%s.", len(rows), plural), Data: rows}, ctx.Err()
 }
 
 // skill gives the page of vendor.skill. A read: it writes no row.
-func (c *Calls) skill(ctx context.Context, call wire.AppCall) wire.AppCallResult {
+func (c *Calls) skill(ctx context.Context, call action.Call) (action.Answer, error) {
 	var args wire.VendorSkillArgs
-	_ = json.Unmarshal(call.Args, &args) // bad args give an empty name, and the refusal below
+	_ = call.Decode(&args) // bad args give an empty name, and the refusal below
 	d, why := c.vendor(args.Vendor)
 	if why != "" {
-		return refused(call, why)
+		return action.Answer{}, action.NotAllowed("%s", why)
 	}
 	p := skillPage{d: d, bin: c.binary(ctx, d)}
 	p.accounts, p.projects = c.uses(d.ID)
 	if p.bin.path != "" && d.CLI.SkillCommand != nil {
-		ctx, cancel := context.WithTimeout(ctx, runWait)
+		runCtx, cancel := context.WithTimeout(ctx, runWait)
 		defer cancel()
-		exit, err := c.o.Run.Exec(ctx, proc.Cmd{Exe: p.bin.path, Args: d.CLI.SkillCommand,
+		exit, err := c.o.Run.Exec(runCtx, proc.Cmd{Exe: p.bin.path, Args: d.CLI.SkillCommand,
 			Env: envList(managedEnv(d.CLI, c.o.Environ)), MaxStdout: maxStdout, MaxStderr: maxStderr})
 		if err == nil && !exit.TimedOut && !exit.Truncated && exit.Code == 0 {
 			if text := clean(exit.Stdout, false, ""); strings.TrimSpace(text) != "" {
@@ -263,7 +237,7 @@ func (c *Calls) skill(ctx context.Context, call wire.AppCall) wire.AppCallResult
 			}
 		}
 	}
-	return result(call, wire.AppCallOK, p.summary(), p.output())
+	return action.Answer{Summary: p.summary(), Data: p.output()}, ctx.Err()
 }
 
 // target is the account of one vendor.run.
@@ -349,9 +323,16 @@ func (c *Calls) gate(account string) chan struct{} {
 	return c.gates[account]
 }
 
-// run runs one vendor command. exit is -1 when no command ended.
-func (c *Calls) run(ctx context.Context, call wire.AppCall, a wire.VendorRunArgs, remote bool) (wire.AppCallResult, int, error) {
-	refuse := func(why string) (wire.AppCallResult, int, error) { return refused(call, why), -1, nil }
+// run runs one vendor command.
+func (c *Calls) run(ctx context.Context, call action.Call) (action.Answer, error) {
+	refuse := func(why string) (action.Answer, error) { return action.Answer{}, action.NotAllowed("%s", why) }
+	var a wire.VendorRunArgs
+	if call.Decode(&a) != nil || a.Args == nil {
+		return refuse("Give --project or --account, and the command after --.")
+	}
+	if _, linked := c.o.Accounts.Projects(); a.Project != "" && a.Account == "" && !linked {
+		return action.Answer{}, errors.New(notHere)
+	}
 	t, why := c.resolve(a)
 	if why != "" {
 		return refuse(why)
@@ -368,9 +349,10 @@ func (c *Calls) run(ctx context.Context, call wire.AppCall, a wire.VendorRunArgs
 	if cli.TokenEnv != "" {
 		var err error
 		if token, err = c.o.Accounts.Token(ctx, t.record.Account); err != nil {
-			return refuse("The Keychain has no token for " + name + ". Add it with oversire vendor account add, or in Settings › Accounts and sync.")
+			return refuse("The home machine has no token for " + name + ". Run oversire vendor account add " + t.record.Account.Provider + " --replace.")
 		}
 	}
+	remote := call.Who.Machine != c.o.Machine
 	var dir string
 	// A folder of another machine means nothing here.
 	if !remote && a.Cwd != "" {
@@ -386,16 +368,16 @@ func (c *Calls) run(ctx context.Context, call wire.AppCall, a wire.VendorRunArgs
 	select {
 	case gate <- struct{}{}:
 	case <-ctx.Done():
-		return wire.AppCallResult{}, -1, ctx.Err()
+		return action.Answer{}, ctx.Err()
 	}
 	// The select takes any ready case: a caller that left does not start a command.
 	if err := ctx.Err(); err != nil {
 		<-gate
-		return wire.AppCallResult{}, -1, err
+		return action.Answer{}, err
 	}
 	type end struct {
-		res  wire.AppCallResult
-		exit int
+		answer action.Answer
+		err    error
 	}
 	done := make(chan end, 1)
 	// A command that started goes on to its end: a write is not cut, and its row is written.
@@ -405,38 +387,30 @@ func (c *Calls) run(ctx context.Context, call wire.AppCall, a wire.VendorRunArgs
 		defer cancel()
 		exit, err := c.o.Run.Exec(runCtx, cmd)
 		if err != nil {
-			done <- end{failed(call, redact("OverSire could not start "+cli.Binary+": "+err.Error(), token)), -1}
+			done <- end{err: errors.New(redact("OverSire could not start "+cli.Binary+": "+err.Error(), token))}
 			return
 		}
 		out := wire.VendorRunOutput{Vendor: cli.Binary, Account: name, Exit: exit.Code,
 			Stdout: clean(exit.Stdout, exit.Truncated, token), Stderr: clean(exit.Stderr, exit.Truncated, token),
 			Truncated: exit.Truncated, TimedOut: exit.TimedOut, Ms: exit.Took.Milliseconds()}
-		c.recordRun(call, out, summaryWords(a.Args), t.project, remote)
-		status, summary := wire.AppCallOK, fmt.Sprintf("%s exit %d.", cli.Binary, out.Exit)
+		c.recordRun(call.Who, out, summaryWords(a.Args), t.project)
+		e := end{answer: action.Answer{Summary: fmt.Sprintf("%s exit %d.", cli.Binary, out.Exit), Data: out}}
 		if out.TimedOut {
-			status = wire.AppCallFailed
-			summary = fmt.Sprintf("%s did not end in %d s. The app stopped it. A change can be made already.", cli.Binary, int(runWait.Seconds()))
+			e.err = fmt.Errorf("%s did not end in %d s. OverSire stopped it. A change can be made already.", cli.Binary, int(runWait.Seconds()))
 		}
-		done <- end{result(call, status, summary, out), out.Exit}
+		done <- e
 	}()
 	select {
 	case e := <-done:
-		return e.res, e.exit, nil
+		return e.answer, e.err
 	case <-ctx.Done():
-		return wire.AppCallResult{}, -1, ctx.Err()
+		return action.Answer{}, ctx.Err()
 	}
 }
 
-// draft is a row with the actor and the channel of the call, as in the app.
-func (c *Calls) draft(call wire.AppCall, remote bool) wire.EventDraft {
-	d := wire.EventDraft{At: c.o.Now(), Machine: c.o.Machine, ActorType: wire.ActorHuman, Via: "app@" + c.o.Machine}
-	if remote {
-		d.Via = "cli@" + call.Client.Machine
-	}
-	if call.Agent != "" {
-		d.ActorType, d.Actor = wire.ActorAgent, call.Agent
-	}
-	return d
+// draft is a row with the actor and the channel of the call.
+func (c *Calls) draft(who server.Who) wire.EventDraft {
+	return wire.EventDraft{At: c.o.Now(), Machine: c.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via}
 }
 
 func (c *Calls) add(d wire.EventDraft, payload map[string]any) {
@@ -445,9 +419,9 @@ func (c *Calls) add(d wire.EventDraft, payload map[string]any) {
 }
 
 // recordRun writes one vendor.call row. It has the command words, never the args.
-func (c *Calls) recordRun(call wire.AppCall, out wire.VendorRunOutput, words []string, project string, remote bool) {
-	d := c.draft(call, remote)
-	d.ID, d.Kind, d.Project = "vendor:"+c.o.Machine+":"+call.ID, wire.KindVendorCall, strings.ToLower(project)
+func (c *Calls) recordRun(who server.Who, out wire.VendorRunOutput, words []string, project string) {
+	d := c.draft(who)
+	d.ID, d.Kind, d.Project = "vendor:"+c.o.Machine+":"+wire.RandomHex(8), wire.KindVendorCall, strings.ToLower(project)
 	d.Summary = fmt.Sprintf("%s, exit %d", strings.Join(append([]string{out.Vendor}, words...), " "), out.Exit)
 	payload := map[string]any{"vendor": out.Vendor, "account": out.Account, "command": strings.Join(words, " "),
 		"exit": out.Exit, "ms": out.Ms}
@@ -461,9 +435,9 @@ func (c *Calls) recordRun(call wire.AppCall, out wire.VendorRunOutput, words []s
 }
 
 // recordChange writes one vendor.installed or vendor.removed row. sha is the digest of an installed archive.
-func (c *Calls) recordChange(call wire.AppCall, ch wire.VendorChange, sha string) {
-	d := c.draft(call, false) // install and remove run only from this machine
-	d.ID = "vendor-" + ch.Action + ":" + c.o.Machine + ":" + call.ID
+func (c *Calls) recordChange(who server.Who, ch wire.VendorChange, sha string) {
+	d := c.draft(who)
+	d.ID = "vendor-" + ch.Action + ":" + c.o.Machine + ":" + wire.RandomHex(8)
 	d.Kind, d.Summary = wire.KindVendorInstalled, "Installed "+ch.Binary+" "+ch.Version
 	payload := map[string]any{"vendor": ch.Vendor, "binary": ch.Binary, "version": ch.Version}
 	switch ch.Action {
@@ -479,49 +453,49 @@ func (c *Calls) recordChange(call wire.AppCall, ch wire.VendorChange, sha string
 	c.add(d, payload)
 }
 
-// change answers vendor.install and vendor.remove.
-func (c *Calls) change(ctx context.Context, call wire.AppCall) (wire.AppCallResult, error) {
+// change runs vendor.install and vendor.remove.
+func (c *Calls) change(ctx context.Context, call action.Call, remove bool) (action.Answer, error) {
+	refuse := func(why string) (action.Answer, error) { return action.Answer{}, action.NotAllowed("%s", why) }
 	var args wire.VendorActionArgs
-	if json.Unmarshal(call.Args, &args) != nil || args.Vendor == "" {
-		return refused(call, "Give one vendor id, for example plane."), nil
+	if call.Decode(&args) != nil || args.Vendor == "" {
+		return refuse("Give one vendor id, for example plane.")
 	}
 	d, why := c.vendor(args.Vendor)
 	if why != "" {
-		return refused(call, why), nil
+		return refuse(why)
 	}
-	remove := call.Action == "vendor.remove"
 	cli := d.CLI
 	switch release := cli.Release; {
 	case release == nil:
-		return refused(call, "OverSire does not install "+cli.Binary+"."), nil
+		return refuse("OverSire does not install " + cli.Binary + ".")
 	case release.Homebrew != "" && remove:
 		f := release.Homebrew
-		return refused(call, "OverSire does not install "+f+". Remove it with Homebrew: `brew uninstall "+f+"`."), nil
+		return refuse("OverSire does not install " + f + ". Remove it with Homebrew: `brew uninstall " + f + "`.")
 	case release.Homebrew != "":
 		f := release.Homebrew
-		return refused(call, "OverSire does not install "+f+". Install it with Homebrew: `brew install "+f+"`. "+f+" keeps its own login."), nil
+		return refuse("OverSire does not install " + f + ". Install it with Homebrew: `brew install " + f + "`. " + f + " keeps its own login.")
 	}
 
-	kind, work := "installing", func(ctx context.Context) (wire.VendorChange, error) { return c.install(ctx, call, d) }
+	kind, work := "installing", func(ctx context.Context) (wire.VendorChange, error) { return c.install(ctx, call.Who, d) }
 	var wait <-chan time.Time // nil: a remove has no own limit
 	if remove {
-		kind, work = "removing", func(context.Context) (wire.VendorChange, error) { return c.remove(call, d) }
+		kind, work = "removing", func(context.Context) (wire.VendorChange, error) { return c.remove(call.Who, d) }
 	} else {
 		wait = time.After(installWait)
 	}
 	j, busy := c.o.Install.start(ctx, d.ID, cli.Binary, kind, work)
 	if busy != "" {
-		return refused(call, busy), nil
+		return refuse(busy)
 	}
 	select {
 	case <-j.done:
 	case <-wait:
-		return failed(call, "The install of "+cli.Binary+" goes on in the app. Run `oversire vendor ls` in one minute."), nil
+		return action.Answer{}, errors.New("The install of " + cli.Binary + " goes on. Run `oversire vendor ls` in one minute.")
 	case <-ctx.Done():
-		return wire.AppCallResult{}, ctx.Err()
+		return action.Answer{}, ctx.Err()
 	}
 	if j.err != nil {
-		return failed(call, j.err.Error()), nil
+		return action.Answer{}, j.err
 	}
 	ch := j.change
 	var summary string
@@ -548,11 +522,11 @@ func (c *Calls) change(ctx context.Context, call wire.AppCall) (wire.AppCallResu
 	default:
 		summary = ch.Binary + " " + ch.Version + " is installed. It is the newest version."
 	}
-	return result(call, wire.AppCallOK, summary, ch), nil
+	return action.Answer{Summary: summary, Data: ch}, nil
 }
 
 // install is the work of one install job.
-func (c *Calls) install(ctx context.Context, call wire.AppCall, d provider.Descriptor) (wire.VendorChange, error) {
+func (c *Calls) install(ctx context.Context, who server.Who, d provider.Descriptor) (wire.VendorChange, error) {
 	in, cli := c.o.Install, d.CLI
 	o, err := in.offer(ctx, cli)
 	if err != nil {
@@ -572,12 +546,12 @@ func (c *Calls) install(ctx context.Context, call wire.AppCall, d provider.Descr
 	if ch.Path, err = in.install(ctx, d.ID, cli, o); err != nil {
 		return wire.VendorChange{}, err
 	}
-	c.recordChange(call, ch, o.sha256)
+	c.recordChange(who, ch, o.sha256)
 	return ch, nil
 }
 
 // remove is the work of one remove job.
-func (c *Calls) remove(call wire.AppCall, d provider.Descriptor) (wire.VendorChange, error) {
+func (c *Calls) remove(who server.Who, d provider.Descriptor) (wire.VendorChange, error) {
 	ch := wire.VendorChange{Vendor: d.ID, Binary: d.CLI.Binary, Action: "unchanged"}
 	if c.o.Install.own(d.ID, d.CLI.Binary) == "" {
 		return ch, nil
@@ -587,6 +561,6 @@ func (c *Calls) remove(call wire.AppCall, d provider.Descriptor) (wire.VendorCha
 		return wire.VendorChange{}, err
 	}
 	ch.Action, ch.Version = "removed", gone.String()
-	c.recordChange(call, ch, "")
+	c.recordChange(who, ch, "")
 	return ch, nil
 }

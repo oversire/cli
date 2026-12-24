@@ -1136,33 +1136,6 @@
       "reason": "copy of `item time tie`"
     },
     {
-      "cli": "allowed",
-      "id": "vendor.install",
-      "kind": "change",
-      "thisMac": true
-    },
-    {
-      "cli": "allowed",
-      "id": "vendor.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "vendor.remove",
-      "kind": "change",
-      "thisMac": true
-    },
-    {
-      "cli": "allowed",
-      "id": "vendor.run",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "vendor.skill",
-      "kind": "read"
-    },
-    {
       "cli": "humanOnly",
       "id": "vendorAccount.add",
       "kind": "settings",

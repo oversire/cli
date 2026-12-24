@@ -1,6 +1,7 @@
 package vendors
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/actions"
@@ -77,9 +79,9 @@ type world struct {
 	*env
 	run     *fakeRunner
 	rows    *fakeRows
-	calls   *Calls
-	paths   string // the folder of the PATH copies
-	root    string // the folder of the OverSire copies
+	book    *action.Book // of the home daemon "mba", with the vendor actions
+	paths   string       // the folder of the PATH copies
+	root    string       // the folder of the OverSire copies
 	environ map[string]string
 }
 
@@ -133,13 +135,16 @@ func (w *world) newCalls(install *Installer) {
 	if install == nil {
 		install = NewInstaller(InstallerOptions{Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64"})
 	}
-	w.calls = NewCalls(CallsOptions{
+	calls := NewCalls(CallsOptions{
 		Accounts:  w.a,
 		Providers: provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor()),
 		Run:       w.run, Install: install, Rows: w.rows, Machine: "mba",
 		Environ: func(k string) string { return w.environ[k] },
-		Paths:   []string{w.paths}, Now: time.Now, Log: slog.New(slog.NewTextHandler(&w.log, nil)),
+		Paths:   []string{w.paths}, Now: time.Now,
 	})
+	w.book = action.NewBook(action.Options{Machine: "mba", AppHere: func() bool { return w.appHere },
+		Log: slog.New(slog.NewTextHandler(&w.log, nil))})
+	w.book.Add(calls.Actions()...)
 }
 
 func vendorCall(action string, args any) wire.AppCall {
@@ -154,7 +159,7 @@ func runCall(project, account string, args ...string) wire.AppCall {
 // take wants an answer of the daemon.
 func (w *world) take(c wire.AppCall) wire.AppCallResult {
 	w.t.Helper()
-	res, handled, err := w.calls.Take(context.Background(), c)
+	res, handled, err := w.book.Take(context.Background(), c)
 	if !handled || err != nil || res.ID != c.ID {
 		w.t.Fatal(handled, err, res)
 	}
@@ -173,6 +178,10 @@ func data[T any](t *testing.T, res wire.AppCallResult) T {
 func TestTakeDecides(t *testing.T) {
 	ghRun := runCall("", "github:oversire", "pr", "list")
 	planeRun := runCall("OVERSIRE", "", "wi", "list")
+	list := vendorCall("vendor.list", map[string]any{})
+	skill := vendorCall("vendor.skill", wire.VendorSkillArgs{Vendor: "plane"})
+	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "github"})
+	remove := vendorCall("vendor.remove", wire.VendorActionArgs{Vendor: "plane"})
 	remote := func(c wire.AppCall) wire.AppCall {
 		c.Client = &wire.MemberCaller{Machine: "mbp"}
 		return c
@@ -181,43 +190,46 @@ func TestTakeDecides(t *testing.T) {
 	ownCopy := func(version string) func(*world) {
 		return func(w *world) { writeBinary(w.t, filepath.Join(w.root, "plane", version, "plane-cli"), version) }
 	}
+	stale := func(w *world) { w.joins++ }
 	for _, tc := range []struct {
 		name    string
 		call    wire.AppCall
 		setup   func(*world)
 		noLinks bool
 		rows    []wire.VendorAccountSecret
-		app     bool   // the call goes to the app
-		summary string // of the answer of the daemon
+		status  wire.AppCallStatus // "": ok
+		summary string
+		data    string // a part of the data of the answer
 		exe     string // the folder of the copy that runs: "path" or "own"
 	}{
-		{name: "an other action", call: vendorCall("epic.list", map[string]any{}), app: true},
-		{name: "vendorAccount", call: vendorCall("vendorAccount.list", map[string]any{}), app: true},
-		{name: "not home", call: planeRun, setup: func(w *world) { w.home = false }, app: true},
-		{name: "a connect after the list", call: planeRun, setup: func(w *world) { w.joins++ }, app: true},
-		{name: "install from an other machine", call: remote(vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "plane"})),
+		{name: "run with an old copy of the accounts", call: planeRun, setup: stale, status: wire.AppCallFailed, summary: notHere},
+		{name: "list with an old copy of the accounts", call: list, setup: stale, status: wire.AppCallFailed, summary: notHere},
+		{name: "skill with an old copy of the accounts", call: skill, setup: stale, status: wire.AppCallFailed, summary: notHere},
+		{name: "install needs no accounts", call: install, setup: stale, status: wire.AppCallNotAllowed,
+			summary: "OverSire does not install gh."},
+		{name: "remove needs no accounts", call: remove, setup: stale, summary: "OverSire has no copy of plane-cli."},
+		{name: "no app uses the stored copy", call: planeRun, setup: func(w *world) { w.joins++; w.appHere = false },
+			summary: "plane-cli exit 0.", exe: "path"},
+		{name: "install from an other machine", call: remote(install), status: wire.AppCallNotAllowed,
 			summary: "vendor.install runs only from a CLI on mba."},
-		{name: "remove from an other machine", call: remote(vendorCall("vendor.remove", wire.VendorActionArgs{Vendor: "plane"})),
+		{name: "remove from an other machine", call: remote(remove), status: wire.AppCallNotAllowed,
 			summary: "vendor.remove runs only from a CLI on mba."},
-		{name: "project with no links", call: planeRun, noLinks: true, app: true},
-		{name: "list with no links", call: vendorCall("vendor.list", map[string]any{}), noLinks: true, app: true},
-		{name: "skill with no links", call: vendorCall("vendor.skill", wire.VendorSkillArgs{Vendor: "plane"}), noLinks: true, app: true},
+		{name: "project with no links", call: planeRun, noLinks: true, status: wire.AppCallFailed, summary: notHere},
+		{name: "list with no links", call: list, noLinks: true, summary: "vendor CLIs.", data: `"projects":[]`},
+		{name: "skill with no links", call: skill, noLinks: true, summary: "plane-cli", data: "Projects: none."},
 		{name: "account with no links", call: runCall("", "ocral", "wi"), noLinks: true, summary: "plane-cli exit 0.", exe: "path"},
-		{name: "no links and no app", call: planeRun, noLinks: true, setup: func(w *world) { w.appHere = false },
-			summary: "OverSire has no loaded project OVERSIRE."},
-		{name: "no token", call: planeRun, rows: noToken, app: true},
-		{name: "no token and no app", call: planeRun, rows: noToken, setup: func(w *world) { w.appHere = false },
-			summary: "The Keychain has no token for plane:ocral. Add it with oversire vendor account add, or in Settings › Accounts and sync."},
+		{name: "no token", call: planeRun, rows: noToken, status: wire.AppCallNotAllowed,
+			summary: "The home machine has no token for plane:ocral. Run oversire vendor account add plane --replace."},
 		{name: "gh needs no token", call: ghRun, rows: noToken, summary: "gh exit 0.", exe: "path"},
 		{name: "a paired CLI", call: remote(planeRun), summary: "plane-cli exit 0.", exe: "path"},
 		{name: "the OverSire copy first", call: planeRun, setup: ownCopy("0.2.2"), summary: "plane-cli exit 0.", exe: "own"},
 		{name: "an old OverSire copy", call: planeRun, setup: ownCopy("0.2.1"), summary: "plane-cli exit 0.", exe: "path"},
 		{name: "old", call: planeRun, setup: func(w *world) { writeBinary(w.t, filepath.Join(w.paths, "plane-cli"), "0.2.1") },
-			summary: "plane-cli 0.2.1 is older than 0.2.2. Run `oversire vendor install plane`."},
+			status: wire.AppCallNotAllowed, summary: "plane-cli 0.2.1 is older than 0.2.2. Run `oversire vendor install plane`."},
 		{name: "no version", call: planeRun, setup: func(w *world) { writeBinary(w.t, filepath.Join(w.paths, "plane-cli"), "x") },
-			summary: "gives no version. OverSire needs 0.2.2 or newer."},
+			status: wire.AppCallNotAllowed, summary: "gives no version. OverSire needs 0.2.2 or newer."},
 		{name: "missing", call: planeRun, setup: func(w *world) { os.Remove(filepath.Join(w.paths, "plane-cli")) },
-			summary: "plane-cli is not installed. Run `oversire vendor install plane`."},
+			status: wire.AppCallNotAllowed, summary: "plane-cli is not installed. Run `oversire vendor install plane`."},
 		{name: "gh has no floor", call: ghRun, setup: func(w *world) { writeBinary(w.t, filepath.Join(w.paths, "gh"), "x") },
 			summary: "gh exit 0.", exe: "path"},
 	} {
@@ -233,12 +245,16 @@ func TestTakeDecides(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(w)
 			}
-			res, handled, err := w.calls.Take(context.Background(), tc.call)
-			if handled == tc.app || err != nil || !strings.Contains(res.Summary, tc.summary) {
-				t.Fatalf("handled %v, %v: %+v", handled, err, res)
+			res := w.take(tc.call)
+			status := cmp.Or(tc.status, wire.AppCallOK)
+			if res.Status != status || !strings.Contains(res.Summary, tc.summary) || !strings.Contains(string(res.Data), tc.data) {
+				t.Fatalf("%s %q %s", res.Status, res.Summary, res.Data)
 			}
 			var ran []string
 			for _, c := range w.run.ran() {
+				if slices.Equal(c.Args, []string{"skill"}) {
+					continue
+				}
 				dir := "own"
 				if filepath.Dir(c.Exe) == w.paths {
 					dir = "path"
@@ -250,6 +266,15 @@ func TestTakeDecides(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a member app", func(t *testing.T) {
+		w := newWorld(t, defaultRows(), defaultLinks())
+		res, handled, err := w.book.TakeMember(context.Background(), wire.MemberCall{ID: "m-1", Action: "vendor.run",
+			Args: planeRun.Args, From: wire.MemberCaller{Machine: "mbp"}})
+		if !handled || err != nil || res.Status != wire.AppCallNotAllowed || len(w.run.ran()) != 0 {
+			t.Fatal(handled, err, res)
+		}
+	})
 }
 
 func TestRun(t *testing.T) {
@@ -302,7 +327,7 @@ func TestRun(t *testing.T) {
 				t.Fatalf("args %q\nenv %q\ndir %q", c.Args, c.Env, c.Dir)
 			}
 			e := w.rows.all()[rowsBefore]
-			if e.Summary != tc.row || e.ID != "vendor:mba:c-1" || e.Kind != wire.KindVendorCall || e.Via != "app@mba" ||
+			if e.Summary != tc.row || !strings.HasPrefix(e.ID, "vendor:mba:") || e.Kind != wire.KindVendorCall || e.Via != "cli" ||
 				e.ActorType != wire.ActorAgent || e.Actor != "claude s1" || strings.Contains(string(e.Payload), "E-1") {
 				t.Fatalf("%+v %s", e, e.Payload)
 			}
@@ -372,7 +397,7 @@ func TestRun(t *testing.T) {
 	}{
 		{exit: proc.Exit{Code: 2}, status: wire.AppCallOK, summary: "plane-cli exit 2.", rows: 1},
 		{exit: proc.Exit{Code: 15, TimedOut: true, Truncated: true}, status: wire.AppCallFailed,
-			summary: "plane-cli did not end in 45 s. The app stopped it. A change can be made already.", rows: 1},
+			summary: "plane-cli did not end in 45 s. OverSire stopped it. A change can be made already.", rows: 1},
 		{err: errors.New("no such file"), status: wire.AppCallFailed, summary: "OverSire could not start plane-cli: no such file"},
 	} {
 		w.run.exit, w.run.err = tc.exit, tc.err
@@ -430,7 +455,7 @@ func TestRunOneAtATime(t *testing.T) {
 	take := func(ctx context.Context, c wire.AppCall) chan end {
 		done := make(chan end, 1)
 		go func() {
-			_, handled, err := w.calls.Take(ctx, c)
+			_, handled, err := w.book.Take(ctx, c)
 			done <- end{handled, err}
 		}()
 		return done
@@ -508,16 +533,16 @@ func TestSkill(t *testing.T) {
 	exe := filepath.Join(w.paths, "plane-cli")
 	planeHeader := `# Plane (plane): plane-cli through OverSire
 
-The OverSire app on this Mac runs plane-cli for you. Do not run plane-cli directly: it has no token outside OverSire.
+OverSire runs plane-cli for you. Do not run plane-cli directly: it has no token outside OverSire.
 
 - Run: ` + "`oversire vendor run --project <PROJECT> -- <command> [flags]`, or `oversire vendor run --account <ACCOUNT> -- <command> [flags]`." + `
 - Put the command first, then its flags. Help: ` + "`oversire vendor run --project <PROJECT> -- help <command>`, or `-- <command> --help`." + `
-- The app sets: PLANE_API_KEY (the token of the account), PLANE_HOST (the host), PLANE_WORKSPACE (the workspace), PLANE_PROJECT (the project of --project), PLANE_MANAGED_BY=OverSire.
-- The app refuses these flags: --api-key, -k, --host, --workspace, -w. With --project, also: --project, -p.
-- The app refuses these commands: auth login, auth logout, auth workspace add, auth workspace remove, config set, listen, serve.
+- OverSire sets: PLANE_API_KEY (the token of the account), PLANE_HOST (the host), PLANE_WORKSPACE (the workspace), PLANE_PROJECT (the project of --project), PLANE_MANAGED_BY=OverSire.
+- OverSire refuses these flags: --api-key, -k, --host, --workspace, -w. With --project, also: --project, -p.
+- OverSire refuses these commands: auth login, auth logout, auth workspace add, auth workspace remove, config set, listen, serve.
 - Accounts: plane:ocral. Projects: OVERSIRE, SLING.
 - plane-cli 0.2.2: PATH copy at ` + exe + `.
-- The app sends no stdin and gives no TTY. The output has at most 1 MB. The command has 45 s.
+- OverSire sends no stdin and gives no TTY. The output has at most 1 MB. The command has 45 s.
 `
 	w.run.exit = proc.Exit{Stdout: []byte("# plane-cli\nUse wi list.\n")}
 	res := skill("PLANE")
@@ -548,16 +573,16 @@ The OverSire app on this Mac runs plane-cli for you. Do not run plane-cli direct
 	res = skill("github")
 	want := `# GitHub (github): gh through OverSire
 
-The OverSire app on this Mac runs gh for you.
+OverSire runs gh for you.
 
 - Run: ` + "`oversire vendor run --account <ACCOUNT> -- <command> [flags]`." + `
 - Put the command first, then its flags. Help: ` + "`oversire vendor run --account <ACCOUNT> -- help <command>`, or `-- <command> --help`." + `
 - gh keeps its own login. OverSire has no token for it.
-- The app refuses these flags: --watch.
-- The app refuses these commands: auth, config set, extension, alias set, run watch, codespace ssh, skill.
+- OverSire refuses these flags: --watch.
+- OverSire refuses these commands: auth, config set, extension, alias set, run watch, codespace ssh, skill.
 - Accounts: github:oversire. Projects: none.
 - gh 2.102.0: PATH copy at ` + filepath.Join(w.paths, "gh") + `.
-- The app sends no stdin and gives no TTY. The output has at most 1 MB. The command has 45 s.
+- OverSire sends no stdin and gives no TTY. The output has at most 1 MB. The command has 45 s.
 
 ## gh reference
 
@@ -570,7 +595,7 @@ gh has no skill text for OverSire. Read the help: ` + "`oversire vendor run --ac
 	res = skill("bigtimer")
 	out = data[wire.VendorSkillOutput](t, res)
 	if res.Summary != "big-timer-cli is not installed." || out.Reference != "notInstalled" || out.Path != "" ||
-		!strings.Contains(out.Markdown, "- Accounts: none. Add one in Settings › Providers. Projects: none.\n- big-timer-cli: not installed.\n") ||
+		!strings.Contains(out.Markdown, "- Accounts: none. Add one with `oversire vendor account add`. Projects: none.\n- big-timer-cli: not installed.\n") ||
 		!strings.HasSuffix(out.Markdown, "big-timer-cli is not installed. Run `oversire vendor install bigtimer`.\n") {
 		t.Fatalf("%q %s", res.Summary, out.Markdown)
 	}
