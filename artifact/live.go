@@ -55,7 +55,7 @@ func (s *Service) get(rec Record) *liveEntry {
 		return e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &liveEntry{hub: live.NewHub(), cancel: cancel, id: rec.ID, tickets: rec.Tickets}
+	e := &liveEntry{hub: live.NewHub(s.draftDir(rec.ID)), cancel: cancel, id: rec.ID, tickets: rec.Tickets}
 	s.hubs.entries[rec.ID] = e
 	// A stream that connects gets the last timeline first.
 	e.hub.SendTimeline(s.timeline(rec))
@@ -242,7 +242,8 @@ func stripImport(css []byte) []byte {
 
 // waitingHTML gives the waiting view of a draft: the header of the host page, the chip that
 // says that the newest state is in progress, disabled Share and Export buttons, a spinner and
-// two lines of text. The name and the title are HTML-escaped by the caller.
+// two lines of text. A hidden page closes its stream, because a browser permits six connections
+// to one host. The name and the title are HTML-escaped by the caller.
 func waitingHTML(title, name, reload, state, nonce string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -278,6 +279,8 @@ html, body { margin: 0; height: 100%; background: var(--t-background); color: va
 <h2>Waiting for the first edit</h2>
 <p>The agent is writing <b>` + name + `</b>. The page shows here as soon as it has content.</p>
 </div></main>
-<script nonce="` + nonce + `">const s=new EventSource("` + reload + `");s.addEventListener("files",async()=>{try{const r=await fetch("` + state + `",{cache:"no-store"});if((await r.json()).waiting===false)location.reload();}catch{}});</script>
+<script nonce="` + nonce + `">let s=null;const check=async()=>{try{const r=await fetch("` + state + `",{cache:"no-store"});if((await r.json()).waiting===false)location.reload();}catch{}};
+const follow=()=>{s?.close();s=null;if(document.hidden)return;s=new EventSource("` + reload + `");s.addEventListener("files",check);check();};
+document.addEventListener("visibilitychange",follow);follow();</script>
 </body></html>`
 }

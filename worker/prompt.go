@@ -1,6 +1,10 @@
 package worker
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/oversire/cli/ticket"
+)
 
 // PaceRule is the rule that makes a worker ask the pace at each safe point. The prompt of a worker ends with it,
 // and the prompt of each step of an autopilot run too.
@@ -22,7 +26,7 @@ func (p Prompt) String() string {
 	}
 	b.WriteString("You are the worker for " + p.Key + run + ". An overseer reads your work and answers you.\n")
 	b.WriteString("- Stay in the worktree group of this folder. Do not change files outside it.\n")
-	b.WriteString("- Run the tests of each repository that you change.\n")
+	b.WriteString("- " + ticket.ImpactedTests + "\n")
 	b.WriteString("- Do not push. Do not merge. Do not open a pull request.\n")
 	b.WriteString("- Do not end your turn to wait for a command. When a command moves to the background, read its output again until it ends, " +
 		"and keep each wait below 10 minutes. When it makes no progress, stop it and run it again, or report blocked.\n")

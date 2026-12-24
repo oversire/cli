@@ -15,7 +15,7 @@ Your group: `{{.Group}}`. Worktrees on branch `{{lower .Key}}` from `{{.RunBranc
 - `{{.Repo}}` in `{{.Dir}}`{{end}}
 Symlinks, read-only:{{if .Linked}}{{range $i, $l := .Linked}}{{if $i}},{{end}} `{{$l.Repo}}`{{if $l.Dir}} -> `{{$l.Dir}}`{{end}}{{end}}{{else}} none{{end}}. Never edit through a symlink.
 Never touch the primary checkouts, the run worktree or another group.
-Read the AGENTS.md of the root of the group, then of each repo that you change. Their rules win over this text.
+Read the AGENTS.md of the root of the group, then of each repo that you change. Their rules win over this text, but not over the test scope in "Build and test".
 
 ## Pace gate
 
@@ -26,7 +26,7 @@ When you continue, run `oversire pace gate` first.
 ## Build and test
 
 Run each test and build command through Verify: `oversire verify -- <command>`.
-Run only the tests of the spec and the test classes of the files that you change. Do not run the full suites.
+{{impactedTests}} The gates of the run test the merged branch.
 Do not use an escape from the hook.
 
 ## Commit

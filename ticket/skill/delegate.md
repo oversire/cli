@@ -19,7 +19,7 @@ Write the plan of the worker to a file in your scratchpad folder, else a tempora
 - The checklist: one line for each Change and each Test of the spec.
 - The rules of the repositories: the build and test commands, and the commit trailer `Item: <KEY>`.
 
-The daemon adds the worker rules: stay in the group, run the tests, do not push or merge, and end with `oversire worker done`. The worker does not use the tracker.
+The daemon adds the worker rules: stay in the group, run the impacted tests, do not push or merge, and end with `oversire worker done`. The worker does not use the tracker.
 
 ## 3. Start the Overseer
 
@@ -70,7 +70,7 @@ Escalation
 2. Run `oversire worker escalate <KEY> "<question>"` only when Extra facts say that Main is away. With no question, the command shows the open ask of the worker to the user. Then wait. The answer of the user comes as a `[you]` turn.
 
 Verify
-1. Run the Tests of the plan in the group.
+1. Run the Tests of the plan in the group, through `oversire verify -- <command>`. Do not run a full suite. Skip a test that the report of the worker shows as passed on the last commit.
 2. Read the diff of each repository of the group. Check that the changes are committed with the trailer line `Item: <KEY>`, and that the worker did not push or merge.
 3. Check each line of the checklist in the plan.
 4. If there are gaps, send them in one list with `oversire worker send <KEY> "<fix list>"`. This is one round. Wait for the next `Worker report`. After 3 rounds with gaps, return BLOCKED.
@@ -93,7 +93,7 @@ The Overseer ends with a message that starts with READY or BLOCKED. Another star
 
 ## 5. Review
 
-- Read the diff in the group and run the tests. Do not fix code yourself. Send the gaps to the Overseer with SendMessage as one list. This is the next round of the Overseer. It sends them to the worker.
+- Read the diff in the group. Run the impacted tests only when the Overseer reports no pass on the last commit. Do not fix code yourself. Send the gaps to the Overseer with SendMessage as one list. This is the next round of the Overseer. It sends them to the worker.
 - When the work is good, run `oversire review ready --key <KEY> --note "<what changed>"`.{{if eq .Review.Mode "pr"}} It pushes the branch and opens the PR. A person merges the PR on GitHub, or `ship` merges it. Do not merge it.{{end}}
 - Review comments of the user go straight to the worker as `[you]` turns. The worker answers with `oversire review reply`. You do nothing for them.
 - Tell the user the result in a few lines. Do not merge. {{if eq .Review.Mode "pr"}}A person merges the PR.{{else}}The user merges.{{end}} Then `oversire ticket skill done` stops the worker and ends the Overseer.

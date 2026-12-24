@@ -353,14 +353,18 @@ func openStream(t *testing.T, e *env, path string) *sseReader {
 	return &sseReader{sc: bufio.NewScanner(res.Body)}
 }
 
-// TestEventsStreamSendsTimeline: a stream gets the timeline first. A change of the draft sends
+// TestEventsStreamSendsTimeline: a stream gets the files of the draft, then the timeline. A change of the draft sends
 // the paths, then a timeline that counts the change. A put sends the timeline with the new
 // version.
 func TestEventsStreamSendsTimeline(t *testing.T) {
 	e := newEnv(t, 0)
 	out := newArtifact(t, e, "stream")
+	draftWrite(t, out.Draft, "index.html", plainHTML)
 	events := openStream(t, e, "/artifacts/"+rec(t, e, out).LinkToken+"/events")
-	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":0}` {
+	if event, data := events.next(t); event != "tree" || !strings.Contains(data, `"index.html"`) {
+		t.Fatalf("event %q data %q", event, data)
+	}
+	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":1}` {
 		t.Fatalf("event %q data %q", event, data)
 	}
 	go func() {
@@ -370,7 +374,7 @@ func TestEventsStreamSendsTimeline(t *testing.T) {
 	if event, data := events.next(t); event != "files" || !strings.Contains(data, `"b.html"`) {
 		t.Fatalf("event %q data %q", event, data)
 	}
-	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":1}` {
+	if event, data := events.next(t); event != "timeline" || data != `{"versions":[],"changed":2}` {
 		t.Fatalf("event %q data %q", event, data)
 	}
 	e.put(wire.ArtifactPut{ID: out.Artifact.ID, Agent: "claude"})
@@ -617,6 +621,9 @@ func TestSnapshotSavesDraft(t *testing.T) {
 	before := rec(t, e, out)
 	draftWrite(t, out.Draft, "index.html", plainHTML+"<p>A change after v1.</p>")
 	events := openStream(t, e, "/artifacts/"+before.LinkToken+"/events")
+	if event, data := events.next(t); event != "tree" {
+		t.Fatalf("event %q data %q", event, data)
+	}
 	if event, data := events.next(t); event != "timeline" || !strings.Contains(data, `"n":1`) || !strings.Contains(data, `"changed":1`) {
 		t.Fatalf("event %q data %q", event, data)
 	}

@@ -272,6 +272,12 @@ func runPluginEnv(t *testing.T, p plugin, exe, driver string, v any, extra ...st
 	if err := os.WriteFile(fake, []byte(fakeExe), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// macOS checks a new program at its first start. On a busy machine this takes longer than the limit of the plugin.
+	warm := exec.Command(fake)
+	warm.Env = []string{"PATH=" + os.Getenv("PATH"), "LOG=" + os.DevNull}
+	if err := warm.Run(); err != nil {
+		t.Fatal(err)
+	}
 	plug := filepath.Join(dir, "p.mjs")
 	if err := os.WriteFile(plug, p.render(exe, time.Second, 20*time.Millisecond), 0o644); err != nil {
 		t.Fatal(err)

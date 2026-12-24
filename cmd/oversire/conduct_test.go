@@ -162,7 +162,7 @@ func TestConductStatusPrintsTheRun(t *testing.T) {
   scope    3 leaf tickets in 3 parents · oversire, cli, cloud
   branch   epic-4a44bd from main in each repo
   workers  subagents of the conductor · slots 4
-  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main
+  gates    1 localized · 2 after merges that touch merged files · 3 impacted tests of all suites, then merge to main
   conductor opencode glm-5.4 ses_1
   machine  mbp · /Users/fritz/Projects/oversire-workspace
 TICKET STATE KIND SESSION STARTED UNTIL TOKENS TITLE
@@ -221,7 +221,7 @@ func TestConductStatusShowsTheTokens(t *testing.T) {
   branch   epic-4a44bd from main in each repo
   workers  subagents of the conductor · slots 4
   tokens   1.9M in + out, 57% conductor
-  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then merge to main
+  gates    1 localized · 2 after merges that touch merged files · 3 impacted tests of all suites, then merge to main
   conductor opencode glm-5.4 ses_1
   machine  mbp · /Users/fritz/Projects/oversire-workspace
 TICKET STATE KIND SESSION STARTED UNTIL TOKENS TITLE
@@ -450,7 +450,7 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
   scope    2 leaf tickets in 2 parents · cli, oversire
   branch   epic-4a44bd from main in each repo
   workers  subagents of the conductor · slots 2 (pace allows 2 starts now)
-  gates    1 localized · 2 after merges that touch merged files · 3 full suites and selftest, then stop for you
+  gates    1 localized · 2 after merges that touch merged files · 3 impacted tests of all suites, then stop for you
   pace     no account: the conductor session has no account, so the pace holds nothing
   forecast none before 3 merged tickets`)
 	if got := fold(out.String()); got != want {
@@ -976,6 +976,7 @@ func gitCommitFile(t *testing.T, dir, name, text string) {
 type gateFake struct {
 	mu     sync.Mutex
 	maps   map[string]wire.TestMap // owner/name to the map of the repo
+	repos  map[string]wire.VerifyRepoSettings
 	fail   func(wire.VerifyRequest) bool
 	cached bool
 	posted []wire.VerifyRequest
@@ -1000,6 +1001,11 @@ func (g *gateFake) routes() []server.Route {
 				page.Maps = []wire.TestMapView{{TestMap: m}}
 			}
 			server.WriteJSON(w, http.StatusOK, page)
+		}},
+		{Pattern: "GET /v1/verify/settings", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			server.WriteJSON(w, http.StatusOK, g.repos[r.URL.Query().Get("repo")])
 		}},
 		{Pattern: "POST /v1/verify/runs", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 			var req wire.VerifyRequest
@@ -1391,9 +1397,9 @@ merged   epic-4a44bd → main in cli, oversire (local, not pushed)`, short(gitOu
 	if got := fold(out.String()); got != want {
 		t.Fatalf("got\n%s", out)
 	}
-	// Verify got the three full runs in the run worktree.
+	// Verify got the three runs in the run worktree. No repo needs a full pass, so earlier passes count.
 	posted := g.requests()
-	if len(posted) != 3 || !posted[0].Full || !posted[1].Full || !posted[2].Full || posted[0].Dir != filepath.Join(r.Worktree, "cli") ||
+	if len(posted) != 3 || posted[0].Full || posted[1].Full || posted[2].Full || posted[0].Dir != filepath.Join(r.Worktree, "cli") ||
 		posted[1].Dir != filepath.Join(r.Worktree, "oversire") || !reflect.DeepEqual(posted[2].Argv, []string{"sh", "-c", "echo selftest"}) {
 		t.Fatalf("%+v", posted)
 	}
@@ -1511,6 +1517,31 @@ func TestConductFinishMergeReusesAPassedGate(t *testing.T) {
 	}
 }
 
+func TestConductFinishRunsAFullPassWhereItHasAUse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cli  wire.VerifyRepoSettings
+		full bool
+	}{
+		{"the push check warns", wire.VerifyRepoSettings{PushCheck: wire.PushCheckWarn}, false},
+		{"the push check blocks", wire.VerifyRepoSettings{PushCheck: wire.PushCheckBlock}, true},
+		{"a pass covers a CI job", wire.VerifyRepoSettings{Jobs: []wire.VerifyJobCover{{}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testCLI(t, "")
+			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
+			_, g := gateDaemon(t, c, r)
+			g.repos = map[string]wire.VerifyRepoSettings{"oversire/cli": tc.cli}
+			if err := c.dispatch(context.Background(), []string{"conduct", "finish", "--run", "r-4a44bd"}); err != nil {
+				t.Fatal(err)
+			}
+			if posted := g.requests(); len(posted) != 2 || posted[0].Full != tc.full || posted[1].Full {
+				t.Fatalf("%+v", posted)
+			}
+		})
+	}
+}
+
 func TestConductFinishStopsOnAProblem(t *testing.T) {
 	// A ticket that is not merged or skipped refuses before anything runs.
 	c, _, _ := testCLI(t, "")
@@ -1557,6 +1588,10 @@ func TestConductFinishStopsOnAProblem(t *testing.T) {
 			err := c.dispatch(ctx, []string{"conduct", "finish", "--run", "r-4a44bd"})
 			if exitCode(err) != tc.code || (err.Error() != "") != (tc.code == 1) || app.count() != 0 {
 				t.Fatalf("exit %d: %v (%d app calls)", exitCode(err), err, app.count())
+			}
+			// The suite of oversire does not run after the failed suite of cli.
+			if tc.code == 5 && (len(g.requests()) != 1 || !strings.Contains(out.String(), "gate 3   stopped · suites that did not run: 1\n")) {
+				t.Fatalf("%d requests, got\n%s", len(g.requests()), out)
 			}
 			if tc.code == 1 && !strings.Contains(err.Error(), "The checkout of oversire is on other, not on main.") {
 				t.Fatalf("%v", err)

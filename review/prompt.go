@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
@@ -48,7 +49,7 @@ func prompt(kind wire.ReviewKind, key, dir string, round wire.ReviewRound, cs, o
 		fmt.Fprintf(&b, "Then answer each comment with its id:\n  %s <id> \"<what you did>\"\n", ReplyCommand(key))
 	}
 	if kind == wire.ReviewCode {
-		b.WriteString("Run the tests.\n")
+		b.WriteString(ticket.ImpactedTests + "\n")
 	}
 	fmt.Fprintf(&b, "At the end, hand off for review:\n  %s --note \"<one line>\"\n", ReadyCommand(kind, key))
 	return b.String()
@@ -96,7 +97,7 @@ func fixPrompt(key, dir string, repos []wire.ReviewRepo, onto map[string]string)
 	if len(onto) > 0 {
 		b.WriteString("Run git fetch origin in each repo.\n")
 	}
-	b.WriteString("Rebase the branch of each repo on its base, fix the conflicts, and run the tests:\n")
+	b.WriteString("Rebase the branch of each repo on its base, and fix the conflicts:\n")
 	for _, r := range repos {
 		line := fmt.Sprintf("  %s: rebase %s on %s", r.Name, r.Branch, cmp.Or(onto[r.Name], r.Base))
 		if len(r.ConflictFiles) > 0 {
@@ -104,6 +105,7 @@ func fixPrompt(key, dir string, repos []wire.ReviewRepo, onto map[string]string)
 		}
 		b.WriteString(line + "\n")
 	}
+	b.WriteString(ticket.ImpactedTests + " Here, the diff is the conflict files.\n")
 	fmt.Fprintf(&b, "At the end, hand off for review:\n  %s --note \"<one line>\"\n", ReadyCommand(wire.ReviewCode, key))
 	return b.String()
 }

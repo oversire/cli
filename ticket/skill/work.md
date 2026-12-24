@@ -63,19 +63,11 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 
 - When all sub-items are merged, make the shared generated files one time in the parent group and commit.
 - Read the diff of the parent branch against the base in each repo (`git diff --stat <base>...<key>`). Then choose the scope. This rule is the same for each project and each language.
-- Localized tests are the default. Run them one time for each repo, through `oversire verify -- CMD`, with pipes outside of Verify:
-  - The compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
-  - The tests of each package, module or target that the diff changes, and of each one that calls a changed exported name. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireAppTests`, or the test files of the changed modules.
-- Run the full suite of a repo only when its diff has one of these:
-  - A change of a wire contract, an API schema, a database schema or a migration.
-  - A changed exported name, interface or protocol with callers in more than three packages, modules or targets.
-  - A change of the build or of the tools: a manifest or a lock file (for example `go.mod`, `Package.swift`, `package.json`, `Cargo.toml`), a tool pin, a CI workflow.
-  - A change of shared test helpers, fixtures or fakes.
-  - More than five packages or modules, or more than two targets.
-  - A localized test that fails because of code outside the diff.
-- Run the full suite through `oversire verify -- CMD`, with no `--full`: `--full` stops the test selection of Verify. Use `--full` only when the user asks.
-- The rules files of a repository can name more cases that need the full suite. Follow them.
-- Write the scope and the reason in the hand-off note and in the result comment. For example: "Tests: localized (cli: ticket, cmd/oversire). No full run: no contract or shared API change."
+- {{impactedTests}}
+- Run them one time for each repo, with pipes outside of Verify. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireAppTests`, or the test files of the changed modules. Add the compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
+- A change of a manifest, a lock file or a tool pin (for example `go.mod`, `Package.swift`, `package.json`, `Cargo.toml`) impacts all tests. Only then run the command of the suite, with no `--full`: `--full` stops the test selection of Verify. Use `--full` only when the user asks.
+- The rules files of a repository can name more files that impact all tests. Follow them. A general rule to run the full suite before the hand-off does not count.
+- Write the scope and the reason in the hand-off note and in the result comment. For example: "Tests: impacted (cli: ticket, cmd/oversire)."
 - If a test fails, fix it in the parent group and commit with the trailer `Item: <KEY>`.
 - Make sure that the tests of the spec exist.
 - If the code must be different from the spec, change the spec in the description and add a comment with the reason. The description must agree with the code.

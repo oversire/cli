@@ -134,7 +134,7 @@ func GatesLabel(g wire.ConductGates) string {
 	if len(g.Extra) > 0 {
 		extra = fmt.Sprintf(" (+%d extra checks)", len(g.Extra))
 	}
-	return fmt.Sprintf("1 localized · 2 %s · 3 full suites and selftest%s, then %s", merge, extra, finish)
+	return fmt.Sprintf("1 localized · 2 %s · 3 impacted tests of all suites%s, then %s", merge, extra, finish)
 }
 
 // long gives a duration as "6 h 40 m", "45 m" or "under 1 m".

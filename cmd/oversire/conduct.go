@@ -757,10 +757,11 @@ func (c *cli) conductMaps(ctx context.Context, run wire.ConductRun) (map[string]
 }
 
 // conductGate runs the suites of a gate through Verify, one after the other, and follows each run to its end.
-// It prints one line for each run. The gate passes when each run passed or was a cached pass. full runs each
-// unit of each suite (gate 3); else Verify runs the units whose inputs changed (gate 2). The trees of the gate
-// are those of the caller.
-func (c *cli) conductGate(ctx context.Context, n int, suites []conduct.Suite, full bool) (wire.ConductGate, error) {
+// It prints one line for each run. The gate passes when each run passed or was a cached pass. Verify runs the
+// units whose inputs changed since their last pass. Gate 3 runs each unit in a repo that needs a full pass, and
+// it stops at the first suite that failed: the finish again picks all suites. The trees of the gate are those of
+// the caller.
+func (c *cli) conductGate(ctx context.Context, n int, suites []conduct.Suite) (wire.ConductGate, error) {
 	cl, err := c.verifyClient()
 	if err != nil {
 		return wire.ConductGate{}, err
@@ -769,10 +770,10 @@ func (c *cli) conductGate(ctx context.Context, n int, suites []conduct.Suite, fu
 	if len(suites) == 0 {
 		fmt.Fprintf(c.out, "gate %d   no suite to run\n", n)
 	}
-	for _, s := range suites {
+	for i, s := range suites {
 		line := fmt.Sprintf("gate %d   %s · %s · ", n, s.Repo, strings.Join(s.Cmd, " "))
 		run := wire.ConductGateRun{Repo: s.Repo, Dir: s.Dir, Cmd: s.Cmd}
-		a, err := cl.post(ctx, wire.VerifyRequest{Argv: s.Cmd, Dir: s.Dir, Env: conduct.GateEnv(os.Environ()), Full: full})
+		a, err := cl.post(ctx, wire.VerifyRequest{Argv: s.Cmd, Dir: s.Dir, Env: conduct.GateEnv(os.Environ()), Full: n == 3 && c.needsFullPass(ctx, s.Dir)})
 		if ctx.Err() != nil {
 			return gate, &exitError{exitVerifyInterrupt, errors.New("Verify: stopped.")}
 		}
@@ -800,8 +801,28 @@ func (c *cli) conductGate(ctx context.Context, n int, suites []conduct.Suite, fu
 		run.Verify = a.Run.ID
 		gate.Runs = append(gate.Runs, run)
 		fmt.Fprintln(c.out, line)
+		if left := len(suites) - i - 1; n == 3 && gate.State == "failed" && left > 0 {
+			fmt.Fprintf(c.out, "gate 3   stopped · suites that did not run: %d\n", left)
+			break
+		}
 	}
 	return gate, nil
+}
+
+// needsFullPass tells if a full pass of the repo of dir has a use after the finish: it covers CI jobs, or the
+// push check blocks a push without it. Settings that the CLI cannot read count as yes.
+func (c *cli) needsFullPass(ctx context.Context, dir string) bool {
+	repo, err := gitDir{dir: dir, run: c.gitRun()}.Repo(ctx)
+	if err != nil {
+		return true
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return true
+	}
+	var s wire.VerifyRepoSettings
+	err = d.call(ctx, http.MethodGet, "/v1/verify/settings?"+url.Values{"repo": {repo}}.Encode(), nil, &s)
+	return err != nil || len(s.Jobs) > 0 || s.PushCheck == wire.PushCheckBlock
 }
 
 // conductWait waits for the end of the Verify run of a and gives it. A stop of the command leaves the run to
@@ -990,7 +1011,7 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 	if why != "" {
 		fmt.Fprintf(c.out, "gate 2   skipped · %s\n", why)
 	} else {
-		gate, err := c.conductGate(ctx, 2, suites, false)
+		gate, err := c.conductGate(ctx, 2, suites)
 		if err != nil {
 			return &exitError{1, err}
 		}
@@ -1161,7 +1182,7 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 	if old := run.Finish; *merge && old != nil && old.Gate != nil && old.Gate.State == "passed" && maps.Equal(old.Gate.Trees, trees) {
 		gate, reuse = *old.Gate, fmt.Sprintf("passed on these trees at %s", c.clockTime(&old.Gate.At))
 	} else {
-		if gate, err = c.conductGate(ctx, 3, suites, true); err != nil {
+		if gate, err = c.conductGate(ctx, 3, suites); err != nil {
 			return &exitError{1, err}
 		}
 		gate.Trees = trees

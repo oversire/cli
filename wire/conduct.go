@@ -41,7 +41,7 @@ const (
 	MergeGateOff     ConductMergeGate = "off"
 )
 
-// ConductFinishMode is what gate 3 does after the full suites.
+// ConductFinishMode is what gate 3 does after its suites passed.
 type ConductFinishMode string
 
 const (
