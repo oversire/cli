@@ -567,7 +567,8 @@ func (s *Server) onTailnet(route Route) http.Handler {
 		if isAPI(req) {
 			token = s.SessionToken(req)
 			if fromBrowser(req, token != "") {
-				if why := browserRefusal(req, "http", s.tailnetHosts(), route.Images); why != "" {
+				scheme, hosts := s.remote(req)
+				if why := browserRefusal(req, scheme, hosts, route.Images); why != "" {
 					WriteError(w, http.StatusForbidden, why)
 					return
 				}

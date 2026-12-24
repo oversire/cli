@@ -17,6 +17,8 @@ func init() {
 	coverRoute("POST /v1/web/codes", "web pair")
 	coverRoute("GET /v1/web/devices", "web ls")
 	coverRoute("PUT /v1/web/devices/{id}", "web access")
+	coverRoute("GET /v1/web/https", "web https")
+	coverRoute("PUT /v1/web/https", "web https")
 	for _, pattern := range []string{"GET /v1/web/session", "DELETE /v1/web/session", "POST /v1/web/pair"} {
 		internalRoute(pattern, "the protocol of the browser")
 	}
@@ -39,7 +41,9 @@ func TestWebCommands(t *testing.T) {
 			{DeviceID: "7A8B", Name: "Safari on iPhone", Access: wire.WebAnswer, PairedAt: seen, LastSeen: &seen, Active: true},
 			{DeviceID: "9C0D", Name: "Chrome on Windows", PairedAt: seen},
 		}}),
-		stub("PUT /v1/web/devices/{id}", map[string]bool{"ok": true}))
+		stub("PUT /v1/web/devices/{id}", map[string]bool{"ok": true}),
+		stub("GET /v1/web/https", wire.WebHTTPS{On: true, Error: "tailscale does not answer"}),
+		stub("PUT /v1/web/https", wire.WebHTTPS{On: true, URL: "https://mbp:7443/ui/"}))
 
 	for _, tc := range []struct {
 		args, call string
@@ -49,6 +53,10 @@ func TestWebCommands(t *testing.T) {
 		{"pair --json", "POST /v1/web/codes {}", []string{`"code": "048213"`}},
 		{"ls", "GET /v1/web/devices", []string{"7A8B  Safari on iPhone   answer", "9C0D  Chrome on Windows  -", "not active"}},
 		{"ls --json", "GET /v1/web/devices", []string{`"deviceId": "9C0D"`}},
+		{"https", "GET /v1/web/https", []string{"it does not work now", "Error: tailscale does not answer"}},
+		{"https on", `PUT /v1/web/https {"on":true}`, []string{"HTTPS is on: https://mbp:7443/ui/", "now public"}},
+		{"https off --json", `PUT /v1/web/https {"on":false}`, []string{`"url": "https://mbp:7443/ui/"`}},
+		{"https maybe", "", nil},
 		{"access 7A8B full", `PUT /v1/web/devices/7A8B {"access":"full"}`, []string{"The browser 7A8B now has the access full."}},
 		{"access 7A8B root", "", nil},
 		{"access 7A8B", "", nil},

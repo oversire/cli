@@ -475,7 +475,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		*group.Syncer
 	}{store, joins, syncer}, func(id string) { srv.Drop(id) }, time.Now)
 	srv.Browsers = browsers
-	srv.Handle(browsers.Routes(srv)...)
+	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	srv.Handle(browsers.Routes(srv, https)...)
 	srv.Handle(storeRoutes.Routes()...)
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
@@ -1172,6 +1173,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run, keeper.Run, queued.Run}
+	if serveCfg.UseTailscale() {
+		tasks = append(tasks, https.Run)
+	}
 	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })

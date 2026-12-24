@@ -96,6 +96,7 @@ func dataRoot(name string) (string, error) {
 type ServeConfig struct {
 	Port      int   `json:"port,omitempty"`      // DefaultPort when zero
 	Tailscale *bool `json:"tailscale,omitempty"` // true when nil
+	HTTPS     bool  `json:"https,omitempty"`     // the web app also has an HTTPS address through `tailscale serve`
 }
 
 // DefaultPort is the daemon port on loopback and Tailscale.

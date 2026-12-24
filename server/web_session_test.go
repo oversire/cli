@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +32,7 @@ import (
 const (
 	tailHost = "http://mbp:7690"
 	loopHost = "http://127.0.0.1:7690"
+	tlsHost  = "https://mbp.tail1.ts.net:7443"
 	iphone   = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 )
 
@@ -60,6 +64,10 @@ type home struct {
 	store             *group.Store
 	srv               *server.Server
 	loopback, tailnet http.Handler
+	tailscale         *fakeTailscale
+	paths             config.Paths
+	https             *websession.HTTPS
+	proxyPort         int // the port of HTTPS for `tailscale serve`
 	rows              rows
 	logs              bytes.Buffer
 	peers             int // gives each pair call its own remote address
@@ -96,7 +104,19 @@ func newHome(t *testing.T) *home {
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
-	srv.Handle(sessions.Routes(srv)...)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.proxyPort = ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	h.tailscale, h.paths = &fakeTailscale{status: "{}"}, config.Paths{Dir: h.dir}
+	h.https = h.newHTTPS()
+	t.Cleanup(func() { _ = h.https.Set(context.Background(), false) })
+	srv.Handle(sessions.Routes(srv, h.https)...)
+	srv.HandleWeb([]string{"/ui/"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, srv.PageOrigin(r))
+	}))
 	srv.Handle(server.Route{Pattern: "GET /v1/thing", Access: server.Member, Handle: ok},
 		server.Route{Pattern: "POST /v1/thing", Access: server.Member, Handle: ok})
 	h.loopback, h.tailnet = srv.Listeners(netip.MustParseAddr("100.64.0.1"))
@@ -119,8 +139,13 @@ func (h *home) send(base, method, path, body string, header ...string) reply {
 	r := httptest.NewRequest(method, base+path, in)
 	handler := h.loopback
 	r.RemoteAddr = "127.0.0.1:5000"
-	if base == tailHost {
+	switch base {
+	case tailHost:
 		handler, r.RemoteAddr = h.tailnet, "100.64.0.2:5000"
+	case tlsHost: // `tailscale serve` connects from the machine and names the client
+		handler = h.srv.Proxied()
+		r.Header.Set("X-Forwarded-For", "100.64.0.2")
+		r.Header.Set("X-Forwarded-Proto", "https")
 	}
 	if method != http.MethodGet {
 		r.Header.Set("Content-Type", "application/json")
@@ -144,11 +169,23 @@ func (h *home) send(base, method, path, body string, header ...string) reply {
 // page makes a call of the web app on the tailnet, with the session token when it is not empty.
 func (h *home) page(token, method, path, body string, header ...string) reply {
 	h.t.Helper()
-	all := []string{"Origin", tailHost, "Sec-Fetch-Site", "same-origin", server.CSRFHeader, "1", "User-Agent", iphone}
+	return h.from(tailHost, "oversire_7690", token, method, path, body, header...)
+}
+
+// secure is page on the HTTPS address.
+func (h *home) secure(token, method, path, body string, header ...string) reply {
+	h.t.Helper()
+	return h.from(tlsHost, "__Secure-oversire_7690", token, method, path, body, header...)
+}
+
+// from makes a call of a page of base, with the session token in the cookie when it is not empty.
+func (h *home) from(base, cookie, token, method, path, body string, header ...string) reply {
+	h.t.Helper()
+	all := []string{"Origin", base, "Sec-Fetch-Site", "same-origin", server.CSRFHeader, "1", "User-Agent", iphone}
 	if token != "" {
-		all = append(all, "Cookie", "oversire_7690="+token)
+		all = append(all, "Cookie", cookie+"="+token)
 	}
-	return h.send(tailHost, method, path, body, append(all, header...)...)
+	return h.send(base, method, path, body, append(all, header...)...)
 }
 
 func (h *home) want(r reply, code int) reply {
@@ -317,6 +354,12 @@ func TestWebSession(t *testing.T) {
 					c.MaxAge != 90*24*3600 || c.Domain != "" || c.Secure || !strings.HasPrefix(c.Value, "osw1.") || c.Value != first.cookie.Value {
 					h.t.Fatal(c)
 				}
+			}
+			r := h.want(h.secure("", http.MethodPost, "/v1/web/pair", `{"code":"`+h.code()+`","access":"full"}`), http.StatusOK)
+			c := r.cookie
+			if c == nil || c.Name != "__Secure-oversire_7690" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode ||
+				c.Path != "/v1" || c.MaxAge != 90*24*3600 || c.Domain != "" {
+				h.t.Fatal(c)
 			}
 		}},
 		{"session", func(h *home) {
@@ -490,18 +533,45 @@ func TestDeviceName(t *testing.T) {
 	}
 }
 
+// dial opens a WebSocket with the Host host.
+func (h *home) dial(url, host string, header http.Header) (*websocket.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Host: host, HTTPHeader: header})
+	if err == nil {
+		h.t.Cleanup(func() { conn.CloseNow() })
+	}
+	return conn, err
+}
+
 // socket opens a WebSocket of a browser on the tailnet listener.
 func (h *home) socket(url, path, token string) *websocket.Conn {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, url+path, &websocket.DialOptions{Host: "mbp:7690",
-		HTTPHeader: http.Header{"Origin": {tailHost}, "Cookie": {"oversire_7690=" + token}}})
+	conn, err := h.dial(url+path, "mbp:7690", http.Header{"Origin": {tailHost}, "Cookie": {"oversire_7690=" + token}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.t.Cleanup(func() { conn.CloseNow() })
 	return conn
+}
+
+// secureSocket opens /v1/connect at url as `tailscale serve` does for a browser.
+func (h *home) secureSocket(url, origin, token string) (*websocket.Conn, error) {
+	return h.dial("ws"+strings.TrimPrefix(url, "http")+"/v1/connect", strings.TrimPrefix(tlsHost, "https://"), http.Header{
+		"Origin": {origin}, "X-Forwarded-For": {"100.64.0.2"}, "X-Forwarded-Proto": {"https"}, "Cookie": {"__Secure-oversire_7690=" + token}})
+}
+
+// closed reads until the socket closes, and checks that the daemon revoked it.
+func closed(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var err error
+	for err == nil {
+		_, _, err = conn.Read(ctx)
+	}
+	if websocket.CloseStatus(err) != server.CloseRevoked {
+		t.Error(err)
+	}
 }
 
 // alive tells if the socket answers a ping. Else it gives the close code.
@@ -580,13 +650,8 @@ func TestRevokeClosesSockets(t *testing.T) {
 				}
 			}
 			tc.end(h, one)
-			for i, conn := range sockets {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, _, err := conn.Read(ctx)
-				cancel()
-				if websocket.CloseStatus(err) != server.CloseRevoked {
-					t.Fatal("socket", i, err)
-				}
+			for _, conn := range sockets {
+				closed(t, conn)
 			}
 			if tc.name == "home-moved" {
 				return // each browser loses its sockets
@@ -595,5 +660,330 @@ func TestRevokeClosesSockets(t *testing.T) {
 				t.Fatal("the socket of the other browser closed", code)
 			}
 		})
+	}
+}
+
+func TestProxied(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(h *home)
+	}{
+		{"no-loopback-rights", func(h *home) {
+			h.want(h.send(tlsHost, http.MethodGet, "/v1/thing", ""), http.StatusUnauthorized)
+			h.want(h.send(tlsHost, http.MethodPost, "/v1/web/codes", "{}"), http.StatusNotFound)
+			h.want(h.send(tlsHost, http.MethodGet, "/v1/web/session", ""), http.StatusUnauthorized)
+			h.want(h.secure("", http.MethodPut, "/v1/web/https", `{"on":false}`), http.StatusMethodNotAllowed)
+			h.want(h.secure("", http.MethodGet, "/v1/thing", "", "Origin", loopHost), http.StatusForbidden)
+		}},
+		{"public-address", func(h *home) {
+			for _, tc := range []struct {
+				forwarded string
+				code      int
+			}{
+				{"203.0.113.7", http.StatusForbidden},
+				{"100.64.0.2, 203.0.113.7", http.StatusForbidden},
+				{"127.0.0.1", http.StatusForbidden},
+				{"not an address", http.StatusForbidden},
+				{"", http.StatusForbidden},
+				{"203.0.113.7, 100.64.0.2", http.StatusUnauthorized},
+				{"fd7a:115c:a1e0::2", http.StatusUnauthorized},
+			} {
+				if r := h.send(tlsHost, http.MethodGet, "/v1/thing", "", "X-Forwarded-For", tc.forwarded); r.code != tc.code {
+					h.t.Errorf("X-Forwarded-For %q: %d %s", tc.forwarded, r.code, r.body)
+				}
+			}
+			h.want(h.send(tlsHost, http.MethodGet, "/ui/", "", "X-Forwarded-For", "203.0.113.7"), http.StatusForbidden)
+		}},
+		{"only-https", func(h *home) {
+			for _, proto := range []string{"http", "", "https, http"} {
+				h.want(h.send(tlsHost, http.MethodGet, "/v1/thing", "", "X-Forwarded-Proto", proto), http.StatusForbidden)
+			}
+		}},
+		{"browser-rules", func(h *home) {
+			one := h.pair(wire.WebFull)
+			h.want(h.secure(one.token, http.MethodGet, "/v1/thing", ""), http.StatusOK)
+			h.want(h.secure(one.token, http.MethodPost, "/v1/thing", "{}"), http.StatusOK)
+			for _, header := range [][]string{
+				{"Origin", "http://mbp.tail1.ts.net:7443"},
+				{"Origin", "https://evil.example"},
+				{"Sec-Fetch-Site", "same-site"},
+				{server.CSRFHeader, ""},
+			} {
+				h.want(h.secure(one.token, http.MethodGet, "/v1/thing", "", header...), http.StatusForbidden)
+			}
+			// Each listener reads only its own cookie name.
+			h.want(h.secure("", http.MethodGet, "/v1/thing", "", "Cookie", "oversire_7690="+one.token), http.StatusUnauthorized)
+			h.want(h.page("", http.MethodGet, "/v1/thing", "", "Cookie", "__Secure-oversire_7690="+one.token), http.StatusUnauthorized)
+			// The Host of the HTTP address is not in the list.
+			r := httptest.NewRequest(http.MethodGet, tailHost+"/v1/thing", nil)
+			r.Header.Set("X-Forwarded-For", "100.64.0.2")
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set(server.CSRFHeader, "1")
+			r.Header.Set("Cookie", "__Secure-oversire_7690="+one.token)
+			w := httptest.NewRecorder()
+			h.srv.Proxied().ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden {
+				h.t.Fatal(w.Code, w.Body)
+			}
+		}},
+		{"page-origin", func(h *home) {
+			if r := h.want(h.secure("", http.MethodGet, "/ui/", ""), http.StatusOK); r.body != tlsHost {
+				h.t.Fatal(r.body)
+			}
+			if r := h.want(h.page("", http.MethodGet, "/ui/", ""), http.StatusOK); r.body != tailHost {
+				h.t.Fatal(r.body)
+			}
+		}},
+		{"rate-of-the-client-address", func(h *home) {
+			code := h.code()
+			body := `{"code":"` + code + `","access":"full"}`
+			for range 5 {
+				h.want(h.secure("", http.MethodPost, "/v1/web/pair", `{"code":"x","access":"root"}`), http.StatusBadRequest)
+			}
+			h.want(h.secure("", http.MethodPost, "/v1/web/pair", body), http.StatusTooManyRequests)
+			h.want(h.secure("", http.MethodPost, "/v1/web/pair", body, "X-Forwarded-For", "100.64.0.3"), http.StatusOK)
+		}},
+		{"socket", func(h *home) {
+			one := h.pair(wire.WebFull)
+			ts := httptest.NewServer(h.srv.Proxied())
+			h.t.Cleanup(ts.Close)
+			if _, err := h.secureSocket(ts.URL, "https://evil.example", one.token); err == nil {
+				h.t.Fatal("a socket of another origin")
+			}
+			conn, err := h.secureSocket(ts.URL, tlsHost, one.token)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			h.want(h.send(loopHost, http.MethodDelete, "/v1/group/devices/"+one.id, ""), http.StatusOK)
+			closed(h.t, conn)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(newHome(t)) })
+	}
+}
+
+// fakeTailscale is the `tailscale` CLI with one serve setting.
+type fakeTailscale struct {
+	mu     sync.Mutex
+	status string // the answer of `serve status --json`
+	fail   string // the error text of `serve --bg`
+	calls  []string
+}
+
+func (f *fakeTailscale) Run(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	line := strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	switch {
+	case line == "serve status --json":
+		return []byte(f.status), nil, nil
+	case strings.HasPrefix(line, "serve --bg --https=7443 "):
+		if f.fail != "" {
+			return nil, []byte(f.fail), errors.New("exit status 1")
+		}
+		f.status = servedBy(args[3])
+	case line == "serve --https=7443 off":
+		f.status = "{}"
+	default:
+		return nil, nil, errors.New("unexpected call: " + line)
+	}
+	return nil, nil, nil
+}
+
+// changes gives the calls that change the serve setting.
+func (f *fakeTailscale) changes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return c == "serve status --json" })
+}
+
+func (f *fakeTailscale) set(status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = status
+}
+
+func servedBy(target string) string {
+	return `{"TCP":{"443":{"HTTPS":true},"7443":{"HTTPS":true}},"Web":{"mbp.tail1.ts.net:7443":{"Handlers":{"/":{"Proxy":"` + target + `"}}}}}`
+}
+
+func (h *home) newHTTPS() *websession.HTTPS {
+	return websession.NewHTTPS(h.paths, server.FakeTailnet(h.tailscale), h.srv, h.proxyPort-2, slog.New(slog.DiscardHandler))
+}
+
+func (h *home) target() string { return fmt.Sprintf("http://127.0.0.1:%d", h.proxyPort) }
+
+func (h *home) setHTTPS(on bool, header ...string) reply {
+	h.t.Helper()
+	return h.send(loopHost, http.MethodPut, "/v1/web/https", fmt.Sprintf(`{"on":%t}`, on), header...)
+}
+
+// portOpen tells if the HTTPS port answers, and checks that it gives no right to a direct call.
+func (h *home) portOpen() bool {
+	h.t.Helper()
+	res, err := http.Get(h.target() + "/v1/thing")
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		h.t.Fatal("a direct call on the HTTPS port", res.StatusCode)
+	}
+	return true
+}
+
+func (h *home) saved() bool {
+	h.t.Helper()
+	cfg, _, err := h.paths.LoadConfig()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return cfg.ServeOrDefault().HTTPS
+}
+
+func TestHTTPSSet(t *testing.T) {
+	const on = `{"on":true,"url":"https://mbp.tail1.ts.net:7443/ui/"}` + "\n"
+	for _, tc := range []struct {
+		name string
+		run  func(h *home)
+	}{
+		{"on-and-off", func(h *home) {
+			one := h.pair(wire.WebFull)
+			if r := h.want(h.setHTTPS(true), http.StatusOK); r.body != on || !h.portOpen() || !h.saved() {
+				h.t.Fatal(r.body)
+			}
+			if r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/https", ""), http.StatusOK); r.body != on {
+				h.t.Fatal(r.body)
+			}
+			// The pair address and the session name the secure page.
+			if r := h.want(h.send(loopHost, http.MethodPost, "/v1/web/codes", "{}"), http.StatusOK); !strings.Contains(r.body, `"url":"https://mbp.tail1.ts.net:7443/ui/pair"`) {
+				h.t.Fatal(r.body)
+			}
+			if r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/session", ""), http.StatusOK); !strings.Contains(r.body, `"https":"https://mbp.tail1.ts.net:7443/ui/"`) {
+				h.t.Fatal(r.body)
+			}
+			h.want(h.setHTTPS(true), http.StatusOK)
+			conn, err := h.secureSocket(h.target(), tlsHost, one.token)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			if r := h.want(h.setHTTPS(false), http.StatusOK); r.body != `{"on":false}`+"\n" || h.portOpen() || h.saved() {
+				h.t.Fatal(r.body)
+			}
+			closed(h.t, conn) // off closes a socket that came through the port
+			want := []string{"serve --bg --https=7443 " + h.target(), "serve --https=7443 off"}
+			if got := h.tailscale.changes(); !slices.Equal(got, want) {
+				h.t.Fatal(got)
+			}
+		}},
+		{"port-in-use", func(h *home) {
+			for name, status := range map[string]string{
+				"another-target": servedBy("http://127.0.0.1:18789"),
+				"tcp-forward":    `{"TCP":{"7443":{"TCPForward":"127.0.0.1:22"}}}`,
+				"static-files":   `{"TCP":{"7443":{"HTTPS":true}},"Web":{"mbp.tail1.ts.net:7443":{"Handlers":{"/":{"Path":"/tmp"}}}}}`,
+				"second-path":    strings.Replace(servedBy(h.target()), `"/":`, `"/x":{"Proxy":"http://127.0.0.1:1"},"/":`, 1),
+				"foreground":     `{"Foreground":{"1":` + servedBy(h.target()) + `}}`,
+			} {
+				h.tailscale.set(status)
+				r := h.setHTTPS(true)
+				if r.code != http.StatusConflict || !strings.Contains(r.body, "has a different target") || h.portOpen() || h.saved() {
+					h.t.Fatal(name, r.code, r.body)
+				}
+				h.want(h.setHTTPS(false), http.StatusOK)
+			}
+			if got := h.tailscale.changes(); len(got) != 0 {
+				h.t.Fatal(got)
+			}
+		}},
+		{"tailscale-error", func(h *home) {
+			h.tailscale.fail = "Serve is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/serve"
+			r := h.want(h.setHTTPS(true), http.StatusInternalServerError)
+			if !strings.Contains(r.body, "Serve is not enabled on your tailnet") || h.portOpen() || h.saved() {
+				h.t.Fatal(r.body)
+			}
+			h.tailscale.set("The Tailscale GUI failed to start")
+			r = h.want(h.setHTTPS(true), http.StatusInternalServerError)
+			if !strings.Contains(r.body, "Tailscale does not answer") || h.portOpen() || h.saved() {
+				h.t.Fatal(r.body)
+			}
+		}},
+		{"off-without-tailscale-closes-the-port", func(h *home) {
+			h.want(h.setHTTPS(true), http.StatusOK)
+			h.tailscale.set("The Tailscale GUI failed to start")
+			h.want(h.setHTTPS(false), http.StatusInternalServerError)
+			if h.portOpen() || h.saved() {
+				h.t.Fatal("HTTPS stays on")
+			}
+			if r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/https", ""), http.StatusOK); !strings.Contains(r.body, `"on":false,"error":`) {
+				h.t.Fatal(r.body)
+			}
+		}},
+		{"off-keeps-another-entry", func(h *home) {
+			h.want(h.setHTTPS(true), http.StatusOK)
+			h.tailscale.set(servedBy("http://127.0.0.1:18789"))
+			h.want(h.setHTTPS(false), http.StatusOK)
+			if got := h.tailscale.changes(); len(got) != 1 || h.portOpen() {
+				h.t.Fatal(got)
+			}
+		}},
+		{"only-a-person-on-the-machine", func(h *home) {
+			full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+			h.want(h.setHTTPS(true, server.AgentHeader, "claude"), http.StatusForbidden)
+			for _, b := range []browser{full, answer} {
+				// The path has a GET route on the tailnet, and no PUT route.
+				h.want(h.page(b.token, http.MethodPut, "/v1/web/https", `{"on":true}`), http.StatusMethodNotAllowed)
+				h.want(h.page(b.token, http.MethodGet, "/v1/web/https", ""), http.StatusOK)
+			}
+			h.want(h.page("", http.MethodGet, "/v1/web/https", ""), http.StatusUnauthorized)
+			h.moveHome()
+			if r := h.want(h.setHTTPS(true), http.StatusConflict); !strings.Contains(r.body, "Run this on mini.") {
+				h.t.Fatal(r.body)
+			}
+			h.want(h.setHTTPS(false), http.StatusOK)
+			if got := h.tailscale.changes(); len(got) != 0 || h.saved() {
+				h.t.Fatal(got)
+			}
+		}},
+		{"no-name", func(h *home) {
+			h.srv.Names = nil
+			r := h.want(h.setHTTPS(true), http.StatusConflict)
+			if !strings.Contains(r.body, "no MagicDNS name") || h.saved() || len(h.tailscale.calls) != 0 {
+				h.t.Fatal(r.body)
+			}
+		}},
+		{"start", func(h *home) {
+			if err := h.paths.SaveConfig(config.Config{Serve: &config.ServeConfig{HTTPS: true}}); err != nil {
+				h.t.Fatal(err)
+			}
+			run := func() (*websession.HTTPS, func()) {
+				s := h.newHTTPS()
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan error)
+				go func() { done <- s.Run(ctx) }()
+				for end := time.Now().Add(5 * time.Second); s.State().URL == "" && s.State().Error == ""; time.Sleep(time.Millisecond) {
+					if time.Now().After(end) {
+						h.t.Fatal("no start")
+					}
+				}
+				return s, func() { cancel(); <-done }
+			}
+			s, stop := run()
+			if s.State().URL == "" || !h.portOpen() {
+				h.t.Fatal(s.State())
+			}
+			stop()
+			if h.portOpen() {
+				h.t.Fatal("the port stays open")
+			}
+			h.tailscale.set(servedBy("http://127.0.0.1:18789"))
+			s, stop = run()
+			defer stop()
+			if s.State().URL != "" || !strings.Contains(s.State().Error, "has a different target") || h.portOpen() {
+				h.t.Fatal(s.State())
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(newHome(t)) })
 	}
 }

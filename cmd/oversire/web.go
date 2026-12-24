@@ -15,6 +15,7 @@ import (
 const webHelp = `  oversire web pair [--json]                           show a code that pairs one browser with this home
   oversire web ls [--json]                             list the paired browsers (remove one: oversire group remove ID)
   oversire web access ID full|answer                   change what a paired browser can do
+  oversire web https [on|off] [--json]                 HTTPS over Tailscale (on: the machine name becomes public)
 `
 
 func init() {
@@ -65,8 +66,40 @@ func (c *cli) web(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(c.out, "The browser %s now has the access %s.\n", pos[0], in.Access)
 		return nil
+	case args[0] == "https" && (len(pos) == 0 || len(pos) == 1 && (pos[0] == "on" || pos[0] == "off")):
+		return c.webHTTPS(ctx, d, pos, asJSON)
 	}
 	return wrong
+}
+
+func (c *cli) webHTTPS(ctx context.Context, d daemonClient, pos []string, asJSON bool) error {
+	method, body := http.MethodGet, any(nil)
+	if len(pos) > 0 {
+		method, body = http.MethodPut, wire.WebHTTPSSet{On: pos[0] == "on"}
+	}
+	d.http.Timeout = time.Minute // `tailscale serve` can take 30 s
+	var state wire.WebHTTPS
+	if err := d.call(ctx, method, "/v1/web/https", body, &state); err != nil {
+		return err
+	}
+	if asJSON {
+		return c.printJSON(state)
+	}
+	switch {
+	case !state.On:
+		fmt.Fprintln(c.out, "HTTPS is off.")
+	case state.URL == "":
+		fmt.Fprintln(c.out, "HTTPS is on, but it does not work now.")
+	default:
+		fmt.Fprintln(c.out, "HTTPS is on: "+state.URL)
+		if method == http.MethodPut {
+			fmt.Fprintln(c.out, "The name of this machine is now public: its certificate is in public logs.\nA browser pairs again on this address.")
+		}
+	}
+	if state.Error != "" {
+		fmt.Fprintln(c.out, "Error: "+state.Error)
+	}
+	return nil
 }
 
 func (c *cli) printBrowsers(list []wire.WebDevice) error {

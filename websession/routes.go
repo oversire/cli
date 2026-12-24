@@ -14,7 +14,7 @@ const bodyLimit = 1 << 10
 var ok = map[string]bool{"ok": true}
 
 // Routes gives the routes of /v1/web. srv writes the session cookie and knows the address of the web app.
-func (s *Sessions) Routes(srv *server.Server) []server.Route {
+func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 	person := func(h http.HandlerFunc) http.HandlerFunc {
 		return server.HumanOnly("Only a person pairs a browser.", h)
 	}
@@ -32,7 +32,7 @@ func (s *Sessions) Routes(srv *server.Server) []server.Route {
 				server.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			server.WriteJSON(w, http.StatusOK, s.session(c))
+			server.WriteJSON(w, http.StatusOK, s.session(c, https))
 		}},
 		{Pattern: "DELETE /v1/web/session", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			c, _ := server.CallerFrom(r.Context())
@@ -73,10 +73,10 @@ func (s *Sessions) Routes(srv *server.Server) []server.Route {
 				return
 			}
 			srv.SetWebCookie(w, r, token)
-			server.WriteJSON(w, http.StatusOK, s.session(server.Caller{DeviceID: d.DeviceID, Name: d.Name, Access: d.Access}))
+			server.WriteJSON(w, http.StatusOK, s.session(server.Caller{DeviceID: d.DeviceID, Name: d.Name, Access: d.Access}, https))
 		})},
 		{Pattern: "POST /v1/web/codes", Access: server.HostOnly, Handle: person(func(w http.ResponseWriter, _ *http.Request) {
-			page := srv.PageURL()
+			page := cmp.Or(https.State().URL, srv.PageURL()) // the secure page when there is one
 			if s.home() && page == "" {
 				server.WriteError(w, http.StatusConflict, "Tailscale does not run on this machine. A browser pairs over Tailscale.")
 				return
@@ -103,17 +103,37 @@ func (s *Sessions) Routes(srv *server.Server) []server.Route {
 			}
 			server.WriteJSON(w, http.StatusOK, ok)
 		})},
+		{Pattern: "GET /v1/web/https", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+			server.WriteJSON(w, http.StatusOK, https.State())
+		}},
+		{Pattern: "PUT /v1/web/https", Access: server.HostOnly, Handle: server.HumanOnly("Only a person changes the HTTPS address.", func(w http.ResponseWriter, r *http.Request) {
+			var in wire.WebHTTPSSet
+			if !server.Decode(w, r, bodyLimit, "web https: ", &in) {
+				return
+			}
+			// A machine that is not the home can turn it off, but not on.
+			if in.On && !s.home() {
+				s.fail(w, errNotHome)
+				return
+			}
+			if err := https.Set(r.Context(), in.On); err != nil {
+				s.fail(w, err)
+				return
+			}
+			server.WriteJSON(w, http.StatusOK, https.State())
+		})},
 	}
 }
 
 // session says what the browser of c is.
-func (s *Sessions) session(c server.Caller) wire.WebSession {
+func (s *Sessions) session(c server.Caller, https *HTTPS) wire.WebSession {
 	me := s.roster.Self().Machine
 	_, home := s.roster.Info()
 	out := wire.WebSession{Machine: me, Home: cmp.Or(home, me), Local: c.Loopback, Access: wire.WebFull}
 	if !c.Loopback {
 		out.Access, out.DeviceID, out.Name = c.Access, c.DeviceID, c.Name
 	}
+	out.HTTPS = https.State().URL
 	if out.Home != me {
 		out.HomeURL = s.homeURL(out.Home)
 	}
@@ -143,6 +163,8 @@ func (s *Sessions) fail(w http.ResponseWriter, err error) {
 		server.WriteError(w, http.StatusForbidden, "The code is wrong or old.")
 	case errors.Is(err, errAccess):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errPortUsed), errors.Is(err, errNoName):
+		server.WriteError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errNotFound):
 		server.WriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errNotHome):

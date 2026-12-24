@@ -6,6 +6,9 @@ import (
 	"net/netip"
 )
 
+// FakeTailnet is a Tailnet with the runner of a test as its `tailscale` CLI.
+func FakeTailnet(run Runner) *Tailnet { return &Tailnet{run: run, exe: "tailscale"} }
+
 // RevokeLoop runs the part of Run that closes the sockets of a revoked device.
 func (s *Server) RevokeLoop(ctx context.Context) { s.revokeLoop(ctx) }
 
