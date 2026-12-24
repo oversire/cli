@@ -184,8 +184,20 @@ func (a *ProjectActions) local(p provider.Project) ProjectSettings {
 
 // root gives the workspace folder of a project, or "".
 func (a *ProjectActions) root(p provider.Project) string {
-	s := a.b.Now()
-	return cmp.Or(s.Projects.Orca.Roots[p.Ref.StoreKey()], s.Project(p.Identifier).OrcaRoot)
+	return a.b.Now().root(p.Ref, p.Identifier)
+}
+
+func (s Settings) root(ref wire.ProjectRef, identifier string) string {
+	return cmp.Or(s.Projects.Orca.Roots[ref.StoreKey()], s.Project(identifier).OrcaRoot)
+}
+
+// ReviewMode tells how a project reviews: "pr", "local" or "unknown". Auto looks at the workspace folder.
+func (s Settings) ReviewMode(ref wire.ProjectRef, identifier string) string {
+	if m := s.Project(identifier).Review.Mode; m != "" && m != "auto" {
+		return m
+	}
+	mode, _ := detect(s.root(ref, identifier))
+	return cmp.Or(mode, "unknown")
 }
 
 func expand(path string) string {
@@ -248,16 +260,13 @@ func detect(root string) (mode, reason string) {
 func (a *ProjectActions) reviewOf(ctx context.Context, p provider.Project) action.Answer {
 	s := a.local(p).Review
 	root := a.root(p)
-	mode, reason := detect(root)
+	_, reason := detect(root)
 	r := wire.ProjectReview{Project: p.Identifier, Mode: cmp.Or(s.Mode, "auto"), Detected: reason, Root: root,
 		Repos: repos(ctx, root, s.Bases), Merge: string(s.MergeMethod()), ShipMerges: s.Ships(), Cleanup: true}
 	if s.Cleanup != nil {
 		r.Cleanup = *s.Cleanup
 	}
-	r.Effective = r.Mode
-	if r.Mode == "auto" {
-		r.Effective = cmp.Or(mode, "unknown")
-	}
+	r.Effective = a.b.Now().ReviewMode(p.Ref, p.Identifier)
 	for i, repo := range r.Repos {
 		if repo.Repo != "" {
 			r.Repos[i].GithubDefault = a.src.Branch(ctx, repo.Repo)

@@ -1,13 +1,10 @@
 package conduct
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cgi"
@@ -18,18 +15,28 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
 )
 
-// Members finds the other daemons of the group and home (group.Store).
+// Members finds and calls the other daemons of the group and home (group.Store).
 type Members interface {
 	MemberEndpoint(machine string) (base, token string, ok bool)
 	MirrorHome() (base, token string, self bool)
+	Info() (id, home string)
 	Self() wire.GroupMember
+	Call(ctx context.Context, machine, method, path string, body, out any) error
 }
+
+// The limits of a call to another daemon. A start fetches the branches and makes the worktrees in the call.
+const (
+	readLimit  = 15 * time.Second
+	startLimit = 330 * time.Second
+)
 
 // WorkerStarter starts a session worker on this machine (worker.Engine.Start).
 type WorkerStarter interface {
@@ -87,27 +94,23 @@ type Remote struct {
 	Log *slog.Logger
 
 	g       Members
-	client  *http.Client
 	kit     *Kit
 	workers WorkerStarter
 	runs    func(ctx context.Context, id string) (wire.ConductRun, error)
 }
 
-func NewRemote(g Members, client *http.Client, kit *Kit, workers WorkerStarter, runs func(ctx context.Context, id string) (wire.ConductRun, error)) *Remote {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	return &Remote{Log: slog.Default(), g: g, client: client, kit: kit, workers: workers, runs: runs}
+func NewRemote(g Members, kit *Kit, workers WorkerStarter, runs func(ctx context.Context, id string) (wire.ConductRun, error)) *Remote {
+	return &Remote{Log: slog.Default(), g: g, kit: kit, workers: workers, runs: runs}
 }
 
 // run reads a run on home: the engine when this machine is home, else the daemon of home with the group token.
 func (rm *Remote) run(ctx context.Context, id string) (wire.ConductRun, error) {
 	var r wire.ConductRun
-	base, token, self := rm.g.MirrorHome()
-	if self {
+	if _, _, self := rm.g.MirrorHome(); self {
 		return rm.runs(ctx, id)
 	}
-	err := rm.call(ctx, http.MethodGet, base+"/v1/runs/"+url.PathEscape(id), token, nil, &r)
+	_, home := rm.g.Info()
+	err := rm.call(ctx, readLimit, home, http.MethodGet, "/v1/runs/"+url.PathEscape(id), nil, &r)
 	return r, err
 }
 
@@ -182,12 +185,11 @@ func (rm *Remote) StartHere(ctx context.Context, caller server.Caller, s RemoteS
 // StartThere asks the daemon of machine to start the worker there (StartHere), with the group token.
 // Errors: "<machine> has no address." when the group has no route to it; the text of the answer of that daemon.
 func (rm *Remote) StartThere(ctx context.Context, machine string, s RemoteStart) (RemoteStarted, error) {
-	base, token, ok := rm.g.MemberEndpoint(machine)
-	if !ok {
+	if _, _, ok := rm.g.MemberEndpoint(machine); !ok {
 		return RemoteStarted{}, server.Refuse(server.NotFound, "%s has no address.", machine)
 	}
 	var out RemoteStarted
-	err := rm.call(ctx, http.MethodPost, base+"/v1/conduct/workers", token, s, &out)
+	err := rm.call(ctx, startLimit, machine, http.MethodPost, "/v1/conduct/workers", s, &out)
 	return out, err
 }
 
@@ -347,50 +349,23 @@ func (rm *Remote) gitHTTP(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
-// call sends body as JSON to a daemon of the group with the group token, and decodes the answer into out.
-// An answer that is not 2xx gives a Refusal with the kind of its status and the text of that daemon.
-func (rm *Remote) call(ctx context.Context, method, url, token string, body, out any) error {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		rd = bytes.NewReader(b)
+// call calls a daemon of the group within limit. An answer that is not 2xx gives a Refusal with the kind of its
+// status and the text of that daemon.
+func (rm *Remote) call(ctx context.Context, limit time.Duration, machine, method, path string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := rm.g.Call(ctx, machine, method, path, body, out)
+	if re, ok := errors.AsType[*group.RemoteError](err); ok {
+		return refused(re)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, rd)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := rm.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s does not answer: %w", req.URL.Host, err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if resp.StatusCode/100 != 2 {
-		return refused(resp.StatusCode, data)
-	}
-	if out != nil {
-		return json.Unmarshal(data, out)
-	}
-	return nil
+	return err
 }
 
-// refused is an answer of a daemon that is not 2xx: a Refusal of the kind of its status, with the text of the
-// answer. A status with no kind is a plain error.
-func refused(status int, data []byte) error {
-	var e struct {
-		Error string `json:"error"`
-	}
-	_ = json.Unmarshal(data, &e)
-	if e.Error == "" {
-		e.Error = fmt.Sprintf("The daemon answered %d.", status)
-	}
+// refused gives the answer of a daemon that is not 2xx as a Refusal of the kind of its status. A status with no kind
+// is a plain error.
+func refused(re *group.RemoteError) error {
 	var kind server.RefusalKind
-	switch status {
+	switch re.Code {
 	case http.StatusNotFound:
 		kind = server.NotFound
 	case http.StatusConflict:
@@ -400,7 +375,7 @@ func refused(status int, data []byte) error {
 	case http.StatusServiceUnavailable:
 		kind = server.Unavailable
 	default:
-		return errors.New(e.Error)
+		return errors.New(re.Error())
 	}
-	return server.Refuse(kind, "%s", e.Error)
+	return server.Refuse(kind, "%s", re.Error())
 }

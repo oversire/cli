@@ -3,12 +3,14 @@ package review_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,8 +64,21 @@ func (h *codeHost) DeleteBranch(_ context.Context, _ wire.RepoRef, name string) 
 }
 
 type vendorSet struct {
-	tracker *providertest.FakeTracker
+	tracker provider.Tracker
 	host    *codeHost
+}
+
+// flakyTracker fails the next write of an item when fail is set.
+type flakyTracker struct {
+	*providertest.FakeTracker
+	fail atomic.Bool
+}
+
+func (f *flakyTracker) Update(ctx context.Context, ref wire.ItemRef, p wire.ItemPatch) error {
+	if f.fail.CompareAndSwap(true, false) {
+		return errors.New("The tracker does not answer.")
+	}
+	return f.FakeTracker.Update(ctx, ref, p)
 }
 
 func (v vendorSet) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
@@ -89,15 +104,18 @@ func (w *written) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event,
 }
 
 type pulls struct {
-	t       *testing.T
-	book    *action.Book
-	docs    *docs.Book
-	tracker *providertest.FakeTracker
-	host    *codeHost
-	rows    *written
-	writer  *capture.Writer
-	listed  []wire.ReviewPR
-	log     []string // the landings and the reads, in order
+	t        *testing.T
+	book     *action.Book
+	docs     *docs.Book
+	tracker  *providertest.FakeTracker
+	flaky    *flakyTracker
+	board    *work.Board
+	settings *settings.Book
+	host     *codeHost
+	rows     *written
+	writer   *capture.Writer
+	listed   []wire.ReviewPR
+	log      []string // the landings and the reads, in order
 }
 
 // setup are the settings of one test: the pull request rights of an agent and the review settings of the projects
@@ -147,7 +165,8 @@ func newPulls(t *testing.T, s setup) *pulls {
 	p.load()
 
 	p.writer = capture.NewWriter(p.rows, nil, nil, "mbp", "user@example.com", nil)
-	board := work.NewBoard(work.Options{Docs: p.docs, Vendors: vendorSet{p.tracker, p.host}, Settings: set, Store: oplog, Rows: p.writer,
+	p.flaky, p.settings = &flakyTracker{FakeTracker: p.tracker}, set
+	board := work.NewBoard(work.Options{Docs: p.docs, Vendors: vendorSet{p.flaky, p.host}, Settings: set, Store: oplog, Rows: p.writer,
 		Machine: func() string { return "mbp" },
 		Refresh: func(_ context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			if len(r.Repos) > 0 {
@@ -155,6 +174,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 			}
 			return wire.VendorRefreshAnswer{}, nil
 		}})
+	p.board = board
 	p.book = action.NewBook(action.Options{Machine: "mbp"})
 	p.book.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
 	p.book.Add(action.Spec{ID: "run.list", Title: "Runs", Help: "Runs.", Kind: action.Read, Command: "ci ls",

@@ -1613,9 +1613,9 @@ A code review is a worktree group: `<root>/.wt/<name>`, and the key is the name 
 | `POST /v1/reviews/{key}/comments/{id}/reply` | loopback | Body `CommentReply`: the answer of the agent. |
 | `POST /v1/reviews/{key}/ready` | loopback | Body `ReviewReady`: the hand-off. Answers `ReviewSummary`. |
 | `PUT /v1/reviews/{key}/plan` | loopback | Body `PlanDoc`. Each new plan of a key has the next version. |
-| `PUT /v1/reviews/{key}/prs` | member | Body `PRUpdate`: `{prs, cleanup?, caller?}`. It stores the pull requests of the review. A pull request with `mergedAt` makes the review merged and writes `item.shipped` (actor system). With `cleanup` the daemon then removes the group. It keeps a group that a session works in, that has changes that are not committed, or whose branch is not at the pull request head. Answers `PRUpdateResult` `{key, merged, removed, kept}`. |
+| `PUT /v1/reviews/{key}/prs` | member (an app, or the daemon of home) | Body `PRUpdate`: `{prs, cleanup?, caller?}`. It stores the pull requests of the review. A pull request with `mergedAt` makes the review merged and writes `item.shipped` (actor system). With `cleanup` the daemon then removes the group. It keeps a group that a session works in, that has changes that are not committed, or whose branch is not at the pull request head. Answers `PRUpdateResult` `{key, merged, removed, kept}`. |
 
-"app" is a member route that refuses a daemon of the group (403). "loopback" routes are not on Tailscale. The key in the path can be in lower case. A refused call answers `{"error":"<text>"}` with 400, 404 or 409.
+"app" is a member route that refuses a daemon of the group (403). `PUT …/prs` admits the daemon of home. "loopback" routes are not on Tailscale. The key in the path can be in lower case. A refused call answers `{"error":"<text>"}` with 400, 404 or 409.
 
 Each change sends the frame `{"type":"review","event":"review.ready|review.changed|review.merged|review.conflict","key":"<KEY>","kind":"code|plan","machine":"<machine>"}` on `GET /v1/connect`. The frame is a hint: the app gets the data with `GET`.
 

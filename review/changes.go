@@ -281,9 +281,9 @@ func (c *Changes) ships(projects ...string) bool {
 	return !slices.ContainsFunc(projects, func(p string) bool { return !set.Project(p).Review.Ships() })
 }
 
-func (c *Changes) host(ctx context.Context, repo string) (provider.CodeHost, error) {
+func codeHost(ctx context.Context, b *work.Board, repo string) (provider.CodeHost, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	return c.o.Board.Host(ctx, wire.AccountID{Provider: "github", ID: owner})
+	return b.Host(ctx, wire.AccountID{Provider: "github", ID: owner})
 }
 
 // record adds the row of a write. The ids are those of poll.ChangeRows, so the next read gives no second row.
@@ -358,7 +358,7 @@ func (c *Changes) write(kind wire.ChangeActionType) func(context.Context, action
 			once = "pr.comment " + ref + " " + a.Body
 		}
 		return c.o.Board.Finish(ctx, once, func(ctx context.Context) (action.Answer, error) {
-			h, err := c.host(ctx, repo)
+			h, err := codeHost(ctx, c.o.Board, repo)
 			if err != nil {
 				return action.Answer{}, err
 			}
@@ -394,7 +394,7 @@ func (c *Changes) deleteBranch(ctx context.Context, call action.Call) (action.An
 		return action.Answer{}, action.NotAllowed("%s#%d is open. Merge or close it first.", a.Repo, a.Number)
 	}
 	return c.o.Board.Finish(ctx, "", func(ctx context.Context) (action.Answer, error) {
-		h, err := c.host(ctx, repo)
+		h, err := codeHost(ctx, c.o.Board, repo)
 		if err != nil {
 			return action.Answer{}, err
 		}
@@ -463,7 +463,7 @@ func (c *Changes) Open(ctx context.Context, who server.Who, a OpenAsk) (wire.Rev
 	}
 	draft := provider.ChangeDraft{Head: a.Branch, Base: cmp.Or(a.Base, set.Project(project).Review.Bases[a.Folder]), Title: a.Title, Body: a.Body}
 	ans, err := c.o.Board.Finish(ctx, "", func(ctx context.Context) (action.Answer, error) {
-		h, err := c.host(ctx, repo)
+		h, err := codeHost(ctx, c.o.Board, repo)
 		if err != nil {
 			return action.Answer{}, err
 		}
@@ -591,7 +591,7 @@ func (c *Changes) merge(ctx context.Context, who server.Who, a MergeAsk) (LandRe
 	if branch == "" {
 		return LandResult{}, fmt.Errorf("OverSire does not know PR #%d. Run oversire review ready first.", a.Number)
 	}
-	h, err := c.host(ctx, a.Repo)
+	h, err := codeHost(ctx, c.o.Board, a.Repo)
 	if err != nil {
 		return LandResult{}, err
 	}
@@ -631,11 +631,11 @@ func (c *Changes) merge(ctx context.Context, who server.Who, a MergeAsk) (LandRe
 	c.record(ctx, who, a.Repo, a.Key, nil, nil, []provider.ChangeRequest{current})
 	res := LandResult{Key: a.Key, Merged: true}
 	if c.o.Landed != nil {
-		if landed, err := c.o.Landed(ctx, a.Key, pr, a.Caller); err != nil {
-			c.o.Log.Warn("review: no landing", "key", a.Key, "err", err)
-		} else {
-			res = landed
+		landed, err := c.o.Landed(ctx, a.Key, pr, a.Caller)
+		if err != nil {
+			c.o.Log.Warn("review: the landing is not finished", "key", a.Key, "err", err)
 		}
+		res = landed
 	}
 	c.reread(ctx, who, a.Repo)
 	return res, nil

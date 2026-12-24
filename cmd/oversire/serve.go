@@ -350,6 +350,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var jobs *aijobs.Runner
 	var status *aijobs.Status
 	var watched func(repo string, run wire.CIRun) bool
+	var landing *review.Landing
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -358,7 +359,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
 			func(ctx context.Context) error { return stateSync.Run(ctx) },
 			func(ctx context.Context) error { return jobs.Run(ctx) },
-			func(ctx context.Context) error { return status.Run(ctx) }}})
+			func(ctx context.Context) error { return status.Run(ctx) },
+			func(ctx context.Context) error { return landing.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -566,6 +568,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
+	itemOf := reviewItems(plan, feed.Changes)
+	landing = review.NewLanding(review.LandingOptions{Board: board, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
 		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
@@ -574,6 +578,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			failed := slices.Clone(runs)
 			go jobs.Failed(repo, failed, func(r wire.CIRun) bool { return watched(repo, r) })
 		},
+		Ended: landing.Ended,
 		Tried: feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
@@ -831,7 +836,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	paceReg.OnBind(paceBind{conducts}.bound)
 	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
-	srv.Handle(conduct.NewRemote(store, ciClient, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
+	srv.Handle(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
 		r, ok := conducts.Get(id)
 		if !ok {
 			return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
@@ -910,9 +915,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		}, Events: capt, Bindings: bindings, MergeRows: rows})
 	reviews.Log = c.log
-	srv.Handle(review.NewRoutes(reviews).Routes()...)
-	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, plan: plan, changes: feed.Changes,
-		reviews: reviews, log: c.log}).Actions()...)
+	srv.Handle(review.NewRoutes(reviews, func() string { _, home := store.Info(); return home }).Routes()...)
+	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
+		log: c.log}).Actions()...)
 	// launchd kills the process 20 s after the stop signal.
 	c.atStop = func() {
 		if !reviews.Close(15 * time.Second) {

@@ -392,6 +392,9 @@ func (r *reading) changes(ctx context.Context) error {
 	if err := r.p.c.Docs.PutChanges(ctx, repo, open, ended); err != nil {
 		return err
 	}
+	if r.p.c.Ended != nil {
+		r.p.c.Ended(repo, ended)
+	}
 	if r.changed.IsZero() {
 		// A second part with no tie to the first: else these calls come in the same half of the 10 minutes.
 		_, part := math.Modf(r.stagger * 37)

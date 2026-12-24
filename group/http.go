@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/server"
@@ -85,6 +86,31 @@ func (e *RemoteError) Error() string {
 // peerClient calls the /v1 API of other daemons.
 type peerClient struct{ http *http.Client }
 
+// callDial is the limit of the dial of Call: a machine that sleeps gives ErrOffline soon.
+const callDial = 5 * time.Second
+
+// ErrOffline is in the error of a Call to a daemon that does not answer.
+var ErrOffline = errors.New("does not answer")
+
+// Call calls the /v1 API of the daemon of machine: this machine on loopback with no token, another member with the
+// group token. The caller always gives the time limit in ctx. An answer that is not 2xx gives a *RemoteError.
+func (s *Store) Call(ctx context.Context, machine, method, path string, body, out any) error {
+	var base, token string
+	if self := s.Self(); machine == self.Machine {
+		base = Endpoint("127.0.0.1", self.Port)
+	} else {
+		var ok bool
+		if base, token, ok = s.MemberEndpoint(machine); !ok {
+			return fmt.Errorf("%s is not in the group.", machine)
+		}
+	}
+	code, err := s.calls.do(ctx, method, base+path, token, body, out)
+	if err != nil && code == 0 {
+		return fmt.Errorf("%s %w: %w", machine, ErrOffline, err)
+	}
+	return err
+}
+
 // do sends body as JSON and decodes a 2xx answer into out. A non-2xx answer gives a *RemoteError.
 func (c peerClient) do(ctx context.Context, method, url, token string, body, out any) (int, error) {
 	var rd io.Reader
@@ -108,7 +134,7 @@ func (c peerClient) do(ctx context.Context, method, url, token string, body, out
 		return 0, err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode/100 != 2 {
 		var e errorBody
 		_ = json.Unmarshal(data, &e)

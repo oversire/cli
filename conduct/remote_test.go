@@ -1,6 +1,7 @@
 package conduct
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -43,6 +45,33 @@ func (g fakeMembers) MirrorHome() (string, string, bool) {
 }
 
 func (g fakeMembers) Self() wire.GroupMember { return wire.GroupMember{Machine: g.self} }
+
+func (g fakeMembers) Info() (string, string) { return "g1", g.home }
+
+// Call is the call of group.Store to the daemon of eps: an answer that is not 2xx gives a group.RemoteError.
+func (g fakeMembers) Call(ctx context.Context, machine, method, path string, body, out any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, g.eps[machine][0]+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+g.eps[machine][1])
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		var e struct{ Error string }
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		return &group.RemoteError{Code: resp.StatusCode, Message: e.Error}
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
 
 // fakeStarter is a WorkerStarter that keeps each request.
 type fakeStarter struct {
@@ -102,9 +131,9 @@ func newMachines(t *testing.T) *machines {
 	t.Helper()
 	ctx := context.Background()
 	m := &machines{starter: &fakeStarter{}, roots: map[string]string{}, daemons: map[string]string{}}
-	eps, client := map[string][2]string{}, &http.Client{}
+	eps := map[string][2]string{}
 	mount := func(self string, routes ...server.Route) *Remote {
-		rm := NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, client, NewKit(&recordingGit{}, verify.NewGit()), m.starter,
+		rm := NewRemote(fakeMembers{self: self, home: "mbp", eps: eps}, NewKit(&recordingGit{}, verify.NewGit()), m.starter,
 			func(context.Context, string) (wire.ConductRun, error) { return *m.run, nil })
 		rm.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 		s := daemonServer(t, append(rm.Routes(), routes...)...)
@@ -162,7 +191,7 @@ func TestStartHereRefusesEachFailedCheck(t *testing.T) {
 	}
 	r := fresh()
 	starter := &fakeStarter{}
-	rm := NewRemote(fakeMembers{self: "mini", home: "mini"}, nil, NewKit(&recordingGit{}, verify.NewGit()), starter,
+	rm := NewRemote(fakeMembers{self: "mini", home: "mini"}, NewKit(&recordingGit{}, verify.NewGit()), starter,
 		func(context.Context, string) (wire.ConductRun, error) { return r, nil })
 	for _, c := range []struct {
 		name   string
@@ -268,7 +297,7 @@ func TestStartThereSendsTheBodyAsADaemon(t *testing.T) {
 		server.WriteJSON(w, http.StatusCreated, RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"})
 	}))
 	t.Cleanup(srv.Close)
-	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {srv.URL, "tok-mini"}}}, srv.Client(), nil, nil, nil)
+	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp", eps: map[string][2]string{"mini": {srv.URL, "tok-mini"}}}, nil, nil, nil)
 	want := RemoteStarted{Session: "s-mini", Group: "/m/.wt/oversire-1068", Branch: "oversire-1068"}
 	if got, err := rm.StartThere(context.Background(), "mini", remoteStart); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
@@ -286,7 +315,7 @@ func TestStartThereSendsTheBodyAsADaemon(t *testing.T) {
 }
 
 func TestStartThereWithNoAddress(t *testing.T) {
-	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp"}, nil, nil, nil, nil)
+	rm := NewRemote(fakeMembers{self: "mbp", home: "mbp"}, nil, nil, nil)
 	for _, machine := range []string{"mini", "mbp"} {
 		if got, err := rm.StartThere(context.Background(), machine, remoteStart); got.Session != "" || !server.NotFound.Of(err) || err.Error() != machine+" has no address." {
 			t.Fatalf("%s: %+v %v", machine, got, err)

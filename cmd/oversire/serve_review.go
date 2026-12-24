@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/oversire/cli/action"
@@ -9,7 +8,6 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/settings"
-	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
 
@@ -18,26 +16,22 @@ type reviewServe struct {
 	board    *work.Board
 	settings *settings.Book
 	acts     *action.Book
-	plan     func() poll.Plan
-	changes  func(repo string) ([]provider.ChangeRequest, bool)
-	reviews  *review.Engine
+	itemOf   func(repo string, r provider.ChangeRequest) string
+	landing  *review.Landing
 	log      *slog.Logger
 }
 
 func pullRequests(d reviewServe) *review.Changes {
 	return review.NewChanges(review.ChangeOptions{Board: d.board, Settings: d.settings, Acts: d.acts, Log: d.log,
-		ItemOf: func(repo string, r provider.ChangeRequest) string {
-			links := d.plan().Links
-			open, _ := d.changes(repo)
-			links.Changes = map[string][]provider.ChangeRequest{repo: open}
-			return links.OfChange(repo, r)
-		},
-		Listed: func(ctx context.Context, key string) []wire.ReviewPR {
-			detail, err := d.reviews.Get(ctx, key, wire.ReviewCode, review.Fold{})
-			if err != nil {
-				return nil
-			}
-			return detail.Summary.PRs
-		},
-	})
+		ItemOf: d.itemOf, Listed: d.landing.Listed, Landed: d.landing.Landed})
+}
+
+// reviewItems gives the item key of a pull request from the links of the loaded projects.
+func reviewItems(plan func() poll.Plan, changes func(repo string) ([]provider.ChangeRequest, bool)) func(string, provider.ChangeRequest) string {
+	return func(repo string, r provider.ChangeRequest) string {
+		links := plan().Links
+		open, _ := changes(repo)
+		links.Changes = map[string][]provider.ChangeRequest{repo: open}
+		return links.OfChange(repo, r)
+	}
 }

@@ -17,6 +17,7 @@ import (
 
 // Close waits for a merge that runs, at most limit, and lets no new one start. It tells if no merge runs.
 func (e *Engine) Close(limit time.Duration) bool {
+	e.stopping.Store(true)
 	idle := make(chan struct{})
 	go func() {
 		e.send.Lock()
@@ -78,6 +79,9 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 	}
 	if e.prMode(key) {
 		return res, errPRMode
+	}
+	if e.stopping.Load() {
+		return res, server.Refuse(server.Unavailable, "The daemon stops. Try again.")
 	}
 	var self wire.DaemonSession
 	if m.Caller != nil {
@@ -341,6 +345,8 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 	}
 	e.send.Lock()
 	defer e.send.Unlock()
+	// As in Merge: a removal of the group that stops in the middle leaves a part of it.
+	ctx = context.WithoutCancel(ctx)
 	e.mu.Lock()
 	r := e.recs[id(wire.ReviewCode, key)]
 	if r == nil || r.Mode != wire.ReviewModePR {

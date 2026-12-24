@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -183,7 +184,7 @@ func (w *write) row(kind, summary string, payload map[string]any) *wire.EventDra
 	return d
 }
 
-func (w *write) stateRow(to provider.StatusOption) *wire.EventDraft {
+func (w *write) stateRow(to provider.StatusOption, why Cause) *wire.EventDraft {
 	payload, from := map[string]any{"to": to.Name}, "None"
 	if o, ok := w.s.option(w.item.Item.StatusOptionID); ok {
 		from, payload["from"] = o.Name, o.Name
@@ -191,7 +192,11 @@ func (w *write) stateRow(to provider.StatusOption) *wire.EventDraft {
 	if to.Group != "" {
 		payload["group"] = to.Group
 	}
-	return w.row("item.state_changed", from+" → "+to.Name, payload)
+	summary := from + " → " + to.Name
+	if why.Reason != "" {
+		payload["reason"], summary = why.Reason, summary+": "+why.Text
+	}
+	return w.row("item.state_changed", summary, payload)
 }
 
 // kept follows a write to the item: it shows the change, writes the row, and reads the project again with the actor of
@@ -226,9 +231,17 @@ func (w *write) read(ctx context.Context) {
 	w.b.Wrote(ctx, w.who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{w.project()}})
 }
 
+// Cause tells why a status changes with no command for it. It goes into the row of the item.
+type Cause struct{ Reason, Text string }
+
 // SetStatus sets the status of a loaded item, and with subItems of each open sub-item at all levels, parents first. A
 // failure stops no other write. It does not refuse a parent with open sub-items: see Snap.CloseRefusal.
 func (b *Board) SetStatus(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool) error {
+	return b.SetStatusFor(ctx, who, i, to, subItems, Cause{})
+}
+
+// SetStatusFor is SetStatus with a cause.
+func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool, why Cause) error {
 	w, err := b.write(ctx, who, i)
 	if err != nil {
 		return err
@@ -250,7 +263,7 @@ func (b *Board) SetStatus(ctx context.Context, who server.Who, i Item, to provid
 			continue
 		}
 		if n == 0 {
-			b.Wrote(ctx, who, "state", w.stateRow(to), wire.VendorRefresh{})
+			b.Wrote(ctx, who, cmp.Or(why.Reason, "state"), w.stateRow(to, why), wire.VendorRefresh{})
 		}
 	}
 	w.read(ctx)
@@ -738,7 +751,7 @@ func (w *ItemWrites) start(ctx context.Context, c action.Call) (action.Answer, e
 		if err := wr.setState(ctx, wr.ref(), to.ID, to.ID); err != nil {
 			return action.Answer{}, err
 		}
-		w.b.Wrote(ctx, c.Who, "state", wr.stateRow(to), wire.VendorRefresh{})
+		w.b.Wrote(ctx, c.Who, "state", wr.stateRow(to, Cause{}), wire.VendorRefresh{})
 	}
 	if err := wr.assignMeTo(ctx); err != nil {
 		wr.read(ctx)
