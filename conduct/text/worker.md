@@ -31,7 +31,7 @@ Do not use an escape from the hook.
 
 ## Commit
 
-Commit in each worktree when the tests pass, with the trailer `Item: {{.Key}}`.
+Commit in each worktree when the tests pass, with the trailer `Item: {{.Key}}`. When the spec has Steps, do them in order and make one commit for each step.
 Do not push, merge or rebase. Do not run tracker commands. Leave no change that is not committed.
 
 ## UI
