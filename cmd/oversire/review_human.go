@@ -7,40 +7,42 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
 
 // reviewHumanUsage is the usage of the review commands of the user.
-const reviewHumanUsage = `  oversire review show <KEY> [--kind code|plan] [--json]
-  oversire review diff <KEY> [--repo R] [--path P] [--full] [--json]
-  oversire review comment <KEY> --file F --line N --body-file F|- [--repo R] [--from N] [--side old|new]
-  oversire review comment <KEY> --kind plan --block B --body-file F|-
-  oversire review comment edit <KEY> <comment id> --body-file F|-
-  oversire review comment rm <KEY> <comment id> [--kind code|plan]
-  oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker]
-  oversire review fix <KEY>
-  oversire review unapprove <KEY>`
+const reviewHumanUsage = `  oversire review show <KEY> [--kind code|plan] [--json] [--machine M]
+  oversire review diff <KEY> [--repo R] [--path P] [--full] [--json] [--machine M]
+  oversire review comment <KEY> --file F --line N --body-file F|- [--repo R] [--from N] [--side old|new] [--machine M]
+  oversire review comment <KEY> --kind plan --block B --body-file F|- [--machine M]
+  oversire review comment edit <KEY> <comment id> --body-file F|- [--machine M]
+  oversire review comment rm <KEY> <comment id> [--kind code|plan] [--machine M]
+  oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker] [--machine M]
+  oversire review fix <KEY> [--machine M]
+  oversire review unapprove <KEY> [--machine M]`
 
 // reviewHumanHelp is the part of the main usage text for the review commands of the user.
-const reviewHumanHelp = `  oversire review show <KEY> [--kind code|plan] [--json]
+const reviewHumanHelp = `  oversire review show <KEY> [--kind code|plan] [--json] [--machine M]
                                                        show the summary, the files, the comments and the rounds of a review
-  oversire review diff <KEY> [--repo R] [--path P] [--full] [--json]
+  oversire review diff <KEY> [--repo R] [--path P] [--full] [--json] [--machine M]
                                                        show the diff of the files of a code review
-  oversire review comment <KEY> --file F --line N --body-file F|- [--repo R] [--from N] [--side old|new]
-  oversire review comment <KEY> --kind plan --block B --body-file F|-
+  oversire review comment <KEY> --file F --line N --body-file F|- [--repo R] [--from N] [--side old|new] [--machine M]
+  oversire review comment <KEY> --kind plan --block B --body-file F|- [--machine M]
                                                        add a pending comment to the batch
-  oversire review comment edit <KEY> <comment id> --body-file F|-
-  oversire review comment rm <KEY> <comment id> [--kind code|plan]
+  oversire review comment edit <KEY> <comment id> --body-file F|- [--machine M]
+  oversire review comment rm <KEY> <comment id> [--kind code|plan] [--machine M]
                                                        change or delete a pending comment
-  oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker]
+  oversire review submit <KEY> --verdict approve|changes [--kind code|plan] [--body-file F|-] [--post-to-tracker] [--machine M]
                                                        send the batch as one round, or approve
-  oversire review fix <KEY>                            send the merge conflicts of a code review to its session
-  oversire review unapprove <KEY>                      withdraw the approval of a code review; the round stays
+  oversire review fix <KEY> [--machine M]              send the merge conflicts of a code review to its session
+  oversire review unapprove <KEY> [--machine M]        withdraw the approval of a code review; the round stays
 `
 
 // reviewKeyArgs parses args with fs. The key is the first argument. Flags can come before and after it.
@@ -71,11 +73,51 @@ func reviewPath(key string, more ...string) string {
 	return "/v1/reviews/" + url.PathEscape(key) + strings.Join(more, "")
 }
 
-func reviewQuery(kind string) string {
-	if kind == "" {
+// reviewQuery is the query of one review. Each value is optional.
+func reviewQuery(kind, machine string) string {
+	q := url.Values{}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if machine != "" {
+		q.Set("machine", machine)
+	}
+	if len(q) == 0 {
 		return ""
 	}
-	return "?kind=" + url.QueryEscape(kind)
+	return "?" + q.Encode()
+}
+
+func machineFlag(fs *flag.FlagSet) *string {
+	return fs.String("machine", "", "the machine of the group that has the review; empty is this one")
+}
+
+// reviewClient is the daemon client of a review write. It names the agent of the session, so that a daemon
+// refuses an agent that writes on a different machine.
+func (c *cli) reviewClient(session string) (daemonClient, error) {
+	d, err := c.daemonClient()
+	d.agent = agentOf(c.env, c.agentSession().harness, session)
+	return d, err
+}
+
+// whoami gives the machine of the daemon d, and whether that daemon writes to the tracker: it is the home,
+// or it has no group. With no answer it counts as the home, and the next call gives the error.
+func whoami(ctx context.Context, d daemonClient) (machine string, home bool) {
+	var me wire.DaemonInfo
+	_ = d.call(ctx, "GET", "/v1/whoami", nil, &me)
+	return me.Machine, me.Home == "" || me.Home == me.Machine
+}
+
+// trackerWrites runs the writes of a submit or of a merge as the item commands do: each goes to the home.
+func (c *cli) trackerWrites(ctx context.Context, command string, writes []review.Write) string {
+	f := c.newAppFlags(command)
+	return review.Apply(writes, func(w review.Write) error {
+		res, err := c.callApp(ctx, f, w.Action, w.Args)
+		if err == nil && res.Status != wire.AppCallOK {
+			err = errors.New(res.Summary)
+		}
+		return err
+	})
 }
 
 func reviewKind(kind string) (wire.ReviewKind, error) {
@@ -96,6 +138,7 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review show", flag.ContinueOnError)
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
 	asJSON := fs.Bool("json", false, "print the review as JSON")
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -108,7 +151,7 @@ func (c *cli) reviewShow(ctx context.Context, args []string) error {
 		return err
 	}
 	var det wire.ReviewDetail
-	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery(*kind), nil, &det); err != nil {
+	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery(*kind, *machine), nil, &det); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -187,6 +230,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 	path := fs.String("path", "", "only this file; with more than one repo, --repo is needed")
 	full := fs.Bool("full", false, "show the whole file, not only the changed hunks")
 	asJSON := fs.Bool("json", false, "print the diffs as JSON")
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -196,7 +240,7 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 		return err
 	}
 	var det wire.ReviewDetail
-	if err := d.call(ctx, "GET", reviewPath(key)+"?kind=code", nil, &det); err != nil {
+	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery("code", *machine), nil, &det); err != nil {
 		return err
 	}
 	var files []wire.ReviewFile
@@ -217,6 +261,9 @@ func (c *cli) reviewDiff(ctx context.Context, args []string) error {
 		q := url.Values{"repo": {f.Repo}, "path": {f.Path}}
 		if *full {
 			q.Set("context", "full")
+		}
+		if *machine != "" {
+			q.Set("machine", *machine)
 		}
 		var fd wire.FileDiff
 		if err := d.call(ctx, "GET", reviewPath(key, "/diff?", q.Encode()), nil, &fd); err != nil {
@@ -280,6 +327,7 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	side := fs.String("side", "", "old or new; empty is new")
 	block := fs.String("block", "", "the plan block id, for --kind plan")
 	bodyFile := fs.String("body-file", "", "the text of the comment: a file, or - for stdin")
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -308,7 +356,7 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
@@ -316,13 +364,13 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 	if !plan {
 		a = wire.Anchor{Repo: *repo, Path: *file, Line: *line, From: *from, Side: *side}
 		if a.Repo == "" {
-			if a.Repo, err = c.onlyRepo(ctx, d, key); err != nil {
+			if a.Repo, err = onlyRepo(ctx, d, key, *machine); err != nil {
 				return err
 			}
 		}
 	}
 	var cm wire.ReviewComment
-	if err := d.call(ctx, "POST", reviewPath(key, "/comments"), wire.CommentDraft{Kind: k, Anchor: a, Text: text}, &cm); err != nil {
+	if err := d.call(ctx, "POST", reviewPath(key, "/comments", reviewQuery("", *machine)), wire.CommentDraft{Kind: k, Anchor: a, Text: text}, &cm); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: added to the pending batch.\n", cm.ID, key)
@@ -330,9 +378,9 @@ func (c *cli) reviewComment(ctx context.Context, args []string) error {
 }
 
 // onlyRepo gives the name of the one repo of the code review of key.
-func (c *cli) onlyRepo(ctx context.Context, d daemonClient, key string) (string, error) {
+func onlyRepo(ctx context.Context, d daemonClient, key, machine string) (string, error) {
 	var det wire.ReviewDetail
-	if err := d.call(ctx, "GET", reviewPath(key)+"?kind=code", nil, &det); err != nil {
+	if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery("code", machine), nil, &det); err != nil {
 		return "", err
 	}
 	if len(det.Summary.Repos) != 1 {
@@ -344,6 +392,7 @@ func (c *cli) onlyRepo(ctx context.Context, d daemonClient, key string) (string,
 func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review comment edit", flag.ContinueOnError)
 	bodyFile := fs.String("body-file", "", "the new text: a file, or - for stdin")
+	machine := machineFlag(fs)
 	key, pos, err := reviewKeyArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -355,12 +404,12 @@ func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
 	var cm wire.ReviewComment
-	if err := d.call(ctx, "PATCH", reviewPath(key, "/comments/", url.PathEscape(pos[0])), wire.CommentEdit{Text: text}, &cm); err != nil {
+	if err := d.call(ctx, "PATCH", reviewPath(key, "/comments/", url.PathEscape(pos[0]), reviewQuery("", *machine)), wire.CommentEdit{Text: text}, &cm); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: changed.\n", cm.ID, key)
@@ -370,6 +419,7 @@ func (c *cli) reviewCommentEdit(ctx context.Context, args []string) error {
 func (c *cli) reviewCommentRm(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review comment rm", flag.ContinueOnError)
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
+	machine := machineFlag(fs)
 	key, pos, err := reviewKeyArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -377,11 +427,11 @@ func (c *cli) reviewCommentRm(ctx context.Context, args []string) error {
 	if _, err := reviewKind(*kind); err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
-	if err := d.call(ctx, "DELETE", reviewPath(key, "/comments/", url.PathEscape(pos[0]))+reviewQuery(*kind), nil, nil); err != nil {
+	if err := d.call(ctx, "DELETE", reviewPath(key, "/comments/", url.PathEscape(pos[0]))+reviewQuery(*kind, *machine), nil, nil); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Comment %s of %s: deleted.\n", pos[0], key)
@@ -394,6 +444,7 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 	kind := fs.String("kind", "", "code or plan; empty is the kind that the daemon finds")
 	bodyFile := fs.String("body-file", "", "the summary of the round: a file, or - for stdin")
 	post := fs.Bool("post-to-tracker", false, "post the round as a comment on the item")
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
@@ -416,13 +467,27 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
+	_, home := whoami(ctx, d)
+	req.WriteTracker = home
 	var round wire.ReviewRound
-	if err := d.call(ctx, "POST", reviewPath(key, "/submit"), req, &round); err != nil {
+	// The home can pass the call to a different machine and then write to the tracker.
+	if err := d.slow().call(ctx, "POST", reviewPath(key, "/submit", reviewQuery("", *machine)), req, &round); err != nil {
+		if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusBadRequest && strings.Contains(de.Msg, `unknown field "writeTracker"`) {
+			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then submit again.")
+		}
 		return err
+	}
+	if !home {
+		var det wire.ReviewDetail
+		if err := d.call(ctx, "GET", reviewPath(key)+reviewQuery(string(k), *machine), nil, &det); err != nil {
+			round.TrackerError = err.Error()
+		} else {
+			round.TrackerError = c.trackerWrites(ctx, "review submit", review.SubmitWrites(det, round, *post, det.Summary.Machine))
+		}
 	}
 	c.printRound(key, round)
 	return nil
@@ -430,16 +495,17 @@ func (c *cli) reviewSubmit(ctx context.Context, args []string) error {
 
 func (c *cli) reviewFix(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review fix", flag.ContinueOnError)
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
 	var round wire.ReviewRound
-	if err := d.call(ctx, "POST", reviewPath(key, "/fix?kind=code"), nil, &round); err != nil {
+	if err := d.call(ctx, "POST", reviewPath(key, "/fix", reviewQuery("code", *machine)), nil, &round); err != nil {
 		return err
 	}
 	c.printRound(key, round)
@@ -448,15 +514,16 @@ func (c *cli) reviewFix(ctx context.Context, args []string) error {
 
 func (c *cli) reviewUnapprove(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("review unapprove", flag.ContinueOnError)
+	machine := machineFlag(fs)
 	key, _, err := reviewKeyArgs(fs, args, 0)
 	if err != nil {
 		return err
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient("")
 	if err != nil {
 		return err
 	}
-	if err := d.call(ctx, "DELETE", reviewPath(key, "/approval"), nil, nil); err != nil {
+	if err := d.call(ctx, "DELETE", reviewPath(key, "/approval", reviewQuery("", *machine)), nil, nil); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Approval of %s withdrawn.\n", key)
@@ -467,5 +534,8 @@ func (c *cli) printRound(key string, r wire.ReviewRound) {
 	fmt.Fprintf(c.out, "Round %d of %s: %s, %d comments, delivery %s.\n", r.N, key, r.Verdict, r.Count, r.Delivery)
 	if r.Error != "" {
 		fmt.Fprintf(c.out, "Delivery error: %s\n", r.Error)
+	}
+	if r.TrackerError != "" {
+		fmt.Fprintf(c.out, "Tracker error: %s\n", r.TrackerError)
 	}
 }

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -686,7 +688,7 @@ func TestReviewMergeSubItems(t *testing.T) {
 	}
 }
 
-func TestReviewMergeOldDaemon(t *testing.T) {
+func TestReviewOldDaemon(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	c.getenv = func(k string) string {
 		if k == "CLAUDE_CODE_SESSION_ID" {
@@ -695,16 +697,22 @@ func TestReviewMergeOldDaemon(t *testing.T) {
 		return ""
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		field := map[string]string{"merge": "caller", "submit": "writeTracker"}[path.Base(r.URL.Path)]
+		if field == "" {
+			http.NotFound(w, r)
+			return
+		}
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte(`{"error":"The body is not valid JSON: json: unknown field \"caller\""}`))
+		fmt.Fprintf(w, `{"error":"The body is not valid JSON: json: unknown field \"%s\""}`, field)
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.ServeConfig{Port: srv.Listener.Addr().(*net.TCPAddr).Port}
 	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg}); err != nil {
 		t.Fatal(err)
 	}
-	err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"})
-	if err == nil || !strings.Contains(err.Error(), "Run oversire update") {
-		t.Fatal(err)
+	for _, args := range [][]string{{"review", "merge", "APP-1"}, {"review", "submit", "APP-1", "--verdict", "approve"}} {
+		if err := c.dispatch(context.Background(), args); err == nil || !strings.Contains(err.Error(), "Run oversire update") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
 }

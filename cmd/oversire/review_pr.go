@@ -291,11 +291,11 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 	*f.session = o.session
 	keys := []string{key}
 	if o.subItems {
-		parts, err := openParts(ctx, d, key)
+		det, err := foldedReview(ctx, d, key, "")
 		if err != nil {
 			return err
 		}
-		if len(parts) > 0 {
+		if parts := openParts(det); len(parts) > 0 {
 			keys = parts
 		}
 	}

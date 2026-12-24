@@ -122,11 +122,11 @@ Usage:
   oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
                                                        hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
-  oversire review ls [--kind code|plan] [--merged] [--json]
-                                                       show the reviews of this machine; --merged adds the merged ones
+  oversire review ls [--kind code|plan] [--merged] [--all] [--json]
+                                                       show the reviews of this machine; --merged adds the merged ones, --all the other machines
   oversire review backfill [--key K] [--dry-run] [--json]
                                                        find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
-  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
   oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
   oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]
