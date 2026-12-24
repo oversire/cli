@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -25,6 +27,7 @@ var ErrNotFailed = errors.New("the run did not fail")
 type RunFinder interface {
 	Repo(repo string) (wire.CIRepoState, error)
 	RunAnswer(repo, id string, attempt int) (wire.CIRunAnswer, error)
+	Stored(repo, id string) (wire.CIRun, bool, error)
 	SourceMachine() string
 }
 
@@ -40,11 +43,30 @@ type explainFlight struct {
 	err  error
 }
 
-// Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, it asks the source app to run the AI task.
+// Causer runs the AI job of the daemon while the daemon owns the automatic work.
+type Causer interface {
+	Owns() bool
+	// Explain saves the result. auto: a job asked, not a person.
+	Explain(ctx context.Context, run wire.CIRun, repo, job string, auto bool) (wire.CIExplanation, error)
+}
+
+// NoEngine is the error of a Causer when no AI engine can take the task, and AIFailed when the AI gave no cause.
+// The text is for the user.
+type (
+	NoEngine string
+	AIFailed string
+)
+
+func (e NoEngine) Error() string { return string(e) }
+func (e AIFailed) Error() string { return string(e) }
+
+// Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
+// job, or it asks the source app when the app has the automatic work.
 type Explainer struct {
 	app
 	runs    RunFinder
 	outputs OutputReader
+	cause   Causer
 	lim     *Limiter
 
 	mu      sync.Mutex
@@ -52,8 +74,9 @@ type Explainer struct {
 }
 
 // NewExplainer makes an Explainer. lim holds the window of `force`.
-func NewExplainer(runs RunFinder, outputs OutputReader, calls Caller, lim *Limiter, self func() wire.GroupMember) *Explainer {
-	return &Explainer{app: app{calls: calls, self: self}, runs: runs, outputs: outputs, lim: lim, flights: map[string]*explainFlight{}}
+func NewExplainer(runs RunFinder, outputs OutputReader, calls Caller, cause Causer, lim *Limiter, self func() wire.GroupMember) *Explainer {
+	return &Explainer{app: app{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
+		flights: map[string]*explainFlight{}}
 }
 
 // Routes gives POST /v1/ci/runs/{id}/explain. A member daemon sends the request to home.
@@ -66,7 +89,9 @@ func (e *Explainer) handle(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, explainBody, "", &req) {
 		return
 	}
-	res, err := e.Explain(r.Context(), r.PathValue("id"), req)
+	ctx, cancel := context.WithTimeout(r.Context(), appcall.Wait)
+	defer cancel()
+	res, err := e.Explain(ctx, r.PathValue("id"), req)
 	if err != nil {
 		e.fail(w, err)
 		return
@@ -79,7 +104,11 @@ func (e *Explainer) fail(w http.ResponseWriter, err error) {
 		server.WriteError(w, http.StatusGatewayTimeout, "The AI did not answer in 60 s. Ask again in a minute. The answer is then in the cache.")
 		return
 	}
-	if errors.Is(err, ErrNotFailed) {
+	if errors.As(err, new(AIFailed)) {
+		server.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if errors.Is(err, ErrNotFailed) || errors.As(err, new(NoEngine)) {
 		server.WriteError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -100,45 +129,85 @@ func (e *Explainer) Explain(ctx context.Context, runID string, req wire.CIExplai
 	if err != nil {
 		return wire.CIExplanation{}, err
 	}
-	run := ans.Run
-	if run.Status != "completed" || run.Conclusion != "failure" {
+	a := ans.Run
+	if a.Status != "completed" || a.Conclusion != "failure" {
 		return wire.CIExplanation{}, textError{ErrNotFailed, "Run " + runID + " did not fail."}
 	}
-	req.Repo, req.Attempt = st.Repo, run.Attempt
-	return e.once(ctx, st.Repo+"#"+runID+"#"+strconv.Itoa(run.Attempt), run.URL, runID, req)
-}
-
-// once runs explain for the key. A request that comes while one runs waits for the same answer.
-func (e *Explainer) once(ctx context.Context, key, runURL, runID string, req wire.CIExplainRequest) (wire.CIExplanation, error) {
-	e.mu.Lock()
-	if f, ok := e.flights[key]; ok {
-		e.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.res, f.err
-		case <-ctx.Done():
-			return wire.CIExplanation{}, ctx.Err()
-		}
+	run, _, err := e.runs.Stored(st.Repo, runID)
+	if err != nil {
+		return wire.CIExplanation{}, err
 	}
-	f := &explainFlight{done: make(chan struct{})}
-	e.flights[key] = f
-	e.mu.Unlock()
-	f.res, f.err = e.explain(ctx, key, runURL, runID, req)
-	e.mu.Lock()
-	delete(e.flights, key)
-	e.mu.Unlock()
-	close(f.done)
-	return f.res, f.err
+	// The stored run is the newest attempt. The request can name an older one.
+	run.ID, run.Attempt, run.Status, run.Conclusion, run.URL = runID, a.Attempt, a.Status, a.Conclusion, a.URL
+	req.Repo, req.Attempt = st.Repo, a.Attempt
+	return e.once(ctx, run, req, false)
 }
 
-func (e *Explainer) explain(ctx context.Context, key, runURL, runID string, req wire.CIExplainRequest) (wire.CIExplanation, error) {
+// Auto explains a failed run that no person asked about. It shares the call and the cache with the requests.
+// It does nothing while the app has the automatic work.
+func (e *Explainer) Auto(ctx context.Context, repo string, run wire.CIRun) error {
+	if !e.cause.Owns() {
+		return nil
+	}
+	run.Attempt = max(run.Attempt, 1)
+	_, err := e.once(ctx, run, wire.CIExplainRequest{Repo: repo, Attempt: run.Attempt}, true)
+	return err
+}
+
+// once runs explain for the run attempt. A request that comes while one runs waits for the same answer.
+func (e *Explainer) once(ctx context.Context, run wire.CIRun, req wire.CIExplainRequest, auto bool) (wire.CIExplanation, error) {
+	key := req.Repo + "#" + run.ID + "#" + strconv.Itoa(run.Attempt)
+	e.mu.Lock()
+	f, running := e.flights[key]
+	if !running {
+		f = &explainFlight{done: make(chan struct{})}
+		e.flights[key] = f
+	}
+	e.mu.Unlock()
+	if !running {
+		owns, work := e.cause.Owns(), ctx
+		// The job of the daemon goes on when the request ends, so its answer goes to the cache.
+		if owns {
+			work = context.WithoutCancel(ctx)
+		}
+		go func() {
+			f.res, f.err = e.explain(work, key, run, req, owns, auto)
+			e.mu.Lock()
+			delete(e.flights, key)
+			e.mu.Unlock()
+			close(f.done)
+		}()
+	}
+	select {
+	case <-f.done:
+		return f.res, f.err
+	case <-ctx.Done():
+		return wire.CIExplanation{}, ctx.Err()
+	}
+}
+
+func (e *Explainer) explain(ctx context.Context, key string, run wire.CIRun, req wire.CIExplainRequest, owns, auto bool) (wire.CIExplanation, error) {
 	if !req.Force {
-		if res, ok, err := e.cached(runURL, runID, req); err != nil || ok {
+		if res, ok, err := e.cached(run.URL, run.ID, req); err != nil || ok {
 			return res, err
 		}
 	} else if retry, ok := e.lim.Allow("explain:" + key); !ok {
 		return wire.CIExplanation{}, tooSoonError{retry: retry, window: e.lim.Window(), what: "explanation"}
 	}
+	var res wire.CIExplanation
+	var err error
+	if owns {
+		res, err = e.cause.Explain(ctx, run, req.Repo, req.Job, auto)
+	} else {
+		res, err = e.askApp(ctx, run.ID, req)
+	}
+	if err != nil {
+		e.lim.Forget("explain:" + key)
+	}
+	return res, err
+}
+
+func (e *Explainer) askApp(ctx context.Context, runID string, req wire.CIExplainRequest) (wire.CIExplanation, error) {
 	args := map[string]any{"repo": req.Repo, "runId": runID, "attempt": req.Attempt}
 	if req.Job != "" {
 		args["job"] = req.Job
@@ -148,18 +217,56 @@ func (e *Explainer) explain(ctx context.Context, key, runURL, runID string, req 
 	}
 	data, err := e.callAs(ctx, "ci.explain", args, req.Agent)
 	if err != nil {
-		e.lim.Forget("explain:" + key)
 		return wire.CIExplanation{}, err
 	}
 	var res wire.CIExplanation
 	if err := json.Unmarshal(data, &res); err != nil || res.Cause == "" {
-		e.lim.Forget("explain:" + key)
 		return wire.CIExplanation{}, &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no explanation for run " + runID + "."}
 	}
 	if res.Source == "" {
 		res.Source = "ai"
 	}
 	return res, nil
+}
+
+// Actions gives the explain operations for the table of the daemon. run.explain is the old id of ci.explain.
+func (e *Explainer) Actions() []action.Spec {
+	spec := action.Spec{ID: "ci.explain", Title: "Explain failure", Kind: action.Read, Command: "ci explain", Run: e.explainAction,
+		Help: "Explains a failed run: cause, fix and confidence. It uses the AI engine of the user.",
+		Args: []action.Arg{
+			{Name: "repo", Type: action.String, Required: true, Help: "owner/name."},
+			{Name: "runId", Type: action.String, Required: true, Help: "The run id."},
+			{Name: "attempt", Type: action.Int, Help: "The attempt. Default the newest."},
+			{Name: "job", Type: action.String, Help: "A job id. Default the first failed job."},
+			{Name: "force", Type: action.Bool, Help: "Ask the AI engine again."},
+		}}
+	old := spec
+	old.ID = "run.explain"
+	return []action.Spec{spec, old}
+}
+
+func (e *Explainer) explainAction(ctx context.Context, call action.Call) (action.Answer, error) {
+	var args struct {
+		RunID string `json:"runId"`
+		wire.CIExplainRequest
+	}
+	if err := call.Decode(&args); err != nil {
+		return action.Answer{}, err
+	}
+	if args.Repo == "" || args.RunID == "" {
+		return action.Answer{}, action.NotAllowed("Give the repo and the run id.")
+	}
+	if call.Who.Type == wire.ActorAgent {
+		args.Agent = call.Who.Name
+	}
+	res, err := e.Explain(ctx, args.RunID, args.CIExplainRequest)
+	if errors.As(err, new(NoEngine)) || errors.As(err, new(*server.Refusal)) {
+		return action.Answer{}, action.NotAllowed("%s", err)
+	}
+	if err != nil {
+		return action.Answer{}, action.Refuse(err, ErrNotFailed, ErrUntracked, ErrTooSoon)
+	}
+	return action.Answer{Summary: "Cause: " + res.Cause + "\nFix: " + res.Fix + "\nConfidence: " + res.Confidence, Data: res}, nil
 }
 
 // cached reads the explanation that the app saved to the home store.

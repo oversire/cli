@@ -1,0 +1,344 @@
+{
+ "ci-note": {
+  "input": {
+   "context": {
+    "findings": "Release runs hang",
+    "previous": "CI minutes: 2,091"
+   },
+   "text": "CI minutes: 4,699"
+  },
+  "kind": "ciNote",
+  "maxTokens": 300,
+  "system": "You write what changed in the CI of a developer this week, in two or three short lines. Compare this week with the last week. Say first the largest change and its cause. Use only the facts. Use no headings and no lists.",
+  "user": "This week:\nCI minutes: 4,699\n\nThe last week:\nCI minutes: 2,091\n\n\nTop findings:\nRelease runs hang"
+ },
+ "ci-note-bare": {
+  "input": {
+   "context": {
+    "findings": "",
+    "previous": "No data."
+   },
+   "text": "CI minutes: 4"
+  },
+  "kind": "ciNote",
+  "maxTokens": 300,
+  "system": "You write what changed in the CI of a developer this week, in two or three short lines. Compare this week with the last week. Say first the largest change and its cause. Use only the facts. Use no headings and no lists.",
+  "user": "This week:\nCI minutes: 4\n\nThe last week:\nNo data.\n"
+ },
+ "digest": {
+  "input": {
+   "text": "2 PRs wait for review\nCI on main is green"
+  },
+  "kind": "digest",
+  "maxTokens": 200,
+  "system": "You write a morning digest for a developer in two or three short sentences. Use only the facts. Say first what needs action.",
+  "user": "2 PRs wait for review\nCI on main is green"
+ },
+ "draft-bare": {
+  "input": {
+   "context": {
+    "extra": ""
+   },
+   "text": "n"
+  },
+  "kind": "draft",
+  "system": "You turn a note into a GitHub project item.\nReply with one JSON object only, with no other text. Keys:\n- \"title\": the item title, at most 70 characters, imperative, no period at the end\n- \"alternatives\": two other titles",
+  "user": "Note:\nn"
+ },
+ "draft-fields": {
+  "input": {
+   "context": {
+    "extra": "   ",
+    "fields": "- Size: S, L"
+   },
+   "text": "n"
+  },
+  "kind": "draft",
+  "system": "You turn a note into a GitHub project item.\nReply with one JSON object only, with no other text. Keys:\n- \"title\": the item title, at most 70 characters, imperative, no period at the end\n- \"alternatives\": two other titles\n- \"fields\": an object of field name to option name. Use only the given fields and options. Leave out a field when you are not sure",
+  "user": "Fields:\n- Size: S, L\n\nNote:\nn"
+ },
+ "draft-full": {
+  "input": {
+   "context": {
+    "extra": "  Be brief.\n",
+    "fields": "- Size: S, L",
+    "projects": "- acme/1: Board\n- ocral/w1: Fritz Tasks"
+   },
+   "text": "the note\nwith two lines"
+  },
+  "kind": "draft",
+  "system": "You turn a note into a GitHub project item.\nReply with one JSON object only, with no other text. Keys:\n- \"title\": the item title, at most 70 characters, imperative, no period at the end\n- \"alternatives\": two other titles\n- \"fields\": an object of field name to option name. Use only the given fields and options. Leave out a field when you are not sure\n- \"project\": the key of the best project from the given list\n- \"reason\": why that project, in at most 8 words\n\nExtra instructions from the user:\nBe brief.",
+  "user": "Projects:\n- acme/1: Board\n- ocral/w1: Fritz Tasks\n\nFields:\n- Size: S, L\n\nNote:\nthe note\nwith two lines"
+ },
+ "draft-projects": {
+  "input": {
+   "context": {
+    "extra": "x",
+    "projects": "- acme/1: Board"
+   },
+   "text": "n"
+  },
+  "kind": "draft",
+  "system": "You turn a note into a GitHub project item.\nReply with one JSON object only, with no other text. Keys:\n- \"title\": the item title, at most 70 characters, imperative, no period at the end\n- \"alternatives\": two other titles\n- \"project\": the key of the best project from the given list\n- \"reason\": why that project, in at most 8 words\n\nExtra instructions from the user:\nx",
+  "user": "Projects:\n- acme/1: Board\n\nNote:\nn"
+ },
+ "failure-reason": {
+  "input": {
+   "context": {
+    "branch": "main",
+    "commit": "Fix",
+    "files": "a.swift, b.swift",
+    "job": "build",
+    "number": "9",
+    "sha": "abcdef1",
+    "workflow": "CI"
+   },
+   "text": "error: x\n--- last lines ---\na\nb"
+  },
+  "kind": "failureReason",
+  "maxTokens": 400,
+  "system": "You read a failed GitHub Actions job and give the likely cause in one or two short sentences.\nUse plain technical English. Do not guess past the log. Say so when the log does not tell.\nReply with one JSON object only:\n{\"cause\":\"the likely cause\",\"fix\":\"the first thing to try\",\"confidence\":\"low|medium|high\"}",
+  "user": "Workflow: CI #9 on main (abcdef1)\nCommit: Fix\nJob: build\nChanged files: a.swift, b.swift\n\nLog:\nerror: x\n--- last lines ---\na\nb"
+ },
+ "failure-reason-no-files": {
+  "input": {
+   "context": {
+    "branch": "v1",
+    "commit": "Tag",
+    "files": "unknown",
+    "job": "sign",
+    "number": "1",
+    "sha": "12",
+    "workflow": "Release"
+   },
+   "text": "--- last lines ---"
+  },
+  "kind": "failureReason",
+  "maxTokens": 400,
+  "system": "You read a failed GitHub Actions job and give the likely cause in one or two short sentences.\nUse plain technical English. Do not guess past the log. Say so when the log does not tell.\nReply with one JSON object only:\n{\"cause\":\"the likely cause\",\"fix\":\"the first thing to try\",\"confidence\":\"low|medium|high\"}",
+  "user": "Workflow: Release #1 on v1 (12)\nCommit: Tag\nJob: sign\nChanged files: unknown\n\nLog:\n--- last lines ---"
+ },
+ "finding-rank": {
+  "input": {
+   "context": {
+    "facts": "CI minutes: 4,699 (last week 2,091)"
+   },
+   "text": "f-1 · trebi-ai/trebi-ui · noTimeout · 2,552 min\nRelease runs hang"
+  },
+  "kind": "findingRank",
+  "maxTokens": 3000,
+  "system": "You rank CI waste findings for a developer. Rank 1 is the finding to fix first. Rank by the minutes that a fix saves, then by the risk of the fix.\nFor each finding, write \"why\" in one or two short sentences. Use only the facts.\nGive \"fix\": \"workOrder\" for a small change in the CI or setup files, \"item\" for work that needs a plan, \"mapChange\" for a change of the test map.\nWith \"workOrder\", give \"fixShape\": timeout, concurrency, cache, guard or other. Give \"diff\" only when you are sure of the file and the lines. Give \"steps\" as short commands.\nReply with one JSON object only: {\"findings\":[{\"id\":\"f1\",\"rank\":1,\"why\":\"…\",\"fix\":\"workOrder\",\"fixShape\":\"timeout\",\"diff\":\"…\",\"steps\":[\"…\"]}]}",
+  "user": "Facts of the week:\nCI minutes: 4,699 (last week 2,091)\n\nFindings:\nf-1 · trebi-ai/trebi-ui · noTimeout · 2,552 min\nRelease runs hang"
+ },
+ "groom": {
+  "input": {
+   "context": {
+    "file": "/tmp/oversire/groom/items.jsonl",
+    "project": "OVERSIRE",
+    "scope": "the intake and the backlog",
+    "staleDays": "14",
+    "vision": "Small and native."
+   },
+   "text": "142 items. Skipped: OVERSIRE-311."
+  },
+  "kind": "groom",
+  "system": "",
+  "user": "You groom the open items of project OVERSIRE. Do not change files. Do not write to the tracker. Use read-only commands only.\nThe file /tmp/oversire/groom/items.jsonl holds the open items of the intake and the backlog, one JSON object on each line: key, title, body (clipped), state, labels, areas, created, updated, comments, intake.\n1. Read all items. Find the groups of items that tell the same problem.\n2. For each item that is older than 14 days, check the code: git log, the pull requests that name the key (gh pr list --search KEY), and the files that the item names. Find out if the code does it already, or if the item is no longer valid.\n3. If the code cannot tell you a fact, ask the user with the AskUserQuestion tool. Ask at most 4 questions in one round. Ask first about the merges and the closes that you are not sure about.\n4. Propose one line for each change. Use the kind merge, done, obsolete, fold, relate or vague. Do not propose a line for a clear item that stays.\n5. For a merge, keep the clearest item. Write its new description in Markdown. Keep each fact of each item. Add a last section \"## Merged from\" with the other keys.\n6. Give evidence for each done and each obsolete line: a commit, a pull request, or a file and a line.\n7. Set confidence sure only when the evidence is clear, or the user said yes.\n8. End with one message. Put the result in one fenced code block with the info string oversire-result, and no other code block after it. The block holds one JSON object:\n```oversire-result\n{\"proposals\":[{\"kind\":\"merge|done|obsolete|fold|relate|vague\",\"keys\":[\"KEY-1\"],\"keep\":\"KEY-1 (merge only)\",\"parent\":\"KEY-2 (fold only)\",\"relation\":{\"kind\":\"blocked_by|blocks|relates_to\",\"key\":\"KEY-3\"},\"title\":\"a short name for the group (merge only)\",\"reason\":\"why, in at most 25 words\",\"evidence\":[\"a commit, a pull request, or file:line\"],\"confidence\":\"sure|maybe\",\"description\":\"the new description of keep in Markdown (merge only)\"}],\"skipped\":[\"KEY-4\"],\"findings\":[\"short fact\"]}\n```\nUse only the keys in the file, except for parent and relation. Use at most 6 findings. Use simple English.\n\n\nProject vision (the true north of the project):\nSmall and native.\nUse the kind obsolete for an item that works against it.\n\n\n142 items. Skipped: OVERSIRE-311."
+ },
+ "groom-intake": {
+  "input": {
+   "context": {
+    "file": "f.jsonl",
+    "project": "TREBI",
+    "scope": "the intake",
+    "staleDays": "7"
+   },
+   "text": ""
+  },
+  "kind": "groom",
+  "system": "",
+  "user": "You groom the open items of project TREBI. Do not change files. Do not write to the tracker. Use read-only commands only.\nThe file f.jsonl holds the open items of the intake, one JSON object on each line: key, title, body (clipped), state, labels, areas, created, updated, comments, intake.\n1. Read all items. Find the groups of items that tell the same problem.\n2. For each item that is older than 7 days, check the code: git log, the pull requests that name the key (gh pr list --search KEY), and the files that the item names. Find out if the code does it already, or if the item is no longer valid.\n3. If the code cannot tell you a fact, ask the user with the AskUserQuestion tool. Ask at most 4 questions in one round. Ask first about the merges and the closes that you are not sure about.\n4. Propose one line for each change. Use the kind merge, done, obsolete, fold, relate or vague. Do not propose a line for a clear item that stays.\n5. For a merge, keep the clearest item. Write its new description in Markdown. Keep each fact of each item. Add a last section \"## Merged from\" with the other keys.\n6. Give evidence for each done and each obsolete line: a commit, a pull request, or a file and a line.\n7. Set confidence sure only when the evidence is clear, or the user said yes.\n8. End with one message. Put the result in one fenced code block with the info string oversire-result, and no other code block after it. The block holds one JSON object:\n```oversire-result\n{\"proposals\":[{\"kind\":\"merge|done|obsolete|fold|relate|vague\",\"keys\":[\"KEY-1\"],\"keep\":\"KEY-1 (merge only)\",\"parent\":\"KEY-2 (fold only)\",\"relation\":{\"kind\":\"blocked_by|blocks|relates_to\",\"key\":\"KEY-3\"},\"title\":\"a short name for the group (merge only)\",\"reason\":\"why, in at most 25 words\",\"evidence\":[\"a commit, a pull request, or file:line\"],\"confidence\":\"sure|maybe\",\"description\":\"the new description of keep in Markdown (merge only)\"}],\"skipped\":[\"KEY-4\"],\"findings\":[\"short fact\"]}\n```\nUse only the keys in the file, except for parent and relation. Use at most 6 findings. Use simple English.\n\n\n"
+ },
+ "order": {
+  "input": {
+   "text": "P-1: One\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n\nP-2: Two\n"
+  },
+  "kind": "order",
+  "maxTokens": 400,
+  "system": "You order a queue of coding tasks. Put a task first when other tasks need its result.\nReply with one JSON object only: {\"order\":[\"KEY-1\",\"KEY-2\"],\"reason\":\"one short sentence\"}",
+  "user": "P-1: One\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n\nP-2: Two\n"
+ },
+ "order-vision": {
+  "input": {
+   "text": "Project vision:\nSmall and native.\n\nTasks:\nP-1: One\nBlocked by: P-2\n\n\nP-2: Two\nbody"
+  },
+  "kind": "order",
+  "maxTokens": 400,
+  "system": "You order a queue of coding tasks. Put a task first when other tasks need its result.\nReply with one JSON object only: {\"order\":[\"KEY-1\",\"KEY-2\"],\"reason\":\"one short sentence\"}",
+  "user": "Project vision:\nSmall and native.\n\nTasks:\nP-1: One\nBlocked by: P-2\n\n\nP-2: Two\nbody"
+ },
+ "ping": {
+  "input": {
+   "text": "ping"
+  },
+  "kind": "ping",
+  "maxTokens": 32,
+  "system": "Reply with OK.",
+  "user": "ping"
+ },
+ "question": {
+  "input": {
+   "context": {
+    "question": "Why?"
+   },
+   "text": "t"
+  },
+  "kind": "question",
+  "maxTokens": 500,
+  "system": "You answer a question about a coding agent session. Use only the transcript. Say so when the transcript does not tell. Be short.",
+  "user": "Transcript:\nt\n\nQuestion: Why?"
+ },
+ "session-summary": {
+  "input": {
+   "context": {
+    "key": "K-1",
+    "title": "Title"
+   },
+   "text": "> hi\nok"
+  },
+  "kind": "sessionSummary",
+  "maxTokens": 900,
+  "system": "You summarize a coding agent session for the team that tracks the work item.\nUse short sentences in plain technical English. Do not guess. Use only facts from the transcript.\nReply with one JSON object only:\n{\"done\":[\"what the agent did\"],\"files\":[\"changed file paths\"],\"decisions\":[\"choices and why\"],\"questions\":[\"open questions for a person\"]}",
+  "user": "Item K-1: Title\n\nTranscript:\n> hi\nok"
+ },
+ "status": {
+  "input": {
+   "context": {
+    "ci": "passed",
+    "decisions": "",
+    "description": "Add a retry.",
+    "earlier": "[turn 2] start now → Read the code.\n[turn 3] go → x (stopped)",
+    "idle": "2",
+    "key": "D-5",
+    "last": "USER: ship\nAGENT (3 tool calls):\nShipped v2.\n\n---\n\nUSER: ?\nAGENT (0 tool calls):\nTest it on the Mac.",
+    "pr": "#12 open",
+    "previous": "Ships the retry.",
+    "screen": "",
+    "state": "done",
+    "status": "In Progress",
+    "title": "Retry",
+    "turns": "5"
+   },
+   "text": ""
+  },
+  "kind": "status",
+  "maxTokens": 900,
+  "system": "You write the status of one coding agent session for a developer dashboard. Say where the work stands.\nUse plain, short sentences. Do not guess facts that the text does not show.\nReply with one JSON object only:\n{\"state\":\"working|done|unfinished|blocked|stuck\",\"headline\":\"one sentence, at most 25 words\",\"done\":[\"at most 4 items\"],\"next\":[\"at most 3 items\"],\"needsYou\":[{\"text\":\"one step\",\"kind\":\"manual-check|secret|approval|login|deploy|other\"}],\"blockedBy\":[\"ITEM-KEY\"],\"nudge\":\"one message to a stuck agent, or empty\"}\n- working: the agent works, or a long command runs and the agent waits for it correctly.\n- done: the goal of the item is met and nothing is open.\n- unfinished: the agent stopped, but the goal of the item is not met and the agent does not wait for the developer.\n- blocked: the agent waits for steps that only the developer can do. List them in needsYou, in the words of the agent.\n- stuck: the screen does not change, but the agent is not done and does not wait for the developer.\n- If code is shipped but the developer must still test, approve or set up something, the state is blocked.\n- The description gives the goal. Count a goal as met when an earlier turn reports it, not only the last turns.\n- An offer such as \"If you want, I can...\" is not a step. A question about a next task is not a step.\n- Decisions of the developer, when the input has them, came after the last turn. A decision closes the step that it matches: do not list that step in needsYou. If no step stays open, the agent does not wait for the developer.\n- blockedBy lists only other items that block this one. Never list D-5.\nUse simple English.",
+  "user": "Item D-5: Retry\nPlane status: In Progress. Session state: done. Idle for 2 min.\nCI: passed. PR: #12 open.\nPrevious status: Ships the retry.\n\nThe item description:\nAdd a retry.\n\nEarlier turns, oldest first: the prompt, then the closing message of the agent (5 turns in all):\n[turn 2] start now → Read the code.\n[turn 3] go → x (stopped)\n\nThe last turns:\nUSER: ship\nAGENT (3 tool calls):\nShipped v2.\n\n---\n\nUSER: ?\nAGENT (0 tool calls):\nTest it on the Mac.\n"
+ },
+ "status-decisions": {
+  "input": {
+   "context": {
+    "ci": "none",
+    "decisions": "- Tue 10:05: You approved the plan\n- x y",
+    "description": "",
+    "earlier": "(none)",
+    "idle": "3",
+    "key": "D-7",
+    "last": "(no history: the screen only)",
+    "pr": "none",
+    "previous": "The plan waits.",
+    "screen": "",
+    "state": "done",
+    "status": "Todo",
+    "title": "Plan",
+    "turns": "0"
+   },
+   "text": ""
+  },
+  "kind": "status",
+  "maxTokens": 900,
+  "system": "You write the status of one coding agent session for a developer dashboard. Say where the work stands.\nUse plain, short sentences. Do not guess facts that the text does not show.\nReply with one JSON object only:\n{\"state\":\"working|done|unfinished|blocked|stuck\",\"headline\":\"one sentence, at most 25 words\",\"done\":[\"at most 4 items\"],\"next\":[\"at most 3 items\"],\"needsYou\":[{\"text\":\"one step\",\"kind\":\"manual-check|secret|approval|login|deploy|other\"}],\"blockedBy\":[\"ITEM-KEY\"],\"nudge\":\"one message to a stuck agent, or empty\"}\n- working: the agent works, or a long command runs and the agent waits for it correctly.\n- done: the goal of the item is met and nothing is open.\n- unfinished: the agent stopped, but the goal of the item is not met and the agent does not wait for the developer.\n- blocked: the agent waits for steps that only the developer can do. List them in needsYou, in the words of the agent.\n- stuck: the screen does not change, but the agent is not done and does not wait for the developer.\n- If code is shipped but the developer must still test, approve or set up something, the state is blocked.\n- The description gives the goal. Count a goal as met when an earlier turn reports it, not only the last turns.\n- An offer such as \"If you want, I can...\" is not a step. A question about a next task is not a step.\n- Decisions of the developer, when the input has them, came after the last turn. A decision closes the step that it matches: do not list that step in needsYou. If no step stays open, the agent does not wait for the developer.\n- blockedBy lists only other items that block this one. Never list D-7.\nUse simple English.",
+  "user": "Item D-7: Plan\nPlane status: Todo. Session state: done. Idle for 3 min.\nCI: none. PR: none.\nPrevious status: The plan waits.\n\nThe decisions of the developer after the last turn, oldest first:\n- Tue 10:05: You approved the plan\n- x y\n\nEarlier turns, oldest first: the prompt, then the closing message of the agent (0 turns in all):\n(none)\n\nThe last turns:\n(no history: the screen only)\n"
+ },
+ "status-screen-only": {
+  "input": {
+   "context": {
+    "ci": "none",
+    "decisions": "",
+    "description": "",
+    "earlier": "(none)",
+    "idle": "11",
+    "key": "D-6",
+    "last": "(no history: the screen only)",
+    "pr": "none",
+    "previous": "",
+    "screen": "⏺ Building…",
+    "state": "working",
+    "status": "Todo",
+    "title": "T",
+    "turns": "0"
+   },
+   "text": ""
+  },
+  "kind": "status",
+  "maxTokens": 900,
+  "system": "You write the status of one coding agent session for a developer dashboard. Say where the work stands.\nUse plain, short sentences. Do not guess facts that the text does not show.\nReply with one JSON object only:\n{\"state\":\"working|done|unfinished|blocked|stuck\",\"headline\":\"one sentence, at most 25 words\",\"done\":[\"at most 4 items\"],\"next\":[\"at most 3 items\"],\"needsYou\":[{\"text\":\"one step\",\"kind\":\"manual-check|secret|approval|login|deploy|other\"}],\"blockedBy\":[\"ITEM-KEY\"],\"nudge\":\"one message to a stuck agent, or empty\"}\n- working: the agent works, or a long command runs and the agent waits for it correctly.\n- done: the goal of the item is met and nothing is open.\n- unfinished: the agent stopped, but the goal of the item is not met and the agent does not wait for the developer.\n- blocked: the agent waits for steps that only the developer can do. List them in needsYou, in the words of the agent.\n- stuck: the screen does not change, but the agent is not done and does not wait for the developer.\n- If code is shipped but the developer must still test, approve or set up something, the state is blocked.\n- The description gives the goal. Count a goal as met when an earlier turn reports it, not only the last turns.\n- An offer such as \"If you want, I can...\" is not a step. A question about a next task is not a step.\n- Decisions of the developer, when the input has them, came after the last turn. A decision closes the step that it matches: do not list that step in needsYou. If no step stays open, the agent does not wait for the developer.\n- blockedBy lists only other items that block this one. Never list D-6.\nUse simple English.",
+  "user": "Item D-6: T\nPlane status: Todo. Session state: working. Idle for 11 min.\nCI: none. PR: none.\n\nEarlier turns, oldest first: the prompt, then the closing message of the agent (0 turns in all):\n(none)\n\nThe last turns:\n(no history: the screen only)\n\nThe live screen, newer than the last turn:\n⏺ Building…\n"
+ },
+ "test-map-check": {
+  "input": {
+   "context": {
+    "ciCommands": "",
+    "current": "[{\"kind\":\"swiftpm\",\"root\":\".\",\"rules\":[{\"glob\":\"docs/**\",\"target\":\"none\"}]}]",
+    "graphs": "Suite swiftpm:. (swiftpm):\n- CoreTests: Sources/Core/**",
+    "mode": "check",
+    "suspects": "- swiftpm:. CoreTests failed in run vr_1 on 1970-01-01"
+   },
+   "text": "Package.swift\nSources/Core/A.swift"
+  },
+  "kind": "testMap",
+  "maxTokens": 4096,
+  "system": "You make a test map for a code repository. A test map tells which tests a changed file needs.\nYou get the file paths of the repository, never the file text.\n\nMode \"draft\": make a new map. Mode \"check\": examine the current map and give a corrected map.\nIn check mode, look at the suspects first. A suspect is a test unit that failed when the map said that it was not affected.\n\nThe map has suites. A suite is one test command and its units:\n- kind: \"ai\".\n- root: the folder of the command, from the repository root. \".\" is the root.\n- command: the test command as a list of words, for example [\"make\",\"test\"].\n- units: the parts of the test that can run alone. name, globs (the paths that the unit reads) and args (the words to add to the command to run only this unit). Give no args when the command cannot run one part alone.\n- rules: glob, target and units. Target \"all\" runs all units, \"none\" runs no unit, \"units\" runs the listed units.\n\nRules:\n- Use paths and globs only. Globs use **, * and ?. A glob that ends in / matches a folder.\n- Use \"none\" for documents, images and files that no test reads.\n- Use \"all\" for build files and shared configuration.\n- Never remove a path that a build graph gives to a unit. Graph suites are not yours to change: add only rules to them.\n- When you are not sure about a path, leave it out. A path that no rule matches runs all tests.\n- Add a short note to each rule that is not clear.\n\nReply with one JSON object only:\n{\"suites\":[{\"kind\":\"ai\",\"root\":\".\",\"command\":[\"make\",\"test\"],\"units\":[{\"name\":\"api\",\"globs\":[\"api/**\"],\"args\":[\"TEST=api\"]}],\"rules\":[{\"glob\":\"docs/**\",\"target\":\"none\",\"units\":[],\"note\":\"Docs need no test.\"}]}],\"notes\":[\"One sentence for each important decision.\"]}",
+  "user": "Mode: check\n\nCurrent map:\n[{\"kind\":\"swiftpm\",\"root\":\".\",\"rules\":[{\"glob\":\"docs/**\",\"target\":\"none\"}]}]\n\nBuild graphs (units and the paths that they read):\nSuite swiftpm:. (swiftpm):\n- CoreTests: Sources/Core/**\n\nSuspects:\n- swiftpm:. CoreTests failed in run vr_1 on 1970-01-01\n\nPaths of the repository:\nPackage.swift\nSources/Core/A.swift"
+ },
+ "test-map-draft": {
+  "input": {
+   "context": {
+    "ciCommands": "make test",
+    "graphs": "",
+    "mode": "draft",
+    "suspects": ""
+   },
+   "text": "Makefile\napi/main.py\ndocs/a.md"
+  },
+  "kind": "testMap",
+  "maxTokens": 4096,
+  "system": "You make a test map for a code repository. A test map tells which tests a changed file needs.\nYou get the file paths of the repository, never the file text.\n\nMode \"draft\": make a new map. Mode \"check\": examine the current map and give a corrected map.\nIn check mode, look at the suspects first. A suspect is a test unit that failed when the map said that it was not affected.\n\nThe map has suites. A suite is one test command and its units:\n- kind: \"ai\".\n- root: the folder of the command, from the repository root. \".\" is the root.\n- command: the test command as a list of words, for example [\"make\",\"test\"].\n- units: the parts of the test that can run alone. name, globs (the paths that the unit reads) and args (the words to add to the command to run only this unit). Give no args when the command cannot run one part alone.\n- rules: glob, target and units. Target \"all\" runs all units, \"none\" runs no unit, \"units\" runs the listed units.\n\nRules:\n- Use paths and globs only. Globs use **, * and ?. A glob that ends in / matches a folder.\n- Use \"none\" for documents, images and files that no test reads.\n- Use \"all\" for build files and shared configuration.\n- Never remove a path that a build graph gives to a unit. Graph suites are not yours to change: add only rules to them.\n- When you are not sure about a path, leave it out. A path that no rule matches runs all tests.\n- Add a short note to each rule that is not clear.\n\nReply with one JSON object only:\n{\"suites\":[{\"kind\":\"ai\",\"root\":\".\",\"command\":[\"make\",\"test\"],\"units\":[{\"name\":\"api\",\"globs\":[\"api/**\"],\"args\":[\"TEST=api\"]}],\"rules\":[{\"glob\":\"docs/**\",\"target\":\"none\",\"units\":[],\"note\":\"Docs need no test.\"}]}],\"notes\":[\"One sentence for each important decision.\"]}",
+  "user": "Mode: draft\n\nTest commands of the CI workflows:\nmake test\n\nPaths of the repository:\nMakefile\napi/main.py\ndocs/a.md"
+ },
+ "tidy": {
+  "input": {
+   "context": {
+    "extra": ""
+   },
+   "text": "fix the  thing\n- a"
+  },
+  "kind": "tidy",
+  "maxTokens": 2048,
+  "system": "Rewrite the user's note as a clear GitHub issue description in Markdown.\nKeep every fact, link, number, name and code block. Do not add facts.\nUse short paragraphs and lists. Add a heading only when it helps.\nReply with the Markdown only.",
+  "user": "fix the  thing\n- a"
+ },
+ "tidy-extra": {
+  "input": {
+   "context": {
+    "extra": "Use British English."
+   },
+   "text": "body"
+  },
+  "kind": "tidy",
+  "maxTokens": 2048,
+  "system": "Rewrite the user's note as a clear GitHub issue description in Markdown.\nKeep every fact, link, number, name and code block. Do not add facts.\nUse short paragraphs and lists. Add a heading only when it helps.\nReply with the Markdown only.\n\nExtra instructions from the user:\nUse British English.",
+  "user": "body"
+ }
+}

@@ -139,6 +139,10 @@ func (h *Hook) Env() wire.HookEnv {
 func (h *Hook) Run(ctx context.Context, harness string, in io.Reader, out io.Writer) {
 	data, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	_, _ = io.Copy(io.Discard, in)
+	// A short AI job is no session, and no hook approves a tool call of it.
+	if h.Getenv("OVERSIRE_SESSION") == wire.AIJobSession {
+		return
+	}
 	valid := len(data) <= MaxPayload && json.Valid(data)
 	hs, known := Lookup(harness)
 	if known && valid {

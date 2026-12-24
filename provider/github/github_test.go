@@ -454,6 +454,13 @@ func TestReads(t *testing.T) {
 				t.Fatal(list, err)
 			}
 		},
+		"the files of a commit": func(t *testing.T, r *rig, h *CodeHost) {
+			r.answers.On("GET", "repos/acme/app/commits/a", reply(200, `{"files":[{"filename":"a.go"},{"filename":"b/c.go"}]}`, ""))
+			files, err := h.CommitFiles(t.Context(), h.RepoRef("acme/app"), "a")
+			if err != nil || !slices.Equal(files, []string{"a.go", "b/c.go"}) {
+				t.Fatal(files, err)
+			}
+		},
 		"the commit message": func(t *testing.T, r *rig, h *CodeHost) {
 			r.answers.On("GET", "repos/acme/app/commits/a", reply(200, `{"commit":{"message":"\n Fix \n\nWhy.\n"}}`, ""))
 			r.answers.On("GET", "repos/acme/app/commits/b", reply(200, `{"commit":{}}`, ""))

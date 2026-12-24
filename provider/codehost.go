@@ -57,6 +57,11 @@ type ChangeRequest struct {
 	Mine           bool          `json:"-"`
 }
 
+// CommitFileReader gives the files that a commit changed.
+type CommitFileReader interface {
+	CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error)
+}
+
 // OwnerLister gives the owners whose repos the login can pick.
 type OwnerLister interface {
 	Owners(ctx context.Context) (user string, orgs []string, err error)
