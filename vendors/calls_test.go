@@ -118,13 +118,23 @@ func writeBinary(t *testing.T, path, version string) {
 	}
 }
 
-// newWorld has plane-cli and gh in the PATH folder. It syncs the accounts and the links.
+// newWorld has plane-cli and gh in the PATH folder. It syncs the tracker accounts. The plan has the links and the owners
+// of the GitHub rows.
 func newWorld(t *testing.T, accounts []wire.VendorAccountSecret, links *[]wire.VendorProjectLink) *world {
 	t.Helper()
 	w := &world{env: newEnv(t), run: &fakeRunner{exit: proc.Exit{Stdout: []byte("[]\n"), Took: 840 * time.Millisecond}},
 		rows: &fakeRows{}, paths: t.TempDir(), root: t.TempDir(),
 		environ: map[string]string{"HOME": "/home/me", "TMPDIR": "/tmp/me", "GH_CONFIG_DIR": "/cfg", "AWS_SECRET": "no"}}
-	w.sync(wire.VendorAccountsSync{Accounts: accounts, Projects: links})
+	w.plan.Owners = map[string][]string{}
+	for _, a := range accounts {
+		if a.Account.Provider == "github" {
+			w.plan.Owners[a.Account.ID] = nil
+		}
+	}
+	if links != nil {
+		w.plan.Links = *links
+	}
+	w.sync(wire.VendorAccountsSync{Accounts: accounts})
 	writeBinary(t, filepath.Join(w.paths, "plane-cli"), "0.2.2")
 	writeBinary(t, filepath.Join(w.paths, "gh"), "2.102.0")
 	w.newCalls(nil)
@@ -142,8 +152,7 @@ func (w *world) newCalls(install *Installer) {
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,
 	})
-	w.book = action.NewBook(action.Options{Machine: "mba", AppHere: func() bool { return w.appHere },
-		Log: slog.New(slog.NewTextHandler(&w.log, nil))})
+	w.book = action.NewBook(action.Options{Machine: "mba", Log: slog.New(slog.NewTextHandler(&w.log, nil))})
 	w.book.Add(calls.Actions()...)
 }
 
@@ -190,7 +199,6 @@ func TestTakeDecides(t *testing.T) {
 	ownCopy := func(version string) func(*world) {
 		return func(w *world) { writeBinary(w.t, filepath.Join(w.root, "plane", version, "plane-cli"), version) }
 	}
-	stale := func(w *world) { w.joins++ }
 	for _, tc := range []struct {
 		name    string
 		call    wire.AppCall
@@ -202,19 +210,14 @@ func TestTakeDecides(t *testing.T) {
 		data    string // a part of the data of the answer
 		exe     string // the folder of the copy that runs: "path" or "own"
 	}{
-		{name: "run with an old copy of the accounts", call: planeRun, setup: stale, status: wire.AppCallFailed, summary: notHere},
-		{name: "list with an old copy of the accounts", call: list, setup: stale, status: wire.AppCallFailed, summary: notHere},
-		{name: "skill with an old copy of the accounts", call: skill, setup: stale, status: wire.AppCallFailed, summary: notHere},
-		{name: "install needs no accounts", call: install, setup: stale, status: wire.AppCallNotAllowed,
-			summary: "OverSire does not install gh."},
-		{name: "remove needs no accounts", call: remove, setup: stale, summary: "OverSire has no copy of plane-cli."},
-		{name: "no app uses the stored copy", call: planeRun, setup: func(w *world) { w.joins++; w.appHere = false },
-			summary: "plane-cli exit 0.", exe: "path"},
+		{name: "install of gh", call: install, status: wire.AppCallNotAllowed, summary: "OverSire does not install gh."},
+		{name: "remove with no copy", call: remove, summary: "OverSire has no copy of plane-cli."},
 		{name: "install from an other machine", call: remote(install), status: wire.AppCallNotAllowed,
 			summary: "vendor.install runs only from a CLI on mba."},
 		{name: "remove from an other machine", call: remote(remove), status: wire.AppCallNotAllowed,
 			summary: "vendor.remove runs only from a CLI on mba."},
-		{name: "project with no links", call: planeRun, noLinks: true, status: wire.AppCallFailed, summary: notHere},
+		{name: "project with no links", call: planeRun, noLinks: true, status: wire.AppCallNotAllowed,
+			summary: "OverSire has no loaded project OVERSIRE."},
 		{name: "list with no links", call: list, noLinks: true, summary: "vendor CLIs.", data: `"projects":[]`},
 		{name: "skill with no links", call: skill, noLinks: true, summary: "plane-cli", data: "Projects: none."},
 		{name: "account with no links", call: runCall("", "ocral", "wi"), noLinks: true, summary: "plane-cli exit 0.", exe: "path"},

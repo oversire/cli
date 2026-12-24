@@ -217,15 +217,16 @@
       "additionalProperties": false
     },
     "VendorAccountAddArgs": {
-      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. The app serves vendorAccount.add only from a person on the Mac of the tokens, never from a member call or an agent. replace changes an account that exists.",
+      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
       "type": "object",
       "properties": {
         "provider": { "type": "string", "minLength": 1 },
         "values": { "type": "object", "additionalProperties": { "type": "string" } },
         "token": { "type": "string", "minLength": 1, "writeOnly": true },
-        "replace": { "type": "boolean" }
+        "replace": { "type": "boolean" },
+        "replacing": { "type": "string", "minLength": 1 }
       },
-      "required": ["provider", "values", "token"],
+      "required": ["provider", "values"],
       "additionalProperties": false
     },
     "VendorSkillArgs": {

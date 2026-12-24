@@ -54,20 +54,20 @@ func (v *fakeVault) Delete(_ context.Context, account string) {
 	}
 }
 
-// env is one daemon with a Mac app that is home.
+// env is one home daemon. owns starts false: an app of release 1 has the automations lease.
 type env struct {
-	t             *testing.T
-	path          string
-	vault         *fakeVault
-	joins         uint64
-	appHere, home bool
-	log           bytes.Buffer
-	a             *Accounts
+	t          *testing.T
+	path       string
+	vault      *fakeVault
+	home, owns bool
+	plan       Plan
+	log        bytes.Buffer
+	a          *Accounts
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, path: filepath.Join(t.TempDir(), "vendor-accounts.json"), vault: &fakeVault{values: map[string]string{}}, appHere: true, home: true}
+	e := &env{t: t, path: filepath.Join(t.TempDir(), "vendor-accounts.json"), vault: &fakeVault{values: map[string]string{}}, home: true}
 	e.open()
 	return e
 }
@@ -77,7 +77,7 @@ func (e *env) open() {
 	e.t.Helper()
 	a, err := NewAccounts(Options{
 		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)),
-		Joins: func() uint64 { return e.joins }, AppHere: func() bool { return e.appHere }, Home: func() bool { return e.home },
+		Home: func() bool { return e.home }, Owns: func() bool { return e.owns }, Plan: func() Plan { return e.plan },
 	})
 	if err != nil {
 		e.t.Fatal(err)
@@ -85,14 +85,36 @@ func (e *env) open() {
 	e.a = a
 }
 
-func (e *env) put(body string) (int, string) {
+func (e *env) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	for _, r := range e.a.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
+	return mux
+}
+
+func (e *env) call(method, body string) (int, string) {
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/vendor-accounts", strings.NewReader(body)))
+	e.mux().ServeHTTP(w, httptest.NewRequest(method, "/v1/vendor-accounts", strings.NewReader(body)))
 	return w.Code, w.Body.String()
+}
+
+func (e *env) put(body string) (int, string) { return e.call("PUT", body) }
+
+func (e *env) save(name, value, token string) {
+	e.t.Helper()
+	s := acct(name, value, token)
+	if err := e.a.Save(context.Background(), s.Account, s.Values, token); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// rows gives "<name> <value> <origin> <hasToken>" for each account.
+func (e *env) rows() (rows []string) {
+	for _, r := range e.a.List() {
+		rows = append(rows, fmt.Sprintf("%s %s %s %v", r.Name(), r.Values["v"], r.Origin, r.HasToken))
+	}
+	return rows
 }
 
 // sync puts a list and wants status 200.
@@ -134,12 +156,6 @@ func list(rows ...wire.VendorAccountSecret) wire.VendorAccountsSync {
 const daemonRow = `{"accounts":{"plane:d":{"account":{"provider":"plane","id":"d"},"values":{"v":"1"},"origin":"daemon","hasToken":true}}}`
 
 func TestSync(t *testing.T) {
-	links := []wire.VendorProjectLink{{Identifier: "X", Account: wire.AccountID{Provider: "plane", ID: "a"}}}
-	withLinks := func(l []wire.VendorProjectLink) wire.VendorAccountsSync {
-		s := list()
-		s.Projects = &l
-		return s
-	}
 	cases := []struct {
 		name        string
 		index       string // the index file at the start
@@ -149,7 +165,6 @@ func TestSync(t *testing.T) {
 		tokens      map[string]string // "" means ErrNoToken
 		refused     []string          // of the last list
 		writes      int               // vault writes of the last list
-		links       string            // "" means not known
 	}{
 		{name: "a new account", lists: []wire.VendorAccountsSync{list(acct("plane:a", "1", "t1"))},
 			rows: []string{"plane:a 1 app true"}, tokens: map[string]string{"plane:a": "t1"}, writes: 1},
@@ -176,14 +191,9 @@ func TestSync(t *testing.T) {
 		{name: "a removed account comes back with no token", keepDeleted: true,
 			lists: []wire.VendorAccountsSync{list(acct("plane:a", "1", "t1")), list(), list(acct("plane:a", "1", ""))},
 			rows:  []string{"plane:a 1 app false"}, tokens: map[string]string{"plane:a": ""}},
-		{name: "a GitHub account with no token", lists: []wire.VendorAccountsSync{list(acct("github:h", "1", ""))},
-			rows: []string{"github:h 1 app false"}},
-		{name: "a GitHub account with a token does not stop the others",
-			lists: []wire.VendorAccountsSync{list(acct("github:h", "1", "t1"), acct("github-actions:h", "1", "t1"), acct("plane:a", "1", "t2"))},
-			rows:  []string{"plane:a 1 app true"}, tokens: map[string]string{"github:h": ""},
-			refused: []string{"github:h noTokenAllowed", "github-actions:h noTokenAllowed"}, writes: 1},
-		{name: "absent projects keep the links", lists: []wire.VendorAccountsSync{withLinks(links), list()}, links: "X plane:a"},
-		{name: "empty projects clear the links", lists: []wire.VendorAccountsSync{withLinks(links), withLinks([]wire.VendorProjectLink{})}, links: "none"},
+		{name: "the GitHub accounts of the list do not count",
+			lists: []wire.VendorAccountsSync{list(acct("github:h", "1", "t1"), acct("github-actions:h", "1", ""), acct("plane:a", "1", "t2"))},
+			rows:  []string{"plane:a 1 app true"}, tokens: map[string]string{"github:h": ""}, writes: 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -204,10 +214,8 @@ func TestSync(t *testing.T) {
 			}
 			// A daemon start reads the same store.
 			e.open()
-			var rows, refused []string
-			for _, r := range e.a.List() {
-				rows = append(rows, fmt.Sprintf("%s %s %s %v", r.Name(), r.Values["v"], r.Origin, r.HasToken))
-			}
+			rows := e.rows()
+			var refused []string
 			for _, r := range res.Refused {
 				refused = append(refused, r.Account.Provider+":"+r.Account.ID+" "+r.Reason)
 			}
@@ -225,46 +233,24 @@ func TestSync(t *testing.T) {
 					t.Errorf("token of %s: %q, want %q", name, got, want)
 				}
 			}
-			var got string
-			if l, known := e.a.Projects(); known {
-				got = "none"
-				if len(l) > 0 {
-					got = l[0].Identifier + " " + l[0].Account.Provider + ":" + l[0].Account.ID
-				}
-			}
-			if got != c.links {
-				t.Errorf("links %q, want %q", got, c.links)
-			}
 		})
 	}
 }
 
 func TestCurrent(t *testing.T) {
-	one := func(token string) wire.VendorAccountsSync { return list(acct("plane:a", "1", token)) }
-	role := func(e *env, home bool) { e.home = home; e.a.GroupChanged() }
 	cases := []struct {
 		name string
 		do   func(e *env)
 		want bool
 	}{
-		{"no app here", func(e *env) { e.appHere = false }, true},
-		{"an app and no list", func(*env) {}, false},
-		{"a list after the last join", func(e *env) { e.joins = 1; e.sync(one("t")) }, true},
-		{"a join after the last list", func(e *env) { e.sync(one("t")); e.joins++ }, false},
-		{"a start with a stored list and no join", func(e *env) { e.joins = 1; e.sync(one("t")); e.joins = 0; e.open() }, true},
-		{"Expect after a list", func(e *env) { e.sync(one("t")); e.a.Expect() }, false},
-		{"a list after Expect", func(e *env) { e.a.Expect(); e.sync(one("t")) }, true},
-		{"Expect in the middle of a list", func(e *env) { e.vault.onSet = e.a.Expect; e.sync(one("t")) }, false},
-		{"a join in the middle of a list", func(e *env) { e.vault.onSet = func() { e.joins++ }; e.sync(one("t")) }, false},
-		{"the home role goes away and comes back", func(e *env) { e.sync(one("t")); role(e, false); role(e, true) }, false},
-		{"a list before a late GroupChanged", func(e *env) { e.sync(one("t")); role(e, false); e.home = true; e.sync(one("t")); e.a.GroupChanged() }, true},
-		{"a start after the role went away", func(e *env) { e.sync(one("t")); role(e, false); e.home = true; e.open() }, false},
-		{"a start on a member", func(e *env) { e.sync(one("t")); e.home = false; e.open(); e.home = true; e.open() }, false},
-		{"a list that the vault did not keep", func(e *env) {
-			e.sync(one("t"))
-			e.vault.fail = errors.New("locked")
-			e.put(`{"accounts":[{"account":{"provider":"plane","id":"a"},"values":{"v":"1"},"token":"u"}]}`)
-		}, false},
+		{"a home with no file", func(*env) {}, true},
+		{"a home that moved away and came back", func(e *env) {
+			e.save("plane:a", "1", "t")
+			e.home = false
+			e.open()
+			e.home = true
+		}, true},
+		{"a machine that is not home", func(e *env) { e.home = false }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -273,19 +259,115 @@ func TestCurrent(t *testing.T) {
 			if got := e.a.Current(); got != c.want {
 				t.Errorf("current %v, want %v", got, c.want)
 			}
+			if len(e.a.List()) > 0 && e.token("plane:a") != "t" {
+				t.Error("the home lost its token")
+			}
 		})
 	}
 }
 
-func TestSyncNotHome(t *testing.T) {
-	e := newEnv(t)
-	e.home = false
-	code, answer := e.put(`{"accounts":[{"account":{"provider":"plane","id":"a"},"values":{},"token":"t"}]}`)
-	if code != 409 || !strings.Contains(answer, ErrNotHome.Error()) {
-		t.Fatal(code, answer)
+// An app of release 1 sends its list after a roll back.
+func TestSyncRefused(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		home, owns bool
+		code       int
+		want       error
+	}{
+		{"not home", false, false, 409, ErrNotHome},
+		// Not 409: the app sends the list again after it takes the lease.
+		{"the daemon owns the accounts", true, true, 503, errOwns},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.home, e.owns = c.home, c.owns
+			code, answer := e.put(`{"accounts":[{"account":{"provider":"plane","id":"a"},"values":{},"token":"t"}]}`)
+			if code != c.code || !strings.Contains(answer, c.want.Error()) {
+				t.Fatal(code, answer)
+			}
+			if _, err := os.Stat(e.path); !errors.Is(err, fs.ErrNotExist) || len(e.vault.values) != 0 || len(e.a.List()) != 0 {
+				t.Fatal("the daemon stored the list", err, e.vault.values, e.a.List())
+			}
+		})
 	}
-	if _, err := os.Stat(e.path); !errors.Is(err, fs.ErrNotExist) || len(e.vault.values) != 0 || len(e.a.List()) != 0 {
-		t.Fatal("a member stored the list", err, e.vault.values, e.a.List())
+}
+
+// The GitHub accounts follow the owners of the plan, not the file.
+func TestListFollowsThePlan(t *testing.T) {
+	e := newEnv(t)
+	old := `{"listed":true,"projects":[],"accounts":{"github:old":{"account":{"provider":"github","id":"old"},"values":{},"origin":"app"},
+		"plane:a":{"account":{"provider":"plane","id":"a"},"values":{"v":"1"},"origin":"app","hasToken":true}}}`
+	if err := os.WriteFile(e.path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.open()
+	for _, c := range []struct {
+		owners map[string][]string
+		want   []string
+	}{
+		{map[string][]string{"acme": {"acme/a", "acme/b"}, "new": nil}, []string{"github-actions:acme acme/a,acme/b",
+			"github-actions:new ", "github:acme acme/a,acme/b", "github:new ", "plane:a "}},
+		{nil, []string{"plane:a "}},
+	} {
+		e.plan.Owners = c.owners
+		var got []string
+		for _, r := range e.a.List() {
+			got = append(got, r.Name()+" "+r.Values["repos"])
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%v: %q, want %q", c.owners, got, c.want)
+		}
+	}
+}
+
+func TestTakeHome(t *testing.T) {
+	old := newEnv(t)
+	old.save("plane:same", "1", "theirs")
+	old.save("plane:moved", "2", "theirs")
+	old.save("plane:new", "1", "theirs")
+	serve := func(h http.Handler) string {
+		s := httptest.NewServer(h)
+		t.Cleanup(s.Close)
+		return s.URL
+	}
+	current := serve(old.mux())
+	// A daemon of release 1 has only the PUT.
+	release1 := http.NewServeMux()
+	release1.HandleFunc("PUT /v1/vendor-accounts", func(http.ResponseWriter, *http.Request) {})
+	gone := httptest.NewServer(release1)
+	gone.Close()
+
+	mine := []string{"plane:moved 1 daemon true", "plane:only 1 daemon true", "plane:same 1 daemon true"}
+	for _, c := range []struct {
+		name    string
+		base    string
+		records int
+		offline bool
+		rows    []string
+		moved   string // the token of plane:moved
+	}{
+		{"takes the accounts with no token", current, 3, false,
+			[]string{"plane:moved 2 daemon false", "plane:new 1 daemon false", "plane:only 1 daemon true", "plane:same 1 daemon true"}, ""},
+		{"an old daemon has no list", serve(release1), 0, false, mine, "mine"},
+		{"the old home does not answer", gone.URL, 0, true, mine, "mine"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			for _, name := range []string{"plane:moved", "plane:only", "plane:same"} {
+				e.save(name, "1", "mine")
+			}
+			records, offline, err := e.a.TakeHome(context.Background(), c.base, "group")
+			if err != nil || records != c.records || offline != c.offline {
+				t.Fatal(records, offline, err)
+			}
+			e.open()
+			if got := e.rows(); !slices.Equal(got, c.rows) {
+				t.Errorf("rows %q, want %q", got, c.rows)
+			}
+			if got := e.token("plane:moved"); got != c.moved || e.token("plane:same") != "mine" {
+				t.Errorf("tokens %q %q", got, e.token("plane:same"))
+			}
+		})
 	}
 }
 
@@ -306,7 +388,7 @@ func TestSyncHidesTheToken(t *testing.T) {
 	}
 	put(200, `"refused":[]`, row("plane", "1", marker))
 	put(200, "needsToken", `{"accounts":[{"account":{"provider":"plane","id":"a"},"values":{"v":"2"}}]}`)
-	put(200, "noTokenAllowed", row("github", "1", marker))
+	put(200, `"refused":[]`, row("github", "1", marker))
 	const invalid = "The account list is not valid."
 	for _, body := range []string{
 		`{"accounts":[],"` + marker + `":1}`,
@@ -329,7 +411,9 @@ func TestSyncHidesTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	texts := map[string]string{"answers": strings.Join(answers, ""), "log": e.log.String(), "index": string(index), "print": fmt.Sprint(in) + fmt.Sprintf("%+v", in)}
+	_, read := e.call("GET", "")
+	texts := map[string]string{"answers": strings.Join(answers, ""), "read": read, "log": e.log.String(), "index": string(index),
+		"print": fmt.Sprint(in) + fmt.Sprintf("%+v", in)}
 	for where, text := range texts {
 		if strings.Contains(text, marker) || strings.Contains(text, "90817263") {
 			t.Errorf("%s holds the marker: %s", where, text)
@@ -341,10 +425,12 @@ func TestSyncHidesTheToken(t *testing.T) {
 }
 
 // The server gives 404 for a HostOnly route on the Tailscale listener (cli/server TestHostOnlyRoutesAre404OnTailnet).
+// A new home reads the accounts over Tailscale.
 func TestRouteAccess(t *testing.T) {
+	want := map[string]server.Access{"PUT /v1/vendor-accounts": server.HostOnly, "GET /v1/vendor-accounts": server.Member}
 	for _, r := range newEnv(t).a.Routes() {
-		if r.Access != server.HostOnly {
-			t.Error(r.Pattern, "is not HostOnly")
+		if r.Access != want[r.Pattern] {
+			t.Error(r.Pattern, r.Access)
 		}
 	}
 }

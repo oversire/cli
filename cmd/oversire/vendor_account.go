@@ -21,8 +21,8 @@ PROVIDER is plane or bigtimer. The token of add comes on stdin, never in the com
 Plane takes --workspace W and an optional --host URL. Big Timer takes --server URL. --field sets any other field of the provider.
 add tests the token, and then saves the account. A failed test saves nothing. An account that exists needs --replace.
 ACCOUNT is <provider>:<id> or <id>, for example plane:acme. ls and check also show the GitHub accounts.
-Only a person runs add and rm, on the home Mac. An agent cannot run them. GitHub accounts follow the repo picker in the app.
-Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 no daemon or no app.`
+Only a person runs add and rm, on the home machine. An agent cannot run them. GitHub accounts follow the repo picker of the settings.
+Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 no daemon.`
 
 // fieldFlag is a repeatable --field KEY=VALUE.
 type fieldFlag map[string]string

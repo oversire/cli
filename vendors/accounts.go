@@ -1,9 +1,10 @@
-// Package vendors keeps the vendor accounts of this machine and their tokens (OVERSIRE-1236).
-// The app of the machine gives the list. With no app, Desk adds and removes them. A token goes only to the secret store of the machine:
-// no log line, error or index file holds one.
+// Package vendors keeps the vendor accounts of this machine and their tokens (OVERSIRE-1236, OVERSIRE-1283).
+// The home daemon owns them: Desk adds and removes them. An app of release 1 sends its list only while it holds the
+// automations lease. A token goes only to the secret store of the machine: no log line, error or index file holds one.
 package vendors
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,8 +16,9 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
@@ -51,18 +53,25 @@ func (r Record) Name() string { return r.Account.Provider + ":" + r.Account.ID }
 var (
 	ErrNoToken = errors.New("The account has no token.")
 	ErrNotHome = errors.New("This machine is not home.")
+	errOwns    = errors.New("The daemon owns the accounts.")
 )
 
 // Options are the parts that Accounts uses. All are necessary.
 type Options struct {
-	Vault   agentsecret.Vault
-	Path    string        // the index file
-	Joins   func() uint64 // server.Server.Joins
-	AppHere func() bool   // this machine has an app
-	Home    func() bool   // this machine is home
-	Log     *slog.Logger
-	// OnChange gets the accounts whose record or token changed, after each good Sync, Save and Remove. It can be nil.
+	Vault agentsecret.Vault
+	Path  string      // the index file
+	Home  func() bool // this machine is home
+	Owns  func() bool // (*lease.Keeper).Owns: no app sends its list
+	Plan  func() Plan
+	Log   *slog.Logger
+	// OnChange gets the accounts whose record or token changed, after each good Sync, Save, Remove and TakeHome. It can be nil.
 	OnChange func(changed []wire.AccountID)
+}
+
+// Plan is what the settings and the catalog say about the accounts.
+type Plan struct {
+	Links  []wire.VendorProjectLink // project → tracker account
+	Owners map[string][]string      // GitHub owner → repos; an owner with no repo too
 }
 
 // row is one account of the index file.
@@ -73,27 +82,21 @@ type row struct {
 }
 
 type index struct {
-	Listed   bool                      `json:"listed"`   // a list is stored, and the home role did not change after it
-	Accounts map[string]row            `json:"accounts"` // by Record.Name
-	Projects *[]wire.VendorProjectLink `json:"projects,omitempty"`
+	Accounts map[string]row `json:"accounts"` // by Record.Name
 }
 
 // Accounts is the store of the vendor accounts of this machine.
 type Accounts struct {
-	o       Options
-	expects atomic.Uint64 // calls of Expect
+	o Options
 
-	mu       sync.Mutex
-	idx      index
-	home     bool
-	joins    uint64 // Joins at the start of the last Sync
-	expected uint64 // expects at the start of the last Sync
-	tokens   map[string]string
+	mu     sync.Mutex
+	idx    index
+	tokens map[string]string
 }
 
 // NewAccounts reads the index file when it exists.
 func NewAccounts(o Options) (*Accounts, error) {
-	a := &Accounts{o: o, home: o.Home(), tokens: map[string]string{}}
+	a := &Accounts{o: o, tokens: map[string]string{}}
 	data, err := os.ReadFile(o.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return a, nil
@@ -104,17 +107,12 @@ func NewAccounts(o Options) (*Accounts, error) {
 	if err := json.Unmarshal(data, &a.idx); err != nil {
 		return nil, fmt.Errorf("vendors: read %s: %w", o.Path, err)
 	}
-	if !a.home {
-		a.dropListLocked()
-	}
 	return a, nil
 }
 
-// Sync makes the copy the same as the list of the app and writes only the differences. One call runs at a time.
-// After an error the copy is not current.
+// Sync makes the tracker accounts the same as the list of an app of release 1 and writes only the differences. It
+// takes the list only while the daemon does not own the accounts. One call runs at a time.
 func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (res wire.VendorAccountsSyncResult, err error) {
-	// Read before the work: a connect or an Expect in the middle of the call makes the copy not current.
-	joins, expects := a.o.Joins(), a.expects.Load()
 	var changed []wire.AccountID
 	// The first defer runs last: OnChange reads the accounts, so it comes after the unlock.
 	defer func() {
@@ -122,41 +120,33 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (res wi
 			a.changed(changed)
 		}
 	}()
+	res = wire.VendorAccountsSyncResult{Refused: []wire.VendorAccountRefusal{}}
+	switch {
+	case !a.o.Home():
+		return res, ErrNotHome
+	case a.o.Owns():
+		return res, errOwns
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	res = wire.VendorAccountsSyncResult{Refused: []wire.VendorAccountRefusal{}}
-	a.readRoleLocked()
-	if !a.home {
-		return res, ErrNotHome
-	}
-	next := index{Listed: true, Accounts: map[string]row{}, Projects: a.idx.Projects}
-	if in.Projects != nil {
-		next.Projects = in.Projects
-	}
+	next := index{Accounts: map[string]row{}}
 	for _, s := range in.Accounts {
+		if repoVendor(s.Account.Provider) {
+			continue // Plan gives them
+		}
 		rec := Record{Account: s.Account, Values: s.Values, Origin: FromApp}
 		name := rec.Name()
 		old, known := a.idx.Accounts[name]
-		var reason string
-		switch {
-		case s.Token != "" && (s.Account.Provider == "github" || s.Account.Provider == "github-actions"):
-			reason = "noTokenAllowed" // gh keeps its own login
-		case s.Token == "" && old.HasToken && !maps.Equal(old.Values, s.Values):
-			reason = "needsToken"
+		if s.Token == "" && old.HasToken && !maps.Equal(old.Values, s.Values) {
+			res.Refused = append(res.Refused, wire.VendorAccountRefusal{Account: s.Account, Reason: "needsToken"})
 			old.Stale = true
-		}
-		if reason != "" {
-			res.Refused = append(res.Refused, wire.VendorAccountRefusal{Account: s.Account, Reason: reason})
-			if known {
-				next.Accounts[name] = old
-			}
+			next.Accounts[name] = old
 			continue
 		}
 		wrote := false
 		if s.Token != "" {
 			var err error
 			if wrote, err = a.keepLocked(ctx, name, old.HasToken, s.Token); err != nil {
-				a.dropListLocked()
 				// Not the cause: the text of a child process can hold the value.
 				return res, fmt.Errorf("The secret store did not keep the token of %s.", name)
 			}
@@ -180,13 +170,10 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (res wi
 		}
 	}
 	if !reflect.DeepEqual(a.idx, next) {
-		if err := config.WriteJSON(a.o.Path, next); err != nil {
-			a.o.Log.Error("vendors: save the account list", "err", err)
-			a.dropListLocked()
-			return res, errors.New("The daemon did not save the account list.")
+		if err := a.writeLocked(next); err != nil {
+			return res, err
 		}
 	}
-	a.idx, a.joins, a.expected = next, joins, expects
 	// After the index: a row never names a token that is gone.
 	for _, name := range gone {
 		a.o.Vault.Delete(ctx, name)
@@ -194,6 +181,57 @@ func (a *Accounts) Sync(ctx context.Context, in wire.VendorAccountsSync) (res wi
 	}
 	res.Accounts = len(next.Accounts)
 	return res, nil
+}
+
+// TakeHome takes the tracker accounts of the old home (group.HomeTaker). A token does not move: an account that this
+// machine has with the same values keeps its token. It removes no account. An old daemon has no list.
+func (a *Accounts) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/vendor-accounts", nil)
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, true, nil
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusMethodNotAllowed: // an old daemon has only the PUT
+		return 0, false, nil
+	default:
+		return 0, false, fmt.Errorf("vendors: the old home answered %s", resp.Status)
+	}
+	var in []Record
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxSyncBody)).Decode(&in); err != nil {
+		return 0, false, fmt.Errorf("vendors: the answer of the old home: %w", err)
+	}
+	var changed []wire.AccountID
+	defer func() {
+		if err == nil {
+			a.changed(changed)
+		}
+	}()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := a.cloneLocked()
+	for _, rec := range in {
+		if old, ok := next.Accounts[rec.Name()]; ok && maps.Equal(old.Values, rec.Values) {
+			continue
+		}
+		rec.HasToken = false
+		next.Accounts[rec.Name()] = row{Record: rec}
+		changed = append(changed, rec.Account)
+	}
+	if len(changed) > 0 {
+		if err := a.writeLocked(next); err != nil {
+			return 0, false, err
+		}
+	}
+	return len(in), false, nil
 }
 
 // Save writes the token and then the record of an account that the daemon adds. The token is not empty.
@@ -211,11 +249,7 @@ func (a *Accounts) Save(ctx context.Context, id wire.AccountID, values map[strin
 		// Not the cause: the text of a child process can hold the value.
 		return fmt.Errorf("The secret store did not keep the token of %s.", name)
 	}
-	next := a.idx
-	next.Accounts = maps.Clone(a.idx.Accounts)
-	if next.Accounts == nil {
-		next.Accounts = map[string]row{}
-	}
+	next := a.cloneLocked()
 	next.Accounts[name] = row{Record: rec}
 	return a.writeLocked(next)
 }
@@ -233,8 +267,7 @@ func (a *Accounts) Remove(ctx context.Context, id wire.AccountID) (removed bool,
 	if _, ok := a.idx.Accounts[name]; !ok {
 		return false, nil
 	}
-	next := a.idx
-	next.Accounts = maps.Clone(a.idx.Accounts)
+	next := a.cloneLocked()
 	delete(next.Accounts, name)
 	// The record goes first: Vault.Delete gives no error.
 	if err := a.writeLocked(next); err != nil {
@@ -243,6 +276,12 @@ func (a *Accounts) Remove(ctx context.Context, id wire.AccountID) (removed bool,
 	a.o.Vault.Delete(ctx, name)
 	delete(a.tokens, name)
 	return true, nil
+}
+
+func (a *Accounts) cloneLocked() index {
+	next := index{Accounts: map[string]row{}}
+	maps.Copy(next.Accounts, a.idx.Accounts)
+	return next
 }
 
 func (a *Accounts) writeLocked(next index) error {
@@ -287,28 +326,37 @@ func (a *Accounts) readLocked(ctx context.Context, name string) (string, error) 
 	return v, err
 }
 
-// List gives the accounts, sorted by name.
+// List gives the accounts, sorted by name: the stored tracker accounts, and one GitHub and one GitHub Actions
+// account for each owner of the plan.
 func (a *Accounts) List() []Record {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	out := make([]Record, 0, len(a.idx.Accounts))
-	for _, name := range slices.Sorted(maps.Keys(a.idx.Accounts)) {
-		r := a.idx.Accounts[name].Record
-		r.Values = maps.Clone(r.Values)
-		out = append(out, r)
+	out := a.stored()
+	for owner, repos := range a.o.Plan().Owners {
+		for _, vendor := range []string{"github", "github-actions"} {
+			out = append(out, Record{Account: wire.AccountID{Provider: vendor, ID: owner},
+				Values: map[string]string{"owner": owner, "repos": strings.Join(repos, ",")}, Origin: FromDaemon})
+		}
 	}
+	slices.SortFunc(out, func(x, y Record) int { return cmp.Compare(x.Name(), y.Name()) })
 	return out
 }
 
-// Projects gives the project links. known is false until a list had them.
-func (a *Accounts) Projects() (links []wire.VendorProjectLink, known bool) {
+// stored gives the tracker accounts of the index file. It skips the GitHub accounts of an old list.
+func (a *Accounts) stored() []Record {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.idx.Projects == nil {
-		return nil, false
+	out := make([]Record, 0, len(a.idx.Accounts))
+	for _, stored := range a.idx.Accounts {
+		if r := stored.Record; !repoVendor(r.Account.Provider) {
+			r.Values = maps.Clone(r.Values)
+			out = append(out, r)
+		}
 	}
-	return slices.Clone(*a.idx.Projects), true
+	slices.SortFunc(out, func(x, y Record) int { return cmp.Compare(x.Name(), y.Name()) })
+	return out
 }
+
+// Projects gives the project links of the plan.
+func (a *Accounts) Projects() []wire.VendorProjectLink { return a.o.Plan().Links }
 
 // Token gives the token of an account.
 func (a *Accounts) Token(ctx context.Context, id wire.AccountID) (string, error) {
@@ -325,48 +373,19 @@ func (a *Accounts) Token(ctx context.Context, id wire.AccountID) (string, error)
 	return v, nil
 }
 
-// Current tells if the daemon can use its copy. With no app here the daemon is the owner. Else the copy needs
-// a stored list, with no app connect and no Expect after the start of that list.
-func (a *Accounts) Current() bool {
-	if !a.o.AppHere() {
-		return true
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.idx.Listed && a.joins == a.o.Joins() && a.expected == a.expects.Load()
-}
+// Current tells if the daemon can use its accounts: the home has them.
+func (a *Accounts) Current() bool { return a.o.Home() }
 
-// Expect makes the copy not current until a Sync that starts after it.
-func (a *Accounts) Expect() { a.expects.Add(1) }
-
-// GroupChanged reads the home role again. After a change the stored list does not count until the next Sync.
-func (a *Accounts) GroupChanged() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.readRoleLocked()
-}
-
-func (a *Accounts) readRoleLocked() {
-	if home := a.o.Home(); home != a.home {
-		a.home = home
-		a.dropListLocked()
-	}
-}
-
-// dropListLocked makes the stored list not current, also after a restart.
-func (a *Accounts) dropListLocked() {
-	if !a.idx.Listed {
-		return
-	}
-	a.idx.Listed = false
-	if err := config.WriteJSON(a.o.Path, a.idx); err != nil {
-		a.o.Log.Error("vendors: save the account list", "err", err)
-	}
-}
-
-// Routes gives the route of the app of this machine.
+// Routes gives the list of an app of release 1 and the read of a new home.
 func (a *Accounts) Routes() []server.Route {
-	return []server.Route{{Pattern: "PUT /v1/vendor-accounts", Access: server.HostOnly, Handle: a.put}}
+	return []server.Route{
+		{Pattern: "PUT /v1/vendor-accounts", Access: server.HostOnly, Handle: a.put},
+		{Pattern: "GET /v1/vendor-accounts", Access: server.Member, Handle: a.get},
+	}
+}
+
+func (a *Accounts) get(w http.ResponseWriter, _ *http.Request) {
+	server.WriteJSON(w, http.StatusOK, a.stored())
 }
 
 func (a *Accounts) put(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +402,9 @@ func (a *Accounts) put(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrNotHome):
 		server.WriteError(w, http.StatusConflict, err.Error())
+	// Not 409: after a 409 an app of release 1 stops for good.
+	case errors.Is(err, errOwns):
+		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
 	case err != nil:
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 	default:

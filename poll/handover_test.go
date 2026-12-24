@@ -49,6 +49,7 @@ type hand struct {
 	away    bool // this machine is not home
 	noDocs  bool
 	noList  bool             // the app did not send its accounts
+	current func() bool      // replaces noList when it is set
 	bad     map[string]error // by <provider>:<id>
 	logins  map[string]*login
 	running bool
@@ -84,9 +85,13 @@ func (h *hand) start() {
 	read := func(b *bool, not bool) func() bool {
 		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return *b != not }
 	}
+	current := read(&h.noList, true)
+	if h.current != nil {
+		current = h.current
+	}
 	h.h = poll.NewHandover(poll.HandoverConfig{
 		Lease:  func() (wire.Lease, bool) { return h.book.Last("automations") },
-		IsHome: read(&h.away, true), HasDocs: read(&h.noDocs, true), Current: read(&h.noList, true),
+		IsHome: read(&h.away, true), HasDocs: read(&h.noDocs, true), Current: current,
 		Accounts: func() []vendors.Record { return nil },
 		Plan: func() poll.Plan {
 			return poll.Plan{Projects: []poll.Project{{Project: provider.Project{Ref: wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "acme"}}}}},
@@ -198,6 +203,16 @@ func TestHandover(t *testing.T) {
 				t.Fatal("not ready")
 			}
 			h.renew(daemonReads)
+			h.want("daemon")
+		},
+		"home with no app list": func(t *testing.T, h *hand) {
+			accounts, err := vendors.NewAccounts(vendors.Options{Path: filepath.Join(t.TempDir(), "accounts.json"),
+				Home: func() bool { return true }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.current = accounts.Current
+			h.start()
 			h.want("daemon")
 		},
 		"app closed":       func(_ *testing.T, h *hand) { polls(h); h.release(); h.want("daemon") },

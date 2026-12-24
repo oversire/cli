@@ -23,6 +23,7 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/wire"
@@ -96,6 +97,45 @@ func (h *homeSettings) write(ctx context.Context) {
 	if err != nil && !errors.Is(err, mirror.ErrAppReads) {
 		h.c.log.Warn("settings: write the doc", "err", err)
 	}
+}
+
+// dropAccount takes a removed tracker account out of the picked projects.
+func (h *homeSettings) dropAccount(ctx context.Context, who server.Who, id wire.AccountID) error {
+	if h.book.Unset() {
+		return nil
+	}
+	_, err := h.book.Edit(ctx, who, settings.Projects, func(m map[string]any) error {
+		for key, gone := range map[string]func(string) bool{
+			"allOf":  func(v string) bool { return v == id.ID },
+			"picked": func(v string) bool { return strings.HasPrefix(v, id.ID+"/") },
+		} {
+			if list, ok := m[key].([]any); ok {
+				m[key] = slices.DeleteFunc(list, func(v any) bool { s, _ := v.(string); return gone(s) })
+			}
+		}
+		return nil
+	})
+	return err
+}
+
+// accountPlan gives what the vendor accounts take from the settings and the catalog.
+func accountPlan(s settings.Settings, c docs.Catalog) vendors.Plan {
+	p := docs.PlanOf(s, c, nil, func(string) bool { return false })
+	out := vendors.Plan{Owners: map[string][]string{}}
+	for _, pr := range p.Projects {
+		out.Links = append(out.Links, wire.VendorProjectLink{Identifier: pr.Identifier, Account: pr.Ref.Account})
+	}
+	for _, r := range p.Repos {
+		owner, _, _ := strings.Cut(r.Path, "/")
+		out.Owners[owner] = append(out.Owners[owner], r.Path)
+	}
+	// An org with no repo yet has its accounts too.
+	for _, org := range s.Repos.Orgs {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(out.Owners)), func(o string) bool { return strings.EqualFold(o, org) }) {
+			out.Owners[org] = nil
+		}
+	}
+	return out
 }
 
 // summaries gives one entry for each vendor with an account, as AccountSummary.list of the app.
