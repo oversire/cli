@@ -57,3 +57,23 @@ it('connects again after 1 s to 30 s and tells to resync', () => {
   vi.advanceTimersByTime(1000)
   expect(live.connection.value).toBe('connecting')
 })
+
+it.each([
+  ['a session that stays', 200, '{"access":"answer"}', { sockets: 1, reload: 0 }],
+  ['an error of the daemon', 500, '{}', { sockets: 1, reload: 0 }],
+  ['no session', 401, '{"error":"unauthorized"}', { sockets: 0, reload: 0 }],
+  ['a home that moved', 409, '{"error":"moved","home":"mini"}', { sockets: 0, reload: 1 }],
+])('reads the session again after a revoke: %s', async (_name, status, body, want) => {
+  const reload = vi.fn()
+  vi.stubGlobal('location', Object.assign(new URL('http://mbp:7690/ui/'), { reload }))
+  vi.stubGlobal('history', { replaceState: () => {} })
+  const fetch = vi.fn(async (_url: string) => new Response(body, { status }))
+  vi.stubGlobal('fetch', fetch)
+  start()
+  const before = FakeSocket.count()
+  FakeSocket.last().open()
+  FakeSocket.last().close(4001)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(fetch.mock.calls.map((c) => c[0])).toEqual(['/v1/web/session'])
+  expect({ sockets: FakeSocket.count() - before, reload: reload.mock.calls.length }).toEqual(want)
+})

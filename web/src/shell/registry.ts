@@ -7,7 +7,12 @@ import { type Match, matchRoute, shape } from './router'
 
 export type RouteProps = { params: Record<string, string>; query: URLSearchParams }
 export type Route =
-  | { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */ }
+  | {
+      path: string
+      view: FunctionComponent<RouteProps>
+      nav?: string // id of the current entry
+      bare?: boolean // no sidebar and no bar
+    }
   | { path: string; redirect: string }
 export type MenuItem =
   | { label: string; icon?: IconName; keys?: string; disabled?: boolean; risk?: boolean; run(): void }

@@ -13,7 +13,7 @@ export class FakeSocket {
   readonly sent: string[] = []
   onopen: (() => void) | undefined
   onmessage: ((m: { data: string }) => void) | undefined
-  onclose: (() => void) | undefined
+  onclose: ((e: { code: number }) => void) | undefined
 
   constructor(readonly url: string) {
     FakeSocket.all.push(this)
@@ -28,8 +28,8 @@ export class FakeSocket {
   frame(data: string): void {
     this.onmessage?.({ data })
   }
-  close(): void {
-    this.onclose?.()
+  close(code = 1006): void {
+    this.onclose?.({ code })
   }
 }
 

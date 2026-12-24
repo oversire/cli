@@ -184,6 +184,13 @@
   overflow: auto;
   background: var(--panel);
 }
+.sheet.bare {
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg);
+}
 
 /* Search and commands */
 .palette > .dg {

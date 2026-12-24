@@ -96,7 +96,7 @@ function NavRow({ entry, here }: { entry: NavEntry; here: boolean }) {
   )
 }
 
-const mark = (
+export const mark = (
   <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
     <circle cx="11" cy="11" r="8.6" fill="none" stroke="currentColor" stroke-width="2.4" />
     <circle cx="11" cy="11" r="3.4" fill="currentColor" />

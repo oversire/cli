@@ -36,7 +36,7 @@ cli/web/
 ## 3. API client, `src/api/client.ts` [1192] (1193 adds the cookie and CSRF parts)
 
 ```
-export class ApiError extends Error { readonly status: number }  // 0 = no connection. message = body "error"
+export class ApiError extends Error { readonly status: number; readonly body: unknown }  // 0 = no connection. message = body "error"
 export type Query = Record<string, string | number | boolean | string[] | undefined>
 export type CallOptions = { query?: Query; signal?: AbortSignal }
 export function get<T>(path: `/v1/${string}`, o?: CallOptions): Promise<T>
@@ -46,6 +46,7 @@ export function errorText(e: unknown): string
 ```
 
 - `send` always sets `Content-Type: application/json`. A 204 reply gives `undefined`.
+- Each call sends `X-OverSire-CSRF: 1`. A 401 opens the `pair` page.
 - An `AbortError` goes to the caller unchanged. Each other failure is an `ApiError`.
 - `GET /v1/sessions` needs `query: {schema: 3}`.
 - Types: `import type { DaemonSession } from '../../api/wire/daemon'`.
@@ -111,7 +112,8 @@ type PageArea = {
   commands?: Command[]; sources?: PaletteSource[]
 }
 type RouteProps = { params: Record<string, string>; query: URLSearchParams }
-type Route = { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */ }
+type Route = { path: string; view: FunctionComponent<RouteProps>; nav?: string /* id of the current entry */
+             ; bare?: boolean /* no sidebar and no bar */ }
             | { path: string; redirect: string }
 type NavEntry = { id: string; to: string; label: string; icon?: IconName; mark?: VNode
   menu?: MenuItem[]; section: 'main' | 'projects' | 'views' | 'foot'; order: number; badge?: ReadonlySignal<Badge | undefined> }
