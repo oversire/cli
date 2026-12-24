@@ -425,7 +425,7 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 // projects gives the named project, or all loaded projects for no name.
 func (r *Reads) projects(name string) ([]Snap, error) {
 	if name == "" {
-		return r.b.projects()
+		return r.b.Projects()
 	}
 	s, err := r.b.Project(name)
 	return []Snap{s}, err
@@ -679,19 +679,14 @@ func (r *Reads) northStar(_ context.Context, c action.Call) (action.Answer, erro
 	if err != nil {
 		return action.Answer{}, err
 	}
-	type entry struct {
-		Kind string `json:"kind"`
-		Text string `json:"text"`
-	}
-	// The vision entry of the project memory has a fixed id.
-	v, ok, err := store.NewCollection[entry](r.b.o.Store, "memory", r.b.o.Machine).Get("vision-" + s.Summary.Ref.StoreKey())
+	text, err := r.b.Vision(s.Summary.Ref)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	if !ok || v.Kind != "vision" {
+	if text == "" {
 		return action.Answer{Summary: s.Summary.Identifier + " has no north star."}, nil
 	}
-	return action.Answer{Summary: v.Text, Data: map[string]any{"text": v.Text}}, nil
+	return action.Answer{Summary: text, Data: map[string]any{"text": text}}, nil
 }
 
 func (r *Reads) statuses(_ context.Context, c action.Call) (action.Answer, error) {

@@ -127,6 +127,55 @@ func (c *Catalog) read(name string) (wire.AgentDef, bool, error) {
 	return d, true, nil
 }
 
+// Apply puts the env of all agents and of the shared agent name on a launch, with its account and its mode. A secret
+// goes as a reference. The agent wins on the same env key. key and title fill the placeholders.
+func (c *Catalog) Apply(r *wire.LaunchRequest, name, key, title string) error {
+	values := envValues(key, key, title)
+	all, _, err := c.read(wire.AllAgents)
+	if err != nil {
+		return err
+	}
+	d, _, err := c.read(name)
+	if err != nil {
+		return err
+	}
+	addEnv(r, wire.AllAgents, all.Env, values)
+	addEnv(r, name, d.Env, values)
+	r.DefinedAccount, r.Mode = d.Account, string(d.Mode)
+	return nil
+}
+
+func envValues(name, key, title string) map[string]string {
+	return map[string]string{"name": name, "KEY": key, "key": strings.ToLower(key), "title": title}
+}
+
+// addEnv puts the rows of an agent on a launch: the plain rows with the placeholders filled, and the refs of the
+// secrets. A row wins over an earlier row with the same key.
+func addEnv(r *wire.LaunchRequest, agent string, rows []wire.AgentEnvVar, values map[string]string) {
+	for _, v := range rows {
+		switch {
+		case v.Secret:
+			if r.EnvSecrets == nil {
+				r.EnvSecrets = map[string]wire.AgentSecretRef{}
+			}
+			delete(r.Env, v.Key)
+			r.EnvSecrets[v.Key] = wire.AgentSecretRef{Agent: agent, Scope: wire.AgentSecretShared}
+		case v.Value != nil:
+			if r.Env == nil {
+				r.Env = map[string]string{}
+			}
+			delete(r.EnvSecrets, v.Key)
+			r.Env[v.Key] = placeholder.ReplaceAllStringFunc(*v.Value, func(m string) string {
+				p := placeholder.FindStringSubmatch(m)
+				if val, ok := values[p[2]]; ok && p[1] == "" {
+					return val
+				}
+				return m
+			})
+		}
+	}
+}
+
 // used gives the start keys of the live sessions of each agent name.
 func (c *Catalog) used() map[string][]string {
 	out := map[string][]string{}

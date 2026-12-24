@@ -83,7 +83,7 @@ func (p *People) get(ctx context.Context, c action.Call) (action.Answer, error) 
 
 // of gives the people of one project, or of all projects for "". A source that fails leaves its people out.
 func (p *People) of(ctx context.Context, project string) ([]wire.PersonDetail, error) {
-	all, err := p.b.projects()
+	all, err := p.b.Projects()
 	if err != nil {
 		return nil, err
 	}

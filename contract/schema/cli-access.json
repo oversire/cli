@@ -180,11 +180,6 @@
       "kind": "change"
     },
     {
-      "cli": "allowed",
-      "id": "intake.triageAll",
-      "kind": "change"
-    },
-    {
       "cli": "excluded",
       "id": "machine.installHooks",
       "kind": "settings",

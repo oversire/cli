@@ -23,7 +23,7 @@ type EpicHit struct {
 func (b *Board) Epic(text, project string) (EpicHit, error) {
 	var pool []Snap
 	if project == "" {
-		all, err := b.projects()
+		all, err := b.Projects()
 		if err != nil {
 			return EpicHit{}, err
 		}
@@ -113,7 +113,7 @@ func epicSlot(e provider.Epic) string { return e.Project.Account.ID + "/" + e.Pr
 // 6 characters and grows until no other epic of any project has it.
 func (b *Board) shortIDs() map[string]string {
 	const length = 6
-	projects, err := b.projects()
+	projects, err := b.Projects()
 	if err != nil {
 		b.o.Log.Warn("work: epics", "err", err)
 	}
@@ -274,7 +274,7 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 	}
 	var projects []Snap
 	if in.Project == "" {
-		all, err := r.b.projects()
+		all, err := r.b.Projects()
 		if err != nil {
 			return action.Answer{}, err
 		}
@@ -396,7 +396,7 @@ func (r *EpicReads) scope(ctx context.Context, c action.Call) (action.Answer, er
 		return answer(hit.Project, PlanScope{Epic: &hit.Epic}, hit.ShortID)
 	}
 	// A key that names an epic (a Jira key) is that epic.
-	projects, err := r.b.projects()
+	projects, err := r.b.Projects()
 	if err != nil {
 		return action.Answer{}, err
 	}
