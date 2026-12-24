@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,6 +23,7 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
 	hubURL := fs.String("hub", "", "the hub URL, for example https://hub.example.com")
 	name := fs.String("name", "", "the name of this machine in the console (default: the host name)")
+	account := fs.Bool("account", false, "take a runner code from the cloud account of the home machine")
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -32,10 +35,20 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 		positional = append(positional, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(positional) != 1 {
-		return &exitError{2, errors.New("usage: oversire hub pair <code>|- [--hub URL] [--name NAME]")}
+	var code string
+	switch {
+	case *account && len(positional) == 0:
+		var from string
+		var err error
+		if code, from, err = c.accountCode(ctx); err != nil {
+			return err
+		}
+		*hubURL = cmp.Or(*hubURL, from) // the code is of this hub
+	case !*account && len(positional) == 1:
+		code = positional[0]
+	default:
+		return &exitError{2, errors.New("usage: oversire hub pair <code>|-|--account [--hub URL] [--name NAME]")}
 	}
-	code := positional[0]
 	if code == "-" {
 		line, err := bufio.NewReader(c.in).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -108,6 +121,22 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 	return nil
 }
 
+// accountCode gets a runner code from the cloud account, and the hub of that account.
+func (c *cli) accountCode(ctx context.Context) (code, hubURL string, err error) {
+	res, err := c.callApp(ctx, c.newAppFlags("hub pair"), "cloud.runnerCode", map[string]any{})
+	if err != nil {
+		return "", "", err
+	}
+	if res.Status != wire.AppCallOK {
+		return "", "", &exitError{1, errors.New(res.Summary)}
+	}
+	var d struct{ Code, Hub string }
+	if err := json.Unmarshal(res.Data, &d); err != nil {
+		return "", "", fmt.Errorf("The answer is not valid: %w", err)
+	}
+	return d.Code, d.Hub, nil
+}
+
 // handReporter gives a reporter credential to the running daemon. The daemon reads it from the config.
 // When no daemon answers, it restarts the service.
 func (c *cli) handReporter(ctx context.Context, cfg config.Config, l wire.AlertsLink) error {
@@ -167,6 +196,7 @@ func (h hubCredentials) Save(ctx context.Context, hub string, r wire.PairResult)
 // hubHelp is the part of the main usage text for hub.
 const hubHelp = `  oversire hub pair <code> [--hub URL] [--name NAME]   pair with the cloud hub (a runner or a reporter code)
   oversire hub pair - [--hub URL] [--name NAME]        read the code from stdin
+  oversire hub pair --account [--name NAME]            pair as a runner with a code of the cloud account (person only)
 `
 
 func init() {

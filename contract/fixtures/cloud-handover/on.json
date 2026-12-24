@@ -1,0 +1,6 @@
+{
+  "hub": "https://oversire-cloud.example.workers.dev",
+  "device": "0A1B2C3D4E5F6071",
+  "token": "example",
+  "on": true
+}

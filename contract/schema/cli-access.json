@@ -249,29 +249,6 @@
       "kind": "read"
     },
     {
-      "cli": "humanOnly",
-      "id": "cloud.login",
-      "kind": "settings",
-      "thisMac": true
-    },
-    {
-      "cli": "humanOnly",
-      "id": "cloud.logout",
-      "kind": "settings",
-      "thisMac": true
-    },
-    {
-      "cli": "humanOnly",
-      "id": "cloud.setEnabled",
-      "kind": "settings",
-      "thisMac": true
-    },
-    {
-      "cli": "allowed",
-      "id": "cloud.status",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "conduct.list",
       "kind": "read",

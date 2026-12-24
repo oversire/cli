@@ -44,7 +44,6 @@ var (
 // no app does not send them to home.
 var ThisMac = map[string]bool{
 	"app.loginItem": true, "app.setLoginItem": true,
-	"cloud.login": true, "cloud.logout": true, "cloud.setEnabled": true,
 	"vendorAccount.add": true, "vendorAccount.remove": true,
 	"vendor.install": true, "vendor.remove": true,
 }
