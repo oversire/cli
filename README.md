@@ -80,10 +80,77 @@ The daemon keeps the shared Arbor hub of the machine and gives its addresses to 
 
 The daemon serves the web app under `/ui/`, and `/` goes there. On this machine the address is `http://127.0.0.1:7690/ui/`.
 
-- A browser has no access to `/v1` until the sign-in of OVERSIRE-1193. The app shows "This browser has no access".
+- A browser on another machine pairs one time over Tailscale. See "Browser access".
 - The source is in `web/`. To put the app in a local binary, run `cd web && npm ci && npm run build` before `go build`. Without a build, `/ui/` tells how to make one. `go build` and `go test` need no Node.
-- To work on the app, start a test daemon (`OVERSIRE_DAEMON_HOME`, its own port). Then run `cd web && OVERSIRE_DEV_DAEMON=http://127.0.0.1:<port> npm run dev` and open `http://localhost:5173/ui/`. The development proxy removes the browser headers of the calls of the dev page. Thus the daemon treats them as calls of a local client. Do not use the installed service.
+- To work on the app, start a test daemon (`OVERSIRE_DAEMON_HOME`, its own port). Then run `cd web && OVERSIRE_DEV_DAEMON=http://127.0.0.1:<port> npm run dev` and open `http://localhost:5173/ui/`. The development proxy gives the origin of the daemon to the calls of the dev page. Thus the daemon treats them as calls of its own page. Do not use the installed service.
 - Node is pinned in `mise.toml`. `web/AGENTS.md` is the contract for the pages.
+
+## Browser access
+
+A browser on the home machine (loopback) needs no sign-in and has all rights. A browser on another machine reaches the home over Tailscale. It pairs one time, and then it has its own session.
+
+### Pair a browser
+
+1. On the home machine, run `oversire web pair`. It shows 6 digits, an address and the end time.
+2. Open the address in the browser. Type the 6 digits.
+3. Choose "Full access" or "Read and answer".
+
+One code is open at a time, and a new code replaces it. A code works one time, for 5 minutes. 5 wrong codes end it. One address can try 5 codes each minute.
+
+| Command | What it does |
+|---|---|
+| `oversire web pair [--json]` | Make a pairing code. It runs only on the home. |
+| `oversire web ls [--json]` | List the paired browsers, their access and their last use. |
+| `oversire web access ID full\|answer` | Change the access of a browser. |
+| `oversire web https [on\|off] [--json]` | Show or change the HTTPS address. |
+| `oversire group remove ID` | Remove a browser. Its session ends and its sockets close at once. |
+
+Only a person makes a code, changes an access or changes the HTTPS address. An agent gets a refusal.
+
+A session works only on the home. It ends after 90 days with no use. When the home moves, the old home answers with a link to the new home, and the browser pairs again there. `group rotate` does not end a browser session.
+
+### The two levels
+
+| | Full access | Read and answer |
+|---|---|---|
+| Read the pages | Yes | Yes. Not the reads that start an AI job, run a program with a secret, or read the vendors again. |
+| Answer the questions and permissions of agents | Yes | Yes |
+| Each other write | Yes | No: 403 |
+| Session stream | Read and type | Read only |
+| Host-only routes | Read the vendors again, remove a browser, change the access of a browser | None: 404 |
+
+The daemon checks the rights on each route and on each socket. No browser calls the protocol routes of the apps, the daemons and the hub, or `POST /v1/agent-secrets/resolve`: they give 404, also on loopback. The lists are in `server/webrights.go`.
+
+### Rules of a browser request
+
+A `/v1` request is a browser request when it has `Origin`, when `Sec-Fetch-Site` names a page, or when it has the session cookie. It must pass all these rules, else it gets 403:
+
+1. `Host` is a name of the listener. On loopback: `127.0.0.1`, `[::1]` or `localhost` with the port. On Tailscale: a tailnet address, the MagicDNS name or the short name, with the port.
+2. `Origin` is absent, or it is the origin of the `Host`. A WebSocket must have it.
+3. `Sec-Fetch-Site` is absent or `same-origin`.
+4. Each request that is not a WebSocket has the header `X-OverSire-CSRF: 1`. The daemon sends no CORS header, so a page of another origin cannot send it.
+5. A write has `Content-Type: application/json`. A route for images also takes `image/png` and `image/jpeg`.
+
+The loopback listener refuses a request with a header of a proxy (`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`, `Tailscale-User-Login`).
+
+### The session
+
+The session token is not a group credential. It is in a cookie with `HttpOnly`, `SameSite=Strict` and `Path=/v1`: `oversire_<port>`, and `__Secure-oversire_<port>` with `Secure` over HTTPS. A request with `Authorization` ignores the cookie. The home keeps the SHA-256 of each token and its access in `web-sessions.json` (mode 0600). The roster of the group has each browser as a device of kind `web`.
+
+### HTTPS
+
+`oversire web https on` gives `https://<MagicDNS name>:7443/ui/` through `tailscale serve`. **The name of the machine becomes public**: a certificate goes into the public certificate logs. The tailnet must have MagicDNS and HTTPS certificates.
+
+`tailscale serve` sends the requests to a loopback port of the daemon (its port + 2). That port has the rules of the Tailscale listener, not of loopback. It refuses a client address that is not in the tailnet, so Tailscale Funnel gives no access. `on` fails when another program uses port 7443 in `tailscale serve`. `off` closes the port first, closes the browser sockets and then removes the `tailscale serve` entry of the daemon. The HTTP address still works.
+
+### Accepted risks
+
+- A local process has all rights. An agent that drives a browser on the home machine acts as a person.
+- A cookie is not bound to a port. A server on another port of the home host gets it. Such a process has the rights of loopback already. A container is the exception.
+- An artifact link is a right by itself. A "Read and answer" browser can read links, so it can use the writes under `/artifacts/{token}`: share, comment and send comments to a session.
+- On plain HTTP, WireGuard of Tailscale is the only encryption.
+- The home trusts each member daemon fully.
+- Some `GET` routes start a program with a fixed command, for example the model list of an agent CLI. "Read and answer" can start them. They change nothing.
 
 ## Pair with the hub
 
@@ -646,8 +713,8 @@ With the role `serve`, `daemon run` serves the API `/v1` of the local hub. The p
 
 | Listener | Address | Auth |
 |---|---|---|
-| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with an `Origin` header, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). |
-| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, except `GET /v1/whoami` and the join routes. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
+| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with a header of a proxy, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). A request of a web page also has the rules of "Browser access". |
+| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, or the session cookie of a paired browser, except `GET /v1/whoami`, the join routes and `/v1/web/session` and `/v1/web/pair`. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
 
 Each route has one of four access modes:
 
@@ -720,7 +787,7 @@ The machines of one user form a group. Each member keeps the roster and the grou
 
 Each member writes its CLI version into its own roster entry (`version`). The app compares the versions of the members.
 
-The roster has the devices of kind `daemon`, `app` and `cli`. A join request with another kind gets 400. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
+The roster has the devices of kind `daemon`, `app`, `cli` and `web` (a paired browser, see "Browser access"). A join request gets 400 for `web` and for each unknown kind. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
 
 Each machine of the group has one role. The home is the machine that `home` of the roster names. A worker is another member: a machine with a daemon. A client is a machine with an app or a CLI and no daemon. `oversire group show` prints the role of each machine.
 
@@ -733,7 +800,7 @@ A merge of two rosters takes `name` and `cloud` from the side with the higher `v
 | `POST /v1/group/recover-home` | Host only | Body `{from, force}`. A WORKER (a member that is not the home) makes itself the home in place of `from`, the home that is lost. The guards, in order: this daemon is a member and is not the home; the group has no cloud (409 `A group with a cloud recovers through the hub.`); `from` is the home; no address of the old home answers `GET /v1/whoami` in 5 s (409 `<from> answers. Use Make home on <from>.`); the `lastSeen` of the old home in the roster of this daemon is 15 min ago or more, or `force` is true (409 with the time that is left). Each 409 changes nothing and has `error` and `home`. Then the takers run with a limit of 20 s. The old home does not answer, so each taker gives `offline` and the apps push their stores. Then `homeEpoch` goes up. The answer is `{ok, records, silentSeconds}`. `records` is 0. The move writes one `group.home_recovered` row (id `group:<groupId>:recovered:<ms>`) with `from`, `to`, `silentSeconds`, `forced` and `records`. |
 | `POST /v1/group/take-home` | Member | Internal: only the home daemon calls it, before it moves the home. The caller must be a daemon, and its machine must be the home. Each other caller gets 403. The caller copies the store, the events, the ledgers and the test maps of the old home, and answers `{ok, records, offline}`. It does not set the home: the home daemon sets it, so the roster has one writer. |
 
-The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`.
+The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`. A paired browser writes `device.paired` with the kind `web` and its access. A change of its access writes `device.access_changed`.
 
 ### Updates
 
