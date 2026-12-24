@@ -271,6 +271,13 @@ func (b *Book) PutRuns(ctx context.Context, repo string, runs []wire.CIRun) erro
 	return b.write(ctx, w)
 }
 
+// PutSettings writes the settings doc of the daemon.
+func (b *Book) PutSettings(ctx context.Context, body json.RawMessage) error {
+	var w batch
+	w.add(wire.MirrorSettings, homeID, body)
+	return b.write(ctx, w)
+}
+
 // PutChanges adds ended to the list of the doc and drops the entries older than 24 hours.
 func (b *Book) PutChanges(ctx context.Context, repo string, open, ended []provider.ChangeRequest) error {
 	var old PRs

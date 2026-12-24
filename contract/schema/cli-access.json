@@ -1099,12 +1099,6 @@
       "kind": "read"
     },
     {
-      "cli": "excluded",
-      "id": "settings.patch",
-      "kind": "settings",
-      "reason": "member only: a client app sends its settings to the home app"
-    },
-    {
       "cli": "allowed",
       "id": "status.approve",
       "kind": "change"

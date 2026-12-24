@@ -765,7 +765,7 @@ The session book keeps the env keys (not the values) and the defined account of 
 
 ### Actions
 
-The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The table is empty until the items of epic d1397b move the actions from the app.
+The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The items of epic d1397b move the actions of the app to the table.
 
 | Route | Access | What it does |
 |---|---|---|
@@ -780,6 +780,18 @@ A command posts `/v1/actions/{id}` first. After each 404 it sends an app call. A
 |---|---|---|
 | `GET /v1/state-owner` | member, on the home | `StateOwner` `{owner, text?}`. `owner` is `daemon`, `app` or `none`. `oversire status` shows `text`. |
 | `POST /v1/state-owner` | the caller that can hold the lease, no agent | Gives the state to the daemon. 409 while an app holds the lease. |
+
+### Shared settings
+
+The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions` and `engine`. A new file takes the values of the app on this Mac. While the daemon owns the actions, it writes the mirror doc `settings/home` with all sections except `engine`. A section with no value in the file has no hash in the doc. The app of the home then sends its own value.
+
+| Command | What it does |
+|---|---|
+| `oversire settings show [SECTION] [--json]` | Print the values of the sections (`settings.show`). `--json` also gives the hash of each section. |
+| `oversire settings set SECTION KEY=VALUE... [--json]` | Change keys of one section (`settings.set`). KEY is a path, for example `ci.approve`. |
+| `oversire settings patch SECTION --file F\|- [--json]` | Replace one section (`settings.patch`). It refuses when the section changed after it read it. |
+
+An agent may change each section. It may not remove a runbook. Each change writes a `settings.changed` row. `GET /v1/settings` (member) gives the sections of the file with their hashes. A new home copies them with it.
 
 ### App calls
 

@@ -65,6 +65,7 @@ import (
 	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/testmap"
@@ -346,6 +347,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	syncer.WithHomeTaker(mirrors)
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
+	syncer.WithHomeTaker(prefs.book)
 	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -461,7 +464,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
 		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
+	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
+	srv.Handle(prefs.book.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
@@ -470,6 +475,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		OnChange: func(ids []wire.AccountID) {
 			poller.AccountsChanged(ids)
 			handover.Wake()
+			prefs.write(ctx)
 		},
 		AppHere: func() bool { return appOpener.State().CanOpen },
 		Home:    isHome,
@@ -504,6 +510,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		OnCheck: func(id wire.AccountID) {
 			poller.AccountsChanged([]wire.AccountID{id})
 			handover.Wake()
+			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
@@ -513,9 +520,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	hasDocs := func() bool {
-		_, settings := feed.Settings()
 		_, catalog := feed.Catalog()
-		return settings && catalog
+		return prefs.book.Usable() && catalog
 	}
 	cloudHints := &homeHints{c: c,
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
@@ -523,12 +529,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		changed: func() { poller.PlanChanged() },
 	}
 	plan := func() poll.Plan {
-		settings, ok := feed.Settings()
-		catalog, has := feed.Catalog()
-		if !ok || !has {
+		catalog, ok := feed.Catalog()
+		if !ok || !prefs.book.Usable() {
 			return poll.Plan{}
 		}
-		return docs.PlanOf(settings, catalog, nil, cloudHints.Hooked)
+		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
@@ -579,6 +584,20 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		},
 	})
+	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
+	keeper.WithStart(prefs.write)
+	planMoved := func() {
+		poller.PlanChanged()
+		handover.Wake()
+		select {
+		case planChanged <- struct{}{}:
+		default:
+		}
+	}
+	prefs.book.Watch(func([]settings.Section) {
+		prefs.write(ctx)
+		planMoved()
+	})
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
 	srv.Handle(poll.NewRoutes(poller, handover, ciFwd).Routes()...)
@@ -586,13 +605,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return srv.HasCaller(src.Match)
 	}, handover.AppReads, keeper.Owns, func(m any) {
 		feedChanged(m)
-		// A new settings or catalog doc changes the plan.
-		poller.PlanChanged()
-		handover.Wake()
-		select {
-		case planChanged <- struct{}{}:
-		default:
-		}
+		// Only the app with the lease puts docs. A new catalog doc changes the plan.
+		prefs.importDoc()
+		planMoved()
 	}).Routes()...)
 	appCalls.Local = localCallers{
 		acts,

@@ -196,4 +196,14 @@ func TestVendorDataEndToEnd(t *testing.T) {
 	if must("GET", "/v1/mirror", nil, &head); head.Head != was {
 		t.Fatal("a doc came after the docs of the app", was, head.Head)
 	}
+	// The old app writes its settings, quits and gives its state: the daemon writes the settings doc with its values.
+	put(doc(wire.MirrorSettings, "home", `{"repos":["o/r"],"runsPerRepo":25}`))
+	if code, text := call("DELETE", "/v1/leases/automations?holder=app-1", nil, nil); code != http.StatusNoContent {
+		t.Fatal(code, text)
+	}
+	must("POST", "/v1/state-owner", nil, nil)
+	until("settings doc of the daemon", func() bool {
+		text := docsNow()
+		return strings.Contains(text, `"hashes"`) && strings.Contains(text, `"runsPerRepo":25`)
+	})
 }

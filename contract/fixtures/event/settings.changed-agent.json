@@ -1,0 +1,14 @@
+{
+  "seq": 3201,
+  "id": "settings:mbp:-:agents:1798000000000000000",
+  "at": "2026-12-23T10:00:00Z",
+  "seenAt": "2026-12-23T10:00:00Z",
+  "kind": "settings.changed",
+  "machine": "mbp",
+  "actorType": "agent",
+  "actor": "claude s-1",
+  "onBehalf": "ada@example.com",
+  "via": "cli",
+  "summary": "Agents settings changed from mbp",
+  "payload": { "section": "agents", "keys": ["ci"], "from": "mbp" }
+}
