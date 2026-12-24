@@ -3,6 +3,7 @@ package groom
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
@@ -30,7 +31,8 @@ func (g *Groom) Actions() []action.Spec {
 			Help: "Puts back the items that the last Groom of a project changed. The Groom comments stay. Returns {undone, left, failed}.",
 			Args: []action.Arg{project(true)}},
 		{ID: "groom.last", Title: "Last Groom", Kind: action.Read, Command: "groom last", Run: g.last,
-			Help: "Gives the projects with a Groom to undo. With a project, it also gives the items that changed after its Groom.",
+			Help: "Gives the projects with a Groom to undo or with a review that waits. With a project, it also gives the items " +
+				"that changed after its Groom.",
 			Args: []action.Arg{project(false)}},
 	}
 }
@@ -99,12 +101,18 @@ func (g *Groom) last(ctx context.Context, c action.Call) (action.Answer, error) 
 	if err != nil {
 		return action.Answer{}, err
 	}
-	summary := fmt.Sprintf("%d projects have a Groom to undo.", len(list))
+	undo := slices.DeleteFunc(slices.Clone(list), func(l Last) bool { return l.At.IsZero() })
+	summary := fmt.Sprintf("%d projects have a Groom to undo.", len(undo))
 	switch {
-	case len(list) == 0:
+	case len(undo) == 0:
 		summary = "No Groom to undo."
-	case len(list) == 1:
-		summary = list[0].Project + " has a Groom to undo."
+	case len(undo) == 1:
+		summary = undo[0].Project + " has a Groom to undo."
+	}
+	for _, l := range list {
+		if !l.Review.IsZero() {
+			summary += " " + l.Project + " has a review that waits."
+		}
 	}
 	return action.Answer{Summary: summary, Data: list}, nil
 }

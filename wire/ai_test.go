@@ -8,4 +8,6 @@ func TestAIFixtures(t *testing.T) {
 	roundTrip[AIUsage](t, "ai-usage")
 	roundTrip[AIKeySet](t, "ai-key-set")
 	roundTrip[AIOutput](t, "ai-output")
+	roundTrip[GroomResult](t, "groom-result")
+	roundTrip[GroomReview](t, "groom-review")
 }

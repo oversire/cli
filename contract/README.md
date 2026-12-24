@@ -17,7 +17,7 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `memory.json`: `MemoryEntry`, `MemoryDraft`.
   - `billing.json`: `UsageRow`, `LedgerEntry`, `BillingState`. Money is an integer in micro-USD.
   - `ai-endpoint.json`: `AIEndpoint`, `AIRoute`.
-  - `groom.json`: `GroomResult`, `GroomProposal`. The result block of a Groom session. Only the app reads it.
+  - `groom.json`: `GroomResult`, `GroomProposal`, `GroomReview`. The result block of a Groom session, and the review record of a run. The daemon writes them and the app reads them.
   - `verify-run.json`: `VerifyRun`, `VerifyStall`, `VerifyRequest`, `VerifyRunAnswer`, `VerifyRunsPage`, `VerifyLog`, `VerifyLoad`, `VerifyMachineSettings`, `VerifyPlace`, `VerifyPlacement`, `VerifyPlacementFrame`, `VerifyClaim`, `VerifyClaimAnswer`, `VerifyRemote`, `VerifyRepoSettings`, `VerifyJobCover`, `VerifyPushCheckAnswer`, `VerifyStatus`, `VerifyStatusesPage`, `VerifyFrame`. The Verify broker and the ledger on the group home.
   - `test-map.json`: `TestMap`, `TestMapSuite`, `TestMapUnit`, `TestMapRule`, `TestMapProposal`, `TestMapRevision`. The test map of a repo.
   - `verify-finding.json`: `VerifyFinding`, `VerifyEvidence`, `VerifyFindingPatch`, `VerifyFindingsPage`, `VerifyFindingFrame`. The findings of the Verify detectors.

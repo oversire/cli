@@ -23,33 +23,18 @@ import (
 // grace is the time between a write and the updated date of the tracker. A later change is a change of the user.
 const grace = 2 * time.Minute
 
+// reviewKind is the kind of the review records in ai-outputs.
+const reviewKind = "groom-review"
+
 // errNoJournal stops a write: with no old values there is no Undo.
 var errNoJournal = errors.New("OverSire cannot save the old values. Nothing changed.")
-
-// Line is one line of a Groom review (GroomProposal of groom.json).
-type Line struct {
-	Kind     string   `json:"kind"`
-	Keys     []string `json:"keys"`
-	Keep     string   `json:"keep"`
-	Parent   string   `json:"parent"`
-	Relation *struct {
-		Kind string `json:"kind"`
-		Key  string `json:"key"`
-	} `json:"relation"`
-	Reason      string   `json:"reason"`
-	Evidence    []string `json:"evidence"`
-	Description string   `json:"description"`
-}
-
-// id is the id of the line in the app.
-func (l Line) id() string { return l.Kind + ":" + strings.Join(l.Keys, ",") }
 
 var relationKinds = map[string]wire.RelationKind{"blocked_by": wire.RelBlockedBy, "blocks": wire.RelBlocks, "relates_to": wire.RelRelatesTo}
 
 // ApplyRequest is the lines of a review that the user wants to write.
 type ApplyRequest struct {
 	Project string                         `json:"project"`
-	Lines   []Line                         `json:"lines"`
+	Lines   []wire.GroomProposal           `json:"lines"`
 	Intake  map[string]provider.IntakeItem `json:"intake"` // the intake item of each intake key
 	Begin   bool                           `json:"begin"`  // false: the lines of a try again
 	Review  time.Time                      `json:"review"` // the time of the review
@@ -72,8 +57,9 @@ type Undone struct {
 // Last is a Groom to undo.
 type Last struct {
 	Project string    `json:"project"`
-	At      time.Time `json:"at"`
-	Changed []string  `json:"changed"` // the items that changed after it
+	At      time.Time `json:"at,omitzero"`     // zero: no Groom to undo
+	Changed []string  `json:"changed"`         // the items that changed after it
+	Review  time.Time `json:"review,omitzero"` // a review that waits for the user
 }
 
 // Groom writes and undoes the lines of the reviews.
@@ -154,7 +140,7 @@ func (g *Groom) Apply(ctx context.Context, who server.Who, r ApplyRequest) (Outc
 		Intake map[string]provider.IntakeItem `json:"intake"`
 		At     time.Time                      `json:"at"`
 	}
-	g.reviews.Body("groom-review", x.ref.StoreKey(), &review)
+	g.reviews.Body(reviewKind, x.ref.StoreKey(), &review)
 	if r.Intake == nil {
 		r.Intake = review.Intake
 	}
@@ -181,10 +167,10 @@ func (g *Groom) Apply(ctx context.Context, who server.Who, r ApplyRequest) (Outc
 			continue
 		}
 		if err := x.write(ctx, l); err != nil {
-			out.Failed[l.id()] = err.Error()
+			out.Failed[l.ID()] = err.Error()
 			continue
 		}
-		out.Written = append(out.Written, l.id())
+		out.Written = append(out.Written, l.ID())
 		g.b.Wrote(ctx, x.who, "groom-"+l.Kind, x.row(l), wire.VendorRefresh{})
 	}
 	g.b.Wrote(ctx, x.who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{x.ref}})
@@ -192,7 +178,7 @@ func (g *Groom) Apply(ctx context.Context, who server.Who, r ApplyRequest) (Outc
 }
 
 // row is the groom.applied row of a written line.
-func (x *pass) row(l Line) *wire.EventDraft {
+func (x *pass) row(l wire.GroomProposal) *wire.EventDraft {
 	item := l.Keep
 	if item == "" && len(l.Keys) > 0 {
 		item = l.Keys[0]
@@ -231,7 +217,7 @@ func (x *pass) row(l Line) *wire.EventDraft {
 	return d
 }
 
-func (x *pass) write(ctx context.Context, l Line) error {
+func (x *pass) write(ctx context.Context, l wire.GroomProposal) error {
 	switch l.Kind {
 	case "merge":
 		return x.merge(ctx, l)
@@ -271,7 +257,7 @@ func (x *pass) write(ctx context.Context, l Line) error {
 }
 
 // merge writes the description of the item that stays, and closes the others as its duplicates.
-func (x *pass) merge(ctx context.Context, l Line) error {
+func (x *pass) merge(ctx context.Context, l wire.GroomProposal) error {
 	if l.Keep == "" {
 		return nil
 	}
@@ -724,6 +710,30 @@ func (g *Groom) Last(ctx context.Context, project string) ([]Last, error) {
 			}
 		}
 		out = append(out, last)
+	}
+	return g.waiting(project != "", p, out)
+}
+
+// waiting adds the reviews that wait for the user.
+func (g *Groom) waiting(one bool, p work.Snap, out []Last) ([]Last, error) {
+	projects := []work.Snap{p}
+	if !one {
+		var err error
+		if projects, err = g.b.Projects(); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range projects {
+		var r wire.GroomReview
+		ref := p.Summary.Ref
+		if _, ok := g.reviews.Body(reviewKind, ref.StoreKey(), &r); !ok || r.Result == nil {
+			continue
+		}
+		if n := slices.IndexFunc(out, func(l Last) bool { return l.Project == ref.Key }); n >= 0 {
+			out[n].Review = r.At
+		} else {
+			out = append(out, Last{Project: ref.Key, Changed: []string{}, Review: r.At})
+		}
 	}
 	return out, nil
 }

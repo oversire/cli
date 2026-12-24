@@ -9,15 +9,17 @@ import (
 	"github.com/oversire/cli/groom"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
-	"github.com/oversire/cli/work"
 )
 
-// openGroom makes the Groom writes of the daemon (OVERSIRE-1286). Its journals are in the folder data/groom.
-func (c *cli) openGroom(board *work.Board, oplog *homestore.OpLog, device func() string, data string) *groom.Groom {
+// openGroom makes the Groom writes and runs of the daemon (OVERSIRE-1286). Its journals are in the folder data/groom.
+// It sets the reviews and the files of o.
+func (c *cli) openGroom(o groom.RunOptions, oplog *homestore.OpLog, device func() string, data string) (*groom.Groom, *groom.Runs) {
 	app := ""
 	if config.Home() == "" {
 		app = filepath.Dir(c.paths.Dir)
 	}
 	journal := groom.NewJournal(filepath.Join(data, "groom"), homestore.NewAdopter(app, filepath.Join(data, "adopted.json")), time.Now)
-	return groom.New(board, journal, ai.NewOutputs(homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now))
+	o.Reviews = ai.NewOutputs(homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device), time.Now)
+	o.Files, o.Now = filepath.Join(data, "files"), time.Now
+	return groom.New(o.Board, journal, o.Reviews), groom.NewRuns(o)
 }

@@ -146,6 +146,8 @@ func (r *rows) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, er
 
 func device() string { return "mbp" }
 
+var person = server.Who{Type: wire.ActorHuman}
+
 const block = "OverSire block ▾ (OverSire updates this part)\nAgent: claude\nOverSire block ▴"
 
 // rig is the project FAKE: FAKE-1 is done, FAKE-2 and FAKE-3 are open, FAKE-4 and FAKE-6 are in the intake.
@@ -165,6 +167,8 @@ type rig struct {
 	acts     *action.Book
 	now      time.Time
 	reads    int
+	oplog    *store.OpLog
+	settings *settings.Book
 }
 
 func newRig(t *testing.T) *rig {
@@ -205,12 +209,14 @@ func newRig(t *testing.T) *rig {
 	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
 	r.must(err)
 	t.Cleanup(func() { oplog.Close() })
+	r.oplog = oplog
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	r.must(err)
+	r.settings = set
 	clock := func() time.Time { return r.now }
 	r.docs = docs.New(docs.Config{Store: m})
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
-	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: set, Rows: r.writer, Machine: device, Now: clock,
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: set, Rows: r.writer, Store: oplog, Machine: device, Now: clock,
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
@@ -239,6 +245,11 @@ func (r *rig) create(title, body, parent string) wire.ItemRef {
 	r.must(err)
 	r.keep(ref)
 	return ref
+}
+
+func (r *rig) put(collection, id string, v any) {
+	r.t.Helper()
+	r.must(store.NewCollection[any](r.oplog, collection, device).Put(id, v))
 }
 
 // publish writes the snapshot of the project, as a poll does.

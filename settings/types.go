@@ -65,6 +65,8 @@ type AgentsSettings struct {
 	EnhanceVague  bool   `json:"enhanceVague"`
 	IntakePrompt  string `json:"intakePrompt"`
 	IntakeScratch bool   `json:"intakeScratch"`
+	// Groom (OVERSIRE-1286).
+	GroomPrompt string `json:"groomPrompt"`
 	// The work queue (OVERSIRE-1273).
 	Slots      map[string]int `json:"slots"` // by project store key
 	StartLabel string         `json:"startLabel"`

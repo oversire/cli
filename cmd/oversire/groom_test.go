@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/mirror"
@@ -16,7 +17,9 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -29,6 +32,17 @@ func (v oneTracker) Provider(context.Context, wire.AccountID) (provider.Provider
 	return v.p, nil
 }
 func (oneTracker) Name(string) string { return "Fake" }
+
+// Send makes the launcher of the step test a launcher of Groom.
+func (*bookLauncher) Send(context.Context, string, runtime.Order, wire.SendPayload) error { return nil }
+
+type groomRuntimes struct{ onePicker }
+
+func (groomRuntimes) Get(string) (runtime.Runtime, bool) { return nil, false }
+
+type noQuestions struct{}
+
+func (noQuestions) Open() []wire.DaemonQuestion { return nil }
 
 // The commands run on the Groom of a real daemon.
 func TestGroomCommands(t *testing.T) {
@@ -51,7 +65,11 @@ func TestGroomCommands(t *testing.T) {
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
 	book := docs.New(docs.Config{Store: m})
-	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Machine: func() string { return "mbp" },
+	must(set.EditProject(ctx, server.Who{Type: wire.ActorHuman}, "FAKE", func(project, _ map[string]any) ([]string, error) {
+		project["orcaRoot"] = dir
+		return []string{"orcaRoot"}, nil
+	}))
+	board := work.NewBoard(work.Options{Docs: book, Vendors: oneTracker{f}, Settings: set, Store: oplog, Machine: func() string { return "mbp" },
 		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return wire.VendorRefreshAnswer{}, nil
 		}})
@@ -63,9 +81,17 @@ func TestGroomCommands(t *testing.T) {
 	must(err)
 	must(book.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Intake: []provider.IntakeItem{}, FetchedAt: now}, nil))
 	journal := groom.NewJournal(filepath.Join(dir, "groom"), store.NewAdopter("", ""), func() time.Time { return now })
-	grooms := groom.New(board, journal, ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now))
+	reviews := ai.NewOutputs(store.NewCollection[wire.AIOutput](oplog, "ai-outputs", func() string { return "mbp" }), time.Now)
+	grooms := groom.New(board, journal, reviews)
+	held := sessions.NewBook("mbp", "", nil, nil)
+	launcher := &bookLauncher{book: held}
+	runs := groom.NewRuns(groom.RunOptions{Board: board, Settings: set, Launch: launcher, Runtimes: groomRuntimes{},
+		Agents: agents.NewCatalog(oplog, nil, nil, func() string { return "mbp" }, nil), Sessions: held, Questions: noQuestions{},
+		Reviews: reviews, Files: filepath.Join(dir, "files"), Busy: func(context.Context, string) bool { return false },
+		Owns: func() bool { return true }, Now: time.Now, Log: c.log})
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(grooms.Actions()...)
+	acts.Add(runs.Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 
 	// The Groom page applies one line. Later the user changes the item.
@@ -82,17 +108,29 @@ func TestGroomCommands(t *testing.T) {
 	}
 	must(f.Update(ctx, ref, wire.ItemPatch{Title: &title}))
 
+	// The agent of the start ends its turn with a result.
+	end := func() {
+		done, rt, text := wire.PhaseDone, wire.RuntimeOversire, "```oversire-result\n{\"proposals\":[]}\n```"
+		held.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceWire, Runtime: &rt, State: &done, LastMessage: &text})
+		runs.Check(ctx)
+	}
 	at := now.Local().Format("2006-01-02 15:04")
 	for _, tc := range []struct{ args, out string }{
 		{"last", "FAKE has a Groom to undo.\nFAKE: " + at + "\n"},
 		{"last fake", "FAKE has a Groom to undo.\nFAKE: " + at + "\nChanged after Groom: FAKE-2\n"},
 		{"undo fake", "Undo put back 0 items in FAKE.\nChanged after Groom, so not put back: FAKE-2\n"},
 		{"last", "No Groom to undo.\n"},
+		{"start fake --no-stale", "Groom starts for FAKE. It reads "},
+		{"last", "No Groom to undo. FAKE has a review that waits.\nFAKE: a review waits ("},
+		{"ask-again fake", "Groom of FAKE checks its lines again."},
 		{"undo FAKE", "No Groom to undo in FAKE."},
 		{"", "oversire groom undo <PROJECT>"},
 		{"undo", "give --project"},
 		{"frob", `unknown groom command "frob"`},
 	} {
+		if strings.HasPrefix(tc.out, "No Groom to undo. FAKE has a review") {
+			end()
+		}
 		out.Reset()
 		got := ""
 		if err := c.dispatch(ctx, append([]string{"groom"}, strings.Fields(tc.args)...)); err != nil {

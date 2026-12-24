@@ -1,0 +1,11 @@
+{
+  "keys": ["FAKE-2"],
+  "intake": {},
+  "open": 1,
+  "scope": "all",
+  "skipped": [],
+  "rounds": 2,
+  "worked": 420,
+  "at": "2026-12-24T11:00:00Z",
+  "state": "running"
+}
