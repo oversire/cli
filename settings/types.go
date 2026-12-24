@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/oversire/cli/poll"
@@ -33,11 +34,20 @@ type ProjectsSettings struct {
 	Settings        map[string]ProjectSettings `json:"settings"` // by upper-case project identifier
 	Picked          []string                   `json:"picked"`   // as account/project id, the first wins a key
 	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
+	Orca            OrcaSettings               `json:"orca"`
+	Runtime         RuntimeSettings            `json:"runtime"`
 }
 
-// ProjectSettings is one entry of projects.settings.
-type ProjectSettings struct {
-	Categories poll.Categories `json:"categories"`
+// OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.
+type OrcaSettings struct {
+	Roots map[string]string `json:"roots"`
+}
+
+// RuntimeSettings holds the agents of the runtime settings that the daemon reads.
+type RuntimeSettings struct {
+	Agent    string                     `json:"agent"` // the default agent
+	Commands map[string]string          `json:"commands"`
+	Profiles map[string]json.RawMessage `json:"profiles"`
 }
 
 type AgentsSettings struct {

@@ -608,6 +608,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return err
 	})
 	acts.Add(cat.Actions()...)
+	acts.Add(settings.NewProjectActions(prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg)).Actions()...)
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)
 		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
@@ -675,6 +676,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
+		Home:     func() string { _, home := store.Info(); return home },
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
 		Sessions: book, Sender: asker, Comments: artComments})
@@ -683,6 +685,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
+	prefs.shareTargets(artifactSvc, syncer)
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())

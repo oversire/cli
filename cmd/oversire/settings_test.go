@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/artifact"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
@@ -56,5 +59,51 @@ func TestSettingsCommand(t *testing.T) {
 		map[string]any{"section": "ci", "value": map[string]any{}, "baseHash": "old"})
 	if err != nil || res.Status != wire.AppCallFailed || string(res.Data) != `{"conflict":true}` {
 		t.Errorf("stale hash: %+v %v", res, err)
+	}
+}
+
+// With no app, the daemon changes the links of a project, and the artifact service of the home takes its target from
+// the settings.
+func TestProjectSettingsOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	dir := t.TempDir()
+	book, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(settings.NewProjectActions(book, settings.ProjectSources{
+		Projects: func() []provider.Project { return []provider.Project{{Identifier: "ACME", Ref: wire.ProjectRef{ID: "p1"}}} },
+		Accounts: func() []wire.AgentAccountDef { return nil },
+	}).Actions()...)
+	appDaemon(t, c, acts.Routes()...)
+
+	comments, err := artifact.OpenCommentStore(dir, nil, func(artifact.CommentChange) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = comments.Close() })
+	host, drafts, err := artifact.NewHost(dir, artifact.HostParts{Comments: comments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := artifact.NewService(artifact.Deps{Root: dir, Machine: "mbp", Store: drafts, Host: host, Comments: comments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := group.NewStore(filepath.Join(dir, "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	(&homeSettings{c: c, book: book}).shareTargets(svc, group.NewSyncer(store, nil, nil))
+
+	if err := c.dispatch(context.Background(), []string{"project", "links", "--project", "ACME", "--add", "acme/app"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "GitHub: acme/app") {
+		t.Error(out.String())
+	}
+	if err := c.dispatch(context.Background(), []string{"project", "artifacts", "ACME", "--to", "claude:btd"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Targets().Projects["ACME"]; got != "claude:btd" {
+		t.Errorf("target %q", got)
 	}
 }

@@ -9,11 +9,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("project.artifacts", "project artifacts")
-	coverAction("project.setArtifacts", "project artifacts")
-}
-
 func artifactsAnswer(call wire.AppCall) wire.AppCallResult {
 	target := "claude:btd"
 	b, _ := json.Marshal(map[string]any{"project": "ACME", "target": target, "label": "Claude · BTD"})

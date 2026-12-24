@@ -50,8 +50,10 @@ type BatchSink interface {
 
 // Deps are the parts that the daemon gives to the artifact service.
 type Deps struct {
-	Root     string
-	Machine  string
+	Root    string
+	Machine string
+	// Home gives the machine name of the home. Only its daemon sets the targets. Nil: no daemon does.
+	Home     func() string
 	Store    *DraftStore
 	Host     *artifacts.Host
 	Web      func() string
@@ -96,6 +98,7 @@ type Service struct {
 	now      func() time.Time
 	max      int64
 
+	home        func() string
 	book        *Book
 	shares      *ShareBook
 	targetsPath string
@@ -156,8 +159,11 @@ func NewService(d Deps) (*Service, error) {
 	if d.Shares == nil {
 		d.Shares = &ShareBook{now: d.Clock}
 	}
+	if d.Home == nil {
+		d.Home = func() string { return "" }
+	}
 	s := &Service{
-		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
+		root: d.Root, machine: d.Machine, home: d.Home, store: d.Store, host: d.Host, web: d.Web, app: d.App,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
@@ -651,14 +657,14 @@ func (s *Service) Publish(ctx context.Context, ref, agent string) (wire.Artifact
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: latest, Next: next}, nil
 }
 
-// Targets gives the project targets that the app pushed.
+// Targets gives the project targets.
 func (s *Service) Targets() wire.ArtifactTargets {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.targets
 }
 
-// SetTargets keeps the project targets that the app pushed.
+// SetTargets keeps the project targets: of the settings on the home, else what the home or an app pushed.
 func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 	if t.Projects == nil {
 		t.Projects = map[string]string{}

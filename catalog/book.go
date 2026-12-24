@@ -413,6 +413,14 @@ func (b *Book) tracked(s settings.ProjectsSettings, trackers []wire.AccountID) [
 	})
 }
 
+// Tracked gives the tracked projects.
+func (b *Book) Tracked() []provider.Project {
+	s, trackers := b.o.Settings.Now().Projects, b.trackers("")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tracked(s, trackers)
+}
+
 // workspaces gives one entry for each tracker account id, with the open projects. The caller holds mu.
 func (b *Book) workspaces(trackers []wire.AccountID) []docWorkspace {
 	out := []docWorkspace{}
