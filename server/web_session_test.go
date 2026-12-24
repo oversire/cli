@@ -77,7 +77,13 @@ func newHome(t *testing.T) *home {
 	t.Helper()
 	h := &home{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), dir: t.TempDir()}
 	clock := func() time.Time { return h.now }
-	h.store = group.NewStore(filepath.Join(h.dir, "group.json"), memSecrets{}, clock, nil)
+	// The store calls back while it holds its lock, as in the daemon.
+	var sessions *websession.Sessions
+	h.store = group.NewStore(filepath.Join(h.dir, "group.json"), memSecrets{}, clock, func() {
+		if sessions != nil {
+			sessions.GroupChanged()
+		}
+	})
 	if err := h.store.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Addrs: []string{"100.64.0.1"}, Port: 7690}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +95,11 @@ func newHome(t *testing.T) *home {
 	srv := server.NewServer(config.ServeConfig{Port: 7690}, info, h.store, nil, nil, nil)
 	srv.Log = slog.New(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	srv.Names = func() []string { return []string{"mbp.tail1.ts.net", "mbp"} }
-	sessions := websession.New(filepath.Join(h.dir, "web-sessions.json"), struct {
+	sessions = websession.New(filepath.Join(h.dir, "web-sessions.json"), struct {
 		*group.Store
 		*group.Joins
 		*group.Syncer
-	}{h.store, joins, syncer}, srv.Drop, clock)
+	}{h.store, joins, syncer}, srv, clock)
 	srv.Browsers = sessions
 	h.srv = srv
 	ctx, cancel := context.WithCancel(context.Background())
@@ -598,10 +604,7 @@ func TestRevokeClosesSockets(t *testing.T) {
 		{"access-change", func(h *home, b browser) {
 			h.want(h.send(loopHost, http.MethodPut, "/v1/web/devices/"+b.id, `{"access":"answer"}`), http.StatusOK)
 		}},
-		{"home-moved", func(h *home, _ browser) {
-			h.moveHome()
-			h.srv.DropBrowsers()
-		}},
+		{"home-moved", func(h *home, _ browser) { h.moveHome() }},
 		{"drop-before-hold", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -610,8 +613,11 @@ func TestRevokeClosesSockets(t *testing.T) {
 			// GET /v1/held holds a socket, as the session stream does.
 			h.srv.Handle(server.Route{Pattern: "GET /v1/held", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
 				c, _ := server.CallerFrom(r.Context())
-				if r.URL.RawQuery == "drop" {
-					h.srv.Drop(c.DeviceID) // a revoke between the credential check and the socket
+				switch r.URL.RawQuery { // between the credential check and the socket
+				case "drop":
+					h.srv.Drop(c.DeviceID)
+				case "moved":
+					h.srv.DropBrowsers()
 				}
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
@@ -631,12 +637,13 @@ func TestRevokeClosesSockets(t *testing.T) {
 			t.Cleanup(ts.Close)
 
 			if tc.end == nil {
-				for _, path := range []string{"/v1/held?drop", "/v1/connect"} {
+				for _, path := range []string{"/v1/held?drop", "/v1/held?moved", "/v1/connect"} {
 					if path == "/v1/connect" {
 						h.srv.Drop(one.id) // a later request has a new check: it is not stale
+						h.srv.DropBrowsers()
 					}
 					ok, code := alive(t, h.socket(ts.URL, path, one.token))
-					if stale := path == "/v1/held?drop"; ok == stale || stale && code != server.CloseRevoked {
+					if stale := path != "/v1/connect"; ok == stale || stale && code != server.CloseRevoked {
 						t.Fatal(path, ok, code)
 					}
 				}

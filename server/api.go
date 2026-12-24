@@ -40,7 +40,7 @@ type Caller struct {
 	Loopback                      bool
 	Access                        wire.WebAccess // the level of a browser; empty for other callers
 	Addr                          netip.Addr     // the remote address of a tailnet request; zero on loopback
-	drops                         uint64         // the Drop calls before the credential check
+	drops                         uint64         // the Drop and DropBrowsers calls before the credential check
 }
 
 // Trusted is true for loopback, and for an app, a CLI or a browser of the group. These callers skip the allow list.

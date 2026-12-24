@@ -67,7 +67,7 @@ type file struct {
 type Sessions struct {
 	path   string
 	roster Roster
-	drop   func(deviceID string) // closes the sockets of a browser
+	srv    *server.Server // holds the sockets of the browsers
 	now    func() time.Time
 
 	mu      sync.Mutex
@@ -78,8 +78,8 @@ type Sessions struct {
 }
 
 // New reads the sessions of the file path. A file that cannot be read gives no session.
-func New(path string, roster Roster, drop func(deviceID string), now func() time.Time) *Sessions {
-	s := &Sessions{path: path, roster: roster, drop: drop, now: now}
+func New(path string, roster Roster, srv *server.Server, now func() time.Time) *Sessions {
+	s := &Sessions{path: path, roster: roster, srv: srv, now: now}
 	var f file
 	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &f) == nil {
 		s.list = f.Sessions
@@ -91,6 +91,16 @@ func New(path string, roster Roster, drop func(deviceID string), now func() time
 func (s *Sessions) home() bool {
 	_, home := s.roster.Info()
 	return home != "" && home == s.roster.Self().Machine
+}
+
+// GroupChanged closes the sockets of each browser when this machine is not the home. The store calls it while
+// it holds its lock, so the question to the store runs later.
+func (s *Sessions) GroupChanged() {
+	go func() {
+		if !s.home() {
+			s.srv.DropBrowsers()
+		}
+	}()
 }
 
 // Verify gives the browser of a session token. It works only on the home, while the roster has the browser
@@ -231,7 +241,7 @@ func (s *Sessions) SetAccess(id string, a wire.WebAccess, who server.Who) error 
 		return err
 	}
 	s.roster.AccessChanged(d, a, who)
-	s.drop(id)
+	s.srv.Drop(id)
 	return nil
 }
 

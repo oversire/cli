@@ -206,20 +206,19 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var poller *poll.Poller
 	var keeper *lease.Keeper
 	var auto *automation.Runner
-	var store *group.Store
-	store = group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
+	var browsers *websession.Sessions
+	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
 		if keeper != nil {
 			keeper.Wake()
 		}
+		if browsers != nil {
+			browsers.GroupChanged() // a session of a browser works only on the home
+		}
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
-			// A session of a browser works only on the home.
-			if _, home := store.Info(); home != store.Self().Machine {
-				srv.DropBrowsers()
-			}
 		}
 	})
 	store.Log = c.log
@@ -469,11 +468,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
-	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+	browsers = websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
 		*group.Store
 		*group.Joins
 		*group.Syncer
-	}{store, joins, syncer}, func(id string) { srv.Drop(id) }, time.Now)
+	}{store, joins, syncer}, srv, time.Now)
 	srv.Browsers = browsers
 	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
 	srv.Handle(browsers.Routes(srv, https)...)

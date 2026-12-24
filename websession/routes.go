@@ -49,7 +49,7 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 				server.WriteError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			s.drop(c.DeviceID)
+			s.srv.Drop(c.DeviceID)
 			srv.ClearWebCookie(w, r)
 			server.WriteJSON(w, http.StatusOK, ok)
 		}},

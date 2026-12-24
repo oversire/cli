@@ -94,9 +94,10 @@ type Server struct {
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
 
-	held    map[*websocket.Conn]Caller // the sockets of Hold
-	drops   uint64                     // Drop calls
-	dropped map[string]uint64          // device id: the drops value of its last Drop
+	held       map[*websocket.Conn]Caller // the sockets of Hold
+	drops      uint64                     // Drop and DropBrowsers calls
+	dropped    map[string]uint64          // device id: the drops value of its last Drop
+	webDropped uint64                     // the drops value of the last DropBrowsers
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -422,6 +423,8 @@ func (s *Server) Drop(deviceID string) {
 func (s *Server) DropBrowsers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.drops++
+	s.webDropped = s.drops
 	s.closeLocked(func(c Caller) bool { return !c.Loopback && c.IsWeb() })
 }
 
@@ -451,14 +454,15 @@ func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
 	}
 }
 
-// closeStaleLocked closes a new socket when Drop ran for its device after the server checked the credential.
+// closeStaleLocked closes a new socket when Drop or DropBrowsers ran for it after the server checked the
+// credential.
 func (s *Server) closeStaleLocked(c Caller, conn *websocket.Conn) {
-	if !c.Loopback && c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops {
+	if !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops || c.IsWeb() && s.webDropped > c.drops) {
 		go conn.Close(CloseRevoked, "device revoked")
 	}
 }
 
-// dropCount gives the number of Drop calls until now. A request reads it before its credential check.
+// dropCount gives the number of Drop and DropBrowsers calls until now. A request reads it before its credential check.
 func (s *Server) dropCount() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
