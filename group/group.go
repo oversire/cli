@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"slices"
@@ -77,6 +79,7 @@ type Store struct {
 	Log *slog.Logger
 
 	path    string
+	calls   peerClient // of Call
 	secrets Secrets
 	clock   func() time.Time
 	notify  func()
@@ -103,7 +106,9 @@ func NewStore(path string, secrets Secrets, clock func() time.Time, notify func(
 	if notify == nil {
 		notify = func() {}
 	}
-	return &Store{Log: slog.Default(), path: path, secrets: secrets, clock: clock, notify: notify,
+	dial := http.DefaultTransport.(*http.Transport).Clone()
+	dial.DialContext = (&net.Dialer{Timeout: callDial}).DialContext
+	return &Store{Log: slog.Default(), calls: peerClient{&http.Client{Transport: dial}}, path: path, secrets: secrets, clock: clock, notify: notify,
 		revoked: make(chan string, 64), changed: make(chan struct{}, 1)}
 }
 

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/oversire/cli/poll"
@@ -102,4 +103,16 @@ type EngineSettings struct {
 // Project gives the settings of one project by its identifier.
 func (s Settings) Project(identifier string) ProjectSettings {
 	return s.Projects.Settings[strings.ToUpper(identifier)]
+}
+
+// ProjectsOfRepo gives the identifiers of the projects with a GitHub link to repo or to its owner, with no case.
+func (s Settings) ProjectsOfRepo(repo string) []string {
+	owner, _, _ := strings.Cut(repo, "/")
+	var out []string
+	for id, p := range s.Projects.Settings {
+		if slices.ContainsFunc(p.GitHub, func(l string) bool { return strings.EqualFold(l, repo) || strings.EqualFold(l, owner) }) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

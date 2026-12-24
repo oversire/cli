@@ -276,13 +276,13 @@ func Need[T any](b *Board, p provider.Provider, what string) (T, error) {
 
 // Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
-// verb makes the id of the row unique with the time.
+// A row with no id gets one: verb makes it unique with the time.
 func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
 	if row != nil {
 		d, at := *row, b.o.Now()
 		d.At, d.Machine = at, b.o.Machine()
 		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person
-		d.ID = fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli())
+		d.ID = cmp.Or(d.ID, fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli()))
 		b.o.Rows.Add("", d)
 	}
 	if len(r.Projects) == 0 && len(r.Repos) == 0 {

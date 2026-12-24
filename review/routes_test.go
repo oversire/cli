@@ -16,15 +16,17 @@ import (
 )
 
 // serve puts the routes on a loopback mux and on a Tailscale mux, as the server does: a LoopbackOnly route
-// is not on the Tailscale mux. On Tailscale, "Bearer good" is an app and "Bearer peer" is a daemon of the group.
+// is not on the Tailscale mux. On Tailscale, "Bearer good" is an app and "Bearer peer" is a daemon of the group. "Bearer home" is
+// the daemon of home.
 func serve(t *testing.T, e *Engine) (loop, tailnet string) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	callers := map[string]server.Caller{
 		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(wire.DeviceApp)},
-		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon)},
+		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon), Machine: "mini"},
+		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"},
 	}
-	for _, r := range NewRoutes(e).Routes() {
+	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
@@ -251,7 +253,13 @@ func TestUpdatePRRoute(t *testing.T) {
 	if res := decodeAs[wire.PRUpdateResult](t, body); code != 200 || res.Key != "APP-1" || !res.Merged || !res.Removed {
 		t.Fatal(code, body)
 	}
-	if code, body = send(t, "PUT", loop+"/v1/reviews/APP-1/prs", string(data)); code != 200 {
-		t.Fatal(code, body)
+	for _, header := range [][]string{nil, {"Authorization", "Bearer home"}} {
+		url := tailnet
+		if header == nil {
+			url = loop
+		}
+		if code, body = send(t, "PUT", url+"/v1/reviews/APP-1/prs", string(data), header...); code != 200 {
+			t.Fatal(code, body)
+		}
 	}
 }

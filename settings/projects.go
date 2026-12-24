@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,17 @@ type ReviewSettings struct {
 	ShipMerges *bool             `json:"shipMerges"`
 	LandMerges *bool             `json:"landMerges"` // the key before OVERSIRE-789
 	Cleanup    *bool             `json:"cleanup"`
+}
+
+// Ships tells if an agent can merge in the project. The default is true.
+func (r ReviewSettings) Ships() bool {
+	ship := cmp.Or(r.ShipMerges, r.LandMerges)
+	return ship == nil || *ship
+}
+
+// MergeMethod gives squash (the default), merge or rebase.
+func (r ReviewSettings) MergeMethod() wire.MergeMethod {
+	return wire.MergeMethod(cmp.Or(r.Merge, "squash"))
 }
 
 // ArtifactTarget gives mac or claude:<name>. It gives "" for no target, which is This Mac.

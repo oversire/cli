@@ -123,6 +123,4 @@ func init() {
 	coverAction("project.addLabel", "project labels")
 	coverAction("project.refresh", "project refresh")
 	coverAction("project.setNorthStar", "project north-star")
-	coverAction("review.mergePR", "review merge")
-	coverAction("review.openPR", "review ready")
 }

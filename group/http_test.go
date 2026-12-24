@@ -1,11 +1,20 @@
 package group
 
 import (
+	"context"
+	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -174,5 +183,59 @@ func TestMemberBases(t *testing.T) {
 	}
 	if got := MemberBases(wire.GroupMember{Machine: "x"}); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/refuse":
+			server.WriteError(w, http.StatusConflict, "The run is closed.")
+		case "/v1/slow":
+			io.Copy(io.Discard, r.Body) // the server sees a gone client only after the body
+			<-r.Context().Done()
+		default:
+			server.WriteJSON(w, http.StatusOK, r.Method+" "+r.Header.Get("Authorization"))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+	self := member("mbp")
+	self.Port = port
+	s := NewStore(filepath.Join(t.TempDir(), "group.json"), newSecrets(), newClock().Now, nil)
+	if err := s.EnsureCreated(self); err != nil {
+		t.Fatal(err)
+	}
+	mini, nas := member("mini"), member("nas")
+	mini.Host, mini.Addrs, nas.Host, nas.Addrs = u.Host, nil, "127.0.0.1:1", nil
+	if err := s.Adopt(wire.JoinResult{Secret: base64.StdEncoding.EncodeToString(make([]byte, keySize)),
+		Group: wire.Group{ID: "g1", Home: "mbp", Members: []wire.GroupMember{mini, nas},
+			Devices: []wire.GroupDevice{{DeviceID: "d-mbp", Name: "oversire on mbp", Kind: wire.DeviceDaemon, Machine: "mbp"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, machine, path, want, err string
+		offline                        bool
+	}{
+		{"this machine", "mbp", "/v1/x", "POST ", "", false},
+		{"another machine", "mini", "/v1/x", "POST Bearer " + s.Tokens()[0], "", false},
+		{"a refusal", "mini", "/v1/refuse", "", "The run is closed.", false},
+		{"no answer", "nas", "/v1/x", "", "nas does not answer: ", true},
+		{"the context ends first", "mini", "/v1/slow", "", "context deadline exceeded", true},
+		{"an unknown name", "top", "/v1/x", "", "top is not in the group.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			var got string
+			err := s.Call(ctx, c.machine, http.MethodPost, c.path, map[string]int{"a": 1}, &got)
+			if got != c.want || (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || errors.Is(err, ErrOffline) != c.offline {
+				t.Fatalf("%q %v", got, err)
+			}
+		})
 	}
 }
