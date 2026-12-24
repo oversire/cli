@@ -643,18 +643,6 @@
       "kind": "outward"
     },
     {
-      "cli": "excluded",
-      "id": "page.current",
-      "kind": "read",
-      "reason": "UI only: it reads the page of the window (`oversire open` opens a page)"
-    },
-    {
-      "cli": "excluded",
-      "id": "page.navigate",
-      "kind": "read",
-      "reason": "UI only: it moves the page of the window (`oversire open` opens a page)"
-    },
-    {
       "cli": "allowed",
       "id": "people.get",
       "kind": "read"
