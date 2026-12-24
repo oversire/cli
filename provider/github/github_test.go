@@ -753,3 +753,92 @@ func TestLiveCodeHost(t *testing.T) {
 	}
 	t.Log(me.Person.Login != "", len(repos), "repos,", len(changes), "changes,", len(next.Events), "events")
 }
+
+// argvRunner keeps the args of each gh run.
+type argvRunner struct {
+	provider.Runner
+	args *[]string
+}
+
+func (a argvRunner) Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error) {
+	*a.args = append(*a.args, args...)
+	return a.Runner.Run(ctx, exe, args, stdin)
+}
+
+func TestRepoWebhooks(t *testing.T) {
+	const hooks = "repos/acme/app/hooks"
+	saved := `{"id":7,"active":true,"config":{"url":"https://hub.example/hook"},"last_response":{"code":null}}`
+	spec := provider.RepoWebhookSpec{URL: "https://hub.example/hook", Secret: "s3cret-of-the-hook", Events: []string{"pull_request"}}
+	body := `{"active":true,"config":{"content_type":"json","insecure_ssl":"0","secret":"s3cret-of-the-hook","url":"https://hub.example/hook"},"events":["pull_request"],"name":"web"}`
+	hook := provider.RepoWebhook{ID: "7", URL: spec.URL, Active: true}
+	for _, tc := range []struct {
+		name    string
+		answers map[string]providertest.Answer
+		run     func(context.Context, *CodeHost) (any, error)
+		want    any
+		err     error
+		sent    []string // method, path and body
+	}{
+		{name: "list", answers: map[string]providertest.Answer{
+			"GET " + hooks + "?per_page=100": reply(200, `[{"id":7,"active":false,"config":{"url":"https://hub.example/webhook"},"last_response":{"code":401}}]`, "")},
+			run:  func(ctx context.Context, h *CodeHost) (any, error) { return h.RepoWebhooks(ctx, "acme/app") },
+			want: []provider.RepoWebhook{{ID: "7", URL: "https://hub.example/webhook", LastStatus: 401}},
+			sent: []string{"GET " + hooks + "?per_page=100 "}},
+		{name: "make", answers: map[string]providertest.Answer{"POST " + hooks: reply(201, saved, ""), "POST " + hooks + "/7/pings": reply(204, "", "")},
+			run: func(ctx context.Context, h *CodeHost) (any, error) {
+				return h.SaveRepoWebhook(ctx, "acme/app", "", spec)
+			},
+			want: hook, sent: []string{"POST " + hooks + " " + body, "POST " + hooks + "/7/pings "}},
+		{name: "change, the ping fails", answers: map[string]providertest.Answer{"PATCH " + hooks + "/7": reply(200, saved, "")},
+			run: func(ctx context.Context, h *CodeHost) (any, error) {
+				return h.SaveRepoWebhook(ctx, "acme/app", "7", spec)
+			},
+			want: hook, sent: []string{"PATCH " + hooks + "/7 " + body, "POST " + hooks + "/7/pings "}},
+		{name: "delete", answers: map[string]providertest.Answer{"DELETE " + hooks + "/7": reply(204, "", "")},
+			run: func(ctx context.Context, h *CodeHost) (any, error) {
+				return nil, h.DeleteRepoWebhook(ctx, "acme/app", "7")
+			},
+			sent: []string{"DELETE " + hooks + "/7 "}},
+		{name: "delete a hook that is gone", answers: map[string]providertest.Answer{"DELETE " + hooks + "/7": reply(404, `{}`, "")},
+			run: func(ctx context.Context, h *CodeHost) (any, error) {
+				return nil, h.DeleteRepoWebhook(ctx, "acme/app", "7")
+			},
+			sent: []string{"DELETE " + hooks + "/7 "}},
+		{name: "no admin", answers: map[string]providertest.Answer{"POST " + hooks: reply(403, `{"message":"Must have admin rights."}`, "")},
+			run: func(ctx context.Context, h *CodeHost) (any, error) {
+				return h.SaveRepoWebhook(ctx, "acme/app", "", spec)
+			},
+			want: provider.RepoWebhook{}, err: provider.ErrForbidden, sent: []string{"POST " + hooks + " " + body}},
+		{name: "no repo", answers: map[string]providertest.Answer{"GET " + hooks + "?per_page=100": reply(404, `{}`, "")},
+			run:  func(ctx context.Context, h *CodeHost) (any, error) { return h.RepoWebhooks(ctx, "acme/app") },
+			want: []provider.RepoWebhook(nil), err: provider.ErrNotFound, sent: []string{"GET " + hooks + "?per_page=100 "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			for key, answer := range tc.answers {
+				method, path, _ := strings.Cut(key, " ")
+				r.answers.On(method, path, answer)
+			}
+			var args []string
+			r.env.Runner = argvRunner{r.env.Runner, &args}
+			got, err := tc.run(t.Context(), New(acme("acme/app"), r.env))
+			if !errors.Is(err, tc.err) || fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", tc.want) {
+				t.Errorf("got %#v, %v", got, err)
+			}
+			var sent []string
+			for _, req := range r.sent() {
+				var body []byte
+				if req.Body != nil {
+					body, _ = io.ReadAll(req.Body)
+				}
+				sent = append(sent, req.Method+" "+req.URL.String()+" "+string(body))
+			}
+			if !slices.Equal(sent, tc.sent) {
+				t.Errorf("sent %q", sent)
+			}
+			if strings.Contains(strings.Join(args, " "), spec.Secret) {
+				t.Error("the secret is in argv")
+			}
+		})
+	}
+}

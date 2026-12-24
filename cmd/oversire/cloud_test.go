@@ -28,6 +28,8 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -295,7 +297,9 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	cloud := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/whoami":
-			fmt.Fprint(w, `{"deviceId":"A"}`)
+			fmt.Fprint(w, `{"deviceId":"A","hookRoute":"r1"}`)
+		case "/v1/health", "/v1/webhook-secret", "/v1/config", "/v1/hooks/acme/app":
+			fmt.Fprint(w, `{}`)
 		case "/v1/pairing":
 			fmt.Fprint(w, `{"code":"RUNNER99"}`)
 		default:
@@ -307,7 +311,11 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	runnerHub := fakePair(t, "runner", &paired)
 	c, out, _ := testCLI(t, "ABCD-EFGH\n")
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
-	acts.Add(testAccount(t, cloud.URL, cloud.Client()).Actions()...)
+	account := testAccount(t, cloud.URL, cloud.Client())
+	acts.Add(account.Actions()...)
+	acts.Add(hub.NewHooks(hub.HooksOptions{Account: account, Vendors: oneHost{providertest.NewFakeCodeHost()}, Now: time.Now,
+		Owns: func() bool { return true }, Unset: func() bool { return false }, Log: slog.New(slog.DiscardHandler),
+		Plan: func() (hub.HookPlan, bool) { return hub.HookPlan{Repos: []string{"acme/app"}}, true }}).Actions()...)
 	app := appDaemon(t, c, acts.Routes()...)
 	agent := map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"}
 	for _, tc := range []struct {
@@ -322,6 +330,11 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 		{args: []string{"cloud", "login", "--url", cloud.URL}, want: "connected to the cloud at " + cloud.URL + " already"},
 		{args: []string{"hub", "pair", "--account"}, env: agent, want: "An agent cannot run cloud.runnerCode."},
 		{args: []string{"hub", "pair", "--account", "--hub", runnerHub.URL, "--name", "mini"}, want: "Paired as mini (device DEV1)."},
+		{args: []string{"cloud", "hooks"}, env: agent, want: "acme/app  github  error  No hook"},
+		{args: []string{"cloud", "hooks", "repair"}, env: agent, want: "An agent cannot run oversire cloud hooks repair."},
+		{args: []string{"cloud", "hooks", "repair", "acme/app"}, want: "1 of 1 webhooks are in place."},
+		{args: []string{"cloud", "retention", "48"}, env: agent, want: "The cloud keeps events for 48 h."},
+		{args: []string{"cloud", "retention", "soon"}, want: "oversire cloud retention HOURS"},
 		{args: []string{"cloud", "logout"}, want: "Disconnected from the cloud. This Mac polls."},
 	} {
 		out.Reset()
@@ -336,6 +349,18 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	}
 	if paired["code"] != "runner99" || app.count() != 0 {
 		t.Error(paired, app.count())
+	}
+	// A click on a client Mac reads and sets, but it does not repair.
+	for id, want := range map[string]string{
+		"cloud.hooks":        "This Mac is not connected to the cloud.", // the sign-out of the last row
+		"cloud.repairHooks":  "This Mac is a client. Run it on the home Mac mbp.",
+		"cloud.setRetention": "This Mac is not connected to the cloud.",
+	} {
+		res, _, err := acts.TakeMember(context.Background(), wire.MemberCall{ID: "m", Action: id, Args: json.RawMessage(`{"hours":1}`),
+			From: wire.MemberCaller{Machine: "mba"}})
+		if err != nil || !strings.HasPrefix(res.Summary, want) {
+			t.Error(id, res.Summary, err)
+		}
 	}
 }
 
@@ -616,3 +641,12 @@ func TestCloudStateSync(t *testing.T) {
 
 // cloudSoonAndMore is longer than the wait from a change to its round.
 const cloudSoonAndMore = 3 * time.Second
+
+// oneHost gives one code host for each account.
+type oneHost struct{ *providertest.FakeCodeHost }
+
+func (oneHost) Accounts() []wire.AccountID          { return nil }
+func (oneHost) Layer(wire.AccountID) provider.Layer { return provider.LayerCodeHost }
+func (h oneHost) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+	return h.FakeCodeHost, nil
+}

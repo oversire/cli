@@ -72,6 +72,8 @@ type accountFile struct {
 	Device    string `json:"device,omitempty"`
 	HookRoute string `json:"hookRoute,omitempty"`
 	On        bool   `json:"on"`
+	// Hooked is the plan of the last run of the webhooks. nil: the next known plan becomes it, with no new hook.
+	Hooked *HookPlan `json:"hooked,omitempty"`
 	// Ended holds the devices that a person signed out or replaced here. A hand-over does not bring them back.
 	Ended []string `json:"ended,omitempty"`
 }
@@ -80,6 +82,7 @@ type accountFile struct {
 type Account struct {
 	o      AccountOptions
 	change sync.Mutex // one change at a time
+	hooks  *Hooks     // nil: this daemon keeps no webhooks
 
 	mu    sync.Mutex
 	file  accountFile
@@ -275,10 +278,14 @@ func (a *Account) Login(ctx context.Context, rawURL, credential string, who serv
 		// Not the cause: the text of a child process can hold the value.
 		return fail("The secret store did not keep the token")
 	}
-	next := accountFile{V: 1, Hub: hub, Device: me.DeviceID, HookRoute: me.HookRoute, On: true,
+	next := accountFile{V: 1, Hub: hub, Device: me.DeviceID, HookRoute: me.HookRoute, On: true, Hooked: old.Hooked,
 		Ended: slices.DeleteFunc(slices.Clone(old.Ended), func(d string) bool { return d == me.DeviceID })}
 	if old.Device != "" && old.Device != me.DeviceID {
 		next.Ended = append(next.Ended, old.Device)
+	}
+	// Another account has none of the hooks. A login makes none for what the user follows already.
+	if otherCloud(old, next) {
+		next.Hooked = a.hooks.planNow()
 	}
 	if err := a.save(next, token); err != nil {
 		a.o.Vault.Delete(ctx, me.DeviceID)
@@ -289,9 +296,14 @@ func (a *Account) Login(ctx context.Context, rawURL, credential string, who serv
 	}
 	a.notify()
 	name := accountName(hub)
-	a.row(ctx, who, "account", wire.KindAccountChanged, "Cloud account "+name+" logged in", map[string]any{
+	a.Row(ctx, who, "account", wire.KindAccountChanged, "Cloud account "+name+" logged in", map[string]any{
 		"scope": "cloud", "account": name, "provider": "cloud", "action": "loggedIn", "secret": true, "device": me.DeviceID})
 	return wire.CloudLoginResult{URL: hub, Device: me.DeviceID, Role: me.Role}, nil
+}
+
+// otherCloud tells if a sign-in is to another hub or another account than the one before.
+func otherCloud(old, next accountFile) bool {
+	return old.HookRoute != next.HookRoute || old.Hub != "" && old.Hub != next.Hub
 }
 
 // firstRegister is the register of a sign-in: at most 3 tries in 10 s.
@@ -327,6 +339,22 @@ func (a *Account) save(f accountFile, token string) error {
 	return nil
 }
 
+// keep changes a part of the file of the sign-in of device. A sign-in that ended keeps nothing.
+func (a *Account) keep(device string, change func(*accountFile)) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.file.Device != device {
+		return nil
+	}
+	f := a.file
+	change(&f)
+	if err := config.WriteJSON(a.o.Path, f); err != nil {
+		return err
+	}
+	a.file = f
+	return nil
+}
+
 // Logout deletes the token of this machine. The hooks and the other machines stay.
 func (a *Account) Logout(ctx context.Context, who server.Who) error {
 	if !a.change.TryLock() {
@@ -341,13 +369,14 @@ func (a *Account) Logout(ctx context.Context, who server.Who) error {
 	if !slices.Contains(ended, f.Device) {
 		ended = append(ended, f.Device)
 	}
-	if err := a.save(accountFile{V: 1, Ended: ended}, ""); err != nil {
+	// The route and the plan stay, so that a login to the same account changes no hook.
+	if err := a.save(accountFile{V: 1, Ended: ended, HookRoute: f.HookRoute, Hooked: f.Hooked}, ""); err != nil {
 		return errors.New("The daemon did not save the sign-out.")
 	}
 	a.o.Vault.Delete(ctx, f.Device)
 	a.notify()
 	name := accountName(f.Hub)
-	a.row(ctx, who, "account-rm", wire.KindAccountRemoved, "Cloud account "+name+" logged out", map[string]any{
+	a.Row(ctx, who, "account-rm", wire.KindAccountRemoved, "Cloud account "+name+" logged out", map[string]any{
 		"scope": "cloud", "account": name, "provider": "cloud", "device": f.Device})
 	return nil
 }
@@ -358,21 +387,18 @@ func (a *Account) SetEnabled(on bool, who server.Who) (changed bool, err error) 
 		return false, errBusy
 	}
 	defer a.change.Unlock()
-	a.mu.Lock()
-	f, token := a.file, a.token
-	a.mu.Unlock()
+	f := a.current()
 	switch {
 	case on && f.Device == "":
 		return false, errNotIn
 	case f.On == on:
 		return false, nil
 	}
-	f.On = on
-	if err := a.save(f, token); err != nil {
+	if err := a.keep(f.Device, func(f *accountFile) { f.On = on }); err != nil {
 		return false, errors.New("The daemon did not save the setting.")
 	}
 	a.notify()
-	a.row(context.Background(), who, "settings", wire.KindSettingsChanged, "Cloud settings changed from "+a.o.Name, map[string]any{
+	a.Row(context.Background(), who, "settings", wire.KindSettingsChanged, "Cloud settings changed from "+a.o.Name, map[string]any{
 		"section": "cloud", "keys": []string{"enabled"}, "from": a.o.Name})
 	return true, nil
 }
@@ -415,8 +441,8 @@ func (a *Account) Take(ctx context.Context, h wire.CloudHandover) (wire.CloudHan
 	return ans, nil
 }
 
-// row writes the event of a change. The ids are those of the app.
-func (a *Account) row(ctx context.Context, who server.Who, verb, kind, summary string, payload map[string]any) {
+// Row writes the event of a change of the cloud account or of what it holds. The ids are those of the app.
+func (a *Account) Row(ctx context.Context, who server.Who, verb, kind, summary string, payload map[string]any) {
 	at := a.o.Now()
 	data, _ := json.Marshal(payload)
 	_, err := a.o.Rows.Append(context.WithoutCancel(ctx), []wire.EventDraft{{

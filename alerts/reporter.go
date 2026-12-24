@@ -167,6 +167,13 @@ func (r *Reporter) SetHub(h Hub, device string) {
 	poke(r.wake)
 }
 
+// setError shows the failure of a link in the status.
+func (r *Reporter) setError(text string) {
+	r.mu.Lock()
+	r.err = text
+	r.mu.Unlock()
+}
+
 // Kick tells the loop that the open waits changed.
 func (r *Reporter) Kick() { poke(r.kick) }
 

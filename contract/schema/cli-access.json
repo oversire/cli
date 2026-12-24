@@ -46,36 +46,6 @@
       "kind": "read"
     },
     {
-      "cli": "humanOnly",
-      "id": "alerts.channelAdd",
-      "kind": "settings"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "alerts.channelRemove",
-      "kind": "settings"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "alerts.channelTest",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "alerts.history",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "alerts.set",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
-      "id": "alerts.show",
-      "kind": "read"
-    },
-    {
       "cli": "allowed",
       "id": "app.loginItem",
       "kind": "read",

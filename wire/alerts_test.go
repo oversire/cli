@@ -21,3 +21,14 @@ func TestCloudHandoverFixtures(t *testing.T) { roundTrip[CloudHandover](t, "clou
 func TestCloudHandoverAnswerFixtures(t *testing.T) {
 	roundTrip[CloudHandoverAnswer](t, "cloud-handover-answer")
 }
+
+func TestAlertSettingsFixtures(t *testing.T) {
+	roundTrip[AlertsState](t, "alerts-state")
+	roundTrip[AlertSettings](t, "alert-settings")
+	roundTrip[AlertSettingsPatch](t, "alert-settings-patch")
+	roundTrip[AlertChannel](t, "alert-channel")
+	roundTrip[AlertChannelAdd](t, "alert-channel-add")
+	roundTrip[AlertChannelTest](t, "alert-channel-test")
+	roundTrip[AlertTestResult](t, "alert-test-result")
+	roundTrip[AlertHistoryPage](t, "alert-history-page")
+}
