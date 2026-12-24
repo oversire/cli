@@ -327,9 +327,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if stateSync != nil {
 			stateSync.Kick()
 		}
-		if auto != nil {
-			auto.Wake()
-		}
+		auto.Wake()
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
@@ -569,10 +567,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return poller.Refresh(ctx, r)
 		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
-	var memory *automation.Memory
-	auto, memory = openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log}, data, c.paths.Dir)
-	srv.Handle(memory.Routes()...)
-	syncer.WithHomeTaker(memory)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
@@ -812,8 +806,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
-	acts.Add(ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
-		settings: prefs.book, oplog: oplog, device: device, rows: capt}).Actions()...)
+	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
+		settings: prefs.book, oplog: oplog, device: device, rows: capt})
+	acts.Add(ops.Actions()...)
 	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
@@ -824,7 +819,23 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
-	watched = jobsRead.watched
+	auto, memory, flaky := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
+		data, c.paths.Dir, automationParts{
+			runs: func() map[string][]wire.CIRun {
+				out := map[string][]wire.CIRun{}
+				for _, repo := range plan().Repos {
+					out[repo.Path], _ = feed.Runs(repo.Path)
+				}
+				return out
+			},
+			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			watched: jobsRead.watched,
+			rerun:   ops.Rerun,
+		})
+	srv.Handle(memory.Routes()...)
+	syncer.WithHomeTaker(memory)
+	// A failure that gets a re-run has no AI reason yet.
+	watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead

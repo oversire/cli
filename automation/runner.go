@@ -33,8 +33,11 @@ func NewRunner(log *slog.Logger, jobs ...Job) *Runner {
 	return r
 }
 
-// Wake makes each job look again. It never blocks.
+// Wake makes each job look again. It never blocks. A nil runner has no job.
 func (r *Runner) Wake() {
+	if r == nil {
+		return
+	}
 	for _, bell := range r.bells {
 		select {
 		case bell <- struct{}{}:

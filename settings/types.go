@@ -72,6 +72,7 @@ type AgentsSettings struct {
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
 type AIJobsSettings struct {
 	CIExplain   bool `json:"ciExplain"`
+	Flaky       bool `json:"flaky"` // run a new failure of a flaky workflow one time again
 	Digest      bool `json:"digest"`
 	DigestHour  int  `json:"digestHour"`
 	AgentChecks bool `json:"agentChecks"`
