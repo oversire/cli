@@ -115,6 +115,41 @@ func TestMoveHomeOrdersTheCopy(t *testing.T) {
 	}
 }
 
+// A Windows machine refuses the move and the recovery, before a copy and before the probe of the old home.
+func TestWindowsCannotBeTheHome(t *testing.T) {
+	for _, tc := range []struct {
+		os      string
+		recover string
+		move    int
+		home    string
+	}{
+		{os: "windows", recover: wire.NoWindowsHome, move: http.StatusBadGateway, home: "a"},
+		{os: "linux", recover: "a answers. Use Make home on a.", move: http.StatusOK, home: "b"},
+		{os: "darwin", recover: "a answers. Use Make home on a.", move: http.StatusOK, home: "b"},
+	} {
+		t.Run(tc.os, func(t *testing.T) {
+			clock := newClock()
+			a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+			join(t, a, b)
+			taker := &fakeTaker{}
+			b.syncer.WithOS(tc.os).WithHomeTaker(taker)
+
+			code, body := postRecover(t, b, "a", true)
+			var e errorBody
+			if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Error != tc.recover {
+				t.Fatalf("recover: %d %s", code, body)
+			}
+			code, body = postHome(t, a, "b")
+			e = errorBody{}
+			_ = json.Unmarshal(body, &e)
+			refused := tc.move != http.StatusOK
+			if code != tc.move || refused && e.Error != wire.NoWindowsHome || a.group(t).Home != tc.home || (taker.calls == 0) != refused {
+				t.Fatalf("move: %d %s: home %s, %d copies", code, body, a.group(t).Home, taker.calls)
+			}
+		})
+	}
+}
+
 func TestMoveHomeStopsWhenTheNewHomeDoesNotAnswer(t *testing.T) {
 	clock := newClock()
 	a, b := newNode(t, "a", clock), newNode(t, "b", clock)

@@ -22,6 +22,7 @@ type keeperRig struct {
 	book           *Book
 	k              *Keeper
 	away, used     bool // not home; an app used this home before
+	noHome         string
 	started, ended atomic.Int32
 }
 
@@ -30,7 +31,7 @@ func newKeeperRig(t *testing.T) *keeperRig { return &keeperRig{dir: t.TempDir()}
 // boot makes the book and the keeper, as a start of the daemon.
 func (r *keeperRig) boot() *Keeper {
 	r.book = NewBook(filepath.Join(r.dir, "leases.json"), time.Now)
-	r.k = NewKeeper(KeeperOptions{Book: r.book, Self: "mbp", Path: filepath.Join(r.dir, "owner.json"),
+	r.k = NewKeeper(KeeperOptions{Book: r.book, Self: "mbp", Path: filepath.Join(r.dir, "owner.json"), NoHome: r.noHome,
 		IsHome: func() bool { return !r.away }, Home: func() string { return "mbp" }, Fresh: func() bool { return !r.used },
 		Run: []func(context.Context) error{func(ctx context.Context) error {
 			<-ctx.Done()
@@ -157,6 +158,19 @@ func TestKeeper(t *testing.T) {
 			synctest.Wait()
 			if r.k.Owns() || r.boot().Owns() {
 				t.Fatal("the mark stays")
+			}
+		}},
+		{"a Windows machine never owns, and keeps the mark for a move", func(t *testing.T, r *keeperRig) {
+			r.noHome = wire.NoWindowsHome
+			r.boot()
+			r.run(t)
+			if code, body := r.post(loopback, ""); code != 409 || !strings.Contains(body, wire.NoWindowsHome) {
+				t.Fatal(code, body)
+			}
+			synctest.Wait()
+			if _, ok := r.book.Get("automations"); ok || r.k.Owns() || r.started.Load() != 0 ||
+				r.k.State() != (wire.StateOwner{Owner: wire.OwnerDaemon, Text: "Automations: " + wire.NoWindowsHome}) {
+				t.Fatal(ok, r.started.Load(), r.k.State())
 			}
 		}},
 		{"refusals", func(t *testing.T, r *keeperRig) {

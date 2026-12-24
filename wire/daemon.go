@@ -325,7 +325,11 @@ type DaemonInfo struct {
 	Listen    DaemonListen   `json:"listen"`
 	Alerts    *DaemonAlerts  `json:"alerts,omitempty"`
 	Arbor     *ArborInfo     `json:"arbor,omitempty"`
+	OS        string         `json:"os,omitempty"` // GOOS
 }
+
+// NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
+const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
 
 // Values of DaemonInfo.Features. Open set.
 const (

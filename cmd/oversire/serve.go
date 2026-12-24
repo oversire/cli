@@ -216,10 +216,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 	})
 	store.Log = c.log
-	isHome := func() bool {
+	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
+	noHome := ""
+	if goruntime.GOOS == "windows" {
+		noHome = wire.NoWindowsHome
+	}
+	inHome := func() bool {
 		id, home := store.Info()
 		return id == "" || home == store.Self().Machine
 	}
+	isHome := func() bool { return noHome == "" && inHome() }
 	if err := store.Load(); err != nil {
 		return nil, err
 	}
@@ -243,6 +249,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	joins.Rows = capt
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
 	syncer.Rows = capt
+	syncer.WithOS(goruntime.GOOS)
 	syncer.WithFollower(updates)
 	updates.WithGroup(syncer).Arrived(ctx, prev)
 	if serveCfg.UseTailscale() {
@@ -352,7 +359,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var grooms *groom.Groom
 	var groomRuns *groom.Runs
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
-	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
+	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
@@ -429,7 +436,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 
 	var arborKeeper *arbor.Keeper
 	info := func() wire.DaemonInfo {
-		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
+		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
 		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
@@ -491,7 +498,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	appCalls.Hint = keeper.Hint
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
-		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Version: version, Log: c.log})
+		AppHere: func() bool { return srv.HasClient(true) }, NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
@@ -638,7 +645,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	stateSync, webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
-			if isHome() {
+			if inHome() {
 				return true, store.Self().Machine
 			}
 			_, home := store.Info()
@@ -659,7 +666,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	planChanged := make(chan struct{}, 1)
 	handover = poll.NewHandover(poll.HandoverConfig{
 		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
-		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self },
+		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
 		HasDocs:  hasDocs,
 		Current:  vendorAccounts.Current,
 		Accounts: vendorAccounts.List,
