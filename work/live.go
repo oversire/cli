@@ -77,6 +77,7 @@ type liveArgs struct {
 	Attachment  *provider.Attachment  `json:"attachment"`
 	Markdown    string                `json:"markdown"`
 	Repo        string                `json:"repo"`
+	Number      int                   `json:"number"`
 	Sha         string                `json:"sha"`
 	RunID       string                `json:"runId"`
 	JobID       string                `json:"jobId"`
@@ -102,6 +103,7 @@ var liveWords = map[string]func(*Live, context.Context, liveArgs) (any, error){
 	"jobs":            (*Live).jobs,
 	"failures":        (*Live).failures,
 	"jobLog":          (*Live).jobLog,
+	"changeFiles":     (*Live).changeFiles,
 	"groomChanged":    (*Live).groomChanged,
 	"relations":       (*Live).relations,
 }
@@ -116,7 +118,8 @@ func (l *Live) Actions() []action.Spec {
 	return []action.Spec{
 		{ID: "mirror.read", Title: "Read from the tracker", Kind: action.Read, AppOnly: "member only", Run: l.read,
 			Help: "Reads for a client app what the mirror does not hold: details of an item or a project from the tracker, " +
-				"and the commit message, the jobs, the failures or a job log of a run of a selected repo. Returns {rows}.",
+				"and the files of a change, the commit message, the jobs, the failures or a job log of a selected repo. " +
+				"Returns {rows}.",
 			Args: []action.Arg{what,
 				arg("project", action.String, "The store key of the project."),
 				arg("item", action.String, "The key or id of the item."),
@@ -127,7 +130,8 @@ func (l *Live) Actions() []action.Spec {
 				arg("ref", action.Object, "The item ref, for attachments and attachmentLink."),
 				arg("attachment", action.Object, "The file, for attachmentLink."),
 				arg("markdown", action.String, "The text with asset ids, for images."),
-				arg("repo", action.String, "The repo, for commitMessage, jobs, failures and jobLog."),
+				arg("repo", action.String, "The repo, for changeFiles, commitMessage, jobs, failures and jobLog."),
+				arg("number", action.Int, "The number of the change, for changeFiles."),
 				arg("sha", action.String, "The commit, for commitMessage."),
 				arg("runId", action.String, "The run id, for jobs and failures."),
 				arg("jobId", action.String, "The job id, for jobLog."),
@@ -492,6 +496,19 @@ func (l *Live) ci(repo, runID string) (provider.CIProvider, wire.RunRef, error) 
 	}
 	ref := c.RepoRef(repo)
 	return c, wire.RunRef{Account: ref.Account, Repo: &ref, ID: runID}, nil
+}
+
+func (l *Live) changeFiles(ctx context.Context, in liveArgs) (any, error) {
+	h, ok := l.repos.Host(in.Repo)
+	if !ok {
+		return nil, untracked(in.Repo)
+	}
+	files, err := Need[provider.ChangeFilesReader](l.b, h, "changed files")
+	if err != nil {
+		return nil, err
+	}
+	list, err := files.ChangeFiles(ctx, wire.ChangeRef{Repo: h.RepoRef(in.Repo), Number: in.Number})
+	return nonNil(list), err
 }
 
 // commitMessage gives an empty text for a failed read.
