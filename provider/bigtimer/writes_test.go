@@ -94,6 +94,9 @@ func TestWrites(t *testing.T) {
 		{name: "update labels", call: update(wire.ItemPatch{Labels: []string{}}), err: "Not supported: labels"},
 		{name: "update size", call: update(wire.ItemPatch{Title: str("n"), Estimate: str("huge")}), err: "Big Timer sizes: S, M, L, XL."},
 		{name: "comment", call: func(a *adapterType) error { return a.Comment(ctx, item, "hi") }, want: []string{`POST /v1/issues/u1/comments {"body":"hi"}`}},
+		{name: "assign me, then there already", call: func(a *adapterType) error {
+			return errors.Join(a.AssignMe(ctx, item), a.AssignMe(ctx, item))
+		}, want: []string{"GET /v1/me", "GET /v1/issues/u1", `POST /v1/issues/u1/assign {"member":"m1"}`, "GET /v1/me", "GET /v1/issues/u1"}},
 		{name: "create epic", call: func(a *adapterType) error {
 			_, err := a.CreateEpic(ctx, wire.ProjectRef{ID: "p1"}, provider.EpicDraft{Title: "e", Goal: "g", Lead: "m1", StartDate: midnight(1), TargetDate: midnight(30)})
 			return err

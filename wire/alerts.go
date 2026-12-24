@@ -1,6 +1,9 @@
 package wire
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 // AlertRequest is the kind of request that a wait shows (alerts.json). Open set.
 type AlertRequest string
@@ -12,6 +15,9 @@ const (
 	AlertTurnQuestion AlertRequest = "turnQuestion"
 	AlertVerifyQueue  AlertRequest = "verifyQueue"
 )
+
+// AlertRequests are the kinds that a client can set.
+var AlertRequests = []AlertRequest{AlertPermission, AlertQuestion, AlertPlan, AlertTurnQuestion, AlertVerifyQueue}
 
 // WaitEnd tells what ended a wait (alerts.json).
 type WaitEnd string
@@ -152,4 +158,153 @@ type PairResult struct {
 	Role      string `json:"role"`
 	Account   string `json:"account"`
 	HookRoute string `json:"hookRoute"`
+}
+
+// WhoAmI is the answer of GET /v1/whoami on the hub (account.json). An old relay sends only deviceId.
+type WhoAmI struct {
+	DeviceID  string `json:"deviceId"`
+	Role      string `json:"role,omitempty"`
+	Account   string `json:"account,omitempty"`
+	HookRoute string `json:"hookRoute,omitempty"`
+}
+
+// CloudHandover is the sign-in that the app gives to the home daemon, PUT /v1/cloud/account (account.json).
+type CloudHandover struct {
+	Hub    string `json:"hub"`
+	Device string `json:"device"`
+	Token  string `json:"token"`
+	On     bool   `json:"on"`
+}
+
+// LogValue leaves the token out.
+func (h CloudHandover) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("hub", h.Hub), slog.String("device", h.Device), slog.Bool("on", h.On))
+}
+
+// CloudHandoverAnswer tells what the daemon did with the sign-in of the app.
+type CloudHandoverAnswer struct {
+	Taken     bool `json:"taken"`
+	SignedOut bool `json:"signedOut"` // a person signed this device out on the daemon
+}
+
+// AlertSettings are the alert settings of the account (alerts.json).
+type AlertSettings struct {
+	Enabled     bool           `json:"enabled"`
+	DelayMin    int            `json:"delayMin"`
+	Requests    []AlertRequest `json:"requests"`
+	IncludeText bool           `json:"includeText"`
+	OnAt        *time.Time     `json:"onAt,omitempty"`
+}
+
+// AlertSettingsPatch is the body of PUT /v1/alerts/settings on the hub. An absent field does not change.
+type AlertSettingsPatch struct {
+	Enabled     *bool          `json:"enabled,omitempty"`
+	DelayMin    *int           `json:"delayMin,omitempty"`
+	Requests    []AlertRequest `json:"requests,omitzero"`
+	IncludeText *bool          `json:"includeText,omitempty"`
+}
+
+// NotifierKind is one kind of channel that the cloud knows.
+type NotifierKind struct {
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Available bool   `json:"available"`
+	Help      string `json:"help,omitempty"`
+}
+
+// AlertChannel is one channel of the account. Target is the URL with the secret part masked.
+type AlertChannel struct {
+	ID           string     `json:"id"`
+	Kind         string     `json:"kind"`
+	Name         string     `json:"name"`
+	Target       string     `json:"target"`
+	State        string     `json:"state"`
+	PausedAt     *time.Time `json:"pausedAt,omitempty"`
+	PausedStatus int        `json:"pausedStatus,omitempty"`
+	LastSentAt   *time.Time `json:"lastSentAt,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+}
+
+// AlertReporterState is the daemon that reports the waits, as the cloud knows it.
+type AlertReporterState struct {
+	Machine      string            `json:"machine"`
+	Device       string            `json:"device"`
+	LastReportAt time.Time         `json:"lastReportAt"`
+	Machines     []ReportedMachine `json:"machines"`
+}
+
+// AlertAccessOK is the AlertsState.Access of a plan with alerts.
+const AlertAccessOK = "ok"
+
+// AlertsState is the answer of GET /v1/alerts on the hub. Reporter is nil before the first report.
+type AlertsState struct {
+	Access   string              `json:"access"`
+	Plan     string              `json:"plan"`
+	Settings AlertSettings       `json:"settings"`
+	Kinds    []NotifierKind      `json:"kinds"`
+	Channels []AlertChannel      `json:"channels"`
+	Reporter *AlertReporterState `json:"reporter,omitempty"`
+}
+
+// AlertChannelAdd is the body of POST /v1/alerts/channels on the hub. URL is a secret.
+type AlertChannelAdd struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// LogValue leaves the URL out.
+func (a AlertChannelAdd) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("kind", a.Kind), slog.String("name", a.Name))
+}
+
+// AlertChannelTest is the body of a test of a URL before the add. URL is a secret.
+type AlertChannelTest struct {
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
+}
+
+// LogValue leaves the URL out.
+func (t AlertChannelTest) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("kind", t.Kind))
+}
+
+// AlertTestResult is the result of a test message. Status is 0 when the channel gave no answer.
+type AlertTestResult struct {
+	OK      bool   `json:"ok"`
+	Status  int    `json:"status,omitempty"`
+	Message string `json:"message"`
+}
+
+// AlertAttempt is one send to one channel.
+type AlertAttempt struct {
+	Channel string    `json:"channel"`
+	Status  int       `json:"status"`
+	At      time.Time `json:"at"`
+}
+
+// AlertHistoryRow is one wait in the history.
+type AlertHistoryRow struct {
+	Wait      string         `json:"wait"`
+	Request   AlertRequest   `json:"request"`
+	Machine   string         `json:"machine"`
+	StartedAt time.Time      `json:"startedAt"`
+	State     string         `json:"state"`
+	Session   string         `json:"session,omitempty"`
+	Repo      string         `json:"repo,omitempty"`
+	Project   string         `json:"project,omitempty"`
+	Item      string         `json:"item,omitempty"`
+	Agent     string         `json:"agent,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	SentAt    *time.Time     `json:"sentAt,omitempty"`
+	EndedAt   *time.Time     `json:"endedAt,omitempty"`
+	EndCause  WaitEnd        `json:"endCause,omitempty"`
+	WaitedSec *int           `json:"waitedSec,omitempty"`
+	Attempts  []AlertAttempt `json:"attempts,omitempty"`
+}
+
+// AlertHistoryPage is the answer of GET /v1/alerts/history: the rows since From, the newest first.
+type AlertHistoryPage struct {
+	From time.Time         `json:"from"`
+	Rows []AlertHistoryRow `json:"rows"`
 }

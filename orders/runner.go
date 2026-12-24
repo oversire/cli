@@ -151,7 +151,7 @@ func (r *Runner) do(ctx context.Context, o wire.WorkOrder, h Hooks) wire.Result 
 	reason := ""
 	if !r.runtimes.Has(o.Runtime) {
 		reason = fmt.Sprintf("This runner has no runtime %s.", o.Runtime)
-	} else if c, _ := server.CallerFrom(ctx); !c.Trusted() {
+	} else if c, _ := server.CallerFrom(ctx); !c.Trusted() && !(c.IsDaemon() && readOnly(o.Payload)) {
 		if err := r.allow.Check(o); err != nil {
 			reason = err.Error()
 		}
@@ -165,6 +165,15 @@ func (r *Runner) do(ctx context.Context, o wire.WorkOrder, h Hooks) wire.Result 
 		return failed(o.ID, err.Error())
 	}
 	return wire.Result{Order: o.ID, State: wire.ResultDone, Result: out}
+}
+
+// readOnly tells that an order reads a session and changes nothing. A daemon of the group can give it.
+func readOnly(p wire.Payload) bool {
+	switch p.(type) {
+	case wire.ReadPayload, wire.HistoryPayload:
+		return true
+	}
+	return false
 }
 
 // start runs o. A sessionStart with a key gives the live session of the key on its runtime, else it launches and keeps the key.

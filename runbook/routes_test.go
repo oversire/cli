@@ -13,15 +13,16 @@ import (
 )
 
 // serve puts the routes on a loopback mux and on a Tailscale mux, as the server does.
-// On Tailscale, "Bearer good" is an app and "Bearer peer" is a daemon of the group.
+// On Tailscale, "Bearer good" is an app, "Bearer home" is the home daemon and "Bearer peer" is another daemon.
 func serve(t *testing.T, e *Engine) (loop, tailnet string) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	callers := map[string]server.Caller{
 		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(wire.DeviceApp)},
 		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon)},
+		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(wire.DeviceDaemon), Machine: "home"},
 	}
-	for _, r := range NewRoutes(e).Routes() {
+	for _, r := range NewRoutes(e, func() string { return "home" }).Routes() {
 		if r.Access != server.Member {
 			t.Fatalf("%s is not for members", r.Pattern)
 		}
@@ -86,7 +87,7 @@ func TestRoutes(t *testing.T) {
 	bad := linear()
 	bad.Steps[0].Prompt = "No done."
 	if code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-9", bad)); code != 400 ||
-		body != `{"error":"The runbook is not valid.","problems":[{"step":"plan","text":"The prompt has no {done}. The agent needs it to end the step."}]}` {
+		body != `{"error":"The runbook is not valid.","problems":[{"step":"plan","text":"Plan: the prompt has no {done}."}]}` {
 		t.Fatal(code, body)
 	}
 	if code, _ := send(t, "POST", loop+"/v1/runbook-runs", `{"item":{},"x":1}`); code != 400 {
@@ -127,14 +128,7 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 
-	// An agent does not start or stop a run, also with a direct call.
-	for _, path := range []string{"/v1/runbook-runs", "/v1/runbook-runs/" + id + "/stop"} {
-		if code, body := send(t, "POST", loop+path, startBody(t, "OVERSIRE-8", linear()), server.AgentHeader, "claude"); code != 403 || !strings.Contains(body, "An agent cannot run runbook") {
-			t.Error("agent", path, code, body)
-		}
-	}
-
-	// Tailscale: no credential is 401, an app changes runs, a daemon only reads.
+	// Tailscale: no credential is 401, an app and the home daemon change runs, another daemon only reads.
 	if code, _ := send(t, "GET", tailnet+"/v1/runbook-runs", ""); code != 401 {
 		t.Fatal("no credential", code)
 	}
@@ -155,6 +149,28 @@ func TestRoutes(t *testing.T) {
 	g.e.wg.Wait()
 	if code, body := send(t, "POST", tailnet+"/v1/runbook-runs/"+run.ID+"/stop", "", "Authorization", "Bearer good"); code != 200 || !strings.Contains(body, `"state":"stopped"`) {
 		t.Fatal("app stop", code, body)
+	}
+	code, body = send(t, "POST", tailnet+"/v1/runbook-runs", startBody(t, "OVERSIRE-8", linear()), "Authorization", "Bearer home")
+	if code != 201 || json.Unmarshal([]byte(body), &run) != nil {
+		t.Fatal("home start", code, body)
+	}
+	g.e.wg.Wait()
+
+	// An agent ends its step, and does not start or stop a run.
+	for _, c := range []struct {
+		path, body string
+		code       int
+		has        string
+	}{
+		{"/v1/runbook-runs", startBody(t, "OVERSIRE-9", linear()), 403, "An agent cannot run runbook.start. Ask the user to run it."},
+		{"/v1/runbook-runs/" + run.ID + "/stop", "", 403, "An agent cannot run runbook.stop. Ask the user to run it."},
+		{"/v1/runbook-runs/" + run.ID + "/steps/plan/done", `{"verdict":"done"}`, 200, `"current":"build"`},
+	} {
+		code, body := send(t, "POST", loop+c.path, c.body, server.AgentHeader, "claude s1")
+		g.e.wg.Wait()
+		if code != c.code || !strings.Contains(body, c.has) {
+			t.Errorf("agent %s: %d %s", c.path, code, body)
+		}
 	}
 }
 

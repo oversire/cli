@@ -1,0 +1,22 @@
+{
+  "seq": 640,
+  "id": "gha:47012004411:2:rerun",
+  "at": "2026-12-24T09:14:00Z",
+  "seenAt": "2026-12-24T09:14:05Z",
+  "kind": "ci.rerun",
+  "project": "oversire",
+  "repo": "oversire/cli",
+  "machine": "mbp",
+  "provider": "github",
+  "actorType": "system",
+  "actor": "flaky",
+  "via": "daemon",
+  "summary": "cli test #2244 attempt 2",
+  "payload": {
+    "workflow": "test",
+    "run": 2244,
+    "attempt": 2,
+    "branch": "main",
+    "headSha": "9d1e07a2"
+  }
+}

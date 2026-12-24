@@ -128,6 +128,17 @@ func RefuseDaemon(msg string, next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// RefuseDaemonUnlessHome is RefuseDaemon, but the daemon of the home machine passes.
+func RefuseDaemonUnlessHome(home func() string, msg string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c, _ := CallerFrom(r.Context()); c.IsDaemon() && c.Machine != home() {
+			WriteError(w, http.StatusForbidden, msg)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // The headers that carry who calls across a forward from a member daemon to home.
 const (
 	// AgentHeader marks a call of an AI agent. The CLI sets it from the env of the agent session; the value names the agent.

@@ -349,6 +349,9 @@ func (p Paths) Pace() string { return filepath.Join(p.Dir, "pace.json") }
 // ApprovalSwitches holds the session ids with Keep going off.
 func (p Paths) ApprovalSwitches() string { return filepath.Join(p.Dir, "approvals-sessions.json") }
 
+// Settings is the file of the shared settings of the home.
+func (p Paths) Settings() string { return filepath.Join(p.Dir, "settings.json") }
+
 // LoadConfig gives ok false when the config file is missing.
 func (p Paths) LoadConfig() (c Config, ok bool, err error) {
 	b, err := os.ReadFile(p.Config())

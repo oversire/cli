@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,7 +12,16 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 func init() {
@@ -19,7 +29,7 @@ func init() {
 	coverRoute("GET /v1/sessions/{id}", "session show")
 	coverRoute("POST /v1/sessions/{id}/ask", "session ask")
 	coverRoute("POST /v1/sessions/{id}/handover", "session handover")
-	// The command runs the app action session.reveal. The app calls this route.
+	// The daemon action session.reveal does the same as this route.
 	coverRoute("POST /v1/reveal", "session reveal")
 	coverRoute("GET /v1/sessions/{id}/stream", "session watch")
 	coverRoute("GET /v1/sessions/{id}/turns", "session turns")
@@ -28,25 +38,12 @@ func init() {
 	coverRoute("POST /v1/questions/{id}/answer", "question answer")
 	coverRoute("GET /v1/questions/{id}/given", "question show")
 	coverRoute("POST /v1/questions/{id}/hold", "question hold")
+	coverRoute("POST /v1/questions/{id}/dismiss", "question dismiss")
 	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
 	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
 	coverRoute("PUT /v1/session-accounts/{session}", "session account")
 	coverRoute("GET /v1/session-accounts/{session}", "session account")
 
-	coverAction("question.list", "question ls")
-	coverAction("question.answer", "question answer")
-	coverAction("question.dismiss", "question dismiss")
-	coverAction("session.start", "session start")
-	coverAction("session.plan", "session plan")
-	coverAction("session.send", "session send")
-	coverAction("session.reveal", "session reveal")
-	coverAction("session.history", "session history")
-	coverAction("session.tail", "session tail")
-	coverAction("status.approve", "session result approve")
-	coverAction("status.ask", "session result ask")
-	coverAction("status.hold", "session result hold")
-	coverAction("status.markBlocked", "session result blocked")
-	coverAction("status.snooze", "session result snooze")
 }
 
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
@@ -535,6 +532,89 @@ func TestSessionResultApprove(t *testing.T) {
 	}
 	if app.count() != n {
 		t.Fatal("a usage error called the app")
+	}
+}
+
+func TestSessionRefresh(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Read the status of 1 sessions.", `[{"key":"OVERSIRE-12","reply":{"state":"done","headline":"Shipped."}}]`)
+	for args, want := range map[string]string{
+		"oversire-12": `{"all":false,"keys":["OVERSIRE-12"]}`,
+		"--all":       `{"all":true,"keys":[]}`,
+	} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), []string{"session", "refresh", args}); err != nil {
+			t.Fatal(args, err)
+		}
+		if call := app.last(t); call.Action != "status.refresh" || string(call.Args) != want {
+			t.Fatal(args, call.Action, string(call.Args))
+		}
+		if out.String() != "Read the status of 1 sessions.\nOVERSIRE-12: done: Shipped.\n" {
+			t.Fatalf("got %q", out)
+		}
+	}
+	for _, args := range [][]string{{"session", "refresh"}, {"session", "refresh", "nokey"}, {"session", "refresh", "OVERSIRE-12", "--all"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// With no app, the daemon takes a start and a plan.
+func TestSessionStartOfTheDaemon(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	m, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	for _, args := range []string{"session start OVERSIRE-12", "session plan OVERSIRE-12"} {
+		err := c.dispatch(context.Background(), strings.Fields(args))
+		if err == nil || err.Error() != "OverSire has no loaded item OVERSIRE-12." || app.count() != 0 {
+			t.Errorf("%s: %v, %d app calls", args, err, app.count())
+		}
+	}
+}
+
+// With no app, the daemon lists the sessions of a machine.
+func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ops.Close() })
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
+		Links: store.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Name = "laptop" // the command then takes mbp for another machine
+	if err := c.paths.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+		t.Fatal(err)
+	}
+	harness, state, key := "claude", wire.PhaseWorking, "work:OVERSIRE-3"
+	appBook.Apply(sessions.Patch{ID: "s1", Harness: &harness, State: &state, Key: &key})
+	for args, want := range map[string]string{"session ls --machine mbp": "mbp      OVERSIRE-3", "machine sessions mbp": "s1  claude"} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), strings.Fields(args)); err != nil {
+			t.Fatal(args, err)
+		}
+		if got := out.String(); !strings.Contains(got, want) || app.count() != 0 {
+			t.Errorf("%s: %d app calls\n%s", args, app.count(), got)
+		}
 	}
 }
 

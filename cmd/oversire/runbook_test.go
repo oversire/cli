@@ -7,8 +7,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/cleanup"
+	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/runbook"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 func init() {
@@ -22,23 +36,6 @@ func init() {
 	coverRoute("POST /v1/runbook-runs/{id}/steps/{step}/skip", "runbook skip")
 	coverRoute("PATCH /v1/runbook-runs/{id}/steps/{step}", "runbook step")
 
-	coverAction("runbook.list", "runbook ls")
-	coverAction("runbook.get", "runbook show")
-	coverAction("runbook.validate", "runbook check")
-	coverAction("runbook.status", "runbook status")
-	coverAction("runbook.create", "runbook create")
-	coverAction("runbook.update", "runbook update")
-	coverAction("runbook.setDefault", "runbook default")
-	coverAction("runbook.undo", "runbook undo")
-	coverAction("runbook.fix", "runbook fix")
-	coverAction("runbook.delete", "runbook rm")
-	coverAction("runbook.start", "runbook start")
-	coverAction("runbook.stop", "runbook stop")
-	coverAction("runbook.approve", "runbook approve")
-	coverAction("runbook.pause", "runbook pause")
-	coverAction("runbook.resume", "runbook resume")
-	coverAction("runbook.retry", "runbook retry")
-	coverAction("runbook.skip", "runbook skip")
 }
 
 func writeTemp(t *testing.T, name, text string) string {
@@ -48,6 +45,28 @@ func writeTemp(t *testing.T, name, text string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// With no app, the daemon keeps the runbooks of the home.
+func TestRunbookOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []provider.Project { return nil },
+		Agents: func() []string { return []string{"claude"} }, Machine: "mbp", Rows: noRows{}}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	file := writeTemp(t, "r.json", `{"name":"Mine","steps":[{"name":"Do","agent":"claude","prompt":"Do {key}. {done}"}]}`)
+	for _, args := range [][]string{{"runbook", "create", "--file", file}, {"runbook", "ls"}} {
+		if err := c.dispatch(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := out.String(); !strings.HasPrefix(got, "Mine is saved (id mine).\n") || !strings.Contains(got, "mine  ") || app.count() != 0 {
+		t.Fatal(got, app.count())
+	}
 }
 
 func TestRunbookLs(t *testing.T) {
@@ -183,6 +202,74 @@ func TestRunbookUpdateDefaultUndoRm(t *testing.T) {
 	}
 	if app.last(t).Action != "runbook.delete" || app.args(t)["id"] != "old" {
 		t.Fatalf("%s", app.last(t).Args)
+	}
+}
+
+// With no app, the daemon reads and stops a run of the group, and takes a start.
+func TestRunbookRunsOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	set, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
+	starter := runbook.NewStarter(runbook.StartOptions{Desk: launch.NewDesk(launch.Options{Board: board, Settings: set, Group: machines}), Board: board})
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(runbook.NewRuns(machines, starter, nil).Actions()...)
+	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Log: c.log}).Actions()...)
+	findings, err := finding.OpenStore(filepath.Join(t.TempDir(), "findings.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { findings.Close() })
+	acts.Add(finding.NewFixer(finding.FixOptions{Findings: finding.NewRoutes(findings, nil, nil, nil, nil)}).Actions()...)
+
+	events := sessions.NewBook("mbp", "", eventlog.New(10), nil)
+	engine := runbook.NewEngine(runbook.NewStore(t.TempDir()), &bookLauncher{book: events}, onePicker{}, events, "mbp", func(wire.RunbookRun) {}, nil)
+	engine.Log = c.log
+	app := appDaemon(t, c, append(acts.Routes(), runbook.NewRoutes(engine, func() string { return "" }).Routes()...)...)
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(t.Context(), wire.RunbookStart{Item: wire.ItemRef{Key: "OVERSIRE-12"}, Repo: t.TempDir(),
+		Runbook: wire.Runbook{ID: "one", Name: "One", Steps: []wire.RunbookStep{{ID: "do", Name: "Do", Agent: "claude", Prompt: "Do {done}"}}},
+		Agents:  map[string]wire.AgentLaunch{"claude": {CLI: "claude"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		args, want string // want: a part of the output, or of the error
+	}{
+		{"runbook start OVERSIRE-13", "OverSire has no loaded item OVERSIRE-13."},
+		{"runbook start OVERSIRE-13 --harness claude --session s1", "An agent cannot run runbook.start."},
+		{"runbook status OVERSIRE-12", "One on OVERSIRE-12: Do (step 1 of 1), "},
+		{"runbook stop OVERSIRE-12 --harness claude --session s1", "An agent cannot run runbook.stop."},
+		{"runbook stop OVERSIRE-12", "stopped."},
+		// The cleanup and the fix of a finding are actions of the daemon too (OVERSIRE-1272).
+		{"worktree rm OVERSIRE-13", "OverSire has no loaded item OVERSIRE-13."},
+		{"worktree rm OVERSIRE-13 --dry-run", "OverSire has no loaded item OVERSIRE-13."},
+		{"worktree rm OVERSIRE-13 --harness claude --session s1", "An agent cannot run worktree.remove."},
+		{"verify findings fix vf_none --mode item", "No finding has this id."},
+		{"verify findings fix vf_none --harness claude --session s1", "An agent cannot run finding.fix."},
+	} {
+		out.Reset()
+		got := ""
+		if err := c.dispatch(context.Background(), strings.Fields(tc.args)); err != nil {
+			got = err.Error()
+		}
+		if got += out.String(); !strings.Contains(got, tc.want) || app.count() != 0 {
+			t.Errorf("%s: %d app calls\n%s", tc.args, app.count(), got)
+		}
 	}
 }
 

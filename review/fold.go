@@ -87,8 +87,9 @@ func (fd *folded) summary(machine string) wire.ReviewSummary {
 	}
 	s.Approval = nil
 	s.Repos, s.Subitems, s.Parts = []wire.ReviewRepo{}, []string{}, []wire.ReviewPart{}
-	s.Pending, s.Unanswered = 0, 0
+	s.Pending, s.Unanswered, s.Landed = 0, 0, nil
 	for _, p := range fd.parts {
+		s.Landed = append(s.Landed, p.Landed...)
 		for _, r := range p.Repos {
 			r.Item = p.Key
 			s.Repos = append(s.Repos, r)

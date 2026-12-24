@@ -2,8 +2,11 @@ package provider
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,6 +134,12 @@ type Item struct {
 	EpicID         string            `json:"epicId,omitempty"`
 	OtherEpicIDs   []string          `json:"otherEpicIds,omitempty"`
 	CreatedAt      time.Time         `json:"createdAt,omitzero"`
+}
+
+// Mine tells that me made the item or has it.
+func (i Item) Mine(me string) bool {
+	mine := func(n string) bool { return strings.EqualFold(n, me) }
+	return me != "" && (mine(i.Author) || slices.ContainsFunc(i.Assignees, mine))
 }
 
 // Ref is the ref of the item in the project p.
@@ -342,6 +351,16 @@ type Epic struct {
 	LinkedAt    map[string]time.Time `json:"linkedAt,omitempty"`
 	Health      EpicHealth           `json:"health,omitempty"`
 	Counts      *EpicCounts          `json:"counts,omitempty"`
+}
+
+// EventKey is the item of the event rows of the epic, as Epic.eventKey of the app. It matches the Key pattern and has
+// at most 60 characters.
+func (e Epic) EventKey() string {
+	if e.Key != "" {
+		return strings.ToUpper(e.Key)
+	}
+	sum := sha256.Sum256([]byte(e.Project.Account.ID + "/" + e.Project.ID + e.ID))
+	return "EPIC-" + strings.ToUpper(hex.EncodeToString(sum[:])[:12])
 }
 
 type EpicDraft struct {

@@ -17,7 +17,7 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `memory.json`: `MemoryEntry`, `MemoryDraft`.
   - `billing.json`: `UsageRow`, `LedgerEntry`, `BillingState`. Money is an integer in micro-USD.
   - `ai-endpoint.json`: `AIEndpoint`, `AIRoute`.
-  - `groom.json`: `GroomResult`, `GroomProposal`. The result block of a Groom session. Only the app reads it.
+  - `groom.json`: `GroomResult`, `GroomProposal`, `GroomReview`. The result block of a Groom session, and the review record of a run. The daemon writes them and the app reads them.
   - `verify-run.json`: `VerifyRun`, `VerifyStall`, `VerifyRequest`, `VerifyRunAnswer`, `VerifyRunsPage`, `VerifyLog`, `VerifyLoad`, `VerifyMachineSettings`, `VerifyPlace`, `VerifyPlacement`, `VerifyPlacementFrame`, `VerifyClaim`, `VerifyClaimAnswer`, `VerifyRemote`, `VerifyRepoSettings`, `VerifyJobCover`, `VerifyPushCheckAnswer`, `VerifyStatus`, `VerifyStatusesPage`, `VerifyFrame`. The Verify broker and the ledger on the group home.
   - `test-map.json`: `TestMap`, `TestMapSuite`, `TestMapUnit`, `TestMapRule`, `TestMapProposal`, `TestMapRevision`. The test map of a repo.
   - `verify-finding.json`: `VerifyFinding`, `VerifyEvidence`, `VerifyFindingPatch`, `VerifyFindingsPage`, `VerifyFindingFrame`. The findings of the Verify detectors.
@@ -30,7 +30,7 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `agent-span.json`: `AgentSpanKind`, `AgentSpanSub`, `AgentSpanSource`, `AgentSpanTie`, `AgentTimeSplit`, `AgentSpan`, `AgentSpanAppend`, `AgentSpanAppendResult`, `AgentSpanRowsPage`, `AgentSpanReport`, `AgentSpanPage`, `AgentWaitStats`, `AgentTimePhase`, `AgentTimeItem`, `AgentTimeAgent`, `AgentTimeSub`, `AgentTimeWaits`, `AgentAtWork`, `AgentTimeWall`, `AgentTimePage`. The time spans of the agent sessions: one row for each span, kept on the home daemon. The times have milliseconds.
   - `conduct.json`: `ConductRun`, `ConductScope`, `ConductGates`, `ConductConductor`, `ConductWorker`, `ConductReport`, `ConductGate`, `ConductMerge`, `ConductFinish`, `ConductLogLine`, and the states and kinds. A conductor run: many leaf tickets on one integration branch. The home daemon keeps the record (`/v1/runs`).
   - `vendor-data.json`: `VendorAccountState`, `VendorDataState`, `VendorMark`, `VendorRefresh`, `VendorRefreshAnswer`. The poll of the vendors on the home daemon: the state of the accounts, and the request for a read.
-- `fixtures/<type>/<case>.json`: sample values. The folder name is the type.
+- `fixtures/<type>/<case>.json`: sample values. The folder name is the type. `fixtures/mirror-read/<word>.json` has no schema: it is the answer of the daemon to one word of `mirror.read`, and the app decodes it.
 - `prompts/<taskKind>.md`: the prompt of each AI task kind. `prompts/README.md` has the format.
 
 ## Change the contract

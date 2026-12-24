@@ -1,0 +1,34 @@
+{
+  "rows": [
+    {
+      "id": "|i3|Added|1790848804",
+      "projectKey": "fake/p1",
+      "itemId": "i3",
+      "change": {
+        "added": {}
+      },
+      "actor": "me",
+      "text": "Added",
+      "url": "https://tracker.fake/FAKE-3",
+      "at": "2026-10-01T10:00:04Z",
+      "unread": true
+    },
+    {
+      "id": "|i3|Title: Fix a door → Fix the door|1790848805",
+      "projectKey": "fake/p1",
+      "itemId": "i3",
+      "change": {
+        "field": {
+          "name": "Title",
+          "from": "Fix a door",
+          "to": "Fix the door"
+        }
+      },
+      "actor": "me",
+      "text": "Title: Fix a door → Fix the door",
+      "url": "https://tracker.fake/FAKE-3",
+      "at": "2026-10-01T10:00:05Z",
+      "unread": true
+    }
+  ]
+}

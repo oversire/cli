@@ -18,7 +18,7 @@ const (
 	WorktreeParent WorktreeMode = "parent"
 )
 
-// WorktreeBinding is the fixed worktree folder of one item (store.json WorktreeBinding). The app writes it.
+// WorktreeBinding is the fixed worktree folder of one item (store.json WorktreeBinding). The home writes it.
 type WorktreeBinding struct {
 	Key       string       `json:"key"`
 	Machine   string       `json:"machine"`

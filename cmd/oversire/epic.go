@@ -341,7 +341,8 @@ func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
 // labelColor is a hex color of a new label.
 var labelColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts|runbooks|sessions>`.
+// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts|runbooks|sessions|ls|
+// track|untrack|catalog-refresh>`.
 func (c *cli) project(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(projectUsage)}
@@ -364,6 +365,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	}
 	if sub == "artifacts" {
 		return c.projectArtifacts(ctx, args[1:])
+	}
+	if catalogActions["project "+sub] != "" {
+		return c.catalogCommand(ctx, "project", sub, args[1:])
 	}
 	reads := map[string]struct {
 		action string
@@ -454,7 +458,7 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 		return res, err
 	}
 	// The daemon can answer these calls with no app, and the CLI cannot know who answers.
-	if !strings.HasPrefix(action, "vendor.") && action != "vendorAccount.list" && action != "vendorAccount.check" {
+	if action != "vendorAccount.list" && action != "vendorAccount.check" {
 		c.noteAppOpen(ctx, d)
 	}
 	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent(), Command: f.fs.Name()})
@@ -994,6 +998,10 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
+  oversire project ls --available [ACCOUNT] [--json]   list the projects of the tracker accounts, and which are tracked
+  oversire project track|untrack ACCOUNT/KEY           track a project, or stop
+  oversire project track|untrack ACCOUNT --all         track all projects of an account, also new ones, or stop
+  oversire project catalog-refresh [ACCOUNT]           fetch the projects of the tracker accounts again
 `
 
 func init() {

@@ -80,10 +80,11 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 	return out, nil
 }
 
-// LoginHarnesses gives the harnesses with rows in [since, until) and no defined account, sorted.
+// LoginHarnesses gives the harnesses with rows in [since, until) and no defined account, sorted. It skips
+// api-key: the calls of the daemon with the API key have no login on a Mac.
 func (s *Store) LoginHarnesses(ctx context.Context, links AccountLinks, since, until time.Time) ([]string, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT DISTINCT harness, COALESCE(observed_account, '') FROM usage
-		WHERE at >= ? AND at < ? AND COALESCE(account, '') = ''`, since.UnixMilli(), until.UnixMilli())
+		WHERE at >= ? AND at < ? AND COALESCE(account, '') = '' AND harness <> 'api-key'`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {
 		return nil, err
 	}

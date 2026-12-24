@@ -98,12 +98,16 @@ func TestInstallListsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "oversire", "SKILL.md"))
-	for _, want := range []string{"ship|run|done", "run epic 4a44bd", "run OVERSIRE-1097", "start a run", "Bash(oversire conduct:*)", "Bash(oversire pace:*)"} {
+	for _, want := range []string{"ship|run|done", "run epic 4a44bd", "run OVERSIRE-1097", "start a run", "Bash(oversire conduct:*)", "Bash(oversire pace:*)", "Bash(oversire help:*)"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("no %q in\n%s", want, b)
 		}
 	}
 	if b, _ = os.ReadFile(filepath.Join(home, ".codex", "skills", "oversire", "SKILL.md")); !strings.Contains(string(b), "run epic 4a44bd") {
 		t.Errorf("the codex file has no run:\n%s", b)
+	}
+	// Codex does not load a skill with a longer description.
+	if len(description) > 1024 {
+		t.Errorf("the description has %d bytes", len(description))
 	}
 }

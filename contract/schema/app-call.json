@@ -217,15 +217,16 @@
       "additionalProperties": false
     },
     "VendorAccountAddArgs": {
-      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. The app serves vendorAccount.add only from a person on the Mac of the tokens, never from a member call or an agent. replace changes an account that exists.",
+      "description": "The args of the app call vendorAccount.add. values holds the fields that are not secret, for example workspace or server. token is a secret. Only a person on the home machine runs vendorAccount.add, never an agent. replace changes an account that exists. replacing is <provider>:<id> of the account that a form changes. A change with no token keeps the stored one.",
       "type": "object",
       "properties": {
         "provider": { "type": "string", "minLength": 1 },
         "values": { "type": "object", "additionalProperties": { "type": "string" } },
         "token": { "type": "string", "minLength": 1, "writeOnly": true },
-        "replace": { "type": "boolean" }
+        "replace": { "type": "boolean" },
+        "replacing": { "type": "string", "minLength": 1 }
       },
-      "required": ["provider", "values", "token"],
+      "required": ["provider", "values"],
       "additionalProperties": false
     },
     "VendorSkillArgs": {
@@ -407,6 +408,20 @@
               "why": { "description": "Why the start waits. limit: the account is at 100%. ahead: the account is ahead of the pace. reserve: the account is at the reserve. failed: the read of the pace failed. Absent: limit.", "enum": ["limit", "ahead", "reserve", "failed"] }
             },
             "required": ["agent"],
+            "additionalProperties": false
+          }
+        },
+        "holds": {
+          "description": "The steps that wait for the end of a hold on one of their agents.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": { "enum": ["plan", "ship"] },
+              "agents": { "type": "array", "items": { "type": "string" } },
+              "until": { "description": "The latest end of the holds, when it is known.", "type": "string", "format": "date-time" }
+            },
+            "required": ["step", "agents"],
             "additionalProperties": false
           }
         },

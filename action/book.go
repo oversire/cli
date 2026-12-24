@@ -70,6 +70,14 @@ type Call struct {
 	Args json.RawMessage
 }
 
+// AtHome refuses a click on a client Mac. home is the home machine.
+func (c Call) AtHome(home string) error {
+	if c.Door == DoorApp && c.Who.Machine != home {
+		return NotAllowed("This Mac is a client. Run it on the home Mac %s.", home)
+	}
+	return nil
+}
+
 // Decode reads the args into v. Args that do not decode give notAllowed.
 func (c Call) Decode(v any) error {
 	if len(c.Args) > 0 && json.Unmarshal(c.Args, v) != nil {
@@ -78,6 +86,7 @@ func (c Call) Decode(v any) error {
 	return nil
 }
 
+// Answer is the result of an action. Data also goes out with a failed call, for example a partial output.
 type Answer struct {
 	Summary string
 	Data    any
@@ -89,6 +98,27 @@ func (e notAllowed) Error() string { return string(e) }
 
 // NotAllowed gives the error of a call that did not run. Each other error of an action gives the status failed.
 func NotAllowed(format string, a ...any) error { return notAllowed(fmt.Sprintf(format, a...)) }
+
+// Refused tells if err is the error of a call that did not run.
+func Refused(err error) bool {
+	_, ok := errors.AsType[notAllowed](err)
+	return ok
+}
+
+// Set changes a field of a record when a call gives a value.
+func Set[T any](field, given *T) {
+	if given != nil {
+		*field = *given
+	}
+}
+
+// Refuse makes an error of one of the kinds a call that did not run. Each other error stays.
+func Refuse(err error, kinds ...error) error {
+	if slices.ContainsFunc(kinds, func(k error) bool { return errors.Is(err, k) }) {
+		return notAllowed(err.Error())
+	}
+	return err
+}
 
 var (
 	ErrUnknown = errors.New("no such action")
@@ -108,7 +138,10 @@ type Options struct {
 	Home   appcall.HomeCaller // nil: this machine is home
 	// AppHere tells if the app of this Mac is connected.
 	AppHere func() bool
+	// NoHome is why this machine runs no action as home (Windows). Empty: it can.
+	NoHome  string
 	Machine string
+	Version string // the version of the daemon, for MCP
 	Log     *slog.Logger
 }
 
@@ -204,11 +237,16 @@ func (b *Book) TakeMember(ctx context.Context, c wire.MemberCall) (wire.AppCallR
 // take runs a call that came for an app. handled false: the call goes to the app. A call with a client does not go
 // on to home.
 func (b *Book) take(ctx context.Context, c wire.AppCall, call Call, client bool) (wire.AppCallResult, bool, error) {
+	home := b.awayFrom()
+	// No app can run a call here, so the call does not go to one.
+	if home == "" && b.o.NoHome != "" {
+		return result(c.ID, Answer{}, NotAllowed("%s", b.o.NoHome)), true, nil
+	}
 	s, ok := b.specs[c.Action]
 	if !ok {
 		return wire.AppCallResult{}, false, nil
 	}
-	if home := b.awayFrom(); home != "" {
+	if home != "" {
 		// The args can hold a secret, so they do not leave this machine.
 		if s.HostOnly && call.Door == DoorCLI {
 			return result(c.ID, Answer{}, hostOnly(s, home)), true, nil
@@ -282,23 +320,32 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call) (wire.AppC
 
 func result(id string, a Answer, err error) wire.AppCallResult {
 	res := wire.AppCallResult{ID: id, Status: wire.AppCallOK, Summary: a.Summary}
-	if err == nil && a.Data != nil {
-		res.Data, err = json.Marshal(a.Data)
+	if a.Data != nil {
+		var bad error
+		res.Data, bad = json.Marshal(a.Data)
+		err = cmp.Or(err, bad)
 	}
 	if err != nil {
 		res.Status, res.Summary = wire.AppCallFailed, err.Error()
-		if _, ok := errors.AsType[notAllowed](err); ok {
+		if Refused(err) {
 			res.Status = wire.AppCallNotAllowed
 		}
 	}
 	return res
 }
 
-// Routes gives the route of one action and the list of the table.
+// info is the entry as the list, the help and MCP show it.
+func (s Spec) info() wire.ActionInfo {
+	return wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind, Command: s.Command,
+		Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
+}
+
+// Routes gives the route of one action, the list of the table and MCP.
 func (b *Book) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions", Access: server.Member, Handle: b.serveList},
+		{Pattern: "POST /v1/mcp", Access: server.Member, Handle: server.LocalOrForwarded((&mcp{book: b}).serve)},
 	}
 }
 
@@ -336,8 +383,7 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 func (b *Book) serveList(w http.ResponseWriter, _ *http.Request) {
 	page := wire.ActionsPage{Actions: []wire.ActionInfo{}}
 	for _, s := range b.Specs() {
-		page.Actions = append(page.Actions, wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind,
-			Command: s.Command, Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly})
+		page.Actions = append(page.Actions, s.info())
 	}
 	server.WriteJSON(w, http.StatusOK, page)
 }

@@ -42,6 +42,17 @@
       "required": ["schema", "task", "engine", "text", "at"],
       "additionalProperties": false
     },
+    "AIKeySet": {
+      "description": "The body of PUT /v1/ai/key. An empty key deletes the key. format and baseURL come together: the pair that a person tested.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "format": { "enum": ["openai", "anthropic"] },
+        "baseURL": { "type": "string" }
+      },
+      "required": ["key"],
+      "additionalProperties": false
+    },
     "AIUsage": {
       "description": "Tokens of one call or one turn.",
       "type": "object",

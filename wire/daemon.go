@@ -325,7 +325,11 @@ type DaemonInfo struct {
 	Listen    DaemonListen   `json:"listen"`
 	Alerts    *DaemonAlerts  `json:"alerts,omitempty"`
 	Arbor     *ArborInfo     `json:"arbor,omitempty"`
+	OS        string         `json:"os,omitempty"` // GOOS
 }
+
+// NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
+const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
 
 // Values of DaemonInfo.Features. Open set.
 const (
@@ -596,6 +600,22 @@ type DaemonQuestion struct {
 // DaemonQuestionsPage is the answer of GET /v1/questions.
 type DaemonQuestionsPage struct {
 	Questions []DaemonQuestion `json:"questions"`
+}
+
+// States of a QuestionView.
+const (
+	QuestionOpen     = "open"
+	QuestionSending  = "sending"
+	QuestionAnswered = "answered"
+	QuestionRaced    = "raced" // our answer came after another one
+	QuestionGone     = "gone"  // the session ended with no answer
+)
+
+// QuestionView is a row of GET /v1/questions?all=1.
+type QuestionView struct {
+	DaemonQuestion
+	State     string `json:"state"`
+	Dismissed bool   `json:"dismissed"`
 }
 
 // AnswerOutcome is the result of an answer.

@@ -17,6 +17,7 @@ import (
 
 // Close waits for a merge that runs, at most limit, and lets no new one start. It tells if no merge runs.
 func (e *Engine) Close(limit time.Duration) bool {
+	e.stopping.Store(true)
 	idle := make(chan struct{})
 	go func() {
 		e.send.Lock()
@@ -78,6 +79,9 @@ func (e *Engine) Merge(ctx context.Context, key string, m wire.MergeRequest) (wi
 	}
 	if e.prMode(key) {
 		return res, errPRMode
+	}
+	if e.stopping.Load() {
+		return res, server.Refuse(server.Unavailable, "The daemon stops. Try again.")
 	}
 	var self wire.DaemonSession
 	if m.Caller != nil {
@@ -341,6 +345,8 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 	}
 	e.send.Lock()
 	defer e.send.Unlock()
+	// As in Merge: a removal of the group that stops in the middle leaves a part of it.
+	ctx = context.WithoutCancel(ctx)
 	e.mu.Lock()
 	r := e.recs[id(wire.ReviewCode, key)]
 	if r == nil || r.Mode != wire.ReviewModePR {
@@ -404,7 +410,42 @@ func (e *Engine) UpdatePR(ctx context.Context, key string, u wire.PRUpdate) (wir
 	return res, nil
 }
 
-// unsafeToRemove gives why the group g must stay (working, dirty or moved), or "" when it is safe to remove.
+// RemoveGroup removes the worktree group in the folder dir, when it is safe: no session works in it, each worktree is
+// clean with no commit that its base branch does not have, and the folder has no file that OverSire does not know.
+// Else kept names the reason and the group stays. It waits for a merge or a landing that runs.
+func (e *Engine) RemoveGroup(ctx context.Context, dir string) (kept string, err error) {
+	e.send.Lock()
+	defer e.send.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// As in Merge: a removal that stops in the middle leaves a part of the group.
+	ctx = context.WithoutCancel(ctx)
+	g, ok := group{Root: filepath.Dir(filepath.Dir(dir)), Name: filepath.Base(dir)}.read()
+	if !ok || filepath.Base(filepath.Dir(dir)) != ".wt" || len(g.Repos) == 0 {
+		return "", server.Refuse(server.NotFound, "There is no worktree group in %s.", dir)
+	}
+	if kept = e.unsafeToRemove(ctx, g, nil, nil); kept != "" {
+		return kept, nil
+	}
+	entries, err := os.ReadDir(g.Dir())
+	if err != nil {
+		return "", err
+	}
+	var unknown []string
+	for _, x := range entries {
+		if n := x.Name(); n != ".DS_Store" && !slices.Contains(g.Repos, n) && !slices.Contains(g.Links, n) {
+			unknown = append(unknown, n)
+		}
+	}
+	if len(unknown) > 0 {
+		return "the folder keeps " + strings.Join(unknown, ", "), nil
+	}
+	return "", e.removeGroup(ctx, g, false)
+}
+
+// unsafeToRemove gives why the group g must stay, or "" when it is safe to remove: working, dirty, or moved (a branch
+// tip that no pull request of prs has). With no pull request the proof is the base branch: unmerged.
 func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewPR, self func(wire.DaemonSession) bool) string {
 	if _, busy := e.workingSession(g.Key(), g.Dir(), self); busy {
 		return "working"
@@ -412,8 +453,15 @@ func (e *Engine) unsafeToRemove(ctx context.Context, g group, prs []wire.ReviewP
 	git := e.d.Git
 	for _, name := range g.Repos {
 		wt := g.worktree(name)
-		if out, err := git.Run(ctx, wt, "status", "--porcelain"); err != nil || out != "" {
+		if out, err := git.Run(ctx, wt, "status", "--porcelain", "--untracked-files=normal"); err != nil || out != "" {
 			return "dirty"
+		}
+		if len(prs) == 0 {
+			base := git.Base(ctx, wt)
+			if ahead, err := git.Run(ctx, wt, "rev-list", "--count", base+"..HEAD"); base == "" || err != nil || ahead != "0" {
+				return "unmerged"
+			}
+			continue
 		}
 		tip, err := git.Run(ctx, wt, "rev-parse", "HEAD")
 		if err != nil {
@@ -629,6 +677,7 @@ func (e *Engine) removeGroup(ctx context.Context, g group, force bool) error {
 			}
 		}
 	}
+	_ = os.Remove(filepath.Join(g.Dir(), ".DS_Store")) // the Finder makes it
 	// git removes the folder of a single group with its worktree.
 	if err := os.Remove(g.Dir()); err != nil && !(g.single && errors.Is(err, os.ErrNotExist)) {
 		errs = append(errs, err.Error())

@@ -11,20 +11,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("work.context", "item context")
-	coverAction("item.favorite", "item favorite")
-	coverAction("item.markRead", "item read")
-	coverAction("item.setEpic", "item epic")
-	coverAction("item.closeSubItems", "item close-sub-items")
-	coverAction("intake.triageAll", "intake triage-all")
-	coverAction("intake.delete", "intake delete")
-	coverAction("people.get", "people show")
-	coverAction("project.updateSettings", "project settings")
-	coverAction("insights.summary", "insights")
-	coverAction("groom.undo", "groom undo")
-}
-
 // runMisc runs the command against a fake app that answers ok. It gives the last call, its args as JSON, the output and the error.
 func runMisc(t *testing.T, data string, args ...string) (call wire.AppCall, argJSON, out string, err error) {
 	t.Helper()
@@ -96,6 +82,21 @@ func TestIntakeTriageAll(t *testing.T) {
 		t.Fatal(err, call.Action, args)
 	}
 	for _, argv := range [][]string{{"intake", "triage-all"}, {"intake", "triage-all", "ACME", "--project", "OTHER"}, {"intake", "triage-all", "a", "b"}} {
+		if call, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 || call.Action != "" {
+			t.Errorf("%v: %v", argv, err)
+		}
+	}
+}
+
+func TestIntakeEnhance(t *testing.T) {
+	call, args, _, err := runMisc(t, ``, "intake", "enhance", "acme-7")
+	if err != nil || call.Action != "enhance.start" || args != `{"item":"ACME-7","project":"ACME"}` {
+		t.Fatal(err, call.Action, args)
+	}
+	if call, args, _, err = runMisc(t, ``, "intake", "enhance", "i1", "--project", "acme"); err != nil || args != `{"item":"i1","project":"ACME"}` {
+		t.Fatal(err, call.Action, args)
+	}
+	for _, argv := range [][]string{{"intake", "enhance"}, {"intake", "enhance", "i1"}, {"intake", "enhance", "ACME-7", "--comment-file", "-"}} {
 		if call, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 || call.Action != "" {
 			t.Errorf("%v: %v", argv, err)
 		}
@@ -200,20 +201,20 @@ func TestInsights(t *testing.T) {
 	}
 }
 
-func TestGroomUndo(t *testing.T) {
-	data := `{"undone":["ACME-1"],"left":["ACME-2"],"failed":{"ACME-3":"no access"}}`
-	call, args, out, err := runMisc(t, data, "groom", "undo", "acme")
-	if err != nil || call.Action != "groom.undo" || args != `{"project":"ACME"}` {
-		t.Fatal(err, call.Action, args)
-	}
-	for _, want := range []string{"Changed after Groom, so not put back: ACME-2", "Failed: ACME-3: no access"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in %q", want, out)
+func TestAreaScan(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"area", "scan"}, `{}`},
+		{[]string{"area", "scan", "acme"}, `{"project":"ACME"}`},
+	} {
+		call, args, _, err := runMisc(t, ``, tc.argv...)
+		if err != nil || call.Action != "area.scan" || args != tc.want {
+			t.Error(tc.argv, err, call.Action, args)
 		}
 	}
-	for _, argv := range [][]string{{"groom"}, {"groom", "frob"}, {"groom", "undo"}} {
-		if _, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 {
-			t.Errorf("%v: %v", argv, err)
-		}
+	if _, _, _, err := runMisc(t, ``, "area"); exitCode(err) != 2 {
+		t.Fatal(err)
 	}
 }

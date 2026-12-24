@@ -14,14 +14,37 @@ const CodeTerminal = "terminal_failed"
 // Routes gives the question routes of the local-hub API.
 func (c *Channel) Routes() []server.Route {
 	return []server.Route{
-		{Pattern: "GET /v1/questions", Access: server.Member, Handle: c.serveOpen},
+		{Pattern: "GET /v1/questions", Access: server.Member, Handle: c.serveList},
 		{Pattern: "POST /v1/questions/{id}/answer", Access: server.Member, Handle: c.serveAnswer},
 		{Pattern: "GET /v1/questions/{id}/given", Access: server.Member, Handle: c.serveGiven},
+		{Pattern: "POST /v1/questions/{id}/dismiss", Access: server.Member, Handle: c.serveDismiss},
 	}
 }
 
-func (c *Channel) serveOpen(w http.ResponseWriter, _ *http.Request) {
-	server.WriteJSON(w, http.StatusOK, wire.DaemonQuestionsPage{Questions: c.Open()})
+// serveList gives the open questions that are not dismissed. With all=1 it gives Recent.
+func (c *Channel) serveList(w http.ResponseWriter, r *http.Request) {
+	views := c.Recent()
+	if r.URL.Query().Get("all") == "1" {
+		server.WriteJSON(w, http.StatusOK, struct {
+			Questions []wire.QuestionView `json:"questions"`
+		}{views})
+		return
+	}
+	page := wire.DaemonQuestionsPage{Questions: []wire.DaemonQuestion{}}
+	for _, v := range views {
+		if !v.Dismissed && (v.State == wire.QuestionOpen || v.State == wire.QuestionSending) {
+			page.Questions = append(page.Questions, v.DaemonQuestion)
+		}
+	}
+	server.WriteJSON(w, http.StatusOK, page)
+}
+
+func (c *Channel) serveDismiss(w http.ResponseWriter, r *http.Request) {
+	if !c.Dismiss(r.PathValue("id")) {
+		server.WriteError(w, http.StatusNotFound, "no open question "+r.PathValue("id"))
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
 func (c *Channel) serveAnswer(w http.ResponseWriter, r *http.Request) {

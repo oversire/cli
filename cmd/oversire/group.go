@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -136,6 +137,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if move.Offline {
 			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
 		}
+		c.printNoTokens(ctx, rest[0])
 		return nil
 	case "recover-home":
 		return c.groupRecoverHome(ctx, d, rest)
@@ -165,6 +167,32 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// printNoTokens names the accounts that the new home has no token for, because a token does not move.
+func (c *cli) printNoTokens(ctx context.Context, home string) {
+	f := c.newAppFlags("group home")
+	data, err := c.appData(ctx, f, "vendorAccount.list")
+	// The new home learns of the move a moment later.
+	for try := 0; err != nil && try < 5 && ctx.Err() == nil; try++ {
+		time.Sleep(time.Second)
+		data, err = c.appData(ctx, f, "vendorAccount.list")
+	}
+	var rows []wire.VendorAccountRow
+	if err != nil || json.Unmarshal(data, &rows) != nil {
+		fmt.Fprintf(c.out, "OverSire cannot read the accounts of %s. Run there: oversire vendor account ls\n", home)
+		return
+	}
+	for _, r := range rows {
+		if r.Secret != "missing" {
+			continue
+		}
+		fix := "oversire vendor account add " + r.Provider
+		for _, k := range slices.Sorted(maps.Keys(r.Values)) {
+			fix += " --" + k + " " + r.Values[k]
+		}
+		fmt.Fprintf(c.out, "%s has no token for %s. Run there: %s --replace\n", home, r.ID, fix)
+	}
 }
 
 // groupTakeState is for a home whose app cannot run the new version. The daemon refuses an agent.
@@ -242,12 +270,15 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	if *yes && *from == "" {
 		return &exitError{2, errors.New("usage: oversire group recover-home --yes needs --from <machine>")}
 	}
-	var g wire.Group
-	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
-		return err
-	}
 	var me wire.DaemonInfo
 	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me); err != nil {
+		return err
+	}
+	if me.OS == "windows" {
+		return errors.New(wire.NoWindowsHome)
+	}
+	var g wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
 	old := wire.GroupMember{Machine: g.Home}
@@ -344,6 +375,11 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		fmt.Fprintf(c.out, "cloud: %s\n", g.Cloud.Hub)
 	}
 	fmt.Fprintln(c.out, c.automationsLine(ctx, d, g.Home))
+	// "This machine" is right only with no target: a paired CLI shows the group of another machine.
+	var me wire.DaemonInfo
+	if d.target == "" && len(g.Members) == 1 && d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me) == nil && me.OS == "windows" {
+		fmt.Fprintln(c.out, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.")
+	}
 	return nil
 }
 
@@ -359,6 +395,11 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 	case de != nil && de.Plain:
 		return "automations: " + de.Msg
 	case de != nil && de.Status == http.StatusNotFound:
+		// The home daemon holds the lease after it has the state of the app.
+		var s wire.StateOwner
+		if d.call(ctx, http.MethodGet, "/v1/state-owner", nil, &s) == nil && s.Text != "" {
+			return "automations: " + strings.TrimSuffix(strings.TrimPrefix(s.Text, "Automations: "), ".")
+		}
 		return "automations: paused, OverSire is not open on " + home
 	case de != nil && de.Status == http.StatusConflict:
 		return "automations: run on " + home + ", the home"

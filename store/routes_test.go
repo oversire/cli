@@ -40,16 +40,25 @@ type home struct {
 	log    *OpLog
 	group  *fakeGroup
 	routes *Routes
-	frames []any
+	heads  []int // the head of each OnApply call
 	srv    *httptest.Server
 }
 
 func newHome(t *testing.T, machine, homeMachine string) *home {
 	t.Helper()
 	h := &home{log: openLog(t), group: &fakeGroup{g: wire.Group{ID: "g", Home: homeMachine}, self: machine}}
-	h.routes = NewRoutes(h.log, h.group, func(m any) { h.frames = append(h.frames, m) }, nil)
+	h.routes = NewRoutes(h.log, h.group, nil)
+	h.log.OnApply(func(_ []wire.StoreOp, head int) { h.heads = append(h.heads, head) })
+	h.srv = httptest.NewServer(storeHandler(t, h.routes))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+// storeHandler serves the store routes to a loopback caller.
+func storeHandler(t *testing.T, routes *Routes) http.Handler {
+	t.Helper()
 	mux := http.NewServeMux()
-	for _, r := range h.routes.Routes() {
+	for _, r := range routes.Routes() {
 		if r.Access != server.Member {
 			t.Fatalf("%s: access %v", r.Pattern, r.Access)
 		}
@@ -57,9 +66,7 @@ func newHome(t *testing.T, machine, homeMachine string) *home {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
-	h.srv = httptest.NewServer(mux)
-	t.Cleanup(h.srv.Close)
-	return h
+	return mux
 }
 
 func (h *home) call(t *testing.T, method, path string, body any) (int, []byte) {
@@ -87,13 +94,13 @@ func TestRoutesOnHome(t *testing.T) {
 	if code != http.StatusOK || json.Unmarshal(data, &res) != nil || len(res.Accepted) != 1 || res.Head != 1 {
 		t.Fatalf("%d %s", code, data)
 	}
-	if len(h.frames) != 1 || fmt.Sprint(h.frames[0]) != fmt.Sprint(map[string]any{"type": "store", "head": 1}) {
-		t.Fatalf("%v", h.frames)
+	if len(h.heads) != 1 || h.heads[0] != 1 {
+		t.Fatalf("%v", h.heads)
 	}
-	// A write that loses sends no frame.
+	// A write that loses makes no call, thus no frame.
 	h.call(t, http.MethodPost, "/v1/store/ops", wire.StoreOps{Ops: []wire.StoreOp{put}})
-	if len(h.frames) != 1 {
-		t.Fatalf("%v", h.frames)
+	if len(h.heads) != 1 {
+		t.Fatalf("%v", h.heads)
 	}
 
 	code, data = h.call(t, http.MethodGet, "/v1/store/ops?after=0&limit=0", nil)
@@ -145,6 +152,9 @@ func TestTakeHome(t *testing.T) {
 	del := storeOp(t, "delete.json")
 	del.ID = "gone"
 	mustApply(t, old.log, del)
+	credits := put
+	credits.Collection, credits.ID, credits.Record = "billing", "credits", fixture(t, "billing-state", "minimal.json")
+	mustApply(t, old.log, credits)
 
 	// The new home has an older and a newer value of two records.
 	next := newHome(t, "mbp", "mba")
@@ -154,11 +164,14 @@ func TestTakeHome(t *testing.T) {
 	mustApply(t, next.log, older, newer)
 
 	n, offline, err := next.routes.TakeHome(t.Context(), old.srv.URL, "token")
-	if err != nil || offline || n != PageLimit+2 {
+	if err != nil || offline || n != PageLimit+3 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
+	if _, ok, err := next.log.Record("billing", "credits"); err != nil || !ok {
+		t.Fatal("a record that only the hub writes moves too", err)
+	}
 	all := mustPull(t, next.log, 0, PageLimit+10)
-	if len(all.Ops) != PageLimit+2 {
+	if len(all.Ops) != PageLimit+3 {
 		t.Fatal(len(all.Ops))
 	}
 	for _, op := range all.Ops {
@@ -177,7 +190,7 @@ func TestTakeHome(t *testing.T) {
 			}
 		}
 	}
-	if len(next.frames) == 0 {
+	if len(next.heads) == 0 {
 		t.Fatal("the clients of the new home get a store frame")
 	}
 

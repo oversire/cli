@@ -14,7 +14,6 @@ import (
 func init() {
 	coverRoute("GET /v1/worktrees", "worktree ls")
 	coverRoute("GET /v1/worktree-bindings", "worktree bindings")
-	coverAction("worktree.remove", "worktree rm")
 }
 
 func TestWorktreeLs(t *testing.T) {
@@ -94,8 +93,25 @@ func TestWorktreeRm(t *testing.T) {
 	if got := app.args(t); got["force"] != true || len(got["lines"].([]any)) != 2 {
 		t.Fatalf("%v", got)
 	}
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "2 cleanup lines of OVERSIRE-1.",
+			Data: json.RawMessage(`{"items":{"OVERSIRE-1":[{"id":"card|c","kind":"card","title":"Orca card \"c\"","detail":"Folder workspace.","safe":true,"removable":true},` +
+				`{"id":"pr|a/b#3","kind":"pr","title":"PR #3 is still open","detail":"a/b","safe":false,"removable":false}]}}`)}
+	}
+	out.Reset()
+	if err := c.worktree(context.Background(), []string{"rm", "OVERSIRE-1", "--dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "worktree.lines" || string(call.Args) != `{"key":"OVERSIRE-1"}` {
+		t.Fatalf("%s %s", call.Action, call.Args)
+	}
+	for _, want := range []string{"2 cleanup lines of OVERSIRE-1.", "card|c   yes", "pr|a/b#3  stays"} {
+		if !strings.Contains(strings.Join(strings.Fields(out.String()), " "), strings.Join(strings.Fields(want), " ")) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
 	n := app.count()
-	for _, args := range [][]string{{"rm"}, {"rm", "nokey"}, {"rm", "A-1", "--line", ""}, {"rm", "A-1", "B-2"}} {
+	for _, args := range [][]string{{"rm"}, {"rm", "nokey"}, {"rm", "A-1", "--line", ""}, {"rm", "A-1", "B-2"}, {"rm", "A-1", "--dry-run", "--force"}} {
 		if err := c.worktree(context.Background(), args); codeOf(err) != 2 {
 			t.Errorf("%v: %v", args, err)
 		}

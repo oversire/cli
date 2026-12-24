@@ -49,7 +49,7 @@ func (s *memSecrets) Delete(_ context.Context, a string) {
 
 // groupDaemon serves the group routes and the lease routes as the loopback listener of a daemon, and points the
 // config of c at it. The daemon is mbp, the home of a group of one.
-func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book) {
+func groupDaemon(t *testing.T, c *cli, extra ...server.Route) (*group.Store, *group.Joins, *lease.Book) {
 	t.Helper()
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -65,6 +65,9 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book)
 	joins := group.NewJoins(store, nil, nil)
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
 	routes := append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...)
+	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
+		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
+	routes = append(append(routes, keeper.Routes(store)...), extra...)
 	for _, r := range append(routes, lease.NewRoutes(leases, store).Routes()...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet && req.Header.Get("Content-Type") != "application/json" {
@@ -74,6 +77,11 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book)
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
 	}
+	mux.HandleFunc("POST /v1/actions/vendorAccount.list", func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.AppCallResult{Status: wire.AppCallOK, Data: json.RawMessage(`[
+			{"id":"plane:acme","provider":"plane","values":{"workspace":"acme"},"secret":"missing"},
+			{"id":"github:flarco","provider":"github","secret":"gh"}]`)})
+	})
 	return store, joins, leases
 }
 
@@ -102,14 +110,17 @@ func TestGroupCommands(t *testing.T) {
 
 	// mba is a fake member of the group. It answers whoami and the order to copy the stores.
 	id, _ := store.Info()
+	mbaWindows := true
 	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		caller, ok := store.Verify(token)
 		switch {
 		case r.URL.Path == "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id})
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mba", Group: id, Features: []string{wire.FeatureActions}})
 		case r.URL.Path != "/v1/group/take-home" || !ok || !caller.IsDaemon():
 			http.NotFound(w, r)
+		case mbaWindows:
+			server.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
 		default:
 			server.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "records": 3, "offline": true})
 		}
@@ -130,8 +141,16 @@ func TestGroupCommands(t *testing.T) {
 	if s := run("requests"); !strings.Contains(s, "No open") {
 		t.Fatal(s)
 	}
+	// A Windows member refuses. The command gives its text, and the home does not change.
+	out.Reset()
+	err = c.group(ctx, []string{"home", "mba"})
+	if _, home := store.Info(); err == nil || err.Error() != wire.NoWindowsHome || out.Len() != 0 || home != "mbp" {
+		t.Fatalf("%v, output %q, home %s", err, out, home)
+	}
+	mbaWindows = false
 	// The home asks mba to copy the stores, then it moves. The answer names the count of the copy.
-	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba. 3 records moved.\nThe old home was offline.") {
+	if s := run("home", "mba"); !strings.Contains(s, "Home is now mba. 3 records moved.\nThe old home was offline.") ||
+		!strings.HasSuffix(s, "mba has no token for plane:acme. Run there: oversire vendor account add plane --workspace acme --replace\n") {
 		t.Fatal(s)
 	}
 	if _, home := store.Info(); home != "mba" {
@@ -173,9 +192,16 @@ func TestJoinCommand(t *testing.T) {
 	}
 }
 
+func init() {
+	internalRoute("GET /v1/automations/memory", "a new home copies the memory of the automations of the old home")
+}
+
 func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	store, joins, book := groupDaemon(t, c)
+	daemonOS := "windows"
+	store, joins, book := groupDaemon(t, c, server.Route{Pattern: "GET /v1/whoami", Handle: func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mbp", OS: daemonOS})
+	}})
 	ctx := context.Background()
 	show := func(args ...string) string {
 		t.Helper()
@@ -194,8 +220,13 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 		return ""
 	}
 
-	// Nobody holds the lease: the automations are paused.
-	if s := show(); !strings.HasSuffix(s, "automations: paused, OverSire is not open on mbp\n") {
+	// A Windows machine that is alone.
+	if s := show(); !strings.HasSuffix(s, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.\n") {
+		t.Fatal(s)
+	}
+	daemonOS = "linux"
+	// Nobody holds the lease, and the daemon does not have the state of the app.
+	if s := show(); !strings.HasSuffix(s, "automations: wait for the OverSire app on mbp\n") {
 		t.Fatal(s)
 	}
 	if _, err := book.Acquire("automations", wire.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {
@@ -205,6 +236,8 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 		t.Fatal(s)
 	}
 
+	// A Windows home with a member is not alone.
+	daemonOS = "windows"
 	// A worker is another member. A client is a machine with an app and no daemon.
 	p, err := joins.Request(wire.JoinRequest{Machine: "mini", Host: "mini", Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"})
 	if err != nil {
@@ -217,6 +250,9 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := show()
+	if strings.Contains(s, "This machine is alone") {
+		t.Fatal(s)
+	}
 	for _, want := range []string{"mbp  http://mbp:7690  home", "mini  http://mini:7690  worker"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
@@ -276,7 +312,7 @@ func TestGroupNoDaemon(t *testing.T) {
 // A fake daemon for recover-home: mini is a WORKER, mbp is the lost home. A 409 from the route is an exit of 1.
 func TestGroupRecoverHomeCommand(t *testing.T) {
 	seen := time.Now().Add(-3*time.Hour - 4*time.Minute)
-	home, epoch, calls, refuse := "mbp", 1, 0, ""
+	home, epoch, calls, refuse, daemonOS := "mbp", 1, 0, "", "linux"
 	var sent map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -287,7 +323,7 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 					{Machine: "mini", Host: "mini", Addrs: []string{"100.64.0.2"}, Port: 7690, Roles: []string{"serve"}, JoinedAt: seen}},
 				Devices: []wire.GroupDevice{}})
 		case "/v1/whoami":
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home})
+			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "mini", Group: "g1", Home: home, OS: daemonOS})
 		case "/v1/group/recover-home":
 			calls++
 			_ = json.NewDecoder(r.Body).Decode(&sent)
@@ -312,6 +348,13 @@ func TestGroupRecoverHomeCommand(t *testing.T) {
 		out.Reset()
 		return c.group(context.Background(), args)
 	}
+
+	// A Windows machine stops at once: it asks for no name and calls no route.
+	daemonOS = "windows"
+	if err := run("mbp\n", "recover-home"); err == nil || err.Error() != wire.NoWindowsHome || calls != 0 || out.Len() != 0 {
+		t.Fatalf("%v, calls %d, output %q", err, calls, out)
+	}
+	daemonOS = "linux"
 
 	// A wrong typed name stops the command. The route is not called.
 	var e *exitError

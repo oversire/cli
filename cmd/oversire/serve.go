@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
@@ -33,18 +35,24 @@ import (
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
+	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/groom"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/keepgoing"
+	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/membercall"
@@ -52,12 +60,14 @@ import (
 	"github.com/oversire/cli/orcawatch"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/pace"
+	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
@@ -65,6 +75,7 @@ import (
 	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/testmap"
@@ -74,24 +85,13 @@ import (
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
 	"github.com/oversire/cli/zaiquota"
 )
 
 // spoolInterval is how often the daemon reads the hook spool.
 const spoolInterval = 10 * time.Second
-
-// localCallers asks each caller in order. The first that takes a call answers it.
-type localCallers []appcall.LocalCaller
-
-func (l localCallers) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult, bool, error) {
-	for _, caller := range l {
-		if res, handled, err := caller.Take(ctx, call); handled || err != nil {
-			return res, handled, err
-		}
-	}
-	return wire.AppCallResult{}, false, nil
-}
 
 // serveTasks builds the serve role: the event log, the session book, the hooks, the Orca watcher, the group, the direct orders and the server.
 // hubToken is the token of a paired daemon; the cloud alert reports use it. runner runs the direct orders. reports gets the book and the direct orders as sinks of the oversire runtime.
@@ -114,6 +114,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
+	var runbookBooks *runbook.Definitions
+	var runs *runbook.Runs
 	places := events.NewResolver(rows, func(run string) string {
 		if runbooks == nil {
 			return ""
@@ -201,10 +203,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var handover *poll.Handover
 	var poller *poll.Poller
 	var keeper *lease.Keeper
+	var auto *automation.Runner
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
-		if vendorAccounts != nil {
-			go vendorAccounts.GroupChanged() // the group store holds its lock here, and GroupChanged reads it
-		}
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
@@ -216,10 +216,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 	})
 	store.Log = c.log
-	isHome := func() bool {
+	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
+	noHome := ""
+	if goruntime.GOOS == "windows" {
+		noHome = wire.NoWindowsHome
+	}
+	inHome := func() bool {
 		id, home := store.Info()
 		return id == "" || home == store.Self().Machine
 	}
+	isHome := func() bool { return noHome == "" && inHome() }
 	if err := store.Load(); err != nil {
 		return nil, err
 	}
@@ -243,6 +249,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	joins.Rows = capt
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
 	syncer.Rows = capt
+	syncer.WithOS(goruntime.GOOS)
 	syncer.WithFollower(updates)
 	updates.WithGroup(syncer).Arrived(ctx, prev)
 	if serveCfg.UseTailscale() {
@@ -315,13 +322,23 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err := bindings.Load(oplog); err != nil {
 		c.log.Warn("worktree bindings", "err", err)
 	}
+	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
+	var stateSync *homestore.CloudSync
 	// OnApply keeps one callback.
-	oplog.OnApply(func(ops []wire.StoreOp) {
+	oplog.OnApply(func(ops []wire.StoreOp, head int) {
+		// The apps pull on this frame, also for a write of this daemon.
+		if srv != nil {
+			srv.Notify(false, map[string]any{"type": "store", "head": head})
+		}
 		secretHome.Forget(ops)
-		bindings.Apply(ops)
+		boundOps(ops)
 		if _, _, self := store.HomeEndpoint(); self {
 			pricesBook.Forget(ops)
 		}
+		if stateSync != nil {
+			stateSync.Kick()
+		}
+		auto.Wake()
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
@@ -332,20 +349,40 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	mirrors.Log = c.log
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
+	var cat *catalog.Book
+	var jobs *aijobs.Runner
+	var status *aijobs.Status
+	var signals *planner.Signals
+	var watched func(repo string, run wire.CIRun) bool
+	var landing *review.Landing
+	var enhancer *enhance.Enhance
+	var grooms *groom.Groom
+	var groomRuns *groom.Runs
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
-	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
+	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
-		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
+		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
+		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
+			func(ctx context.Context) error { return stateSync.Run(ctx) },
+			func(ctx context.Context) error { return jobs.Run(ctx) },
+			func(ctx context.Context) error { return status.Run(ctx) },
+			func(ctx context.Context) error { return signals.Run(ctx) },
+			func(ctx context.Context) error { return landing.Run(ctx) },
+			func(ctx context.Context) error { return enhancer.Run(ctx) },
+			func(ctx context.Context) error { return auto.Run(ctx) },
+			func(ctx context.Context) error { return groomRuns.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
-	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
+	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
 	syncer.WithHomeTaker(storeRoutes)
 	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
 		WithMachine(cfg.Machine(), capt.Human())
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	syncer.WithHomeTaker(mirrors)
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
+	syncer.WithHomeTaker(prefs.book)
 	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -399,7 +436,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 
 	var arborKeeper *arbor.Keeper
 	info := func() wire.DaemonInfo {
-		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
+		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
 		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
@@ -432,10 +469,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
-	srv.Handle(accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback })).Routes()...)
+	importRoutes := accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback }))
+	srv.Handle(importRoutes.Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(usageCapture.Routes()...)
-	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
+	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
+	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
 	leases.OnChange = func(l wire.Lease) {
 		keeper.Changed(l)
 		handover.Wake()
@@ -460,25 +499,53 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	appCalls.Hint = keeper.Hint
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
-		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
+		AppHere: func() bool { return srv.HasClient(true) }, NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log})
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
+	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
+	srv.Handle(prefs.book.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
+	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
+	var feed *docs.Book
+	var keepers *docs.CI
+	var board *work.Board
+	var works *queue.Queue
+	queued := newQueueJob(func() *queue.Queue { return works }, isHome, c.log)
+	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
+	feedChanged := func(m any) {
+		board.Changed()
+		srv.Notify(false, m)
+		ciIndex.Wake()
+		queued.Kick()
+		auto.Wake()
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+	}
+	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
+		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:  filepath.Join(data, "vendor-accounts.json"), Joins: srv.Joins, Log: c.log,
+		Path:  filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Owns: keeper.Owns,
+		Plan: func() vendors.Plan {
+			lists, _ := feed.Catalog()
+			return accountPlan(prefs.book.Now(), lists)
+		},
 		OnChange: func(ids []wire.AccountID) {
 			poller.AccountsChanged(ids)
+			cat.AccountsChanged(ids)
 			handover.Wake()
+			prefs.write(ctx)
 		},
-		AppHere: func() bool { return appOpener.State().CanOpen },
-		Home:    isHome,
 	})
 	if err != nil {
 		return nil, err
 	}
+	syncer.WithHomeTaker(vendorAccounts)
 	srv.Handle(vendorAccounts.Routes()...)
-	// The vendor commands run here when the copy of the accounts is current. The app uses the same folder of copies.
+	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {
 		vendorRoot = filepath.Join(home, "vendors")
@@ -499,46 +566,108 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Runner: proc.Local{}, Gates: provider.NewGates(provider.GatesOptions{}), CacheDir: filepath.Join(data, "provider"),
 		Now: time.Now, Log: c.log,
 	}
+	var webhooks *hub.Hooks
 	desk := vendors.NewDesk(vendors.DeskOptions{Accounts: vendorAccounts, Providers: registry, Env: providerEnv,
-		AppHere: func() bool { return appOpener.State().CanOpen }, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log,
+		Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log, Dropped: prefs.dropAccount,
+		Forget: func(ctx context.Context, workspace string) error { return webhooks.Forget(ctx, workspace) },
 		OnCheck: func(id wire.AccountID) {
 			poller.AccountsChanged([]wire.AccountID{id})
 			handover.Wake()
+			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
-	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
-	var feed *docs.Book
-	var keepers *docs.CI
-	feedChanged := func(m any) { srv.Notify(false, m); ciIndex.Wake() }
-	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
-		May: func() bool { return !handover.AppReads() }, Log: c.log})
-	hasDocs := func() bool {
-		_, settings := feed.Settings()
-		_, catalog := feed.Catalog()
-		return settings && catalog
+	board, relations, binder, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
+		Home: func() bool { _, _, self := store.MirrorHome(); return self },
+		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			return poller.Refresh(ctx, r)
+		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
+	acts.Add(reads...)
+	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
+		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
+	acts.Add(enhancer.Actions()...)
+	grooms, groomRuns = c.openGroom(groom.RunOptions{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
+		Agents: agentCatalog, Sessions: book, Questions: asks, Owns: keeper.Owns, Log: c.log,
+		Busy: func(ctx context.Context, key string) bool { return works.Busy(ctx, key) }}, oplog, device, data)
+	acts.Add(grooms.Actions()...)
+	acts.Add(groomRuns.Actions()...)
+	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
+		PlanBook: func(project string) (wire.Runbook, error) {
+			b, _ := runbookBooks.Plan(project)
+			return b, nil
+		}}, oplog, device)
+	acts.Add(starts.Actions()...)
+	// A runbook session key names its run, not its item.
+	keyOf := func(s wire.DaemonSession) string {
+		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
 	}
-	cloudHints := &homeHints{c: c,
+	asked := questions.NewBoard(store, keyOf, func(ctx context.Context) (out []wire.DaemonSession) {
+		for _, m := range starts.All(ctx) {
+			out = append(out, m.Sessions...)
+		}
+		return out
+	})
+	acts.Add(asked.Actions()...)
+	hasDocs := func() bool {
+		_, catalog := feed.Catalog()
+		return prefs.book.Usable() && catalog
+	}
+	cloudHints := &homeHints{c: c, kick: make(chan struct{}, 1),
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
 		got:     func(e []wire.ProviderEvent) { poller.Hint(e) },
 		changed: func() { poller.PlanChanged() },
 	}
 	plan := func() poll.Plan {
-		settings, ok := feed.Settings()
-		catalog, has := feed.Catalog()
-		if !ok || !has {
+		catalog, ok := feed.Catalog()
+		if !ok || !prefs.book.Usable() {
 			return poll.Plan{}
 		}
-		return docs.PlanOf(settings, catalog, nil, cloudHints.Hooked)
+		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
+	itemOf := reviewItems(plan, feed.Changes)
+	landing = review.NewLanding(review.LandingOptions{Board: board, Settings: prefs.book, Group: store, ItemOf: itemOf, Log: c.log})
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
-		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) { keepers.Observe(repo, runs, open) },
-		Tried:   feed.MarkReady})
+		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
+			keepers.Observe(repo, runs, open)
+			// The poll does not wait for the sessions of another machine.
+			failed := slices.Clone(runs)
+			go jobs.Failed(repo, failed, func(r wire.CIRun) bool { return watched(repo, r) })
+		},
+		Ended: landing.Ended,
+		Tried: feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
+	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
+	hookPlan := func() (poll.Plan, bool) {
+		var lists docs.Catalog
+		if cat == nil || !prefs.book.Usable() || !cat.Complete() || json.Unmarshal(cat.Doc(), &lists) != nil {
+			return poll.Plan{}, false
+		}
+		return docs.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
+	}
+	stateSync, webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+		home: func() (bool, string) {
+			if inHome() {
+				return true, store.Self().Machine
+			}
+			_, home := store.Info()
+			return false, home
+		},
+		plan: plan, accounts: func() []wire.VendorAccountState { return poller.Accounts() },
+		hints: cloudHints, acts: acts, srv: srv, store: oplog, owns: keeper.Owns,
+		hookPlan: hookPlan, unset: prefs.book.Unset, vendors: desk})
+	if err != nil {
+		return nil, err
+	}
+	// The news of the home for the Planner (OVERSIRE-1289).
+	signals = planner.NewSignals(planner.Options{Sessions: book, Board: board, Settings: prefs.book, Bindings: bindings,
+		Git: review.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
+		Paths: homestore.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
+		Areas: homestore.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
+	acts.Add(signals.Actions()...)
 	planChanged := make(chan struct{}, 1)
 	handover = poll.NewHandover(poll.HandoverConfig{
 		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },
-		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self },
+		IsHome:   func() bool { _, _, self := store.MirrorHome(); return self && noHome == "" },
 		HasDocs:  hasDocs,
 		Current:  vendorAccounts.Current,
 		Accounts: vendorAccounts.List,
@@ -579,6 +708,84 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		},
 	})
+	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
+	// After the docs: the jobs do not read old state.
+	keeper.WithStart(prefs.write, stateSync.CatchUp)
+	planMoved := func() {
+		poller.PlanChanged()
+		webhooks.Changed()
+		handover.Wake()
+		select {
+		case planChanged <- struct{}{}:
+		default:
+		}
+	}
+	cat = prefs.openCatalog(filepath.Join(data, "catalog.json"), func(ctx context.Context, body json.RawMessage) error {
+		if !keeper.Owns() {
+			return nil
+		}
+		err := feed.PutCatalog(ctx, body)
+		planMoved()
+		return err
+	})
+	acts.Add(cat.Actions()...)
+	var projectActions []action.Spec
+	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
+		func(ctx context.Context, id string) error { return runs.InUse(ctx, id) },
+		func() ([]wire.QueueLane, error) { return works.Lanes() }, cfg.Machine(), capt)
+	acts.Add(projectActions...)
+	queueOptions := queue.Options{Board: board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
+		Books: runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: c.log,
+		Cloud: func(ctx context.Context) (string, bool) {
+			_, id, _, signed := cloudHints.account.Client(ctx)
+			if !signed {
+				id = device()
+			}
+			return id, cloudHints.live().State == "live"
+		}}
+	works = openQueue(queueOptions)
+	// The engine of autopilot (OVERSIRE-1296) is made with the other automations, before the server serves a status.
+	var pilot *automation.Pilot
+	limits := func() []automation.Limit {
+		catalog, err := agentCatalog.List()
+		if err != nil {
+			c.log.Warn("automations: autopilot: the agents", "err", err)
+		}
+		page := accLedger.Page()
+		return automation.Limits(page, paceBook, accountAgents(page.Defined, catalog), time.Now())
+	}
+	autopilot := openAutopilot(works, queueOptions, rows, cfg.Machine(), queue.AutopilotOptions{
+		Holds: func(project string) []wire.AutopilotHold { return pilot.Holds(project) },
+		Limits: func() []wire.AutopilotLimited {
+			var out []wire.AutopilotLimited
+			for _, l := range limits() {
+				out = append(out, wire.AutopilotLimited{Agent: l.Agent, ResetsAt: l.Until, Why: l.Why})
+			}
+			return out
+		},
+		Runs: func(ctx context.Context) ([]wire.RunbookRun, error) {
+			return slices.DeleteFunc(runs.All(ctx).Runs, func(r wire.RunbookRun) bool { return !r.State.Open() }), nil
+		}})
+	acts.Add(autopilot.Actions()...)
+	acts.Add(works.Actions()...)
+	acts.Add(itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
+		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store).Actions()...)
+	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
+	runs = runbook.NewRuns(store, starter, runbookBooks)
+	acts.Add(runs.Actions()...)
+	keeper.WithStart(func(ctx context.Context) {
+		if err := runbookBooks.Seed(ctx); err != nil {
+			c.log.Warn("runbooks: seed the defaults", "err", err)
+		}
+	})
+	prefs.book.Watch(func(s []settings.Section) {
+		prefs.write(ctx)
+		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
+			cat.Publish(ctx)
+		}
+		planMoved()
+		auto.Wake()
+	})
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
 	srv.Handle(poll.NewRoutes(poller, handover, ciFwd).Routes()...)
@@ -586,21 +793,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return srv.HasCaller(src.Match)
 	}, handover.AppReads, keeper.Owns, func(m any) {
 		feedChanged(m)
-		// A new settings or catalog doc changes the plan.
-		poller.PlanChanged()
-		handover.Wake()
-		select {
-		case planChanged <- struct{}{}:
-		default:
-		}
+		// Only the app with the lease puts docs. A new catalog doc changes the plan.
+		prefs.importDoc()
+		planMoved()
 	}).Routes()...)
-	appCalls.Local = localCallers{
-		acts,
-		vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
-			Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
-			Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log}),
-		desk,
-	}
+	acts.Add(desk.Actions()...)
+	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
+		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
+	appCalls.Local = acts
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
@@ -643,14 +844,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
+		Home:     func() string { _, home := store.Info(); return home },
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
+		Web:      web.Get, Link: ticketLink(acts), Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return nil, err
 	}
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
+	prefs.shareTargets(artifactSvc, syncer)
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
@@ -668,8 +871,102 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	srv.Handle(ci.NewRoutes(ciIndex, ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self), members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
-	srv.Handle(ci.NewExplainer(ciIndex, oplog, members, ci.NewLimiter(10*time.Minute, time.Now), store.Self).Routes(ciFwd)...)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
+	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
+	acts.Add(work.NewPeople(board, poller, store.Members).Actions()...)
+	acts.Add(work.NewSearch(board, poller, book, 0).Actions()...)
+	acts.Add(work.NewInsights(board, poller, rows, book).Actions()...)
+	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
+		Reporter: alertReporter, Now: time.Now, Name: cfg.Machine()}).Actions()...)
+	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
+		keeper: keeper, acts: acts, srv: srv})
+	ops := ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
+		settings: prefs.book, oplog: oplog, device: device, rows: capt})
+	acts.Add(ops.Actions()...)
+	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	acts.Add(explainer.Actions()...)
+	srv.Handle(explainer.Routes(ciFwd)...)
+	findingNotify := func(f wire.VerifyFinding) {
+		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
+	}
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
+		acts: acts, board: board, rows: rows}
+	jobs, status = c.serveJobs(jobOptions, jobsRead)
+	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
+	var order review.Order
+	if cfg.Review != nil {
+		order = cfg.Review.Order
+	}
+	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
+	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
+		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
+		Notify: func(ev wire.ReviewEvent) {
+			srv.Notify(false, ev)
+			auto.Wake()
+			if arborKeeper != nil {
+				arborKeeper.Kick()
+			}
+		}, Events: capt, Bindings: bindings, MergeRows: rows})
+	reviews.Log = c.log
+	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
+	roots := func(ctx context.Context) []string {
+		roots, _ := reviewStore.Roots()
+		for _, r := range reg.Repos(ctx).Repos {
+			roots = append(roots, r.Path)
+		}
+		return roots
+	}
+	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
+	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
+		Runs: runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
+	auto, memory, flaky, pilot := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
+		data, c.paths.Dir, automationParts{
+			runs: func() map[string][]wire.CIRun {
+				out := map[string][]wire.CIRun{}
+				for _, repo := range plan().Repos {
+					out[repo.Path], _ = feed.Runs(repo.Path)
+				}
+				return out
+			},
+			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
+			watched: jobsRead.watched,
+			rerun:   ops.Rerun,
+
+			work:     jobsRead.work,
+			web:      web.Get,
+			sessions: jobsRead.sessions.all,
+			history:  jobsRead.sessions.history,
+			ai:       jobOptions.AI,
+			group:    store,
+			bindings: bindings,
+			binder:   binder,
+
+			cleaner: cleaner,
+			linked:  starts.Linked,
+
+			pilot: automation.PilotDeps{Queue: works, Switch: autopilot, Runs: runs, Books: runbookBooks, Bindings: bindings,
+				Group: store, Machine: starts.Machine, Limits: limits, Rows: capt,
+				Sessions: func(ctx context.Context) (out []wire.DaemonSession) {
+					for _, m := range starts.All(ctx) {
+						out = append(out, m.Sessions...)
+					}
+					return out
+				},
+				Start: autopilotStart(board, runbookBooks, starter),
+				Refresh: func(ctx context.Context) {
+					if err := accRoutes.Refresh(ctx); err != nil {
+						c.log.Warn("automations: autopilot: read the limits", "err", err)
+					}
+				}},
+		})
+	srv.Handle(memory.Routes()...)
+	syncer.WithHomeTaker(memory)
+	// A failure that gets a re-run has no AI reason yet.
+	watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead
@@ -690,7 +987,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	streams := term.NewAPI(book, reg, time.Now)
 	streams.Log = c.log
 	srv.Handle(streams.Routes()...)
-	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now)
+	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
 	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)
@@ -702,10 +999,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(r wire.RunbookRun) {
 		runbookRows.OnChange(r)
 		srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
+		auto.Wake()
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
-	srv.Handle(runbook.NewRoutes(runbooks).Routes()...)
+	srv.Handle(runbook.NewRoutes(runbooks, func() string { _, home := store.Info(); return home }).Routes()...)
 	workers := worker.NewEngine(worker.NewStore(filepath.Join(data, "worker-sessions")), book, reg, review.NewGit(c.cmds), runner, reg, capture.NewWorkerRows(capt).OnChange, time.Now).
 		WithPace(pace.NewStarts(accBook, paceBook, store, nil, capt))
 	workers.Log = c.log
@@ -727,7 +1025,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	paceReg.OnBind(paceBind{conducts}.bound)
 	srv.Handle(conduct.NewRoutes(conducts, ciFwd, cfg.Machine(), rows.UsageSum).WithLaunch(reg, runner).WithAgents(agentCatalog.List).Routes()...)
 	// The session workers of a run on another machine of the group, and the git copies between the daemons (OVERSIRE-1158).
-	srv.Handle(conduct.NewRemote(store, ciClient, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
+	srv.Handle(conduct.NewRemote(store, conduct.NewKit(proc.Local{}, verify.NewGit()), workers, func(_ context.Context, id string) (wire.ConductRun, error) {
 		r, ok := conducts.Get(id)
 		if !ok {
 			return wire.ConductRun{}, server.Refuse(server.NotFound, "There is no run %s.", id)
@@ -792,21 +1090,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	mapRoutes.Explain = broker.Explain
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
-	var order review.Order
-	if cfg.Review != nil {
-		order = cfg.Review.Order
-	}
-	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
-	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
-		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
-		Notify: func(ev wire.ReviewEvent) {
-			srv.Notify(false, ev)
-			if arborKeeper != nil {
-				arborKeeper.Kick()
-			}
-		}, Events: capt, Bindings: bindings, MergeRows: rows})
-	reviews.Log = c.log
-	srv.Handle(review.NewRoutes(reviews).Routes()...)
+	srv.Handle(review.NewRoutes(reviews, func() string { _, home := store.Info(); return home }).Routes()...)
+	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
+		log: c.log}).Actions()...)
 	// launchd kills the process 20 s after the stop signal.
 	c.atStop = func() {
 		if !reviews.Close(15 * time.Second) {
@@ -817,16 +1103,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
 	srv.Handle(arborKeeper.Routes()...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
-	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
-	roots := func(ctx context.Context) []string {
-		roots, _ := reviewStore.Roots()
-		for _, r := range reg.Repos(ctx).Repos {
-			roots = append(roots, r.Path)
-		}
-		return roots
-	}
-	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
-	srv.Handle(binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now).Routes()...)
+	srv.Handle(scanner.Routes()...)
+	acts.Add(cleaner.Actions()...)
 
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
 	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)
@@ -843,9 +1121,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(hookInstaller.Routes()...)
 
 	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
-	findingNotify := func(f wire.VerifyFinding) {
-		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
-	}
 	findingRunner := finding.NewRunner(findings, finding.Detectors(), finding.BookInput{Book: ciBook,
 		Workflows: finding.NewGitWorkflows(review.NewGit(c.cmds), roots),
 		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: c.cmds}.Facts}, capt, findingNotify, time.Now)
@@ -853,7 +1128,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	findingRunner.Log = c.log
 	// Only the runs of this daemon are known. A fix run on another machine gets the 14-day rule.
 	findings.RunEnds = runbooks
-	srv.Handle(finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify).Routes()...)
+	findingRoutes := finding.NewRoutes(findings, findingRunner, ciFwd, capt, findingNotify)
+	srv.Handle(findingRoutes.Routes()...)
+	acts.Add(findingFixer(finding.FixOptions{Findings: findingRoutes, Settings: prefs.book}, acts,
+		work.NewCreates(board, binder), starter, runbookBooks).Actions()...)
 
 	drain := func(ctx context.Context) error {
 		t := time.NewTicker(spoolInterval)
@@ -877,8 +1155,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run}
-	tasks = append(tasks, paceGate.Run, paceWake.Run)
+		paceBook.Run, handover.Run, keeper.Run, queued.Run}
+	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}

@@ -1,0 +1,469 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+var (
+	epicStates   = []provider.EpicState{provider.EpicPlanned, provider.EpicActive, provider.EpicPaused, provider.EpicDone, provider.EpicCanceled}
+	healthLabels = map[provider.EpicHealth]string{"on_track": "On track", "at_risk": "At risk", "off_track": "Off track"}
+)
+
+// EpicWrites changes the epics of loaded projects at their tracker (OVERSIRE-1266).
+type EpicWrites struct{ b *Board }
+
+func NewEpicWrites(b *Board) *EpicWrites { return &EpicWrites{b} }
+
+// Actions gives the entries of the table.
+func (w *EpicWrites) Actions() []action.Spec {
+	arg := func(name string, t action.ArgType, help string) action.Arg {
+		return action.Arg{Name: name, Type: t, Help: help}
+	}
+	required := func(name string, t action.ArgType, help string) action.Arg {
+		return action.Arg{Name: name, Type: t, Help: help, Required: true}
+	}
+	project := required("project", action.String, "The project identifier, for example OVERSIRE.")
+	optional := arg("project", action.String, "The project identifier, for example OVERSIRE. Without it, the search covers all projects.")
+	epic := required("epic", action.String, "The short ID, the id, the key or the title of the epic.")
+	keys := required("keys", action.Strings, "The item keys.")
+	day := func(name string) action.Arg {
+		return arg(name, action.String, "A date as YYYY-MM-DD. `none` removes it.")
+	}
+	spec := func(id, title, command, help string, run itemRun, args ...action.Arg) action.Spec {
+		return action.Spec{ID: id, Title: title, Kind: action.Change, Command: command, Help: help, Args: args, Run: w.b.whole("", run)}
+	}
+	create := spec("epic.create", "New epic", "epic create", "Makes an epic in a project. Returns {id, shortId}.", nil,
+		project, required("title", action.String, "The title."), arg("goal", action.String, "The goal, in Markdown."),
+		day("targetDate"), day("startDate"), arg("lead", action.String, "A person id from people.list."))
+	create.Run = w.b.whole(create.ID, w.create)
+	update := spec("epic.update", "Update epic", "epic update", "Changes the title, the goal, the state, the dates or the lead of an epic, "+
+		"or posts an epic update with a health. State: planned, active, paused, done or canceled.", nil,
+		optional, epic, arg("title", action.String, "The new title."), arg("goal", action.String, "The new goal, in Markdown."),
+		arg("state", action.String, "planned, active, paused, done or canceled."), day("targetDate"), day("startDate"),
+		arg("lead", action.String, "A person id. `none` removes the lead."),
+		arg("health", action.String, "on_track, at_risk or off_track. Posts an epic update."),
+		arg("note", action.String, "The Markdown text of the epic update."))
+	// An epic update is a POST: a repeat of the call must not post it again.
+	plain, once := w.b.whole("", w.update), w.b.whole(update.ID, w.update)
+	update.Run = func(ctx context.Context, c action.Call) (action.Answer, error) {
+		var in struct{ Health, Note *string }
+		if err := c.Decode(&in); err != nil {
+			return action.Answer{}, err
+		}
+		if in.Health != nil || in.Note != nil {
+			return once(ctx, c)
+		}
+		return plain(ctx, c)
+	}
+	return []action.Spec{
+		spec("item.setEpic", "Set epic", "item epic", "Puts an item in an epic of its project, or takes it out. "+
+			"Give the short ID, the id, the key or the title of the epic, or `none`.", w.setEpic,
+			required("key", action.String, "The item key, for example OVERSIRE-12."),
+			required("epic", action.String, "The short ID, the id, the key or the title of the epic. `none` takes the item out of its epic.")),
+		create,
+		update,
+		spec("epic.close", "Close epic", "epic close", "Sets an epic to done. An epic with open items does not close.", w.close, optional, epic),
+		spec("epic.autoClose", "Epic auto-close", "epic auto-close", "Reads or sets the Epic auto-close setting of a project. "+
+			"When it is on, OverSire sets an epic to Done when all its items are done. Without `on`, it reads the setting. Returns {project, on}.",
+			w.autoClose, project, arg("on", action.Bool, "True closes an epic when all its items are done. Omit it to read the setting.")),
+		spec("epic.addItems", "Add items to epic", "epic add", "Puts items in an epic of their project. An item sits in one epic only.",
+			w.addItems, optional, epic, keys),
+		spec("epic.removeItems", "Remove items from epic", "epic remove", "Takes items out of their epic. The items stay in their project.",
+			w.removeItems, project, keys),
+	}
+}
+
+// epicTracker is a tracker with epics.
+type epicTracker interface {
+	provider.Tracker
+	provider.EpicTracker
+}
+
+// tracker gives the epic tracker of a project.
+func (w *EpicWrites) tracker(ctx context.Context, s Snap) (epicTracker, error) {
+	t, err := w.b.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return nil, err
+	}
+	epics, ok := t.(epicTracker)
+	if !ok || !provider.Has(t, provider.CapEpics) {
+		return nil, action.NotAllowed("%s has no epics.", w.b.o.Vendors.Name(t.ID()))
+	}
+	return epics, nil
+}
+
+// target decodes the args into in and finds the epic of the args with its tracker.
+func (w *EpicWrites) target(ctx context.Context, c action.Call, in any, of *epicArgs) (EpicHit, epicTracker, error) {
+	if err := c.Decode(in); err != nil {
+		return EpicHit{}, nil, err
+	}
+	hit, err := w.b.Epic(of.Epic, of.Project)
+	if err != nil {
+		return EpicHit{}, nil, err
+	}
+	t, err := w.tracker(ctx, hit.Project)
+	return hit, t, err
+}
+
+// CloseEpic sets an epic to done. The poll writes its row with who.
+func (b *Board) CloseEpic(ctx context.Context, who server.Who, p wire.ProjectRef, t provider.EpicTracker, e provider.Epic) error {
+	done := provider.EpicDone
+	e, err := t.UpdateEpic(ctx, e, provider.EpicPatch{State: &done})
+	if err != nil {
+		return err
+	}
+	b.showEpicChange(p, e)
+	b.epicWrote(ctx, who, p, e, nil)
+	return nil
+}
+
+// epicWrote follows a write to an epic: it writes the row, and reads the project again with the actor of the change.
+func (b *Board) epicWrote(ctx context.Context, who server.Who, p wire.ProjectRef, e provider.Epic, row *wire.EventDraft) {
+	m := mark(who, e.ID, "")
+	m.Kind = "epic"
+	b.Wrote(ctx, who, "epic-update", row, wire.VendorRefresh{Projects: []wire.ProjectRef{p}, Marks: []wire.VendorMark{m}})
+}
+
+// move puts the items in the epic, or takes them out with an empty id. Each item gets its mark. The project is read
+// one time, also after a failure.
+func (w *EpicWrites) move(ctx context.Context, who server.Who, s Snap, t provider.EpicTracker, items []provider.Item, epicID string) error {
+	p := s.Summary.Ref
+	var failed error
+	for n, i := range items {
+		if err := t.SetEpic(ctx, i.Ref(p), epicID); err != nil {
+			failed = fmt.Errorf("%s did not move. %w", i.Key, err)
+			if n > 0 {
+				failed = fmt.Errorf("%w %d before it moved.", failed, n)
+			}
+			break
+		}
+		w.b.marked(ctx, p, i.Key, mark(who, i.ID, ""), func(i *provider.Item) { i.EpicID = epicID })
+	}
+	w.b.Wrote(ctx, who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{p}})
+	return failed
+}
+
+func (w *EpicWrites) setEpic(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Key, Epic string }
+	it, s, err := w.b.open(c, &in, &in.Key)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	t, err := w.tracker(ctx, s)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	id, summary := "", it.Item.Key+" is in no epic."
+	if !strings.EqualFold(in.Epic, "none") {
+		hit, err := w.b.Epic(in.Epic, s.Summary.Ref.StoreKey())
+		if err != nil {
+			return action.Answer{}, err
+		}
+		id, summary = hit.Epic.ID, fmt.Sprintf("%s is in %s.", it.Item.Key, hit.Epic.Title)
+	}
+	if err := w.move(ctx, c.Who, s, t, []provider.Item{it.Item}, id); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: summary}, nil
+}
+
+// epicDay reads a day of an epic as YYYY-MM-DD, in the time zone of the machine.
+func epicDay(name, text string) (time.Time, error) {
+	d, err := time.ParseInLocation(time.DateOnly, text, time.Local)
+	if err != nil {
+		return d, action.NotAllowed("%s must be a date as YYYY-MM-DD.", name)
+	}
+	return d, nil
+}
+
+func (w *EpicWrites) create(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project, Title, Goal, Lead string
+		TargetDate, StartDate      *string
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := w.b.Project(in.Project)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	t, err := w.tracker(ctx, s)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return action.Answer{}, action.NotAllowed("Give a title.")
+	}
+	draft := provider.EpicDraft{Title: in.Title, Goal: in.Goal, Lead: in.Lead}
+	for _, d := range []struct {
+		name  string
+		given *string
+		to    *time.Time
+	}{{"targetDate", in.TargetDate, &draft.TargetDate}, {"startDate", in.StartDate, &draft.StartDate}} {
+		if d.given == nil {
+			continue
+		}
+		if *d.to, err = epicDay(d.name, *d.given); err != nil {
+			return action.Answer{}, err
+		}
+	}
+	e, err := t.CreateEpic(ctx, s.Summary.Ref, draft)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	w.b.ShowEpic(s.Summary.Ref, e)
+	w.b.epicWrote(ctx, c.Who, s.Summary.Ref, e, nil)
+	return action.Answer{Summary: "Epic " + e.Title + " is made.",
+		Data: map[string]any{"id": e.ID, "shortId": w.b.shortIDs()[epicSlot(e)]}}, nil
+}
+
+func (w *EpicWrites) update(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		epicArgs
+		Title, Goal, State, TargetDate, StartDate, Lead, Health, Note *string
+	}
+	hit, t, err := w.target(ctx, c, &in, &in.epicArgs)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	var health provider.EpicHealth
+	var updater provider.EpicUpdater
+	post := in.Health != nil || in.Note != nil
+	if post {
+		var ok bool
+		if updater, ok = t.(provider.EpicUpdater); !ok || !provider.Has(t, provider.CapEpicHealth) {
+			return action.Answer{}, action.NotAllowed("%s has no epic health.", w.b.o.Vendors.Name(t.ID()))
+		}
+	}
+	if in.Health != nil {
+		health = provider.EpicHealth(strings.ToLower(*in.Health))
+		if healthLabels[health] == "" {
+			return action.Answer{}, action.NotAllowed("No health %s. Use: on_track, at_risk, off_track.", *in.Health)
+		}
+	}
+	patch := provider.EpicPatch{Title: in.Title, Goal: in.Goal, Lead: in.Lead}
+	if in.Lead != nil && strings.EqualFold(*in.Lead, "none") {
+		patch.Lead = new(string)
+	}
+	if in.State != nil {
+		state := provider.EpicState(strings.ToLower(*in.State))
+		if !slices.Contains(epicStates, state) {
+			return action.Answer{}, action.NotAllowed("No state %s. Use: planned, active, paused, done, canceled.", *in.State)
+		}
+		patch.State = &state
+	}
+	for _, d := range []struct {
+		name  string
+		given *string
+		to    **time.Time
+	}{{"targetDate", in.TargetDate, &patch.TargetDate}, {"startDate", in.StartDate, &patch.StartDate}} {
+		if d.given == nil {
+			continue
+		}
+		day := time.Time{}
+		if !strings.EqualFold(*d.given, "none") {
+			if day, err = epicDay(d.name, *d.given); err != nil {
+				return action.Answer{}, err
+			}
+		}
+		*d.to = &day
+	}
+	change := patch != (provider.EpicPatch{})
+	if !change && !post {
+		return action.Answer{}, action.NotAllowed("Give a field to change.")
+	}
+	p, e := hit.Project.Summary.Ref, hit.Epic
+	if change {
+		if e, err = t.UpdateEpic(ctx, hit.Epic, patch); err != nil {
+			return action.Answer{}, err
+		}
+		w.b.showEpicChange(p, e)
+	}
+	if post {
+		note := "Health: " + healthLabels[health]
+		if in.Note != nil {
+			note = *in.Note
+		}
+		if err := updater.PostEpicUpdate(ctx, e, health, note); err != nil {
+			if change {
+				w.b.epicWrote(ctx, c.Who, p, e, nil)
+			}
+			return action.Answer{}, err
+		}
+		if health != "" {
+			e.Health = health
+			w.b.showEpicChange(p, e)
+		}
+	}
+	title := hit.Epic.Title
+	if in.Title != nil {
+		title = *in.Title
+	}
+	fields := []string{}
+	for _, f := range []struct {
+		name  string
+		given *string
+	}{{"title", in.Title}, {"goal", in.Goal}, {"state", in.State}, {"targetDate", in.TargetDate}, {"startDate", in.StartDate},
+		{"lead", in.Lead}, {"health", in.Health}, {"note", in.Note}} {
+		if f.given != nil {
+			fields = append(fields, f.name)
+		}
+	}
+	payload := map[string]any{"epic": e.ID, "title": title, "fields": fields}
+	if patch.State != nil {
+		payload["state"] = *patch.State
+	}
+	if health != "" {
+		payload["health"] = health
+	}
+	row := &wire.EventDraft{Kind: "epic.updated", Item: hit.Epic.EventKey(), Project: strings.ToLower(hit.Project.Summary.Identifier),
+		Summary: title + " updated: " + strings.Join(fields, ", ")}
+	row.Payload, _ = json.Marshal(payload) // strings only
+	w.b.epicWrote(ctx, c.Who, p, e, row)
+	return action.Answer{Summary: "Epic " + title + " is updated."}, nil
+}
+
+func (w *EpicWrites) close(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in epicArgs
+	hit, t, err := w.target(ctx, c, &in, &in)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if hit.Epic.State.Closed() {
+		return action.Answer{}, action.NotAllowed("%s is %s already.", hit.Epic.Title, hit.Epic.State)
+	}
+	switch open := hit.Project.rollup(hit.Epic, civilDay(w.b.o.Now())).open; {
+	case open == 1:
+		return action.Answer{}, action.NotAllowed("1 item is open.")
+	case open > 1:
+		return action.Answer{}, action.NotAllowed("%d items are open.", open)
+	}
+	if err := w.b.CloseEpic(ctx, c.Who, hit.Project.Summary.Ref, t, hit.Epic); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "Epic " + hit.Epic.Title + " is done."}, nil
+}
+
+// autoClose reads or sets the setting closeDoneEpics of a project. It is on when the config has no value.
+func (w *EpicWrites) autoClose(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string
+		On      *bool
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := w.b.Project(in.Project)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if _, err := w.tracker(ctx, s); err != nil {
+		return action.Answer{}, err
+	}
+	on := true
+	err = w.b.o.Settings.EditProject(ctx, c.Who, s.Summary.Identifier, func(project, _ map[string]any) ([]string, error) {
+		if v, ok := project["closeDoneEpics"].(bool); ok {
+			on = v
+		}
+		if in.On == nil || *in.On == on {
+			return nil, nil
+		}
+		on = *in.On
+		project["closeDoneEpics"] = on
+		return []string{"epicAutoClose"}, nil
+	})
+	if err != nil {
+		return action.Answer{}, err
+	}
+	word := "off"
+	if on {
+		word = "on"
+	}
+	return action.Answer{Summary: fmt.Sprintf("Epic auto-close is %s for %s.", word, s.Summary.Identifier),
+		Data: map[string]any{"project": s.Summary.Identifier, "on": on}}, nil
+}
+
+// loaded gives the loaded items of the keys. It refuses the call when one is not there.
+func loaded(s Snap, keys []string) ([]provider.Item, error) {
+	if len(keys) == 0 {
+		return nil, action.NotAllowed("Give the item keys.")
+	}
+	out := make([]provider.Item, len(keys))
+	for n, key := range keys {
+		at := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
+		if at < 0 {
+			return nil, action.NotAllowed("%s has no loaded item %s.", s.Summary.Identifier, strings.ToUpper(key))
+		}
+		out[n] = s.Items[at]
+	}
+	return out, nil
+}
+
+func areIn(n int) string {
+	if n == 1 {
+		return "1 item is"
+	}
+	return fmt.Sprintf("%d items are", n)
+}
+
+func (w *EpicWrites) addItems(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		epicArgs
+		Keys []string
+	}
+	hit, t, err := w.target(ctx, c, &in, &in.epicArgs)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	items, err := loaded(hit.Project, in.Keys)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if err := w.move(ctx, c.Who, hit.Project, t, items, hit.Epic.ID); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: fmt.Sprintf("%s in %s.", areIn(len(items)), hit.Epic.Title)}, nil
+}
+
+func (w *EpicWrites) removeItems(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string
+		Keys    []string
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := w.b.Project(in.Project)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	t, err := w.tracker(ctx, s)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	items, err := loaded(s, in.Keys)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	all := len(items)
+	items = slices.DeleteFunc(items, func(i provider.Item) bool { return i.EpicID == "" })
+	if err := w.move(ctx, c.Who, s, t, items, ""); err != nil {
+		return action.Answer{}, err
+	}
+	summary := areIn(len(items)) + " in no epic."
+	if none := all - len(items); none > 0 {
+		summary += fmt.Sprintf(" %d had no epic.", none)
+	}
+	return action.Answer{Summary: summary}, nil
+}

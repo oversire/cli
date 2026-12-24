@@ -153,6 +153,14 @@ func TestPollerEnded(t *testing.T) {
 			if open, _ := w.Changes("o/r"); len(open) != c.open {
 				t.Error("open", open)
 			}
+			// Each pull request that left comes one time to Ended.
+			var left []string
+			if c.open == 0 {
+				left = []string{"o/r#9 " + c.state}
+			}
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			same(t, c.name, w.ended, left...)
 		})
 	}
 }

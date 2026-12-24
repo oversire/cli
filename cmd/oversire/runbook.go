@@ -36,10 +36,11 @@ A runbook file is JSON: {"name", "steps": [{"name", "agent", "prompt", "pauseBef
 A patch file is a JSON array of ops. Run oversire runbook show ID to see the format and the agent names.
 fix takes --step STEP, with --pick N for the second fix, or --all for the first fix of each problem. Run oversire runbook check ID to see the fixes.
 retry and skip take the current step when you give no --step. - reads the file from stdin.
-The app on this Mac runs each command, except runs and step: the daemon runs those. Only a human runs rm, start and stop.
+The daemon runs the runbook commands, with no app. stop also stops the session of the live step.
+The daemon keeps 20 changes for undo, and a restart drops them. Only a human runs rm, start and stop.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// runbookActions maps a command to its app action.
+// runbookActions maps a command to its action.
 var runbookActions = map[string]string{
 	"ls": "runbook.list", "show": "runbook.get", "check": "runbook.validate", "create": "runbook.create",
 	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "fix": "runbook.fix", "rm": "runbook.delete",
@@ -511,7 +512,7 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 }
 
 // runbookHelp is the part of the main usage text for runbook.
-const runbookHelp = `  oversire runbook ls                                  list the runbooks (the app on this Mac runs most runbook commands)
+const runbookHelp = `  oversire runbook ls                                  list the runbooks
   oversire runbook show ID                             show the steps of a runbook
   oversire runbook check ID | --file F|-               check a runbook and list its problems
   oversire runbook create --file F|-                   make a runbook from a JSON file

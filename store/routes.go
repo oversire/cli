@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/server"
@@ -24,20 +26,16 @@ type Group interface {
 type Routes struct {
 	log    *OpLog
 	group  Group
-	notify func(any)
 	client *http.Client
 	logger *slog.Logger
 }
 
-// NewRoutes makes the store routes. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(log *OpLog, group Group, notify func(any), logger *slog.Logger) *Routes {
-	if notify == nil {
-		notify = func(any) {}
-	}
+// NewRoutes makes the store routes.
+func NewRoutes(log *OpLog, group Group, logger *slog.Logger) *Routes {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Routes{log: log, group: group, notify: notify, client: &http.Client{Timeout: 30 * time.Second}, logger: logger}
+	return &Routes{log: log, group: group, client: &http.Client{Timeout: 30 * time.Second}, logger: logger}
 }
 
 // notHome is the 409 body when this daemon does not serve the store. Home is the machine that does; Cloud is set when the cloud hub does.
@@ -99,21 +97,12 @@ func (r *Routes) write(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := r.apply(ops)
+	res, err := r.log.Apply(ops)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, res)
-}
-
-// apply writes ops and tells the clients to pull when one op won.
-func (r *Routes) apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
-	res, err := r.log.Apply(ops)
-	if err == nil && len(res.Accepted) > 0 {
-		r.notify(map[string]any{"type": "store", "head": res.Head})
-	}
-	return res, err
 }
 
 // TakeHome copies all records of the old home at base (GET /v1/store/ops from 0 until more is false) with their HLC.
@@ -122,20 +111,21 @@ func (r *Routes) apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
 func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int, offline bool, err error) {
 	after := 0
 	for {
-		page, down, err := r.get(ctx, fmt.Sprintf("%s/v1/store/ops?after=%d&limit=%d", base, after, PageLimit), token)
+		var page wire.StorePull
+		down, err := exchange(ctx, r.client, http.MethodGet, fmt.Sprintf("%s/v1/store/ops?after=%d&limit=%d", base, after, PageLimit), token, nil, &page)
 		if down && after == 0 {
 			r.logger.Warn("store: the old home does not answer; the apps push their stores", "home", base, "err", err)
 			return 0, true, nil
 		}
 		if err != nil {
-			return records, false, err
+			return records, false, fmt.Errorf("store: the old home: %w", err)
 		}
 		for i, op := range page.Ops {
 			if err := check(op, fmt.Sprintf("ops[%d]", i)); err != nil {
 				return records, false, fmt.Errorf("store: the old home sent a bad op: %w", err)
 			}
 		}
-		if _, err := r.apply(page.Ops); err != nil {
+		if _, err := r.log.Apply(page.Ops); err != nil {
 			return records, false, err
 		}
 		records += len(page.Ops)
@@ -146,18 +136,31 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 	}
 }
 
-// get reads one page. down is true when the old home does not answer.
-func (r *Routes) get(ctx context.Context, url, token string) (p wire.StorePull, down bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// answerError is an answer of a store API that is not 200.
+type answerError struct {
+	code  int
+	text  string
+	after time.Duration // of Retry-After; 0: none
+}
+
+func (e *answerError) Error() string {
+	return fmt.Sprintf("answered %d %s: %s", e.code, http.StatusText(e.code), e.text)
+}
+
+// exchange sends one request to a store API, of an old home or of the cloud hub. down is true when no answer comes.
+// A nil body sends none. A nil out reads no answer.
+func exchange(ctx context.Context, client *http.Client, method, url, token string, body []byte, out any) (down bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
-		return p, false, err
+		return false, err
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := r.client.Do(req)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
 	if err != nil {
-		return p, true, err
+		return true, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
@@ -166,10 +169,17 @@ func (r *Routes) get(ctx context.Context, url, token string) (p wire.StorePull, 
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return p, false, fmt.Errorf("store: the old home answered %d %s", resp.StatusCode, e.Error)
+		if token != "" {
+			e.Error = strings.ReplaceAll(e.Error, token, "[token]")
+		}
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return false, &answerError{code: resp.StatusCode, text: e.Error, after: time.Duration(seconds) * time.Second}
 	}
-	if err := json.Unmarshal(data, &p); err != nil {
-		return p, false, fmt.Errorf("store: the answer of the old home is not valid: %w", err)
+	if out == nil {
+		return false, nil
 	}
-	return p, false, nil
+	if err := json.Unmarshal(data, out); err != nil {
+		return false, fmt.Errorf("the answer is not valid: %w", err)
+	}
+	return false, nil
 }

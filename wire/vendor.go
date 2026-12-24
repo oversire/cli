@@ -62,10 +62,11 @@ type VendorAccountRow struct {
 // VendorAccountAddArgs is the args of the app call vendorAccount.add (app-call.json VendorAccountAddArgs).
 // Token is a secret: it goes on stdin of the command and never in a log.
 type VendorAccountAddArgs struct {
-	Provider string            `json:"provider"`
-	Values   map[string]string `json:"values"`
-	Token    string            `json:"token"`
-	Replace  bool              `json:"replace,omitempty"`
+	Provider  string            `json:"provider"`
+	Values    map[string]string `json:"values"`
+	Token     string            `json:"token,omitempty"`
+	Replace   bool              `json:"replace,omitempty"`
+	Replacing string            `json:"replacing,omitempty"`
 }
 
 // VendorActionArgs is the args of the app calls vendor.install and vendor.remove (app-call.json VendorActionArgs).

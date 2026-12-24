@@ -27,16 +27,6 @@ func init() {
 	coverRoute("PUT /v1/agent-accounts/{id}", "agent account set")
 	coverRoute("DELETE /v1/agent-accounts/{id}", "agent account rm")
 	coverRoute("POST /v1/agent-accounts/{id}/check", "agent account check")
-	coverAction("agent.list", "agent ls")
-	coverAction("agent.get", "agent show")
-	coverAction("agent.save", "agent set")
-	coverAction("agent.test", "agent test")
-	coverAction("agent.remove", "agent rm")
-	coverAction("account.list", "agent account ls")
-	coverAction("account.get", "agent account show")
-	coverAction("account.save", "agent account set")
-	coverAction("account.check", "agent account check")
-	coverAction("account.remove", "agent account rm")
 }
 
 // agentsDaemon is a fake home daemon for the agent, account and secret routes.

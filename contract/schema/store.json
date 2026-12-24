@@ -43,6 +43,17 @@
       "required": ["project", "updatedAt"],
       "additionalProperties": false
     },
+    "ReadMark": {
+      "description": "Collection read-marks. The id is the item key in upper case.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "Item key, for example OVERSIRE-2.", "type": "string" },
+        "readAt": { "description": "When the user read the item. Absent: not read.", "$ref": "#/$defs/Date" },
+        "lookedAt": { "description": "The last look at the item page.", "$ref": "#/$defs/Date" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
     "QueueTrigger": {
       "description": "Collection queue-triggers. The id is the key.",
       "type": "object",
@@ -241,13 +252,62 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 600 },
-        "kind": { "description": "Open set: ci-explanation, ci-digest, session-status, enhance-written (the mark that Enhance wrote its review to the item), groom-review (the Groom result of a project, until Apply or Discard).", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+        "kind": { "description": "Open set: ci-explanation, ci-digest, session-status, enhance-written (the mark that Enhance wrote its review to the item), groom-review (the Groom result of a project, until Apply or Discard), ci-flaky (a flaky workflow; the subject is repo|workflow, at is its last flaky run).", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
         "subject": { "description": "An item key, a run key or a day.", "type": "string", "minLength": 1, "maxLength": 500 },
         "hash": { "type": "string", "maxLength": 200 },
         "body": { "type": "object" },
         "at": { "$ref": "#/$defs/Date" }
       },
       "required": ["id", "kind", "subject", "hash", "body", "at"],
+      "additionalProperties": false
+    },
+    "SessionStatus": {
+      "description": "The body of an AI output of the kind session-status: where the session of one item stands. The daemon writes it (OVERSIRE-1187) and the app shows it. message is the FNV-1a 64 hash, in hex, of the last message of the agent. screen and told come only from an app before the daemon job.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "key": { "type": "string", "minLength": 1 },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "state": { "enum": ["working", "done", "unfinished", "blocked", "stuck"] },
+            "headline": { "type": "string" },
+            "done": { "type": "array", "items": { "type": "string" } },
+            "next": { "type": "array", "items": { "type": "string" } },
+            "needsYou": {
+              "description": "The steps that only the developer can do.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": { "type": "string", "minLength": 1 },
+                  "kind": { "description": "manual-check, secret, approval, login, deploy or other.", "type": "string" }
+                },
+                "required": ["text", "kind"],
+                "additionalProperties": false
+              }
+            },
+            "blockedBy": { "type": "array", "items": { "type": "string" } },
+            "nudge": { "type": "string" }
+          },
+          "required": ["state", "headline", "done", "next", "needsYou", "blockedBy", "nudge"],
+          "additionalProperties": false
+        },
+        "ticks": { "description": "One for each step of needsYou.", "type": "array", "items": { "type": "boolean" } },
+        "at": { "$ref": "#/$defs/Date" },
+        "trigger": { "enum": ["turnEnd", "idle", "manual", "decision"] },
+        "byAI": { "type": "boolean" },
+        "phase": { "description": "The daemon writes working, needsInput, done or quiet.", "type": "string" },
+        "screen": { "type": "string" },
+        "message": { "type": "string" },
+        "since": { "description": "The screen is the same since then.", "$ref": "#/$defs/Date" },
+        "read": { "description": "What the job read, in words.", "type": "string" },
+        "handled": { "enum": ["open", "approved", "held"] },
+        "snoozedUntil": { "$ref": "#/$defs/Date" },
+        "told": { "$ref": "#/$defs/Date" },
+        "partial": { "description": "Why the job read the screen only.", "type": "string" }
+      },
+      "required": ["id", "key", "reply", "ticks", "at", "trigger", "byAI", "read", "handled"],
       "additionalProperties": false
     },
     "AgentEnvVar": {
@@ -407,7 +467,22 @@
         "agentsMay": { "description": "Agents turn autopilot on for this project with no question. Absent: false.", "type": "boolean" },
         "since": { "description": "The time of the last turn on.", "$ref": "#/$defs/Date" },
         "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
+        "updatedAt": { "$ref": "#/$defs/Date" },
+        "ask": {
+          "description": "The ask of an agent to turn autopilot on. It waits for the answer of a person (autopilot.answer).",
+          "type": "object",
+          "properties": {
+            "agent": { "type": "string", "minLength": 1 },
+            "at": { "description": "The time of the ask, then of the answer.", "$ref": "#/$defs/Date" },
+            "state": { "enum": ["waits", "confirmed", "declined"] },
+            "slots": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "epic": { "type": "string" },
+            "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
+            "plans": { "enum": ["auto", "review"] }
+          },
+          "required": ["agent", "at", "state"],
+          "additionalProperties": false
+        }
       },
       "required": ["project", "identifier", "mode", "updatedAt"],
       "additionalProperties": false

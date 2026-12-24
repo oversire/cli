@@ -59,17 +59,18 @@ func TestBook(t *testing.T) {
 		notFailed = "Plane answered 503."
 	)
 	for _, tc := range []struct {
-		name  string
-		door  string // route, app or member
-		id    string
-		do    string // what the method does
-		args  string
-		agent string
-		from  string // the machine of a paired CLI or of a click
-		cli   bool   // the member call has a command
-		owner fakeOwner
-		noApp bool
-		home  string // the home machine; empty: mbp, this one
+		name   string
+		door   string // route, app or member
+		id     string
+		do     string // what the method does
+		args   string
+		agent  string
+		from   string // the machine of a paired CLI or of a click
+		cli    bool   // the member call has a command
+		owner  fakeOwner
+		noApp  bool
+		home   string // the home machine; empty: mbp, this one
+		noHome string
 
 		code    int // of the route
 		handled bool
@@ -105,6 +106,10 @@ func TestBook(t *testing.T) {
 		{name: "app call, not home, with a client", door: "app", id: "t.run", home: "mini", from: "mba", handled: true, err: ErrNotHome},
 		{name: "app call, not home, host only", door: "app", id: "t.host", home: "mini", handled: true, status: "notAllowed", text: "t.host runs only from a CLI on mini."},
 
+		{name: "app call, a Windows home", door: "app", id: "t.run", noHome: wire.NoWindowsHome, handled: true, status: "notAllowed", text: wire.NoWindowsHome},
+		{name: "app call, a Windows home, unknown id", door: "app", id: "t.none", noHome: wire.NoWindowsHome, handled: true, status: "notAllowed", text: wire.NoWindowsHome},
+		{name: "app call, a Windows worker", door: "app", id: "t.run", noHome: wire.NoWindowsHome, home: "mini", handled: true, status: "ok", text: "from home.", sent: 1},
+
 		{name: "click", door: "member", id: "t.run", from: "mba", owner: owned, handled: true, status: "ok", text: "done.", who: click},
 		{name: "click, app only", door: "member", id: "t.app", from: "mba", owner: owned, handled: true, status: "ok", text: "done.", who: click},
 		{name: "member command, agent", door: "member", id: "t.run", from: "mba", cli: true, agent: "codex s2", owner: owned, handled: true, status: "ok", text: "done.", who: mbaAgent},
@@ -117,7 +122,7 @@ func TestBook(t *testing.T) {
 				if tc.home != "" {
 					home.machine = tc.home
 				}
-				b := NewBook(Options{Keeper: &owner, Home: home, AppHere: func() bool { return !tc.noApp }, Machine: "mbp",
+				b := NewBook(Options{Keeper: &owner, Home: home, AppHere: func() bool { return !tc.noApp }, NoHome: tc.noHome, Machine: "mbp",
 					Log: slog.New(slog.NewTextHandler(logs, nil))})
 				var who server.Who
 				run := func(ctx context.Context, c Call) (Answer, error) {

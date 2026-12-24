@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -275,9 +276,6 @@ func TestActivity(t *testing.T) {
 
 func TestPlanOf(t *testing.T) {
 	r := newRig(t, nil)
-	if _, ok := r.book.Settings(); ok {
-		t.Fatal("settings with no doc")
-	}
 	set := func(kind wire.MirrorKind, b string) {
 		if _, err := r.store.PutDaemon([]wire.MirrorDoc{{Kind: kind, ID: "home", V: 1, Body: json.RawMessage(b)}}, false, func() bool { return true }); err != nil {
 			t.Fatal(err)
@@ -299,12 +297,18 @@ func TestPlanOf(t *testing.T) {
 		cats           poll.Categories
 	}{
 		{"picked repos and orgs, no repeats", `{"repos":["acme/web","o/r"],"orgs":["acme"],"newField":{"x":1}}`,
-			[]string{"acme/web", "o/r", "acme/app"}, 2 * time.Minute, 0, 0, all, nil},
+			[]string{"acme/web", "o/r", "acme/app"}, 5 * time.Minute, 10, 10, all, nil},
 		{"each field", `{"repos":[],"runsPerRepo":25,"projects":{"pollMinutes":90,"itemsPerProject":50,"settings":{"ENG":{"categories":{"s1":"done"}}}},"linking":{"pr":false}}`,
 			nil, 30 * time.Minute, 50, 25, noPR, poll.Categories{"s1": provider.StatusDone}},
 	} {
-		set(wire.MirrorSettings, c.settings)
-		s, ok := r.book.Settings()
+		book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json")})
+		if err == nil {
+			_, err = book.Import(json.RawMessage(c.settings))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := book.Now()
 		p := docs.PlanOf(s, catalog, worktrees, func(repo string) bool { return repo == "o/r" })
 		var repos []string
 		for _, x := range p.Repos {
@@ -313,7 +317,7 @@ func TestPlanOf(t *testing.T) {
 				t.Errorf("%s: hooked %+v", c.name, x)
 			}
 		}
-		if !ok || !slices.Equal(repos, c.repos) || p.TrackerEvery != c.every || p.ItemLimit != c.items || p.RunLimit != c.runs ||
+		if !slices.Equal(repos, c.repos) || p.TrackerEvery != c.every || p.ItemLimit != c.items || p.RunLimit != c.runs ||
 			p.Links.Rules != c.rules || !reflect.DeepEqual(p.Links.Worktrees, worktrees) || !slices.Equal(p.Links.Projects, []string{"ENG"}) {
 			t.Errorf("%s: %+v", c.name, p)
 		}

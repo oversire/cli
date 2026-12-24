@@ -61,11 +61,6 @@ func commentsDue(i provider.Item) bool {
 	return !i.CommentsAt.IsZero() && i.CommentsAt.Before(i.ActivityAt)
 }
 
-func isMine(i provider.Item, me string) bool {
-	mine := func(n string) bool { return strings.EqualFold(n, me) }
-	return me != "" && (mine(i.Author) || slices.ContainsFunc(i.Assignees, mine))
-}
-
 func mentions(text, me string) bool {
 	return me != "" && strings.Contains(strings.ToLower(text), "@"+strings.ToLower(me))
 }
@@ -159,7 +154,7 @@ func ReadProject(ctx context.Context, t provider.Tracker, p provider.Project, ol
 func (r *TrackerRead) readComments(ctx context.Context, t provider.Tracker, p wire.ProjectRef, since time.Time, me string) error {
 	var due []*provider.Item
 	for n := range r.Items {
-		if i := &r.Items[n]; commentsDue(*i) && isMine(*i, me) {
+		if i := &r.Items[n]; commentsDue(*i) && i.Mine(me) {
 			due = append(due, i)
 		}
 	}

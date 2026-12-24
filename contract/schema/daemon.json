@@ -265,7 +265,8 @@
           "additionalProperties": false
         },
         "alerts": { "description": "The cloud alert state of this daemon. Absent on an old daemon.", "$ref": "alerts.json#/$defs/DaemonAlerts" },
-        "arbor": { "description": "The Arbor hub of this machine. Absent on an old daemon.", "$ref": "arbor.json#/$defs/ArborInfo" }
+        "arbor": { "description": "The Arbor hub of this machine. Absent on an old daemon.", "$ref": "arbor.json#/$defs/ArborInfo" },
+        "os": { "description": "The OS of the machine: darwin, linux or windows. A windows machine cannot be the home. Absent on an old daemon.", "type": "string" }
       },
       "required": ["machine", "version", "contract", "roles", "runtimes", "harnesses", "listen"],
       "additionalProperties": false
@@ -466,8 +467,29 @@
       "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt"],
       "additionalProperties": false
     },
+    "QuestionView": {
+      "description": "A DaemonQuestion with its state. sending: an answer is typed now. raced: the answer came after another one. gone: the session ended with no answer.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/DaemonQuestion/properties/id" },
+        "session": { "$ref": "#/$defs/DaemonQuestion/properties/session" },
+        "terminal": { "$ref": "#/$defs/DaemonQuestion/properties/terminal" },
+        "harness": { "$ref": "#/$defs/DaemonQuestion/properties/harness" },
+        "via": { "$ref": "#/$defs/DaemonQuestion/properties/via" },
+        "items": { "$ref": "#/$defs/DaemonQuestion/properties/items" },
+        "answerable": { "$ref": "#/$defs/DaemonQuestion/properties/answerable" },
+        "source": { "$ref": "#/$defs/DaemonQuestion/properties/source" },
+        "askedAt": { "$ref": "#/$defs/DaemonQuestion/properties/askedAt" },
+        "expiresAt": { "$ref": "#/$defs/DaemonQuestion/properties/expiresAt" },
+        "keepGoing": { "$ref": "#/$defs/DaemonQuestion/properties/keepGoing" },
+        "state": { "enum": ["open", "sending", "answered", "raced", "gone"] },
+        "dismissed": { "description": "The user hid the question. The agent still waits.", "type": "boolean" }
+      },
+      "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt", "state", "dismissed"],
+      "additionalProperties": false
+    },
     "DaemonQuestionsPage": {
-      "description": "The answer of GET /v1/questions.",
+      "description": "The answer of GET /v1/questions. With all=1 each row is a QuestionView.",
       "type": "object",
       "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/DaemonQuestion" } } },
       "required": ["questions"],
@@ -684,7 +706,7 @@
       "additionalProperties": false
     },
     "StateOwner": {
-      "description": "The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so. POST /v1/state-owner gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds the lease.",
+      "description": "The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so. On a Windows home, text says that Windows cannot be the home, and the daemon runs nothing. POST /v1/state-owner gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds the lease.",
       "type": "object",
       "properties": {
         "owner": { "enum": ["daemon", "app", "none"] },
@@ -793,7 +815,7 @@
       "additionalProperties": false
     },
     "VendorAccountsSync": {
-      "description": "The body of PUT /v1/vendor-accounts: the vendor accounts of the app of this machine. Loopback only, at most 1 MiB. An account of the app that is not in accounts goes away. An absent projects keeps the stored links; an empty list clears them. HTTP 409: this daemon is not home.",
+      "description": "The body of PUT /v1/vendor-accounts: the vendor accounts of an app of release 1. Loopback only, at most 1 MiB. The daemon takes the tracker accounts only while it does not own the accounts. A tracker account of the app that is not in accounts goes away. The daemon does not read projects or GitHub accounts. HTTP 409: this daemon is not home. HTTP 503: the daemon owns the accounts.",
       "type": "object",
       "properties": {
         "accounts": { "type": "array", "items": { "$ref": "#/$defs/VendorAccountSecret" } },

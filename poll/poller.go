@@ -75,6 +75,8 @@ type Config struct {
 	Online   func() bool // nil: always
 	// Observe gets the lists of a repo after each good PutRuns or PutChanges. It returns at once. nil: no call.
 	Observe func(repo string, runs []wire.CIRun, open []provider.ChangeRequest)
+	// Ended gets the pull requests that left the open list, after each good PutChanges. It returns at once. nil: no call.
+	Ended func(repo string, ended []provider.ChangeRequest)
 	// Tried is called in each Run when each feed of the plan was tried. After an error it is called again after the next read.
 	Tried func() error
 	Sleep func(context.Context, time.Duration) error // nil: a timer

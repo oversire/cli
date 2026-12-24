@@ -179,7 +179,7 @@ func (s *Store) SpansHead(ctx context.Context) (int64, error) {
 	return h.Int64, err
 }
 
-// SpanFilter selects span rows. It needs a session or an item.
+// SpanFilter selects span rows. It needs a session, an item or a start time.
 // Agent: "" = all agents, wire.AgentMain = the main session, any other value = that subagent.
 // Tree adds the spans of the sub-items of Items. The window is [Since, Until): a span that overlaps it comes. A zero bound is no bound.
 // With Limit > 0, a page holds the rows after the seq After, the lowest seqs first. Limit <= 0 gives all rows after After.
@@ -217,8 +217,8 @@ func (f SpanFilter) where() (string, []any, error) {
 			conds, args = append(conds, "item IN "+in), append(args, keyArgs...)
 		}
 	}
-	if len(conds) == 0 {
-		return "", nil, errors.New("spans: no session and no item")
+	if len(conds) == 0 && f.Since.IsZero() {
+		return "", nil, errors.New("spans: no session, item or start time")
 	}
 	switch f.Agent {
 	case "":

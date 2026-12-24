@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oversire/cli/runtime"
@@ -108,6 +109,8 @@ type Engine struct {
 
 	send sync.Mutex
 	back sync.Mutex // one backfill at a time
+	// stopping is set by Close. A merge then does not start.
+	stopping atomic.Bool
 
 	cache *Cache
 

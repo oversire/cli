@@ -200,6 +200,25 @@ func (t *FakeTracker) Update(_ context.Context, ref wire.ItemRef, p wire.ItemPat
 	return nil
 }
 
+// SetBlock keeps the block between two marker lines at the end of the body.
+func (t *FakeTracker) SetBlock(_ context.Context, ref wire.ItemRef, markdown string) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i, err := t.item(ref.ID)
+	if err != nil {
+		return false, err
+	}
+	text, _, _ := strings.Cut(i.Body, fakeBlockStart)
+	body := text + fakeBlockStart + markdown
+	if body == i.Body {
+		return false, nil
+	}
+	i.Body = body
+	return true, nil
+}
+
+const fakeBlockStart = "\n\nOverSire block\n"
+
 func (t *FakeTracker) Comment(_ context.Context, ref wire.ItemRef, markdown string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -278,6 +297,17 @@ func (t *FakeTracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map
 	return out, err
 }
 
+// IntakeNumbers takes the number from the id of the work item: w3 has FAKE-3.
+func (t *FakeTracker) IntakeNumbers(context.Context, wire.ProjectRef) (map[string]int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]int{}
+	for _, i := range t.intake {
+		out[i.WorkItemID], _ = strconv.Atoi(i.WorkItemID[1:])
+	}
+	return out, nil
+}
+
 func (t *FakeTracker) IntakeURL(wire.ProjectRef) string { return t.project.URL + "/intake" }
 
 // Triage changes the status. accept also makes the item, delete removes the entry.
@@ -319,6 +349,18 @@ func (t *FakeTracker) CreateIntake(_ context.Context, _ wire.ProjectRef, d provi
 	entry := provider.IntakeItem{ID: t.newID("in"), WorkItemID: id, Name: d.Title, Priority: d.Priority, CreatedAt: t.tick(), Author: fakePerson.ID, Status: provider.IntakePending}
 	t.intake, t.drafts[id] = append(t.intake, entry), d
 	return ref, entry, nil
+}
+
+func (t *FakeTracker) AssignMe(_ context.Context, ref wire.ItemRef) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i, err := t.item(ref.ID)
+	if err != nil || slices.Contains(i.Assignees, fakePerson.ID) {
+		return err
+	}
+	t.touch(i)
+	i.Assignees = append(slices.Clone(i.Assignees), fakePerson.ID)
+	return nil
 }
 
 func (t *FakeTracker) Attach(_ context.Context, ref wire.ItemRef, f provider.Upload) (string, error) {

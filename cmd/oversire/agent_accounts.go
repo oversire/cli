@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/wire"
 )
 
@@ -285,12 +286,9 @@ func (c *cli) accountSet(ctx context.Context, args []string) error {
 	if err != nil {
 		return agentErr(err)
 	}
-	harness, _, _ := strings.Cut(id, ":")
 	apply := func(a *wire.AgentAccountDef, created bool) error {
 		if created {
-			a.ID, a.Harness, a.Login = id, harness, wire.AccountLoginSubscription
-			a.Provider = map[string]wire.AgentProvider{"claude": wire.ProviderAnthropic, "codex": wire.ProviderOpenAI}[harness]
-			a.Provider = cmp.Or(a.Provider, wire.ProviderCustom)
+			*a = agentaccount.NewDef(id)
 		}
 		if set["provider"] {
 			a.Provider = wire.AgentProvider(*provider)

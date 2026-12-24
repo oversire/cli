@@ -24,22 +24,23 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// fakeApp is the app caller of the daemon in a test. fail is the number of calls that fail.
+// fakeApp takes the ticket links of the service in a test. fail is the number of calls that fail.
 type fakeApp struct {
 	mu    sync.Mutex
 	calls []wire.AppCall
 	fail  int
 }
 
-func (a *fakeApp) Do(_ context.Context, c wire.AppCall) (wire.AppCallResult, error) {
+func (a *fakeApp) link(_ context.Context, agent, key, url, title string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.calls = append(a.calls, c)
+	args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": title})
+	a.calls = append(a.calls, wire.AppCall{Action: "item.link", Args: args, Agent: agent})
 	if a.fail > 0 {
 		a.fail--
-		return wire.AppCallResult{}, errors.New("the app is closed")
+		return errors.New("the tracker does not answer")
 	}
-	return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK}, nil
+	return err
 }
 
 func (a *fakeApp) links() []wire.AppCall {
@@ -237,7 +238,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
+		Link: e.app.link, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +577,7 @@ func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
 	links := e.app.links()
-	if len(links) != 1 || links[0].Agent != "claude s1" || links[0].Command != "item link" {
+	if len(links) != 1 || links[0].Agent != "claude s1" {
 		t.Fatalf("links %+v", links)
 	}
 	var args struct {
@@ -657,14 +658,18 @@ func TestPutRefusesBadInput(t *testing.T) {
 	}
 }
 
-func TestTargetsPushNeedsAnApp(t *testing.T) {
+// An app and the daemon of the home set the targets.
+func TestTargetsPush(t *testing.T) {
 	e := newEnv(t, 0)
+	e.svc.home = func() string { return "nas" }
+	mux := v1Mux(e)
 	cases := []struct {
 		name   string
 		caller *server.Caller
 		code   int
 	}{
-		{"daemon", &server.Caller{DeviceID: "D3", Kind: string(wire.DeviceDaemon), Machine: "mini"}, http.StatusForbidden},
+		{"member daemon", &server.Caller{DeviceID: "D3", Kind: string(wire.DeviceDaemon), Machine: "mini"}, http.StatusForbidden},
+		{"home daemon", &server.Caller{DeviceID: "D4", Kind: string(wire.DeviceDaemon), Machine: "nas"}, http.StatusOK},
 		{"paired cli", &server.Caller{DeviceID: "D2", Kind: string(wire.DeviceCLI), Machine: "mba"}, http.StatusForbidden},
 		{"loopback app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Loopback: true}, http.StatusOK},
 		{"member app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp)}, http.StatusOK},
@@ -677,7 +682,7 @@ func TestTargetsPushNeedsAnApp(t *testing.T) {
 			r = r.WithContext(server.WithCaller(r.Context(), *c.caller))
 		}
 		w := httptest.NewRecorder()
-		e.svc.targetsPut(w, r)
+		mux.ServeHTTP(w, r)
 		if w.Code != c.code {
 			t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
 		}

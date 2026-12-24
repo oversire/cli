@@ -1,8 +1,10 @@
 package vendors
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -11,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -20,19 +24,21 @@ type DeskOptions struct {
 	Accounts  *Accounts
 	Providers *provider.Registry
 	Env       provider.Env
-	AppHere   func() bool // this machine has an app
 	Rows      Rows
 	Machine   string
 	Now       func() time.Time
 	Log       *slog.Logger
+	// Forget deletes the Plane webhook of a workspace before its token goes (hub.Hooks.Forget).
+	Forget func(ctx context.Context, workspace string) error
+	// Dropped takes a removed account out of the settings.
+	Dropped func(ctx context.Context, who server.Who, id wire.AccountID) error
 	// OnCheck gets the account of a check that passed. It can be nil.
 	OnCheck func(id wire.AccountID)
 	// Live gives the state of the live feed of an account, for the list. It can be nil.
 	Live func(id wire.AccountID) string
 }
 
-// Desk answers the vendor account app calls in the daemon (appcall.LocalCaller) and makes the adapters of the
-// saved accounts. A token goes only to the secret store: no result, row or log line holds one.
+// Desk has the vendor account actions and makes the adapters of the saved accounts. A token goes only to the secret store: no result, row or log line holds one.
 type Desk struct {
 	o DeskOptions
 
@@ -54,46 +60,28 @@ func NewDesk(o DeskOptions) *Desk {
 	return &Desk{o: o, checks: map[wire.AccountID]lastCheck{}, made: map[wire.AccountID]adapter{}}
 }
 
-// Take answers a vendor account call, as Calls.Take.
-func (d *Desk) Take(ctx context.Context, call wire.AppCall) (wire.AppCallResult, bool, error) {
-	read := call.Action == "vendorAccount.list" || call.Action == "vendorAccount.check"
-	if !read && call.Action != "vendorAccount.add" && call.Action != "vendorAccount.remove" {
-		return wire.AppCallResult{}, false, nil
+// Actions gives the vendor account entries of the action table.
+func (d *Desk) Actions() []action.Spec {
+	account := []action.Arg{{Name: "account", Type: action.String, Required: true, Help: "<provider>:<id> or <id>."}}
+	return []action.Spec{
+		{ID: "vendorAccount.list", Title: "List the vendor accounts", Kind: action.Read, Command: "vendor account ls",
+			Help: "Lists the vendor accounts of the home machine with the state of each one. No token.", Run: d.list},
+		{ID: "vendorAccount.check", Title: "Check a vendor account", Kind: action.Read, Command: "vendor account check", Args: account,
+			Help: "Reads the user of an account with its token.", Run: d.check},
+		{ID: "vendorAccount.add", Title: "Add a vendor account", Kind: action.Settings, Command: "vendor account add",
+			HumanOnly: true, HostOnly: true, Run: d.add,
+			Help: "Tests a tracker token and saves the account on the home machine. A person only.",
+			Args: []action.Arg{
+				{Name: "provider", Type: action.String, Required: true, Help: "plane or bigtimer."},
+				{Name: "values", Type: action.Object, Required: true, Help: "The fields that are not secret: workspace and host, or server."},
+				{Name: "token", Type: action.String, Secret: true, Help: "The token. A change with no token keeps the stored one."},
+				{Name: "replace", Type: action.Bool, Help: "Changes the account that exists."},
+				{Name: "replacing", Type: action.String, Help: "<provider>:<id> of the account that a form edits."},
+			}},
+		{ID: "vendorAccount.remove", Title: "Remove a vendor account", Kind: action.Settings, Command: "vendor account rm", Args: account,
+			HumanOnly: true, HostOnly: true, Run: d.remove,
+			Help: "Deletes a tracker account and its token from the home machine. A person only."},
 	}
-	a := d.o.Accounts
-	// Not home: the relay sends the call to home. Not current: the app has the newer list.
-	if !a.o.Home() || read && !a.Current() {
-		return wire.AppCallResult{}, false, nil
-	}
-	if !read {
-		switch {
-		case call.Agent != "":
-			return refused(call, "An agent cannot run "+call.Action+". Ask the user to run it."), true, nil
-		case call.Client != nil && call.Client.Machine != d.o.Machine:
-			return refused(call, call.Action+" runs only from a CLI on "+d.o.Machine+"."), true, nil
-		case d.o.AppHere() && (call.Action == "vendorAccount.add" || d.appOwns(accountArg(call))):
-			// The app changes the account. The copy is not current until its next list.
-			a.Expect()
-			return wire.AppCallResult{}, false, nil
-		}
-	}
-	var res wire.AppCallResult
-	switch call.Action {
-	case "vendorAccount.list":
-		res = d.list(call)
-	case "vendorAccount.check":
-		res = d.check(ctx, call)
-	case "vendorAccount.add":
-		res = d.add(ctx, call)
-	default:
-		res = d.remove(ctx, call)
-	}
-	if err := ctx.Err(); err != nil && res.Status != wire.AppCallOK {
-		d.o.Log.Warn("vendors: no result", "id", call.ID, "action", call.Action, "err", err)
-		return wire.AppCallResult{}, true, err
-	}
-	d.o.Log.Info("vendors: call", "id", call.ID, "action", call.Action, "status", res.Status)
-	return res, true, nil
 }
 
 // Provider gives the adapter of a saved account. It is the same instance until the values or the token change.
@@ -127,6 +115,34 @@ func (d *Desk) Provider(ctx context.Context, id wire.AccountID) (provider.Provid
 	return p, nil
 }
 
+// Accounts gives the accounts that Provider can make: the saved ones, and each gh vendor with no saved account.
+func (d *Desk) Accounts() []wire.AccountID {
+	var out []wire.AccountID
+	for _, r := range d.o.Accounts.List() {
+		out = append(out, r.Account)
+	}
+	for _, layer := range []provider.Layer{provider.LayerCodeHost, provider.LayerCI} {
+		for _, desc := range d.o.Providers.Descriptors(layer) {
+			if slices.Contains(desc.Auth, "cli:gh") && !slices.ContainsFunc(out, func(id wire.AccountID) bool { return id.Provider == desc.ID }) {
+				out = append(out, wire.AccountID{Provider: desc.ID})
+			}
+		}
+	}
+	return out
+}
+
+// Name gives the name of a vendor, for example Big Timer, else its id.
+func (d *Desk) Name(vendor string) string {
+	desc, _ := d.o.Providers.Descriptor(vendor)
+	return cmp.Or(desc.Name, vendor)
+}
+
+// Layer gives the layer of the vendor of an account.
+func (d *Desk) Layer(id wire.AccountID) provider.Layer {
+	desc, _ := d.o.Providers.Descriptor(id.Provider)
+	return desc.Layer
+}
+
 // State gives the last check of an account: notChecked, ok or failed.
 func (d *Desk) State(id wire.AccountID) (state, user, problem string) {
 	d.mu.Lock()
@@ -144,18 +160,12 @@ func (d *Desk) keep(id wire.AccountID, c lastCheck) {
 	d.checks[id] = c
 }
 
-func accountArg(call wire.AppCall) string {
+func accountArg(c action.Call) string {
 	var args struct {
 		Account string `json:"account"`
 	}
-	_ = json.Unmarshal(call.Args, &args) // bad args give an empty name, which names no account
+	_ = c.Decode(&args) // bad args give an empty name, which names no account
 	return args.Account
-}
-
-// appOwns tells that the app removes this name. An account that the daemon does not know can be one of the app.
-func (d *Desk) appOwns(name string) bool {
-	found := matching(d.o.Accounts.List(), name)
-	return len(found) == 0 || slices.ContainsFunc(found, func(r Record) bool { return r.Origin == FromApp })
 }
 
 // one finds the account of a name. why is the refusal.
@@ -199,8 +209,7 @@ func (d *Desk) row(r Record) wire.VendorAccountRow {
 		secret = "missing"
 	}
 	projects := []string{}
-	links, _ := d.o.Accounts.Projects()
-	for _, l := range links {
+	for _, l := range d.o.Accounts.Projects() {
 		if l.Account == r.Account {
 			projects = append(projects, l.Identifier)
 		}
@@ -215,7 +224,7 @@ func (d *Desk) row(r Record) wire.VendorAccountRow {
 		Values: values, Auth: append([]string{}, desc.Auth...), Secret: secret, State: state, User: user, Error: problem, Projects: projects}
 }
 
-func (d *Desk) list(call wire.AppCall) wire.AppCallResult {
+func (d *Desk) list(context.Context, action.Call) (action.Answer, error) {
 	rows := []wire.VendorAccountRow{}
 	for _, r := range d.o.Accounts.List() {
 		rows = append(rows, d.row(r))
@@ -224,7 +233,7 @@ func (d *Desk) list(call wire.AppCall) wire.AppCallResult {
 	if len(rows) == 1 {
 		plural = ""
 	}
-	return result(call, wire.AppCallOK, fmt.Sprintf("%d vendor account%s.", len(rows), plural), rows)
+	return action.Answer{Summary: fmt.Sprintf("%d vendor account%s.", len(rows), plural), Data: rows}, nil
 }
 
 // reason is the text of an adapter error, with no period: the caller adds one.
@@ -237,11 +246,11 @@ func connected(user string) string {
 	return ". Connected as " + user
 }
 
-func (d *Desk) check(ctx context.Context, call wire.AppCall) wire.AppCallResult {
-	name := accountArg(call)
+func (d *Desk) check(ctx context.Context, c action.Call) (action.Answer, error) {
+	name := accountArg(c)
 	r, why := d.one(name)
 	if why != "" {
-		return refused(call, why)
+		return action.Answer{}, action.NotAllowed("%s", why)
 	}
 	var p provider.Provider
 	var err error
@@ -256,17 +265,17 @@ func (d *Desk) check(ctx context.Context, call wire.AppCall) wire.AppCallResult 
 		who, err = p.Probe(provider.WithUser(ctx))
 	}
 	if ctx.Err() != nil {
-		return failed(call, ctx.Err().Error())
+		return action.Answer{}, ctx.Err()
 	}
 	if err != nil {
 		d.keep(r.Account, lastCheck{state: "failed", problem: err.Error()})
-		return failed(call, "Account "+name+" failed: "+reason(err)+".")
+		return action.Answer{}, errors.New("Account " + name + " failed: " + reason(err) + ".")
 	}
 	d.keep(r.Account, lastCheck{state: "ok", user: who.Person.Name})
 	if d.o.OnCheck != nil {
 		d.o.OnCheck(r.Account)
 	}
-	return result(call, wire.AppCallOK, "Account "+r.Name()+" is ok"+connected(who.Person.Name)+".", d.row(r))
+	return action.Answer{Summary: "Account " + r.Name() + " is ok" + connected(who.Person.Name) + ".", Data: d.row(r)}, nil
 }
 
 // trackers gives the vendors that add takes.
@@ -287,42 +296,53 @@ func repoRefusal(name string) string {
 	return name + " accounts follow the repo picker. Add or remove them in Settings › Accounts and sync."
 }
 
-// add checks the form, tests the token with a trial adapter and saves. A failed check saves nothing.
-func (d *Desk) add(ctx context.Context, call wire.AppCall) wire.AppCallResult {
+// add checks the form, tests the token with a trial adapter and saves. A failed check saves nothing. A change with
+// no token keeps the stored one. A change that gives the account another id removes the old account.
+func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
+	none := action.Answer{}
+	if err := c.AtHome(d.o.Machine); err != nil {
+		return none, err
+	}
 	var args wire.VendorAccountAddArgs
-	if json.Unmarshal(call.Args, &args) != nil {
-		// Not the decode error: it can hold a part of the body.
-		return refused(call, "The args of vendorAccount.add are not valid.")
+	if err := c.Decode(&args); err != nil {
+		return none, err
 	}
 	vendor := strings.ToLower(strings.TrimSpace(args.Provider))
 	if vendor == "" {
-		return refused(call, "Give the provider, for example plane.")
+		return none, action.NotAllowed("Give the provider, for example plane.")
 	}
 	desc, ok := d.o.Providers.Descriptor(vendor)
 	switch {
 	case ok && repoVendor(desc.ID):
-		return refused(call, repoRefusal(desc.Name))
+		return none, action.NotAllowed("%s", repoRefusal(desc.Name))
 	case !ok || desc.Layer != provider.LayerTracker:
-		return refused(call, "OverSire has no provider "+vendor+". Give "+d.trackers()+".")
+		return none, action.NotAllowed("OverSire has no provider %s. Give %s.", vendor, d.trackers())
 	}
 	var plain []string
+	var secret string // the label of the secret field
 	for _, f := range desc.Fields {
-		if f.Kind != provider.FieldSecret {
+		if f.Kind == provider.FieldSecret {
+			secret = f.Label
+		} else {
 			plain = append(plain, f.Key)
 		}
 	}
 	values := map[string]string{}
 	for _, k := range slices.Sorted(maps.Keys(args.Values)) {
 		if !slices.Contains(plain, k) {
-			return refused(call, "The provider has no field "+k+". Give "+strings.Join(plain, ", ")+".")
+			return none, action.NotAllowed("The provider has no field %s. Give %s.", k, strings.Join(plain, ", "))
 		}
 		values[k] = strings.TrimSpace(args.Values[k])
 	}
 	token := strings.TrimSpace(args.Token)
+	change := args.Replace || args.Replacing != ""
 	var missing []string
 	for _, f := range desc.Fields {
 		v := values[f.Key]
 		if f.Kind == provider.FieldSecret {
+			if change {
+				continue
+			}
 			v = token
 		}
 		if !f.Optional && v == "" {
@@ -330,7 +350,7 @@ func (d *Desk) add(ctx context.Context, call wire.AppCall) wire.AppCallResult {
 		}
 	}
 	if len(missing) > 0 {
-		return refused(call, "Fill in "+strings.Join(missing, ", ")+".")
+		return none, action.NotAllowed("Fill in %s.", strings.Join(missing, ", "))
 	}
 	for _, f := range desc.Fields {
 		v := values[f.Key]
@@ -338,44 +358,73 @@ func (d *Desk) add(ctx context.Context, call wire.AppCall) wire.AppCallResult {
 			continue
 		}
 		if !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
-			return refused(call, f.Label+" must start with https:// or http://")
+			return none, action.NotAllowed("%s must start with https:// or http://", f.Label)
 		}
 		values[f.Key] = strings.TrimSuffix(v, "/")
 	}
 	maps.DeleteFunc(values, func(_, v string) bool { return v == "" })
 
-	unsaved := func(err error) wire.AppCallResult { return failed(call, reason(err)+". Nothing was saved.") }
+	unsaved := func(err error) error { return errors.New(reason(err) + ". Nothing was saved.") }
 	// Not Registry.Make: it refuses an adapter whose id is not the id of the account, and the adapter gives the id.
-	trial, err := desc.Make(provider.Account{ID: wire.AccountID{Provider: desc.ID, ID: "new"}, Values: maps.Clone(values), Token: token}, d.o.Env)
+	adapter := func(token string) (provider.Provider, error) {
+		return desc.Make(provider.Account{ID: wire.AccountID{Provider: desc.ID, ID: "new"}, Values: maps.Clone(values), Token: token}, d.o.Env)
+	}
+	// The id does not come from the token, and an adapter needs one.
+	trial, err := adapter(cmp.Or(token, "-"))
 	if err != nil {
-		return unsaved(err)
+		return none, unsaved(err)
 	}
 	id := trial.Account()
 	name := Record{Account: id}.Name()
 	records := d.o.Accounts.List()
 	i := slices.IndexFunc(records, func(r Record) bool { return r.Account == id })
+	var was *Record // the account that the call changes
 	switch {
-	case args.Replace && i < 0:
-		return refused(call, "OverSire has no account "+name+". Run oversire vendor account ls.")
-	case !args.Replace && i >= 0:
-		return refused(call, "OverSire has the account "+name+" already. To change it, run oversire vendor account add with --replace.")
+	case args.Replacing != "":
+		r, why := d.one(args.Replacing)
+		switch {
+		case why != "":
+			return none, action.NotAllowed("%s", why)
+		case r.Account.Provider != desc.ID:
+			return none, action.NotAllowed("%s is not an account of %s.", r.Name(), desc.Name)
+		}
+		was = &r
+	case args.Replace:
+		if i < 0 {
+			return none, action.NotAllowed("OverSire has no account %s. Run oversire vendor account ls.", name)
+		}
+		was = &records[i]
+	}
+	if i >= 0 && (was == nil || was.Account != id) {
+		return none, action.NotAllowed("OverSire has the account %s already. To change it, run oversire vendor account add with --replace.", name)
+	}
+	if token == "" {
+		// Only a change comes here with no token. An account with no stored token gives "".
+		token, _ = d.o.Accounts.Token(ctx, was.Account)
+		if token == "" {
+			return none, action.NotAllowed("Fill in %s.", secret)
+		}
+		if trial, err = adapter(token); err != nil {
+			return none, unsaved(err)
+		}
 	}
 	who, err := trial.Probe(provider.WithUser(ctx))
 	if err != nil {
-		return unsaved(err)
+		return none, unsaved(err)
 	}
 	// A save that started goes on to its end.
-	if err := d.o.Accounts.Save(context.WithoutCancel(ctx), id, values, token); err != nil {
-		return failed(call, err.Error())
+	ctx = context.WithoutCancel(ctx)
+	if err := d.o.Accounts.Save(ctx, id, values, token); err != nil {
+		return none, err
 	}
 	d.keep(id, lastCheck{state: "ok", user: who.Person.Name})
 
-	action, done := "created", "added"
+	verb, done := "created", "added"
 	var old map[string]string
 	if i >= 0 {
-		action, old = "saved", records[i].Values
+		verb, old = "saved", records[i].Values
 	}
-	if args.Replace {
+	if change {
 		done = "saved"
 	}
 	var fields []string
@@ -385,44 +434,74 @@ func (d *Desk) add(ctx context.Context, call wire.AppCall) wire.AppCallResult {
 		}
 	}
 	slices.Sort(fields)
-	payload := map[string]any{"scope": "vendor", "account": name, "provider": desc.ID, "action": action, "secret": true}
+	payload := map[string]any{"scope": "vendor", "account": name, "provider": desc.ID, "action": verb}
+	if args.Token != "" {
+		payload["secret"] = true
+	}
 	if len(fields) > 0 {
 		payload["fields"] = fields
 	}
-	d.record(call, wire.KindAccountChanged, "Vendor account "+name+" "+action, payload)
+	at := d.o.Now()
+	d.record(c.Who, at, "", wire.KindAccountChanged, "Vendor account "+name+" "+verb, payload)
+	if was != nil && was.Account != id {
+		// The two rows of this call have one time.
+		if err := d.drop(ctx, c.Who, at, ":old", *was); err != nil {
+			return none, err
+		}
+	}
 	saved := Record{Account: id, Values: values, Origin: FromDaemon, HasToken: true}
-	return result(call, wire.AppCallOK, "Account "+name+" "+done+connected(who.Person.Name)+".", d.row(saved))
+	return action.Answer{Summary: "Account " + name + " " + done + connected(who.Person.Name) + ".", Data: d.row(saved)}, nil
 }
 
-func (d *Desk) remove(ctx context.Context, call wire.AppCall) wire.AppCallResult {
-	name := accountArg(call)
-	r, why := d.one(name)
+func (d *Desk) remove(ctx context.Context, c action.Call) (action.Answer, error) {
+	none := action.Answer{}
+	if err := c.AtHome(d.o.Machine); err != nil {
+		return none, err
+	}
+	r, why := d.one(accountArg(c))
 	if why != "" {
-		return refused(call, why)
+		return none, action.NotAllowed("%s", why)
 	}
 	row := d.row(r)
 	if repoVendor(r.Account.Provider) {
-		return refused(call, repoRefusal(row.DisplayName))
+		return none, action.NotAllowed("%s", repoRefusal(row.DisplayName))
 	}
-	gone, err := d.o.Accounts.Remove(context.WithoutCancel(ctx), r.Account)
+	if err := d.drop(context.WithoutCancel(ctx), c.Who, d.o.Now(), "", r); err != nil {
+		return none, err
+	}
+	return action.Answer{Summary: "Account " + row.ID + " removed.", Data: row}, nil
+}
+
+// drop removes a tracker account: its webhook, then the record and the token, then its picks. The webhook and the
+// picks do not stop the removal. suffix makes the row id different from another row of the same time.
+func (d *Desk) drop(ctx context.Context, who server.Who, at time.Time, suffix string, r Record) error {
+	if r.Account.Provider == "plane" {
+		if err := d.o.Forget(ctx, r.Account.ID); err != nil {
+			d.o.Log.Warn("vendors: delete the webhook", "account", r.Name(), "err", err)
+		}
+	}
+	gone, err := d.o.Accounts.Remove(ctx, r.Account)
 	if err != nil {
-		return failed(call, err.Error())
+		return err
 	}
 	if !gone {
-		return refused(call, "OverSire has no account "+name+". Run oversire vendor account ls.")
+		return action.NotAllowed("OverSire has no account %s. Run oversire vendor account ls.", r.Name())
 	}
 	d.mu.Lock()
 	delete(d.checks, r.Account)
 	delete(d.made, r.Account)
 	d.mu.Unlock()
-	d.record(call, wire.KindAccountRemoved, "Vendor account "+row.ID+" removed",
-		map[string]any{"scope": "vendor", "account": row.ID, "provider": r.Account.Provider})
-	return result(call, wire.AppCallOK, "Account "+row.ID+" removed.", row)
+	d.record(who, at, suffix, wire.KindAccountRemoved, "Vendor account "+r.Name()+" removed",
+		map[string]any{"scope": "vendor", "account": r.Name(), "provider": r.Account.Provider})
+	if err := d.o.Dropped(ctx, who, r.Account); err != nil {
+		d.o.Log.Warn("vendors: remove the picks", "account", r.Name(), "err", err)
+	}
+	return nil
 }
 
-// record writes one row of a change. The actor is the person of the CLI.
-func (d *Desk) record(call wire.AppCall, kind, summary string, payload map[string]any) {
+// record writes one row of a change.
+func (d *Desk) record(who server.Who, at time.Time, suffix, kind, summary string, payload map[string]any) {
 	b, _ := json.Marshal(payload) // strings and booleans always marshal
-	d.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: "account:" + d.o.Machine + ":" + call.ID, Kind: kind,
-		At: d.o.Now(), Machine: d.o.Machine, ActorType: wire.ActorHuman, Via: "cli", Summary: summary, Payload: b})
+	d.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{ID: fmt.Sprintf("account:%s:%d%s", d.o.Machine, at.UnixMilli(), suffix),
+		Kind: kind, At: at, Machine: d.o.Machine, ActorType: who.Type, Actor: who.Name, Via: who.Via, Summary: summary, Payload: b})
 }

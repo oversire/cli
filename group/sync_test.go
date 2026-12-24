@@ -58,12 +58,13 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	}
 	n.joins = NewJoins(n.store, n.frames.add, clock.Now)
 	n.joins.pollEvery = 10 * time.Millisecond
-	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler))
+	// Each OS of the CI runs the moves of the home.
+	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
 
 	routes := append(n.joins.Routes(), n.syncer.Routes()...)
 	routes = append(routes, server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 		id, home := n.store.Info()
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home})
+		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home, Features: []string{wire.FeatureActions}})
 	}})
 	// The lease routes answer 409 on a daemon that is not the home.
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)
@@ -491,7 +492,7 @@ func TestSendTriesTheNextAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.syncer.round(t.Context())
-	a.syncer.send(t.Context(), "/v1/group/poke", map[string]string{})
+	a.syncer.send(t.Context(), http.MethodPost, "/v1/group/poke", map[string]string{}, a.syncer.others())
 	select {
 	case p := <-b.syncer.pokes:
 		if p.machine != "a" {

@@ -1,0 +1,490 @@
+package review_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+// codeHost is the fake code host that keeps the writes and can fail or hold one.
+type codeHost struct {
+	*providertest.FakeCodeHost
+	sent    []string
+	deleted []string
+	perform error
+	open    error
+	entered chan struct{} // gets a value when Perform starts
+	release chan struct{} // Perform waits for it
+}
+
+func (h *codeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeAction) error {
+	h.sent = append(h.sent, strings.TrimSpace(fmt.Sprintf("%s #%d %s %s %s", a.Type, c.Number, a.Method, a.HeadSHA, a.Body)))
+	if h.entered != nil {
+		h.entered <- struct{}{}
+		<-h.release
+	}
+	if h.perform != nil {
+		return h.perform
+	}
+	return h.FakeCodeHost.Perform(ctx, c, a)
+}
+
+func (h *codeHost) OpenChange(ctx context.Context, r wire.RepoRef, d provider.ChangeDraft) (provider.ChangeRequest, error) {
+	if h.open != nil {
+		return provider.ChangeRequest{}, h.open
+	}
+	return h.FakeCodeHost.OpenChange(ctx, r, d)
+}
+
+func (h *codeHost) DeleteBranch(_ context.Context, _ wire.RepoRef, name string) error {
+	h.deleted = append(h.deleted, name)
+	return nil
+}
+
+type vendorSet struct {
+	tracker provider.Tracker
+	host    *codeHost
+}
+
+// flakyTracker fails the next write of an item when fail is set.
+type flakyTracker struct {
+	*providertest.FakeTracker
+	fail atomic.Bool
+}
+
+func (f *flakyTracker) Update(ctx context.Context, ref wire.ItemRef, p wire.ItemPatch) error {
+	if f.fail.CompareAndSwap(true, false) {
+		return errors.New("The tracker does not answer.")
+	}
+	return f.FakeTracker.Update(ctx, ref, p)
+}
+
+func (v vendorSet) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+	if id.Provider == "github" {
+		return v.host, nil
+	}
+	return v.tracker, nil
+}
+
+func (vendorSet) Name(vendor string) string { return vendor }
+
+// written keeps the event rows.
+type written struct {
+	mu  sync.Mutex
+	got []wire.EventDraft
+}
+
+func (w *written) Append(_ context.Context, ds []wire.EventDraft) ([]wire.Event, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.got = append(w.got, ds...)
+	return nil, nil
+}
+
+type pulls struct {
+	t        *testing.T
+	book     *action.Book
+	docs     *docs.Book
+	tracker  *providertest.FakeTracker
+	flaky    *flakyTracker
+	board    *work.Board
+	settings *settings.Book
+	host     *codeHost
+	rows     *written
+	writer   *capture.Writer
+	listed   []wire.ReviewPR
+	log      []string // the landings and the reads, in order
+}
+
+// setup are the settings of one test: the pull request rights of an agent and the review settings of the projects
+// FAKE (linked to fake/app) and OPS (linked to the owner fake).
+type setup struct{ rights, fake, ops string }
+
+func newPulls(t *testing.T, s setup) *pulls {
+	t.Helper()
+	ctx, dir := t.Context(), t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	or := func(v string) string {
+		if v == "" {
+			return "{}"
+		}
+		return v
+	}
+	path, rights := filepath.Join(dir, "settings.json"), "" // no rights: the defaults
+	if s.rights != "" {
+		rights = `{"pr":` + s.rights + `}`
+	}
+	must(os.WriteFile(path, fmt.Appendf(nil, `{"v":1,"sections":{"repos":{"value":{"repos":["fake/app"],"orgs":[]}},"agents":{"value":%s},
+		"projects":{"value":{"settings":{"FAKE":{"github":["fake/app"],"categories":{"doing":"review"},"review":%s},
+		"OPS":{"github":["fake"],"review":%s}}}}}}`, or(rights), or(s.fake), or(s.ops)), 0o600))
+	set, err := settings.Open(settings.Options{Path: path, Machine: "mbp"})
+	must(err)
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), time.Now)
+	must(err)
+	t.Cleanup(func() { m.Close() })
+	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
+	must(err)
+	t.Cleanup(func() { oplog.Close() })
+
+	p := &pulls{t: t, tracker: providertest.NewFakeTracker(), host: &codeHost{FakeCodeHost: providertest.NewFakeCodeHost()}, rows: &written{}}
+	p.docs = docs.New(docs.Config{Store: m, Now: time.Now})
+	projects, err := p.tracker.Projects(ctx)
+	must(err)
+	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
+	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
+	index, _ := p.tracker.Index(ctx, projects[0].Ref)
+	must(p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil))
+	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
+	p.load()
+
+	p.writer = capture.NewWriter(p.rows, nil, nil, "mbp", "user@example.com", nil)
+	p.flaky, p.settings = &flakyTracker{FakeTracker: p.tracker}, set
+	board := work.NewBoard(work.Options{Docs: p.docs, Vendors: vendorSet{p.flaky, p.host}, Settings: set, Store: oplog, Rows: p.writer,
+		Machine: func() string { return "mbp" },
+		Refresh: func(_ context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			if len(r.Repos) > 0 {
+				p.log = append(p.log, "read "+strings.Join(r.Repos, " "))
+			}
+			return wire.VendorRefreshAnswer{}, nil
+		}})
+	p.board = board
+	p.book = action.NewBook(action.Options{Machine: "mbp"})
+	p.book.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)
+	p.book.Add(action.Spec{ID: "run.list", Title: "Runs", Help: "Runs.", Kind: action.Read, Command: "ci ls",
+		Run: func(context.Context, action.Call) (action.Answer, error) {
+			return action.Answer{Data: map[string]any{"runs": []map[string]any{
+				{"id": "3", "workflow": "test"}, {"id": "2", "workflow": "test"}, {"id": "1", "workflow": "lint"}}}}, nil
+		}})
+	changes := review.NewChanges(review.ChangeOptions{Board: board, Settings: set, Acts: p.book,
+		ItemOf: func(_ string, c provider.ChangeRequest) string { return c.HeadRefName },
+		Listed: func(context.Context, string) []wire.ReviewPR { return p.listed },
+		Landed: func(_ context.Context, key string, pr wire.ReviewPR, caller *wire.MergeCaller) (review.LandResult, error) {
+			session := ""
+			if caller != nil {
+				session = caller.Session
+			}
+			p.log = append(p.log, fmt.Sprintf("landed %s %s/%s#%d %s %s %d rows, caller %q", key, pr.Repo, pr.Folder, pr.Number,
+				pr.State, pr.HeadSHA, len(p.written()), session))
+			return review.LandResult{Key: key, Merged: true, Done: true}, nil
+		}})
+	p.book.Add(changes.Actions()...)
+	return p
+}
+
+// load puts the open pull requests of the code host into the docs, as a poll does.
+func (p *pulls) load() {
+	p.t.Helper()
+	list, err := p.host.Changes(p.t.Context(), wire.RepoRef{}, provider.ChangeFilter{IncludeDrafts: true})
+	if err == nil {
+		err = p.docs.PutChanges(p.t.Context(), "fake/app", list, nil)
+	}
+	if err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// written gives the rows as id, item, actor and summary. The id of a row of the daemon has no time.
+func (p *pulls) written() []string {
+	p.writer.Flush(p.t.Context())
+	p.rows.mu.Lock()
+	defer p.rows.mu.Unlock()
+	if err := providertest.EventRows(p.rows.got); err != nil {
+		p.t.Error(err)
+	}
+	out := []string{}
+	for _, d := range p.rows.got {
+		id := d.ID
+		if strings.HasPrefix(id, "app:") {
+			id = d.Kind
+		}
+		out = append(out, fmt.Sprintf("%s %s %s: %s", id, d.Item, d.ActorType, d.Summary))
+	}
+	return out
+}
+
+func (p *pulls) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
+	res, _, err := p.book.Take(ctx, wire.AppCall{ID: "c1", Action: id, Args: json.RawMessage(args), Agent: agent})
+	return res, err
+}
+
+const (
+	ok     = wire.AppCallOK
+	no     = wire.AppCallNotAllowed
+	failed = wire.AppCallFailed
+	pr1    = `{"repo":"fake/app","number":1}`
+	text   = `{"repo":"fake/app","number":1,"body":"Good."}`
+)
+
+func may(right string) string {
+	return "Agents may not " + right + ". Turn it on in Settings › Agents › Pull requests."
+}
+
+const noShip = "This project does not let an agent merge. A person merges fake/app#1 on GitHub."
+
+func TestChanges(t *testing.T) {
+	const allRights = `{"comment":true,"review":true,"merge":true,"close":true,"deleteBranch":true}`
+	const noRights = `{"comment":false,"review":false,"merge":false,"close":false,"deleteBranch":false}`
+	const off = `{"shipMerges":false}`
+	closed := func(p *pulls) {
+		list, _ := p.host.Changes(p.t.Context(), wire.RepoRef{}, provider.ChangeFilter{})
+		list[0].State = "CLOSED"
+		if err := p.docs.PutChanges(p.t.Context(), "fake/app", list, nil); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	unloaded := func(p *pulls) {
+		if err := p.docs.PutChanges(p.t.Context(), "fake/app", nil, nil); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name, id, args, agent string
+		set                   setup
+		before                func(*pulls)
+		status                wire.AppCallStatus
+		summary, data         string // data: a part of the JSON
+		sent, rows            []string
+		reads                 int
+	}{
+		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: ok, summary: "1 PR.", data: `"key":"FAKE-1"`},
+		{name: "list of the others", id: "pr.list", args: `{"mine":false}`, status: ok, summary: "0 PRs.", data: `{"prs":[],"total":0}`},
+		{name: "get", id: "pr.get", args: pr1, status: ok, summary: "fake/app#1 Add the fake (open).",
+			data: `"runs":[{"id":"3","workflow":"test"},{"id":"1","workflow":"lint"}]`},
+		{name: "get a pull request that is not loaded", id: "pr.get", args: `{"repo":"fake/app","number":9}`, status: no,
+			summary: "OverSire has no loaded PR fake/app#9."},
+
+		{name: "approve", id: "pr.approve", args: pr1, status: ok, summary: "fake/app#1 is approved.", sent: []string{"approve #1"}, reads: 1},
+		{name: "approve with no right", id: "pr.approve", args: pr1, agent: "claude", status: no, summary: may("review pull requests")},
+		{name: "approve with the right", id: "pr.approve", args: text, agent: "claude", set: setup{rights: allRights}, status: ok,
+			summary: "fake/app#1 is approved.", sent: []string{"approve #1   Good."}, reads: 1},
+		{name: "request changes", id: "pr.requestChanges", args: text, status: ok, summary: "Changes are requested on fake/app#1.",
+			sent: []string{"request-changes #1   Good."}, reads: 1},
+		{name: "request changes with no right", id: "pr.requestChanges", args: text, agent: "claude", status: no, summary: may("review pull requests")},
+		{name: "request changes with no text", id: "pr.requestChanges", args: pr1, status: no, summary: "Give the repo, the PR number and the text."},
+		{name: "comment", id: "pr.comment", args: text, agent: "claude", status: ok, summary: "Comment added to fake/app#1.",
+			sent: []string{"comment #1   Good."}, reads: 1},
+		{name: "comment with no right", id: "pr.comment", args: text, agent: "claude", set: setup{rights: noRights}, status: no,
+			summary: may("comment on pull requests")},
+
+		{name: "merge", id: "pr.merge", args: pr1, status: ok, summary: "fake/app#1 is merged (squash).", sent: []string{"merge #1 squash abc1234"},
+			rows: []string{"gh-pr:fake/app#1:merged FAKE-1 human: #1 merged"}, reads: 1},
+		{name: "merge of a pull request that is not loaded", id: "pr.merge", args: `{"repo":"fake/app","number":1,"method":"rebase"}`,
+			before: unloaded, status: ok, summary: "fake/app#1 is merged (rebase).", sent: []string{"merge #1 rebase"}, reads: 1},
+		{name: "merge with a bad method", id: "pr.merge", args: `{"repo":"fake/app","number":1,"method":"fast"}`, status: no,
+			summary: "The method is squash, merge or rebase."},
+		{name: "merge with no right", id: "pr.merge", args: pr1, agent: "claude", status: no, summary: may("merge pull requests")},
+		{name: "merge with the right", id: "pr.merge", args: pr1, agent: "claude", set: setup{rights: allRights}, status: ok,
+			summary: "fake/app#1 is merged (squash).", sent: []string{"merge #1 squash abc1234"},
+			rows: []string{"gh-pr:fake/app#1:merged FAKE-1 agent: #1 merged"}, reads: 1},
+		{name: "merge that the project of the item forbids", id: "pr.merge", args: pr1, agent: "claude",
+			set: setup{rights: allRights, fake: off}, status: no, summary: noShip},
+		{name: "merge that one of two projects forbids, by a link to the owner", id: "pr.merge", args: pr1, agent: "claude",
+			set: setup{rights: allRights, ops: off}, status: no, summary: noShip},
+		{name: "merge of a pull request with no item that a project forbids", id: "pr.merge", args: pr1, agent: "claude",
+			set: setup{rights: allRights, ops: off}, before: unloaded, status: no, summary: noShip},
+		{name: "a person merges when the project forbids an agent", id: "pr.merge", args: pr1, set: setup{fake: off}, status: ok,
+			summary: "fake/app#1 is merged (squash).", sent: []string{"merge #1 squash abc1234"},
+			rows: []string{"gh-pr:fake/app#1:merged FAKE-1 human: #1 merged"}, reads: 1},
+		{name: "merge of a head that moved", id: "pr.merge", args: pr1, status: failed, summary: "Head branch was modified.",
+			before: func(p *pulls) { p.host.perform = provider.Vendor("409", "Head branch was modified.") }, sent: []string{"merge #1 squash abc1234"}},
+
+		{name: "close", id: "pr.close", args: pr1, status: ok, summary: "fake/app#1 is closed.", sent: []string{"close #1"},
+			rows: []string{"gh-pr:fake/app#1:closed FAKE-1 human: #1 closed"}, reads: 1},
+		{name: "close with no right", id: "pr.close", args: pr1, agent: "claude", status: no, summary: may("close pull requests")},
+
+		{name: "delete the branch of an open pull request", id: "pr.deleteBranch", args: pr1, status: no,
+			summary: "fake/app#1 is open. Merge or close it first."},
+		{name: "delete a branch", id: "pr.deleteBranch", args: pr1, agent: "claude", before: closed, status: ok,
+			summary: "Branch FAKE-1 is deleted.", reads: 1},
+		{name: "delete a branch with no right", id: "pr.deleteBranch", args: pr1, agent: "claude", set: setup{rights: noRights}, status: no,
+			summary: may("delete branches of pull requests")},
+		{name: "delete the branch of a pull request that is not loaded", id: "pr.deleteBranch", args: `{"repo":"fake/app","number":4}`,
+			status: no, summary: "OverSire has no loaded PR fake/app#4."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPulls(t, tt.set)
+			if tt.before != nil {
+				tt.before(p)
+			}
+			res, err := p.run(t.Context(), tt.id, tt.args, tt.agent)
+			if err != nil || res.Status != tt.status || res.Summary != tt.summary || !strings.Contains(string(res.Data), tt.data) {
+				t.Fatalf("got %v %q %s: %v", res.Status, res.Summary, res.Data, err)
+			}
+			if rows := p.written(); !slices.Equal(p.host.sent, tt.sent) || !slices.Equal(rows, append([]string{}, tt.rows...)) || len(p.log) != tt.reads {
+				t.Fatalf("sent %q, rows %q, log %q", p.host.sent, rows, p.log)
+			}
+			if tt.name == "delete a branch" && !slices.Equal(p.host.deleted, []string{"FAKE-1"}) {
+				t.Fatal(p.host.deleted)
+			}
+		})
+	}
+}
+
+// A comment goes on when its caller leaves, and a repeat does not add it again.
+func TestCommentOfACallerThatLeaves(t *testing.T) {
+	p := newPulls(t, setup{})
+	p.host.entered, p.host.release = make(chan struct{}, 2), make(chan struct{})
+	ctx, leave := context.WithCancel(t.Context())
+	go func() {
+		<-p.host.entered
+		leave()
+	}()
+	if res, err := p.run(ctx, "pr.comment", text, ""); err == nil {
+		t.Fatal("got an answer", res)
+	}
+	close(p.host.release)
+	res, err := p.run(t.Context(), "pr.comment", text, "")
+	if err != nil || res.Status != ok || len(p.host.sent) != 1 {
+		t.Fatal(res, err, p.host.sent)
+	}
+}
+
+func TestOpenPR(t *testing.T) {
+	const head = "def5678def5678def5678def5678def5678def567"
+	ask := func(sha string) string {
+		return `{"key":"fake-2","remote":"git@github.com:fake/app.git","folder":"app","branch":"FAKE-2","title":"T","body":"","headSha":"` + sha + `"}`
+	}
+	// opened gives the branch a pull request, then changes it.
+	opened := func(change wire.ChangeActionType) func(*pulls) {
+		return func(p *pulls) {
+			c, err := p.host.OpenChange(p.t.Context(), p.host.RepoRef("fake/app"), provider.ChangeDraft{Head: "FAKE-2", Title: "Old"})
+			if err == nil && change != "" {
+				err = p.host.FakeCodeHost.Perform(p.t.Context(), wire.ChangeRef{Number: c.Number}, wire.ChangeAction{Type: change})
+			}
+			if err != nil {
+				p.t.Fatal(err)
+			}
+		}
+	}
+	for _, tt := range []struct {
+		name, args string
+		before     func(*pulls)
+		status     wire.AppCallStatus
+		summary    string
+		data       string
+		rows       []string
+		linked     bool
+	}{
+		{name: "new", args: ask(head), status: ok, summary: "PR #2 is open: https://code.fake/fake/app/pull/2",
+			data:   `{"repo":"fake/app","folder":"app","number":2,"url":"https://code.fake/fake/app/pull/2","branch":"FAKE-2","base":"main","headSha":"` + head + `","state":"open"}`,
+			rows:   []string{"gh-pr:fake/app#2:opened FAKE-2 human: #2 T", "item.link_added FAKE-2 human: PR #2", "item.state_changed FAKE-2 human: Todo → In Progress"},
+			linked: true},
+		{name: "open with a new head", args: ask(head), before: opened(""), status: ok, summary: "PR #2 is open: https://code.fake/fake/app/pull/2",
+			rows: []string{"gh-pr:fake/app#2:updated:" + head + " FAKE-2 human: #2 new head def5678", "item.state_changed FAKE-2 human: Todo → In Progress"}},
+		{name: "merged at the same head", args: ask("abc1234def"), before: opened(wire.ChangeMerge), status: ok,
+			summary: "PR #2 of fake/app is merged already.", data: `"headSha":"abc1234def","state":"merged"`},
+		{name: "closed", args: ask(head), before: opened(wire.ChangeClose), status: ok, summary: "PR #3 is open: https://code.fake/fake/app/pull/3",
+			rows:   []string{"gh-pr:fake/app#3:opened FAKE-2 human: #3 T", "item.link_added FAKE-2 human: PR #3", "item.state_changed FAKE-2 human: Todo → In Progress"},
+			linked: true},
+		{name: "no link to the repo", args: `{"key":"FAKE-2","remote":"https://github.com/other/x","branch":"b","title":"T","body":"B","headSha":"a"}`,
+			status: no, summary: "Add other/x in Project settings › Links › GitHub, or run: oversire project links FAKE --add other/x"},
+		{name: "not on GitHub", args: `{"key":"FAKE-2","remote":"/tmp/x.git","branch":"b","title":"T","body":"B","headSha":"a"}`,
+			status: no, summary: "The remote /tmp/x.git is not on GitHub."},
+		{name: "no body", args: `{"key":"FAKE-2","remote":"r","branch":"b","title":"T","headSha":"a"}`, status: no,
+			summary: "Give the key, the remote, the branch, the title, the body and the head commit."},
+		{name: "branch not pushed", args: ask(head), before: func(p *pulls) { p.host.open = provider.Vendor("422", "Validation Failed: head is invalid") },
+			status: failed, summary: "Push FAKE-2 first."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPulls(t, setup{})
+			if tt.before != nil {
+				tt.before(p)
+			}
+			res, err := p.run(t.Context(), "review.openPR", tt.args, "")
+			if err != nil || res.Status != tt.status || res.Summary != tt.summary || !strings.Contains(string(res.Data), tt.data) {
+				t.Fatalf("got %v %q %s: %v", res.Status, res.Summary, res.Data, err)
+			}
+			links, _ := p.tracker.Links(t.Context(), wire.ItemRef{ID: "i2"})
+			if rows := p.written(); !slices.Equal(rows, append([]string{}, tt.rows...)) || (len(links) == 1) != tt.linked {
+				t.Fatalf("rows %q, links %q", rows, links)
+			}
+		})
+	}
+}
+
+func TestMergePR(t *testing.T) {
+	const args = `{"key":"fake-1","repo":"fake/app","number":1,"headSha":"abc"}`
+	merged := []string{"gh-pr:fake/app#1:merged FAKE-1 human: #1 merged"}
+	landed := []string{`landed FAKE-1 fake/app/app#1 merged abc1234 1 rows, caller ""`, "read fake/app"}
+	sent := []string{"merge #1 squash abc1234"}
+	refused := func(code string) func(*pulls) {
+		return func(p *pulls) { p.host.perform = provider.Vendor(code, "Not mergeable.") }
+	}
+	for _, tt := range []struct {
+		name, args, agent string
+		set               setup
+		before            func(*pulls)
+		status            wire.AppCallStatus
+		summary           string
+		sent, rows, log   []string
+	}{
+		{name: "a person", args: args, status: ok, summary: "PR #1 of fake/app is merged (squash).", sent: sent, rows: merged, log: landed},
+		{name: "an agent with its caller, by the method of the project", agent: "claude", set: setup{fake: `{"merge":"rebase"}`},
+			args:   `{"key":"FAKE-1","repo":"fake/app","number":1,"headSha":"abc1234","caller":{"session":"s1"}}`,
+			status: ok, summary: "PR #1 of fake/app is merged (rebase).", sent: []string{"merge #1 rebase abc1234"},
+			rows: []string{"gh-pr:fake/app#1:merged FAKE-1 agent: #1 merged"},
+			log:  []string{`landed FAKE-1 fake/app/app#1 merged abc1234 1 rows, caller "s1"`, "read fake/app"}},
+		{name: "an agent that the project forbids", agent: "claude", args: args, set: setup{fake: `{"shipMerges":false}`}, status: no,
+			summary: "This project does not let an agent merge. A person merges PR #1 on GitHub."},
+		{name: "a head that moved before the check", args: `{"key":"FAKE-1","repo":"fake/app","number":1,"headSha":"fff0000000"}`, status: failed,
+			summary: "The PR head moved: GitHub has abc1234, the review has fff0000. Run oversire review ready again."},
+		{name: "a head that moved after the check", args: args, before: refused("409"), status: failed, summary: "Refused: Not mergeable.", sent: sent},
+		{name: "not mergeable", args: args, before: refused("405"), status: failed, summary: "Refused: Not mergeable.", sent: sent},
+		{name: "merged already", args: args, status: failed, summary: "PR #1 of fake/app is merged already.", before: func(p *pulls) {
+			if err := p.host.FakeCodeHost.Perform(p.t.Context(), wire.ChangeRef{Number: 1}, wire.ChangeAction{Type: wire.ChangeMerge}); err != nil {
+				p.t.Fatal(err)
+			}
+		}},
+		{name: "a pull request that the review does not list", args: args, before: func(p *pulls) { p.listed = nil }, status: failed,
+			summary: "OverSire does not know PR #1. Run oversire review ready first."},
+		{name: "no head", args: `{"key":"FAKE-1","repo":"fake/app","number":1}`, status: no,
+			summary: "Give the key, the repo, the PR number and the head commit."},
+		{name: "no item", args: `{"key":"FAKE-9","repo":"fake/app","number":1,"headSha":"abc"}`, status: no,
+			summary: "OverSire has no loaded item FAKE-9."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := newPulls(t, tt.set)
+			p.listed = []wire.ReviewPR{{Repo: "fake/app", Folder: "app", Number: 1, Branch: "FAKE-1"}}
+			if tt.before != nil {
+				tt.before(p)
+			}
+			res, err := p.run(t.Context(), "review.mergePR", tt.args, tt.agent)
+			if err != nil || res.Status != tt.status || res.Summary != tt.summary {
+				t.Fatalf("got %v %q: %v", res.Status, res.Summary, err)
+			}
+			if rows := p.written(); !slices.Equal(p.host.sent, tt.sent) || !slices.Equal(rows, append([]string{}, tt.rows...)) || !slices.Equal(p.log, tt.log) {
+				t.Fatalf("sent %q, rows %q, log %q", p.host.sent, rows, p.log)
+			}
+			if tt.status == ok && string(res.Data) != `{"key":"FAKE-1","merged":true,"done":true,"removed":false}` {
+				t.Fatalf("data %s", res.Data)
+			}
+		})
+	}
+}

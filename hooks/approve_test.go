@@ -57,6 +57,19 @@ func TestHookAllowsByRule(t *testing.T) {
 	}
 }
 
+// A short AI job of the daemon gets no output, also when a rule would allow its tool call.
+func TestHookOfAJob(t *testing.T) {
+	h, got := postSpy(t)
+	ap := &stubApprover{verdict: allowed()}
+	h.Approver = ap
+	h.Getenv = func(k string) string { return map[string]string{"OVERSIRE_SESSION": wire.AIJobSession}[k] }
+	var out bytes.Buffer
+	h.Run(context.Background(), "claude", bytes.NewReader(permission(t)), &out)
+	if out.Len() != 0 || got.Payload != nil || ap.got.ToolName != "" {
+		t.Fatalf("stdout %q post %+v", out.String(), got)
+	}
+}
+
 func TestHookRequestCwdFallsBack(t *testing.T) {
 	h, _ := postSpy(t)
 	ap := &stubApprover{}

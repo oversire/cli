@@ -169,7 +169,7 @@ func TestDefsRemoveDropsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := agentsecret.NewHome(secrets, secretGroup{}, f.oplog, nil, nil)
-	f.oplog.OnApply(home.Forget)
+	f.oplog.OnApply(func(ops []wire.StoreOp, _ int) { home.Forget(ops) })
 	ctx := context.Background()
 	for _, k := range [][2]string{{"claude:btd", "CLAUDE_CODE_OAUTH_TOKEN"}, {"claude:other", "CLAUDE_CODE_OAUTH_TOKEN"}} {
 		if _, err := secrets.Set(ctx, "account", k[0], k[1], "v", []string{"claude"}); err != nil {

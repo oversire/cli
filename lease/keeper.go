@@ -34,6 +34,8 @@ type KeeperOptions struct {
 	Home   func() string // the home machine of the group
 	Self   string        // this machine
 	Path   string        // the file of the mark
+	// NoHome is why this machine runs nothing as home, also when the group names it (Windows). Empty: it can.
+	NoHome string
 	// Fresh tells that no app used this home before: it has no mirror source.
 	Fresh func() bool
 	// Run are the jobs of the automatic work.
@@ -88,9 +90,11 @@ func (k *Keeper) WithStart(fn ...func(ctx context.Context)) *Keeper {
 	return k
 }
 
-// Owns tells that this daemon runs the actions and the automatic work: it is home, the state is here, and no app
-// holds the lease.
-func (k *Keeper) Owns() bool { return k.o.IsHome() && k.isMarked() && !k.AppHolds() }
+// Owns tells that this daemon runs the actions and the automatic work: it is home, it can be one, the state is here,
+// and no app holds the lease.
+func (k *Keeper) Owns() bool {
+	return k.o.NoHome == "" && k.o.IsHome() && k.isMarked() && !k.AppHolds()
+}
 
 // AppHolds tells that an app holds the automations lease now.
 func (k *Keeper) AppHolds() bool {
@@ -114,6 +118,9 @@ func (k *Keeper) Wait(ctx context.Context) error {
 
 // HandOver takes the lease and sets the mark. A second call changes nothing.
 func (k *Keeper) HandOver(who server.Who) error {
+	if k.o.NoHome != "" {
+		return server.Refuse(server.Conflict, "%s", k.o.NoHome)
+	}
 	// Changed of an app takes mu too, so a lease of an app clears the mark also when it comes now.
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -278,15 +285,20 @@ func (k *Keeper) Hint() string {
 		" and open it one time. To go on without it, run oversire group take-state."
 }
 
-// State tells who has the state of the automatic work.
+// State tells who has the state of the automatic work. A machine that cannot be the home keeps its mark, so the
+// home can move away from it.
 func (k *Keeper) State() wire.StateOwner {
-	switch {
-	case k.AppHolds():
+	if k.AppHolds() {
 		return wire.StateOwner{Owner: wire.OwnerApp}
-	case k.isMarked():
-		return wire.StateOwner{Owner: wire.OwnerDaemon}
 	}
-	return wire.StateOwner{Owner: wire.OwnerNone, Text: k.waiting()}
+	s := wire.StateOwner{Owner: wire.OwnerDaemon}
+	if !k.isMarked() {
+		s = wire.StateOwner{Owner: wire.OwnerNone, Text: k.waiting()}
+	}
+	if k.o.NoHome != "" {
+		s.Text = "Automations: " + k.o.NoHome
+	}
+	return s
 }
 
 // TakeHome takes the mark of the old home on a move (group.HomeTaker). The old home without the state stops the move.

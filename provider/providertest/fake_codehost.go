@@ -11,17 +11,22 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// FakeCodeHost is an in-memory code host with one repo "fake/app" and one open change.
+// FakeCodeHost is an in-memory code host with one repo "fake/app" and one open change. It keeps webhooks for each repo.
 type FakeCodeHost struct {
 	fake
 	changes []provider.ChangeRequest
+
+	Hooks    map[string][]provider.RepoWebhook // by repo
+	Secrets  map[string]string                 // the last secret of each repo
+	NoAdmin  map[string]bool                   // the webhooks of these repos are refused
+	lastHook int
 }
 
 func NewFakeCodeHost() *FakeCodeHost {
 	h := &FakeCodeHost{fake: fake{
 		account: wire.AccountID{Provider: "fake-code", ID: "fake"},
 		Caps:    []provider.Capability{provider.CapChangeActions},
-	}}
+	}, Hooks: map[string][]provider.RepoWebhook{}, Secrets: map[string]string{}, NoAdmin: map[string]bool{}}
 	h.open(h.RepoRef("fake/app"), provider.ChangeDraft{Head: "FAKE-1", Title: "Add the fake"})
 	return h
 }
@@ -69,6 +74,10 @@ func (h *FakeCodeHost) change(number int) (*provider.ChangeRequest, error) {
 
 func (h *FakeCodeHost) Repos(context.Context) ([]provider.Repo, error) {
 	return []provider.Repo{{Ref: h.RepoRef("fake/app")}}, nil
+}
+
+func (h *FakeCodeHost) Owners(context.Context) (string, []string, error) {
+	return "fake", []string{"fake-org"}, h.Err
 }
 
 func (h *FakeCodeHost) Changes(_ context.Context, _ wire.RepoRef, f provider.ChangeFilter) ([]provider.ChangeRequest, error) {
@@ -151,4 +160,48 @@ func (h *FakeCodeHost) Checks(context.Context, wire.RepoRef, string) ([]wire.CIC
 func (h *FakeCodeHost) ChangeFiles(context.Context, wire.ChangeRef) ([]provider.ChangeFile, error) {
 	patch := "@@ -1 +1 @@\n-let a = 1\n+let a = 2\n"
 	return []provider.ChangeFile{{Path: "fake.go", Status: wire.FileModified, Added: 1, Removed: 1, Patch: &patch}}, nil
+}
+
+// admin gives the error of a repo with no admin access. The caller holds mu.
+func (h *FakeCodeHost) admin(repo string) error {
+	if h.NoAdmin[repo] {
+		return &provider.Error{Kind: provider.ErrForbidden}
+	}
+	return nil
+}
+
+func (h *FakeCodeHost) RepoWebhooks(_ context.Context, repo string) ([]provider.RepoWebhook, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.Hooks[repo]), h.admin(repo)
+}
+
+// SaveRepoWebhook keeps no delivery: the hook starts again with LastStatus 0.
+func (h *FakeCodeHost) SaveRepoWebhook(_ context.Context, repo, id string, s provider.RepoWebhookSpec) (provider.RepoWebhook, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.admin(repo); err != nil {
+		return provider.RepoWebhook{}, err
+	}
+	i := slices.IndexFunc(h.Hooks[repo], func(x provider.RepoWebhook) bool { return x.ID == id })
+	switch {
+	case id == "":
+		h.lastHook++
+		i, h.Hooks[repo] = len(h.Hooks[repo]), append(h.Hooks[repo], provider.RepoWebhook{ID: strconv.Itoa(h.lastHook)})
+	case i < 0:
+		return provider.RepoWebhook{}, notFound()
+	}
+	hook := provider.RepoWebhook{ID: h.Hooks[repo][i].ID, URL: s.URL, Active: true}
+	h.Hooks[repo][i], h.Secrets[repo] = hook, s.Secret
+	return hook, nil
+}
+
+func (h *FakeCodeHost) DeleteRepoWebhook(_ context.Context, repo, id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.admin(repo); err != nil {
+		return err
+	}
+	h.Hooks[repo] = slices.DeleteFunc(h.Hooks[repo], func(x provider.RepoWebhook) bool { return x.ID == id })
+	return nil
 }

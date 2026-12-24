@@ -47,7 +47,7 @@ func (s *Service) Routes() []server.Route {
 		{Pattern: "GET /v1/artifact-settings", Access: server.Member, Handle: s.settingsGet},
 		{Pattern: "PUT /v1/artifact-settings", Access: server.Member, Handle: s.settingsPut},
 		{Pattern: "GET /v1/artifact-targets", Access: server.Member, Handle: s.targetsGet},
-		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: s.targetsPut},
+		{Pattern: "PUT /v1/artifact-targets", Access: server.Member, Handle: server.RefuseDaemonUnlessHome(s.home, targetsRefusal, s.targetsPut)},
 		{Pattern: "POST /v1/artifacts/{id}/feedback/wait", Access: server.LoopbackOnly, Handle: s.feedbackWaitRoute},
 		{Pattern: "GET /v1/artifact-feedback", Access: server.LoopbackOnly, Handle: s.feedbackOpenRoute},
 		{Pattern: "GET /v1/artifact-feedback/{batch}", Access: server.LoopbackOnly, Handle: s.feedbackShowRoute},
@@ -302,9 +302,12 @@ func (s *Service) targetsGet(w http.ResponseWriter, _ *http.Request) {
 	server.WriteJSON(w, http.StatusOK, s.Targets())
 }
 
+// The home daemon sends the targets of its settings. An app before OVERSIRE-1253 sends its own.
+const targetsRefusal = "only an app or the home sets the targets"
+
 func (s *Service) targetsPut(w http.ResponseWriter, r *http.Request) {
-	if c, ok := server.CallerFrom(r.Context()); ok && (c.IsDaemon() || c.IsCLI()) {
-		server.WriteError(w, http.StatusForbidden, "only an app sets the targets")
+	if c, ok := server.CallerFrom(r.Context()); ok && c.IsCLI() {
+		server.WriteError(w, http.StatusForbidden, targetsRefusal)
 		return
 	}
 	var t wire.ArtifactTargets

@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "path": "fake.go",
+      "status": "M",
+      "added": 1,
+      "removed": 1,
+      "binary": false,
+      "patch": "@@ -1 +1 @@\n-let a = 1\n+let a = 2\n"
+    }
+  ]
+}

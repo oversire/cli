@@ -57,6 +57,34 @@ type ChangeRequest struct {
 	Mine           bool          `json:"-"`
 }
 
+// CommitFileReader gives the files that a commit changed.
+type CommitFileReader interface {
+	CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error)
+}
+
+// RepoWebhook is a webhook of a repo.
+type RepoWebhook struct {
+	ID, URL    string
+	Active     bool
+	LastStatus int // the HTTP status of the last delivery, 0 for none
+}
+
+type RepoWebhookSpec struct {
+	URL, Secret string
+	Events      []string
+}
+
+type RepoWebhookManager interface {
+	RepoWebhooks(ctx context.Context, repo string) ([]RepoWebhook, error)
+	SaveRepoWebhook(ctx context.Context, repo, id string, h RepoWebhookSpec) (RepoWebhook, error) // id "" makes one
+	DeleteRepoWebhook(ctx context.Context, repo, id string) error                                 // no error when it is gone
+}
+
+// OwnerLister gives the owners whose repos the login can pick.
+type OwnerLister interface {
+	Owners(ctx context.Context) (user string, orgs []string, err error)
+}
+
 type BranchDeleter interface {
 	ChangesOfBranch(ctx context.Context, r wire.RepoRef, branch string) ([]ChangeRequest, error) // all states, newest first
 	DeleteBranch(ctx context.Context, r wire.RepoRef, name string) error                         // no error when it is gone; release 2

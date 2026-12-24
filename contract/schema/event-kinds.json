@@ -1547,7 +1547,8 @@
       "domain": "git",
       "actorTypes": [
         "agent",
-        "human"
+        "human",
+        "system"
       ],
       "private": false,
       "summary": "the worktree path",
@@ -1975,7 +1976,8 @@
       "actorTypes": [
         "provider",
         "human",
-        "agent"
+        "agent",
+        "system"
       ],
       "private": false,
       "summary": "the attempt",
@@ -4588,7 +4590,8 @@
       "kind": "settings.changed",
       "domain": "human",
       "actorTypes": [
-        "human"
+        "human",
+        "agent"
       ],
       "private": false,
       "summary": "the section and the Mac of the change",

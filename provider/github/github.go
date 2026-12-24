@@ -97,6 +97,30 @@ func (h *CodeHost) Repos(ctx context.Context) ([]provider.Repo, error) {
 	return out, nil
 }
 
+// Owners gives the user of the gh login and its orgs, at most 2,000.
+func (h *CodeHost) Owners(ctx context.Context) (string, []string, error) {
+	me, err := h.client.Identity(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	orgs := []string{}
+	for page := 1; page <= 20; page++ {
+		var list []struct {
+			Login string `json:"login"`
+		}
+		if err := h.client.Get(ctx, fmt.Sprintf("user/orgs?per_page=100&page=%d", page), &list); err != nil {
+			return "", nil, err
+		}
+		for _, o := range list {
+			orgs = append(orgs, o.Login)
+		}
+		if len(list) < 100 {
+			break
+		}
+	}
+	return me.Person.Login, orgs, nil
+}
+
 func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string) (string, error) {
 	var c struct {
 		Commit struct {
@@ -110,6 +134,23 @@ func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string
 		return "", provider.Decoding("no commit message")
 	}
 	return strings.TrimSpace(*c.Commit.Message), nil
+}
+
+// CommitFiles gives the first 300 files of the commit, the first page of the API.
+func (h *CodeHost) CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error) {
+	var c struct {
+		Files []struct {
+			Filename string `json:"filename"`
+		} `json:"files"`
+	}
+	if err := h.client.Get(ctx, "repos/"+r.Path+"/commits/"+sha, &c); err != nil {
+		return nil, err
+	}
+	out := make([]string, len(c.Files))
+	for i, f := range c.Files {
+		out[i] = f.Filename
+	}
+	return out, nil
 }
 
 // Perform makes one REST call. It does not send the call again after an error.
@@ -133,6 +174,9 @@ func (h *CodeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeA
 			return provider.Vendor("method", fmt.Sprintf("Unknown merge method %q", a.Method))
 		}
 		method, path, body = http.MethodPut, pull+"/merge", map[string]string{"merge_method": string(a.Method)}
+		if a.HeadSHA != "" {
+			body["sha"] = a.HeadSHA // GitHub answers 409 when the head moved
+		}
 	case wire.ChangeClose:
 		method, path, body = http.MethodPatch, pull, map[string]string{"state": "closed"}
 	default:

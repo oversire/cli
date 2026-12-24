@@ -22,14 +22,15 @@ const questionUsage = `usage:
   oversire question answer <id> ("<text>" | --choice LABEL...) --machine M --item I [--note N] [--json]
   oversire question dismiss <id>
   oversire question hold <id> [--json]
-ls shows the open questions of the daemon on this machine. --all asks the app: all machines, also the answered questions.
+ls shows the open questions of the daemon on this machine. --all asks all machines of the group and adds the
+answered questions.
 show prints the answer that the user gave to a question in the terminal.
 answer takes a text or one or more --choice labels for the one item of the question. A text that is an option label
-picks that option. --item names the item when the question has more than one item. --app answers through the app,
-also for a question of another machine. --machine M answers a question on machine M of the group and needs --item. Add --harness H and --session ID to name the agent that runs the command.
+picks that option. --item names the item when the question has more than one item. --app finds the machine of the
+question, so it also answers a question of another machine. --machine M answers a question on machine M of the group and needs --item. Add --harness H and --session ID to name the agent that runs the command.
 dismiss hides an open question in OverSire. The agent still waits.
 hold stops Keep going for this one question. The question waits for you.
-The dismiss command and the --all and --app flags run in the app on this Mac.
+The dismiss command and the --all and --app flags need the home daemon, not the app.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 func questionUsageErr(err error) error {
@@ -69,7 +70,7 @@ func questionText(q wire.DaemonQuestion) string {
 
 func (c *cli) questionLs(ctx context.Context, args []string) error {
 	f := c.newAppFlags("question ls")
-	all := f.fs.Bool("all", false, "ask the app: all machines, also the answered questions")
+	all := f.fs.Bool("all", false, "all machines, also the answered questions")
 	pos, err := f.parse(args)
 	if err != nil {
 		return questionUsageErr(err)

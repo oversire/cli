@@ -9,11 +9,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("project.sessions", "project sessions")
-	coverAction("project.setSessions", "project sessions")
-}
-
 func sessionsAnswer(openIn string, root any) func(wire.AppCall) wire.AppCallResult {
 	return func(call wire.AppCall) wire.AppCallResult {
 		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": openIn, "root": root, "group": ".wt/{key}"})

@@ -149,16 +149,3 @@ func TestUsageHasProjectLinks(t *testing.T) {
 		t.Fatal("usage has no project links")
 	}
 }
-
-func TestProjectLinkNormalizes(t *testing.T) {
-	for in, want := range map[string]string{" trebi-ai/agent-wire/ ": "trebi-ai/agent-wire", "org": "org", "A.b_c-d/e": "A.b_c-d/e"} {
-		if got, err := projectLink(in); err != nil || got != want {
-			t.Errorf("%q: %q %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"a/b/c", "a b", "", "a/b c", "/", "a//b"} {
-		if _, err := projectLink(in); err == nil {
-			t.Errorf("%q is valid", in)
-		}
-	}
-}

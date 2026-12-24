@@ -27,11 +27,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// AppCaller is the relay of the app calls of the CLI.
-type AppCaller interface {
-	Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error)
-}
-
 // Events is the event writer of the daemon.
 type Events interface {
 	Add(session string, d wire.EventDraft)
@@ -50,12 +45,15 @@ type BatchSink interface {
 
 // Deps are the parts that the daemon gives to the artifact service.
 type Deps struct {
-	Root     string
-	Machine  string
-	Store    *DraftStore
-	Host     *artifacts.Host
-	Web      func() string
-	App      AppCaller
+	Root    string
+	Machine string
+	// Home gives the machine name of the home. Only its daemon sets the targets. Nil: no daemon does.
+	Home  func() string
+	Store *DraftStore
+	Host  *artifacts.Host
+	Web   func() string
+	// Link adds a web link to a ticket. agent names the agent that asks, or is "".
+	Link     func(ctx context.Context, agent, key, url, title string) error
 	Events   Events
 	Accounts AccountLookup
 	Notify   func(msg any)
@@ -89,13 +87,14 @@ type Service struct {
 	store    *DraftStore
 	host     *artifacts.Host
 	web      func() string
-	app      AppCaller
+	link     func(ctx context.Context, agent, key, url, title string) error
 	events   Events
 	accounts AccountLookup
 	notify   func(msg any)
 	now      func() time.Time
 	max      int64
 
+	home        func() string
 	book        *Book
 	shares      *ShareBook
 	targetsPath string
@@ -156,8 +155,11 @@ func NewService(d Deps) (*Service, error) {
 	if d.Shares == nil {
 		d.Shares = &ShareBook{now: d.Clock}
 	}
+	if d.Home == nil {
+		d.Home = func() string { return "" }
+	}
 	s := &Service{
-		root: d.Root, machine: d.Machine, store: d.Store, host: d.Host, web: d.Web, app: d.App,
+		root: d.Root, machine: d.Machine, home: d.Home, store: d.Store, host: d.Host, web: d.Web, link: d.Link,
 		events: d.Events, accounts: d.Accounts, notify: d.Notify, now: d.Clock, max: d.MaxBytes, book: book, shares: d.Shares,
 		targetsPath: filepath.Join(d.Root, "targets.json"), hubs: newLiveHubs(), sums: newTreeSums(),
 		links: &sessionLinks{sessions: d.Sessions, sender: d.Sender, machine: d.Machine}, sent: map[string]wire.ArtifactSessionState{},
@@ -651,14 +653,14 @@ func (s *Service) Publish(ctx context.Context, ref, agent string) (wire.Artifact
 	return wire.ArtifactAnswer{Artifact: s.row(rec), Version: latest, Next: next}, nil
 }
 
-// Targets gives the project targets that the app pushed.
+// Targets gives the project targets.
 func (s *Service) Targets() wire.ArtifactTargets {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.targets
 }
 
-// SetTargets keeps the project targets that the app pushed.
+// SetTargets keeps the project targets: of the settings on the home, else what the home or an app pushed.
 func (s *Service) SetTargets(t wire.ArtifactTargets) error {
 	if t.Projects == nil {
 		t.Projects = map[string]string{}
@@ -879,11 +881,7 @@ func (s *Service) linkTicket(ctx context.Context, rec *Record, target, url, agen
 		if rec.Tracker[key] != nil && rec.Tracker[key][target] == url {
 			continue
 		}
-		args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": "Artifact " + rec.Name + " · " + TargetTitle(target)})
-		if err != nil {
-			return
-		}
-		if _, err := s.app.Do(ctx, wire.AppCall{Action: "item.link", Args: args, Agent: agent, Command: "item link"}); err != nil {
+		if err := s.link(ctx, agent, key, url, "Artifact "+rec.Name+" · "+TargetTitle(target)); err != nil {
 			return
 		}
 		if rec.Tracker[key] == nil {

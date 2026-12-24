@@ -277,6 +277,8 @@ func TestLoopbackGuard(t *testing.T) {
 		{"post no type", "POST", "/v1/ack", `{"seq":1}`, nil, 403},
 		{"post json", "POST", "/v1/ack", `{"seq":1}`, []string{"Content-Type", "application/json; charset=utf-8"}, 200},
 		{"origin on 404", "GET", "/nothing", "", []string{"Origin", "https://x"}, 403},
+		{"delete of MCP with no body", "DELETE", "/v1/mcp", "", nil, 404}, // the guard lets it pass; the fixture has no such route
+		{"delete with no type", "DELETE", "/v1/ack", "", nil, 403},
 	}
 	for _, c := range cases {
 		if code, b := call(t, c.method, f.loop.URL+c.path, c.body, c.header...); code != c.code {
@@ -590,16 +592,8 @@ func TestDeliverCountsLoopbackClients(t *testing.T) {
 	if !f.s.HasClient(false) || f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "x"}) != 0 {
 		t.Fatal("a Tailscale client counts as the app of this Mac")
 	}
-	if n := f.s.Joins(); n != 0 {
-		t.Fatal("joins after a Tailscale connect:", n)
-	}
 	local := dial(t, f.loop.URL, nil)
 	waitClients(t, f.s, 2)
-	// A request that is not a WebSocket does not count.
-	call(t, "GET", f.loop.URL+"/v1/connect", "")
-	if n := f.s.Joins(); n != 1 {
-		t.Fatal("joins after a loopback connect:", n)
-	}
 	if !f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "appCall"}) != 1 {
 		t.Fatal("no loopback client")
 	}

@@ -100,7 +100,8 @@ func TestErrors(t *testing.T) {
 	projects := func(a *adapterType) error { _, err := a.Projects(ctx); return err }
 	item := func(a *adapterType) error { _, err := a.Item(ctx, wire.ItemRef{ID: "x"}); return err }
 	relate := func(a *adapterType) error { _, err := a.Relations(ctx, wire.ItemRef{ID: "x"}); return err }
-	urls := []string{host + "/v1/projects?limit=500", host + "/v1/issues/x", host + "/v1/issues/x/relations"}
+	probe := func(a *adapterType) error { _, err := a.Probe(ctx); return err }
+	urls := []string{host + "/v1/me", host + "/v1/projects?limit=500", host + "/v1/issues/x", host + "/v1/issues/x/relations"}
 	type row struct {
 		name   string
 		call   func(*adapterType) error
@@ -116,6 +117,7 @@ func TestErrors(t *testing.T) {
 	rows := []row{
 		{"401", projects, providertest.Answer{Status: 401}, provider.ErrUnauthorized, "", ""},
 		{"403", projects, providertest.Answer{Status: 403}, provider.ErrForbidden, "", ""},
+		{"read-only token", probe, providertest.Answer{Body: `{"token":{"scopes":["read"]}}`}, provider.ErrForbidden, "", ""},
 		{"404", item, providertest.Answer{Status: 404}, provider.ErrNotFound, "", ""},
 		{"429", projects, providertest.Answer{Status: 429, Header: http.Header{"Retry-After": {"7"}}}, provider.ErrRateLimited, "", ""},
 		{"maintenance", projects, providertest.Answer{Status: 503, Header: http.Header{"Retry-After": {"30"}}, Body: `{"code":"maintenance","detail":"Back soon."}`},

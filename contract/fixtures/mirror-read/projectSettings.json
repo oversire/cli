@@ -1,0 +1,61 @@
+{
+  "rows": {
+    "settings": {
+      "name": "Fake project",
+      "key": "FAKE",
+      "statuses": [
+        {
+          "id": "todo",
+          "name": "Todo",
+          "color": "#9CA3AF",
+          "group": "unstarted"
+        },
+        {
+          "id": "doing",
+          "name": "In Progress",
+          "color": "#3B82F6",
+          "group": "started"
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "color": "#22C55E",
+          "group": "completed"
+        }
+      ],
+      "labels": [
+        {
+          "id": "l9",
+          "name": "bug",
+          "color": "#ff0000"
+        }
+      ],
+      "priorities": [
+        "urgent",
+        "high",
+        "none"
+      ],
+      "members": [
+        {
+          "person": {
+            "id": "me",
+            "name": "Me",
+            "login": "me"
+          },
+          "role": "admin"
+        }
+      ],
+      "features": {
+        "intake": true,
+        "pages": false
+      },
+      "readOnlyFeatures": [
+        "intake"
+      ]
+    },
+    "editable": [
+      "name",
+      "description"
+    ]
+  }
+}
