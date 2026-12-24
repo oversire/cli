@@ -327,4 +327,5 @@ Usage:
   oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]
                                                        print the Arbor address of the changes of a review, or of one file at a line
   oversire update                                      install the latest release now
+  oversire help [COMMAND] [--json]                     show the help of a command and its arguments
   oversire version                                     show the version

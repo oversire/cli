@@ -40,7 +40,8 @@ Usage:
 `
 
 // usageTail ends the usage text.
-const usageTail = `  oversire version                                     show the version
+const usageTail = `  oversire help [COMMAND] [--json]                     show the help of a command and its arguments
+  oversire version                                     show the version
 `
 
 // family is one group of commands. Each family has its own file, and it calls addFamily in init().
@@ -283,8 +284,7 @@ func (c *cli) dispatch(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, version)
 		return nil
 	case cmd == "help" || cmd == "--help" || cmd == "-h":
-		fmt.Fprint(c.out, usageText())
-		return nil
+		return c.help(ctx, rest)
 	case renamed[cmd] != "":
 		return &exitError{2, fmt.Errorf("%q is now %q.", cmd, renamed[cmd])}
 	}

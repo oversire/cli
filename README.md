@@ -586,6 +586,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire ticket stop <SESSION> [--session ID] [--force]` | End a daemon session (runtime `orca` or `oversire`) with a sessionStop order. It refuses a `cli` session and the session of the caller by pane, terminal, OverSire session or harness session id. `--force` overrides only the self check. |
 | `oversire ticket done [KEY] [--session ID] [--harness H] [--out DIR]` | Pack the transcript of the session as gzip files for the ticket. The agent runs it. Claude and Codex transcripts. |
 | `oversire update` | Install the latest release now. The running daemon does the update and restarts. Without a daemon, the command updates the binary itself. |
+| `oversire help [COMMAND] [--json]` | Show the usage text, or the usage lines and the operations of a command with their args. |
 | `oversire version` | Show the version. |
 
 `digest` reads a session id (the newest transcript with that id) or the path of a transcript file.
@@ -628,7 +629,7 @@ With the role `serve`, `daemon run` serves the API `/v1` of the local hub. The p
 
 | Listener | Address | Auth |
 |---|---|---|
-| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with an `Origin` header, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json`. |
+| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with an `Origin` header, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). |
 | Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, except `GET /v1/whoami` and the join routes. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
 
 Each route has one of four access modes:
@@ -793,6 +794,27 @@ The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entr
 | `PUT /v1/cloud/account` | loopback, a person only | Body `CloudHandover` `{hub, device, token, on}`: the sign-in of the app of the home. 200 with `CloudHandoverAnswer` `{taken, signedOut}`. 409: this machine is not the home. 400: not an https URL. |
 
 A command posts `/v1/actions/{id}` first. After each 404 it sends an app call. App calls and member calls ask the table before they go to an app.
+
+`oversire help <command>` shows the usage lines of a command and each operation of the table for it, with the args. For example `oversire help item` or `oversire help item status`. `--json` gives the `ActionsPage` of these operations.
+
+#### MCP
+
+An AI client connects to the daemon with MCP over HTTP (OVERSIRE-1291). There is no stdio form. An agent with a terminal uses the commands: they also tell the daemon which session calls.
+
+```
+claude mcp add --transport http oversire http://127.0.0.1:7690/v1/mcp
+# Codex, in ~/.codex/config.toml
+[mcp_servers.oversire]
+url = "http://127.0.0.1:7690/v1/mcp"
+```
+
+Nothing installs this: each MCP server costs tokens in each chat. A machine with its own daemon uses its own loopback address, and its daemon sends the call to the home. A machine with a paired CLI and no daemon uses the commands.
+
+| Route | Access | What it does |
+|---|---|---|
+| `POST /v1/mcp` | loopback, or a paired CLI | JSON-RPC: `initialize`, `ping`, `tools/list` and `tools/call`. A notification gets 202. A request with `Origin` or `Sec-Fetch-Site` gets 403. `GET` and `DELETE` get 405. |
+
+There is one tool for each family of ids (`item`, `ci`, `queue`). The input is `{action, input}`. `{"action": "docs"}` gives the operations of the family with their args. A call follows the rules of a command, and the caller is always an agent. Its name is the header `X-OverSire-Agent`, else the name of the client. An operation that only a person runs gives a refusal. The result is the summary and then the data as JSON, at most 24,000 bytes of data.
 
 #### Work reads
 

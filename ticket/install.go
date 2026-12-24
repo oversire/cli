@@ -12,7 +12,7 @@ import (
 // mark identifies a skill file that OverSire wrote. A file without it is not ours, so we do not change it.
 const mark = "<!-- oversire-skill -->"
 
-const description = `Make, plan, work, delegate, ship and close tracker tickets (Plane) with full specs, plan a batch of tickets, run an epic with a conductor, groom the intake, clean up started tickets, and make artifacts (UI previews, pages, reports) as OverSire artifacts. Use for /oversire new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot, and when the user says "create a ticket", "make a ticket for this", "make an epic", "break this goal into tickets", "plan OVERSIRE-12", "work SLING-40", "pick up <KEY>", "delegate OVERSIRE-12", "ship OVERSIRE-12", "run epic 4a44bd", "run OVERSIRE-1097", "start a run", "plan, work, merge and close OVERSIRE-12", "plan the new items", "groom the intake", "clean up the intake", "clean up the tickets", "close the ticket", "autopilot <PROJECT>", "auto mode, work on this project", "pause autopilot", "make a UI preview", "make an artifact", "make a page", "make a report" or "artifact".`
+const description = `Make, plan, work, delegate, ship and close tracker tickets (Plane) with full specs, plan a batch of tickets, run an epic with a conductor, groom the intake, clean up started tickets, and make artifacts (UI previews, pages, reports) as OverSire artifacts. Use for /oversire new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot, and when the user says "create a ticket", "make a ticket for this", "make an epic", "break this goal into tickets", "plan OVERSIRE-12", "work SLING-40", "pick up <KEY>", "delegate OVERSIRE-12", "ship OVERSIRE-12", "run epic 4a44bd", "run OVERSIRE-1097", "start a run", "plan, work, merge and close OVERSIRE-12", "plan the new items", "groom the intake", "clean up the tickets", "close the ticket", "autopilot <PROJECT>", "auto mode, work on this project", "pause autopilot", "make a UI preview", "make an artifact", "make a page", "make a report" or "artifact". Use also to read or change something else in OverSire: CI runs, pull requests, the queue, sessions and runbooks.`
 
 // The thin files only load the body from the CLI, so they change very rarely.
 var thin = map[string]string{
@@ -20,7 +20,7 @@ var thin = map[string]string{
 name: oversire
 description: ` + description + `
 argument-hint: new|epic|plan|work|delegate|ship|run|done|groom|sweep|autopilot [KEY, PROJECT or text]
-allowed-tools: Bash(oversire ticket:*), Bash(oversire worker:*), Bash(oversire artifact:*), Bash(oversire autopilot:*), Bash(oversire conduct:*), Bash(oversire pace:*)
+allowed-tools: Bash(oversire ticket:*), Bash(oversire worker:*), Bash(oversire artifact:*), Bash(oversire autopilot:*), Bash(oversire conduct:*), Bash(oversire pace:*), Bash(oversire help:*)
 ---
 ` + mark + `
 !` + "`oversire ticket skill`" + `

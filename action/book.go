@@ -133,6 +133,7 @@ type Options struct {
 	// AppHere tells if the app of this Mac is connected.
 	AppHere func() bool
 	Machine string
+	Version string // the version of the daemon, for MCP
 	Log     *slog.Logger
 }
 
@@ -320,11 +321,18 @@ func result(id string, a Answer, err error) wire.AppCallResult {
 	return res
 }
 
-// Routes gives the route of one action and the list of the table.
+// info is the entry as the list, the help and MCP show it.
+func (s Spec) info() wire.ActionInfo {
+	return wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind, Command: s.Command,
+		Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly}
+}
+
+// Routes gives the route of one action, the list of the table and MCP.
 func (b *Book) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions", Access: server.Member, Handle: b.serveList},
+		{Pattern: "POST /v1/mcp", Access: server.Member, Handle: server.LocalOrForwarded((&mcp{book: b}).serve)},
 	}
 }
 
@@ -362,8 +370,7 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 func (b *Book) serveList(w http.ResponseWriter, _ *http.Request) {
 	page := wire.ActionsPage{Actions: []wire.ActionInfo{}}
 	for _, s := range b.Specs() {
-		page.Actions = append(page.Actions, wire.ActionInfo{ID: s.ID, Title: s.Title, Help: s.Help, Kind: s.Kind,
-			Command: s.Command, Args: append([]Arg{}, s.Args...), HumanOnly: s.HumanOnly, HomeOnly: s.HostOnly, AppOnly: s.AppOnly})
+		page.Actions = append(page.Actions, s.info())
 	}
 	server.WriteJSON(w, http.StatusOK, page)
 }
