@@ -469,3 +469,26 @@ func TestPutWhileTheDaemonReads(t *testing.T) {
 		})
 	}
 }
+
+func TestABrowserReadRecordsNoReader(t *testing.T) {
+	f := newFixture(t, nil)
+	for _, caller := range []server.Caller{
+		{Loopback: true, Kind: string(wire.DeviceWeb), Access: wire.WebFull},
+		{DeviceID: "W1", Name: "Safari on iPhone", Kind: string(wire.DeviceWeb), Machine: "browser", Access: wire.WebAnswer},
+	} {
+		f.caller = caller
+		for _, path := range []string{"/v1/mirror", "/v1/mirror/docs"} {
+			if code, b, _ := f.do(t, http.MethodGet, path, nil); code != 200 {
+				t.Fatalf("%s: %d %s", path, code, b)
+			}
+		}
+	}
+	if readers := f.store.Head().Readers; len(readers) != 0 {
+		t.Fatalf("a browser is a reader: %+v", readers)
+	}
+	f.caller = mbaApp
+	f.do(t, http.MethodGet, "/v1/mirror", nil)
+	if readers := f.store.Head().Readers; len(readers) != 1 {
+		t.Fatalf("readers %+v", readers)
+	}
+}

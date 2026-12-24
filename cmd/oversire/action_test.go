@@ -16,6 +16,7 @@ import (
 func init() {
 	coverRoute("POST /v1/actions/{id}", "epic list")
 	coverRoute("GET /v1/actions", "help")
+	internalRoute("GET /v1/actions/{id}", "a browser runs a read with it; each action has its command")
 	internalRoute("POST /v1/mcp", "a protocol for AI clients; each operation has its command")
 	coverRoute("GET /v1/state-owner", "daemon status")
 	coverRoute("POST /v1/state-owner", "group take-state")

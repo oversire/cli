@@ -244,7 +244,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	joins := group.NewJoins(store, func(m any) {
 		if srv != nil {
-			srv.Notify(true, m)
+			// A browser on this Mac approves a request too.
+			srv.DeliverTo(func(c server.Caller) bool { return c.Loopback }, m)
 		}
 	}, time.Now)
 	joins.Rows = capt
@@ -449,7 +450,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
-	srv.Log = c.log
+	srv.Log, srv.Names = c.log, web.Hosts
 	// The drain publishes to srv, so it comes after srv.
 	eventSpool := events.NewSpool(events.SpoolPath(data))
 	if n, err := eventSpool.Drain(ctx, rows); err != nil {
@@ -858,7 +859,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
-	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist()))
+	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	members.Local = acts

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -495,5 +496,12 @@ func TestIndexAfterTheSwitch(t *testing.T) {
 	<-done
 	if got := s.Index(false); len(got.Docs) != len(index.Docs) || got.Head != index.Head {
 		t.Fatalf("the index after the switch had %d docs, then %d", len(index.Docs), len(got.Docs))
+	}
+}
+
+func TestSourceMatchSkipsBrowsers(t *testing.T) {
+	src := Source{Loopback: true}
+	if !src.Match(server.Caller{Loopback: true}) || src.Match(server.Caller{Loopback: true, Kind: string(wire.DeviceWeb)}) {
+		t.Fatal("a browser tab counts as the source app")
 	}
 }

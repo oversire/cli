@@ -830,6 +830,11 @@ func (s *Syncer) Routes() []server.Route {
 		{Pattern: "DELETE /v1/group/devices/{id}", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			id := r.PathValue("id")
 			d, known := s.store.Device(id)
+			// Remove takes a machine name too, so a paired browser names a browser.
+			if c, _ := server.CallerFrom(r.Context()); c.IsWeb() && !c.Loopback && (!known || d.Kind != wire.DeviceWeb) {
+				server.WriteError(w, http.StatusForbidden, "A paired browser removes only a browser.")
+				return
+			}
 			err := s.store.Remove(id)
 			if err == nil && known {
 				s.revoked(d, "remove", server.WhoCalls(r, s.store.Self().Machine))

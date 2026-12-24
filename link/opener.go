@@ -111,7 +111,7 @@ func (o *Opener) pick(ctx context.Context, g wire.Group, self string, live []Pre
 				return pr, wire.OpenOn, nil
 			}
 		}
-		if o.sockets.HasCaller(func(c server.Caller) bool { return !c.IsDaemon() && strings.EqualFold(c.Machine, on) }) {
+		if o.sockets.HasCaller(func(c server.Caller) bool { return !c.IsDaemon() && !c.IsWeb() && strings.EqualFold(c.Machine, on) }) {
 			return Presence{}, "", &NeedsUpdateError{on}
 		}
 		return Presence{}, "", &NotRunningError{on}

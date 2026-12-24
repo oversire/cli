@@ -108,7 +108,7 @@ func (rt *Routes) human(r *http.Request, project string) Actor {
 	if c.Loopback || m == "" {
 		m = rt.self().Machine
 	}
-	via := c.CLIVia()
+	via := c.Via()
 	if via == "" {
 		via = "app@" + m
 	}

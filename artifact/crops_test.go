@@ -520,8 +520,8 @@ func TestWebCropRoute(t *testing.T) {
 	e.runCrops(t)
 	crop(t, e, com.ID)
 	w := get(t, e, "/artifacts/"+one.LinkToken+"/comments/"+com.ID+"/crop.png")
-	if _, err := png.Decode(w.Body); err != nil || w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("%d %v", w.Code, err)
+	if _, err := png.Decode(w.Body); err != nil || w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("%d %v %v", w.Code, err, w.Header())
 	}
 	none := addComment(t, e, "one", artifacts.CommentNewArgs{Version: 1, Text: "Here.", Anchor: artifacts.Anchor{Canvas: &artifacts.Point{X: 1, Y: 2}}})
 	for _, path := range []string{"/artifacts/" + two.LinkToken + "/comments/" + com.ID + "/crop.png", "/artifacts/nope/comments/" + com.ID + "/crop.png",

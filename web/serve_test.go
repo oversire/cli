@@ -10,6 +10,14 @@ import (
 	"testing/fstest"
 )
 
+// origin knows the Host of httptest.NewRequest only.
+func origin(r *http.Request) string {
+	if r.Host != "example.com" {
+		return ""
+	}
+	return "http://example.com"
+}
+
 func TestWebHandler(t *testing.T) {
 	built := fstest.MapFS{
 		"index.html":         {Data: []byte("<!doctype html>app")},
@@ -49,7 +57,7 @@ func TestWebHandler(t *testing.T) {
 				c.method = "GET"
 			}
 			w := httptest.NewRecorder()
-			NewHandler(c.files).ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
+			NewHandler(c.files, origin).ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
 			h := w.Header()
 			if w.Code != c.code || !strings.Contains(w.Body.String(), c.body) {
 				t.Errorf("%d %q", w.Code, w.Body)
@@ -62,6 +70,28 @@ func TestWebHandler(t *testing.T) {
 			}
 		})
 	}
+	get := func(host string) http.Header {
+		r := httptest.NewRequest("GET", "/ui/", nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		NewHandler(built, origin).ServeHTTP(w, r)
+		return w.Header()
+	}
+	// No page of another origin frames the app or keeps a handle on its window.
+	t.Run("headers", func(t *testing.T) {
+		h := get("example.com")
+		if !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors 'none'") || h.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("headers %v", h)
+		}
+	})
+	// The artifact pages of agents have the same origin, so 'self' would let the app run their scripts.
+	t.Run("script-src", func(t *testing.T) {
+		for host, want := range map[string]string{"example.com": "script-src http://example.com/ui/;", "evil.example": "script-src 'none';"} {
+			if csp := get(host).Get("Content-Security-Policy"); !strings.Contains(csp, want) {
+				t.Errorf("%s: %q", host, csp)
+			}
+		}
+	})
 }
 
 // The release sets OVERSIRE_REQUIRE_UI, so a binary with no web app cannot ship.
@@ -73,7 +103,7 @@ func TestUIBuilt(t *testing.T) {
 		t.Skip("no web build")
 	}
 	w := httptest.NewRecorder()
-	NewHandler(Dist()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ui/", nil))
+	NewHandler(Dist(), origin).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ui/", nil))
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}

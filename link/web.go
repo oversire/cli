@@ -25,8 +25,9 @@ type WebBase struct {
 	tailnet  bool
 	hostname func() (string, error)
 
-	mu   sync.Mutex
-	base string
+	mu    sync.Mutex
+	base  string
+	hosts []string
 }
 
 func NewWebBase(t SelfNode, port int, tailnet bool, hostname func() (string, error)) *WebBase {
@@ -40,6 +41,13 @@ func (w *WebBase) Get() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.base
+}
+
+// Hosts gives the MagicDNS name and the short name of this node, when Tailscale gave them. It does not block.
+func (w *WebBase) Hosts() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hosts
 }
 
 // Run reads the tailnet name at the start and each 5 minutes.
@@ -58,13 +66,16 @@ func (w *WebBase) Run(ctx context.Context) error {
 
 func (w *WebBase) refresh(ctx context.Context) {
 	base := w.fallback()
+	var hosts []string
 	if w.tailnet && w.self != nil {
 		if p, err := w.self.Self(ctx); err == nil && p.DNS != "" {
 			base = w.url(p.DNS)
+			short, _, _ := strings.Cut(p.DNS, ".")
+			hosts = []string{p.DNS, short}
 		}
 	}
 	w.mu.Lock()
-	w.base = base
+	w.base, w.hosts = base, hosts
 	w.mu.Unlock()
 }
 

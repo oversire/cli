@@ -353,7 +353,16 @@ func (s *Service) Web() http.Handler {
 	mux.HandleFunc("GET /artifact-snapshots/{key}", s.snapshots.route)
 	mux.HandleFunc("GET /share/{token}", s.shareRoute)
 	mux.HandleFunc("GET /share/{token}/export", s.shareExportRoute)
-	mux.Handle("/", s.host.Handler())
+	host := s.host.Handler()
+	// The bridge answers JSON to a page of the daemon. No browser may sniff it or run it.
+	for _, path := range []string{"/bridge", "/bridge/confirm"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", "sandbox")
+			host.ServeHTTP(w, r)
+		})
+	}
+	mux.Handle("/", host)
 	return mux
 }
 

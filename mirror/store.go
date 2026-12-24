@@ -56,7 +56,7 @@ type Source struct {
 // Match tells if a connected caller is the app of the source. Device is the credential of the put request.
 func (src Source) Match(c server.Caller) bool {
 	if src.Loopback {
-		return c.Loopback
+		return c.Loopback && !c.IsWeb()
 	}
 	return c.DeviceID != "" && c.DeviceID == src.Device
 }
