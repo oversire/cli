@@ -58,6 +58,9 @@ type rig struct {
 	book     *action.Book
 	store    *store.OpLog
 	settings *settings.Book
+	docs     *docs.Book
+	board    *work.Board
+	reads    []wire.VendorRefresh // the reads that the board asked for
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
@@ -133,10 +136,14 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	if wrap != nil {
 		adapter = wrap(f)
 	}
-	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Machine: device, Now: clock})
-	book := action.NewBook(action.Options{Machine: "mbp"})
-	book.Add(work.NewReads(board).Actions()...)
-	return &rig{t: t, book: book, store: oplog, settings: set}
+	r := &rig{t: t, book: action.NewBook(action.Options{Machine: "mbp"}), store: oplog, settings: set, docs: d}
+	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Machine: device, Now: clock,
+		Refresh: func(_ context.Context, v wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			r.reads = append(r.reads, v)
+			return wire.VendorRefreshAnswer{Done: true}, nil
+		}})
+	r.book.Add(work.NewReads(r.board).Actions()...)
+	return r
 }
 
 // call runs the action as a CLI does, or as a click in the app.

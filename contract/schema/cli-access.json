@@ -47,12 +47,6 @@
       "thisMac": true
     },
     {
-      "cli": "excluded",
-      "id": "app.refresh",
-      "kind": "change",
-      "reason": "member only: a client app asks the home app for a mirror"
-    },
-    {
       "cli": "humanOnly",
       "id": "app.setLoginItem",
       "kind": "settings",
@@ -444,12 +438,6 @@
       "id": "machine.setHome",
       "kind": "settings",
       "reason": "copy of `group home`"
-    },
-    {
-      "cli": "excluded",
-      "id": "mirror.read",
-      "kind": "read",
-      "reason": "member only: a client app reads the mirror of the home app"
     },
     {
       "cli": "allowed",

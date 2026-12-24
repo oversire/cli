@@ -310,7 +310,8 @@ func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, erro
 	if err != nil {
 		return action.Answer{}, err
 	}
-	all, err := timeline.Timeline(provider.WithUser(ctx), it.Ref(), s.StatusOptions, it.Item.StatusOptionID)
+	present, _ := s.option(it.Item.StatusOptionID)
+	all, err := timeline.Timeline(provider.WithUser(ctx), it.Ref(), s.StatusOptions, present.Name)
 	data := map[string]any{"entries": []any{}}
 	if err != nil {
 		data["historyNote"] = r.silent(it)
