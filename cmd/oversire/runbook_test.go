@@ -280,11 +280,11 @@ func TestRunbookStartStatus(t *testing.T) {
 	answerWith(app, wire.AppCallOK, "Ship on OVERSIRE-12: Plan (step 1 of 2), running.", `{"id":"rb_1","key":"OVERSIRE-12","runbook":"Ship","state":"running","current":"plan","steps":[
 		{"id":"plan","name":"Plan","agent":"claude","state":"working"},
 		{"id":"build","name":"Build","agent":"codex","state":"waits"}]}`)
-	if err := c.dispatch(ctx, []string{"runbook", "start", "oversire-12", "--runbook", "ship", "--at", "plan"}); err != nil {
+	if err := c.dispatch(ctx, []string{"runbook", "start", "oversire-12", "--runbook", "ship", "--at", "plan", "--root", "/code/x"}); err != nil {
 		t.Fatal(err)
 	}
 	a := app.args(t)
-	if app.last(t).Action != "runbook.start" || a["key"] != "OVERSIRE-12" || a["id"] != "ship" || a["at"] != "plan" {
+	if app.last(t).Action != "runbook.start" || a["key"] != "OVERSIRE-12" || a["id"] != "ship" || a["at"] != "plan" || a["root"] != "/code/x" {
 		t.Fatalf("%s", app.last(t).Args)
 	}
 	if !strings.Contains(out.String(), "STEP") || !strings.Contains(out.String(), "working") {

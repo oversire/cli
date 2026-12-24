@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -681,5 +682,20 @@ func TestStarter(t *testing.T) {
 	mini.run(t, run.ID)
 	if mini.l.count() != 1 {
 		t.Fatal(mini.l.count())
+	}
+
+	// A project with no saved folder takes the root of the ask and saves it.
+	edit(settings.Projects, func(v map[string]any) { delete(v, "orca") })
+	for _, tc := range []struct{ key, root, want string }{
+		{"FAKE-3", "", "FAKE has no saved Orca workspace."},
+		{"FAKE-4", "/code/other", "/code/other"},
+	} {
+		run, err = start(tc.key, RunAsk{Root: tc.root})
+		if err == nil {
+			run = mini.run(t, run.ID)
+		}
+		if got := fmt.Sprint(run.Repo, err); !strings.Contains(got, tc.want) {
+			t.Fatal(tc.key, got)
+		}
 	}
 }

@@ -25,7 +25,7 @@ const runbookUsage = `usage:
   oversire runbook undo
   oversire runbook fix ID [--step STEP [--pick N] | --all]
   oversire runbook rm ID
-  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace] [--root DIR]
   oversire runbook status KEY
   oversire runbook approve|pause|resume|stop KEY
   oversire runbook retry|skip KEY [--step STEP]
@@ -65,7 +65,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown runbook command %q\n%s", sub, runbookUsage)}
 	}
 	f := c.newAppFlags("runbook " + sub)
-	var runbookID, at, step, file, patchFile, place *string
+	var runbookID, at, step, file, patchFile, place, root *string
 	var pick *int
 	var all *bool
 	switch sub {
@@ -73,6 +73,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		runbookID = f.fs.String("runbook", "", "the runbook id; default: the default of the project")
 		at = f.fs.String("at", "", "the first step; the steps before are skipped")
 		place = f.fs.String("in", "", "where each step opens: tab or workspace; the default is the setting of the project")
+		root = f.fs.String("root", "", "the Orca workspace folder; the default is the saved workspace of the project")
 	case "retry", "skip":
 		step = f.fs.String("step", "", "the step id; default: the current step")
 	case "fix":
@@ -169,6 +170,9 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 			return f.usage(runbookUsage, errors.New("--in takes tab or workspace"))
 		}
 		a["in"] = *place
+	}
+	if root != nil && *root != "" {
+		a["root"] = *root
 	}
 	if step != nil && *step != "" {
 		a["step"] = *step
@@ -524,7 +528,7 @@ const runbookHelp = `  oversire runbook ls                                  list
                                                        fix the agent name of a step, or make the strong agent
                                                        (--all: the first fix of each problem)
   oversire runbook rm ID                               delete a runbook (only a human runs it)
-  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace] [--root DIR]
                                                        start a run on an item (only a human runs it)
   oversire runbook status KEY                          show the last run of an item
   oversire runbook approve|pause|resume KEY            open the gate of a run, pause it, or go on
