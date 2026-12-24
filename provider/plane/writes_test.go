@@ -173,6 +173,26 @@ func TestWriteBodies(t *testing.T) {
 	}
 }
 
+func TestAssignMe(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		assignees []string
+		want      []string
+	}{
+		{"not there", []string{"u2"}, []string{patchI + ` {"assignees":["u2","u1"]}`}},
+		{"there already", []string{"u2", "u1"}, nil},
+	} {
+		s, _, p := start(t)
+		s.set(p1+"issues/", item("i1", 1, "s1", 10, "assignees", c.assignees))
+		if err := p.(provider.SelfAssigner).AssignMe(ctx, ref("i1")); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if got := s.written(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+}
+
 // counted counts the calls that get no answer.
 type counted struct{ calls *int }
 

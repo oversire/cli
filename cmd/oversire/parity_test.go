@@ -38,8 +38,6 @@ var builtIDs = map[string]string{
 	"intake.delete":  `"intake." + sub`,
 	"intake.snooze":  `"intake." + sub`,
 	"intake.edit":    `"intake." + sub`,
-	"item.start":     `"item." + sub`,
-	"item.reopen":    `"item." + sub`,
 }
 
 func put[V any](t map[string]V, table, key string, v V) {

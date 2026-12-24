@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +59,17 @@ type rig struct {
 	book     *action.Book
 	store    *store.OpLog
 	settings *settings.Book
+
+	f      *providertest.FakeTracker
+	board  *work.Board
+	docs   *docs.Book
+	writer *capture.Writer
+	rows   *rows
+	at     time.Time // the clock of the board
+	onNow  func()
+	mu     sync.Mutex
+	log    []string // the marks and reads that the board asks for
+	onRead func() error
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
@@ -113,6 +125,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	at := func(id string) *provider.Item {
 		return &items[slices.IndexFunc(items, func(i provider.Item) bool { return i.ID == id })]
 	}
+	r := &rig{t: t, store: oplog, settings: set, f: f, rows: &rows{}, at: now}
 	// FAKE-1 has no creation time.
 	at("i1").CreatedAt, at("i1").UpdatedBy, at("i3").UpdatedBy = time.Time{}, "Ann", "Ann"
 
@@ -133,10 +146,19 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	if wrap != nil {
 		adapter = wrap(f)
 	}
-	board := work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Machine: device, Now: clock})
-	book := action.NewBook(action.Options{Machine: "mbp"})
-	book.Add(work.NewReads(board).Actions()...)
-	return &rig{t: t, book: book, store: oplog, settings: set}
+	r.docs = d
+	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
+	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
+		Refresh: r.refresh, Now: func() time.Time {
+			if r.onNow != nil {
+				r.onNow()
+			}
+			return r.at
+		}})
+	r.book = action.NewBook(action.Options{Machine: "mbp"})
+	r.book.Add(work.NewReads(r.board).Actions()...)
+	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
+	return r
 }
 
 // call runs the action as a CLI does, or as a click in the app.

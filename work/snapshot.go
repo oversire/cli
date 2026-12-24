@@ -2,12 +2,14 @@ package work
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/wire"
 )
 
 // Snap is a loaded project with the rules of the Swift ProjectSnapshot.
@@ -86,6 +88,99 @@ func (s Snap) openBelow() map[string]bool {
 		}
 	}
 	return below
+}
+
+// named finds a status by id, by name, or by category word: todo, progress, review, blocked or done.
+func (s Snap) named(word string) (provider.StatusOption, bool) {
+	if o, ok := findOption(s.StatusOptions, word); ok {
+		return o, true
+	}
+	switch strings.ToLower(word) {
+	case "todo":
+		return s.first("unstarted", provider.StatusTodo)
+	case "progress":
+		return s.first("started", provider.StatusProgress)
+	case "review":
+		return s.first("", provider.StatusReview)
+	case "blocked":
+		return s.first("", provider.StatusBlocked)
+	case "done":
+		return s.first("completed", provider.StatusDone)
+	}
+	return provider.StatusOption{}, false
+}
+
+// first gives the first status of the tracker group, else of the category.
+func (s Snap) first(group string, category provider.StatusCategory) (provider.StatusOption, bool) {
+	n := slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return group != "" && o.Group == group })
+	if n < 0 {
+		n = slices.IndexFunc(s.StatusOptions, func(o provider.StatusOption) bool { return s.category(o) == category })
+	}
+	if n < 0 {
+		return provider.StatusOption{}, false
+	}
+	return s.StatusOptions[n], true
+}
+
+// ref gives the ref of an item of the project, also of one that is only in the index. Such an item has no URL of its
+// own: the tracker writes by id.
+func (s Snap) ref(id, url string) wire.ItemRef {
+	if i, ok := s.item(id); ok {
+		return i.Ref(s.Summary.Ref)
+	}
+	ref := wire.ItemRef{Project: s.Summary.Ref, ID: id, URL: url}
+	if n := slices.IndexFunc(s.Index, func(i provider.ItemStub) bool { return i.ID == id }); n >= 0 {
+		ref.Key = s.Index[n].Key
+	}
+	return ref
+}
+
+// openDescendants gives the ids of the open sub-items at all levels, a parent before its sub-items.
+func (s Snap) openDescendants(id string) []string {
+	type kid struct{ id, status string }
+	kids, seen := map[string][]kid{}, map[string]bool{}
+	add := func(id, parent, status string) {
+		if !seen[id] && parent != "" {
+			kids[parent] = append(kids[parent], kid{id, status})
+		}
+		seen[id] = true
+	}
+	for _, i := range s.Items {
+		add(i.ID, i.ParentID, i.StatusOptionID)
+	}
+	for _, i := range s.Index {
+		add(i.ID, i.ParentID, i.StateID)
+	}
+	var out []string
+	visited := map[string]bool{id: true}
+	var walk func(string)
+	walk = func(parent string) {
+		for _, k := range kids[parent] {
+			if visited[k.id] { // bad data can hold a cycle
+				continue
+			}
+			visited[k.id] = true
+			if !s.Closed(k.status) {
+				out = append(out, k.id)
+			}
+			walk(k.id)
+		}
+	}
+	walk(id)
+	return out
+}
+
+// CloseRefusal tells why the status must not go on the item: it closes a parent with open sub-items. "" permits it.
+func (s Snap) CloseRefusal(id, statusID string) string {
+	n := len(s.openDescendants(id))
+	if n == 0 || !s.Closed(statusID) {
+		return ""
+	}
+	item, _ := s.item(id)
+	if n == 1 {
+		return item.Key + " has 1 open sub-item. Close it first."
+	}
+	return fmt.Sprintf("%s has %d open sub-items. Close them first.", item.Key, n)
 }
 
 // finished tells that the item is closed, and all its sub-items at all levels are closed. below is openBelow.
