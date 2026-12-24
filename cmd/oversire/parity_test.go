@@ -42,12 +42,6 @@ var builtIDs = map[string]string{
 	"item.reopen":    `"item." + sub`,
 	"vendor.install": `"vendor." + sub`,
 	"vendor.remove":  `"vendor." + sub`,
-
-	// The agent and account actions run through the daemon routes. The CLI has no literal of their ids.
-	"agent.list": `GET /v1/agents`, "agent.get": `GET /v1/agents/{name}`, "agent.save": `PUT /v1/agents/{name}`, "agent.remove": `DELETE /v1/agents/{name}`,
-	"agent.test": `POST /v1/agents/{name}/test`, "account.list": `GET /v1/agent-accounts`, "account.get": `GET /v1/agent-accounts/{id}`,
-	"account.save": `PUT /v1/agent-accounts/{id}`, "account.remove": `DELETE /v1/agent-accounts/{id}`, "account.check": `POST /v1/agent-accounts/{id}/check`,
-	"account.importScan": `POST /v1/agent-accounts/import (dry run)`, "account.import": `POST /v1/agent-accounts/import`,
 }
 
 func put[V any](t map[string]V, table, key string, v V) {
