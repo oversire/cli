@@ -6,19 +6,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 func init() {
-	coverAction("cloud.status", "cloud status")
-	coverAction("cloud.login", "cloud login")
-	coverAction("cloud.logout", "cloud logout")
-	coverAction("cloud.setEnabled", "cloud on")
+	internalRoute("PUT /v1/cloud/account", "hand-over of the app")
 }
 
 const loginAnswer = `{"url":"https://c.example","device":"0A1B2C3D4E5F6071","role":"client"}`
@@ -246,5 +254,147 @@ func TestCloudStatus(t *testing.T) {
 		if _, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 {
 			t.Errorf("%v: %v", argv, err)
 		}
+	}
+}
+
+// testAccount is a sign-in that the app gave: the hub, the device A and its token.
+func testAccount(t *testing.T, hubURL string, client *http.Client) *hub.Account {
+	t.Helper()
+	dir := t.TempDir()
+	rows, err := events.Open(filepath.Join(dir, "events.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rows.Close() })
+	account, err := hub.NewAccount(hub.AccountOptions{
+		Path:  filepath.Join(dir, "cloud.json"),
+		Vault: agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),
+		HTTP:  client, Name: "mbp", Human: "me@example.com", Home: func() (bool, string) { return true, "mbp" },
+		Tracks: func() ([]string, []string) { return nil, nil }, Status: func() hub.Live { return hub.Live{State: "live"} },
+		Rows: rows, Now: time.Now, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans, err := account.Take(context.Background(), wire.CloudHandover{Hub: hubURL, Device: "A", Token: "account-token", On: true}); err != nil || !ans.Taken {
+		t.Fatal(ans, err)
+	}
+	return account
+}
+
+// The commands run the actions of the home daemon, with no app.
+func TestCloudCommandsOfTheDaemon(t *testing.T) {
+	cloud := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/whoami":
+			fmt.Fprint(w, `{"deviceId":"A"}`)
+		case "/v1/pairing":
+			fmt.Fprint(w, `{"code":"RUNNER99"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(cloud.Close)
+	var paired map[string]string
+	runnerHub := fakePair(t, "runner", &paired)
+	c, out, _ := testCLI(t, "ABCD-EFGH\n")
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
+	acts.Add(testAccount(t, cloud.URL, cloud.Client()).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	agent := map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"}
+	for _, tc := range []struct {
+		args []string
+		env  map[string]string
+		want string // in the output, else in the error
+	}{
+		{args: []string{"cloud", "status"}, want: "State      live"},
+		{args: []string{"cloud", "status", "--json"}, want: `"signedIn": true`},
+		{args: []string{"cloud", "off"}, want: "Live updates are off."},
+		{args: []string{"cloud", "on"}, want: "Live updates are on."},
+		{args: []string{"cloud", "login", "--url", cloud.URL}, want: "connected to the cloud at " + cloud.URL + " already"},
+		{args: []string{"hub", "pair", "--account"}, env: agent, want: "An agent cannot run cloud.runnerCode."},
+		{args: []string{"hub", "pair", "--account", "--hub", runnerHub.URL, "--name", "mini"}, want: "Paired as mini (device DEV1)."},
+		{args: []string{"cloud", "logout"}, want: "Disconnected from the cloud. This Mac polls."},
+	} {
+		out.Reset()
+		agentEnv(c, tc.env)
+		got := ""
+		if err := c.dispatch(context.Background(), tc.args); err != nil {
+			got = err.Error()
+		}
+		if got += out.String(); !strings.Contains(got, tc.want) {
+			t.Errorf("%v: %q lacks %q", tc.args, got, tc.want)
+		}
+	}
+	if paired["code"] != "runner99" || app.count() != 0 {
+		t.Error(paired, app.count())
+	}
+}
+
+// The hints use the sign-in of the account first, then the pairing of the config.
+func TestHintsAccountBeforePairing(t *testing.T) {
+	hits := make(chan string, 100)
+	hit := func(name string) {
+		select {
+		case hits <- name:
+		default:
+		}
+	}
+	// The account hub is https, so a plain listener sees each dial.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			hit("account")
+			conn.Close()
+		}
+	}()
+	pairing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit("pairing")
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(pairing.Close)
+	c, _, _ := testCLI(t, "")
+	c.log = slog.New(slog.DiscardHandler)
+	if err := c.paths.SaveConfig(config.Config{Hub: pairing.URL, Device: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.secrets.Set(context.Background(), "P", "pairing-token"); err != nil {
+		t.Fatal(err)
+	}
+	account := testAccount(t, "https://"+ln.Addr().String(), http.DefaultClient)
+	hints := &homeHints{c: c, account: account, home: func() bool { return true }, changed: func() {}, kick: make(chan struct{}, 1)}
+	account.Watch(hints.restart)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = hints.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	next := func() string {
+		select {
+		case name := <-hits:
+			return name
+		case <-time.After(5 * time.Second):
+			return "nothing"
+		}
+	}
+	if got := next(); got != "account" {
+		t.Fatal(got)
+	}
+	if err := account.Logout(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	got := next()
+	for got == "account" {
+		got = next()
+	}
+	if got != "pairing" {
+		t.Fatal(got)
 	}
 }

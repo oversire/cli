@@ -247,8 +247,8 @@ Usage:
                                                        set a secret; the value comes on stdin (a person only)
   oversire agent secret rm KEY (--agent A [--scope S]|--account ID)
                                                        remove a secret (a person only)
-  oversire cloud login [--url URL] [--open]            connect this Mac to the cloud; the pairing code comes on stdin (person only)
-  oversire cloud logout                                delete the device token of this Mac (person only)
+  oversire cloud login [--url URL] [--open]            connect the home machine to the cloud; the code comes on stdin (person only)
+  oversire cloud logout                                delete the device token of the home machine (person only)
   oversire cloud on|off                                turn the live updates on or off (person only)
   oversire approvals show [--local] [--json]           show the auto-approve and Keep going settings
   oversire approvals set auto on|off                   turn auto-approve on or off

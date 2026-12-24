@@ -523,7 +523,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		_, catalog := feed.Catalog()
 		return settings && catalog
 	}
-	cloudHints := &homeHints{c: c,
+	cloudHints := &homeHints{c: c, kick: make(chan struct{}, 1),
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
 		got:     func(e []wire.ProviderEvent) { poller.Hint(e) },
 		changed: func() { poller.PlanChanged() },
@@ -541,6 +541,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) { keepers.Observe(repo, runs, open) },
 		Tried:   feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
+	if err := c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+		home: func() (bool, string) {
+			if isHome() {
+				return true, store.Self().Machine
+			}
+			_, home := store.Info()
+			return false, home
+		},
+		plan: plan, accounts: func() []wire.VendorAccountState { return poller.Accounts() },
+		hints: cloudHints, acts: acts, srv: srv}); err != nil {
+		return nil, err
+	}
 	planChanged := make(chan struct{}, 1)
 	handover = poll.NewHandover(poll.HandoverConfig{
 		Lease:    func() (wire.Lease, bool) { return leases.Last(mirror.LeaseAutomations) },

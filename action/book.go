@@ -70,6 +70,14 @@ type Call struct {
 	Args json.RawMessage
 }
 
+// AtHome refuses a click on a client Mac. home is the home machine.
+func (c Call) AtHome(home string) error {
+	if c.Door == DoorApp && c.Who.Machine != home {
+		return NotAllowed("This Mac is a client. Run it on the home Mac %s.", home)
+	}
+	return nil
+}
+
 // Decode reads the args into v. Args that do not decode give notAllowed.
 func (c Call) Decode(v any) error {
 	if len(c.Args) > 0 && json.Unmarshal(c.Args, v) != nil {

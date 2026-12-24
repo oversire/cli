@@ -60,6 +60,28 @@
       },
       "required": ["deviceId"],
       "additionalProperties": false
+    },
+    "CloudHandover": {
+      "description": "The sign-in that the app gives to the home daemon (PUT /v1/cloud/account). The token is a secret: no log and no answer holds it.",
+      "type": "object",
+      "properties": {
+        "hub": { "type": "string", "minLength": 1 },
+        "device": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 },
+        "on": { "type": "boolean" }
+      },
+      "required": ["hub", "device", "token", "on"],
+      "additionalProperties": false
+    },
+    "CloudHandoverAnswer": {
+      "description": "The answer to PUT /v1/cloud/account. taken: the daemon keeps the sign-in now. signedOut: a person signed this device out on the daemon, so the app turns its live updates off.",
+      "type": "object",
+      "properties": {
+        "taken": { "type": "boolean" },
+        "signedOut": { "type": "boolean" }
+      },
+      "required": ["taken", "signedOut"],
+      "additionalProperties": false
     }
   },
   "type": "object",
