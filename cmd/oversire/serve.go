@@ -84,6 +84,7 @@ import (
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
+	webui "github.com/oversire/cli/web"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -857,6 +858,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
+	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist()))
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	members.Local = acts

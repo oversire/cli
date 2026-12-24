@@ -15,12 +15,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	webui "github.com/oversire/cli/web"
 	"github.com/oversire/cli/wire"
 )
 
@@ -861,5 +863,50 @@ func TestSessionListLowersLimitedForOldReaders(t *testing.T) {
 	}
 	if code, _ := call(t, "GET", f.loop.URL+"/v1/sessions/s1?schema=9", ""); code != 400 {
 		t.Fatalf("single schema 9: %d", code)
+	}
+}
+
+func TestWebMount(t *testing.T) {
+	f := newFixture(t, true)
+	port := strconv.Itoa(f.s.port)
+	f.s.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(fstest.MapFS{"index.html": {Data: []byte("app")}}))
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(url string, header ...string) int {
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i+1 < len(header); i += 2 {
+			if header[i] == "Host" {
+				req.Host = header[i+1]
+			} else {
+				req.Header.Set(header[i], header[i+1])
+			}
+		}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, c := range []struct {
+		name, url string
+		header    []string
+		want      int
+	}{
+		{"root on loopback, no credential", f.loop.URL + "/", nil, 302},
+		{"app on loopback", f.loop.URL + "/ui/", nil, 200},
+		{"root on the tailnet, no credential", f.net.URL + "/", nil, 302},
+		{"app on the tailnet", f.net.URL + "/ui/work", nil, 200},
+		{"a link from another site", f.loop.URL + "/", []string{"Sec-Fetch-Site", "cross-site"}, 302},
+		{"/v1 from the app page", f.loop.URL + "/v1/health", []string{"Sec-Fetch-Site", "same-origin"}, 403},
+		{"/{$} relaxes no other path", f.loop.URL + "/v1/health", []string{"Origin", "http://127.0.0.1:" + port}, 403},
+		{"/v1 on the tailnet", f.net.URL + "/v1/health", nil, 401},
+		{"a foreign host", f.loop.URL + "/ui/", []string{"Host", "evil.example:" + port}, 403},
+	} {
+		if got := get(c.url, c.header...); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }

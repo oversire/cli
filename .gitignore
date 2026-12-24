@@ -1,4 +1,7 @@
-dist/
+/dist/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/node_modules/
 /oversire
 /oversire.exe
 /cmd/oversire/oversire
