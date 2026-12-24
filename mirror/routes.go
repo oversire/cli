@@ -40,19 +40,21 @@ type Routes struct {
 	online func(Source) bool
 	// appReads is false while the daemon writes the docs of DaemonKind.
 	appReads func() bool
-	notify   func(msg any)
+	// owns is true while the daemon runs the actions of the source app.
+	owns   func() bool
+	notify func(msg any)
 }
 
 // NewRoutes makes the mirror routes. self gives this machine, for a loopback caller. online tells if a WebSocket client
 // of the source is connected. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(s *Store, g Group, h Holder, self func() wire.GroupMember, online func(Source) bool, appReads func() bool, notify func(msg any)) *Routes {
+func NewRoutes(s *Store, g Group, h Holder, self func() wire.GroupMember, online func(Source) bool, appReads, owns func() bool, notify func(msg any)) *Routes {
 	if online == nil {
 		online = func(Source) bool { return false }
 	}
 	if notify == nil {
 		notify = func(any) {}
 	}
-	return &Routes{store: s, group: g, holder: h, self: self, online: online, appReads: appReads, notify: notify}
+	return &Routes{store: s, group: g, holder: h, self: self, online: online, appReads: appReads, owns: owns, notify: notify}
 }
 
 type notHome struct {
@@ -114,9 +116,18 @@ func (r *Routes) seen(req *http.Request, head int64) {
 	r.store.Seen(wire.MirrorReader{Machine: c.Machine, Name: c.Name, Device: c.Device, Head: head})
 }
 
+// withOnline tells if a source can run a click. The daemon is the source while it owns the actions.
 func (r *Routes) withOnline(h wire.MirrorHead) wire.MirrorHead {
 	if src, ok := r.store.Source(); ok {
 		h.SourceOnline = r.online(src)
+	}
+	if !r.owns() {
+		return h
+	}
+	h.SourceOnline = true
+	if h.Source == "" {
+		me := r.self().Machine
+		h.Source, h.SourceName, h.SourceMachine = me, me, me
 	}
 	return h
 }

@@ -22,6 +22,7 @@ import (
 	artifacts "github.com/trebi-ai/trebi-artifacts"
 
 	"github.com/oversire/cli/accountimport"
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
@@ -199,6 +200,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var vendorAccounts *vendors.Accounts
 	var handover *poll.Handover
 	var poller *poll.Poller
+	var keeper *lease.Keeper
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if vendorAccounts != nil {
 			go vendorAccounts.GroupChanged() // the group store holds its lock here, and GroupChanged reads it
@@ -206,11 +208,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
+		if keeper != nil {
+			keeper.Wake()
+		}
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
 		}
 	})
 	store.Log = c.log
+	isHome := func() bool {
+		id, home := store.Info()
+		return id == "" || home == store.Self().Machine
+	}
 	if err := store.Load(); err != nil {
 		return nil, err
 	}
@@ -317,17 +326,25 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
 	runner.WithEnv(secretEnv)
+	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	mirrors.Log = c.log
+	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
+	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
+	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
+		Home: func() string { _, home := store.Info(); return home },
+		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
+		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
+	// First: an old home without the state stops a move.
+	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
 	syncer.WithHomeTaker(storeRoutes)
 	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
 		WithMachine(cfg.Machine(), capt.Human())
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
-	mirrors, err := mirror.Open(filepath.Join(data, "mirror.db"), time.Now)
-	if err != nil {
-		return nil, err
-	}
-	mirrors.Log = c.log
 	syncer.WithHomeTaker(mirrors)
 	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
 	if err != nil {
@@ -385,7 +402,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status()}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureAppCalls, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -419,12 +436,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(usageCapture.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
-	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
 	leases.OnChange = func(l wire.Lease) {
+		keeper.Changed(l)
 		handover.Wake()
 		srv.Notify(false, map[string]any{"type": "lease", "lease": l})
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
+	srv.Handle(keeper.Routes(store)...)
 	srv.Handle(asks.Routes()...)
 	srv.Handle(kg.Routes()...)
 	srv.Handle(res.Routes()...)
@@ -439,6 +457,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	appCalls.Home = appcall.NewForward(store, &http.Client{Transport: homeTransport})
+	appCalls.Hint = keeper.Hint
+	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
+	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
+		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
+	srv.Handle(acts.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
@@ -449,10 +472,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			handover.Wake()
 		},
 		AppHere: func() bool { return appOpener.State().CanOpen },
-		Home: func() bool {
-			id, home := store.Info()
-			return id == "" || home == store.Self().Machine
-		},
+		Home:    isHome,
 	})
 	if err != nil {
 		return nil, err
@@ -564,7 +584,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(poll.NewRoutes(poller, handover, ciFwd).Routes()...)
 	srv.Handle(mirror.NewRoutes(mirrors, store, leases, store.Self, func(src mirror.Source) bool {
 		return srv.HasCaller(src.Match)
-	}, handover.AppReads, func(m any) {
+	}, handover.AppReads, keeper.Owns, func(m any) {
 		feedChanged(m)
 		// A new settings or catalog doc changes the plan.
 		poller.PlanChanged()
@@ -575,6 +595,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 	}).Routes()...)
 	appCalls.Local = localCallers{
+		acts,
 		vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
 			Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
 			Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log}),
@@ -635,6 +656,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
+	members.Local = acts
 	srv.Handle(members.Routes()...)
 	opener := link.NewOpener(srv, link.NewBook(time.Now), tailnet, store, capt, time.Now)
 	opener.Log = c.log
@@ -855,7 +877,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run}
+		paceBook.Run, handover.Run, keeper.Run}
 	tasks = append(tasks, paceGate.Run, paceWake.Run)
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })

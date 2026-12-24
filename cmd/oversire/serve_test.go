@@ -112,9 +112,25 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs, wire.FeatureActions} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
+		}
+	}
+	// Each action of the table has its command: the parity check of the ids that left the app.
+	ar, err := http.Get(base + "/v1/actions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions wire.ActionsPage
+	err = json.NewDecoder(ar.Body).Decode(&actions)
+	ar.Body.Close()
+	if ar.StatusCode != http.StatusOK || err != nil || actions.Actions == nil {
+		t.Fatalf("actions gave %d %v", ar.StatusCode, err)
+	}
+	for _, a := range actions.Actions {
+		if a.Command != "" && !usageCovers(a.Command) {
+			t.Errorf("%s: %q is not in the usage text", a.ID, a.Command)
 		}
 	}
 	if info.Listen.Web != base {

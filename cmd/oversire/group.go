@@ -31,6 +31,7 @@ const groupUsage = `Usage:
   oversire group remove <machine|deviceId>   remove a machine, an app or a CLI
   oversire group home <machine>              move home to a member
   oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
+  oversire group take-state [--yes]          give the state to the daemon of the home, with no new app
   oversire group rotate                      make a new group secret
   oversire group peers [--json]              list the daemons that answer on the tailnet
   oversire group ask <host>                  ask the member at host to add this machine
@@ -151,6 +152,8 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s. The request is open until %s.\nA member runs: oversire group approve %s\nThis machine joins the group at the approval. Run oversire group show to see it.\n",
 			p.Request, rest[0], p.Confirm, p.ExpiresAt.Local().Format(time.TimeOnly), p.Request)
 		return nil
+	case "take-state":
+		return c.groupTakeState(ctx, d, rest)
 	case "rotate":
 		if err := need(0, "rotate"); err != nil {
 			return err
@@ -162,6 +165,30 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// groupTakeState is for a home whose app cannot run the new version. The daemon refuses an agent.
+func (c *cli) groupTakeState(ctx context.Context, d daemonClient, args []string) error {
+	fs := flag.NewFlagSet("group take-state", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "ask nothing")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New("usage: oversire group take-state [--yes]")}
+	}
+	if !*yes {
+		fmt.Fprint(c.out, "The daemon uses its own copy of the state. Changes that only the app has come later, when you open it.\nContinue? [y/N] ")
+		line, err := bufio.NewReader(c.in).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if typed := strings.ToLower(strings.TrimSpace(line)); typed != "y" && typed != "yes" {
+			return &exitError{1, errors.New("Stopped: the daemon does not take the state.")}
+		}
+	}
+	if err := d.withAgent(agentOf(c.env, "", "")).call(ctx, http.MethodPost, "/v1/state-owner", struct{}{}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, "The daemon has the state.")
+	return nil
 }
 
 // groupPeers lists the daemons of the tailnet. The address is the host for `group ask` and `join`.
@@ -396,6 +423,7 @@ const groupHelp = `  oversire group show [--json]                         show t
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
   oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
+  oversire group take-state [--yes]                    give the state to the daemon of the home, with no new app
   oversire group peers [--json] | ask <host>           list the daemons of the tailnet, or ask a member to add this machine
 `
 

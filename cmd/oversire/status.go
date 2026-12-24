@@ -19,19 +19,20 @@ import (
 )
 
 type statusReport struct {
-	Version   string         `json:"version"`
-	Roles     []string       `json:"roles"`
-	Paired    bool           `json:"paired"`
-	Device    string         `json:"device"`
-	Hub       string         `json:"hub"`
-	Connected bool           `json:"connected"`
-	Since     *time.Time     `json:"since"`
-	LastError string         `json:"lastError"`
-	Service   service.Status `json:"service"`
-	Runtimes  []string       `json:"runtimes"`
-	Serve     serveStatus    `json:"serve"`
-	Health    *healthStatus  `json:"health,omitempty"`
-	Client    *statusClient  `json:"client,omitempty"`
+	Version    string           `json:"version"`
+	Roles      []string         `json:"roles"`
+	Paired     bool             `json:"paired"`
+	Device     string           `json:"device"`
+	Hub        string           `json:"hub"`
+	Connected  bool             `json:"connected"`
+	Since      *time.Time       `json:"since"`
+	LastError  string           `json:"lastError"`
+	Service    service.Status   `json:"service"`
+	Runtimes   []string         `json:"runtimes"`
+	Serve      serveStatus      `json:"serve"`
+	Health     *healthStatus    `json:"health,omitempty"`
+	Client     *statusClient    `json:"client,omitempty"`
+	StateOwner *wire.StateOwner `json:"stateOwner,omitempty"`
 }
 
 // statusClient is the client link of this CLI (see client.go).
@@ -114,6 +115,11 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if st.Connected && st.Device == cfg.Device && (r.Service.Running || !r.Service.Installed) {
 		r.Connected, r.Since = true, st.Since
 	}
+	// Only the home answers.
+	var owner wire.StateOwner
+	if cfg.Has(config.RoleServe) && getLocal(ctx, cfg, "/v1/state-owner", &owner) {
+		r.StateOwner = &owner
+	}
 	if l, ok, _ := c.loadClientLink(); ok {
 		r.Client = &statusClient{Target: l.Target, Device: l.Device}
 	}
@@ -152,6 +158,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	if r.Serve.Group != "" {
 		fmt.Fprintf(c.out, "group:     %s (home %s)\n", r.Serve.Group, r.Serve.Home)
+	}
+	if r.StateOwner != nil && r.StateOwner.Text != "" {
+		fmt.Fprintln(c.out, r.StateOwner.Text)
 	}
 	if r.Client != nil {
 		fmt.Fprintf(c.out, "client:    %s (device %s)\n", r.Client.Target, r.Client.Device)
