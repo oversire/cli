@@ -21,16 +21,14 @@ const alertsUsage = `usage:
   oversire alerts channel test <id> | --kind discord          (with no id, reads the URL from stdin)
   oversire alerts channel remove <id>
   oversire alerts history [--days N] [--json]
-The app on this Mac runs the command and calls the cloud. Cloud alerts are in the paid plans.
-The webhook URL is a secret: give it on stdin, never in the command line. set and channel are for a human only.
+The home machine runs each command and calls the cloud. Cloud alerts are in the paid plans.
+The webhook URL is a secret: give it on stdin, never in the command line. channel is for a human only.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const (
 	msgAlertsURLArg   = "Do not put the URL in the command line. Give it on stdin."
 	msgAlertsURLStdin = "Give the webhook URL on stdin, for example: pbpaste | oversire alerts channel add --kind discord --name NAME"
 )
-
-var alertRequests = []wire.AlertRequest{wire.AlertPermission, wire.AlertQuestion, wire.AlertPlan, wire.AlertTurnQuestion, wire.AlertVerifyQueue}
 
 // alerts runs `oversire alerts <show|set|channel|history>`.
 func (c *cli) alerts(ctx context.Context, args []string) error {
@@ -122,7 +120,7 @@ func parseRequests(s string) ([]string, error) {
 		if p == "" {
 			continue
 		}
-		if !slices.Contains(alertRequests, wire.AlertRequest(p)) {
+		if !slices.Contains(wire.AlertRequests, wire.AlertRequest(p)) {
 			return nil, fmt.Errorf("unknown request %q: use permission, question, plan, turnQuestion or verifyQueue", p)
 		}
 		if !slices.Contains(out, p) {
@@ -254,7 +252,7 @@ func (c *cli) printAlerts(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	s := d.Settings
@@ -297,7 +295,7 @@ func (c *cli) printAlerts(data json.RawMessage) error {
 func (c *cli) printAlertChannel(data json.RawMessage) error {
 	var ch alertChannel
 	if err := json.Unmarshal(data, &ch); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	fmt.Fprintf(c.out, "ID: %s\nTarget: %s\n", ch.ID, ch.Target)
 	return nil
@@ -307,7 +305,7 @@ func (c *cli) printAlertChannel(data json.RawMessage) error {
 func (c *cli) printAlertTest(data json.RawMessage) error {
 	var r struct{ Status int }
 	if err := json.Unmarshal(data, &r); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if r.Status != 0 {
 		fmt.Fprintf(c.out, "HTTP status: %d\n", r.Status)
@@ -326,7 +324,7 @@ func (c *cli) printAlertHistory(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(p.Rows) == 0 {
 		return nil
@@ -354,7 +352,7 @@ func (c *cli) printAlertHistory(data json.RawMessage) error {
 }
 
 const alertsHelp = `  oversire alerts show [--json]                        show the cloud alert settings, the channels and the status
-  oversire alerts set [--on|--off] [--after MIN] [--for R,R] [--text on|off]   change the cloud alerts (a human only)
+  oversire alerts set [--on|--off] [--after MIN] [--for R,R] [--text on|off]   change the cloud alerts
   oversire alerts channel add --kind K --name NAME     add an alert channel; the webhook URL comes on stdin
   oversire alerts channel test <id> | --kind K         send a test message; with --kind the URL comes on stdin
   oversire alerts channel remove <id>                  remove an alert channel

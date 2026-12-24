@@ -19,7 +19,7 @@ type API struct {
 	HTTP       *http.Client
 }
 
-// StatusError is an answer of the hub that is not 200. Text is the body. It never holds the token.
+// StatusError is an answer of the hub that is not 2xx. Text is the body. It never holds the token.
 type StatusError struct {
 	Code int
 	Text string
@@ -54,7 +54,7 @@ func (a *API) Do(ctx context.Context, method, path string, in, out any) error {
 		return fmt.Errorf("The hub %s is not reachable: %w", a.Hub, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		text := strings.TrimSpace(string(data))
 		if a.Token != "" {

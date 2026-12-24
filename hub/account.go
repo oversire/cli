@@ -287,7 +287,7 @@ func (a *Account) Login(ctx context.Context, rawURL, credential string, who serv
 	}
 	a.notify()
 	name := accountName(hub)
-	a.row(ctx, who, "account", wire.KindAccountChanged, "Cloud account "+name+" logged in", map[string]any{
+	a.Row(ctx, who, "account", wire.KindAccountChanged, "Cloud account "+name+" logged in", map[string]any{
 		"scope": "cloud", "account": name, "provider": "cloud", "action": "loggedIn", "secret": true, "device": me.DeviceID})
 	return wire.CloudLoginResult{URL: hub, Device: me.DeviceID, Role: me.Role}, nil
 }
@@ -345,7 +345,7 @@ func (a *Account) Logout(ctx context.Context, who server.Who) error {
 	a.o.Vault.Delete(ctx, f.Device)
 	a.notify()
 	name := accountName(f.Hub)
-	a.row(ctx, who, "account-rm", wire.KindAccountRemoved, "Cloud account "+name+" logged out", map[string]any{
+	a.Row(ctx, who, "account-rm", wire.KindAccountRemoved, "Cloud account "+name+" logged out", map[string]any{
 		"scope": "cloud", "account": name, "provider": "cloud", "device": f.Device})
 	return nil
 }
@@ -370,7 +370,7 @@ func (a *Account) SetEnabled(on bool, who server.Who) (changed bool, err error) 
 		return false, errors.New("The daemon did not save the setting.")
 	}
 	a.notify()
-	a.row(context.Background(), who, "settings", wire.KindSettingsChanged, "Cloud settings changed from "+a.o.Name, map[string]any{
+	a.Row(context.Background(), who, "settings", wire.KindSettingsChanged, "Cloud settings changed from "+a.o.Name, map[string]any{
 		"section": "cloud", "keys": []string{"enabled"}, "from": a.o.Name})
 	return true, nil
 }
@@ -413,8 +413,8 @@ func (a *Account) Take(ctx context.Context, h wire.CloudHandover) (wire.CloudHan
 	return ans, nil
 }
 
-// row writes the event of a change. The ids are those of the app.
-func (a *Account) row(ctx context.Context, who server.Who, verb, kind, summary string, payload map[string]any) {
+// Row writes the event of a change of the cloud account or of what it holds. The ids are those of the app.
+func (a *Account) Row(ctx context.Context, who server.Who, verb, kind, summary string, payload map[string]any) {
 	at := a.o.Now()
 	data, _ := json.Marshal(payload)
 	_, err := a.o.Rows.Append(context.WithoutCancel(ctx), []wire.EventDraft{{
