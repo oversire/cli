@@ -1,6 +1,7 @@
 package vendors
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -141,6 +142,12 @@ func (d *Desk) Accounts() []wire.AccountID {
 		}
 	}
 	return out
+}
+
+// Name gives the name of a vendor, for example Big Timer, else its id.
+func (d *Desk) Name(vendor string) string {
+	desc, _ := d.o.Providers.Descriptor(vendor)
+	return cmp.Or(desc.Name, vendor)
 }
 
 // Layer gives the layer of the vendor of an account.

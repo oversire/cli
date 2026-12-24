@@ -33,6 +33,8 @@ type IntakeTriager interface {
 	IntakeDetail(ctx context.Context, p wire.ProjectRef, i IntakeItem) (IntakeDetail, error)
 	// IntakeDetails: work item id → detail of each pending item, in one listing. It can leave out an item.
 	IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[string]IntakeDetail, error)
+	// IntakeNumbers: work item id → the number of its key, for all statuses, in one listing.
+	IntakeNumbers(ctx context.Context, p wire.ProjectRef) (map[string]int, error)
 	IntakeURL(p wire.ProjectRef) string
 	Triage(ctx context.Context, p wire.ProjectRef, i IntakeItem, a IntakeAction) error // release 2
 }

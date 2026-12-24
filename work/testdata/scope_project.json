@@ -1,0 +1,23 @@
+{
+"projects": [
+{
+ "summary": {"ref": {"account": {"provider": "fake-tracker", "id": "w"}, "id": "oversire"}, "identifier": "OVERSIRE", "title": "OVERSIRE", "url": "", "closed": false},
+ "statusOptions": [{"id": "todo", "name": "Todo", "color": "", "group": "unstarted"}, {"id": "backlog", "name": "Backlog", "color": "", "group": "backlog"}, {"id": "done", "name": "Done", "color": "", "group": "completed"}],
+ "items": [
+  {"id": "OVERSIRE-1", "key": "OVERSIRE-1", "title": "Item OVERSIRE-1", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "epicId": "e1"},
+  {"id": "OVERSIRE-2", "key": "OVERSIRE-2", "title": "Item OVERSIRE-2", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "epicId": "e1"},
+  {"id": "OVERSIRE-3", "key": "OVERSIRE-3", "title": "Item OVERSIRE-3", "url": "", "statusOptionId": "backlog", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "parentId": "OVERSIRE-2"},
+  {"id": "OVERSIRE-4", "key": "OVERSIRE-4", "title": "Item OVERSIRE-4", "url": "", "statusOptionId": "done", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "parentId": "OVERSIRE-2"},
+  {"id": "OVERSIRE-5", "key": "OVERSIRE-5", "title": "Item OVERSIRE-5", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z"},
+  {"id": "OVERSIRE-6", "key": "OVERSIRE-6", "title": "Item OVERSIRE-6", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "parentId": "OVERSIRE-5"},
+  {"id": "OVERSIRE-7", "key": "OVERSIRE-7", "title": "Item OVERSIRE-7", "url": "", "statusOptionId": "backlog", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "parentId": "OVERSIRE-6"},
+  {"id": "OVERSIRE-8", "key": "OVERSIRE-8", "title": "Item OVERSIRE-8", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z", "parentId": "OVERSIRE-6"},
+  {"id": "OVERSIRE-9", "key": "OVERSIRE-9", "title": "Item OVERSIRE-9", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-12-24T12:00:00Z"}
+ ],
+ "epics": [
+  {"id": "e1", "title": "Run scope", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "w"}, "id": "oversire"}}
+ ]
+}
+],
+"blockedBy": {"OVERSIRE-3": ["OVERSIRE-7"], "OVERSIRE-7": ["OVERSIRE-1", "OVERSIRE-8"]}
+}

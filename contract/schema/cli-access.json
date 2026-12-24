@@ -42,11 +42,6 @@
   "actions": [
     {
       "cli": "allowed",
-      "id": "activity.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "app.loginItem",
       "kind": "read",
       "thisMac": true
@@ -228,28 +223,8 @@
     },
     {
       "cli": "allowed",
-      "id": "epic.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.plan",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "epic.removeItems",
       "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.scope",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.show",
-      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -322,11 +297,6 @@
     },
     {
       "cli": "allowed",
-      "id": "intake.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "intake.merge",
       "kind": "change"
     },
@@ -387,33 +357,13 @@
     },
     {
       "cli": "allowed",
-      "id": "item.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "item.history",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "item.link",
       "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "item.list",
-      "kind": "read"
     },
     {
       "cli": "humanOnly",
       "id": "item.markRead",
       "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "item.markdown",
-      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -583,21 +533,6 @@
     },
     {
       "cli": "allowed",
-      "id": "project.labels",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.northStar",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.people",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "project.refresh",
       "kind": "change"
     },
@@ -615,11 +550,6 @@
       "cli": "allowed",
       "id": "project.setRunbooks",
       "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.statuses",
-      "kind": "read"
     },
     {
       "cli": "allowed",

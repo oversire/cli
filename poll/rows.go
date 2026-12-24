@@ -2,8 +2,6 @@ package poll
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -346,15 +344,6 @@ func TrackerRows(c RowContext, changes []ItemDiff, old *TrackerRead, new Tracker
 	return out
 }
 
-// epicKey is the item of the rows of an epic, as Epic.eventKey of the app.
-func epicKey(e provider.Epic) string {
-	if e.Key != "" {
-		return strings.ToUpper(e.Key)
-	}
-	sum := sha256.Sum256([]byte(e.Project.Account.ID + "/" + e.Project.ID + e.ID))
-	return "EPIC-" + strings.ToUpper(hex.EncodeToString(sum[:])[:12])
-}
-
 func epicByID(list []provider.Epic, id string) (provider.Epic, bool) {
 	i := slices.IndexFunc(list, func(e provider.Epic) bool { return e.ID == id })
 	if i < 0 {
@@ -441,7 +430,7 @@ func EpicRows(c RowContext, old *TrackerRead, new TrackerRead, marks []wire.Vend
 	for _, e := range new.Epics {
 		p := func() payload { return payload{"epic": e.ID, "title": e.Title} }
 		epic := func(kind, suffix string, at time.Time, summary string, p payload) {
-			add(kind, "epic-"+e.ID+":"+suffix, at, epicKey(e), "", "epic", e.ID, summary, p)
+			add(kind, "epic-"+e.ID+":"+suffix, at, e.EventKey(), "", "epic", e.ID, summary, p)
 		}
 		was, known := epicByID(old.Epics, e.ID)
 		if !known {
@@ -510,7 +499,7 @@ func EpicRows(c RowContext, old *TrackerRead, new TrackerRead, marks []wire.Vend
 			}
 			parent := ""
 			if e.ID != "" {
-				parent = epicKey(e)
+				parent = e.EventKey()
 			}
 			add("epic.item_removed", "epic-"+was+":remove:"+id+":"+ms(new.FetchedAt), new.FetchedAt, key, parent, "item", id, "Removed from "+name, p)
 		}
@@ -520,7 +509,7 @@ func EpicRows(c RowContext, old *TrackerRead, new TrackerRead, marks []wire.Vend
 			if was != "" {
 				p["from"] = was
 			}
-			add("epic.item_added", "epic-"+e.ID+":add:"+id+":"+ms(at), at, key, epicKey(e), "item", id, "Added to "+e.Title, p)
+			add("epic.item_added", "epic-"+e.ID+":add:"+id+":"+ms(at), at, key, e.EventKey(), "item", id, "Added to "+e.Title, p)
 		}
 	}
 	return out

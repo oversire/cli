@@ -1,0 +1,275 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/wire"
+)
+
+const (
+	relationsAge   = 24 * time.Hour
+	relationsFirst = 20               // the keys that Load reads at once
+	relationsWait  = 20 * time.Second // Load waits this long for them
+	relationsRetry = 10 * time.Minute // Run does not read a failed key again before this
+	relationsRead  = time.Minute      // the most time of one read
+)
+
+type relationRecord struct {
+	Relations     []wire.ItemRelation `json:"relations"`
+	At            time.Time           `json:"at"`
+	ItemUpdatedAt time.Time           `json:"itemUpdatedAt"`
+}
+
+func (r relationRecord) stale(i provider.Item, now time.Time) bool {
+	return now.Sub(r.At) > relationsAge || i.UpdatedAt.After(r.ItemUpdatedAt)
+}
+
+// Relations keeps which item waits for which. A tracker needs one call for each item, so the records stay on disk.
+// The file is a cache: a lost file only costs new reads.
+type Relations struct {
+	b    *Board
+	path string
+	wake chan struct{}
+
+	mu      sync.Mutex
+	records map[string]relationRecord // by upper-case key
+	failed  map[string]time.Time      // the last failed read of each key
+	reading map[string]chan struct{}  // closed at the end of the read
+	queue   []string                  // the keys that Run reads
+}
+
+func NewRelations(b *Board, path string) *Relations {
+	r := &Relations{b: b, path: path, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
+		failed: map[string]time.Time{}, reading: map[string]chan struct{}{}}
+	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &r.records) != nil {
+		r.records = map[string]relationRecord{}
+	}
+	return r
+}
+
+// Of gives the relations of an item. loaded is false when no read did end yet. An old record counts as loaded.
+func (r *Relations) Of(key string) (list []wire.ItemRelation, loaded bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.records[strings.ToUpper(key)]
+	return rec.Relations, ok
+}
+
+// all gives the relations of each loaded key.
+func (r *Relations) all() map[string][]wire.ItemRelation {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string][]wire.ItemRelation, len(r.records))
+	for k, rec := range r.records {
+		out[k] = rec.Relations
+	}
+	return out
+}
+
+// Load reads the first keys with no record now and waits for them, at most 20 s. The other keys with no record or an
+// old record go to the front of the queue of Run.
+func (r *Relations) Load(ctx context.Context, keys []string) error {
+	items, err := r.b.items()
+	if err != nil {
+		return err
+	}
+	now := r.b.o.Now()
+	var first, later []string
+	r.mu.Lock()
+	seen := map[string]bool{}
+	for _, k := range keys {
+		k = strings.ToUpper(k)
+		i, known := items[k]
+		if !known || seen[k] {
+			continue
+		}
+		seen[k] = true
+		rec, ok := r.records[k]
+		switch {
+		case !ok && len(first) < relationsFirst:
+			first = append(first, k)
+		case !ok || rec.stale(i.Item, now):
+			later = append(later, k)
+		}
+	}
+	r.queue = append(later, slices.DeleteFunc(r.queue, func(k string) bool { return slices.Contains(later, k) })...)
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+	var wg sync.WaitGroup
+	for _, k := range first {
+		// A read that ends after the wait still fills the record.
+		wg.Go(func() { r.read(provider.WithUser(context.WithoutCancel(ctx)), k) })
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(relationsWait):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// Progress counts the keys with a record, and those with no record whose last read failed.
+func (r *Relations) Progress(keys []string) (loaded, total, failed int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := map[string]bool{}
+	for _, k := range keys {
+		k = strings.ToUpper(k)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		total++
+		if _, ok := r.records[k]; ok {
+			loaded++
+		} else if !r.failed[k].IsZero() {
+			failed++
+		}
+	}
+	return loaded, total, failed
+}
+
+// Forget drops the records of the keys, so that the next Load reads them again.
+func (r *Relations) Forget(keys ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, k := range keys {
+		delete(r.records, strings.ToUpper(k))
+		delete(r.failed, strings.ToUpper(k))
+	}
+	r.save()
+}
+
+// Run reads the queued keys, one at a time. At the start and after each change of the projects it queues the open
+// items with no record or an old record. A daemon that is not home reads none.
+func (r *Relations) Run(ctx context.Context) error {
+	r.scan()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-r.b.changed:
+			r.scan()
+			continue
+		default:
+		}
+		r.mu.Lock()
+		key := ""
+		if len(r.queue) > 0 {
+			key, r.queue = r.queue[0], r.queue[1:]
+		}
+		r.mu.Unlock()
+		if key != "" {
+			read, cancel := context.WithTimeout(ctx, relationsRead)
+			r.read(read, key)
+			cancel()
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-r.b.changed:
+			r.scan()
+		case <-r.wake:
+		}
+	}
+}
+
+func (r *Relations) scan() {
+	if r.b.o.Home != nil && !r.b.o.Home() {
+		return
+	}
+	projects, err := r.b.projects()
+	if err != nil {
+		r.b.o.Log.Warn("work: relations", "err", err)
+		return
+	}
+	now := r.b.o.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	queued := map[string]bool{}
+	for _, k := range r.queue {
+		queued[k] = true
+	}
+	for _, s := range projects {
+		below := s.openBelow()
+		for _, i := range s.Items {
+			k := strings.ToUpper(i.Key)
+			rec, ok := r.records[k]
+			if s.finished(i, below) || queued[k] || (ok && !rec.stale(i, now)) || now.Sub(r.failed[k]) < relationsRetry {
+				continue
+			}
+			r.queue = append(r.queue, k)
+		}
+	}
+}
+
+// read reads the relations of one key. Two callers of one key share one read.
+func (r *Relations) read(ctx context.Context, key string) {
+	r.mu.Lock()
+	if done, ok := r.reading[key]; ok {
+		r.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		return
+	}
+	done := make(chan struct{})
+	r.reading[key] = done
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, relationsRead)
+	defer cancel()
+	list, updated, err := r.fetch(ctx, key)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer close(done)
+	delete(r.reading, key)
+	if err != nil {
+		r.failed[key] = r.b.o.Now()
+		r.b.o.Log.Debug("work: relations", "key", key, "err", err)
+		return
+	}
+	delete(r.failed, key)
+	r.records[key] = relationRecord{Relations: list, At: r.b.o.Now(), ItemUpdatedAt: updated}
+	r.save()
+}
+
+// fetch also gives the change time of the item at the start of the read.
+func (r *Relations) fetch(ctx context.Context, key string) ([]wire.ItemRelation, time.Time, error) {
+	it, err := r.b.Item(key)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	t, err := r.b.Tracker(ctx, it.Project.Summary.Ref.Account)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	rm, ok := t.(provider.RelationManager)
+	if !ok {
+		return nil, it.Item.UpdatedAt, nil
+	}
+	list, err := rm.Relations(ctx, it.Ref())
+	return slices.Clone(list), it.Item.UpdatedAt, err
+}
+
+// save writes the file. The caller holds the lock.
+func (r *Relations) save() {
+	if err := config.WriteJSON(r.path, r.records); err != nil {
+		r.b.o.Log.Warn("work: relations", "err", err)
+	}
+}

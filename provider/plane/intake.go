@@ -168,6 +168,29 @@ func (t *tracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[str
 	return out, nil
 }
 
+// IntakeNumbers reads at most maxDetails rows, as IntakeDetails.
+func (t *tracker) IntakeNumbers(ctx context.Context, p wire.ProjectRef) (map[string]int, error) {
+	query := url.Values{"fields": {"issue,issue_detail"}}
+	list, err := t.api.list(ctx, t.projectPath(p)+"intake-issues/", query, maxDetails, nil)
+	if err != nil {
+		return nil, err
+	}
+	found, err := decodeRows[struct {
+		Issue  ref          `json:"issue"`
+		Detail intakeDetail `json:"issue_detail"`
+	}](list)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, r := range found {
+		if r.Issue != "" && r.Detail.Sequence > 0 {
+			out[string(r.Issue)] = r.Detail.Sequence
+		}
+	}
+	return out, nil
+}
+
 // CreateIntake uses v1: only v1 gives the number of the new item.
 func (t *tracker) CreateIntake(ctx context.Context, p wire.ProjectRef, d provider.ItemDraft) (wire.ItemRef, provider.IntakeItem, error) {
 	var none provider.IntakeItem

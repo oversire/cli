@@ -1,0 +1,99 @@
+package work
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/oversire/cli/provider"
+)
+
+// IntakeHit is an intake item with its key, for example OVERSIRE-12. Key is empty when the number is not known.
+type IntakeHit struct {
+	Item provider.IntakeItem
+	Key  string
+}
+
+func (b *Board) triager(ctx context.Context, s Snap) (provider.IntakeTriager, error) {
+	t, err := b.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return nil, err
+	}
+	return Need[provider.IntakeTriager](b, t, "intake")
+}
+
+// FindIntake finds an intake item by intake id, work item id or key: in the pending items, then in the snoozed ones.
+// It gives provider.ErrNotFound when no item matches.
+func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, error) {
+	t, err := b.triager(ctx, p)
+	if err != nil {
+		return IntakeHit{}, err
+	}
+	if p.Intake == nil {
+		return IntakeHit{}, provider.Unsupported(provider.CapIntake)
+	}
+	id = strings.TrimSpace(id)
+	number := 0
+	if prefix, n, ok := strings.Cut(id, "-"); ok && strings.EqualFold(prefix, p.Summary.Identifier) {
+		number, _ = strconv.Atoi(n)
+	}
+	find := func(items []provider.IntakeItem) (IntakeHit, bool) {
+		byID := func(i provider.IntakeItem) bool { return i.ID == id || i.WorkItemID == id }
+		// A key, and the key of the hit, need the numbers.
+		if number > 0 || slices.ContainsFunc(items, byID) {
+			b.loadNumbers(ctx, t, p, items)
+		}
+		i := slices.IndexFunc(items, func(i provider.IntakeItem) bool { return byID(i) || number > 0 && b.number(p, i.WorkItemID) == number })
+		if i < 0 {
+			return IntakeHit{}, false
+		}
+		return IntakeHit{Item: items[i], Key: b.intakeKey(p, items[i].WorkItemID)}, true
+	}
+	if hit, ok := find(p.Intake); ok {
+		return hit, nil
+	}
+	rest, err := t.Intake(provider.WithUser(ctx), p.Summary.Ref, provider.IntakeSnoozed)
+	if err != nil {
+		return IntakeHit{}, err
+	}
+	if hit, ok := find(rest); ok {
+		return hit, nil
+	}
+	return IntakeHit{}, provider.ErrNotFound
+}
+
+// loadNumbers reads the numbers of the project when one of the items has none. A failed read leaves the keys out.
+func (b *Board) loadNumbers(ctx context.Context, t provider.IntakeTriager, s Snap, items []provider.IntakeItem) {
+	if !slices.ContainsFunc(items, func(i provider.IntakeItem) bool { return b.number(s, i.WorkItemID) == 0 }) {
+		return
+	}
+	found, err := t.IntakeNumbers(provider.WithUser(ctx), s.Summary.Ref)
+	if err != nil {
+		b.o.Log.Warn("work: no intake numbers", "project", s.Summary.Identifier, "err", err)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := s.Summary.Ref.StoreKey()
+	if b.numbers[key] == nil {
+		b.numbers[key] = map[string]int{}
+	}
+	for id, n := range found {
+		b.numbers[key][id] = n
+	}
+}
+
+// number gives the known number of a work item, else 0.
+func (b *Board) number(s Snap, workItemID string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.numbers[s.Summary.Ref.StoreKey()][workItemID]
+}
+
+func (b *Board) intakeKey(s Snap, workItemID string) string {
+	if n := b.number(s, workItemID); n > 0 {
+		return s.Summary.Identifier + "-" + strconv.Itoa(n)
+	}
+	return ""
+}
