@@ -5,7 +5,8 @@
   gap: 8px;
   margin-bottom: 12px;
 }
-.art-row {
+/* Two classes: the kit styles of .row load after this file. */
+.row.art-row {
   padding-block: 8px;
 }
 .art-row button.lk {
@@ -22,6 +23,13 @@
   align-items: center;
   gap: 4px 12px;
 }
+/* A reason of a target can be longer than a phone row. */
+.art-facts .st {
+  white-space: normal;
+}
+.art-facts .g {
+  flex: none;
+}
 .art-kind {
   display: inline-flex;
   align-items: center;
@@ -34,12 +42,12 @@
 }
 /* A row is a card on a narrow screen. */
 @media (max-width: 760px) {
-  .art-row {
+  .row.art-row {
     margin: 0 0 8px;
     padding: 10px 12px;
     border: 1px solid var(--line);
   }
-  .art-row .lk {
+  .row.art-row .lk {
     white-space: normal;
   }
   .art-filters > select {
