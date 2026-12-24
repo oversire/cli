@@ -13,10 +13,7 @@ import (
 
 func init() {
 	coverAction("work.context", "item context")
-	coverAction("item.favorite", "item favorite")
-	coverAction("item.markRead", "item read")
 	coverAction("item.setEpic", "item epic")
-	coverAction("item.closeSubItems", "item close-sub-items")
 	coverAction("intake.triageAll", "intake triage-all")
 	coverAction("intake.delete", "intake delete")
 	coverAction("people.get", "people show")

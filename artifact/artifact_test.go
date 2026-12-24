@@ -24,22 +24,23 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// fakeApp is the app caller of the daemon in a test. fail is the number of calls that fail.
+// fakeApp takes the ticket links of the service in a test. fail is the number of calls that fail.
 type fakeApp struct {
 	mu    sync.Mutex
 	calls []wire.AppCall
 	fail  int
 }
 
-func (a *fakeApp) Do(_ context.Context, c wire.AppCall) (wire.AppCallResult, error) {
+func (a *fakeApp) link(_ context.Context, agent, key, url, title string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.calls = append(a.calls, c)
+	args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": title})
+	a.calls = append(a.calls, wire.AppCall{Action: "item.link", Args: args, Agent: agent})
 	if a.fail > 0 {
 		a.fail--
-		return wire.AppCallResult{}, errors.New("the app is closed")
+		return errors.New("the tracker does not answer")
 	}
-	return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK}, nil
+	return err
 }
 
 func (a *fakeApp) links() []wire.AppCall {
@@ -237,7 +238,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		App: e.app, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
+		Link: e.app.link, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +577,7 @@ func TestPutMacWritesTheTrackerLinkOnce(t *testing.T) {
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Tickets: []string{"ACME-142"}, Agent: "claude s1"})
 	links := e.app.links()
-	if len(links) != 1 || links[0].Agent != "claude s1" || links[0].Command != "item link" {
+	if len(links) != 1 || links[0].Agent != "claude s1" {
 		t.Fatalf("links %+v", links)
 	}
 	var args struct {

@@ -37,8 +37,10 @@ type Options struct {
 	Rows     *capture.Writer
 	Machine  func() string
 	Home     func() bool // nil: this machine is home
-	Now      func() time.Time
-	Log      *slog.Logger
+	// Base is the context of a write that goes on when its caller leaves. Nil is the background context.
+	Base context.Context
+	Now  func() time.Time
+	Log  *slog.Logger
 }
 
 // Item is a loaded item with its project.
@@ -58,6 +60,8 @@ type Board struct {
 	gen     int
 	cache   map[string]docs.ProjectSnapshot // by store key, until the mirror changes
 	numbers map[string]map[string]int       // intake numbers by store key, then by work item id: a number never changes
+	unread  map[string][]unread             // by store key, the writes that the docs do not have yet
+	flights map[string]*flight              // by the once of Finish
 }
 
 func NewBoard(o Options) *Board {
@@ -65,7 +69,11 @@ func NewBoard(o Options) *Board {
 		o.Now = time.Now
 	}
 	o.Log = cmp.Or(o.Log, slog.Default())
-	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{}}
+	if o.Base == nil {
+		o.Base = context.Background()
+	}
+	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{},
+		unread: map[string][]unread{}, flights: map[string]*flight{}}
 }
 
 // Changed drops the cached projects: the mirror has new docs.
@@ -80,7 +88,7 @@ func (b *Board) Changed() {
 	}
 }
 
-// snapshot caches the docs of a project: a read of 2,000 items takes more than 50 ms.
+// snapshot caches the docs of a project with the unread writes: a read of 2,000 items takes more than 50 ms.
 func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 	b.mu.Lock()
 	s, ok := b.cache[key]
@@ -92,6 +100,7 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 	if s, ok = b.o.Docs.Snapshot(key); ok {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		s = b.withUnread(key, s)
 		if gen == b.gen {
 			b.cache[key] = s
 		}
@@ -211,6 +220,18 @@ func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, e
 		return none, fmt.Errorf("The account of %s has the wrong kind.", b.o.Vendors.Name(account.Provider))
 	}
 	return t, nil
+}
+
+// open decodes the args into in and finds the item of the key.
+func (b *Board) open(c action.Call, in any, key *string) (Item, Snap, error) {
+	if err := c.Decode(in); err != nil {
+		return Item{}, Snap{}, err
+	}
+	it, err := b.Item(*key)
+	if err != nil {
+		return Item{}, Snap{}, err
+	}
+	return it, withCategories(it.Project, b.o.Settings.Now()), nil
 }
 
 // Tracker gives the tracker adapter of an account.

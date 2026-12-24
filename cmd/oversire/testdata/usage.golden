@@ -57,7 +57,7 @@ Usage:
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
-                                                       list the loaded items (the app on this Mac runs each item command)
+                                                       list the loaded items
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY> [--project P]               print an item and its comments as Markdown
   oversire item history <KEY> [--limit N]              show the history of an item

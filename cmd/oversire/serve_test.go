@@ -19,11 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -391,5 +393,30 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 	p.bound(pace.Bound{Entry: pace.Entry{ID: "x", Kind: pace.KindSession, Key: "EPIC-4A44BD"}, Verdict: wire.PacePark, Until: &at})
 	if w := tickets()[2]; w.State != wire.WorkerWorking || w.Until != nil || len(tickets()) != 3 {
 		t.Fatalf("after the go: %+v", w)
+	}
+}
+
+// A bind on the home is in the index, and calls the sender of the bindings page.
+func TestFollowBindings(t *testing.T) {
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	x, sent := binding.NewIndex("mbp", nil), 0
+	follow := followBindings(x, func() { sent++ })
+	log.OnApply(func(ops []wire.StoreOp, _ int) { follow(ops) })
+	device := func() string { return "mbp" }
+	b := wire.WorktreeBinding{Key: "P-1", Machine: "mbp", Root: "/w", Group: ".wt/p-1", Mode: wire.WorktreeOwn, Source: "create",
+		UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
+	if err := store.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := x.Get("P-1"); !ok || sent != 1 {
+		t.Errorf("index %v, sends %d", ok, sent)
+	}
+	mark := wire.ReadMark{ID: "P-1"}
+	if err := store.NewCollection[wire.ReadMark](log, wire.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
+		t.Errorf("another collection: sends %d, %v", sent, err)
 	}
 }

@@ -27,6 +27,12 @@ type MemberLister interface {
 	Members(ctx context.Context) ([]wire.PersonDetail, error)
 }
 
+// SelfAssigner adds the user of the token to the assignees of an item and keeps the others. It writes nothing when the
+// user is one. It has no capability.
+type SelfAssigner interface {
+	AssignMe(ctx context.Context, i wire.ItemRef) error
+}
+
 type IntakeTriager interface {
 	// Intake: no statuses means pending.
 	Intake(ctx context.Context, p wire.ProjectRef, statuses ...IntakeStatus) ([]IntakeItem, error)

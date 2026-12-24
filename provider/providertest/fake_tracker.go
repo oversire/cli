@@ -332,6 +332,18 @@ func (t *FakeTracker) CreateIntake(_ context.Context, _ wire.ProjectRef, d provi
 	return ref, entry, nil
 }
 
+func (t *FakeTracker) AssignMe(_ context.Context, ref wire.ItemRef) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i, err := t.item(ref.ID)
+	if err != nil || slices.Contains(i.Assignees, fakePerson.ID) {
+		return err
+	}
+	t.touch(i)
+	i.Assignees = append(slices.Clone(i.Assignees), fakePerson.ID)
+	return nil
+}
+
 func (t *FakeTracker) Attach(_ context.Context, ref wire.ItemRef, f provider.Upload) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

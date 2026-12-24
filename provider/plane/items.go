@@ -223,6 +223,32 @@ func (t *tracker) Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPat
 	return t.patch(ctx, t.itemPath(i), body)
 }
 
+// AssignMe reads the assignee ids first: a write of the list replaces them all.
+func (t *tracker) AssignMe(ctx context.Context, i wire.ItemRef) error {
+	me, err := t.Probe(ctx)
+	if err != nil {
+		return err
+	}
+	var r struct {
+		ID        ref      `json:"id"`
+		Assignees []person `json:"assignees"`
+	}
+	if err := t.get(ctx, t.itemPath(i), nil, &r); err != nil {
+		return err
+	}
+	if r.ID == "" {
+		return provider.Decoding("Plane gave no work item")
+	}
+	ids := []string{}
+	for _, a := range r.Assignees {
+		ids = append(ids, string(a.ID))
+	}
+	if slices.Contains(ids, me.Person.ID) {
+		return nil
+	}
+	return t.Update(ctx, i, wire.ItemPatch{Assignees: append(ids, me.Person.ID)})
+}
+
 func (t *tracker) Comment(ctx context.Context, i wire.ItemRef, markdown string) error {
 	defer t.dropIndex(i.Project.ID)
 	return t.post(ctx, t.itemPath(i)+"comments/", map[string]string{"comment_html": html(markdown)}, nil)

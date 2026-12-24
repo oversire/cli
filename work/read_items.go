@@ -145,18 +145,6 @@ type comment struct {
 	Body      string `json:"body,omitempty"`
 }
 
-// item decodes the args into in and finds the item of the key.
-func (r *Reads) item(c action.Call, in any, key *string) (Item, Snap, error) {
-	if err := c.Decode(in); err != nil {
-		return Item{}, Snap{}, err
-	}
-	it, err := r.b.Item(*key)
-	if err != nil {
-		return Item{}, Snap{}, err
-	}
-	return it, withCategories(it.Project, r.b.o.Settings.Now()), nil
-}
-
 func (r *Reads) comments(ctx context.Context, it Item) ([]provider.Comment, error) {
 	t, err := r.b.Tracker(ctx, it.Project.Summary.Ref.Account)
 	if err != nil {
@@ -174,7 +162,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct {
 		Key string `json:"key"`
 	}
-	it, s, err := r.item(c, &in, &in.Key)
+	it, s, err := r.b.open(c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -211,7 +199,7 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 	var in struct {
 		Key string `json:"key"`
 	}
-	it, s, err := r.item(c, &in, &in.Key)
+	it, s, err := r.b.open(c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -298,7 +286,7 @@ func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, erro
 		Key   string `json:"key"`
 		Limit *int   `json:"limit"`
 	}
-	it, s, err := r.item(c, &in, &in.Key)
+	it, s, err := r.b.open(c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
