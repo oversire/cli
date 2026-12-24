@@ -13,6 +13,20 @@ export type StatusKind =
   | 'idle'
   | 'plan'
 
+// The word of each state, for a name that no text near gives.
+export const STATE_WORDS: Record<StatusKind, string> = {
+  run: 'Runs',
+  you: 'Needs you',
+  pass: 'Passed',
+  fail: 'Failed',
+  warn: 'Warning',
+  wait: 'Waits',
+  queue: 'Queued',
+  stop: 'Canceled',
+  idle: 'Idle',
+  plan: 'Planned',
+}
+
 // The inner mark of a filled shape has the color of the ground behind it.
 const cut = {
   fill: 'none',

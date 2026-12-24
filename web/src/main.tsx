@@ -1,6 +1,7 @@
+import { effect } from '@preact/signals'
 import { render } from 'preact'
 import { areas } from './shell/areas'
-import { firstPage } from './shell/prefs'
+import { firstPage, theme } from './shell/prefs'
 import { register } from './shell/registry'
 import { current, navigate, startRouter } from './shell/router'
 import { App, shellArea, viewState } from './shell/Shell'
@@ -9,6 +10,9 @@ import './styles/base.css'
 import './styles/parts.css'
 import './styles/shell.css'
 
+effect(() => {
+  document.documentElement.dataset.theme = theme.value || 'system'
+})
 register(areas, shellArea)
 // A reload keeps the history state. Only a new tab goes to the first page.
 const fresh = history.state === null
