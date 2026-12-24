@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,12 +24,18 @@ const cloudUsage = `usage:
   oversire cloud logout [--json]
   oversire cloud on [--json]
   oversire cloud off [--json]
+  oversire cloud hooks [--json]
+  oversire cloud hooks repair [TARGET...] [--json]
+  oversire cloud retention HOURS [--json]
 status shows the OverSire Cloud state that the home machine holds: on or off, the connection, the hub health and devices, credits, runners and work orders.
 It does not call the cloud. It runs on the home machine.
 login connects the home machine to the cloud. The pairing code, or a device token, comes on stdin, never in the command line. A terminal gets a prompt with no echo.
 The cloud console makes the pairing code: sign in at <URL>/console. --open opens the console in the browser. With no --url, login uses the URL that the home machine holds.
 logout deletes the device token of the home machine. The webhooks and the other Macs stay. on and off turn the live updates on or off.
-Only a person runs login, logout, on and off, on the home machine. An agent cannot run them.
+hooks shows the webhook of each repo and Plane workspace that you follow. It asks GitHub and Plane, and the home machine keeps the answer for 60 s.
+hooks repair makes or repairs webhooks. A TARGET is owner/repo or a workspace. With no TARGET it repairs each webhook that is not live.
+retention sets how many hours the cloud keeps the events, 1 to 720.
+Only a person runs login, logout, on, off and hooks repair, on the home machine. An agent cannot run them.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 // openBrowser opens a URL in the browser of the person. Tests swap it.
@@ -39,7 +47,7 @@ var openBrowser = func(ctx context.Context, url string) error {
 	return exec.CommandContext(ctx, name, url).Run()
 }
 
-// cloud runs `oversire cloud status|login|logout|on|off`.
+// cloud runs `oversire cloud status|login|logout|on|off|hooks|retention`.
 func (c *cli) cloud(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(cloudUsage)}
@@ -61,6 +69,19 @@ func (c *cli) cloud(ctx context.Context, args []string) error {
 		return c.cloudPerson(ctx, "logout", "cloud.logout", nil, args[1:])
 	case "on", "off":
 		return c.cloudPerson(ctx, args[0], "cloud.setEnabled", map[string]any{"on": args[0] == "on"}, args[1:])
+	case "hooks":
+		return c.cloudHooks(ctx, args[1:])
+	case "retention":
+		f := c.newAppFlags("cloud retention")
+		pos, err := f.parse(args[1:])
+		if err != nil || len(pos) != 1 {
+			return f.usage(cloudUsage, err)
+		}
+		hours, err := strconv.Atoi(pos[0])
+		if err != nil {
+			return f.usage(cloudUsage, nil)
+		}
+		return c.runApp(ctx, f, "cloud.setRetention", map[string]any{"hours": hours}, nil)
 	}
 	return &exitError{2, fmt.Errorf("unknown cloud command %q\n%s", args[0], cloudUsage)}
 }
@@ -86,6 +107,55 @@ func (c *cli) cloudPerson(ctx context.Context, word, action string, call map[str
 		call = map[string]any{}
 	}
 	return c.runApp(ctx, f, action, call, nil)
+}
+
+// cloudHooks runs `oversire cloud hooks [repair [TARGET...]]`.
+func (c *cli) cloudHooks(ctx context.Context, args []string) error {
+	word, action := "hooks", "cloud.hooks"
+	if len(args) > 0 && args[0] == "repair" {
+		word, action, args = "hooks repair", "cloud.repairHooks", args[1:]
+	}
+	f := c.newAppFlags("cloud " + word)
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(cloudUsage, err)
+	}
+	call := map[string]any{}
+	switch {
+	case action == "cloud.hooks" && len(pos) > 0:
+		return f.usage(cloudUsage, nil)
+	case action == "cloud.repairHooks" && f.agent() != "":
+		return &exitError{1, errors.New(msgAgentCloud(word))}
+	case len(pos) > 0:
+		call["targets"] = pos
+	}
+	return c.runApp(ctx, f, action, call, c.printCloudHooks)
+}
+
+func (c *cli) printCloudHooks(data json.RawMessage) error {
+	var d struct{ Hooks []hub.HookRow }
+	if err := json.Unmarshal(data, &d); err != nil {
+		return fmt.Errorf("The answer is not valid: %w", err)
+	}
+	if len(d.Hooks) == 0 {
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "TARGET\tVENDOR\tSTATE\tDETAIL")
+	var hints []string
+	for _, h := range d.Hooks {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", h.Target, h.Vendor, h.State, dash(h.Detail))
+		if h.Hint != "" && !slices.Contains(hints, h.Hint) {
+			hints = append(hints, h.Hint)
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	for _, hint := range hints {
+		fmt.Fprintf(c.out, "No access to a repo that you are an admin of? Run: %s\n", hint)
+	}
+	return nil
 }
 
 // cloudLogin reads the pairing code from stdin. The code never goes in the command line, a log or the output.
@@ -166,6 +236,7 @@ func (c *cli) printCloudStatus(data json.RawMessage) error {
 	var d struct {
 		Enabled, Connected bool
 		State, Error, URL  string
+		MissingText        string
 		Hub                *struct {
 			Version                string
 			Events, RetentionHours int
@@ -199,6 +270,9 @@ func (c *cli) printCloudStatus(data json.RawMessage) error {
 	if d.URL != "" {
 		fmt.Fprintf(tw, "URL\t%s\n", d.URL)
 	}
+	if d.MissingText != "" {
+		fmt.Fprintf(tw, "Webhooks\t%s\n", d.MissingText)
+	}
 	if h := d.Hub; h != nil {
 		fmt.Fprintf(tw, "Hub version\t%s\nHub events\t%d (kept %d hours)\nHub rows today\t%d\n", dash(h.Version), h.Events, h.RetentionHours, h.RowsWrittenToday)
 		for _, v := range h.Devices {
@@ -225,6 +299,9 @@ const cloudHelp = `  oversire cloud status [--json]                       show t
   oversire cloud login [--url URL] [--open]            connect the home machine to the cloud; the code comes on stdin (person only)
   oversire cloud logout                                delete the device token of the home machine (person only)
   oversire cloud on|off                                turn the live updates on or off (person only)
+  oversire cloud hooks [--json]                        show the webhooks of your repos and Plane workspaces
+  oversire cloud hooks repair [TARGET...]              make or repair webhooks (person only)
+  oversire cloud retention HOURS                       set how long the cloud keeps the events, 1 to 720
 `
 
 func init() {

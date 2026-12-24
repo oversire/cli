@@ -142,8 +142,20 @@ func Open(o Options) (*Book, error) {
 func (b *Book) Usable() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.bad == nil && b.shared()
+}
+
+// Unset tells that there are no shared settings yet, and no bad file.
+func (b *Book) Unset() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.bad == nil && !b.shared()
+}
+
+// shared tells if the book has a section that the machines share. The caller holds mu.
+func (b *Book) shared() bool {
 	_, engine := b.file.Sections[Engine]
-	return b.bad == nil && (len(b.file.Sections) > 1 || len(b.file.Sections) == 1 && !engine)
+	return len(b.file.Sections) > 1 || len(b.file.Sections) == 1 && !engine
 }
 
 // Watch adds a function that runs after a change of values is in the file.

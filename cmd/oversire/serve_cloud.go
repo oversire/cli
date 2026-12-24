@@ -24,32 +24,37 @@ type cloudServe struct {
 	home                       func() (self bool, name string)
 	rows                       hub.Appender
 	plan                       func() poll.Plan
+	hookPlan                   func() (poll.Plan, bool) // false: it is not complete, so no webhook changes
+	unset                      func() bool              // there are no settings yet
+	owns                       func() bool              // this daemon owns the automatic work
+	vendors                    hub.HookVendors
 	accounts                   func() []wire.VendorAccountState // of the poll
 	hints                      *homeHints
 	acts                       *action.Book
 	srv                        *server.Server
 }
 
-// serveCloud adds the sign-in, its actions and its routes, and gives it to the hints.
-func (c *cli) serveCloud(d cloudServe) error {
+// serveCloud adds the sign-in, its actions and its routes, and gives it to the hints. It also makes the keeper of the
+// webhooks.
+func (c *cli) serveCloud(d cloudServe) (*hub.Hooks, error) {
+	follows := func(p poll.Plan) (repos, workspaces []string) {
+		for _, r := range p.Repos {
+			repos = append(repos, r.Path)
+		}
+		for _, pr := range p.Projects {
+			if a := pr.Ref.Account; a.Provider == "plane" && !slices.Contains(workspaces, a.ID) {
+				workspaces = append(workspaces, a.ID)
+			}
+		}
+		return repos, workspaces
+	}
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(d.data, "cloud.json"),
 		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
 		// A redirect can take a pairing code to another host.
 		HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Home: d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
-		Tracks: func() (repos, workspaces []string) {
-			p := d.plan()
-			for _, r := range p.Repos {
-				repos = append(repos, r.Path)
-			}
-			for _, pr := range p.Projects {
-				if a := pr.Ref.Account; a.Provider == "plane" && !slices.Contains(workspaces, a.ID) {
-					workspaces = append(workspaces, a.ID)
-				}
-			}
-			return repos, workspaces
-		},
+		Tracks: func() (repos, workspaces []string) { return follows(d.plan()) },
 		Status: func() hub.Live {
 			live := d.hints.live()
 			for _, s := range d.accounts() {
@@ -61,11 +66,19 @@ func (c *cli) serveCloud(d cloudServe) error {
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	d.acts.Add(account.Actions()...)
 	d.srv.Handle(account.Routes()...)
 	d.hints.account = account
 	account.Watch(d.hints.restart)
-	return nil
+	hooks := hub.NewHooks(hub.HooksOptions{Account: account, Owns: d.owns, Unset: d.unset, Vendors: d.vendors,
+		Plan: func() (hub.HookPlan, bool) {
+			p, ok := d.hookPlan()
+			repos, workspaces := follows(p)
+			return hub.HookPlan{Repos: repos, Workspaces: workspaces}, ok
+		},
+		Now: time.Now, Log: c.log})
+	d.acts.Add(hooks.Actions()...)
+	return hooks, nil
 }

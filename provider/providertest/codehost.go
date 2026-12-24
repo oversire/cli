@@ -19,6 +19,20 @@ func (r *report) changes(list []provider.ChangeRequest) {
 	}
 }
 
+// webhooks lists the hooks of repo. Without readOnly it makes one and deletes it.
+func (r *report) webhooks(ctx context.Context, wm provider.RepoWebhookManager, repo string, readOnly bool) {
+	_, err := wm.RepoWebhooks(ctx, repo)
+	if !r.step("webhooks", err) || readOnly {
+		return
+	}
+	spec := provider.RepoWebhookSpec{URL: "https://hub.example/hook", Secret: "conformance-secret", Events: []string{"pull_request"}}
+	made, err := wm.SaveRepoWebhook(ctx, repo, "", spec)
+	if r.step("make a webhook", err) {
+		r.expect(made.ID != "" && made.Active && made.URL == spec.URL, "the new webhook is %+v", made)
+		r.step("delete a webhook", wm.DeleteRepoWebhook(ctx, repo, made.ID))
+	}
+}
+
 // CodeHost checks the first repo of h. Without ReadOnly it comments on the first open change.
 func CodeHost(ctx context.Context, h provider.CodeHost, o CodeHostOptions) error {
 	r := &report{}
@@ -66,6 +80,9 @@ func CodeHost(ctx context.Context, h provider.CodeHost, o CodeHostOptions) error
 		if r.step("default branch", err) {
 			r.expect(branch != "", "the default branch has no name")
 		}
+	}
+	if wm, ok := h.(provider.RepoWebhookManager); ok {
+		r.webhooks(ctx, wm, repo.Path, o.ReadOnly)
 	}
 	if len(changes) == 0 {
 		return r.err()

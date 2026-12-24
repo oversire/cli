@@ -61,11 +61,19 @@ func (a *Account) login(ctx context.Context, c action.Call) (action.Answer, erro
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
+	old := a.current()
 	res, err := a.Login(ctx, in.URL, in.Credential, c.Who)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	return action.Answer{Summary: fmt.Sprintf("Connected to the cloud at %s as device %s (%s).", res.URL, res.Device, res.Role), Data: res}, nil
+	summary := fmt.Sprintf("Connected to the cloud at %s as device %s (%s).", res.URL, res.Device, res.Role)
+	// The health of another account is not read yet, so the account has no webhook.
+	if otherCloud(old, a.current()) {
+		if _, text := a.hooks.missing(nil); text != "" {
+			summary += " " + text
+		}
+	}
+	return action.Answer{Summary: summary, Data: res}, nil
 }
 
 func (a *Account) logout(ctx context.Context, c action.Call) (action.Answer, error) {
@@ -110,6 +118,9 @@ type cloudStatus struct {
 	Hub         *statusHub `json:"hub,omitempty"`
 	Device      string     `json:"device,omitempty"`
 	SignedIn    bool       `json:"signedIn"`
+	// MissingHooks counts the repos and workspaces with no webhook. MissingText says what to do.
+	MissingHooks int    `json:"missingHooks,omitempty"`
+	MissingText  string `json:"missingText,omitempty"`
 }
 
 type statusHub struct {
@@ -176,6 +187,9 @@ func (a *Account) status(context.Context, action.Call) (action.Answer, error) {
 		if !live.LastEvent.IsZero() {
 			at := live.LastEvent.UTC().Truncate(time.Second)
 			out.LastEventAt = &at
+		}
+		if len(live.Health) > 0 {
+			out.MissingHooks, out.MissingText = a.hooks.missing(live.Health)
 		}
 	}
 	summary := "OverSire Cloud is off."

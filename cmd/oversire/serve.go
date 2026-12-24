@@ -551,7 +551,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) { keepers.Observe(repo, runs, open) },
 		Tried:   feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
-	if err := c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
+	hookPlan := func() (poll.Plan, bool) {
+		var lists docs.Catalog
+		if cat == nil || !prefs.book.Usable() || !cat.Complete() || json.Unmarshal(cat.Doc(), &lists) != nil {
+			return poll.Plan{}, false
+		}
+		return docs.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
+	}
+	webhooks, err := c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if isHome() {
 				return true, store.Self().Machine
@@ -560,7 +568,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return false, home
 		},
 		plan: plan, accounts: func() []wire.VendorAccountState { return poller.Accounts() },
-		hints: cloudHints, acts: acts, srv: srv}); err != nil {
+		hookPlan: hookPlan, unset: prefs.book.Unset, owns: keeper.Owns, vendors: desk,
+		hints: cloudHints, acts: acts, srv: srv})
+	if err != nil {
 		return nil, err
 	}
 	planChanged := make(chan struct{}, 1)
@@ -611,6 +621,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	keeper.WithStart(prefs.write)
 	planMoved := func() {
 		poller.PlanChanged()
+		webhooks.Changed()
 		handover.Wake()
 		select {
 		case planChanged <- struct{}{}:
@@ -928,7 +939,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run, keeper.Run}
-	tasks = append(tasks, paceGate.Run, paceWake.Run)
+	tasks = append(tasks, paceGate.Run, paceWake.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}

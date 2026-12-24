@@ -51,6 +51,7 @@ const (
 	CapCommitPolling       Capability = "commitPolling"
 	CapLogs                Capability = "logs"
 	CapOwners              Capability = "owners"
+	CapRepoWebhooks        Capability = "repoWebhooks"
 )
 
 var interfaces = map[Capability]func(Provider) bool{
@@ -83,6 +84,7 @@ var interfaces = map[Capability]func(Provider) bool{
 	CapCommitPolling:       is[CommitPoller],
 	CapLogs:                is[LogReader],
 	CapOwners:              is[OwnerLister],
+	CapRepoWebhooks:        is[RepoWebhookManager],
 }
 
 func is[T any](p Provider) bool {
