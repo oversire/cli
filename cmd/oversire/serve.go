@@ -718,8 +718,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
-	srv.Handle(ci.NewRoutes(ciIndex, ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self), members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
-	srv.Handle(ci.NewExplainer(ciIndex, oplog, members, ci.NewLimiter(10*time.Minute, time.Now), store.Self).Routes(ciFwd)...)
+	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
+	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
+	cause := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
+		keeper: keeper, acts: acts, srv: srv})
+	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
+	acts.Add(explainer.Actions()...)
+	srv.Handle(explainer.Routes(ciFwd)...)
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead

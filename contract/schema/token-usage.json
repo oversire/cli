@@ -58,7 +58,7 @@
         "id": { "description": "<harness>:<message id>. A harness with no message id: <harness>:<harness session>:<seq>:<model>. Codex, omp and OpenCode rows use the message id of the session file. Both OpenCode harnesses use the prefix opencode. A repeat id is not a new row.", "type": "string", "minLength": 1 },
         "at": { "description": "The time of the message.", "$ref": "#/$defs/Date" },
         "machine": { "$ref": "daemon.json#/$defs/MachineName" },
-        "harness": { "description": "An agent-wire harness name, for example claude or codex.", "type": "string", "minLength": 1 },
+        "harness": { "description": "An agent-wire harness name, for example claude or codex. api-key is a call of the API key engine of the daemon.", "type": "string", "minLength": 1 },
         "model": { "type": "string", "minLength": 1 },
         "session": { "description": "The harness session id.", "type": "string", "minLength": 1 },
         "phase": { "$ref": "#/$defs/UsagePhase" },

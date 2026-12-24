@@ -136,6 +136,23 @@ func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string
 	return strings.TrimSpace(*c.Commit.Message), nil
 }
 
+// CommitFiles gives the first 300 files of the commit, the first page of the API.
+func (h *CodeHost) CommitFiles(ctx context.Context, r wire.RepoRef, sha string) ([]string, error) {
+	var c struct {
+		Files []struct {
+			Filename string `json:"filename"`
+		} `json:"files"`
+	}
+	if err := h.client.Get(ctx, "repos/"+r.Path+"/commits/"+sha, &c); err != nil {
+		return nil, err
+	}
+	out := make([]string, len(c.Files))
+	for i, f := range c.Files {
+		out[i] = f.Filename
+	}
+	return out, nil
+}
+
 // Perform makes one REST call. It does not send the call again after an error.
 func (h *CodeHost) Perform(ctx context.Context, c wire.ChangeRef, a wire.ChangeAction) error {
 	pull := fmt.Sprintf("repos/%s/pulls/%d", c.Repo.Path, c.Number)

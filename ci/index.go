@@ -612,6 +612,9 @@ func (x *Index) RunAnswer(repo, id string, att int) (wire.CIRunAnswer, error) {
 	return wire.CIRunAnswer{Run: x.withJobs(repo, v), CIFreshness: x.Freshness(repo)}, nil
 }
 
+// Stored gives a run as the provider gave it, at its newest attempt.
+func (x *Index) Stored(repo, id string) (wire.CIRun, bool, error) { return x.book.Run(repo, id) }
+
 // Failures gives the failures of an attempt. ErrNoJobs: the index has no jobs doc for the attempt. The answer then holds
 // the repo, the run and the attempt.
 func (x *Index) Failures(repo, id string, att int) (wire.CIFailuresAnswer, error) {

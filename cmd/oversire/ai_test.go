@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+func init() {
+	coverRoute("PUT /v1/ai/key", "ai key set")
+}
+
+func TestAICommand(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		stdin string
+		agent bool
+		data  string // the answer of the action
+
+		code  int    // the exit code of an error; 0 is ok
+		call  string // the action and its args
+		key   string // the body of the key route
+		print []string
+	}{
+		{name: "status", args: []string{"status"},
+			data: `{"enabled":true,"ready":true,"engine":"api-key","keyPrint":"1a2b","today":{"calls":3,"automatic":2,"limit":300,"input":9,"output":4},
+				"engines":[{"id":"api-key","label":"API key","ready":false,"why":"No API key is set."}]}`,
+			call: "ai.status {}", print: []string{"api-key", "waits: No API key is set.", "3, 2 automatic of 300", "9 in, 4 out"}},
+		{name: "clis", args: []string{"clis", "--refresh"},
+			data: `[{"harness":"claude","version":"2.1.0","ready":true,"login":"subscription","jobs":true},{"harness":"codex","jobs":false,"detail":"codex cannot run."}]`,
+			call: `ai.clis {"refresh":true}`, print: []string{"HARNESS", "claude", "subscription", "codex cannot run."}},
+		{name: "test", args: []string{"test", "--engine", "local-cli"}, data: `{"ms":12}`, call: `ai.test {"engine":"local-cli"}`},
+		{name: "key set", args: []string{"key", "set"}, stdin: "sk-test-123\n", key: `{"key":"sk-test-123"}`, print: []string{"has the AI key"}},
+		{name: "key rm", args: []string{"key", "rm"}, key: `{"key":""}`, print: []string{"deleted the AI key"}},
+		{name: "key in the command line", args: []string{"key", "set", "sk-test-123"}, code: 2},
+		{name: "agent sets the key", args: []string{"key", "set"}, stdin: "sk-test-123\n", agent: true, code: 1},
+		{name: "agent deletes the key", args: []string{"key", "rm"}, agent: true, code: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out, _ := testCLI(t, tc.stdin)
+			if tc.agent {
+				agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"})
+			}
+			var keys []string
+			app := appDaemon(t, c, server.Route{Pattern: "PUT /v1/ai/key", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				keys = append(keys, string(b))
+				w.WriteHeader(http.StatusNoContent)
+			}})
+			answerWith(app, wire.AppCallOK, "ok.", tc.data)
+			err := c.dispatch(context.Background(), append([]string{"ai"}, tc.args...))
+			if tc.code == 0 && err != nil || tc.code != 0 && exitCode(err) != tc.code {
+				t.Fatal(err)
+			}
+			if want := slices.DeleteFunc([]string{tc.key}, func(s string) bool { return s == "" }); !slices.Equal(keys, want) {
+				t.Fatal(keys)
+			}
+			if tc.call != "" {
+				if call := app.last(t); call.Action+" "+string(call.Args) != tc.call {
+					t.Fatal(call.Action, string(call.Args))
+				}
+			} else if app.count() != 0 {
+				t.Fatal("the CLI called the app")
+			}
+			for _, want := range tc.print {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("no %q in %q", want, out)
+				}
+			}
+			if strings.Contains(out.String(), "sk-test-123") {
+				t.Fatal("the key is in the output")
+			}
+		})
+	}
+}

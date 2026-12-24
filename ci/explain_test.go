@@ -7,11 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/wire"
 )
@@ -42,11 +44,39 @@ func (f *fakeOutputs) put(id, cause string) {
 	f.recs[id] = json.RawMessage(`{"body":{"cause":"` + cause + `","fix":"Pin the version.","confidence":"high","at":"2026-01-02T03:04:05.123Z"}}`)
 }
 
+// fakeCause is the AI job of the daemon. Without owns, the app has the automatic work.
+type fakeCause struct {
+	mu      sync.Mutex
+	owns    bool
+	err     error
+	release chan struct{} // when set, a call waits for it
+	autos   []bool        // one entry for each call
+}
+
+func (f *fakeCause) Owns() bool { return f.owns }
+
+func (f *fakeCause) Explain(_ context.Context, run wire.CIRun, repo, _ string, auto bool) (wire.CIExplanation, error) {
+	f.mu.Lock()
+	f.autos = append(f.autos, auto)
+	f.mu.Unlock()
+	if f.release != nil {
+		<-f.release
+	}
+	return wire.CIExplanation{Repo: repo, Run: run.ID, Attempt: run.Attempt, Cause: "Daemon cause.", Fix: "Fix it.", Confidence: "low", At: t0, Source: "ai"}, f.err
+}
+
+func (f *fakeCause) called() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.autos)
+}
+
 type explainEnv struct {
 	*api
-	outs *fakeOutputs
-	e    *Explainer
-	hs   *httptest.Server
+	cause *fakeCause
+	outs  *fakeOutputs
+	e     *Explainer
+	hs    *httptest.Server
 }
 
 // explainAPI tracks o/r with a failed run 9002 and a running run 9001.
@@ -55,9 +85,9 @@ func explainAPI(t *testing.T) *explainEnv {
 	a := newAPI(t)
 	a.put(state("o/r"), runsDoc("o/r", run("9001", "test", "in_progress", "", sha1, "main"), run("9002", "test", "completed", "failure", sha1, "main"),
 		run("9003", "test", "completed", "success", sha1, "main")))
-	x := &explainEnv{api: a, outs: &fakeOutputs{}}
+	x := &explainEnv{api: a, cause: &fakeCause{}, outs: &fakeOutputs{}}
 	self := func() wire.GroupMember { return wire.GroupMember{Machine: "mbp"} }
-	x.e = NewExplainer(a.x, x.outs, a.calls, NewLimiter(10*time.Minute, a.clk.now), self)
+	x.e = NewExplainer(a.x, x.outs, a.calls, x.cause, NewLimiter(10*time.Minute, a.clk.now), self)
 	mux := http.NewServeMux()
 	for _, r := range x.e.Routes(NewForward(homeIs{machine: "mbp", home: "mbp"}, http.DefaultClient)) {
 		mux.HandleFunc(r.Pattern, r.Handle)
@@ -249,5 +279,70 @@ func TestExplainRouteErrors(t *testing.T) {
 	x.errText("9002", wire.CIExplainRequest{Repo: "bad"}, 400)
 	if e := x.errText("77", wire.CIExplainRequest{Repo: "o/r"}, 404); !strings.Contains(e, "no run 77") {
 		t.Fatal(e)
+	}
+}
+
+// While the daemon owns the automatic work, its job answers and the app gets no call.
+func TestExplainOfTheDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want string
+	}{
+		{"the job answers", nil, 200, "Daemon cause."},
+		{"no engine", NoEngine("Set an AI engine in Settings › AI."), 422, "Set an AI engine in Settings › AI."},
+		{"the AI failed", AIFailed("The AI reply had no cause."), 502, "The AI reply had no cause."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := explainAPI(t)
+			x.cause.owns, x.cause.err = true, tc.err
+			code, b := x.post("9002", wire.CIExplainRequest{Repo: "o/r"})
+			if code != tc.code || !strings.Contains(string(b), tc.want) || len(x.calls.actions()) != 0 {
+				t.Fatalf("%d %s %v", code, b, x.calls.actions())
+			}
+		})
+	}
+}
+
+func TestExplainAuto(t *testing.T) {
+	x := explainAPI(t)
+	failed := run("9002", "test", "completed", "failure", sha1, "main")
+	failed.URL = runURL9
+	if err := x.e.Auto(context.Background(), "o/r", failed); err != nil || len(x.cause.called()) != 0 || len(x.calls.actions()) != 0 {
+		t.Fatalf("the app owns: %v %v %v", err, x.cause.called(), x.calls.actions())
+	}
+	x.cause.owns, x.cause.release = true, make(chan struct{})
+	auto := make(chan error, 1)
+	go func() { auto <- x.e.Auto(context.Background(), "o/r", failed) }()
+	for len(x.cause.called()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	code := make(chan int, 1)
+	go func() {
+		c, _ := x.post("9002", wire.CIExplainRequest{Repo: "o/r"})
+		code <- c
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(x.cause.release)
+	if err, c := <-auto, <-code; err != nil || c != 200 || !slices.Equal(x.cause.called(), []bool{true}) {
+		t.Fatalf("%v %d %v", err, c, x.cause.called())
+	}
+}
+
+func TestExplainActions(t *testing.T) {
+	x := explainAPI(t)
+	x.cause.owns = true
+	var answers []string
+	for _, spec := range x.e.Actions() {
+		res, err := spec.Run(context.Background(), action.Call{Args: json.RawMessage(`{"repo":"o/r","runId":"9002"}`)})
+		if err != nil {
+			t.Fatalf("%s: %v", spec.ID, err)
+		}
+		answers = append(answers, spec.ID+": "+res.Summary)
+	}
+	want := "Cause: Daemon cause.\nFix: Fix it.\nConfidence: low"
+	if !slices.Equal(answers, []string{"ci.explain: " + want, "run.explain: " + want}) {
+		t.Fatal(answers)
 	}
 }
