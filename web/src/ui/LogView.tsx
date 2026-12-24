@@ -45,7 +45,7 @@ function Line({ line, number, query }: { line: LogLine; number: number; query: s
     <div class={line.kind ? `l k-${line.kind}` : 'l'}>
       <span class="no">
         {line.time === undefined ? number : new Date(line.time).toLocaleTimeString([], { hour12: false })}
-        <span class="kind">{glyph && <StatusGlyph state={glyph[0]} label={glyph[1]} />}</span>
+        <span class="log-kind">{glyph && <StatusGlyph state={glyph[0]} label={glyph[1]} />}</span>
       </span>
       <span>
         {markHits(line.text, query).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text))}
