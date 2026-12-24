@@ -206,6 +206,7 @@ const (
 	KindDevicePaired              = "device.paired"
 	KindDeviceRevoked             = "device.revoked"
 	KindSettingsChanged           = "settings.changed"
+	KindProjectSettingsChanged    = "project.settings_changed"
 	KindSessionLimited            = "session.limited"
 	KindSessionResumed            = "session.resumed"
 	KindSessionResumePlanned      = "session.resume_planned"

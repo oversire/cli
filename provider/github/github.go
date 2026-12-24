@@ -97,6 +97,30 @@ func (h *CodeHost) Repos(ctx context.Context) ([]provider.Repo, error) {
 	return out, nil
 }
 
+// Owners gives the user of the gh login and its orgs, at most 2,000.
+func (h *CodeHost) Owners(ctx context.Context) (string, []string, error) {
+	me, err := h.client.Identity(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	orgs := []string{}
+	for page := 1; page <= 20; page++ {
+		var list []struct {
+			Login string `json:"login"`
+		}
+		if err := h.client.Get(ctx, fmt.Sprintf("user/orgs?per_page=100&page=%d", page), &list); err != nil {
+			return "", nil, err
+		}
+		for _, o := range list {
+			orgs = append(orgs, o.Login)
+		}
+		if len(list) < 100 {
+			break
+		}
+	}
+	return me.Person.Login, orgs, nil
+}
+
 func (h *CodeHost) CommitMessage(ctx context.Context, r wire.RepoRef, sha string) (string, error) {
 	var c struct {
 		Commit struct {

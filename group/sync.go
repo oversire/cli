@@ -47,6 +47,11 @@ type Syncer struct {
 	takers   []HomeTaker
 	follower Follower
 
+	shares        []share
+	shareAfter    time.Duration
+	changedShares chan struct{}
+	have          map[string]bool // the members that have the shared pages
+
 	selfAddrs func(context.Context) ([]netip.Addr, error)
 	mu        sync.Mutex
 	logged    map[string]bool // "machine base" pairs that the log named
@@ -67,7 +72,8 @@ func NewSyncer(store *Store, tailnet func(context.Context) ([]server.Peer, error
 		log = slog.Default()
 	}
 	return &Syncer{store: store, peers: peerClient{&http.Client{Timeout: 10 * time.Second}}, tailnet: tailnet, log: log,
-		every: SyncEvery, pokes: make(chan poke, 16), logged: map[string]bool{}}
+		every: SyncEvery, pokes: make(chan poke, 16), logged: map[string]bool{},
+		shareAfter: shareAfter, changedShares: make(chan struct{}, 1), have: map[string]bool{}}
 }
 
 // Run pulls from all members at the start and each SyncEvery, pokes the members after a local change,
@@ -76,7 +82,9 @@ func (s *Syncer) Run(ctx context.Context) error {
 	t := time.NewTicker(s.every)
 	defer t.Stop()
 	s.round(ctx)
+	var due <-chan time.Time
 	for {
+		s.deliver(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -89,6 +97,11 @@ func (s *Syncer) Run(ctx context.Context) error {
 			if m, ok := s.member(p.machine); ok {
 				s.pullOne(ctx, m, p.addr)
 			}
+		case <-s.changedShares:
+			due = time.After(s.shareAfter)
+		case <-due:
+			due = nil
+			clear(s.have)
 		}
 	}
 }
@@ -135,6 +148,7 @@ func (s *Syncer) round(ctx context.Context) {
 		case err == nil:
 			answered++
 		default:
+			delete(s.have, m.Machine)
 			s.log.Debug("group pull failed", "member", m.Machine, "err", err)
 		}
 	}
@@ -262,30 +276,31 @@ func (s *Syncer) livePeers(ctx context.Context) []server.Peer {
 	return peers
 }
 
-// send calls each member with the first credential that it accepts.
-func (s *Syncer) send(ctx context.Context, path string, body any) {
-	others := s.others()
-	if len(others) == 0 {
-		return
+// send calls each member of to with the first credential that it accepts. It tells if each call passed.
+func (s *Syncer) send(ctx context.Context, method, path string, body any, to []wire.GroupMember) bool {
+	if len(to) == 0 {
+		return true
 	}
-	peers := s.livePeers(ctx)
-	for _, m := range others {
+	peers, ok := s.livePeers(ctx), true
+	for _, m := range to {
 		_, _, err := s.reach(ctx, m, memberURLs(m, netip.Addr{}, peers), func(base string) (int, error) {
 			code := 0
 			for _, token := range s.store.Tokens() {
-				c, err := s.peers.do(ctx, http.MethodPost, base+path, token, body, nil)
+				c, err := s.peers.do(ctx, method, base+path, token, body, nil)
 				if c == http.StatusUnauthorized {
 					code = c
 					continue
 				}
 				return c, err
 			}
-			return code, nil
+			return code, fmt.Errorf("%s refuses the credential", base)
 		})
 		if err != nil {
+			ok = false
 			s.log.Debug("group call failed", "member", m.Machine, "path", path, "err", err)
 		}
 	}
+	return ok
 }
 
 // WithSelfAddrs sets the source of the addresses of this machine. Each round writes them to the roster.
@@ -334,10 +349,12 @@ func (s *Syncer) Home() bool {
 
 // HintUpdates asks each other member to check for an update now. A member that does not answer follows at its next pull.
 func (s *Syncer) HintUpdates(ctx context.Context) {
-	s.send(ctx, "/v1/update?hint=1", map[string]string{})
+	s.send(ctx, http.MethodPost, "/v1/update?hint=1", map[string]string{}, s.others())
 }
 
-func (s *Syncer) pokeAll(ctx context.Context) { s.send(ctx, "/v1/group/poke", map[string]string{}) }
+func (s *Syncer) pokeAll(ctx context.Context) {
+	s.send(ctx, http.MethodPost, "/v1/group/poke", map[string]string{}, s.others())
+}
 
 // rekeyBody carries a new secret from member to member after a rotate. Only daemons send and get it.
 type rekeyBody struct {
@@ -346,7 +363,7 @@ type rekeyBody struct {
 
 func (s *Syncer) pushRekey(ctx context.Context) {
 	if secret, ok := s.store.Rekey(); ok {
-		s.send(ctx, "/v1/group/rekey", rekeyBody{Secret: secret})
+		s.send(ctx, http.MethodPost, "/v1/group/rekey", rekeyBody{Secret: secret}, s.others())
 	}
 }
 

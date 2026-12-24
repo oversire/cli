@@ -48,6 +48,12 @@ func CodeHost(ctx context.Context, h provider.CodeHost, o CodeHostOptions) error
 			r.expect(!slices.ContainsFunc(people, func(p wire.PersonRef) bool { return p.ID == "" }), "a collaborator has no id")
 		}
 	}
+	if ol, ok := h.(provider.OwnerLister); ok {
+		user, _, err := ol.Owners(ctx)
+		if r.step("owners", err) {
+			r.expect(user != "", "owners gave no user")
+		}
+	}
 	if cc, ok := h.(provider.CommitChecker); ok {
 		checks, err := cc.Checks(ctx, repo, o.SHA)
 		if r.step("checks", err) {

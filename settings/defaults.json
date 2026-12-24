@@ -1,0 +1,239 @@
+{
+  "agents": {
+    "aiMode": "ask",
+    "botUser": "",
+    "ci": {
+      "approve": false,
+      "cancel": true
+    },
+    "cleanup": {
+      "auto": false,
+      "onlyOurs": true,
+      "runHooks": false,
+      "waitMinutes": 60
+    },
+    "enhanceVague": true,
+    "groomPrompt": "You groom the open items of project {{project}}. Do not change files. Do not write to the tracker. Use read-only commands only.\nThe file {{file}} holds the open items of {{scope}}, one JSON object on each line: key, title, body (clipped), state, labels, areas, created, updated, comments, intake.\n1. Read all items. Find the groups of items that tell the same problem.\n2. For each item that is older than {{staleDays}} days, check the code: git log, the pull requests that name the key (gh pr list --search KEY), and the files that the item names. Find out if the code does it already, or if the item is no longer valid.\n3. If the code cannot tell you a fact, ask the user with the AskUserQuestion tool. Ask at most 4 questions in one round. Ask first about the merges and the closes that you are not sure about.\n4. Propose one line for each change. Use the kind merge, done, obsolete, fold, relate or vague. Do not propose a line for a clear item that stays.\n5. For a merge, keep the clearest item. Write its new description in Markdown. Keep each fact of each item. Add a last section \"## Merged from\" with the other keys.\n6. Give evidence for each done and each obsolete line: a commit, a pull request, or a file and a line.\n7. Set confidence sure only when the evidence is clear, or the user said yes.\n8. End with one message. Put the result in one fenced code block with the info string oversire-result, and no other code block after it. The block holds one JSON object:\n```oversire-result\n{\"proposals\":[{\"kind\":\"merge|done|obsolete|fold|relate|vague\",\"keys\":[\"KEY-1\"],\"keep\":\"KEY-1 (merge only)\",\"parent\":\"KEY-2 (fold only)\",\"relation\":{\"kind\":\"blocked_by|blocks|relates_to\",\"key\":\"KEY-3\"},\"title\":\"a short name for the group (merge only)\",\"reason\":\"why, in at most 25 words\",\"evidence\":[\"a commit, a pull request, or file:line\"],\"confidence\":\"sure|maybe\",\"description\":\"the new description of keep in Markdown (merge only)\"}],\"skipped\":[\"KEY-4\"],\"findings\":[\"short fact\"]}\n```\nUse only the keys in the file, except for parent and relation. Use at most 6 findings. Use simple English.\n{{#if vision}}\n\nProject vision (the true north of the project):\n{{vision}}\nUse the kind obsolete for an item that works against it.\n{{/if}}\n\n{{text}}",
+    "intakePrompt": "You enhance {{kind}}. Do not change files. Use read-only commands only.\n1. Read the item. Then read the code in this folder and the related items to understand it.\n2. If it is a bug, find the steps to reproduce it. Reproduce it with read-only commands if you can.\n3. If the code cannot tell you a fact, ask the user with the AskUserQuestion tool. Ask at most 4 questions in one round. You can ask more rounds.\n4. Write a new description in Markdown. Keep the original text of the item, unchanged, in a last section \"## Original note\".\n5. End with one message. Put the result in one fenced code block with the info string oversire-result, and no other code block after it. The block holds one JSON object:\n```oversire-result\n{\"verdict\":\"clear|vague|duplicate|off_vision|reproduced|not_reproduced\",\"description\":\"the new description in Markdown\",\"priority\":\"urgent|high|medium|low|none\",\"labels\":[\"...\"],\"relations\":[{\"kind\":\"blocked_by|blocks|duplicate|relates_to\",\"key\":\"KEY-1\",\"reason\":\"why, in at most 10 words\"}],\"findings\":[\"short fact\"]}\n```\nUse at most 6 findings. Name a relation only to an item that you found. Use simple English.\n{{#if vision}}\n\nProject vision (the true north of the project):\n{{vision}}\nUse the verdict off_vision when the item works against it.\n{{/if}}\n\nItem {{key}}: {{title}}\n{{url}}\n\n{{text}}",
+    "intakeScratch": false,
+    "pr": {
+      "close": false,
+      "comment": true,
+      "deleteBranch": true,
+      "merge": false,
+      "review": false
+    },
+    "questionNotice": "later",
+    "quietMinutes": 10,
+    "slots": {},
+    "startLabel": "agent",
+    "writeBack": {
+      "block": true,
+      "enabled": true,
+      "labels": true,
+      "links": true,
+      "moveToReview": false,
+      "sessionComment": true
+    }
+  },
+  "aiJobs": {
+    "agentChecks": true,
+    "ciExplain": true,
+    "digest": false,
+    "digestHour": 8,
+    "flaky": true,
+    "intakeAgent": true,
+    "itemSummary": false,
+    "pickProject": true,
+    "queueOrder": true,
+    "sessionSummary": true,
+    "tidy": true,
+    "titleAndFields": true
+  },
+  "ci": {
+    "filterDefaultBranches": false,
+    "latestAcrossBranches": false,
+    "oneRowPerWorkflow": true,
+    "runsPerRepo": 10,
+    "sortByRecent": true
+  },
+  "engine": {
+    "baseURL": "",
+    "cliEffort": "",
+    "cliHarness": "",
+    "cliLimitPause": 90,
+    "cliModel": "",
+    "effort": "low",
+    "enabled": false,
+    "engine": "apiKey",
+    "extraContext": "",
+    "fallback": "apiKey",
+    "format": "openai",
+    "maxTokens": 1024,
+    "model": ""
+  },
+  "linking": {
+    "branch": true,
+    "card": true,
+    "folder": true,
+    "head": true,
+    "pr": true,
+    "prefix": true,
+    "trailer": true
+  },
+  "projects": {
+    "allOf": [],
+    "capture": {
+      "aiTitle": true,
+      "enabled": true,
+      "keyCode": 45,
+      "modifiers": 6144,
+      "pasteClipboard": true,
+      "session": {
+        "enabled": true,
+        "intake": true,
+        "keyCode": 45,
+        "maxBytes": 10485760,
+        "mode": "session",
+        "modifiers": 6400
+      },
+      "snap": {
+        "basketKeyCode": 11,
+        "basketModifiers": 6400,
+        "enabled": true,
+        "keepDays": 30,
+        "keyCode": 1,
+        "modifiers": 6400,
+        "panelOrigins": {},
+        "sendMode": "agent",
+        "voice": true
+      }
+    },
+    "hideDoneAfterDays": 1,
+    "itemsPerProject": 10,
+    "orca": {
+      "roots": {}
+    },
+    "picked": [],
+    "pollMinutes": 5,
+    "reopenOpenParents": true,
+    "runtime": {
+      "agent": "claude",
+      "agentsMigrated": false,
+      "commands": {},
+      "env": {},
+      "fixRunbookAdded": true,
+      "homeDefsMoved": [],
+      "intakeAgent": "intake",
+      "profiles": {},
+      "prompt": "work on {url} in worktree group {group}",
+      "refinePrompt": "{text}\n\nThis is work item {key}. Plan it. Do not implement it.\nIts files: oversire vendor run --project {project} -- wi attachment download {item} --dir .oversire/{key}\n\nAsk the user questions when a decision is theirs.\nWrite the plan to .oversire/plans/{key}.md. Start each part with a ## heading:\nlogic flow, files and interfaces, test plan, order.\nReplace the description of {key} with the refined details:\n  oversire item edit {key} --body-file <file>\nDo not edit the OverSire block in the description.\nFor a sizeable item, add sub-items in a sensible order, each with the same detail,\nand set the \"blocked by\" relations. Post the plan as a comment on {key}.\nThen hand off the plan for review, and stop:\n  oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note \"<one line>\"\nThe review comes back to this session. Answer each comment, change the plan, and run the same command again.",
+      "runbooks": [
+        {
+          "id": "plan",
+          "name": "Plan",
+          "steps": [
+            {
+              "agent": "claude",
+              "id": "plan",
+              "name": "Plan",
+              "prompt": "Plan {key} ({url}). Do not write code. Ask me with AskUserQuestion when a decision is mine. Write the plan to .oversire/plans/{key}.md, with a ## heading for each part: logic flow, files and interfaces, test plan, order. For a sizeable item, make sub-items in a sensible order, each with the same detail, and set the \"blocked by\" relations. Post the plan as a comment on {key}. Then run {done} --verdict done --note \"<one line>\"."
+            },
+            {
+              "agent": "claude",
+              "id": "review-plan",
+              "name": "Review Plan",
+              "prompt": "Review the plan of {key} and of its sub-items (round {round}). Notes so far: {notes}. Check the logic flow, the files and interfaces, the test plan and the order. Do not change the items. Post one comment on {key} with the gaps, item by item. When there are no gaps, run oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note \"<one line>\", then {done} --verdict pass. Else run {done} --verdict gaps. Give --note \"<one line>\" to {done}.",
+              "review": {
+                "fix": "plan-fixes",
+                "rounds": 1
+              }
+            },
+            {
+              "agent": "claude",
+              "id": "plan-fixes",
+              "name": "Implement Plan Fixes",
+              "prompt": "Read the last review comment on {key}. Change .oversire/plans/{key}.md and the items so that each gap is closed. Post a comment with what changed. Then run oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note \"<one line>\", and {done} --verdict done --note \"<one line>\"."
+            }
+          ]
+        },
+        {
+          "id": "ship",
+          "name": "Ship",
+          "steps": [
+            {
+              "agent": "claude",
+              "id": "implement",
+              "name": "Implement",
+              "prompt": "Implement {key} ({url}) in worktree group {group}. Read the item, its sub-items and their comments. Work the sub-items in the plan order, one after the other, in the same group. For each sub-item, start one sub-agent with the sub-item key and the group, and wait for it to finish before the next one. After each sub-item: run the tests, commit with an \"Item: <sub-item key>\" line, set the sub-item to Needs Review. Do not merge. Use AskUserQuestion when a decision is mine. Then run {done} --verdict done --note \"<one line>\"."
+            },
+            {
+              "agent": "claude",
+              "id": "review",
+              "name": "Review Implementation",
+              "prompt": "Read {key}, its sub-items and the comments. Check the work in {group} against the spec, item by item. Check that UI work matches the artifact design of the item. Run the tests. Post one comment on {key} with the gaps. When there are no gaps, run oversire review ready --key {key} --kind code --note \"<one line>\", then {done} --verdict pass. Else run {done} --verdict gaps. Give --note \"<one line>\" to {done}.",
+              "review": {
+                "fix": "fixes",
+                "rounds": 1
+              }
+            },
+            {
+              "agent": "claude",
+              "id": "fixes",
+              "name": "Implement Fixes",
+              "prompt": "Read the last review comment on {key}. Fix each gap in {group}. Make sure that the tests pass. Commit. Do not merge: hand off for review. Run oversire review ready --key {key} --kind code --note \"<one line>\", then {done} --verdict done --note \"<one line>\"."
+            }
+          ]
+        },
+        {
+          "id": "fix",
+          "name": "Fix",
+          "steps": [
+            {
+              "agent": "claude",
+              "id": "fix-change",
+              "name": "Change",
+              "prompt": "Fix the CI finding of {key} ({url}) in worktree group {group}. Read {key}: it has the finding, the evidence and the steps. Make the smallest change. Change only the CI or setup files of the finding. Run `oversire verify -- <the test command of the repo>` until it passes. Commit with an \"Item: {key}\" line. Then run {done} --verdict done --note \"<one line>\"."
+            },
+            {
+              "agent": "claude",
+              "id": "fix-review",
+              "name": "Review Change",
+              "prompt": "Read {key} and the finding in it. Check the change in {group} against the finding (round {round}). Notes so far: {notes}. The change must stop the waste of the evidence and change only the CI or setup files. Run `oversire verify -- <the test command of the repo>`. Post one comment on {key} with the gaps. When there are no gaps, run {done} --verdict pass. Else run {done} --verdict gaps. Give --note \"<one line>\" to {done}.",
+              "review": {
+                "fix": "fix-fixes",
+                "rounds": 1
+              }
+            },
+            {
+              "agent": "claude",
+              "id": "fix-fixes",
+              "name": "Fix Gaps",
+              "prompt": "Read the last review comment on {key}. Fix each gap in {group}. Run `oversire verify -- <the test command of the repo>` until it passes. Commit with an \"Item: {key}\" line. Then run {done} --verdict done --note \"<one line>\"."
+            },
+            {
+              "agent": "claude",
+              "id": "fix-hand-off",
+              "name": "Hand Off",
+              "prompt": "Hand off by the Review line in {key}. With PR review: push the branch and open a PR with `gh pr create`, then post the PR url on {key}. With review in OverSire: run oversire review ready --key {key} --kind code --note \"<one line>\". Do not merge. Then run {done} --verdict done --note \"<one line>\"."
+            }
+          ]
+        }
+      ],
+      "runsOn": {},
+      "sessionFilesPrompt": "{text}\n\nAttached files:\n{paths}",
+      "sessionIntakePrompt": "{text}\n\nThis request is intake item {key}. It is not a ticket yet. Plan it. Do not implement it.\nFirst accept the intake item, so that it becomes a real work item with the same ID ({key}):\n  oversire intake accept {key}\nDo not make a new ticket.\nIts files: oversire vendor run --project {project} -- wi attachment download {item} --dir .oversire/{key}\n\nAsk the user questions when a decision is theirs.\nWrite the plan to .oversire/plans/{key}.md. Start each part with a ## heading:\nlogic flow, files and interfaces, test plan, order.\nReplace the description of {key} with the refined details:\n  oversire item edit {key} --body-file <file>\nDo not edit the OverSire block in the description.\nFor a sizeable item, add sub-items in a sensible order, each with the same detail,\nand set the \"blocked by\" relations. Post the plan as a comment on {key}.\nThen hand off the plan for review, and stop:\n  oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note \"<one line>\"\nThe review comes back to this session. Answer each comment, change the plan, and run the same command again.",
+      "shareOfferClosed": false,
+      "snapPrompt": "Intake item {key} holds a basket of screenshots ({count} shots). They are one request.\nDownload them: oversire vendor run --project {project} -- wi attachment download {item} --dir {dir}\nRead the description. Each mark is a numbered box on snap-N.png, with its pixel box in the text.\nRead the code in this checkout to find the cause and the files. Then write a clear title and description into {key}: oversire intake edit {key} --title \"…\" --body-file <file>. Keep each file name and mark number next to its note. Ask me if a shot is not clear."
+    },
+    "settings": {},
+    "showSubItems": false,
+    "workspaces": []
+  },
+  "repos": {
+    "orgs": [],
+    "repoColors": {},
+    "repos": []
+  },
+  "sessions": {}
+}

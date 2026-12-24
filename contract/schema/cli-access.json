@@ -613,23 +613,7 @@
     },
     {
       "cli": "allowed",
-      "id": "project.artifacts",
-      "kind": "read"
-    },
-    {
-      "cli": "excluded",
-      "id": "project.catalogRefresh",
-      "kind": "change",
-      "reason": "UI only: it fills the project pickers of a client"
-    },
-    {
-      "cli": "allowed",
       "id": "project.labels",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.links",
       "kind": "read"
     },
     {
@@ -649,28 +633,8 @@
     },
     {
       "cli": "allowed",
-      "id": "project.review",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "project.runbooks",
       "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.sessions",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.setArtifacts",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.setLinks",
-      "kind": "change"
     },
     {
       "cli": "allowed",
@@ -679,17 +643,7 @@
     },
     {
       "cli": "allowed",
-      "id": "project.setReview",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "project.setRunbooks",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.setSessions",
       "kind": "change"
     },
     {
@@ -761,12 +715,6 @@
       "cli": "humanOnly",
       "id": "queue.start",
       "kind": "outward"
-    },
-    {
-      "cli": "excluded",
-      "id": "repo.catalogRefresh",
-      "kind": "change",
-      "reason": "UI only: it fills the repo pickers of a client"
     },
     {
       "cli": "allowed",
@@ -966,12 +914,6 @@
       "cli": "allowed",
       "id": "session.tail",
       "kind": "read"
-    },
-    {
-      "cli": "excluded",
-      "id": "settings.patch",
-      "kind": "settings",
-      "reason": "member only: a client app sends its settings to the home app"
     },
     {
       "cli": "allowed",

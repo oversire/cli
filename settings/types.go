@@ -1,0 +1,95 @@
+package settings
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/oversire/cli/poll"
+)
+
+// Settings is the typed view of the settings. It holds only the keys that Go code reads.
+type Settings struct {
+	Repos    ReposSettings
+	CI       CISettings
+	Projects ProjectsSettings
+	Linking  poll.LinkRules
+	Agents   AgentsSettings
+	AIJobs   struct{}
+	Sessions SessionsSettings
+	Engine   EngineSettings
+}
+
+type ReposSettings struct {
+	Repos []string `json:"repos"`
+	Orgs  []string `json:"orgs"`
+}
+
+type CISettings struct {
+	RunsPerRepo int `json:"runsPerRepo"`
+}
+
+type ProjectsSettings struct {
+	PollMinutes     int                        `json:"pollMinutes"`
+	ItemsPerProject int                        `json:"itemsPerProject"`
+	Settings        map[string]ProjectSettings `json:"settings"` // by upper-case project identifier
+	Picked          []string                   `json:"picked"`   // as account/project id, the first wins a key
+	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
+	Orca            OrcaSettings               `json:"orca"`
+	Runtime         RuntimeSettings            `json:"runtime"`
+}
+
+// OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.
+type OrcaSettings struct {
+	Roots map[string]string `json:"roots"`
+}
+
+// RuntimeSettings holds the agents of the runtime settings that the daemon reads.
+type RuntimeSettings struct {
+	Agent    string                     `json:"agent"` // the default agent
+	Commands map[string]string          `json:"commands"`
+	Profiles map[string]json.RawMessage `json:"profiles"`
+}
+
+type AgentsSettings struct {
+	CI CIRights `json:"ci"`
+	PR PRRights `json:"pr"`
+}
+
+type CIRights struct {
+	Cancel  bool `json:"cancel"`
+	Approve bool `json:"approve"`
+}
+
+type PRRights struct {
+	Comment      bool `json:"comment"`
+	Review       bool `json:"review"`
+	Merge        bool `json:"merge"`
+	Close        bool `json:"close"`
+	DeleteBranch bool `json:"deleteBranch"`
+}
+
+type SessionsSettings struct {
+	Sessions string `json:"sessions"` // empty: the home runs the sessions
+}
+
+// EngineSettings is the AI engine. The clients do not get it in the settings doc.
+type EngineSettings struct {
+	Engine        string `json:"engine"`
+	CLIHarness    string `json:"cliHarness"`
+	CLIModel      string `json:"cliModel"`
+	CLIEffort     string `json:"cliEffort"`
+	CLILimitPause int    `json:"cliLimitPause"`
+	Fallback      string `json:"fallback"`
+	Format        string `json:"format"`
+	BaseURL       string `json:"baseURL"`
+	Model         string `json:"model"`
+	Effort        string `json:"effort"`
+	MaxTokens     int    `json:"maxTokens"`
+	ExtraContext  string `json:"extraContext"`
+	Enabled       bool   `json:"enabled"`
+}
+
+// Project gives the settings of one project by its identifier.
+func (s Settings) Project(identifier string) ProjectSettings {
+	return s.Projects.Settings[strings.ToUpper(identifier)]
+}

@@ -491,7 +491,7 @@ func TestSendTriesTheNextAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.syncer.round(t.Context())
-	a.syncer.send(t.Context(), "/v1/group/poke", map[string]string{})
+	a.syncer.send(t.Context(), http.MethodPost, "/v1/group/poke", map[string]string{}, a.syncer.others())
 	select {
 	case p := <-b.syncer.pokes:
 		if p.machine != "a" {

@@ -71,6 +71,10 @@ func (h *FakeCodeHost) Repos(context.Context) ([]provider.Repo, error) {
 	return []provider.Repo{{Ref: h.RepoRef("fake/app")}}, nil
 }
 
+func (h *FakeCodeHost) Owners(context.Context) (string, []string, error) {
+	return "fake", []string{"fake-org"}, h.Err
+}
+
 func (h *FakeCodeHost) Changes(_ context.Context, _ wire.RepoRef, f provider.ChangeFilter) ([]provider.ChangeRequest, error) {
 	out := h.matches(func(c provider.ChangeRequest) bool { return c.State == "OPEN" && (f.IncludeDrafts || !c.IsDraft) })
 	if f.Limit > 0 {

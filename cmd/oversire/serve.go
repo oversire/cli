@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -35,6 +36,7 @@ import (
 	"github.com/oversire/cli/ask"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/catalog"
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
@@ -65,6 +67,7 @@ import (
 	"github.com/oversire/cli/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/testmap"
@@ -336,11 +339,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	mirrors.Log = c.log
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
+	var cat *catalog.Book
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
-		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
+		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
+		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -350,6 +355,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
 	syncer.WithHomeTaker(mirrors)
+	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
+	syncer.WithHomeTaker(prefs.book)
 	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -467,7 +474,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
 		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
+	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
+	srv.Handle(prefs.book.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
@@ -475,7 +484,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Path:  filepath.Join(data, "vendor-accounts.json"), Joins: srv.Joins, Log: c.log,
 		OnChange: func(ids []wire.AccountID) {
 			poller.AccountsChanged(ids)
+			cat.AccountsChanged(ids)
 			handover.Wake()
+			prefs.write(ctx)
 		},
 		AppHere: func() bool { return appOpener.State().CanOpen },
 		Home:    isHome,
@@ -510,6 +521,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		OnCheck: func(id wire.AccountID) {
 			poller.AccountsChanged([]wire.AccountID{id})
 			handover.Wake()
+			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
@@ -519,9 +531,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	hasDocs := func() bool {
-		_, settings := feed.Settings()
 		_, catalog := feed.Catalog()
-		return settings && catalog
+		return prefs.book.Usable() && catalog
 	}
 	cloudHints := &homeHints{c: c, kick: make(chan struct{}, 1),
 		home:    func() bool { _, _, self := store.MirrorHome(); return self },
@@ -529,12 +540,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		changed: func() { poller.PlanChanged() },
 	}
 	plan := func() poll.Plan {
-		settings, ok := feed.Settings()
-		catalog, has := feed.Catalog()
-		if !ok || !has {
+		catalog, ok := feed.Catalog()
+		if !ok || !prefs.book.Usable() {
 			return poll.Plan{}
 		}
-		return docs.PlanOf(settings, catalog, nil, cloudHints.Hooked)
+		return docs.PlanOf(prefs.book.Now(), catalog, nil, cloudHints.Hooked)
 	}
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
@@ -597,6 +607,33 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			}
 		},
 	})
+	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
+	keeper.WithStart(prefs.write)
+	planMoved := func() {
+		poller.PlanChanged()
+		handover.Wake()
+		select {
+		case planChanged <- struct{}{}:
+		default:
+		}
+	}
+	cat = prefs.openCatalog(filepath.Join(data, "catalog.json"), func(ctx context.Context, body json.RawMessage) error {
+		if !keeper.Owns() {
+			return nil
+		}
+		err := feed.PutCatalog(ctx, body)
+		planMoved()
+		return err
+	})
+	acts.Add(cat.Actions()...)
+	acts.Add(settings.NewProjectActions(prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg)).Actions()...)
+	prefs.book.Watch(func(s []settings.Section) {
+		prefs.write(ctx)
+		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
+			cat.Publish(ctx)
+		}
+		planMoved()
+	})
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
 	srv.Handle(poll.NewRoutes(poller, handover, ciFwd).Routes()...)
@@ -604,13 +641,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return srv.HasCaller(src.Match)
 	}, handover.AppReads, keeper.Owns, func(m any) {
 		feedChanged(m)
-		// A new settings or catalog doc changes the plan.
-		poller.PlanChanged()
-		handover.Wake()
-		select {
-		case planChanged <- struct{}{}:
-		default:
-		}
+		// Only the app with the lease puts docs. A new catalog doc changes the plan.
+		prefs.importDoc()
+		planMoved()
 	}).Routes()...)
 	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
 		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
@@ -658,6 +691,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	asker := ask.NewAsker(book, screen, reg, time.Now)
 	// The renderer of an export loads the page from the loopback port of this daemon.
 	artifactSvc, err = artifact.NewService(artifact.Deps{Root: artifactsDir, Store: artStore, Host: artHost, Machine: cfg.Machine(),
+		Home:     func() string { _, home := store.Info(); return home },
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, App: appCalls, Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
 		Sessions: book, Sender: asker, Comments: artComments})
@@ -666,6 +700,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	// The hooks of Claude Code and the OpenCode plugin take a batch of comments from the artifact service.
 	ingest.WithInbox(artifactSvc.Feedback())
+	prefs.shareTargets(artifactSvc, syncer)
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())

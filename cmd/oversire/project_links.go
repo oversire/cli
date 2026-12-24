@@ -8,30 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
-
-var linkPart = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// projectLink cleans an org or an owner/repo link. It is the Go copy of ProjectLinks.normalize in the app.
-func projectLink(s string) (string, error) {
-	g := strings.Trim(strings.TrimSpace(s), "/")
-	parts := strings.Split(g, "/")
-	if len(parts) > 2 {
-		return "", fmt.Errorf("%q is not an org or owner/repo", s)
-	}
-	for _, p := range parts {
-		if !linkPart.MatchString(p) {
-			return "", fmt.Errorf("%q is not an org or owner/repo", s)
-		}
-	}
-	return g, nil
-}
 
 // projectLinks runs `oversire project links`: it shows or sets the Links card of a project.
 func (c *cli) projectLinks(ctx context.Context, args []string) error {
@@ -70,9 +53,9 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 	clean := func(list []string) ([]string, error) {
 		out := make([]string, 0, len(list))
 		for _, l := range list {
-			n, err := projectLink(l)
-			if err != nil {
-				return nil, err
+			n, ok := settings.NormalLink(l)
+			if !ok {
+				return nil, fmt.Errorf("%q is not an org or owner/repo", l)
 			}
 			out = append(out, n)
 		}

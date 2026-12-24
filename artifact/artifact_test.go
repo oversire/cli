@@ -657,14 +657,18 @@ func TestPutRefusesBadInput(t *testing.T) {
 	}
 }
 
-func TestTargetsPushNeedsAnApp(t *testing.T) {
+// An app and the daemon of the home set the targets.
+func TestTargetsPush(t *testing.T) {
 	e := newEnv(t, 0)
+	e.svc.home = func() string { return "nas" }
+	mux := v1Mux(e)
 	cases := []struct {
 		name   string
 		caller *server.Caller
 		code   int
 	}{
-		{"daemon", &server.Caller{DeviceID: "D3", Kind: string(wire.DeviceDaemon), Machine: "mini"}, http.StatusForbidden},
+		{"member daemon", &server.Caller{DeviceID: "D3", Kind: string(wire.DeviceDaemon), Machine: "mini"}, http.StatusForbidden},
+		{"home daemon", &server.Caller{DeviceID: "D4", Kind: string(wire.DeviceDaemon), Machine: "nas"}, http.StatusOK},
 		{"paired cli", &server.Caller{DeviceID: "D2", Kind: string(wire.DeviceCLI), Machine: "mba"}, http.StatusForbidden},
 		{"loopback app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Loopback: true}, http.StatusOK},
 		{"member app", &server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp)}, http.StatusOK},
@@ -677,7 +681,7 @@ func TestTargetsPushNeedsAnApp(t *testing.T) {
 			r = r.WithContext(server.WithCaller(r.Context(), *c.caller))
 		}
 		w := httptest.NewRecorder()
-		e.svc.targetsPut(w, r)
+		mux.ServeHTTP(w, r)
 		if w.Code != c.code {
 			t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
 		}

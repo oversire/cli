@@ -1,0 +1,594 @@
+// Package settings holds the shared settings of the home daemon (OVERSIRE-1253). The keys and the bytes of a section
+// are those of HomeSettings in the app, so the app and the daemon give one hash for one value.
+package settings
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"net/http"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+)
+
+type Section string
+
+const (
+	Repos    Section = "repos"
+	CI       Section = "ci"
+	Projects Section = "projects"
+	Linking  Section = "linking"
+	Agents   Section = "agents"
+	AIJobs   Section = "aiJobs"
+	Sessions Section = "sessions"
+	Engine   Section = "engine"
+)
+
+var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine}
+
+var titles = map[Section]string{Repos: "Repos", CI: "CI", Projects: "Projects", Linking: "Linking",
+	Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine"}
+
+// Title is the name of the section in the texts.
+func (s Section) Title() string { return titles[s] }
+
+// flat tells that the doc holds the keys of the section at its top level.
+func (s Section) flat() bool { return s == Repos || s == CI || s == Sessions }
+
+// defaultsJSON holds the value of each section of an app with no settings.
+//
+//go:embed defaults.json
+var defaultsJSON []byte
+
+var (
+	ErrConflict = errors.New("the settings changed")
+	errInvalid  = errors.New("the value is not valid")
+	// errRunbook is the text of runbook.delete (OVERSIRE-1277).
+	errRunbook = errors.New("An agent cannot run runbook.delete. Ask the user to run it.")
+)
+
+// AccountSummary is one service of the home in the settings doc, with no secret.
+type AccountSummary struct {
+	Kind        string   `json:"kind"`
+	Provider    string   `json:"provider"`
+	DisplayName string   `json:"displayName"`
+	Detail      string   `json:"detail"`
+	Status      string   `json:"status"`
+	Features    []string `json:"features"`
+}
+
+// Rows writes the event rows (capture.Writer).
+type Rows interface {
+	AddFor(wire.DaemonSession, wire.EventDraft)
+}
+
+type Options struct {
+	Path    string
+	Machine string
+	Rows    Rows
+	Log     *slog.Logger
+}
+
+type address struct {
+	Format  string `json:"format"`
+	BaseURL string `json:"baseURL"`
+}
+
+type entry struct {
+	Value json.RawMessage `json:"value"`
+	// From is the hash of the last value that an app sent.
+	From string `json:"from,omitempty"`
+	// Address is the engine address that a person set.
+	Address *address `json:"address,omitempty"`
+}
+
+type file struct {
+	V        int               `json:"v"`
+	Sections map[Section]entry `json:"sections"`
+}
+
+type Book struct {
+	o     Options
+	bad   error
+	mu    sync.Mutex
+	file  file
+	watch []func([]Section)
+}
+
+// Open reads the file. With an error the book is still usable for reads: it keeps the file and refuses each change.
+func Open(o Options) (*Book, error) {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	b := &Book{o: o, file: file{V: 1, Sections: map[Section]entry{}}}
+	raw, err := os.ReadFile(o.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return b, nil
+	case err == nil:
+		var f file
+		if err = json.Unmarshal(raw, &f); err == nil && f.V != 1 {
+			err = fmt.Errorf("version %d is not known", f.V)
+		}
+		if err == nil && f.Sections != nil {
+			b.file = f
+		}
+	}
+	if err != nil {
+		b.bad = fmt.Errorf("The settings file %s is not valid: %w", o.Path, err)
+		return b, b.bad
+	}
+	return b, nil
+}
+
+// Usable tells that the book has a good file with shared settings. The engine alone does not count.
+func (b *Book) Usable() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, engine := b.file.Sections[Engine]
+	return b.bad == nil && (len(b.file.Sections) > 1 || len(b.file.Sections) == 1 && !engine)
+}
+
+// Watch adds a function that runs after a change of values is in the file.
+func (b *Book) Watch(fn func([]Section)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.watch = append(b.watch, fn)
+}
+
+// Now gives the typed settings.
+func (b *Book) Now() Settings {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var s Settings
+	for _, name := range sections {
+		// A value in the file passed this decode before.
+		_ = json.Unmarshal(canon(b.value(name)), s.field(name))
+	}
+	return s
+}
+
+func (s *Settings) field(name Section) any {
+	switch name {
+	case Repos:
+		return &s.Repos
+	case CI:
+		return &s.CI
+	case Projects:
+		return &s.Projects
+	case Linking:
+		return &s.Linking
+	case Agents:
+		return &s.Agents
+	case AIJobs:
+		return &s.AIJobs
+	case Sessions:
+		return &s.Sessions
+	}
+	return &s.Engine
+}
+
+// value gives the keys of a section: the defaults below the keys of the file.
+func (b *Book) value(s Section) map[string]any {
+	var stored map[string]any
+	if e, ok := b.file.Sections[s]; ok {
+		stored, _ = decodeObject(e.Value)
+	}
+	return withDefaults(s, stored)
+}
+
+// withDefaults gives the keys of v over the defaults of the section. It drops a key with no value, as the app does.
+func withDefaults(s Section, v map[string]any) map[string]any {
+	out := defaultOf(s)
+	maps.Copy(out, v)
+	maps.DeleteFunc(out, func(_ string, e any) bool { return e == nil })
+	return out
+}
+
+func defaultOf(s Section) map[string]any {
+	all, _ := decodeObject(defaultsJSON)
+	v, _ := all[string(s)].(map[string]any)
+	return v
+}
+
+func decodeObject(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v map[string]any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, errInvalid
+	}
+	return v, nil
+}
+
+// swiftText changes the two places where the JSON of Go differs from the JSON of the app.
+var swiftText = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029", `/`, `\/`)
+
+// canon gives the bytes of the app for a value: sorted keys and escaped slashes.
+func canon(v any) []byte {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v) // a decoded JSON value and the types of this package always encode
+	return []byte(swiftText.Replace(strings.TrimSuffix(out.String(), "\n")))
+}
+
+func hash(v any) string {
+	sum := sha256.Sum256(canon(v))
+	return hex.EncodeToString(sum[:])
+}
+
+// valid tells if a section value can be in the file: the typed view decodes, and each key has the type of its default.
+// The app cannot decode the doc when a type differs.
+func valid(s Section, v map[string]any) bool {
+	var t Settings
+	return json.Unmarshal(canon(v), t.field(s)) == nil && sameTypes(defaultOf(s), v)
+}
+
+func sameTypes(def, v any) bool {
+	d, ok := def.(map[string]any)
+	if !ok {
+		return def == nil || v == nil || reflect.TypeOf(def) == reflect.TypeOf(v)
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, e := range m {
+		if !sameTypes(d[k], e) {
+			return false
+		}
+	}
+	return true
+}
+
+// changedKeys gives the keys with another value, sorted.
+func changedKeys(a, b map[string]any) []string {
+	all := maps.Clone(a)
+	maps.Copy(all, b)
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if !bytes.Equal(canon(a[k]), canon(b[k])) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// Patch replaces the value of a section, when baseHash is the hash of the value now. A key that the value does not
+// have gets its default.
+func (b *Book) Patch(_ context.Context, who server.Who, s Section, value json.RawMessage, baseHash string) ([]string, error) {
+	return b.change(who, s, func(old map[string]any) (map[string]any, string, error) {
+		if baseHash == "" || baseHash != hash(old) {
+			return nil, "", ErrConflict
+		}
+		given, err := decodeObject(value)
+		if err != nil {
+			return nil, "", errInvalid
+		}
+		next := withDefaults(s, given)
+		// An app that sends this value again in its settings doc changes nothing.
+		from := ""
+		if who.Type == wire.ActorHuman && strings.HasPrefix(who.Via, "app") {
+			from = hash(next)
+		}
+		return next, from, nil
+	})
+}
+
+// Edit reads, changes and writes a section under one lock.
+func (b *Book) Edit(_ context.Context, who server.Who, s Section, change func(map[string]any) error) ([]string, error) {
+	return b.change(who, s, func(old map[string]any) (map[string]any, string, error) {
+		next, _ := decodeObject(canon(old))
+		return next, "", change(next)
+	})
+}
+
+// change writes the value that next gives, and the row and the watchers when a key changed.
+func (b *Book) change(who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, error) {
+	keys, watch, err := b.commit(who, s, next)
+	if err != nil || len(keys) == 0 {
+		return keys, err
+	}
+	b.row(who, s, keys)
+	for _, fn := range watch {
+		fn([]Section{s})
+	}
+	return keys, nil
+}
+
+func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[string]any, string, error)) ([]string, []func([]Section), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bad != nil {
+		return nil, nil, b.bad
+	}
+	old := b.value(s)
+	v, from, err := next(old)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !valid(s, v) {
+		return nil, nil, errInvalid
+	}
+	maps.DeleteFunc(v, func(_ string, e any) bool { return e == nil })
+	// An agent adds and changes runbooks. Only a person removes one.
+	if s == Projects && who.Type == wire.ActorAgent && !keepsRunbooks(old, v) {
+		return nil, nil, errRunbook
+	}
+	keys := changedKeys(old, v)
+	e, stored := b.file.Sections[s]
+	before := e
+	if len(keys) > 0 || !stored {
+		e.Value = canon(v)
+	}
+	if from != "" {
+		e.From = from
+	}
+	if s == Engine && who.Type == wire.ActorHuman {
+		e.Address = personAddress(e.Address, old, v)
+	}
+	// Nothing to write: no new value, no new hash of an app and no new address.
+	if len(keys) == 0 && e.From == before.From && e.Address == before.Address {
+		return nil, nil, nil
+	}
+	if err := b.save(map[Section]entry{s: e}); err != nil {
+		return nil, nil, err
+	}
+	return keys, slices.Clone(b.watch), nil
+}
+
+// keepsRunbooks tells that each runbook of old is in next.
+func keepsRunbooks(old, next map[string]any) bool {
+	ids := func(projects map[string]any) []any {
+		runtime, _ := projects["runtime"].(map[string]any)
+		list, _ := runtime["runbooks"].([]any)
+		var out []any
+		for _, r := range list {
+			m, _ := r.(map[string]any)
+			out = append(out, m["id"])
+		}
+		return out
+	}
+	have := ids(next)
+	return !slices.ContainsFunc(ids(old), func(id any) bool { return !slices.Contains(have, id) })
+}
+
+// personAddress gives the engine address after a change of a person. A change of the format alone does not take over
+// an address that no person set.
+func personAddress(have *address, old, next map[string]any) *address {
+	text := func(v map[string]any, k string) string { s, _ := v[k].(string); return s }
+	oldURL, url := text(old, "baseURL"), text(next, "baseURL")
+	trusted := oldURL == "" || have != nil && have.BaseURL == oldURL
+	if url != oldURL || trusted && text(next, "format") != text(old, "format") {
+		return &address{Format: text(next, "format"), BaseURL: url}
+	}
+	return have
+}
+
+// save writes the file with the new entries. The book takes them only when the write is good.
+func (b *Book) save(entries map[Section]entry) error {
+	f := file{V: 1, Sections: maps.Clone(b.file.Sections)}
+	maps.Copy(f.Sections, entries)
+	if err := config.WriteJSON(b.o.Path, f); err != nil {
+		return err
+	}
+	b.file = f
+	return nil
+}
+
+func (b *Book) row(who server.Who, s Section, keys []string) {
+	now := time.Now().UTC()
+	payload, _ := json.Marshal(map[string]any{"section": s, "keys": keys, "from": who.Machine})
+	b.o.Rows.AddFor(wire.DaemonSession{}, wire.EventDraft{
+		ID:        fmt.Sprintf("settings:%s:-:%s:%d", b.o.Machine, s, now.UnixNano()),
+		At:        now,
+		Kind:      wire.KindSettingsChanged,
+		ActorType: who.Type,
+		Actor:     who.Name,
+		Via:       who.Via,
+		Summary:   s.Title() + " settings changed from " + who.Machine,
+		Payload:   payload,
+	})
+}
+
+// EngineAddress gives the format and the address of the AI service that a person set last.
+func (b *Book) EngineAddress() (format, baseURL string, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.file.Sections[Engine].Address
+	if a == nil {
+		return "", "", false
+	}
+	return a.Format, a.BaseURL, true
+}
+
+// Import takes each section of a settings doc of an app that the app changed since its last value here. It gives the
+// sections with another value.
+func (b *Book) Import(doc json.RawMessage) ([]Section, error) {
+	in, err := decodeObject(doc)
+	if err != nil {
+		return nil, fmt.Errorf("settings doc: %w", err)
+	}
+	changed, watch, err := b.take(in)
+	if len(changed) > 0 {
+		for _, fn := range watch {
+			fn(changed)
+		}
+	}
+	return changed, err
+}
+
+func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bad != nil {
+		return nil, nil, b.bad
+	}
+	// The doc of a daemon has no hash for a section with no value.
+	given, hashed := in["hashes"].(map[string]any)
+	entries := map[Section]entry{}
+	var changed []Section
+	var errs []error
+	for _, s := range sections {
+		var v map[string]any
+		switch {
+		case s == Engine || hashed && given[string(s)] == nil:
+			continue
+		case s.flat():
+			v = map[string]any{}
+			for k := range defaultOf(s) {
+				if e, ok := in[k]; ok {
+					v[k] = e
+				}
+			}
+			// The doc of an app has no sessions key when the home runs the sessions.
+			if e, ok := in[string(Sessions)]; ok && s == Sessions {
+				v[string(Sessions)] = e
+			}
+		default:
+			v, _ = in[string(s)].(map[string]any)
+		}
+		if len(v) == 0 && s != Sessions {
+			continue
+		}
+		v = withDefaults(s, v)
+		e := b.file.Sections[s]
+		h := hash(v)
+		if e.From == h {
+			continue
+		}
+		if !valid(s, v) {
+			errs = append(errs, fmt.Errorf("settings doc: the value of %s is not valid", s))
+			continue
+		}
+		if h != hash(b.value(s)) {
+			changed = append(changed, s)
+		}
+		e.Value, e.From = canon(v), h
+		entries[s] = e
+	}
+	if len(entries) > 0 {
+		if err := b.save(entries); err != nil {
+			return nil, nil, err
+		}
+	}
+	return changed, slices.Clone(b.watch), errors.Join(errs...)
+}
+
+// Doc gives the body of the settings doc (HomeSettings v1). The engine is not in it.
+// A section with no value in the file has no hash: the app of the home then sends its own. A bad file gives no doc.
+func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bad != nil {
+		return nil
+	}
+	if accounts == nil {
+		accounts = []AccountSummary{}
+	}
+	hashes := map[string]string{}
+	doc := map[string]any{"v": 1, "accounts": accounts, "hashes": hashes}
+	for _, s := range sections {
+		if s == Engine {
+			continue
+		}
+		v := b.value(s)
+		if _, ok := b.file.Sections[s]; ok {
+			hashes[string(s)] = hash(v)
+		}
+		if s.flat() {
+			maps.Copy(doc, v)
+		} else {
+			doc[string(s)] = v
+		}
+	}
+	// The app writes the keys of an account summary in sorted order too.
+	plain, _ := decodeObject(canon(doc))
+	return canon(plain)
+}
+
+type stored struct {
+	Sections map[Section]storedSection `json:"sections"`
+}
+
+type storedSection struct {
+	entry
+	Hash string `json:"hash"`
+}
+
+// Routes gives the settings of the file, with their hashes, to a new home.
+func (b *Book) Routes() []server.Route {
+	return []server.Route{{Pattern: "GET /v1/settings", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.bad != nil {
+			server.WriteError(w, http.StatusInternalServerError, b.bad.Error())
+			return
+		}
+		out := stored{Sections: map[Section]storedSection{}}
+		for s, e := range b.file.Sections {
+			out.Sections[s] = storedSection{entry: e, Hash: hash(b.value(s))}
+		}
+		server.WriteJSON(w, http.StatusOK, out)
+	}}}
+}
+
+// TakeHome copies the settings of the old home (group.HomeTaker). An old daemon has none.
+func (b *Book) TakeHome(ctx context.Context, base, token string) (int, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/settings", nil)
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, true, nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return 0, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, false, fmt.Errorf("settings: the old home answered %s", resp.Status)
+	}
+	var in stored
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<22)).Decode(&in); err != nil {
+		return 0, false, fmt.Errorf("settings: the answer of the old home: %w", err)
+	}
+	entries := map[Section]entry{}
+	for s, e := range in.Sections {
+		entries[s] = e.entry
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.bad != nil:
+		return 0, false, b.bad
+	case len(entries) == 0:
+		return 0, false, nil
+	}
+	return len(entries), false, b.save(entries)
+}

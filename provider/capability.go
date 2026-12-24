@@ -50,6 +50,7 @@ const (
 	CapGates               Capability = "gates"
 	CapCommitPolling       Capability = "commitPolling"
 	CapLogs                Capability = "logs"
+	CapOwners              Capability = "owners"
 )
 
 var interfaces = map[Capability]func(Provider) bool{
@@ -81,6 +82,7 @@ var interfaces = map[Capability]func(Provider) bool{
 	CapGates:               is[GateApprover],
 	CapCommitPolling:       is[CommitPoller],
 	CapLogs:                is[LogReader],
+	CapOwners:              is[OwnerLister],
 }
 
 func is[T any](p Provider) bool {
