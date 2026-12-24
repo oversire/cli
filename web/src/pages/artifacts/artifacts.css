@@ -46,3 +46,20 @@
     flex: 1 1 140px;
   }
 }
+.art-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+}
+.art-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.art-url {
+  width: 100%;
+  overflow-wrap: anywhere;
+}

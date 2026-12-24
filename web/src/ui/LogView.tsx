@@ -19,7 +19,7 @@ const GLYPH: Partial<Record<NonNullable<LogLine['kind']>, [StatusKind, string]>>
 }
 
 // A page on plain HTTP has no navigator.clipboard.
-async function copy(text: string): Promise<void> {
+export async function copy(text: string): Promise<void> {
   if (navigator.clipboard) return navigator.clipboard.writeText(text)
   const area = document.createElement('textarea')
   area.value = text

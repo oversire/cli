@@ -134,3 +134,11 @@ export function viewer(link: string, machine: string, here: string | undefined):
   if (LOOPBACK.includes(url.hostname)) return { off: `Tailscale is off on ${machine}.` }
   return { href: link }
 }
+
+// The link of the copy on its target. Only a web address opens. A copy on This Mac is the artifact page itself.
+export function copyTarget(row: ArtifactRow, here: string | undefined): Viewer | undefined {
+  if (!row.copy) return
+  if (row.copy.target === 'mac') return viewer(row.local, row.machine, here)
+  const url = row.copy.url
+  return url && /^https?:\/\//.test(url) ? { href: url } : undefined
+}

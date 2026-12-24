@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactCopy, ArtifactRow } from '../../api/wire/artifact'
-import { ago, answer, copyMark, filtersOf, listRows, sessionMark, viewer } from './state'
+import { ago, answer, copyMark, copyTarget, filtersOf, listRows, sessionMark, viewer } from './state'
 
 const AT = '2026-12-01T10:00:00Z'
 const LATER = '2026-12-02T10:00:00Z'
@@ -94,6 +94,14 @@ it.each([
   ['http://127.0.0.1:7690/artifacts/t', 'mini', { off: 'Tailscale is off on mini.' }],
 ])('viewer of %s on %s', (link, machine, want) => {
   expect(viewer(link, machine, 'mbp')).toEqual(want)
+})
+
+it.each<[Partial<ArtifactCopy>, ReturnType<typeof copyTarget>]>([
+  [{ target: 'claude:work', url: 'https://claude.ai/a/1' }, { href: 'https://claude.ai/a/1' }],
+  [{ target: 'claude:work', url: 'javascript:alert(1)' }, undefined],
+  [{ target: 'mac' }, { href: '/artifacts/a' }],
+])('copyTarget of %j', (more, want) => {
+  expect(copyTarget(row('a', { copy: copy(more) }), 'mbp')).toEqual(want)
 })
 
 it('ago counts minutes, hours and days', () => {

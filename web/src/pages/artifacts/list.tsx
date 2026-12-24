@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { get } from '../../api/client'
 import { type Resource, useResource } from '../../api/resource'
 import { session } from '../../api/session'
@@ -15,6 +15,7 @@ import { Rows } from '../../ui/Rows'
 import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
 import { toast } from '../../ui/toast'
+import { type Panel, RowMenu, RowPanel } from './menu'
 import {
   ago,
   answer,
@@ -32,7 +33,7 @@ import {
 import './artifacts.css'
 
 // The artifacts of all machines. It also reads again on focus and each minute, for the artifacts of the members.
-export function useArtifacts(ticket?: string): Resource<ArtifactsPage> {
+function useArtifacts(ticket?: string): Resource<ArtifactsPage> {
   const r = useResource(
     `artifacts:${ticket ?? ''}`,
     (signal) => get<ArtifactsPage>('/v1/artifacts', { query: { all: 1, ticket }, signal }),
@@ -71,7 +72,9 @@ function Title({ row }: { row: ArtifactRow }) {
   )
 }
 
-function Item({ row }: { row: ArtifactRow }) {
+type ItemProps = { row: ArtifactRow; reload(): Promise<void>; show(panel: Panel): void }
+
+function Item({ row, reload, show }: ItemProps) {
   const kind = kindOf(row.kind ?? 'html')
   const copy = copyMark(row)
   const link = row.session && sessionMark(row.session)
@@ -98,12 +101,16 @@ function Item({ row }: { row: ArtifactRow }) {
           {row.comments > 0 && <span>{row.comments === 1 ? '1 comment' : `${row.comments} comments`}</span>}
         </div>
       </div>
+      <RowMenu row={row} reload={reload} show={show} />
     </li>
   )
 }
 
+type ListProps = { page: ArtifactsPage; rows: ArtifactRow[]; reload(): Promise<void> }
+
 // The rows, with a notice for each machine that did not load.
-export function ArtifactList({ page, rows }: { page: ArtifactsPage; rows: ArtifactRow[] }) {
+function ArtifactList({ page, rows, reload }: ListProps) {
+  const [shown, setShown] = useState<{ row: ArtifactRow; panel: Panel }>()
   return (
     <>
       {page.machines?.map(
@@ -118,10 +125,16 @@ export function ArtifactList({ page, rows }: { page: ArtifactsPage; rows: Artifa
       {rows.length > 0 && (
         <Rows label="Artifacts">
           {rows.map((row) => (
-            <Item key={`${row.machine}:${row.id}`} row={row} />
+            <Item
+              key={`${row.machine}:${row.id}`}
+              row={row}
+              reload={reload}
+              show={(panel) => setShown({ row, panel })}
+            />
           ))}
         </Rows>
       )}
+      {shown && <RowPanel {...shown} reload={reload} close={() => setShown(undefined)} />}
     </>
   )
 }
@@ -178,7 +191,15 @@ function FilterBar({ rows, filters }: { rows: ArtifactRow[]; filters: Filters })
   )
 }
 
-function Found({ page, filters }: { page: ArtifactsPage; filters: Filters }) {
+function Found({
+  page,
+  filters,
+  reload,
+}: {
+  page: ArtifactsPage
+  filters: Filters
+  reload(): Promise<void>
+}) {
   const rows = listRows(page.artifacts, filters)
   return (
     <>
@@ -191,7 +212,7 @@ function Found({ page, filters }: { page: ArtifactsPage; filters: Filters }) {
           </Button>
         </div>
       )}
-      <ArtifactList page={page} rows={rows} />
+      <ArtifactList page={page} rows={rows} reload={reload} />
       {page.artifacts.length === 0 && (
         <p class="empty">
           No artifacts yet. An agent makes one with <code>oversire artifact new</code>.
@@ -210,7 +231,24 @@ export function ArtifactsPageView({ params, query }: RouteProps) {
   return (
     <div class="pg">
       <PageHead title="Artifacts" answer={data && answer(data.artifacts)} />
-      <Loaded of={r}>{(page) => <Found page={page} filters={filtersOf(params, query)} />}</Loaded>
+      <Loaded of={r}>
+        {(page) => <Found page={page} filters={filtersOf(params, query)} reload={() => r.reload()} />}
+      </Loaded>
     </div>
+  )
+}
+
+// The Artifacts tab of an item: the same rows for one ticket.
+export function ItemArtifacts({ params }: RouteProps) {
+  const r = useArtifacts(params.key?.toUpperCase())
+  return (
+    <Loaded of={r}>
+      {(page) => (
+        <>
+          <ArtifactList page={page} rows={listRows(page.artifacts, {})} reload={() => r.reload()} />
+          {page.artifacts.length === 0 && <p class="empty">No artifacts for this item.</p>}
+        </>
+      )}
+    </Loaded>
   )
 }
