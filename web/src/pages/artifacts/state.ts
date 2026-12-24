@@ -64,8 +64,9 @@ export function ago(at: number, now: number): string {
 }
 
 const notPublished = (row: ArtifactRow) => row.copy?.state === 'refused' || row.copy?.state === 'failed'
+// A put writes the draft files some milliseconds after it sets updatedAt.
 const draftChanged = (row: ArtifactRow) =>
-  row.draft !== undefined && Date.parse(row.draft.at) > Date.parse(row.updatedAt)
+  row.draft !== undefined && Date.parse(row.draft.at) - Date.parse(row.updatedAt) > 1000
 
 // The state filter of the app (ArtifactsStateFilter). A static copy and a private copy are published.
 export const STATE_FILTERS: { value: string; label: string; match(row: ArtifactRow): boolean }[] = [

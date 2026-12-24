@@ -32,6 +32,7 @@ class RowActions {
   readonly here = session.value?.machine
   readonly query: { machine: string | undefined }
   private readonly path: `/v1/artifacts/${string}`
+  readonly label: string
 
   constructor(
     readonly row: ArtifactRow,
@@ -39,6 +40,7 @@ class RowActions {
   ) {
     this.query = { machine: row.machine === this.here ? undefined : row.machine }
     this.path = `/v1/artifacts/${encodeURIComponent(row.id)}`
+    this.label = row.title || row.name
   }
 
   get<T>(part: '' | '/session' | '/shares', signal: AbortSignal): Promise<T> {
@@ -135,7 +137,7 @@ class RowActions {
   async share(to: Viewer): Promise<void> {
     this.open(to)
     const yes = await ask({
-      title: `Did you share ${this.row.name} with the org in claude.ai?`,
+      title: `Did you share ${this.label} with the org in claude.ai?`,
       body: 'Yes marks the copy as shared.',
       yes: 'Yes, it is shared',
     })
@@ -189,7 +191,7 @@ function Versions({ of, close }: PanelProps) {
     { artifact: true },
   )
   return (
-    <Dialog title={`Versions of ${of.row.name}`} onClose={close}>
+    <Dialog title={`Versions of ${of.label}`} onClose={close}>
       <Loaded of={r} empty={(d) => (d.versions.length ? undefined : 'No version yet.')}>
         {(d) => (
           <ul class="art-list">
@@ -260,7 +262,7 @@ function Move({ of, close }: PanelProps) {
     { store: true },
   )
   return (
-    <Dialog title={`Move ${of.row.name} to`} onClose={close}>
+    <Dialog title={`Move ${of.label} to`} onClose={close}>
       <p class="m">
         The copy on {targetTitle(of.row.target)} goes away when the move works. The files stay on{' '}
         {of.row.machine}.
@@ -294,7 +296,7 @@ function LinkSession({ of, close }: PanelProps) {
     { artifact: true },
   )
   return (
-    <Dialog title={`Link ${of.row.name} to a session`} onClose={close}>
+    <Dialog title={`Link ${of.label} to a session`} onClose={close}>
       <Loaded of={r} empty={(page) => (page.sessions.length ? undefined : 'No session runs now.')}>
         {(page) => (
           <Options
@@ -322,7 +324,7 @@ function Shares({ of, close }: PanelProps) {
   )
   const active = (page: ArtifactSharesPage) => page.shares.filter((s) => !s.revokedAt)
   return (
-    <Dialog title={`Share links of ${of.row.name}`} onClose={close}>
+    <Dialog title={`Share links of ${of.label}`} onClose={close}>
       <Loaded of={r} empty={(page) => (active(page).length ? undefined : 'No link is active.')}>
         {(page) => (
           <ul class="art-list">
@@ -353,11 +355,12 @@ const PANELS = { versions: Versions, move: Move, link: LinkSession, shares: Shar
 type RowMenuProps = { row: ArtifactRow; reload(): Promise<void>; show(panel: Panel): void }
 
 export function RowMenu({ row, reload, show }: RowMenuProps) {
+  const of = new RowActions(row, reload)
   return (
     <span class="act h">
       <Menu
-        trigger={<IconButton small icon="more" label={`Actions for ${row.title || row.name}`} />}
-        items={new RowActions(row, reload).menu(canWrite.value, show)}
+        trigger={<IconButton small icon="more" label={`Actions for ${of.label}`} />}
+        items={of.menu(canWrite.value, show)}
       />
     </span>
   )

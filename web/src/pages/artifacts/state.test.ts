@@ -56,7 +56,11 @@ describe('listRows', () => {
     row('old', { kind: 'doc', tickets: ['ACME-1'], copy: copy() }),
     row('draft', { kind: 'canvas', project: 'WEB', draft: { at: LATER, files: 1, bytes: 1 } }),
     row('wait', { kind: 'doc', tickets: ['WEB-2'], copy: copy({ state: 'waiting' }) }),
-    row('bad', { copy: copy({ state: 'failed' }) }),
+    // A draft of the same put is not a changed draft.
+    row('bad', {
+      copy: copy({ state: 'failed' }),
+      draft: { at: '2026-12-01T10:00:00.002Z', files: 1, bytes: 1 },
+    }),
   ]
   it.each<[string, string[]]>([
     ['', ['draft', 'bad', 'old', 'wait']],
