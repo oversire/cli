@@ -316,7 +316,7 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, _ Intake
 
 // ref finds a loaded item by key or id, else an intake item of the project.
 func (x *IntakeWrites) ref(ctx context.Context, p Snap, value string) (wire.ItemRef, error) {
-	projects, err := x.b.projects()
+	projects, err := x.b.Projects()
 	if err != nil {
 		return wire.ItemRef{}, err
 	}

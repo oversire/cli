@@ -56,6 +56,10 @@ type AgentsSettings struct {
 	QuietMinutes float64  `json:"quietMinutes"`
 	CI           CIRights `json:"ci"`
 	PR           PRRights `json:"pr"`
+	// Enhance of intake items (OVERSIRE-1287).
+	EnhanceVague  bool   `json:"enhanceVague"`
+	IntakePrompt  string `json:"intakePrompt"`
+	IntakeScratch bool   `json:"intakeScratch"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
@@ -64,6 +68,7 @@ type AIJobsSettings struct {
 	Digest      bool `json:"digest"`
 	DigestHour  int  `json:"digestHour"`
 	AgentChecks bool `json:"agentChecks"`
+	IntakeAgent bool `json:"intakeAgent"` // the Enhance agent is on
 }
 
 type CIRights struct {

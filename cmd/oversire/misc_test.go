@@ -13,7 +13,6 @@ import (
 
 func init() {
 	coverAction("work.context", "item context")
-	coverAction("intake.triageAll", "intake triage-all")
 	coverAction("groom.undo", "groom undo")
 }
 
@@ -88,6 +87,21 @@ func TestIntakeTriageAll(t *testing.T) {
 		t.Fatal(err, call.Action, args)
 	}
 	for _, argv := range [][]string{{"intake", "triage-all"}, {"intake", "triage-all", "ACME", "--project", "OTHER"}, {"intake", "triage-all", "a", "b"}} {
+		if call, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 || call.Action != "" {
+			t.Errorf("%v: %v", argv, err)
+		}
+	}
+}
+
+func TestIntakeEnhance(t *testing.T) {
+	call, args, _, err := runMisc(t, ``, "intake", "enhance", "acme-7")
+	if err != nil || call.Action != "enhance.start" || args != `{"item":"ACME-7","project":"ACME"}` {
+		t.Fatal(err, call.Action, args)
+	}
+	if call, args, _, err = runMisc(t, ``, "intake", "enhance", "i1", "--project", "acme"); err != nil || args != `{"item":"i1","project":"ACME"}` {
+		t.Fatal(err, call.Action, args)
+	}
+	for _, argv := range [][]string{{"intake", "enhance"}, {"intake", "enhance", "i1"}, {"intake", "enhance", "ACME-7", "--comment-file", "-"}} {
 		if call, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 || call.Action != "" {
 			t.Errorf("%v: %v", argv, err)
 		}

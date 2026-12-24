@@ -193,7 +193,7 @@ func (r *Relations) scan() {
 	if r.b.o.Home != nil && !r.b.o.Home() {
 		return
 	}
-	projects, err := r.b.projects()
+	projects, err := r.b.Projects()
 	if err != nil {
 		r.b.o.Log.Warn("work: relations", "err", err)
 		return

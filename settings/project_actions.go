@@ -184,10 +184,11 @@ func (a *ProjectActions) local(p provider.Project) ProjectSettings {
 
 // root gives the workspace folder of a project, or "".
 func (a *ProjectActions) root(p provider.Project) string {
-	return a.b.Now().root(p.Ref, p.Identifier)
+	return a.b.Now().Root(p.Ref, p.Identifier)
 }
 
-func (s Settings) root(ref wire.ProjectRef, identifier string) string {
+// Root gives the workspace folder of a project as the user wrote it, or "".
+func (s Settings) Root(ref wire.ProjectRef, identifier string) string {
 	return cmp.Or(s.Projects.Orca.Roots[ref.StoreKey()], s.Project(identifier).OrcaRoot)
 }
 
@@ -196,7 +197,7 @@ func (s Settings) ReviewMode(ref wire.ProjectRef, identifier string) string {
 	if m := s.Project(identifier).Review.Mode; m != "" && m != "auto" {
 		return m
 	}
-	mode, _ := detect(s.root(ref, identifier))
+	mode, _ := detect(s.Root(ref, identifier))
 	return cmp.Or(mode, "unknown")
 }
 

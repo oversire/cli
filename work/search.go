@@ -60,7 +60,7 @@ func (s *Search) all(ctx context.Context, c action.Call) (action.Answer, error) 
 		return action.Answer{}, action.NotAllowed("The query is empty.")
 	}
 	limit := min(25, limitOf(in.Limit, 10))
-	projects, err := s.b.projects()
+	projects, err := s.b.Projects()
 	if in.Project != "" {
 		var p Snap
 		p, err = s.b.Project(in.Project)

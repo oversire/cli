@@ -118,8 +118,22 @@ func (b *Board) Category(i Item) provider.StatusCategory {
 	return withCategories(i.Project, b.o.Settings.Now()).group(i.Item.StatusOptionID)
 }
 
-// projects gives the loaded projects by identifier.
-func (b *Board) projects() ([]Snap, error) {
+// Vision gives the north star of a project from the project memory, or "".
+func (b *Board) Vision(p wire.ProjectRef) (string, error) {
+	type entry struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	// The vision entry has a fixed id.
+	v, ok, err := store.NewCollection[entry](b.o.Store, "memory", b.o.Machine).Get("vision-" + p.StoreKey())
+	if err != nil || !ok || v.Kind != "vision" {
+		return "", err
+	}
+	return v.Text, nil
+}
+
+// Projects gives the loaded projects by identifier.
+func (b *Board) Projects() ([]Snap, error) {
 	refs, err := b.o.Docs.ProjectRefs()
 	if err != nil {
 		return nil, err
@@ -170,7 +184,7 @@ func (b *Board) Project(name string) (Snap, error) {
 
 // items gives the loaded items of all projects by upper-case key.
 func (b *Board) items() (map[string]Item, error) {
-	projects, err := b.projects()
+	projects, err := b.Projects()
 	if err != nil {
 		return nil, err
 	}

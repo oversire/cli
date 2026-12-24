@@ -109,7 +109,7 @@ func (in *Insights) summary(ctx context.Context, _ action.Call) (action.Answer, 
 	for d := range w {
 		w[d] = start.AddDate(0, 0, d)
 	}
-	projects, err := in.b.projects()
+	projects, err := in.b.Projects()
 	if err != nil {
 		return action.Answer{}, err
 	}

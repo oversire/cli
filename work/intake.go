@@ -63,6 +63,16 @@ func (b *Board) FindIntake(ctx context.Context, p Snap, id string) (IntakeHit, e
 	return IntakeHit{}, provider.ErrNotFound
 }
 
+// IntakeText reads the description of an intake item and the address of the intake of its project.
+func (b *Board) IntakeText(ctx context.Context, p Snap, i provider.IntakeItem) (provider.IntakeDetail, string, error) {
+	t, err := b.triager(ctx, p)
+	if err != nil {
+		return provider.IntakeDetail{}, "", err
+	}
+	d, err := t.IntakeDetail(ctx, p.Summary.Ref, i)
+	return d, t.IntakeURL(p.Summary.Ref), err
+}
+
 // loadNumbers reads the numbers of the project when one of the items has none. A failed read leaves the keys out.
 func (b *Board) loadNumbers(ctx context.Context, t provider.IntakeTriager, s Snap, items []provider.IntakeItem) {
 	if !slices.ContainsFunc(items, func(i provider.IntakeItem) bool { return b.number(s, i.WorkItemID) == 0 }) {

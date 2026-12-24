@@ -41,6 +41,7 @@ import (
 	"github.com/oversire/cli/ci"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/gitwatch"
@@ -338,6 +339,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var signals *planner.Signals
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
+	var enhancer *enhance.Enhance
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -348,7 +350,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return jobs.Run(ctx) },
 			func(ctx context.Context) error { return status.Run(ctx) },
 			func(ctx context.Context) error { return signals.Run(ctx) },
-			func(ctx context.Context) error { return landing.Run(ctx) }}})
+			func(ctx context.Context) error { return landing.Run(ctx) },
+			func(ctx context.Context) error { return enhancer.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -486,7 +489,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var feed *docs.Book
 	var keepers *docs.CI
 	var board *work.Board
-	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
+	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
+	feedChanged := func(m any) {
+		board.Changed()
+		srv.Notify(false, m)
+		ciIndex.Wake()
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+	}
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
@@ -545,6 +557,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return poller.Refresh(ctx, r)
 		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
+	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
+		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
+	acts.Add(enhancer.Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog

@@ -141,7 +141,7 @@ func (b *Board) outside() func(key string) (done, known bool) {
 	return func(key string) (bool, bool) {
 		if finished == nil {
 			finished = map[string]bool{}
-			projects, err := b.projects()
+			projects, err := b.Projects()
 			if err != nil {
 				b.o.Log.Warn("work: plan", "err", err)
 			}

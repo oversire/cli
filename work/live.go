@@ -173,7 +173,7 @@ func nonNil[T any](s []T) []T { return append([]T{}, s...) }
 
 // loaded finds a loaded item by its id, else by its key.
 func (l *Live) loaded(ref string) (Item, Snap, error) {
-	projects, err := l.b.projects()
+	projects, err := l.b.Projects()
 	if err != nil {
 		return Item{}, Snap{}, err
 	}
@@ -323,7 +323,7 @@ func (l *Live) item(ctx context.Context, in liveArgs) (any, error) {
 
 // stub gives the ref of an item past the item limit. The tracker reads it by id.
 func (l *Live) stub(key string) (wire.ItemRef, bool) {
-	projects, err := l.b.projects()
+	projects, err := l.b.Projects()
 	if err != nil {
 		return wire.ItemRef{}, false
 	}
