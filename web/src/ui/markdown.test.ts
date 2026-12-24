@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import source from '../vendor/markdown-it.min.js?raw'
-import { type Libs, markdownRenderer } from './markdown'
+import { type Libs, markdownRenderer } from './markdownRenderer'
 
 // The vendored file sets the global, as it does in the page.
 new Function(source)()

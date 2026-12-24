@@ -1,0 +1,30 @@
+/* Two columns, one below the other on a narrow page. */
+.cat {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+}
+.cat-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.cat section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.cat .wrap {
+  flex-wrap: wrap;
+}
+.cat .focused {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

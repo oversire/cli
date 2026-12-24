@@ -1,4 +1,4 @@
-import { effect, signal } from '@preact/signals'
+import { signal } from '@preact/signals'
 
 // The settings of this browser.
 export type Theme = 'system' | 'dark' | 'light'
@@ -21,7 +21,3 @@ function stored<T extends string>(key: string) {
 export const theme = stored<Theme>('oversire.theme')
 // The route that a new tab opens. '' is Home.
 export const firstPage = stored('oversire.firstPage')
-
-effect(() => {
-  document.documentElement.dataset.theme = theme.value || 'system'
-})

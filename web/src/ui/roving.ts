@@ -69,9 +69,12 @@ const heading = () => document.querySelector<HTMLElement>('.sheet h1')
 export function useKeptFocus<T extends HTMLElement>(unit: string, target?: string) {
   const ref = useRef<T>(null)
   const held = useRef<{ el: HTMLElement; at: number } | undefined>(undefined)
+  // Read before the DOM changes. While the user moves the focus, the browser shows it on the body, and a
+  // render at that time must not take it back.
+  const had = ref.current?.contains(document.activeElement)
   useLayoutEffect(() => {
     const was = held.current
-    if (!was || !ref.current || document.activeElement !== document.body) return
+    if (!had || !was || !ref.current || document.activeElement !== document.body) return
     const units = [...ref.current.querySelectorAll<HTMLElement>(unit)]
     const near = units[Math.min(was.at, units.length - 1)]
     const next = target ? near?.querySelector<HTMLElement>(target) : near

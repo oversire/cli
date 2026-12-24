@@ -407,7 +407,7 @@ kbd {
   margin: 0;
   padding: 0;
   border: 0;
-  overflow: hidden;
+  overflow: clip; /* "hidden" would stop the sticky names of the blocks */
   user-select: none;
 }
 .tk,
@@ -433,6 +433,10 @@ kbd {
   bottom: 0;
   pointer-events: none;
 }
+.mkl {
+  padding: 0 4px;
+  background: var(--panel);
+}
 .mk::after {
   content: "";
   top: 18px;
@@ -456,9 +460,8 @@ kbd {
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 6px;
   padding: 0 7px;
-  overflow: hidden;
+  overflow: clip;
   border: 0;
   border-radius: 6px;
   font: 500 11px / 1.3 var(--sans);
@@ -480,6 +483,15 @@ kbd {
 }
 .sb.xs {
   padding: 0;
+}
+/* The name stays in view while the start of its block is out of the box. */
+.sbt {
+  position: sticky;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .sb .g {
   width: 11px;
@@ -1197,6 +1209,9 @@ dialog[open] {
     content: "";
     position: absolute;
     inset: -14px;
+  }
+  .md summary {
+    padding-block: 11px;
   }
   .mi {
     height: 44px;

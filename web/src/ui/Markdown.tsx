@@ -9,7 +9,7 @@ import mermaidURL from '../vendor/mermaid.min.js?url'
 import { Button } from './Button'
 import { Dialog } from './Dialog'
 import { drawDiagrams } from './diagram'
-import { type Libs, type MarkdownIt, markdownRenderer } from './markdown'
+import { type Libs, type MarkdownIt, markdownRenderer } from './markdownRenderer'
 
 const loading = new Map<string, Promise<void>>()
 

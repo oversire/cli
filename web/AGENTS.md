@@ -26,9 +26,10 @@ cli/web/
   src/api/     client.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
   src/shell/   registry.ts  areas.ts  router.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
   src/ui/      one file for each part (section 7)                              [1192, 1194]
+  src/vendor/  markdown-it, highlight.js, Mermaid: copies of the files of the app. Do not edit  [1194]
   src/styles/  tokens.css  base.css  shell.css [1192]   parts.css [1192, then 1194]
   src/fonts/   Red Hat Text, Red Hat Mono (woff2)                              [1192]
-  public/      icon.svg  licenses/OFL.txt (served as /ui/licenses/OFL.txt)    [1192]
+  public/      icon.svg  licenses/ (fonts and vendored files; OFL.txt is /ui/licenses/OFL.txt)  [1192, 1194]
   src/pages/<area>/index.tsx   (+ the files of the area; CSS as `<area>.css`)
 ```
 
@@ -204,26 +205,28 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | --- | --- |
 | `Section` | `title`, `count?`, `end?`, children |
 | `Rows`, `Row` | `Rows: label`; `Row: id, to, title, state?, k? (key), sub?, actions?, showActions?, end?, selected?, onSelect?(checked)` |
-| `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`) |
-| `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point |
+| `NavTabs` | `label`, `tabs: {to, label, count?, state?}[]` (link tabs, `aria-current`; the arrows move the focus, Enter opens) |
+| `Menu` | `trigger` (a button), `items: ({label, icon?, keys?, disabled?, risk?, run} \| 'separator')[]`; `openMenu(anchor, items)` for a row or a point. A `Menu` in a `Row` also opens on a right click and on the menu key |
 | `Field` | `label`, `error?`, `hint?`, children (links `aria-describedby`) |
 | `TextInput`, `TextArea`, `Select` | native attributes; `Select: options: {value, label}[]` |
 | `Checkbox`, `Switch` | `label`, `checked`, `onChange` |
-| `Segmented`, `Chips`, `Options` | `label`, `options: {value, label, hint?}[]`, `value`, `onChange` (`Options` = radio cards) |
-| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue, image?` |
+| `Segmented`, `Chips`, `Options` | `label`, `options: {value, label, hint?}[]`, `value`, `onChange` (`Options` = radio cards; `Chips` has `value: string[]`) |
+| `Tag`, `Count`, `Avatar`, `ProjectMark` | children; `Avatar: name`; `ProjectMark: name, hue (a CSS color), image?` |
 | `Box`, `Facts` | `Facts: items: {term, value}[]` |
 | `Bar` | `label`, `parts: {percent, state?}[]` (meter; text in `label`) |
 | `Slots` | `used`, `total`, `label` |
 | `Lane` | `label`, `spans: {from, to, kind: 'work'\|'wait'\|'other'}[]`, `from`, `to`, `ended?` |
-| `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/strip.ts` |
+| `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/stripLayout.ts` |
 | `LogView` | `label`, `lines: {id, time?, text, kind?: 'cmd'\|'ok'\|'err'\|'ask'\|'note', unit?}[]`, `live?`, `unit?`, `onClearUnit?` (has search, Errors only `e`, Follow `f`, copy) |
 | `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of the app, loaded on first use; raw HTML off; a remote image shows as a link) |
 
-Times are epoch milliseconds.
+Times are epoch milliseconds. `STATE_WORDS` in `ui/StatusGlyph.tsx` gives the word of a state.
+
+The page `catalog` (palette: "Parts catalog") shows each part in light and in dark. Add a new shared part to it.
 
 `theme` in `shell/prefs.ts`: signal `'system'|'dark'|'light'|''` (`''` = system), kept in the browser. `firstPage`: the route that a new tab opens (`''` = Home). Settings (1201) changes them.
 
-`ui/roving.ts` [1192]: `listKeys(e, items)` moves the focus with the arrows, Home and End. `menuKeys(e)` does it for the items of a menu. `ui/Menu.tsx` [1192] has `openMenu(anchor, items)`.
+`ui/roving.ts` [1192]: `listKeys(e, items)` moves the focus with the arrows, Home and End. `menuKeys(e)` does it for the items of a menu, `tabListKeys(e)` for tabs. `nextBlock` moves in a `Strip`. `useKeptFocus` keeps the focus when a row or a block goes away. `ui/Menu.tsx` [1192] has `openMenu(anchor, items)`.
 
 Preact 11 adds no `px` to a number in `style`. Write the unit.
 

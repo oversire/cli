@@ -11,7 +11,7 @@ import {
   type StripLane,
   type StripMark,
   type StripRange,
-} from './strip'
+} from './stripLayout'
 
 const MIN_WIDTH = 520 // a narrow page scrolls the strip in its own box
 
@@ -75,7 +75,7 @@ export function Strip({ label, lanes, blocks, marks, range, selected, onSelect, 
       const to = nextBlock(e.key, layout.blocks, layout.blocks.indexOf(b))
       if (to === undefined) return
       e.preventDefault()
-      const all = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('.sb')
+      const all = (e.currentTarget as HTMLElement).closest('.plot')?.querySelectorAll<HTMLElement>('.sb')
       all?.[to]?.focus()
     }
   }
@@ -137,14 +137,18 @@ export function Strip({ label, lanes, blocks, marks, range, selected, onSelect, 
                 onPointerEnter={() => setTip(b.id)}
                 onPointerLeave={() => setTip(undefined)}
               >
-                {b.size !== 'xs' && <StatusGlyph state={b.state} />}
-                {b.size === 'full' && <span class="cut">{b.label}</span>}
+                {b.size !== 'xs' && (
+                  <span class="sbt">
+                    <StatusGlyph state={b.state} />
+                    {b.size === 'full' && <span class="cut">{b.label}</span>}
+                  </span>
+                )}
               </button>
             </span>
           ))}
           {layout.marks.map((m) => (
             <span key={m.label} class="mk" style={{ left: `${m.left}px` }}>
-              {m.label}
+              <span class="mkl">{m.label}</span>
             </span>
           ))}
           {layout.now !== undefined && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { layoutStrip, type PlacedBlock, type StripBlock, type StripInput } from './strip'
+import { layoutStrip, type PlacedBlock, type StripBlock, type StripInput } from './stripLayout'
 
 const lanes = [
   { id: 'a', label: 'A' },
