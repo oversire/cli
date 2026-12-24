@@ -73,7 +73,8 @@ func liveRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provide
 		return full{f}
 	})
 	relations := work.NewRelations(r.board, filepath.Join(t.TempDir(), "relations.json"))
-	r.book.Add(work.NewLive(r.board, relations, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, jobLogs{}).Actions()...)
+	r.book.Add(work.NewLive(r.board, relations, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, jobLogs{},
+		func(context.Context, string) ([]string, error) { return []string{}, nil }).Actions()...)
 	return r
 }
 

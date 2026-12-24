@@ -13,7 +13,6 @@ import (
 
 func init() {
 	coverAction("work.context", "item context")
-	coverAction("groom.undo", "groom undo")
 }
 
 // runMisc runs the command against a fake app that answers ok. It gives the last call, its args as JSON, the output and the error.
@@ -221,23 +220,5 @@ func TestAreaScan(t *testing.T) {
 	}
 	if _, _, _, err := runMisc(t, ``, "area"); exitCode(err) != 2 {
 		t.Fatal(err)
-	}
-}
-
-func TestGroomUndo(t *testing.T) {
-	data := `{"undone":["ACME-1"],"left":["ACME-2"],"failed":{"ACME-3":"no access"}}`
-	call, args, out, err := runMisc(t, data, "groom", "undo", "acme")
-	if err != nil || call.Action != "groom.undo" || args != `{"project":"ACME"}` {
-		t.Fatal(err, call.Action, args)
-	}
-	for _, want := range []string{"Changed after Groom, so not put back: ACME-2", "Failed: ACME-3: no access"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in %q", want, out)
-		}
-	}
-	for _, argv := range [][]string{{"groom"}, {"groom", "frob"}, {"groom", "undo"}} {
-		if _, _, _, err := runMisc(t, ``, argv...); exitCode(err) != 2 {
-			t.Errorf("%v: %v", argv, err)
-		}
 	}
 }

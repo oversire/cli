@@ -198,6 +198,7 @@ const (
 	KindRunbookChanged            = "runbook.changed"
 	KindAutomationRan             = "automation.ran"
 	KindGroomApplied              = "groom.applied"
+	KindGroomUndone               = "groom.undone"
 	KindGroupHomeChanged          = "group.home_changed"
 	KindGroupHomeRecovered        = "group.home_recovered"
 	KindSweepApplied              = "sweep.applied"

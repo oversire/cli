@@ -569,6 +569,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
+	grooms := c.openGroom(board, oplog, device, data)
+	acts.Add(grooms.Actions()...)
 	folders = newFolderJob(binder, board, store, c.log)
 	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
@@ -812,7 +814,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
-	acts.Add(work.NewLive(board, relations, poller, ciLogs).Actions()...)
+	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
 	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
