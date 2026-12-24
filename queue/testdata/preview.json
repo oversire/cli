@@ -1,0 +1,15 @@
+{
+  "args": {"project": "FAKE", "slots": 2, "keys": ["FAKE-1", "FAKE-2", "FAKE-7"]},
+  "want": {
+    "project": "FAKE", "name": "FAKE", "slots": 2, "plans": "auto",
+    "order": [
+      {"key": "FAKE-2", "critical": true, "unblocks": 1, "run": "ship", "place": "FAKE-E1 · Doors"},
+      {"key": "FAKE-1", "slack": 4, "run": "ship", "place": "FAKE-E1 · Doors"},
+      {"key": "FAKE-7", "slack": 8, "run": "plan-ship", "place": "FAKE-E1 · Doors"}
+    ],
+    "runbooks": {"plan": {"id": "plan", "name": "Plan", "steps": 3}, "ship": {"id": "ship", "name": "Ship", "steps": 3}},
+    "merge": {"mode": "local", "method": "squash", "base": "main"},
+    "stops": ["A decision at a gate", "A failed test", "Review gaps after the rounds", "A step that ends with no verdict", "A merge conflict", "An account limit"],
+    "forecastEnd": "2027-01-03"
+  }
+}

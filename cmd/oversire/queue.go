@@ -31,8 +31,8 @@ start runs the entry now, also when no slot is free. --root sets the Orca worksp
 slots sets how many sessions of project P run at a time (1 to 4).
 rules sets the queue rules of project P. --start is when the next item of the lane starts: it wins over the start condition of each entry.
 --after-plan is what happens to a plan that passes its review: ship goes on to Ship, stop waits for you. Give at least one.
-A human runs start, slots and rules. An agent gets a refusal.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+A human runs start. An agent gets a refusal.
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
 const planUsage = `usage:
   oversire plan ls [--json]
@@ -41,7 +41,7 @@ const planUsage = `usage:
 Each command takes --json, --harness H and --session ID.
 ls shows each open Planner change with its ID and its numbered lines.
 --drop gives the numbers of the lines to leave out. The Planner applies the other lines.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
 // queueHelp is the part of the main usage text for queue and plan.
 const queueHelp = `  oversire queue ls [--project P] [--json]             list the queue lanes, their slots, pins and entries
@@ -50,9 +50,9 @@ const queueHelp = `  oversire queue ls [--project P] [--json]             list t
   oversire queue pin KEY [--off]                       pin an item to the top of the queue of its project (--off removes the pin)
   oversire queue move KEY [--by N]                     move a pinned entry up (-1) or down (1) among the pins
   oversire queue start KEY [--root DIR]                start an entry now (a human only)
-  oversire queue slots P N                             set the sessions of a project that run at a time (a human only)
+  oversire queue slots P N                             set the sessions of a project that run at a time
   oversire queue rules P [--start slot|ci|done|tonight] [--after-plan ship|stop]
-                                                      set when the next item starts and what a reviewed plan does (a human only)
+                                                      set when the next item starts and what a reviewed plan does
 `
 
 const planHelp = `  oversire plan ls [--json]                            list the open Planner changes with their line numbers
@@ -138,7 +138,7 @@ func (c *cli) queue(ctx context.Context, args []string) error {
 			return f.usage(queueUsage, errors.New("give --start or --after-plan"))
 		}
 		if given["start"] {
-			// The app knows the condition as ciPassed.
+			// The queue knows the condition as ciPassed.
 			when, ok := map[string]string{"slot": "slot", "ci": "ciPassed", "done": "done", "tonight": "tonight"}[start]
 			if !ok {
 				return f.usage(queueUsage, errors.New("--start takes slot, ci, done or tonight"))

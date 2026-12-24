@@ -64,6 +64,7 @@ import (
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/runtime"
@@ -493,12 +494,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var feed *docs.Book
 	var keepers *docs.CI
 	var board *work.Board
+	var works *queue.Queue
+	queued := newQueueJob(func() *queue.Queue { return works }, isHome, c.log)
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
 	feedChanged := func(m any) {
 		board.Changed()
 		srv.Notify(false, m)
 		ciIndex.Wake()
 		folders.Kick()
+		queued.Kick()
 		select {
 		case polled <- struct{}{}:
 		default:
@@ -566,11 +570,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
 	folders = newFolderJob(binder, board, store, c.log)
-	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
+	starts := openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
 			return b, nil
-		}}, oplog, device).Actions()...)
+		}}, oplog, device)
+	acts.Add(starts.Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -695,8 +700,20 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	acts.Add(cat.Actions()...)
 	var projectActions []action.Spec
 	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
-		func() *runbook.Engine { return runbooks }, cfg.Machine(), capt)
+		func() *runbook.Engine { return runbooks }, func() ([]wire.QueueLane, error) { return works.Lanes() }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
+	queueOptions := queue.Options{Board: board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
+		Books: runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: c.log,
+		Cloud: func(ctx context.Context) (string, bool) {
+			_, id, _, signed := cloudHints.account.Client(ctx)
+			if !signed {
+				id = device()
+			}
+			return id, cloudHints.live().State == "live"
+		}}
+	works = openQueue(queueOptions)
+	acts.Add(openAutopilot(works, queueOptions, rows, cfg.Machine()).Actions()...)
+	acts.Add(works.Actions()...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
@@ -1019,7 +1036,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run}
+		paceBook.Run, handover.Run, keeper.Run, queued.Run}
 	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })

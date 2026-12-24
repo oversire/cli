@@ -16,19 +16,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("autopilot.get", "autopilot")
-	coverAction("autopilot.set", "autopilot on")
-	coverAction("autopilot.preview", "autopilot on")
-	coverAction("autopilot.pause", "autopilot pause")
-	coverAction("autopilot.resume", "autopilot resume")
-	coverAction("autopilot.skip", "autopilot skip")
-	coverAction("autopilot.list", "autopilot --all")
-	coverAction("autopilot.pauseAll", "autopilot pause --all")
-	coverAction("autopilot.resumeAll", "autopilot resume --all")
-}
-
-// OVERSIRE-1102: the autopilot commands run the autopilot actions of the app.
+// OVERSIRE-1102: the autopilot commands run the autopilot actions.
 
 var autopilotNow = func() time.Time { return time.Date(2026, 12, 21, 12, 17, 0, 0, time.UTC) }
 
@@ -399,7 +387,7 @@ func TestAutopilotOnAskTimesOut(t *testing.T) {
 	}
 }
 
-func TestAutopilotOffResumeSkip(t *testing.T) {
+func TestAutopilotOffResumeSkipAnswer(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.clock, c.zone = autopilotNow, time.UTC
 	app := appDaemon(t, c)
@@ -426,6 +414,21 @@ func TestAutopilotOffResumeSkip(t *testing.T) {
 	if call := app.last(t); call.Action != "autopilot.skip" || string(call.Args) != `{"key":"CAR-12"}` {
 		t.Fatal(call.Action, string(call.Args))
 	}
+	for _, row := range []struct {
+		args         []string
+		action, sent string
+	}{
+		{[]string{"answer", "always", "--project", "car"}, "autopilot.answer", `{"answer":"always","project":"CAR"}`},
+		{[]string{"agents", "on", "--project", "car"}, "autopilot.agents", `{"on":true,"project":"CAR"}`},
+		{[]string{"agents", "off", "--project", "car"}, "autopilot.agents", `{"on":false,"project":"CAR"}`},
+	} {
+		if err := c.dispatch(context.Background(), append([]string{"autopilot"}, row.args...)); err != nil {
+			t.Fatal(row.args, err)
+		}
+		if call := app.last(t); call.Action != row.action || string(call.Args) != row.sent {
+			t.Fatal(call.Action, string(call.Args))
+		}
+	}
 	// With no --project, the folders go.
 	c.wd = t.TempDir()
 	if err := c.dispatch(context.Background(), []string{"autopilot", "off"}); err != nil {
@@ -436,7 +439,7 @@ func TestAutopilotOffResumeSkip(t *testing.T) {
 		t.Fatal(args)
 	}
 	n := app.count()
-	for _, bad := range [][]string{{"skip"}, {"skip", "A-1", "A-2"}, {"skip", "nokey"}, {"skip", "CAR-1", "--project", "CAR"}, {"off", "extra"}, {"resume", "extra"}, {"off", "--dry-run"}} {
+	for _, bad := range [][]string{{"skip"}, {"skip", "A-1", "A-2"}, {"skip", "nokey"}, {"skip", "CAR-1", "--project", "CAR"}, {"off", "extra"}, {"resume", "extra"}, {"off", "--dry-run"}, {"answer"}, {"answer", "maybe"}, {"agents"}, {"agents", "yes"}} {
 		if err := c.dispatch(context.Background(), append([]string{"autopilot"}, bad...)); exitCode(err) != 2 {
 			t.Fatalf("%v: %v", bad, err)
 		}

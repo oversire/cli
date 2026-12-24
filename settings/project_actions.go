@@ -141,15 +141,24 @@ func (a *ProjectActions) Match(c action.Call) (provider.Project, error) {
 			return p, nil
 		}
 	}
+	if p, ok := a.b.Now().Under(projects, in.Dirs); ok {
+		return p, nil
+	}
+	return none()
+}
+
+// Under gives the project with the longest workspace folder that holds a dir. Two projects with the same folder give
+// no project.
+func (s Settings) Under(projects []provider.Project, dirs []string) (provider.Project, bool) {
 	var best []provider.Project
 	longest := 0
 	for _, p := range projects {
-		root := a.root(p)
+		root := s.Root(p.Ref, p.Identifier)
 		if root == "" {
 			continue
 		}
 		root = filepath.Clean(Expand(root))
-		if !slices.ContainsFunc(in.Dirs, func(d string) bool {
+		if !slices.ContainsFunc(dirs, func(d string) bool {
 			rel, err := filepath.Rel(root, filepath.Clean(Expand(d)))
 			return err == nil && filepath.IsLocal(rel)
 		}) {
@@ -163,9 +172,9 @@ func (a *ProjectActions) Match(c action.Call) (provider.Project, error) {
 		}
 	}
 	if len(best) != 1 {
-		return none()
+		return provider.Project{}, false
 	}
-	return best[0], nil
+	return best[0], true
 }
 
 // Named gives the project of a change.

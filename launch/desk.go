@@ -106,7 +106,7 @@ func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (St
 		agent.Model = project.AgentModel
 	}
 	agent.Model = cmp.Or(a.Model, agent.Model)
-	if err := d.keepRoot(ctx, who, it.Project, a.Root); err != nil {
+	if err := d.KeepRoot(ctx, who, it.Project, a.Root); err != nil {
 		return Started{}, err
 	}
 	place, err := d.Place(ctx, who, it, a.Root, in)
@@ -123,11 +123,16 @@ func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (St
 	if err != nil || !s.Reused {
 		return s, err
 	}
-	where := s.Machine
+	return Started{}, d.Live(key)
+}
+
+// Live is the refusal of a start of the item key while its Work session is live.
+func (d *Desk) Live(key string) error {
+	where := d.Machine()
 	if where == d.o.Group.Self().Machine {
 		where = "this Mac"
 	}
-	return Started{}, action.NotAllowed("%s has a live session on %s already, so no new session started. OverSire shows that session. "+
+	return action.NotAllowed("%s has a live session on %s already, so no new session started. OverSire shows that session. "+
 		"Stop it to start a new one.", key, where)
 }
 
@@ -211,8 +216,8 @@ func savedRoot(set settings.Settings, p docs.ProjectSnapshot) string {
 	return cmp.Or(set.Projects.Orca.Roots[p.Summary.Ref.StoreKey()], set.Project(p.Summary.Identifier).OrcaRoot)
 }
 
-// keepRoot saves root as the workspace folder of the project, only when the project has none.
-func (d *Desk) keepRoot(ctx context.Context, who server.Who, p docs.ProjectSnapshot, root string) error {
+// KeepRoot saves root as the workspace folder of the project, only when the project has none.
+func (d *Desk) KeepRoot(ctx context.Context, who server.Who, p docs.ProjectSnapshot, root string) error {
 	if root == "" || savedRoot(d.o.Settings.Now(), p) != "" {
 		return nil
 	}
@@ -251,7 +256,7 @@ func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in
 	if cmp.Or(in, set.Project(id).SessionsIn) == inWorkspace {
 		return p, nil
 	}
-	p.Tab, p.WorkDir = tabOf(it), filepath.Join(root, p.Group)
+	p.Tab, p.WorkDir = TabOf(it), filepath.Join(root, p.Group)
 	if filepath.IsAbs(p.Group) {
 		p.WorkDir = filepath.Clean(p.Group)
 	}
@@ -261,8 +266,8 @@ func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in
 	return p, nil
 }
 
-// tabOf gives the tab of an item: of its epic, else of its parent item, else its own (OVERSIRE-1073).
-func tabOf(it work.Item) *wire.LaunchTab {
+// TabOf gives the tab of an item: of its epic, else of its parent item, else its own (OVERSIRE-1073).
+func TabOf(it work.Item) *wire.LaunchTab {
 	cut := func(s string) string {
 		r := []rune(s)
 		return string(r[:min(len(r), maxTabTitle)])

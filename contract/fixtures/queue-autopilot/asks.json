@@ -1,0 +1,14 @@
+{
+  "project": "plane/ocral/b1f0c2d4",
+  "identifier": "OVERSIRE",
+  "mode": "off",
+  "updatedAt": "2026-12-21T09:12:00Z",
+  "ask": {
+    "agent": "claude s1",
+    "at": "2026-12-21T09:12:00Z",
+    "state": "waits",
+    "slots": 2,
+    "keys": ["OVERSIRE-1099", "OVERSIRE-1100"],
+    "plans": "review"
+  }
+}

@@ -45,7 +45,7 @@ func TestEventCatalogMatchesTheFixtures(t *testing.T) {
 	for _, k := range []string{KindSessionStarted, KindSessionEnded, KindSessionClaimed, KindTurnStarted, KindTurnEnded, KindTurnInterrupted,
 		KindWaitStarted, KindWaitEnded, KindContextCompacted, KindSubagentEnded, KindReviewReady, KindPromptSubmitted,
 		KindQuestionAnswered, KindReviewSubmitted, KindReviewApproved, KindReviewUnapproved, KindWorktreeAdded, KindWorktreeRemoved, KindGitCommit,
-		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindRunbookStepStarted,
+		KindGitRebase, KindGitReset, KindGitMerge, KindGitPush, KindQueuePicked, KindQueueHeld, KindQueueAdded, KindQueuePinned, KindRunbookStepStarted,
 		KindRunbookStepEnded, KindRunbookChanged, KindAutomationRan, KindGroupHomeChanged, KindGroupHomeRecovered, KindWorkerStarted, KindWorkerAnswered, KindWorkerNudged, KindWorkerEscalated,
 		KindWorkerDone, KindLinkOpened, KindVerifyRunEnded, KindVerifyStatusPosted, KindVerifyToolchainInstalled, KindVerifyDepsInstalled, KindVerifyFindingOpened,
 		KindVerifyFindingChanged, KindVerifyMapChanged, KindAppOpened, KindDevicePaired, KindDeviceRevoked, KindSettingsChanged, KindArborStarted, KindArborWorkspaceAdded,

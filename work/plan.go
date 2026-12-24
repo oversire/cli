@@ -177,17 +177,18 @@ func (s Snap) finishedKeys() map[string]bool {
 	return out
 }
 
-// unplanned tells that the item is in the group backlog or triage. A tracker with no groups matches the state name.
-func (s Snap) unplanned(i provider.Item) bool {
-	o, ok := s.option(i.StatusOptionID)
-	if !ok {
-		return false
+// Unplanned tells that the item is in the group backlog or triage, and gives the name of its state. A tracker with no
+// groups matches the state name.
+func (s Snap) Unplanned(i provider.Item) (state string, ok bool) {
+	o, found := s.option(i.StatusOptionID)
+	if !found {
+		return "", false
 	}
 	if o.Group != "" {
-		return o.Group == "backlog" || o.Group == "triage"
+		return o.Name, o.Group == "backlog" || o.Group == "triage"
 	}
 	n := strings.ToLower(o.Name)
-	return strings.Contains(n, "backlog") || strings.Contains(n, "triage")
+	return o.Name, strings.Contains(n, "backlog") || strings.Contains(n, "triage")
 }
 
 // epicOf gives the epic of each item id: its own, else that of the nearest ancestor with one. The loaded item wins
@@ -272,7 +273,7 @@ func (s Snap) selection(root string) selection {
 			continue
 		}
 		e := epicOf(i.ID)
-		if root == "" && (e != "" && !open[e] || e == "" && s.unplanned(i)) {
+		if _, unplanned := s.Unplanned(i); root == "" && (e != "" && !open[e] || e == "" && unplanned) {
 			continue
 		}
 		switch {
@@ -320,7 +321,7 @@ func (s Snap) selection(root string) selection {
 			continue
 		}
 		if l := slices.Clone(leavesUnder(i.ID)); len(l) > 0 {
-			slices.SortFunc(l, keyOrder)
+			slices.SortFunc(l, KeyOrder)
 			sel.leaves[strings.ToUpper(i.Key)] = l
 		} else {
 			place[i.ID] = node
@@ -366,7 +367,7 @@ func (s Snap) planKeys(root string) []string {
 			keys[k] = true
 		}
 	}
-	out := slices.SortedFunc(maps.Keys(keys), keyOrder)
+	out := slices.SortedFunc(maps.Keys(keys), KeyOrder)
 	if root != "" {
 		return out
 	}
@@ -378,8 +379,8 @@ func (s Snap) planKeys(root string) []string {
 	return out
 }
 
-// keyOrder is the prefix, then the number: ENG-9 comes before ENG-10.
-func keyOrder(a, b string) int {
+// KeyOrder is the prefix, then the number: ENG-9 comes before ENG-10.
+func KeyOrder(a, b string) int {
 	split := func(k string) (string, int, bool) {
 		n := strings.LastIndexByte(k, '-')
 		if n < 0 {
@@ -403,7 +404,7 @@ func keyOrder(a, b string) int {
 func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, sig Signals, outside func(string) (bool, bool)) {
 	// blockedBy of the item first, then the blocks relations of the other items.
 	raw := map[string][]string{}
-	from := slices.SortedFunc(maps.Keys(relations), keyOrder)
+	from := slices.SortedFunc(maps.Keys(relations), KeyOrder)
 	for _, k := range from {
 		for _, r := range relations[k] {
 			if r.Kind == wire.RelBlockedBy {
@@ -447,7 +448,7 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 		return false
 	}
 	finished := p.snap.finishedKeys()
-	for _, k := range slices.SortedFunc(maps.Keys(sel.items), keyOrder) {
+	for _, k := range slices.SortedFunc(maps.Keys(sel.items), KeyOrder) {
 		i := sel.items[k]
 		n := planNode{epic: sel.epic[k], parent: sel.parent[k], title: i.Title, days: duration(i)}
 		if !finished[k] {
@@ -478,6 +479,7 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 			}
 		}
 		n.blockers = blockers[k]
+		_, unplanned := p.snap.Unplanned(i)
 		switch {
 		case finished[k]:
 			n.state = stateDone
@@ -487,7 +489,7 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 			n.state = stateInput
 		case n.blocked():
 			n.state = stateWaits
-		case p.snap.unplanned(i):
+		case unplanned:
 			n.state = stateNoSpec
 		default:
 			n.state = stateReady
@@ -502,11 +504,88 @@ func (p *Plan) build(sel selection, relations map[string][]wire.ItemRelation, si
 	}
 }
 
+// PlanNode is one item of a plan, as the queue reads it.
+type PlanNode struct {
+	Key, Parent  string // Parent is the key of the open parent
+	Done, NoSpec bool
+	Blockers     []string // the open blockers, also outside the plan
+	Slack        *int     // days; nil for a done node
+	Unblocks     int      // the open nodes that wait on the key, also through other nodes
+}
+
+// Nodes gives the nodes, each one after its blockers.
+func (p Plan) Nodes() []PlanNode {
+	dependents := map[string][]string{}
+	for k, n := range p.nodes {
+		for _, b := range n.blockers {
+			dependents[b] = append(dependents[b], k)
+		}
+	}
+	out := make([]PlanNode, 0, len(p.order))
+	for _, k := range p.order {
+		n := p.nodes[k]
+		node := PlanNode{Key: k, Parent: n.parent, Done: n.state == stateDone, NoSpec: n.state == stateNoSpec,
+			Blockers: slices.Concat(n.blockers, n.external)}
+		if s, ok := p.slots[k]; ok {
+			node.Slack = &s.slack
+		}
+		seen, stack := map[string]bool{}, slices.Clone(dependents[k])
+		for len(stack) > 0 {
+			d := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if !seen[d] {
+				seen[d] = true
+				stack = append(stack, dependents[d]...)
+			}
+		}
+		node.Unblocks = len(seen)
+		out = append(out, node)
+	}
+	return out
+}
+
+// End gives the first day after all open work, in days from today.
+func (p Plan) End() int { return p.end }
+
+// Read tells that a read of at least one relation of the plan ended. With none, the map order is not known.
+func (p Plan) Read() bool { return p.loaded > 0 }
+
+// Blockers gives the open blockers of the item key: the blockedBy relations of the item and the blocks relations of
+// the other items. loaded is false until a read of the relations of the key ends. A failed read gives no blocker.
+func (b *Board) Blockers(rel *Relations, key string) (open []string, loaded bool) {
+	key = strings.ToUpper(key)
+	if done, total, failed := rel.Progress([]string{key}); done+failed < total {
+		return nil, false
+	}
+	all := rel.all()
+	var from []string
+	for _, r := range all[key] {
+		if r.Kind == wire.RelBlockedBy {
+			from = append(from, strings.ToUpper(r.Item.Key))
+		}
+	}
+	for k, list := range all {
+		for _, r := range list {
+			if r.Kind == wire.RelBlocks && strings.EqualFold(r.Item.Key, key) {
+				from = append(from, k)
+			}
+		}
+	}
+	slices.SortFunc(from, KeyOrder)
+	outside := b.outside()
+	for _, k := range slices.Compact(from) {
+		if done, _ := outside(k); !done && k != key {
+			open = append(open, k)
+		}
+	}
+	return open, true
+}
+
 // sort puts each node after its blockers. Ties go by key.
 func (p *Plan) sort() {
 	waits, dependents := map[string]int{}, map[string][]string{}
 	var ready []string
-	for _, k := range slices.SortedFunc(maps.Keys(p.nodes), keyOrder) {
+	for _, k := range slices.SortedFunc(maps.Keys(p.nodes), KeyOrder) {
 		waits[k] = len(p.nodes[k].blockers)
 		if waits[k] == 0 {
 			ready = append(ready, k)
@@ -521,7 +600,7 @@ func (p *Plan) sort() {
 		p.order = append(p.order, k)
 		for _, d := range dependents[k] {
 			if waits[d]--; waits[d] == 0 {
-				n, _ := slices.BinarySearchFunc(ready, d, keyOrder)
+				n, _ := slices.BinarySearchFunc(ready, d, KeyOrder)
 				ready = slices.Insert(ready, n, d)
 			}
 		}
@@ -604,7 +683,7 @@ func (p Plan) members(epic string) []string {
 func (p Plan) steps(epic string) []string {
 	out := slices.DeleteFunc(p.members(epic), func(k string) bool { _, ok := p.slots[k]; return !ok })
 	slices.SortFunc(out, func(a, b string) int {
-		return cmp.Or(cmp.Compare(p.slots[a].start, p.slots[b].start), cmp.Compare(rank[p.nodes[a].state], rank[p.nodes[b].state]), keyOrder(a, b))
+		return cmp.Or(cmp.Compare(p.slots[a].start, p.slots[b].start), cmp.Compare(rank[p.nodes[a].state], rank[p.nodes[b].state]), KeyOrder(a, b))
 	})
 	return out
 }
