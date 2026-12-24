@@ -58,6 +58,154 @@
       },
       "required": ["rows", "working", "waiting"],
       "additionalProperties": false
+    },
+    "CatchMark": {
+      "description": "The mark of a key or of a line: merged, failed, yours, works, todo, release or note. Open set. A page shows each mark with a shape and a word.",
+      "type": "string"
+    },
+    "CatchNow": {
+      "type": "object",
+      "properties": {
+        "mark": { "$ref": "#/$defs/CatchMark" },
+        "key": { "type": "string" },
+        "text": { "type": "string" },
+        "since": { "type": "string", "format": "date-time" },
+        "action": {
+          "type": "string",
+          "description": "The button: reviewCode, reviewPlan, answer or continueSession. Open set."
+        }
+      },
+      "required": ["mark", "key", "text", "since"],
+      "additionalProperties": false
+    },
+    "CatchRow": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "title": { "type": "string" },
+        "mark": { "$ref": "#/$defs/CatchMark" },
+        "note": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "ships": {
+          "description": "The release tags that hold the key.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["key", "title", "mark", "note", "ships"],
+      "additionalProperties": false
+    },
+    "CatchPending": {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "description": "review, question, choice or notPushed. Open set." },
+        "key": { "type": "string" },
+        "text": { "type": "string" },
+        "yours": { "type": "boolean" },
+        "event": { "type": "string" },
+        "id": { "type": "string", "description": "The id of a choice, for confirm." },
+        "reason": { "type": "string" }
+      },
+      "required": ["kind", "text", "yours"],
+      "additionalProperties": false
+    },
+    "CatchCounts": {
+      "type": "object",
+      "properties": {
+        "commits": { "type": "integer", "minimum": 0},
+        "ciFails": { "type": "integer", "minimum": 0},
+        "ciFixed": { "type": "integer", "minimum": 0},
+        "releases": { "type": "integer", "minimum": 0},
+        "merges": { "type": "integer", "minimum": 0},
+        "questions": { "type": "integer", "minimum": 0}
+      },
+      "required": ["commits", "ciFails", "ciFixed", "releases", "merges", "questions"],
+      "additionalProperties": false
+    },
+    "CatchLine": {
+      "type": "object",
+      "properties": {
+        "mark": { "$ref": "#/$defs/CatchMark" },
+        "text": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "ids": { "description": "The event rows of the line.", "type": "array", "items": { "type": "string" } },
+        "reason": { "type": "string" }
+      },
+      "required": ["mark", "text", "ids"],
+      "additionalProperties": false
+    },
+    "CatchWords": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "key": { "type": "string" },
+        "kind": { "type": "string", "description": "The event kind." },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["text", "key", "kind", "at"],
+      "additionalProperties": false
+    },
+    "CatchStep": {
+      "type": "object",
+      "properties": { "text": { "type": "string" }, "kind": { "type": "string" } },
+      "required": ["text", "kind"],
+      "additionalProperties": false
+    },
+    "CatchStatus": {
+      "type": "object",
+      "properties": {
+        "state": { "type": "string" },
+        "headline": { "type": "string" },
+        "steps": {
+          "description": "What only the user can do.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/CatchStep" }
+        },
+        "at": { "type": "string", "format": "date-time" },
+        "byAI": { "type": "boolean" },
+        "handled": { "type": "string" }
+      },
+      "required": ["state", "headline", "steps", "at", "byAI", "handled"],
+      "additionalProperties": false
+    },
+    "CatchRecap": {
+      "description": "The AI text of the rows since the last look. Its agent choices are pending points.",
+      "type": "object",
+      "properties": {
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
+        "decided": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lines", "decided", "at"],
+      "additionalProperties": false
+    },
+    "CatchUp": {
+      "type": "object",
+      "properties": {
+        "now": { "$ref": "#/$defs/CatchNow" },
+        "board": {
+          "description": "One row for each sub-item.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/CatchRow" }
+        },
+        "pending": { "type": "array", "items": { "$ref": "#/$defs/CatchPending" } },
+        "since": { "type": "string", "format": "date-time", "description": "The last look of the user." },
+        "folded": { "type": "boolean", "description": "Nothing is new since the last look." },
+        "counts": { "$ref": "#/$defs/CatchCounts" },
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
+        "lastWords": { "$ref": "#/$defs/CatchWords" },
+        "decided": { "type": "array", "items": { "$ref": "#/$defs/CatchLine" } },
+        "status": { "$ref": "#/$defs/CatchStatus" },
+        "recap": { "$ref": "#/$defs/CatchRecap" }
+      },
+      "required": ["board", "pending", "folded", "counts", "lines", "decided"],
+      "additionalProperties": false
+    },
+    "CatchConfirm": {
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "required": ["id"],
+      "additionalProperties": false
     }
   }
 }

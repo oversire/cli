@@ -1,0 +1,31 @@
+{
+  "now": { "mark": "yours", "key": "OVERSIRE-380", "text": "Your turn: 380: code review round 2 · not merged", "since": "2026-10-29T16:40:00Z", "action": "reviewCode" },
+  "board": [
+    { "key": "OVERSIRE-378", "title": "Contract", "mark": "merged", "note": "merged Wed", "at": "2026-10-28T09:00:00Z", "ships": ["v0.14.0"] },
+    { "key": "OVERSIRE-381", "title": "Git watcher", "mark": "todo", "note": "no events", "ships": [] }
+  ],
+  "pending": [
+    { "kind": "review", "key": "OVERSIRE-380", "text": "Review 380, code review round 2.", "yours": true, "event": "s30" },
+    { "kind": "choice", "key": "OVERSIRE-380", "text": "Pending comments stay in SQLite.", "yours": false, "event": "s22", "id": "5f3c1a9b0e7d" },
+    { "kind": "notPushed", "text": "Not pushed: cli main +2", "yours": true }
+  ],
+  "since": "2026-10-29T15:05:00Z",
+  "folded": false,
+  "counts": { "commits": 3, "ciFails": 1, "ciFixed": 1, "releases": 1, "merges": 0, "questions": 0 },
+  "lines": [{ "mark": "failed", "text": "380: cli test #2243 failed", "at": "2026-10-29T15:20:00Z", "ids": ["s21"] }],
+  "lastWords": { "text": "Keep the comments in SQLite.", "key": "OVERSIRE-380", "kind": "review.submitted", "at": "2026-10-29T14:00:00Z" },
+  "decided": [{ "mark": "yours", "text": "SQLite", "at": "2026-10-28T17:10:00Z", "ids": ["s17"], "reason": "One store for the daemon." }],
+  "status": {
+    "state": "blocked",
+    "headline": "The check on a Mac waits for you.",
+    "steps": [{ "text": "Open the app and check the menu.", "kind": "check" }],
+    "at": "2026-10-29T16:41:00Z",
+    "byAI": true,
+    "handled": "open"
+  },
+  "recap": {
+    "lines": [{ "mark": "note", "text": "380: the agent fixed the failed test.", "at": "2026-10-29T16:25:00Z", "ids": ["s27"] }],
+    "decided": [],
+    "at": "2026-10-29T16:45:00Z"
+  }
+}

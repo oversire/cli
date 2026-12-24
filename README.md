@@ -656,6 +656,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session refresh KEY... \| --all` | Read the sessions again with AI and write their status (`status.refresh`), also while a session works. The daemon also does this at each turn end, after your decision, and after `agents.quietMinutes` with the same screen (`aiJobs.agentChecks`). |
 | `oversire needs ls [--json]` | List what waits for you: questions, gates, sessions, results, failed runs, reviews and mentions, one row for each item, the most urgent first (`GET /v1/needs`). The home daemon runs it. |
 | `oversire needs snooze ID [--hours N]` | Hide one row of `needs ls` for one day, or for N hours. A new event shows again (`POST /v1/needs/snooze`). |
+| `oversire item catch-up KEY [--recap] [--json]` | Show where the item and its sub-items stand, from the event rows: the Now line, the sub-items, the pending points, what is new since your last look, your last words and decisions, and the status of the session (`GET /v1/items/{key}/catch-up`). `--recap` asks the AI for a short text of the new rows first (`POST /v1/items/{key}/catch-up/recap`). |
+| `oversire item confirm KEY ID` | Confirm one choice that an agent made alone (`POST /v1/items/{key}/catch-up/confirm`). Only a person runs it. |
+| `oversire item seen KEY` | Set your last look at the item, and write the row `item.viewed` (`POST /v1/items/{key}/seen`). Only a person runs it. |
 | `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks all machines of the group (`question.list`), and adds the answered ones. |
 | `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
 | `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
@@ -1641,6 +1644,10 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 | `POST /v1/sessions/{id}/resume` | Member access. Body `ResumeRequest` `{at?}`. Plans a resume of a limited session now or at a time, and answers the `DaemonSession`. 404: no such session. 409: the session is not limited. 400: the time is more than 7 days ahead. |
 | `GET /v1/needs` | Member access. A member passes the call to the home. A `NeedsList` `{rows, working, waiting}`: what waits for the user, one row for each item, the most urgent first. `waiting` counts the rows where an agent waits. Each row has the calls of its buttons. |
 | `POST /v1/needs/snooze` | Member access. Body `NeedsSnooze` `{id, hours?}`. Hides one row for `hours`, default 24. A new event of the row shows again. 400: not the id of a row. |
+| `GET /v1/items/{key}/catch-up` | Member access. A member passes the call to the home. A `CatchUp`. 404: no loaded item. |
+| `POST /v1/items/{key}/catch-up/recap` | Member access. The AI job `recap` reads the rows since the last look. Answers the `CatchUp`. A recap of the same rows stays. 409: nothing is new, or no AI engine. 503: the AI did not answer. |
+| `POST /v1/items/{key}/catch-up/confirm` | Member access, people only. Body `CatchConfirm` `{id}`. Answers the `CatchUp`. 404: no such choice. |
+| `POST /v1/items/{key}/seen` | Member access, people only. Sets the last look. Answers the `CatchUp`. |
 | `POST /v1/sessions/{id}/handover` | Member access. Body `SessionHandover` `{view}`, with `chat` or `terminal`. Moves an `oversire` session between its chat (agent-wire) and the agent CLI in a terminal, and answers 202. A move to the terminal starts at the end of the turn. A move to chat waits until the user quits the agent CLI. The `view` of the session in `/v1/sessions` and in the `session` frames tells where it is. 400: a bad view. 404: no such session. 409: the session ended, starts, or moves now. 501: the agent CLI has no resume command (only claude and codex have one). The runtimes that can move a session have the capability `sessionHandover`. |
 
 ### Runbooks
