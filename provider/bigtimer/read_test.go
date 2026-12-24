@@ -60,7 +60,7 @@ func TestFixtures(t *testing.T) {
 	on("/v1/members", me)
 	on("/v1/projects?limit=500", `{"items":[{"uuid":"`+acme+`","name":"Acme","issue_prefix":"ACME"}]}`)
 	on("/v1/issues/"+invoice+"/history", testdata(t, "issue_history"))
-	on("/v1/issues/"+invoice+"/comments", `{"items":[]}`)
+	on("/v1/issues/"+invoice+"/comments", `{"items":[{"uuid":"c1","author_uuid":"019a0000-0000-7000-8000-000000000001","created_at":"2026-10-26T09:00:00Z"}]}`)
 	on("/v1/issues/"+invoice+"/relations", testdata(t, "issue_relation_list"))
 	changes := "/v1/changes?entity=issue%2Cissue_comment%2Cissue_relation&limit=500&since="
 	on(changes+"9810", testdata(t, "changes_page"))
@@ -109,7 +109,9 @@ func TestFixtures(t *testing.T) {
 		{"sub-item", byKey["ACME-143"].EpicID, `"` + epicID + `"`},
 		{"epic", epics[slices.IndexFunc(epics, func(e provider.Epic) bool { return e.ID == epicID })],
 			`{"id":"` + epicID + `","key":"ACME-140","title":"Invoicing v2","state":"active","nativeState":"in_progress","lead":"019a0000-0000-7000-8000-000000000002","startDate":"2026-10-18T22:00:00Z","targetDate":"2026-12-14T22:00:00Z","url":"bigtimer://issue/ACME-140","project":{"account":` + account + `,"id":"` + acme + `","key":"ACME"},"createdAt":"2026-10-19T09:00:00Z","updatedAt":"2026-10-24T09:00:00Z","health":"at_risk","counts":{"total":2,"done":0,"inProgress":0,"blocked":0,"estimateMinutes":0}}`},
-		{"timeline", lines(timeline), `["2026-10-20T09:00:00Z|Status: none → Open|Ada","2026-10-24T10:12:00Z|Status: Open → In progress|Ada","2026-10-25T16:40:00Z|Assigned Bob|mcp"]`},
+		{"timeline", lines(timeline), `["2026-10-20T09:00:00Z|Status: none → Open|Ada","2026-10-24T10:12:00Z|Status: Open → In progress|Ada","2026-10-25T16:40:00Z|Assigned Bob|mcp",` +
+			`"2026-10-25T17:00:00Z|Unassigned Bob|app","2026-10-25T17:01:00Z|Due: none → 2026-12-01|app",` +
+			`"2026-10-25T17:02:00Z|Estimate: none → M|app","2026-10-26T09:00:00Z|New comment by Ada|Ada"]`},
 		{"relation of another project", relations, `[{"kind":"blockedBy","item":{"project":{"account":` + account + `,"id":"019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6010","key":"ACME"},"id":"019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6073","key":"ACME-9","url":"bigtimer://issue/ACME-9"}}]`},
 		{"changes", events(t, feed), `["item updated ACME-142 bigtimer-issue-` + invoice + `-v4 2026-10-23T14:02:11Z"]`},
 		{"link record", events(t, linked), `["item updated ACME-9 bigtimer-issue_relation-019a1b2c-3d4e-7f80-9a1b-2c3d4e5f60b1-v1-019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6073 2026-10-26T08:30:00Z","item updated ACME-142 bigtimer-issue_relation-019a1b2c-3d4e-7f80-9a1b-2c3d4e5f60b1-v1-` + invoice + ` 2026-10-26T08:30:00Z"]`},
@@ -220,6 +222,22 @@ func find(list []provider.Item, id string) (provider.Item, bool) {
 		return provider.Item{}, false
 	}
 	return list[n], true
+}
+
+func TestEpicStates(t *testing.T) {
+	s := newServer(t)
+	for _, status := range []string{"open", "later", "blocked", "cancelled", "client_reviewing"} {
+		s.add("p1", status, obj{"kind": "epic", "status": status})
+	}
+	epics, err := adapter(t, s.URL, token, &clock{}).Epics(context.Background(), s.project("p1"))
+	var got []string
+	for _, e := range epics {
+		got = append(got, e.Title+" "+string(e.State))
+	}
+	want := []string{"open planned", "later planned", "blocked paused", "cancelled canceled", "client_reviewing active"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Error(got, err)
+	}
 }
 
 func TestIndex(t *testing.T) {

@@ -207,6 +207,14 @@ func TestWrites(t *testing.T) {
 	approve := func(ids ...string) func(*CI) error {
 		return func(c *CI) error { return c.ApproveGates(ctx, run(c), ids, "c") }
 	}
+	gateList := func(c *CI) error {
+		got, err := c.DeployGates(ctx, run(c))
+		want := []provider.DeployGate{{ID: "161", Name: "production", CanApprove: true, URL: "u"}, {ID: "162", Name: "staging"}}
+		if err == nil && !slices.Equal(got, want) {
+			return errors.New(asJSON(t, got))
+		}
+		return err
+	}
 	const (
 		post    = "POST " + base + "actions/"
 		started = post + "workflows/ci.yml/dispatches "
@@ -230,6 +238,9 @@ func TestWrites(t *testing.T) {
 			sent: started + `{"inputs":{},"ref":"main","return_run_details":true}`},
 		"an unknown workflow": {call: dispatch("no.yml", nil, ""), status: 404, err: provider.ErrNotFound,
 			sent: post + `workflows/no.yml/dispatches {"inputs":{},"ref":"main","return_run_details":true}`},
+		"deploy gates": {call: gateList, sent: "GET " + base + "actions/runs/77/pending_deployments",
+			body: `[{"environment":{"id":161,"name":"production","html_url":"u"},"current_user_can_approve":true},` +
+				`{"environment":{"id":162,"name":"staging"},"current_user_can_approve":false}]`},
 		"approve": {call: approve("161", "162"), sent: gates + `{"comment":"c","environment_ids":[161,162],"state":"approved"}`},
 		"approve with no right": {call: approve("1"), status: 403, err: provider.ErrForbidden,
 			sent: gates + `{"comment":"c","environment_ids":[1],"state":"approved"}`},

@@ -193,7 +193,8 @@ func TestChanges(t *testing.T) {
 		searched bool
 		fails    error
 	}
-	ab := found("ada", []int{5}, []int{9})
+	ab, later := found("ada", []int{5}, []int{9}), found("ada", []int{5}, []int{9, 3})
+	unfound := "[" + openRow(3, "bob", old, `"requested_reviewers":[{"login":"ada"}]`) + "," + openRow(4, "ada", old) + "]"
 	first := step{list: "[]", filter: both, want: "5 9*", searched: true}
 	again := func(want string, searched bool) step { // a 304
 		return step{filter: both, want: want, searched: searched}
@@ -212,8 +213,12 @@ func TestChanges(t *testing.T) {
 		"a new filter":       {first, {filter: drafts, want: "5 9*", searched: true}},
 		"10 minutes":         {first, {later: 10 * time.Minute, filter: both, want: "5 9*", searched: true}},
 		"a call of a person": {first, {user: true, filter: both, want: "5 9*", searched: true}},
-		"a young own one": {{list: row("ada", young), filter: both, want: "5 9* 3*", searched: true},
-			again("5 9* 3*", true)},
+		"a young own one, then the search has it": {{list: row("ada", young), filter: both, want: "5 9* 3*", searched: true},
+			{search: later, filter: both, want: "5 9* 3*", searched: true}, again("5 9* 3*", false)},
+		"only own ones": {{list: unfound, search: found("ada", nil, []int{9}), filter: provider.ChangeFilter{Mine: true},
+			want: "9* 4*", searched: true}},
+		"only review requests": {{list: unfound, search: found("ada", []int{5}, nil), filter: provider.ChangeFilter{ReviewRequested: true},
+			want: "5 3", searched: true}},
 		"a young one of bob": {{list: row("bob", young), filter: both, want: "5 9*", searched: true}, again("5 9*", false)},
 		"an old missing one": {{list: row("ada", old), filter: both, want: "5 9* 3*", searched: true}, again("5 9* 3*", false)},
 		"a requested one": {{list: row("bob", old, `"requested_reviewers":[{"login":"ada"}]`), filter: both,
@@ -362,8 +367,10 @@ func TestChecks(t *testing.T) {
 		{"queued", "", wire.CICheckPending},
 	} {
 		name := strconv.Itoa(i)
-		runs = append(runs, fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"app":{"slug":"x"}}`, name, row.status, row.conclusion))
-		want = append(want, wire.CICheck{Name: name, App: "x", Kind: wire.CICheckRun, State: row.state, Conclusion: row.conclusion})
+		runs = append(runs, fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"app":{"slug":"x"},`+
+			`"html_url":"h","started_at":"s","completed_at":"d"}`, name, row.status, row.conclusion))
+		want = append(want, wire.CICheck{Name: name, App: "x", Kind: wire.CICheckRun, State: row.state, Conclusion: row.conclusion,
+			URL: "h", StartedAt: "s", CompletedAt: "d"})
 	}
 	for _, row := range []struct {
 		state string
@@ -419,6 +426,9 @@ func TestReads(t *testing.T) {
 			repos, err := h.Repos(t.Context())
 			if err != nil || len(repos) != 2 || repos[0].Ref != h.RepoRef("acme/b") || !repos[0].Private || len(r.sent()) != 2 {
 				t.Fatal(repos, err)
+			}
+			if got := sentBodies(t, r)[1]; !strings.Contains(got, `"after":"c"`) {
+				t.Fatal(got)
 			}
 		},
 		"no owner": func(t *testing.T, r *rig, h *CodeHost) {
@@ -522,6 +532,12 @@ func TestPoll(t *testing.T) {
 		for _, e := range page.Events {
 			if e.Schema != 1 || e.Provider != "github" || e.Account != h.Account() || e.Kind != "change" {
 				t.Fatal(e)
+			}
+			var ref wire.ChangeRef
+			err := json.Unmarshal(e.Subject.Ref, &ref)
+			if err != nil || e.Subject.Kind != "change" || ref.Repo != h.RepoRef("acme/app") || ref.URL != "u" ||
+				!strings.Contains(e.ID, fmt.Sprintf("#%d-", ref.Number)) {
+				t.Fatal(e.ID, string(e.Subject.Ref))
 			}
 			ids = append(ids, e.ID+" "+e.Summary.Title+" "+e.Summary.Status+" "+e.Summary.Actor)
 		}
