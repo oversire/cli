@@ -36,6 +36,18 @@ The repro, the root cause and the decisions (from the brief).
 - New: `type <Name> struct { <fields> }` (or the type in the language of the repository)
 - Removed: `<signature>`. Callers: <how each caller changes>.
 
+### Steps
+
+Only when the change has parts that follow each other.
+
+1. <what the step does>. Files: `<file>`, `<file>`. Tests: `<TestName>`.
+
+### Split
+
+Only in a parent spec with sub-items.
+
+- <sub-item>: <the reason from "When to split", and the sub-items that run at the same time>.
+
 ### Contract and events
 
 - New or changed schema, fixtures, event kinds. Name the files.
@@ -52,6 +64,20 @@ The repro, the root cause and the decisions (from the brief).
 
 - <question>: <options>. Recommendation: <option>.
 ````
+
+When to split:
+
+One ticket is the default. Each sub-item costs a spec, a worktree group, a worker with a fresh context, its own tests and a merge. A step costs one commit.
+
+Split only for one of these reasons:
+
+- Parallel work: two parts can run at the same time. No part blocks the other, they change no common file, and each part has about 1,000 changed lines or more.
+- Size: the whole change has more than about 5,000 changed lines, tests included. Then make the fewest parts that stay below the limit.
+- Release: a part must be released or deployed before the next part can start.
+
+These are not reasons: a second repository, a different layer, a copy of the contract, tests, docs or a clean up.
+
+Fold a chain: when B only waits for A, B is a step of A, up to the size limit.
 
 Rules for the Overview:
 

@@ -28,6 +28,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 ### No sub-items
 
 - If the ticket has no sub-items, start one subagent in the parent group with the full spec. If you do not have the Agent tool, do the work yourself.
+- When the spec has Steps, the subagent does them in order. It runs the tests of a step and makes one commit for each step.
 - Then go to "The tests of the parent branch".
 
 ### One group for each sub-item

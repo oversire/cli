@@ -219,6 +219,9 @@ func linkRef(key string, n int) string {
 // baseRef is the hidden ref of the base branch that goes with ref.
 func baseRef(ref string) string { return ref + "-base" }
 
+// tagPrefix is the start of the hidden refs of the tags that go with ref.
+func tagPrefix(ref string) string { return ref + "-tag/" }
+
 // baseSpec is the extra refspec that sends the base tip with the commit of ref. No tip gives "".
 func baseSpec(tip, ref string) string {
 	if tip == "" {
@@ -257,6 +260,10 @@ func (b *Broker) pushRef(ctx context.Context, root, repo, head, ref, base, token
 		if spec != "" {
 			args = append(args, spec)
 		}
+	}
+	// The nearest version tag goes too, so git describe works on the target.
+	if tag, err := b.keyer.git.Run(ctx, root, nil, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", head); err == nil {
+		args = append(args, "refs/tags/"+tag+":"+tagPrefix(ref)+tag)
 	}
 	_, err := b.keyer.git.Run(ctx, root, env, args...)
 	return err

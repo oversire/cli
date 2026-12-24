@@ -396,19 +396,27 @@ func (t *Target) hasBase(ctx context.Context, mirror, ref, base, baseHead string
 	return err == nil && id == baseHead
 }
 
-// setBase points refs/heads/<base> and refs/remotes/origin/<base> of the mirror at the base tip of the requester.
-// The slots of one mirror share these refs: the last run wins.
-func (t *Target) setBase(ctx context.Context, p checkoutPart) error {
-	if p.base == "" {
-		return nil
-	}
+// setRefs points refs/heads/<base> and refs/remotes/origin/<base> of the mirror at the base tip of the requester, and
+// refs/tags at the tags that came with ref. The slots of one mirror share these refs: the last run wins.
+func (t *Target) setRefs(ctx context.Context, p checkoutPart, ref string) error {
 	unlock := t.lockMirror(p.mirror)
 	defer unlock()
-	for _, ref := range []string{"refs/heads/" + p.base, "refs/remotes/origin/" + p.base} {
-		if err := t.dropRefLock(p.mirror, ref, t.clock()); err != nil {
+	set := map[string]string{}
+	if p.base != "" {
+		set["refs/heads/"+p.base], set["refs/remotes/origin/"+p.base] = p.baseHead, p.baseHead
+	}
+	tags, err := t.git.Run(ctx, p.mirror, nil, "for-each-ref", "--format=%(refname)", tagPrefix(ref))
+	if err != nil {
+		return err
+	}
+	for _, tag := range strings.Fields(tags) {
+		set["refs/tags/"+strings.TrimPrefix(tag, tagPrefix(ref))] = tag
+	}
+	for name, to := range set {
+		if err := t.dropRefLock(p.mirror, name, t.clock()); err != nil {
 			return err
 		}
-		if _, err := t.git.Run(ctx, p.mirror, nil, "update-ref", ref, p.baseHead); err != nil {
+		if _, err := t.git.Run(ctx, p.mirror, nil, "update-ref", name, to); err != nil {
 			return err
 		}
 	}
@@ -626,9 +634,13 @@ func (t *Target) prepare(run wire.VerifyRun, rel string, parts []checkoutPart, p
 		}
 		dirs := make([]string, len(parts))
 		for i, p := range parts {
+			ref := hiddenPrefix + run.Key
+			if i > 0 {
+				ref = linkRef(run.Key, i)
+			}
 			dir, err := safeJoin(slot, p.path)
 			if err == nil {
-				err = t.setBase(ctx, p)
+				err = t.setRefs(ctx, p, ref)
 			}
 			if err == nil {
 				err = t.checkout(ctx, p.mirror, dir, p.head)
