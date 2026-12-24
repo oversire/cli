@@ -369,6 +369,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire plan ls [--json]` | List the open Planner changes: the ID and the numbered lines of each. |
 | `oversire plan accept ID [--drop N,...]` | Apply a Planner change. `--drop` gives the numbers of the lines to leave out. |
 | `oversire plan dismiss ID` | Dismiss a Planner change. |
+| `oversire area scan [PROJECT]` | Read the imports of the repo of a project, or of each project, and propose code areas to the Planner. Needs a cloud account. |
 | `oversire project north-star --project P [--set TEXT]` | Show the north star of a project, or set it. |
 | `oversire project statuses\|labels\|people [P] [--project P]` | List the statuses (name, group, category, id), the labels or the tracker members of a project. `people` marks you with `(you)`. A tracker without labels answers "<Tracker> has no labels." |
 | `oversire project labels [P] --add NAME [--color #RRGGBB]` | Make a label in the tracker project. It prints the id. The default color is `#3B82F6`. `--color` needs `--add`. |
