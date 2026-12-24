@@ -118,6 +118,88 @@ kbd {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+ul.rows {
+  list-style: none;
+}
+.row.sel {
+  background: var(--sel);
+}
+.row.tall {
+  min-height: 54px;
+}
+.row .two {
+  flex: 1;
+  min-width: 0;
+}
+.row .two > .s {
+  margin-top: 2px;
+}
+.row .act,
+.row .ck {
+  position: relative;
+  z-index: 1;
+}
+.row .act {
+  display: flex;
+  gap: 6px;
+}
+.row .act.h {
+  opacity: 0;
+}
+.row:hover .act.h,
+.row:focus-within .act.h,
+.row .act.h:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+@media (hover: none) {
+  .row .act.h {
+    opacity: 1;
+  }
+}
+.menuwrap {
+  display: contents;
+}
+
+/* Tabs that are links. */
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 22px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px var(--line);
+}
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  font-weight: 500;
+  color: var(--mute);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+.tab[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tab[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
 .count {
   font: 500 11px / 1 var(--mono);
   color: var(--mute);
@@ -266,6 +348,19 @@ dialog[open] {
   }
   .row {
     min-height: 48px;
+  }
+  .row.tall {
+    min-height: 62px;
+  }
+  .row .act.h {
+    opacity: 1;
+  }
+  .row .k {
+    display: none;
+  }
+  .tab {
+    height: 44px;
+    min-width: 44px;
   }
   .mi {
     height: 44px;

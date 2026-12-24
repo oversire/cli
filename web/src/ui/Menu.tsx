@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals'
+import { cloneElement, type JSX, type TargetedMouseEvent, type VNode } from 'preact'
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks'
 import type { MenuItem } from '../shell/registry'
 import { Icon } from './Icon'
@@ -31,6 +32,47 @@ function place(menu: HTMLElement, anchor: Anchor): void {
   if (y + h > innerHeight) y = (rect ? rect.top - 6 : y) - h
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`
   menu.style.top = `${Math.max(8, y)}px`
+}
+
+type MenuProps = { trigger: VNode<JSX.IntrinsicElements['button']>; items: MenuItem[] }
+
+// A button that opens a menu. In a row, the menu key and a right click on the row open it too.
+export function Menu({ trigger, items }: MenuProps) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const latest = useRef(items)
+  latest.current = items
+  useEffect(() => {
+    const row = ref.current?.closest<HTMLElement>('.row')
+    if (!row) return
+    const context = (e: MouseEvent) => {
+      e.preventDefault()
+      if (!row.contains(document.activeElement)) row.querySelector<HTMLElement>('.lk')?.focus()
+      openMenu({ x: e.clientX, y: e.clientY }, latest.current)
+    }
+    // A Mac browser sends no contextmenu event for these keys.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+      e.preventDefault()
+      const at = (e.target as HTMLElement).getBoundingClientRect()
+      openMenu({ x: at.left, y: at.bottom }, latest.current)
+    }
+    row.addEventListener('contextmenu', context)
+    row.addEventListener('keydown', key)
+    return () => {
+      row.removeEventListener('contextmenu', context)
+      row.removeEventListener('keydown', key)
+    }
+  }, [])
+  const anchor = open.value?.anchor
+  return (
+    <span ref={ref} class="menuwrap">
+      {cloneElement(trigger, {
+        'aria-haspopup': 'menu',
+        'aria-expanded': anchor !== undefined && anchor === ref.current?.firstElementChild,
+        onClick: (e: TargetedMouseEvent<HTMLButtonElement>) => openMenu(e.currentTarget, items),
+      })}
+    </span>
+  )
 }
 
 export function MenuHost() {
