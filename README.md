@@ -573,9 +573,9 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | The daemon runs `session.reveal`, `session.history` and `session.tail`. `reveal` shows the terminal in Orca, only on the machine of the session. |
 | `oversire session keep-going <id\|KEY> [on\|off] [--json]` | Turn Keep going on or off for one session (`PUT /v1/sessions/{id}/keep-going`). With no `on` or `off`, print the state and the counts (`GET /v1/sessions/{id}`). |
 | `oversire session resume <id\|KEY> [--at <HH:MM\|RFC 3339>] [--json]` | Resume a limited session now, or plan a resume at a time (`POST /v1/sessions/{id}/resume`). |
-| `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
+| `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | Act on the end-of-turn result of a session (`status.approve`, `ask`, `hold`, `markBlocked`, `snooze`). The home daemon runs them. |
 | `oversire session refresh KEY... \| --all` | Read the sessions again with AI and write their status (`status.refresh`), also while a session works. The daemon also does this at each turn end, after your decision, and after `agents.quietMinutes` with the same screen (`aiJobs.agentChecks`). |
-| `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks the app (`question.list`): all machines, also the answered ones. |
+| `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks all machines of the group (`question.list`), and adds the answered ones. |
 | `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
 | `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
 | `oversire question dismiss <id>` | Hide an open question in OverSire (`question.dismiss`). The agent still waits. |
@@ -688,7 +688,7 @@ OverSire also writes the OpenCode screen plugin `~/.config/opencode/plugins/over
 
 omp has no hook table either. OverSire writes the extension for omp (oh-my-pi) to `~/.omp/agent/extensions/oversire-hook.ts` (OVERSIRE-1033). Before each `bash` call, the extension asks `oversire hook omp`. This is the same gate as for Claude. The gate refuses plain test, build and CI poll commands. A refused call gets the same text as in Claude. The extension allows the call when the hook fails or takes more than 5 s. The extension sends `agent_start` as a sign of life for the stale check. omp sends no session events yet, so Orca and the daemon keep the omp session rows. The daemon adds the extension when `~/.omp/agent` exists and the Claude or Codex hooks are installed. It does not add the extension again after `oversire hooks remove --harness omp`. `oversire hooks status` lists `omp` when `~/.omp/agent` exists.
 
-The daemon finds the open questions of the agent sessions: forms and permission prompts on the Orca screen, and a turn that ends with a question. `GET /v1/questions` lists them. `POST /v1/questions/{id}/answer` types the answer into the terminal. `GET /v1/questions/{id}/given` tells the answer that the user gave in the terminal.
+The daemon finds the open questions of the agent sessions: forms and permission prompts on the Orca screen, and a turn that ends with a question. `GET /v1/questions` lists them, and `?all=1` adds the hidden and closed ones with their state. `POST /v1/questions/{id}/dismiss` hides one. `POST /v1/questions/{id}/answer` types the answer into the terminal. `GET /v1/questions/{id}/given` tells the answer that the user gave in the terminal.
 
 `POST /v1/sessions/{id}/ask` (member access) sends a question to a session and waits for the end of its turn. The body is a `SessionAsk` `{text, timeoutSec?, readOnly?}` and the answer a `SessionAskReply` of `contract/schema/daemon.json`. With `readOnly` (the default) the daemon adds the line "Answer only. Do not change files." The daemon types the text into the Orca terminal, or gives it to an `oversire` session as a `sessionSend`. The turn ends when the session book shows the session out of `working` after the send (a `Stop` hook or a runtime report). The wait is `timeoutSec`, default 180 s, at most 600 s.
 
@@ -1212,6 +1212,7 @@ Keep going also does not answer when the last prompt of the user in the turn was
 
 | Route | Access | What it does |
 |---|---|---|
+| `POST /v1/questions/{id}/dismiss` | Member | Hide an open question. The agent still waits. 404: no such open question. |
 | `POST /v1/questions/{id}/hold` | Member | Stop Keep going for this question. Answers the `KeepGoingPlan` with the state `held`. 404: the question has no plan that waits. |
 | `PUT /v1/sessions/{id}/keep-going` | Member | Body `KeepGoingSwitch` `{on}`. Turns Keep going on or off for the session and answers its `SessionAuto`. 404: no such session. 400: a bad body. |
 

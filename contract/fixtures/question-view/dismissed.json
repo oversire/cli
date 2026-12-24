@@ -1,0 +1,21 @@
+{
+  "id": "turn:tab-2:leaf-1:1792661600000",
+  "session": "tab-2:leaf-1",
+  "terminal": "term_0c4e8b12",
+  "harness": "claude",
+  "via": "turn",
+  "items": [
+    {
+      "id": "reply",
+      "text": "Do you want a third line?",
+      "kind": "free",
+      "options": [],
+      "allowsOther": false
+    }
+  ],
+  "answerable": true,
+  "source": "transcript",
+  "askedAt": "2026-10-22T09:33:20Z",
+  "state": "open",
+  "dismissed": true
+}

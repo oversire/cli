@@ -579,6 +579,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
+	acts.Add(questions.NewBoard(store, func(s wire.DaemonSession) string {
+		// A runbook session key names its run, not its item.
+		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
+	}, func(ctx context.Context) (out []wire.DaemonSession) {
+		for _, m := range starts.All(ctx) {
+			out = append(out, m.Sessions...)
+		}
+		return out
+	}).Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -838,6 +847,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
+	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
 	auto, memory, flaky := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
 			runs: func() map[string][]wire.CIRun {

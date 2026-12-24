@@ -161,46 +161,6 @@
     },
     {
       "cli": "allowed",
-      "id": "question.answer",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "question.dismiss",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "question.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "status.approve",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "status.ask",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "status.hold",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "status.markBlocked",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "status.snooze",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "work.context",
       "kind": "read"
     }

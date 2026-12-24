@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +48,7 @@ const (
 	// PollInterval is the check of the sessions that wait: a form changes page and a prompt can close without a hook.
 	PollInterval = 10 * time.Second
 	keepClosed   = time.Hour
+	keepPast     = 100
 )
 
 // Item ids of the questions that are not forms.
@@ -66,6 +69,7 @@ type record struct {
 	// key keeps the id stable: the prompt key on the screen, or the text of a turn question.
 	key    string
 	closed time.Time
+	raced  bool
 }
 
 // keyError is an answer that stopped. It goes out as an AnswerError result.
@@ -89,16 +93,20 @@ type Channel struct {
 	mu     sync.Mutex
 	open   map[string]*record // by session id
 	closed map[string]*record // by question id
-	sent   map[string]time.Time
-	given  map[string]wire.QuestionAnswer
-	hooked map[string]string // the transcript_path of each session
-	fitted map[string]string // the transcript that fit last, for each session
-	locks  map[string]*sync.Mutex
-	kicks  chan string
-	events EventAdder
-	obs    Observer
-	plans  Plans
-	decide Decider
+	past   []wire.QuestionView
+	// sending and dismissed are by question id.
+	sending   map[string]bool
+	dismissed map[string]bool
+	sent      map[string]time.Time
+	given     map[string]wire.QuestionAnswer
+	hooked    map[string]string // the transcript_path of each session
+	fitted    map[string]string // the transcript that fit last, for each session
+	locks     map[string]*sync.Mutex
+	kicks     chan string
+	events    EventAdder
+	obs       Observer
+	plans     Plans
+	decide    Decider
 }
 
 // Decider takes the time of your answer to a permission prompt (hooks.Ingest).
@@ -153,10 +161,11 @@ func NewChannel(book *sessions.Book, screen Screen, tr Transcripts, log sessions
 	}
 	return &Channel{book: book, screen: screen, tr: tr, log: log, clock: clock, Tries: 10, Wait: 200 * time.Millisecond, Poll: PollInterval,
 		open: map[string]*record{}, closed: map[string]*record{}, sent: map[string]time.Time{}, given: map[string]wire.QuestionAnswer{},
+		sending: map[string]bool{}, dismissed: map[string]bool{},
 		hooked: map[string]string{}, fitted: map[string]string{}, locks: map[string]*sync.Mutex{}, kicks: make(chan string, 64)}
 }
 
-// Open gives the open questions, oldest first.
+// Open gives the open questions, oldest first. It holds the dismissed ones too.
 func (c *Channel) Open() []wire.DaemonQuestion {
 	c.mu.Lock()
 	out := make([]wire.DaemonQuestion, 0, len(c.open))
@@ -164,18 +173,52 @@ func (c *Channel) Open() []wire.DaemonQuestion {
 		out = append(out, r.q)
 	}
 	c.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].AskedAt.Equal(out[j].AskedAt) {
-			return out[i].AskedAt.Before(out[j].AskedAt)
-		}
-		return out[i].ID < out[j].ID
-	})
+	slices.SortFunc(out, byAge)
 	if c.plans != nil {
 		for i := range out {
 			out[i].KeepGoing = c.plans.Plan(out[i].ID)
 		}
 	}
 	return out
+}
+
+func byAge(a, b wire.DaemonQuestion) int {
+	return cmp.Or(a.AskedAt.Compare(b.AskedAt), cmp.Compare(a.ID, b.ID))
+}
+
+// Recent gives the open questions and the last closed ones with their state, oldest first. It is in memory only.
+func (c *Channel) Recent() []wire.QuestionView {
+	open := c.Open()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]wire.QuestionView, 0, len(open)+len(c.past))
+	for _, q := range open {
+		state := wire.QuestionOpen
+		if c.sending[q.ID] {
+			state = wire.QuestionSending
+		}
+		out = append(out, wire.QuestionView{DaemonQuestion: q, State: state})
+	}
+	out = append(out, c.past...)
+	for i := range out {
+		out[i].Dismissed = c.dismissed[out[i].ID]
+	}
+	slices.SortFunc(out, func(a, b wire.QuestionView) int { return byAge(a.DaemonQuestion, b.DaemonQuestion) })
+	return out
+}
+
+// Dismiss hides an open question from the clients. The agent still waits, and Open still gives it.
+// It gives false when the question is not open.
+func (c *Channel) Dismiss(id string) bool {
+	rec, _ := c.lookup(id)
+	if rec == nil {
+		return false
+	}
+	c.mu.Lock()
+	c.dismissed[id] = true
+	c.mu.Unlock()
+	c.event(rec.s, "", c.clock())
+	return true
 }
 
 // Lookup gives the open question with the id and its session.
@@ -360,6 +403,12 @@ func (c *Channel) due() []string {
 			delete(c.sent, id)
 		}
 	}
+	for id := range c.dismissed {
+		open := slices.ContainsFunc(slices.Collect(maps.Values(c.open)), func(r *record) bool { return r.q.ID == id })
+		if !open && !slices.ContainsFunc(c.past, func(v wire.QuestionView) bool { return v.ID == id }) {
+			delete(c.dismissed, id)
+		}
+	}
 	c.mu.Unlock()
 	out := make([]string, 0, len(ids))
 	for id := range ids {
@@ -538,9 +587,27 @@ func (c *Channel) current(session string) *record {
 	return nil
 }
 
+// keep adds a question that closed to the past ones. c.mu is held.
+func (c *Channel) keep(r *record, ended bool) {
+	state := wire.QuestionAnswered
+	_, answered := c.given[r.q.ID]
+	switch {
+	case r.raced:
+		state = wire.QuestionRaced
+	case !answered && ended:
+		state = wire.QuestionGone
+	}
+	c.past = append(c.past, wire.QuestionView{DaemonQuestion: r.q, State: state})
+	if n := len(c.past) - keepPast; n > 0 {
+		c.past = c.past[n:]
+	}
+}
+
 // set makes q the open question of the session, or closes it when q is nil. Each change appends one event.
 func (c *Channel) set(s wire.DaemonSession, q *wire.DaemonQuestion, key string) {
 	now := c.clock()
+	live, _ := c.book.Get(s.ID)
+	ended := c.book.Ended(s.ID) || live.State == wire.PhaseFailed
 	c.mu.Lock()
 	cur := c.open[s.ID]
 	if q != nil {
@@ -556,6 +623,7 @@ func (c *Channel) set(s wire.DaemonSession, q *wire.DaemonQuestion, key string) 
 		delete(c.open, s.ID)
 		cur.closed = now
 		c.closed[cur.q.ID] = cur
+		c.keep(cur, ended)
 		c.mu.Unlock()
 		c.event(cur.s, "", now)
 		if c.obs != nil {
@@ -571,11 +639,20 @@ func (c *Channel) set(s wire.DaemonSession, q *wire.DaemonQuestion, key string) 
 	if cur != nil && cur.q.ID != q.ID {
 		cur.closed = now
 		c.closed[cur.q.ID] = cur
+		// The same pause can get a new id: a form page, or a transcript that came later.
+		if _, answered := c.given[cur.q.ID]; answered || cur.raced || !cur.q.AskedAt.Equal(q.AskedAt) {
+			c.keep(cur, ended)
+		}
 	}
 	c.open[s.ID] = &record{q: *q, s: s, key: key}
 	delete(c.closed, q.ID)
+	c.past = slices.DeleteFunc(c.past, func(v wire.QuestionView) bool { return v.ID == q.ID })
+	shown := q.ID
+	if c.dismissed[q.ID] {
+		shown = ""
+	}
 	c.mu.Unlock()
-	c.event(s, q.ID, now)
+	c.event(s, shown, now)
 	if c.obs == nil {
 		return
 	}
@@ -729,6 +806,9 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 	l := c.lock(rec.s.ID)
 	l.Lock()
 	defer func() {
+		c.mu.Lock()
+		delete(c.sending, id)
+		c.mu.Unlock()
 		l.Unlock()
 		c.kick(rec.s.ID)
 	}()
@@ -743,6 +823,9 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 	if err := fits(q, a); err != nil {
 		return wire.DaemonAnswerResult{}, err
 	}
+	c.mu.Lock()
+	c.sending[id] = true
+	c.mu.Unlock()
 	var err error
 	switch q.Via {
 	case wire.ViaForm:
@@ -776,7 +859,13 @@ func (c *Channel) answer(ctx context.Context, id string, a wire.QuestionAnswer, 
 		}
 	}
 	if res.Result == wire.AnswerSent || res.Result == wire.AnswerAlreadyAnswered {
-		if cur := c.current(rec.s.ID); cur != nil && cur.q.ID == id {
+		c.mu.Lock()
+		cur := c.open[rec.s.ID]
+		if cur != nil && cur.q.ID == id {
+			cur.raced = res.Result == wire.AnswerAlreadyAnswered
+		}
+		c.mu.Unlock()
+		if cur != nil && cur.q.ID == id {
 			c.set(rec.s, nil, "")
 		}
 	}

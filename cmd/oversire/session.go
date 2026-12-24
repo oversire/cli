@@ -49,8 +49,8 @@ const sessionUsage = `usage:
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
-start, plan, send, reveal, history and tail need no app: the daemon runs them. result is an app action: the app on
-this Mac runs it. start, send and plan run only when a human runs the command.
+start, plan, send, reveal, history, tail and result need no app: the daemon runs them. start, send and plan run only
+when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
 session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.

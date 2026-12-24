@@ -38,19 +38,12 @@ func init() {
 	coverRoute("POST /v1/questions/{id}/answer", "question answer")
 	coverRoute("GET /v1/questions/{id}/given", "question show")
 	coverRoute("POST /v1/questions/{id}/hold", "question hold")
+	coverRoute("POST /v1/questions/{id}/dismiss", "question dismiss")
 	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
 	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
 	coverRoute("PUT /v1/session-accounts/{session}", "session account")
 	coverRoute("GET /v1/session-accounts/{session}", "session account")
 
-	coverAction("question.list", "question ls")
-	coverAction("question.answer", "question answer")
-	coverAction("question.dismiss", "question dismiss")
-	coverAction("status.approve", "session result approve")
-	coverAction("status.ask", "session result ask")
-	coverAction("status.hold", "session result hold")
-	coverAction("status.markBlocked", "session result blocked")
-	coverAction("status.snooze", "session result snooze")
 }
 
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".

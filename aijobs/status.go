@@ -86,8 +86,9 @@ type Step struct {
 // Status writes the status of the session of each item (OVERSIRE-1187): at a turn end, after a decision of a
 // person, after the quiet time with the same screen, and on request.
 type Status struct {
-	o Options
-	w World
+	o     Options
+	w     World
+	hooks Hooks
 
 	mu      sync.Mutex
 	tried   map[string]string // key → the screen, the message and the last decision of the last call
@@ -124,13 +125,13 @@ func (j *Status) Run(ctx context.Context) error {
 	}
 }
 
-// Actions gives status.refresh.
+// Actions gives status.refresh and the actions of a result.
 func (j *Status) Actions() []action.Spec {
-	return []action.Spec{{ID: "status.refresh", Title: "Read the status of a session again", Kind: action.Change, Command: "session refresh",
+	return append([]action.Spec{{ID: "status.refresh", Title: "Read the status of a session again", Kind: action.Change, Command: "session refresh",
 		Help: "Reads the session of each item with AI and writes its status, also while the session works. Give keys or all.",
 		Args: []action.Arg{{Name: "keys", Type: action.Strings, Help: "The keys of the items."},
 			{Name: "all", Type: action.Bool, Help: "Read the open session of each item that is not done."}},
-		Run: j.refresh}}
+		Run: j.refresh}}, j.resultActions()...)
 }
 
 func (j *Status) refresh(ctx context.Context, c action.Call) (action.Answer, error) {
