@@ -344,12 +344,14 @@ func (s Spec) info() wire.ActionInfo {
 func (b *Book) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "POST /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
+		{Pattern: "GET /v1/actions/{id}", Access: server.Member, Handle: server.LocalOrForwarded(b.serveRun)},
 		{Pattern: "GET /v1/actions", Access: server.Member, Handle: b.serveList},
 		{Pattern: "POST /v1/mcp", Access: server.Member, Handle: server.LocalOrForwarded((&mcp{book: b}).serve)},
 	}
 }
 
 // serveRun answers 404 for an unknown id and while the daemon does not own the actions. The CLI then sends an app call.
+// A GET has the args in the query, and runs only a read: a browser with no full access reads with it.
 func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 	s, ok := b.specs[r.PathValue("id")]
 	if !ok || b.o.Keeper != nil && !b.o.Keeper.Owns() {
@@ -357,7 +359,22 @@ func (b *Book) serveRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in wire.ActionRequest
-	err := server.ReadJSON(r, appcall.MaxCallBody, &in)
+	var err error
+	switch {
+	case r.Method == http.MethodPost:
+		err = server.ReadJSON(r, appcall.MaxCallBody, &in)
+	case s.Kind != Read:
+		w.Header().Set("Allow", http.MethodPost)
+		server.WriteError(w, http.StatusMethodNotAllowed, "Only a read runs with GET.")
+		return
+	default:
+		if args := r.URL.Query().Get("args"); args != "" {
+			if in.Args = json.RawMessage(args); !json.Valid(in.Args) {
+				server.WriteError(w, http.StatusBadRequest, "args: bad json")
+				return
+			}
+		}
+	}
 	switch {
 	case errors.Is(err, server.ErrTooLarge):
 		server.WriteError(w, http.StatusRequestEntityTooLarge, "The call is too large.")

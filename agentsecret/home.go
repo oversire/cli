@@ -206,7 +206,7 @@ func (h *Home) changed(r *http.Request, scope, agent, key, action string) {
 	via := server.ForwardedVia(r)
 	if via == "" {
 		c, _ := server.CallerFrom(r.Context())
-		via = cmp.Or(c.CLIVia(), "app@"+machine)
+		via = cmp.Or(c.Via(), "app@"+machine)
 	}
 	now := h.clock()
 	verb := "set"

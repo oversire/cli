@@ -85,6 +85,7 @@ import (
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	webui "github.com/oversire/cli/web"
+	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
@@ -205,12 +206,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var poller *poll.Poller
 	var keeper *lease.Keeper
 	var auto *automation.Runner
+	var browsers *websession.Sessions
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
 		if keeper != nil {
 			keeper.Wake()
+		}
+		if browsers != nil {
+			browsers.GroupChanged() // a session of a browser works only on the home
 		}
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
@@ -244,7 +249,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	joins := group.NewJoins(store, func(m any) {
 		if srv != nil {
-			srv.Notify(true, m)
+			// A browser on this Mac approves a request too.
+			srv.DeliverTo(func(c server.Caller) bool { return c.Loopback }, m)
 		}
 	}, time.Now)
 	joins.Rows = capt
@@ -449,7 +455,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return d
 	}
 	srv = server.NewServer(serveCfg, info, store, hints, book, ingest)
-	srv.Log = c.log
+	srv.Log, srv.Names = c.log, web.Hosts
 	// The drain publishes to srv, so it comes after srv.
 	eventSpool := events.NewSpool(events.SpoolPath(data))
 	if n, err := eventSpool.Drain(ctx, rows); err != nil {
@@ -462,6 +468,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
+	browsers = websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+		*group.Store
+		*group.Joins
+		*group.Syncer
+	}{store, joins, syncer}, srv, time.Now)
+	srv.Browsers = browsers
+	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
+	srv.Handle(browsers.Routes(srv, https)...)
 	srv.Handle(storeRoutes.Routes()...)
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
@@ -858,7 +872,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(artifactSvc.Routes()...)
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
-	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist()))
+	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
 	members := membercall.New(srv.DeliverTo, mirrors, store, store.Self, appcall.Wait)
 	members.Log = c.log
 	members.Local = acts
@@ -986,7 +1000,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	agentAPI := agents.NewAPI(models)
 	agentAPI.Log = c.log
 	srv.Handle(agentAPI.Routes()...)
-	streams := term.NewAPI(book, reg, time.Now)
+	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
 	srv.Handle(streams.Routes()...)
 	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
@@ -1158,6 +1172,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run, keeper.Run, queued.Run}
+	if serveCfg.UseTailscale() {
+		tasks = append(tasks, https.Run)
+	}
 	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run, func(ctx context.Context) error { webhooks.Run(ctx); return nil })
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })

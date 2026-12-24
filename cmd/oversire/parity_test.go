@@ -72,7 +72,8 @@ var routeRE = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE) /v1/\S*$`)
 // moduleRoot is the root of the Go module, from cmd/oversire.
 const moduleRoot = "../.."
 
-// goLiterals gives the string literals of the non-test files of the dirs below the module root. It skips contract/.
+// goLiterals gives the string literals of the non-test files of the dirs below the module root. It skips contract/
+// and server/webrights.go, whose lists name routes but define none.
 // Each of dirs is a path relative to the module root. An empty list takes the whole module.
 func goLiterals(t *testing.T, dirs ...string) map[string]bool {
 	t.Helper()
@@ -94,7 +95,7 @@ func goLiterals(t *testing.T, dirs ...string) map[string]bool {
 				}
 				return nil
 			}
-			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || rel == filepath.Join("server", "webrights.go") {
 				return nil
 			}
 			f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)

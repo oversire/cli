@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -235,5 +236,73 @@ func TestAdd(t *testing.T) {
 			}()
 			b.Add(s)
 		})
+	}
+}
+
+func TestGetRunsOnlyReads(t *testing.T) {
+	var runs []string
+	run := func(_ context.Context, c Call) (Answer, error) {
+		runs = append(runs, string(c.Args))
+		return Answer{Summary: "read.", Data: c.Who.Via}, nil
+	}
+	b := NewBook(Options{Machine: "mbp"})
+	b.Add(Spec{ID: "t.read", Title: "Read", Help: "Reads.", Kind: Read, Command: "t read", Run: run},
+		Spec{ID: "t.change", Title: "Change", Help: "Changes.", Kind: Change, Command: "t change", Run: run})
+	mux := http.NewServeMux()
+	for _, r := range b.Routes() {
+		mux.Handle(r.Pattern, r.Handle)
+	}
+	call := func(method, path, body string, caller server.Caller) (int, string) {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(server.WithCaller(req.Context(), caller))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var res wire.AppCallResult
+		if w.Code == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			return w.Code, res.Summary + " " + string(res.Data)
+		}
+		return w.Code, w.Body.String()
+	}
+	browser := server.Caller{DeviceID: "W1", Name: "Safari on iPhone", Kind: string(wire.DeviceWeb), Machine: "browser", Access: wire.WebAnswer}
+	args := "/v1/actions/t.read?args=" + url.QueryEscape(`{"key":"A-1"}`)
+	for _, tc := range []struct {
+		name, method, path, body string
+		caller                   server.Caller
+		code                     int
+		ran                      string // the args of the method; "-": it did not run
+	}{
+		{"post", "POST", "/v1/actions/t.read", `{"args":{"key":"A-1"}}`, browser, 200, `{"key":"A-1"}`},
+		{"get", "GET", args, "", browser, 200, `{"key":"A-1"}`},
+		{"get with no args", "GET", "/v1/actions/t.read", "", browser, 200, ""},
+		{"get from loopback", "GET", "/v1/actions/t.read", "", server.Caller{Loopback: true}, 200, ""},
+		{"get of a change", "GET", "/v1/actions/t.change", "", server.Caller{Loopback: true}, 405, "-"},
+		{"bad args", "GET", "/v1/actions/t.read?args=%7B", "", browser, 400, "-"},
+		{"unknown id", "GET", "/v1/actions/t.none", "", browser, 404, "-"},
+		{"an app", "GET", "/v1/actions/t.read", "", server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Machine: "mba"}, 404, "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runs = nil
+			code, body := call(tc.method, tc.path, tc.body, tc.caller)
+			if code != tc.code {
+				t.Fatalf("%d %s", code, body)
+			}
+			if tc.ran == "-" {
+				if len(runs) != 0 {
+					t.Errorf("it ran: %v", runs)
+				}
+				return
+			}
+			if len(runs) != 1 || runs[0] != tc.ran {
+				t.Errorf("args %q", runs)
+			}
+		})
+	}
+	// A GET gives the answer of the POST.
+	_, post := call("POST", "/v1/actions/t.read", `{}`, browser)
+	if _, get := call("GET", "/v1/actions/t.read", "", browser); get != post {
+		t.Errorf("GET %q, POST %q", get, post)
 	}
 }

@@ -1,8 +1,8 @@
 /// <reference types="vitest/config" />
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 
-// The daemon refuses a browser fetch on /v1. The proxy removes the browser headers only for a request of
-// the dev page itself, so another web page cannot use the proxy.
+// The daemon refuses a request of a different origin. The proxy gives the origin of the daemon only to a
+// request of the dev page itself, so another web page cannot use the proxy.
 function devProxy(target: string): ProxyOptions {
   return {
     target,
@@ -13,7 +13,8 @@ function devProxy(target: string): ProxyOptions {
       const h = req.headers
       const own = h.upgrade ? h.origin === `http://${h.host}` : h['sec-fetch-site'] === 'same-origin'
       if (!own) return
-      for (const name of ['origin', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest']) delete h[name]
+      h.origin = new URL(target).origin
+      for (const name of ['sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest']) delete h[name]
     },
   }
 }

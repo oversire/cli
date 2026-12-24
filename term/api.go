@@ -34,12 +34,16 @@ type API struct {
 
 	sessions Sessions
 	open     Opener
+	hold     Hold
 	leases   *Leases
 	now      func() time.Time
 }
 
-func NewAPI(sessions Sessions, open Opener, now func() time.Time) *API {
-	return &API{Log: slog.Default(), sessions: sessions, open: open, leases: NewLeases(now), now: now}
+// Hold keeps a socket, so that a revoked device loses it (server.Server.Hold).
+type Hold func(c server.Caller, conn *websocket.Conn) (release func())
+
+func NewAPI(sessions Sessions, open Opener, hold Hold, now func() time.Time) *API {
+	return &API{Log: slog.Default(), sessions: sessions, open: open, hold: hold, leases: NewLeases(now), now: now}
 }
 
 func (a *API) Routes() []server.Route {
@@ -51,7 +55,7 @@ func (a *API) Routes() []server.Route {
 
 // turns gives the turns after a seq, as one page. It reads the history and no live turns.
 func (a *API) turns(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != "" {
+	if c, _ := server.CallerFrom(r.Context()); r.Header.Get("Origin") != "" && !c.IsWeb() {
 		server.WriteError(w, http.StatusForbidden, "a web page cannot read the turns of a session")
 		return
 	}
@@ -105,8 +109,9 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, def, lo, hi i
 }
 
 func (a *API) stream(w http.ResponseWriter, r *http.Request) {
-	// The app sends no Origin. A web page always does: it must not reach a terminal.
-	if r.Header.Get("Origin") != "" {
+	// The app sends no Origin. A web page always does: only the web app reaches a terminal. The server checked its Origin.
+	caller, _ := server.CallerFrom(r.Context())
+	if r.Header.Get("Origin") != "" && !caller.IsWeb() {
 		server.WriteError(w, http.StatusForbidden, "a web page cannot open a session stream")
 		return
 	}
@@ -120,6 +125,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
+	defer a.hold(caller, conn)()
 	conn.SetReadLimit(readLimit)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -130,6 +136,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := newViewer(conn, ses.ID, a.leases, a.now)
+	v.readOnly = caller.ReadOnly()
 	go v.readLoop(ctx)
 	go v.pinger(ctx, cancel)
 	log := a.Log.With("session", ses.ID, "view", attach.View)

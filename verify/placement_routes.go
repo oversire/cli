@@ -103,7 +103,7 @@ func (pr *PlacementRoutes) put(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, "place")
 	}
 	if len(keys) > 0 {
-		via := callerOf(r).CLIVia()
+		via := callerOf(r).Via()
 		if via == "" {
 			via = "app@" + by
 		}

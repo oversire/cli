@@ -300,7 +300,7 @@
       "required": ["checkedAt"],
       "additionalProperties": false
     },
-    "DeviceKind": { "description": "daemon: a machine of the group. app: an app on a machine without a daemon. cli: an oversire CLI with no daemon on its machine. It has the rights of loopback on the daemons of the group, except the host-only routes.", "enum": ["daemon", "app", "cli"] },
+    "DeviceKind": { "description": "daemon: a machine of the group. app: an app on a machine without a daemon. cli: an oversire CLI with no daemon on its machine. It has the rights of loopback on the daemons of the group, except the host-only routes. web: a paired browser (web.json). It has no group credential.", "enum": ["daemon", "app", "cli", "web"] },
     "GroupDevice": {
       "description": "One credential holder.",
       "type": "object",

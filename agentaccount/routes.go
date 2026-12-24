@@ -117,9 +117,9 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 		via = server.ForwardedVia(req)
 	}
 	if via == "" {
-		via = cmp.Or(c.CLIVia(), "app@"+machine)
+		via = cmp.Or(c.Via(), "app@"+machine)
 		if c.Loopback {
-			via = "cli"
+			via = cmp.Or(c.Via(), "cli")
 		}
 	}
 	a := Actor{Type: wire.ActorHuman, Via: via, Machine: machine}

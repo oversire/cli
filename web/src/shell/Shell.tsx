@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { ApiError, errorText, get, send } from '../api/client'
+import { ApiError, errorText, send } from '../api/client'
 import { connection, live } from '../api/live'
 import { reloadLive } from '../api/resource'
+import { canWrite, type Home, loadSession, movedHome } from '../api/session'
 import { announce, announcement } from '../ui/announce'
 import { AskHost } from '../ui/ask'
 import { Button } from '../ui/Button'
@@ -51,7 +52,7 @@ const THEMES = ['system', 'dark', 'light'] as const
 
 async function refresh(): Promise<void> {
   try {
-    await send('POST', '/v1/vendor-data/refresh', {})
+    if (canWrite.peek()) await send('POST', '/v1/vendor-data/refresh', {})
   } catch (err) {
     toast({ title: 'The vendors were not read', body: errorText(err), state: 'fail' })
   }
@@ -244,30 +245,67 @@ function Frame() {
   )
 }
 
-type Gate = { state: 'wait' | 'open' } | { state: 'refused' | 'down'; text: string }
+// A page with no sidebar and no bar.
+function Bare() {
+  return (
+    <>
+      <main class="sheet bare">
+        <Page />
+      </main>
+      <div class="sr" aria-live="polite">
+        {announcement.value}
+      </div>
+    </>
+  )
+}
+
+type Gate =
+  | { state: 'wait' | 'open' | 'pair' }
+  | { state: 'moved'; home: Home }
+  | { state: 'refused' | 'down'; text: string }
 
 // The shell shows only when the daemon gives this browser access.
 export function App() {
   const [gate, setGate] = useState<Gate>({ state: 'wait' })
   const check = () => {
     setGate({ state: 'wait' })
-    get('/v1/health').then(
+    loadSession().then(
       () => {
         live.start()
         setGate({ state: 'open' })
       },
       (err: unknown) => {
-        const refused = err instanceof ApiError && (err.status === 401 || err.status === 403)
-        setGate({ state: refused ? 'refused' : 'down', text: errorText(err) })
+        const status = err instanceof ApiError ? err.status : 0
+        const home = movedHome(err)
+        if (home) setGate({ state: 'moved', home })
+        // The client opened the pair page.
+        else if (status === 401) setGate({ state: 'pair' })
+        else setGate({ state: status === 403 ? 'refused' : 'down', text: errorText(err) })
       },
     )
   }
   useEffect(check, [])
+  const route = registry().match(current.value.path)?.route
+  const bare = route !== undefined && 'view' in route && route.bare
+  if (gate.state === 'pair' || (gate.state === 'open' && bare)) return <Bare />
   if (gate.state === 'open') return <Frame />
   return (
     <main class="gate">
       <div class="pg">
         {gate.state === 'wait' && <p class="empty">Loading</p>}
+        {gate.state === 'moved' && (
+          <PageHead
+            title={`OverSire moved to ${gate.home.name}`}
+            answer="A browser pairs again on the new home."
+            actions={
+              gate.home.url && (
+                <a class="btn main" href={gate.home.url}>
+                  Open OverSire on {gate.home.name}
+                </a>
+              )
+            }
+          />
+        )}
         {gate.state === 'refused' && <PageHead title="This browser has no access" answer={gate.text} />}
         {gate.state === 'down' && (
           <PageHead

@@ -24,8 +24,26 @@ describe('get and send', () => {
     expect(fetch.mock.calls[0]?.[1]).toMatchObject({
       method: 'POST',
       body: '{}',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-OverSire-CSRF': '1' },
     })
+    await get('/v1/a')
+    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ headers: { 'X-OverSire-CSRF': '1' } })
+  })
+
+  it('opens the pair page on a 401, one time', async () => {
+    const page = new URL('http://mbp:7690/ui/work')
+    const replaceState = vi.fn((_state: unknown, _title: string, url: string) => {
+      page.pathname = url
+    })
+    vi.stubGlobal('location', page)
+    vi.stubGlobal('history', { replaceState })
+    answer(403, '{"error":"no"}')
+    await get('/v1/a').catch(() => {})
+    expect(replaceState).not.toHaveBeenCalled()
+    answer(401, '{"error":"unauthorized"}')
+    await get('/v1/a').catch(() => {})
+    await get('/v1/a').catch(() => {})
+    expect(replaceState.mock.calls.map((c) => c[2])).toEqual(['/ui/pair'])
   })
 
   it.each([

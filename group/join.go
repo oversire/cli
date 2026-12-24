@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,18 +141,41 @@ func (j *Joins) paired(res wire.JoinResult, by string, who server.Who) {
 	if i < 0 {
 		return
 	}
-	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "Paired ", by, who, j.clock()))
+	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(res.Group.Devices[i], wire.KindDevicePaired, "paired",
+		"Paired "+res.Group.Devices[i].Name, map[string]string{"by": by}, who, j.clock()))
 }
 
-// deviceRow is the device.paired or device.revoked row of d.
-func deviceRow(d wire.GroupDevice, kind, verb, by string, who server.Who, at time.Time) wire.EventDraft {
-	payload, _ := json.Marshal(map[string]string{"deviceId": d.DeviceID, "name": d.Name, "kind": string(d.Kind), "machine": d.Machine, "by": by})
-	suffix := ":paired"
-	if kind == wire.KindDeviceRevoked {
-		suffix = ":revoked"
+// deviceRow is the device row of d with the event kind kind. more is the payload that is special to the kind.
+func deviceRow(d wire.GroupDevice, kind, suffix, summary string, more map[string]string, who server.Who, at time.Time) wire.EventDraft {
+	m := map[string]string{"deviceId": d.DeviceID, "name": d.Name, "kind": string(d.Kind), "machine": d.Machine}
+	maps.Copy(m, more)
+	payload, _ := json.Marshal(m)
+	return wire.EventDraft{ID: "device:" + d.DeviceID + ":" + suffix, At: at, Kind: kind, ActorType: who.Type, Actor: who.Name,
+		Via: who.Via, Summary: summary, Payload: payload}
+}
+
+// AddBrowser adds the paired browser name with the access a, and writes its device.paired row.
+func (j *Joins) AddBrowser(name string, a wire.WebAccess, who server.Who) (wire.GroupDevice, error) {
+	d, err := j.store.AddWeb(name)
+	if err == nil && j.Rows != nil {
+		j.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDevicePaired, "paired", "Paired "+d.Name,
+			map[string]string{"by": "code", "access": string(a)}, who, j.clock()))
 	}
-	return wire.EventDraft{ID: "device:" + d.DeviceID + suffix, At: at, Kind: kind, ActorType: who.Type, Actor: who.Name,
-		Via: who.Via, Summary: verb + d.Name, Payload: payload}
+	return d, err
+}
+
+// AccessChanged writes the device.access_changed row of the paired browser d.
+func (j *Joins) AccessChanged(d wire.GroupDevice, a wire.WebAccess, who server.Who) {
+	if j.Rows == nil {
+		return
+	}
+	level := "full access"
+	if a == wire.WebAnswer {
+		level = "read and answer"
+	}
+	at := j.clock()
+	j.Rows.AddFor(wire.DaemonSession{}, deviceRow(d, wire.KindDeviceAccessChanged, "access:"+strconv.FormatInt(at.UnixMilli(), 10),
+		"Changed "+d.Name+" to "+level, map[string]string{"access": string(a)}, who, at))
 }
 
 // take uses a code. It gives false for an unknown or expired code.
@@ -426,7 +451,7 @@ func (j *Joins) Routes() []server.Route {
 			inv, err := j.Offer()
 			reply(w, inv, err)
 		}},
-		{Pattern: "POST /v1/group/requests", Access: server.Public, Handle: j.limited(func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/requests", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
 			var req wire.JoinRequest
 			if err := readJSON(r, &req); err != nil {
 				writeErr(w, err)
@@ -463,7 +488,7 @@ func (j *Joins) Routes() []server.Route {
 		{Pattern: "POST /v1/group/requests/{id}/deny", Access: server.HostOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 			reply(w, map[string]bool{"ok": true}, j.decide(r.PathValue("id"), false, approver(r, j.store.Self().Machine)))
 		}},
-		{Pattern: "POST /v1/group/join", Access: server.Public, Handle: j.limited(func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/join", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
 			var req wire.JoinRequest
 			if err := readJSON(r, &req); err != nil {
 				writeErr(w, err)
@@ -472,7 +497,7 @@ func (j *Joins) Routes() []server.Route {
 			res, err := j.Join(req)
 			reply(w, res, err)
 		})},
-		{Pattern: "POST /v1/group/offer", Access: server.Public, Handle: j.limited(func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: "POST /v1/group/offer", Access: server.Public, Handle: j.Limited(func(w http.ResponseWriter, r *http.Request) {
 			var inv wire.GroupInvite
 			if err := readJSON(r, &inv); err != nil {
 				writeErr(w, err)
@@ -515,8 +540,8 @@ func approver(r *http.Request, self string) server.Who {
 	return server.Who{Type: wire.ActorHuman, Via: server.WhoCalls(r, self).Via}
 }
 
-// limited applies the rate limit of the public join routes.
-func (j *Joins) limited(h http.HandlerFunc) http.HandlerFunc {
+// Limited applies the rate limit of the public join routes, for each peer address.
+func (j *Joins) Limited(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !j.allow(r.RemoteAddr) {
 			writeErr(w, ErrRate)

@@ -1,5 +1,6 @@
 import { type ReadonlySignal, signal } from '@preact/signals'
-import { streamURL } from './client'
+import { ApiError, streamURL } from './client'
+import { loadSession, movedHome } from './session'
 
 // The frames of GET /v1/connect that a page uses.
 export type FrameType =
@@ -27,6 +28,7 @@ type Timers = Pick<typeof globalThis, 'setTimeout' | 'clearTimeout' | 'setInterv
 const PING_EVERY = 30_000 // the daemon closes a socket that is idle for 90 s
 const RETRY_FIRST = 1000
 const RETRY_MAX = 30_000
+const REVOKED = 4001 // the daemon ended the access of this browser, or changed it
 
 // Live is the one socket of the daemon. A frame is a hint to read again: the daemon drops frames for a
 // slow client.
@@ -78,12 +80,29 @@ export class Live {
       this.opened = true
     }
     ws.onmessage = (m) => this.read(String(m.data))
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       this.timers.clearInterval(ping)
       this.state.value = 'closed'
-      this.timers.setTimeout(() => this.connect(), this.delay)
-      this.delay = Math.min(this.delay * 2, RETRY_MAX)
+      if (e.code === REVOKED) void this.recheck()
+      else this.retry()
     }
+  }
+
+  private retry(): void {
+    this.timers.setTimeout(() => this.connect(), this.delay)
+    this.delay = Math.min(this.delay * 2, RETRY_MAX)
+  }
+
+  // Reads the session again before the next socket. With no session, the client opens the pair page and the
+  // socket stays closed.
+  private async recheck(): Promise<void> {
+    try {
+      await loadSession()
+    } catch (err) {
+      if (movedHome(err)) return location.reload() // the start check shows the new home
+      if (err instanceof ApiError && err.status === 401) return
+    }
+    this.retry()
   }
 
   private read(data: string): void {

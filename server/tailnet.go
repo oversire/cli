@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -113,33 +114,111 @@ type status struct {
 	Peer map[string]statusNode
 }
 
-// status runs `tailscale status --json`.
+// read runs a `tailscale` command that gives JSON into v. The name of the command in an error is its words before --json.
 // The app CLI can print text and exit 0 while the app starts. Then it tries again one time, and gives ErrTailscaleDown.
-func (t *Tailnet) status(ctx context.Context) (status, error) {
-	var st status
+func (t *Tailnet) read(ctx context.Context, v any, command ...string) error {
 	if t.exe == "" {
-		return st, errors.New("the tailscale CLI is not on this machine")
+		return errors.New("the tailscale CLI is not on this machine")
 	}
-	out, _, err := t.run.Run(ctx, t.exe, []string{"status", "--json"}, nil)
+	args := append(slices.Clone(command), "--json")
+	out, _, err := t.run.Run(ctx, t.exe, args, nil)
 	if err == nil && !jsonObject(out) {
 		select {
 		case <-time.After(t.retry):
 		case <-ctx.Done():
-			return st, ctx.Err()
+			return ctx.Err()
 		}
-		out, _, err = t.run.Run(ctx, t.exe, []string{"status", "--json"}, nil)
+		out, _, err = t.run.Run(ctx, t.exe, args, nil)
+	}
+	if err == nil && !jsonObject(out) {
+		line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+		return fmt.Errorf("%w: %s", ErrTailscaleDown, cmp.Or(line, "no output"))
+	}
+	if err == nil {
+		err = json.Unmarshal(out, v)
 	}
 	if err != nil {
-		return st, fmt.Errorf("tailscale status: %w", err)
+		return fmt.Errorf("tailscale %s: %w", strings.Join(command, " "), err)
 	}
-	if !jsonObject(out) {
-		line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-		return st, fmt.Errorf("%w: %s", ErrTailscaleDown, cmp.Or(line, "no output"))
+	return nil
+}
+
+func (t *Tailnet) status(ctx context.Context) (status, error) {
+	var st status
+	err := t.read(ctx, &st, "status")
+	return st, err
+}
+
+// serveStatus is the part of `tailscale serve status --json` that tells what a port serves.
+type serveStatus struct {
+	TCP map[string]struct {
+		HTTPS      bool
+		TCPForward string
 	}
-	if err := json.Unmarshal(out, &st); err != nil {
-		return st, fmt.Errorf("tailscale status: %w", err)
+	Web map[string]struct {
+		Handlers map[string]struct{ Proxy string }
 	}
-	return st, nil
+	Foreground map[string]serveStatus
+}
+
+// on gives the hosts of the web handlers of a port, and tells if the port is in use.
+func (s serveStatus) on(port string) (hosts []string, used bool) {
+	for host := range s.Web {
+		if strings.HasSuffix(host, ":"+port) {
+			hosts = append(hosts, host)
+		}
+	}
+	_, tcp := s.TCP[port]
+	return hosts, tcp || len(hosts) > 0
+}
+
+// Served gives what `tailscale serve` has on HTTPSPort: "" when the port is free, the target of a serve that
+// sends each path to one proxy target, and "other" for each other use.
+func (t *Tailnet) Served(ctx context.Context) (string, error) {
+	var st serveStatus
+	if err := t.read(ctx, &st, "serve", "status"); err != nil {
+		return "", err
+	}
+	port := strconv.Itoa(HTTPSPort)
+	for _, f := range st.Foreground {
+		if _, used := f.on(port); used {
+			return "other", nil
+		}
+	}
+	hosts, used := st.on(port)
+	if !used {
+		return "", nil
+	}
+	if tcp := st.TCP[port]; tcp.HTTPS && tcp.TCPForward == "" && len(hosts) == 1 {
+		if h := st.Web[hosts[0]].Handlers; len(h) == 1 && h["/"].Proxy != "" {
+			return h["/"].Proxy, nil
+		}
+	}
+	return "other", nil
+}
+
+// serveLimit is the time of one change of `tailscale serve`. When the tailnet has no HTTPS, the CLI waits.
+const serveLimit = 30 * time.Second
+
+// Serve makes `tailscale serve` send HTTPSPort to target, an address of this machine.
+func (t *Tailnet) Serve(ctx context.Context, target string) error {
+	return t.change(ctx, "serve", "--bg", "--https="+strconv.Itoa(HTTPSPort), target)
+}
+
+// Unserve removes the serve entry of HTTPSPort.
+func (t *Tailnet) Unserve(ctx context.Context) error {
+	return t.change(ctx, "serve", "--https="+strconv.Itoa(HTTPSPort), "off")
+}
+
+// change runs a `tailscale` command that changes a setting. Its error has the text of Tailscale.
+func (t *Tailnet) change(ctx context.Context, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, serveLimit)
+	defer cancel()
+	out, errOut, err := t.run.Run(ctx, t.exe, args, nil)
+	if err != nil {
+		return fmt.Errorf("tailscale serve: %s", cmp.Or(strings.TrimSpace(string(errOut)+string(out)), err.Error()))
+	}
+	return nil
 }
 
 // Peers gives the other nodes of `tailscale status --json`, sorted by name.

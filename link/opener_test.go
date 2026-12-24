@@ -139,6 +139,11 @@ func TestBookReport(t *testing.T) {
 	if !all[0].Match(mbaApp) || all[0].Match(mbpApp) || all[1].Match(mbaApp) {
 		t.Fatal("match")
 	}
+	// A browser tab on the Mac of the daemon is not its app.
+	tab := server.Caller{Loopback: true, Kind: string(wire.DeviceWeb)}
+	if all[1].Match(tab) || !all[1].Match(mbpApp) {
+		t.Fatal("a browser matches an app presence")
+	}
 	daemon := mbaApp
 	daemon.Kind = string(wire.DeviceDaemon)
 	if all[0].Match(daemon) {

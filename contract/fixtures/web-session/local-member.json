@@ -1,0 +1,7 @@
+{
+  "machine": "mini",
+  "home": "mbp",
+  "homeUrl": "http://mbp.example.ts.net:7690/ui/",
+  "local": true,
+  "access": "full"
+}

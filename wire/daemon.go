@@ -451,13 +451,14 @@ type DaemonListen struct {
 }
 
 // DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon,
-// DeviceCLI an oversire CLI with no daemon on its machine.
+// DeviceCLI an oversire CLI with no daemon on its machine, DeviceWeb a paired browser.
 type DeviceKind string
 
 const (
 	DeviceDaemon DeviceKind = "daemon"
 	DeviceApp    DeviceKind = "app"
 	DeviceCLI    DeviceKind = "cli"
+	DeviceWeb    DeviceKind = "web"
 )
 
 // GroupMember is one machine (daemon) of the group.

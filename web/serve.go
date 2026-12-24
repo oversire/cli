@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
@@ -9,8 +10,9 @@ import (
 	"time"
 )
 
-// Inline style is for bar widths and the terminal.
-const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+// Scripts come only from /ui/: the artifact pages of agents have the same origin. Inline style is for bar widths
+// and the terminal.
+const csp = "default-src 'self'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
 	"font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // The MIME table of the OS is not used: Windows gives wrong types.
@@ -34,11 +36,17 @@ const noBuild = `<!doctype html>
 `
 
 // NewHandler serves the web app of files under /ui/, and sends / to it. Each path that is not a
-// file of the build gives index.html, so each page of the app has a URL.
-func NewHandler(files fs.FS) http.Handler {
+// file of the build gives index.html, so each page of the app has a URL. origin gives the origin of a request
+// with a known Host, else "": then no script runs.
+func NewHandler(files fs.FS, origin func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
+		scripts := "'none'"
+		if o := origin(r); o != "" {
+			scripts = o + "/ui/"
+		}
+		h.Set("Content-Security-Policy", fmt.Sprintf(csp, scripts))
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

@@ -184,12 +184,13 @@ func RefuseDaemonUnlessForwarded(msg string, next http.HandlerFunc) http.Handler
 	}
 }
 
-// LocalOrForwarded lets in a caller with the rights of loopback (Caller.Local) and a daemon that forwards the call
-// of its own CLI (ForwardedVia). Each other caller gets 404, as on a LoopbackOnly route.
+// LocalOrForwarded lets in a caller with the rights of loopback (Caller.Local), a browser and a daemon that forwards
+// the call of its own CLI (ForwardedVia). Each other caller gets 404, as on a LoopbackOnly route. A browser that
+// reaches a handler passed the rights table.
 func LocalOrForwarded(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
-		if !c.Local() && ForwardedVia(r) == "" {
+		if !c.Local() && !c.IsWeb() && ForwardedVia(r) == "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -204,7 +205,7 @@ const maxAgentName = 200
 type Who struct {
 	Type    wire.ActorType
 	Name    string // the name of an agent; empty for a person: the writer of the rows names the user
-	Via     string // cli, cli@<machine> or app@<machine>
+	Via     string // cli, cli@<machine>, app@<machine>, web or web@<browser>
 	Machine string // the machine of the caller
 }
 
@@ -219,10 +220,10 @@ func WhoCalls(r *http.Request, self string) Who {
 	switch via := ForwardedVia(r); {
 	case via != "":
 		w.Via = via
+	case c.Via() != "":
+		w.Via = c.Via()
 	case c.Loopback:
 		w.Via = "cli"
-	case c.IsCLI():
-		w.Via = c.CLIVia()
 	}
 	if c.Loopback || w.Machine == "" {
 		w.Machine = self

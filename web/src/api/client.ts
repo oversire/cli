@@ -1,11 +1,15 @@
+import { current, navigate } from '../shell/router'
+
 // ApiError is each failure of a call. Status 0 is no connection.
 export class ApiError extends Error {
   readonly status: number
+  readonly body: unknown // the JSON of the answer
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.body = body
   }
 }
 
@@ -51,6 +55,8 @@ function withQuery(path: string, query: Query = {}): string {
 
 async function call<T>(path: string, init: RequestInit, o: CallOptions): Promise<T> {
   if (o.signal) init.signal = o.signal
+  // The daemon refuses a browser request with no such header. A page of another origin cannot set it.
+  init.headers = { ...(init.headers as Record<string, string>), 'X-OverSire-CSRF': '1' }
   let res: Response
   let text: string
   try {
@@ -68,6 +74,8 @@ async function call<T>(path: string, init: RequestInit, o: CallOptions): Promise
     if (res.ok) throw new ApiError(res.status, 'The answer is not JSON.')
   }
   if (res.ok) return body as T
+  // This browser has no access: it pairs again.
+  if (res.status === 401 && current.peek().path !== 'pair') navigate('pair', { replace: true })
   const message = (body as { error?: unknown } | undefined)?.error
-  throw new ApiError(res.status, typeof message === 'string' ? message : `HTTP ${res.status}`)
+  throw new ApiError(res.status, typeof message === 'string' ? message : `HTTP ${res.status}`, body)
 }
