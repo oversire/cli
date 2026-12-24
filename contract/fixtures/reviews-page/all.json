@@ -1,0 +1,5 @@
+{
+  "reviews": [],
+  "notPushed": [{ "root": "/home/fritz/app-workspace", "repo": "api", "base": "main", "ahead": 1, "items": ["APP-3"], "machine": "top" }],
+  "machines": [{ "machine": "mbp" }, { "machine": "top" }, { "machine": "mini", "error": "mini does not answer." }]
+}

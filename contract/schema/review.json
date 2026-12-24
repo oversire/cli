@@ -256,17 +256,29 @@
           "description": "The item keys that the commits name: in the message, a trailer Item: KEY or a merged branch.",
           "type": "array",
           "items": { "$ref": "#/$defs/Key" }
-        }
+        },
+        "machine": { "description": "The machine of the root. Only with ?all=1.", "type": "string" }
       },
       "required": ["root", "repo", "base", "ahead"],
       "additionalProperties": false
     },
+    "ReviewMachine": {
+      "description": "One machine of the group in a list with ?all=1.",
+      "type": "object",
+      "properties": {
+        "machine": { "type": "string", "minLength": 1 },
+        "error": { "description": "Why the list has no reviews of the machine.", "type": "string" }
+      },
+      "required": ["machine"],
+      "additionalProperties": false
+    },
     "ReviewsPage": {
-      "description": "The answer of GET /v1/reviews. ?kind=code|plan filters.",
+      "description": "The answer of GET /v1/reviews. ?kind=code|plan filters. ?all=1 adds the reviews of the other machines of the group.",
       "type": "object",
       "properties": {
         "reviews": { "type": "array", "items": { "$ref": "#/$defs/ReviewSummary" } },
-        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } }
+        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } },
+        "machines": { "description": "The machines that the daemon asked. Only with ?all=1.", "type": "array", "items": { "$ref": "#/$defs/ReviewMachine" } }
       },
       "required": ["reviews", "notPushed"],
       "additionalProperties": false
@@ -393,7 +405,8 @@
         "deliveredAt": { "$ref": "#/$defs/Date" },
         "error": { "description": "Why the prompt did not go.", "type": "string" },
         "answeredAt": { "description": "The agent handed off again after the round.", "$ref": "#/$defs/Date" },
-        "item": { "description": "The key of the group of the round. Only in a folded detail.", "$ref": "#/$defs/Key" }
+        "item": { "description": "The key of the group of the round. Only in a folded detail.", "$ref": "#/$defs/Key" },
+        "trackerError": { "description": "Why a tracker write of this submit failed. Only in the answer of the submit.", "type": "string" }
       },
       "required": ["n", "verdict", "count", "submittedAt", "delivery"],
       "additionalProperties": false
@@ -487,7 +500,8 @@
         "kind": { "$ref": "#/$defs/Kind" },
         "verdict": { "$ref": "#/$defs/Verdict" },
         "summary": { "type": "string", "maxLength": 8000 },
-        "postToTracker": { "description": "The app posts the round as one tracker comment. The daemon has no tracker token.", "type": "boolean" },
+        "postToTracker": { "description": "Post the round as one tracker comment.", "type": "boolean" },
+        "writeTracker": { "description": "The daemon does the tracker writes: the comment of postToTracker, and todo on a plan approval. The home does them. Absent: the client does them. An older daemon refuses the field with HTTP 400.", "type": "boolean" },
         "launch": { "description": "The agent for a new session when the session ended. Absent: the agent of the last session.", "$ref": "runbook.json#/$defs/AgentLaunch" }
       },
       "required": ["verdict", "postToTracker"],
@@ -506,12 +520,13 @@
       "additionalProperties": false
     },
     "MergeRequest": {
-      "description": "The body of POST /v1/reviews/{key}/merge. The app sets Done on each merged sub-item. It sets Done on the parent only when all its groups are merged. HTTP 409 when a check fails. A merge with `caller` comes from `oversire review merge`. The app sets no Done for it: the agent does.",
+      "description": "The body of POST /v1/reviews/{key}/merge. Done goes to each merged sub-item, and to the parent only when all its groups are merged. The daemon writes it with `setDone`, else the app does. HTTP 409 when a check fails. A merge with `caller` comes from `oversire review merge`. The app sets no Done for it: the agent does.",
       "type": "object",
       "properties": {
         "removeGroup": { "description": "Remove the worktrees, the branches and the links of the group after all repos merge.", "type": "boolean" },
         "items": { "description": "The groups to merge as all or none: the key of the path and its sub-items. The daemon merges the sub-items in key order, then the parent. Absent: the group of the key only. An older daemon refuses the field with HTTP 400.", "type": "array", "items": { "$ref": "#/$defs/Key" }, "minItems": 1 },
-        "caller": { "$ref": "#/$defs/MergeCaller" }
+        "caller": { "$ref": "#/$defs/MergeCaller" },
+        "setDone": { "description": "The daemon comments on each merged group and sets done. The home does the writes. Absent: no write by the daemon. An older daemon refuses the field with HTTP 400.", "type": "boolean" }
       },
       "required": ["removeGroup"],
       "additionalProperties": false
@@ -547,7 +562,8 @@
         "repos": { "type": "array", "items": { "$ref": "#/$defs/RepoMerge" } },
         "removed": { "description": "The group is gone.", "type": "boolean" },
         "error": { "type": "string" },
-        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } }
+        "notPushed": { "type": "array", "items": { "$ref": "#/$defs/NotPushed" } },
+        "trackerError": { "description": "Why a tracker write of setDone failed. The merge stays.", "type": "string" }
       },
       "required": ["merged", "repos", "removed", "notPushed"],
       "additionalProperties": false
@@ -563,6 +579,52 @@
         "machine": { "type": "string" }
       },
       "required": ["type", "event", "key", "kind"],
+      "additionalProperties": false
+    },
+    "ReviewLinks": {
+      "description": "The answer of GET /v1/reviews/{key}/links: the Arbor addresses of a review. With a refusal, the lists are empty.",
+      "type": "object",
+      "properties": {
+        "refusal": { "description": "Why there is no link.", "type": "string" },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/ReviewChangesLink" } },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/ReviewFileLink" } },
+        "landed": { "type": "array", "items": { "$ref": "#/$defs/ReviewLandedLink" } }
+      },
+      "required": ["changes", "files", "landed"],
+      "additionalProperties": false
+    },
+    "ReviewChangesLink": {
+      "description": "The changes view of one worktree folder.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string", "minLength": 1 },
+        "part": { "description": "The link shows this part of a folded review only. Absent: a link of the whole review.", "$ref": "#/$defs/Key" }
+      },
+      "required": ["title", "url"],
+      "additionalProperties": false
+    },
+    "ReviewFileLink": {
+      "description": "The diff view of one file. Add #L<line> for a line, or #O<line> for a line of the old side.",
+      "type": "object",
+      "properties": {
+        "repo": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "minLength": 1 },
+        "item": { "description": "The key of the group of the file. Only in a folded review.", "$ref": "#/$defs/Key" }
+      },
+      "required": ["repo", "path", "url"],
+      "additionalProperties": false
+    },
+    "ReviewLandedLink": {
+      "description": "The compare view of the landed range of a merged repo.",
+      "type": "object",
+      "properties": {
+        "repo": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "minLength": 1 },
+        "item": { "description": "The key of the group of the repo. Only in a folded review.", "$ref": "#/$defs/Key" }
+      },
+      "required": ["repo", "url"],
       "additionalProperties": false
     }
   }

@@ -1,0 +1,12 @@
+{
+  "changes": [
+    { "title": "app-7 on mbp", "url": "http://127.0.0.1:7691/Users/fritz/Projects/app-workspace/.wt/app-7/-/changes?base=checkout" },
+    { "title": "app-7 on mbp", "url": "http://127.0.0.1:7691/Users/fritz/Projects/app-workspace/.wt/app-7/-/changes?base=checkout", "part": "APP-7" }
+  ],
+  "files": [
+    { "repo": "api", "path": "main.go", "url": "http://127.0.0.1:7691/Users/fritz/Projects/app-workspace/.wt/app-7/api/-/diff/main.go?base=checkout", "item": "APP-7" }
+  ],
+  "landed": [
+    { "repo": "web", "url": "http://127.0.0.1:7691/Users/fritz/Projects/app-workspace/web/-/compare/a1b2c3d...e5f6a7b", "item": "APP-8" }
+  ]
+}

@@ -294,12 +294,22 @@ type NotPushed struct {
 	Ahead int    `json:"ahead"`
 	// Items are the item keys that the commits name.
 	Items []string `json:"items,omitempty"`
+	// Machine is set only in a list of all machines.
+	Machine string `json:"machine,omitempty"`
 }
 
 // ReviewsPage is the answer of GET /v1/reviews.
 type ReviewsPage struct {
 	Reviews   []ReviewSummary `json:"reviews"`
 	NotPushed []NotPushed     `json:"notPushed"`
+	// Machines are the machines of a list of all machines.
+	Machines []ReviewMachine `json:"machines,omitempty"`
+}
+
+// ReviewMachine is one machine of a list of all machines.
+type ReviewMachine struct {
+	Machine string `json:"machine"`
+	Error   string `json:"error,omitempty"`
 }
 
 // FileStatus: A, M, D or R.
@@ -427,7 +437,8 @@ type ReviewRound struct {
 	Error       string        `json:"error,omitempty"`
 	AnsweredAt  *time.Time    `json:"answeredAt,omitempty"`
 	// Item is the key of the group of the round, in a folded detail.
-	Item string `json:"item,omitempty"`
+	Item         string `json:"item,omitempty"`
+	TrackerError string `json:"trackerError,omitempty"`
 }
 
 type PlanBlock struct {
@@ -490,7 +501,9 @@ type SubmitReview struct {
 	Verdict       ReviewVerdict `json:"verdict"`
 	Summary       string        `json:"summary,omitempty"`
 	PostToTracker bool          `json:"postToTracker"`
-	Launch        *AgentLaunch  `json:"launch,omitempty"`
+	// WriteTracker: the daemon does the tracker writes. Else the client does them.
+	WriteTracker bool         `json:"writeTracker,omitempty"`
+	Launch       *AgentLaunch `json:"launch,omitempty"`
 }
 
 // ReviewReady is the body of POST /v1/reviews/{key}/ready.
@@ -510,6 +523,8 @@ type MergeRequest struct {
 	Items []string `json:"items,omitempty"`
 	// Caller is the session that asks for the merge. Nil: the app asks.
 	Caller *MergeCaller `json:"caller,omitempty"`
+	// SetDone: the daemon comments on each merged group and sets done.
+	SetDone bool `json:"setDone,omitempty"`
 }
 
 // MergeCaller names the session of a merge by its env. The merge check skips this session only.
@@ -595,6 +610,8 @@ type MergeResult struct {
 	Removed   bool        `json:"removed"`
 	Error     string      `json:"error,omitempty"`
 	NotPushed []NotPushed `json:"notPushed"`
+	// TrackerError is why a write of SetDone failed. The merge stays.
+	TrackerError string `json:"trackerError,omitempty"`
 }
 
 // The names of a ReviewEvent.
@@ -612,4 +629,36 @@ type ReviewEvent struct {
 	Key     string     `json:"key"`
 	Kind    ReviewKind `json:"kind"`
 	Machine string     `json:"machine,omitempty"`
+}
+
+// ReviewLinks is the answer of GET /v1/reviews/{key}/links: the Arbor addresses of a review.
+type ReviewLinks struct {
+	// Refusal is why there is no link. Then the lists are empty.
+	Refusal string              `json:"refusal,omitempty"`
+	Changes []ReviewChangesLink `json:"changes"`
+	Files   []ReviewFileLink    `json:"files"`
+	Landed  []ReviewLandedLink  `json:"landed"`
+}
+
+// ReviewChangesLink is the changes view of one worktree folder.
+type ReviewChangesLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+	// Part is set on a link of one part of a folded review.
+	Part string `json:"part,omitempty"`
+}
+
+// ReviewFileLink is the diff view of one file, with no line.
+type ReviewFileLink struct {
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	URL  string `json:"url"`
+	Item string `json:"item,omitempty"`
+}
+
+// ReviewLandedLink is the compare view of the landed range of a merged repo.
+type ReviewLandedLink struct {
+	Repo string `json:"repo"`
+	URL  string `json:"url"`
+	Item string `json:"item,omitempty"`
 }
