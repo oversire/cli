@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/events"
-	"github.com/oversire/cli/proc"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/wire"
 )
 
@@ -54,6 +52,14 @@ func script(t *testing.T, root, step string) {
 	}
 }
 
+// testGit runs git. The package review reaches this package, so the test cannot import it.
+type testGit struct{}
+
+func (testGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimRight(string(out), "\n"), err
+}
+
 func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -64,7 +70,7 @@ func setup(t *testing.T, sessions Sessions) (string, *rows, func() *Watcher) {
 	out := &rows{}
 	cursors := filepath.Join(t.TempDir(), "gitwatch.json")
 	mk := func() *Watcher {
-		return NewWatcher(review.NewGit(proc.Local{}), sessions, out, events.NewResolver(nil, nil),
+		return NewWatcher(testGit{}, sessions, out, events.NewResolver(nil, nil),
 			func(context.Context) []string { return []string{root} }, cursors, nil)
 	}
 	return root, out, mk
