@@ -29,6 +29,13 @@ type ProjectSettings struct {
 	Runbook        string          `json:"runbook"`     // ships an item; empty: the runbook ship
 	PlanRunbook    string          `json:"planRunbook"` // empty: the runbook plan
 	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
+	Queue          QueueRules      `json:"queue"`
+}
+
+// QueueRules are the queue rules of a project.
+type QueueRules struct {
+	StartWhen string `json:"startWhen"` // slot (the default), ciPassed, done or tonight
+	AfterPlan string `json:"afterPlan"` // ship (the default) or stop
 }
 
 // ReviewSettings says where the code of a project is reviewed. A missing key has its default.

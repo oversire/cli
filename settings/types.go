@@ -65,6 +65,10 @@ type AgentsSettings struct {
 	EnhanceVague  bool   `json:"enhanceVague"`
 	IntakePrompt  string `json:"intakePrompt"`
 	IntakeScratch bool   `json:"intakeScratch"`
+	// The work queue (OVERSIRE-1273).
+	Slots      map[string]int `json:"slots"` // by project store key
+	StartLabel string         `json:"startLabel"`
+	BotUser    string         `json:"botUser"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.

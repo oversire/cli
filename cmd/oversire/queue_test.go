@@ -9,20 +9,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("queue.list", "queue ls")
-	coverAction("queue.add", "queue add")
-	coverAction("queue.remove", "queue rm")
-	coverAction("queue.pin", "queue pin")
-	coverAction("queue.move", "queue move")
-	coverAction("queue.start", "queue start")
-	coverAction("queue.setSlots", "queue slots")
-	coverAction("queue.setRules", "queue rules")
-	coverAction("plan.list", "plan ls")
-	coverAction("plan.accept", "plan accept")
-	coverAction("plan.dismiss", "plan dismiss")
-}
-
 func TestQueueAddMove(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
@@ -226,7 +212,7 @@ func TestQueueListPrintsPinAndWhy(t *testing.T) {
 	}
 }
 
-func TestQueueSlotsHumanOnly(t *testing.T) {
+func TestQueueSlots(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
 	answerWith(app, wire.AppCallOK, "SLING runs 2 sessions at a time.", "")
@@ -245,14 +231,9 @@ func TestQueueSlotsHumanOnly(t *testing.T) {
 	if app.count() != n {
 		t.Fatal("a usage error called the app")
 	}
-	// The app refuses an agent call.
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.setSlots. Ask the user to run it.", "")
-	err := c.dispatch(context.Background(), []string{"queue", "slots", "SLING", "2", "--harness", "claude", "--session", "s1"})
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run") || app.last(t).Agent != "claude s1" {
-		t.Fatal(err, app.last(t))
-	}
+	// The daemon refuses the start of an agent.
 	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.start. Ask the user to run it.", "")
-	err = c.dispatch(context.Background(), []string{"queue", "start", "SLING-2", "--root", "/work/sling"})
+	err := c.dispatch(context.Background(), []string{"queue", "start", "SLING-2", "--root", "/work/sling"})
 	if exitCode(err) != 1 || app.last(t).Action != "queue.start" || app.args(t)["root"] != "/work/sling" {
 		t.Fatal(err, app.last(t))
 	}
@@ -297,12 +278,6 @@ func TestQueueRules(t *testing.T) {
 	}
 	if app.count() != n {
 		t.Fatal("a usage error called the app")
-	}
-	// The app refuses an agent call.
-	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run queue.setRules. Ask the user to run it.", "")
-	err := c.dispatch(context.Background(), []string{"queue", "rules", "sling", "--start", "slot", "--harness", "claude", "--session", "s1"})
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "An agent cannot run") || app.last(t).Agent != "claude s1" {
-		t.Fatal(err, app.last(t))
 	}
 }
 

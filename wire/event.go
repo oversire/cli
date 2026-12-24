@@ -182,6 +182,8 @@ const (
 	KindGitPush                   = "git.push"
 	KindQueuePicked               = "queue.picked"
 	KindQueueHeld                 = "queue.held"
+	KindQueueAdded                = "queue.added"
+	KindQueuePinned               = "queue.pinned"
 	KindRunbookStepStarted        = "runbook.step_started"
 	KindRunbookStepEnded          = "runbook.step_ended"
 	KindRunbookChanged            = "runbook.changed"

@@ -87,6 +87,10 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[ReadMark](t, "read-mark")
 	roundTrip[IgnoredFailure](t, "ignored-failure")
 	roundTrip[QueueLaneState](t, "queue-lane-state")
+	roundTrip[QueueLane](t, "queue-lane")
+	roundTrip[QueueTrigger](t, "queue-trigger")
+	roundTrip[PlannerSettings](t, "planner-settings")
+	roundTrip[Suggestion](t, "suggestion")
 }
 
 func TestGroupHomeEpochDecodes(t *testing.T) {
