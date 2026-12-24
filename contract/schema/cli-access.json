@@ -152,36 +152,6 @@
       "reason": "copy of `conduct stop`"
     },
     {
-      "cli": "allowed",
-      "id": "epic.addItems",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.autoClose",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.close",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.create",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.removeItems",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.update",
-      "kind": "change"
-    },
-    {
       "cli": "humanOnly",
       "id": "finding.fix",
       "kind": "outward"
@@ -258,11 +228,6 @@
     {
       "cli": "allowed",
       "id": "intake.triageAll",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "item.setEpic",
       "kind": "change"
     },
     {
@@ -383,32 +348,12 @@
     },
     {
       "cli": "allowed",
-      "id": "project.addLabel",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.refresh",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "project.runbooks",
       "kind": "read"
     },
     {
       "cli": "allowed",
-      "id": "project.setNorthStar",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "project.setRunbooks",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.updateSettings",
       "kind": "change"
     },
     {

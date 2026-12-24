@@ -214,12 +214,17 @@ func (w *write) setState(ctx context.Context, ref wire.ItemRef, statusID, marked
 	if err := w.t.Update(ctx, ref, wire.ItemPatch{Status: &statusID}); err != nil {
 		return err
 	}
-	w.b.Show(w.project(), ref.ID, func(i *provider.Item) { i.StatusOptionID = statusID })
-	r := wire.VendorRefresh{Projects: []wire.ProjectRef{w.project()}, Marks: []wire.VendorMark{mark(w.who, ref.ID, marked)}, Hint: true}
-	if _, err := w.b.o.Refresh(ctx, r); err != nil {
-		w.b.o.Log.Warn("work: no mark of a write", "item", ref.Key, "err", err)
-	}
+	w.b.marked(ctx, w.project(), ref.Key, mark(w.who, ref.ID, marked), func(i *provider.Item) { i.StatusOptionID = statusID })
 	return nil
+}
+
+// marked shows a written change of one item and keeps its mark. The caller reads the project at the end.
+func (b *Board) marked(ctx context.Context, p wire.ProjectRef, key string, m wire.VendorMark, change func(*provider.Item)) {
+	b.Show(p, m.ID, change)
+	r := wire.VendorRefresh{Projects: []wire.ProjectRef{p}, Marks: []wire.VendorMark{m}, Hint: true}
+	if _, err := b.o.Refresh(ctx, r); err != nil {
+		b.o.Log.Warn("work: no mark of a write", "item", key, "err", err)
+	}
 }
 
 func (w *write) read(ctx context.Context) {

@@ -17,7 +17,7 @@ import (
 )
 
 // openWork makes the board of the loaded work, the relations of its items in the folder data, and the actions that
-// read and change them (OVERSIRE-1259, 1264).
+// read and change them (OVERSIRE-1259, 1264, 1266).
 func openWork(o work.Options, data string, signals func() work.Signals, bindings *binding.Index) (*work.Board, *work.Relations, []action.Spec) {
 	b := work.NewBoard(o)
 	rel := work.NewRelations(b, filepath.Join(data, "relations.json"))
@@ -28,7 +28,7 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			return nil
 		}})
 	return b, rel, slices.Concat(work.NewReads(b).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
-		work.NewCreates(b, binder).Actions())
+		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions())
 }
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of

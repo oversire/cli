@@ -30,7 +30,7 @@ func (r *rig) refresh(_ context.Context, vr wire.VendorRefresh) (wire.VendorRefr
 	if r.onRead != nil {
 		return wire.VendorRefreshAnswer{}, r.onRead()
 	}
-	return wire.VendorRefreshAnswer{}, nil
+	return wire.VendorRefreshAnswer{Done: true, Failed: r.failed}, nil
 }
 
 func (r *rig) note(line string) {
@@ -138,54 +138,41 @@ func TestItemWrites(t *testing.T) {
 		_, _ = r.f.CreateLabel(ctx, r.project().Ref, "ui", "#00ff00")
 		_ = r.f.Update(ctx, wire.ItemRef{ID: "i3"}, wire.ItemPatch{Labels: []string{labels[0].ID}})
 	}
-	type call struct {
-		id, args, agent string
-		status          wire.AppCallStatus // empty: ok
-		summary         string
-	}
 	big := base64.StdEncoding.EncodeToString(make([]byte, 10<<20+1))
-	for _, tc := range []struct {
-		name  string
-		wrap  func(*providertest.FakeTracker) provider.Provider
-		setup func(*rig)
-		calls []call
-		rows  []string // nil: not checked
-		log   []string // nil: not checked
-		check func(t *testing.T, r *rig)
-	}{
-		{name: "status", calls: []call{{id: "item.setStatus", args: `{"key":"fake-3","status":"done"}`, summary: "FAKE-3 is Done."}},
+	runWrites(t, []writeCase{
+		{name: "status", calls: []actionCall{{id: "item.setStatus", args: `{"key":"fake-3","status":"done"}`, summary: "FAKE-3 is Done."}},
 			rows: []string{"item.state_changed FAKE-3 " + user + ": In Progress → Done"}, log: []string{"mark i3 done human", "read"},
 			check: func(t *testing.T, r *rig) {
 				if _, data := r.call("item.get", `{"key":"FAKE-3"}`, false); !holds(map[string]any{"status": "Done"}, data) {
 					t.Errorf("item show does not have the write: %v", data)
 				}
 			}},
-		{name: "unknown status", calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-3","status":"Nope"}`, status: no,
+		{name: "unknown status", calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-3","status":"Nope"}`, status: no,
 			summary: "FAKE has no status Nope. It has: Todo, In Progress, Done."}}, rows: []string{}, log: []string{}},
-		{name: "parent with an open sub-item", calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"Done"}`, status: no,
+		{name: "parent with an open sub-item", calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"Done"}`, status: no,
 			summary: "FAKE-2 has 1 open sub-item. Close it first. Set subItems to true (CLI: --sub-items), or set force to true."},
 			{id: "item.update", args: `{"key":"FAKE-2","patch":{"status":"done"}}`, status: no, summary: "FAKE-2 has 1 open sub-item. Close it first."},
 		}, rows: []string{}, log: []string{}},
-		{name: "force", calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"Done","force":true}`, summary: "FAKE-2 is Done."}},
+		{name: "force", calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"Done","force":true}`, summary: "FAKE-2 is Done."}},
 			check: func(t *testing.T, r *rig) {
 				if r.item("i2").StatusOptionID != "done" || r.item("i3").StatusOptionID != "doing" {
 					t.Error("force writes the parent only")
 				}
 			}},
 		{name: "sub-items at two levels", setup: deep,
-			calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, agent: agent, summary: "FAKE-2 is Done."}},
+			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, agent: agent, summary: "FAKE-2 is Done."}},
 			rows:  []string{"item.state_changed FAKE-2 " + agent + ": Todo → Done"},
 			log:   []string{"mark i2 done " + agent, "mark i3 - " + agent, "mark i10 - " + agent, "read"}},
 		{name: "one sub-item fails", wrap: func(f *providertest.FakeTracker) provider.Provider { return flaky{f, "i3"} }, setup: deep,
-			calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, status: wire.AppCallFailed,
+			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done","subItems":true}`, status: wire.AppCallFailed,
 				summary: "Could not set 1 of 3 items to Done"}},
 			rows: []string{"item.state_changed FAKE-2 " + user + ": Todo → Done"}, log: []string{"mark i2 done human", "mark i10 - human", "read"}},
-		{name: "the parent closes after the last sub-item with no read between", calls: []call{
+		{name: "the parent closes after the last sub-item with no read between", calls: []actionCall{
 			{id: "item.setStatus", args: `{"key":"FAKE-3","status":"done"}`, summary: "FAKE-3 is Done."},
 			{id: "item.setStatus", args: `{"key":"FAKE-2","status":"done"}`, summary: "FAKE-2 is Done."}}},
 		{name: "a refresh that fails", setup: func(r *rig) { r.onRead = func() error { return errors.New("no poll") } },
-			calls: []call{{id: "item.setStatus", args: `{"key":"FAKE-3","status":"done"}`, summary: "FAKE-3 is Done."}}},
-		{name: "priority", calls: []call{{id: "item.setPriority", args: `{"key":"FAKE-3","priority":"low"}`, summary: "FAKE-3 has priority Low."},
+			calls: []actionCall{{id: "item.setStatus", args: `{"key":"FAKE-3","status":"done"}`, summary: "FAKE-3 is Done."}}},
+		{name: "priority", calls: []actionCall{{id: "item.setPriority", args: `{"key":"FAKE-3","priority":"low"}`, summary: "FAKE-3 has priority Low."},
 			{id: "item.setPriority", args: `{"key":"FAKE-3","priority":"soon"}`, status: no,
 				summary: "FAKE has no priority soon. It has: Urgent, High, Medium, Low, None."}},
 			rows: []string{}, log: []string{"mark i3 - human", "read"},
@@ -194,7 +181,7 @@ func TestItemWrites(t *testing.T) {
 					t.Errorf("item: %v", data)
 				}
 			}},
-		{name: "no capability", wrap: asBare, calls: []call{
+		{name: "no capability", wrap: asBare, calls: []actionCall{
 			{id: "item.setPriority", args: `{"key":"FAKE-3","priority":"low"}`, status: no, summary: "Fake has no priority."},
 			{id: "item.setLabels", args: `{"key":"FAKE-3","labels":[]}`, status: no, summary: "Fake has no labels."},
 			{id: "item.update", args: `{"key":"FAKE-3","parent":"none"}`, status: no, summary: "Fake has no sub-items."},
@@ -205,7 +192,7 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.attach", args: `{"key":"FAKE-3","name":"a","data":""}`, status: no, summary: "Fake has no attachments."},
 			{id: "item.assignMe", args: `{"key":"FAKE-3"}`, status: no, summary: "Fake has no assign to me."},
 		}, rows: []string{}},
-		{name: "labels", setup: labelled, calls: []call{
+		{name: "labels", setup: labelled, calls: []actionCall{
 			{id: "item.setLabels", args: `{"key":"FAKE-3","add":["UI"]}`, summary: "FAKE-3 labels: bug, ui."},
 			{id: "item.setLabels", args: `{"key":"FAKE-3","remove":["bug"]}`, summary: "FAKE-3 labels: ui."},
 			{id: "item.setLabels", args: `{"key":"FAKE-3","labels":[]}`, summary: "FAKE-3 has no labels."},
@@ -213,9 +200,9 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.setLabels", args: `{"key":"FAKE-3"}`, status: no, summary: "Give labels, or add and remove."},
 			{id: "item.setLabels", args: `{"key":"FAKE-3","labels":[],"add":["ui"]}`, status: no, summary: "Give labels, or add and remove, not both."},
 		}, rows: []string{}},
-		{name: "a label that the project does not list", calls: []call{{id: "item.setLabels", args: `{"key":"FAKE-3","add":["bug"]}`, status: no,
+		{name: "a label that the project does not list", calls: []actionCall{{id: "item.setLabels", args: `{"key":"FAKE-3","add":["bug"]}`, status: no,
 			summary: "FAKE-3 has the label bug, which FAKE does not list. Give labels to set all."}}},
-		{name: "update", calls: []call{
+		{name: "update", calls: []actionCall{
 			{id: "item.update", args: `{"key":"FAKE-3","title":"New","parent":"none","dueDate":"2026-10-02",
 				"relations":[{"kind":"blocks","item":{"project":{"account":{"provider":"fake-tracker","id":"fake"},"id":"p1","key":"FAKE"},"id":"i2","key":"FAKE-2","url":"u"}}]}`,
 				summary: "FAKE-3 is updated."},
@@ -229,15 +216,15 @@ func TestItemWrites(t *testing.T) {
 				t.Errorf("item: %+v %v", i, rel)
 			}
 		}},
-		{name: "edit", calls: []call{
+		{name: "edit", calls: []actionCall{
 			{id: "item.edit", args: `{"key":"FAKE-3","title":"New","body":"Shut."}`, agent: agent, summary: "FAKE-3 is edited."},
 			{id: "item.edit", args: `{"key":"FAKE-3","title":"New","body":"Shut."}`, summary: "FAKE-3 is edited."},
 			{id: "item.edit", args: `{"key":"FAKE-3","title":""}`, status: no, summary: "Give a title, a body, a start, a due day or an estimate."},
 		}, rows: []string{"item.updated FAKE-3 " + agent + ": Title, Description (−22 characters)"}},
-		{name: "comment", calls: []call{{id: "item.comment", args: `{"key":"FAKE-3","body":"Done."}`, agent: agent, summary: "Comment added to FAKE-3."},
+		{name: "comment", calls: []actionCall{{id: "item.comment", args: `{"key":"FAKE-3","body":"Done."}`, agent: agent, summary: "Comment added to FAKE-3."},
 			{id: "item.comment", args: `{"key":"FAKE-3","body":""}`, status: no, summary: "The comment is empty."}},
 			rows: []string{}, log: []string{"mark i3 - " + agent, "read"}},
-		{name: "assign", calls: []call{
+		{name: "assign", calls: []actionCall{
 			{id: "item.assignMe", args: `{"key":"FAKE-2"}`, summary: "FAKE-2 is assigned to you."},
 			{id: "item.assign", args: `{"key":"FAKE-3","people":[]}`, summary: "FAKE-3 has no assignee."},
 			{id: "item.assign", args: `{"key":"FAKE-1","people":["ME","me"]}`, summary: "FAKE-1 is assigned."},
@@ -247,7 +234,7 @@ func TestItemWrites(t *testing.T) {
 				t.Errorf("assignees: %v", got)
 			}
 		}},
-		{name: "start two times", calls: []call{
+		{name: "start two times", calls: []actionCall{
 			{id: "item.start", args: `{"key":"FAKE-2"}`, summary: "FAKE-2 is in progress."},
 			{id: "item.start", args: `{"key":"FAKE-2"}`, summary: "FAKE-2 is in progress."},
 		}, rows: []string{"item.state_changed FAKE-2 " + user + ": Todo → In Progress"}, check: func(t *testing.T, r *rig) {
@@ -255,9 +242,9 @@ func TestItemWrites(t *testing.T) {
 				t.Errorf("item: %+v", i)
 			}
 		}},
-		{name: "reopen", calls: []call{{id: "item.reopen", args: `{"key":"FAKE-1"}`, summary: "FAKE-1 is open again."}},
+		{name: "reopen", calls: []actionCall{{id: "item.reopen", args: `{"key":"FAKE-1"}`, summary: "FAKE-1 is open again."}},
 			rows: []string{"item.state_changed FAKE-1 " + user + ": Done → In Progress"}},
-		{name: "close sub-items", calls: []call{
+		{name: "close sub-items", calls: []actionCall{
 			{id: "item.closeSubItems", args: `{"key":"FAKE-2"}`, agent: agent, status: no, summary: "An agent cannot run item.closeSubItems. Ask the user to run it."},
 			{id: "item.closeSubItems", args: `{"key":"FAKE-2","keys":["fake-3"]}`, summary: "1 sub-item of FAKE-2 closed."},
 			{id: "item.closeSubItems", args: `{"key":"FAKE-2"}`, status: no, summary: "FAKE-2 has no open sub-items to close."},
@@ -267,7 +254,7 @@ func TestItemWrites(t *testing.T) {
 				t.Errorf("sub-item: %+v", list)
 			}
 		}},
-		{name: "relate", calls: []call{
+		{name: "relate", calls: []actionCall{
 			{id: "item.relate", args: `{"key":"FAKE-2","kind":"BLOCKEDBY","other":"fake-3"}`, summary: "FAKE-2 blockedBy FAKE-3."},
 			{id: "item.relate", args: `{"key":"FAKE-2","kind":"blockedBy","other":"FAKE-3","remove":true}`, summary: "FAKE-2 blockedBy FAKE-3."},
 			{id: "item.relate", args: `{"key":"FAKE-2","kind":"after","other":"FAKE-3"}`, status: no,
@@ -279,13 +266,13 @@ func TestItemWrites(t *testing.T) {
 			}
 		}},
 		{name: "relate over two accounts", wrap: func(f *providertest.FakeTracker) provider.Provider { return elsewhere{f} },
-			calls: []call{{id: "item.relate", args: `{"key":"FAKE-2","kind":"blocks","other":"ZED-1"}`, status: no,
+			calls: []actionCall{{id: "item.relate", args: `{"key":"FAKE-2","kind":"blocks","other":"ZED-1"}`, status: no,
 				summary: "Relations work only inside one tracker workspace. FAKE-2 is in fake-tracker:fake, ZED-1 is in plane:other."}}},
-		{name: "link", calls: []call{
+		{name: "link", calls: []actionCall{
 			{id: "item.link", args: `{"key":"FAKE-3","url":"https://x.test/a"}`, summary: "Link added to FAKE-3."},
 			{id: "item.link", args: `{"key":"FAKE-3","url":"ftp://x.test"}`, status: no, summary: "Give an http or https URL."},
 		}, rows: []string{"item.link_added FAKE-3 " + user + ": https://x.test/a"}},
-		{name: "attach", calls: []call{
+		{name: "attach", calls: []actionCall{
 			{id: "item.attach", args: `{"key":"FAKE-3","name":"a.txt","data":"aGk="}`, summary: "a.txt is attached to FAKE-3."},
 			{id: "item.attach", args: `{"key":"FAKE-40","name":"b.txt","data":"aGk=","project":"FAKE","id":"w40"}`, summary: "b.txt is attached to FAKE-40."},
 			{id: "item.attach", args: `{"key":"FAKE-40","name":"b.txt","data":"aGk="}`, status: no, summary: "OverSire has no loaded item FAKE-40."},
@@ -293,7 +280,7 @@ func TestItemWrites(t *testing.T) {
 			{id: "item.attach", args: `{"key":"FAKE-3","name":"a","data":"%%"}`, status: no, summary: "The data is not base64."},
 			{id: "item.attach", args: `{"key":"FAKE-3","name":"a","data":"` + big + `"}`, status: no, summary: "The file has 11 MB. The limit is 10 MB."},
 		}, rows: []string{"item.attachment_added FAKE-3 " + user + ": a.txt", "item.attachment_added FAKE-40 " + user + ": b.txt"}, log: []string{}},
-		{name: "areas", calls: []call{
+		{name: "areas", calls: []actionCall{
 			{id: "item.setAreas", args: `{"key":"FAKE-3","areas":["Status Page","api","api","no/pe"]}`, summary: "FAKE-3 areas: status-page, api."},
 			{id: "item.setAreas", args: `{"key":"FAKE-3","areas":[]}`, summary: "FAKE-3 has no areas."},
 		}, rows: []string{"item.areas_set FAKE-3 " + user + ": status-page, api", "item.areas_set FAKE-3 " + user + ": No areas"},
@@ -303,7 +290,7 @@ func TestItemWrites(t *testing.T) {
 					t.Errorf("record: %s %v", rec, err)
 				}
 			}},
-		{name: "favorite", calls: []call{
+		{name: "favorite", calls: []actionCall{
 			{id: "item.favorite", args: `{"key":"FAKE-3"}`, agent: agent, summary: "FAKE-3 is in Favorites."},
 			{id: "item.favorite", args: `{"key":"FAKE-3","on":true}`, summary: "FAKE-3 is in Favorites."},
 			{id: "item.favorite", args: `{"key":"FAKE-3","on":false}`, summary: "FAKE-3 is not in Favorites."},
@@ -313,7 +300,7 @@ func TestItemWrites(t *testing.T) {
 					t.Error("the pin stays")
 				}
 			}},
-		{name: "mark as read", calls: []call{
+		{name: "mark as read", calls: []actionCall{
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, agent: agent, status: no, summary: "An agent cannot run item.markRead. Ask the user to run it."},
 			{id: "item.markRead", args: `{"key":"FAKE-3"}`, summary: "FAKE-3 is read."},
 		}, rows: []string{}, check: func(t *testing.T, r *rig) {
@@ -322,7 +309,28 @@ func TestItemWrites(t *testing.T) {
 				t.Errorf("mark: %+v %v", m, err)
 			}
 		}},
-	} {
+	})
+}
+
+type actionCall struct {
+	id, args, agent string
+	status          wire.AppCallStatus // empty: ok
+	summary         string
+}
+
+// writeCase is one row of a table of writes: the calls, then the rows, the marks and reads, and a check.
+type writeCase struct {
+	name  string
+	wrap  func(*providertest.FakeTracker) provider.Provider
+	setup func(*rig)
+	calls []actionCall
+	rows  []string // nil: not checked
+	log   []string // nil: not checked
+	check func(t *testing.T, r *rig)
+}
+
+func runWrites(t *testing.T, cases []writeCase) {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.wrap)
 			if tc.setup != nil {

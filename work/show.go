@@ -59,6 +59,17 @@ func (b *Board) ShowEpic(p wire.ProjectRef, e provider.Epic) {
 	}, func(s *docs.ProjectSnapshot) { s.Epics = append(s.Epics, e) })
 }
 
+// showEpicChange keeps a changed epic in view until a read started after the write.
+func (b *Board) showEpicChange(p wire.ProjectRef, e provider.Epic) {
+	b.keep(p, after, func(s *docs.ProjectSnapshot) {
+		for n := range s.Epics {
+			if s.Epics[n].ID == e.ID {
+				s.Epics[n] = e
+			}
+		}
+	})
+}
+
 // HideIntake hides a triaged intake item until a read started after the write.
 func (b *Board) HideIntake(p wire.ProjectRef, intakeID string) {
 	b.keep(p, after, func(s *docs.ProjectSnapshot) {
