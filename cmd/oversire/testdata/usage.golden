@@ -57,7 +57,7 @@ Usage:
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
   oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
-                                                       list the loaded items (the app on this Mac runs each item command)
+                                                       list the loaded items
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY> [--project P]               print an item and its comments as Markdown
   oversire item history <KEY> [--limit N]              show the history of an item
@@ -108,9 +108,9 @@ Usage:
                                                        list the tracker activity, newest first
   oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
                                                        epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
-  oversire vendor ls [--json]                          list the vendor CLIs that the app can run, with the version and the state
+  oversire vendor ls [--json]                          list the vendor CLIs that OverSire can run, with the version and the state
   oversire vendor run [--project P | --account A] -- <command> [flags]
-                                                       run the vendor CLI of the account with the token of the app
+                                                       run the vendor CLI of the account with its token
   oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
   oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
   oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI
@@ -163,14 +163,14 @@ Usage:
                                                        list the CI runs of the repo
   oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]  show a run, with its jobs and failures
   oversire ci why RUN [--json]                         show why a run failed: job, step, messages and log tail
-  oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the app)
+  oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]  explain a failed run: cause, fix, confidence (uses the AI engine of the daemon)
   oversire ci logs RUN|JOB [--failed] [--lines N] [--fresh] [--json]  print the tail of a job log
   oversire ci workflows [--fresh] [--json]             list the workflows of the repo
   oversire ci wait [REF] [--timeout 30m] [--until job|run|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json|--events]
                                                        block until the CI ends or a job fails (exit 0 pass, 1 fail, 3 no app, 4 timeout, 5 no runs)
   oversire ci watches [--json]                         list the CI watches of the group and the notify jobs of this machine
-  oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again (the app does it)
-  oversire ci cancel RUN                               cancel a CI run (the app does it)
+  oversire ci rerun RUN [--failed | --job JOB] [--wait]  run a CI run, its failed jobs or one job again
+  oversire ci cancel RUN                               cancel a CI run
   oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait]
                                                        start a workflow on a ref (default: the branch with an upstream)
   oversire ci approve RUN [--env NAME]... [--comment TEXT]  approve the deployments that wait on a run
@@ -247,8 +247,8 @@ Usage:
                                                        set a secret; the value comes on stdin (a person only)
   oversire agent secret rm KEY (--agent A [--scope S]|--account ID)
                                                        remove a secret (a person only)
-  oversire cloud login [--url URL] [--open]            connect this Mac to the cloud; the pairing code comes on stdin (person only)
-  oversire cloud logout                                delete the device token of this Mac (person only)
+  oversire cloud login [--url URL] [--open]            connect the home machine to the cloud; the code comes on stdin (person only)
+  oversire cloud logout                                delete the device token of the home machine (person only)
   oversire cloud on|off                                turn the live updates on or off (person only)
   oversire approvals show [--local] [--json]           show the auto-approve and Keep going settings
   oversire approvals set auto on|off                   turn auto-approve on or off
@@ -327,4 +327,5 @@ Usage:
   oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]
                                                        print the Arbor address of the changes of a review, or of one file at a line
   oversire update                                      install the latest release now
+  oversire help [COMMAND] [--json]                     show the help of a command and its arguments
   oversire version                                     show the version

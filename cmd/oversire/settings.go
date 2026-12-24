@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/oversire/cli/wire"
+)
+
+const settingsUsage = `  oversire settings show [SECTION] [--json]
+  oversire settings set SECTION KEY=VALUE... [--json]    change keys of one section of the shared settings
+  oversire settings patch SECTION --file F|- [--json]    replace one section
+`
+
+const settingsHelp = `The sections: repos, ci, projects, linking, agents, aiJobs, sessions, engine.
+A KEY is a path in the section, for example ci.approve. A VALUE is JSON when it parses as JSON, else text. null removes the key.
+patch reads the section first, then replaces it. It refuses when the section changed in between.`
+
+func init() {
+	addFamily(family{name: "settings", order: 380, usage: settingsUsage, run: (*cli).settingsCommand})
+}
+
+type shownSections struct {
+	Sections map[string]struct {
+		Value json.RawMessage `json:"value"`
+		Hash  string          `json:"hash"`
+	} `json:"sections"`
+}
+
+func (c *cli) settingsCommand(ctx context.Context, args []string) error {
+	usage := settingsUsage + "\n" + settingsHelp
+	sub := ""
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	f := c.newAppFlags("settings " + sub)
+	file := f.fs.String("file", "", "the JSON value of the section: a file, or - for stdin")
+	pos, err := f.parse(args)
+	if err != nil {
+		return f.usage(usage, err)
+	}
+	section := ""
+	if len(pos) > 0 {
+		section = pos[0]
+	}
+	switch {
+	case sub == "show" && len(pos) <= 1 && *file == "":
+		return c.runApp(ctx, f, "settings.show", map[string]any{"section": section}, c.printSections)
+	case sub == "set" && len(pos) > 1 && *file == "":
+		values := map[string]any{}
+		for _, kv := range pos[1:] {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok || k == "" {
+				return f.usage(usage, errors.New("give each change as KEY=VALUE"))
+			}
+			if values[k] = any(v); json.Valid([]byte(v)) {
+				values[k] = json.RawMessage(v)
+			}
+		}
+		return c.runApp(ctx, f, "settings.set", map[string]any{"section": section, "values": values}, nil)
+	case sub == "patch" && len(pos) == 1 && *file != "":
+		value, err := c.readBody(*file)
+		if err != nil {
+			return err
+		}
+		if !json.Valid([]byte(value)) {
+			return f.usage(usage, errors.New("the file must hold a JSON object"))
+		}
+		res, err := c.callApp(ctx, f, "settings.show", map[string]any{"section": section})
+		if err != nil {
+			return err
+		}
+		var now shownSections
+		if res.Status != wire.AppCallOK || json.Unmarshal(res.Data, &now) != nil {
+			return c.showApp(f, res, nil)
+		}
+		return c.runApp(ctx, f, "settings.patch",
+			map[string]any{"section": section, "value": json.RawMessage(value), "baseHash": now.Sections[section].Hash}, nil)
+	}
+	return f.usage(usage, nil)
+}
+
+func (c *cli) printSections(data json.RawMessage) error {
+	var in shownSections
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	out := map[string]json.RawMessage{}
+	for name, s := range in.Sections {
+		out[name] = s.Value
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, string(b))
+	return nil
+}

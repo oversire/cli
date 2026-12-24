@@ -118,7 +118,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	l.OnApply(func(ops []wire.StoreOp) {
+	l.OnApply(func(ops []wire.StoreOp, _ int) {
 		for _, op := range ops {
 			if op.Op == wire.StoreDelete {
 				f.deleted = append(f.deleted, op.Collection+"/"+op.ID)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +115,41 @@ func TestMoveHomeOrdersTheCopy(t *testing.T) {
 	}
 }
 
+// A Windows machine refuses the move and the recovery, before a copy and before the probe of the old home.
+func TestWindowsCannotBeTheHome(t *testing.T) {
+	for _, tc := range []struct {
+		os      string
+		recover string
+		move    int
+		home    string
+	}{
+		{os: "windows", recover: wire.NoWindowsHome, move: http.StatusBadGateway, home: "a"},
+		{os: "linux", recover: "a answers. Use Make home on a.", move: http.StatusOK, home: "b"},
+		{os: "darwin", recover: "a answers. Use Make home on a.", move: http.StatusOK, home: "b"},
+	} {
+		t.Run(tc.os, func(t *testing.T) {
+			clock := newClock()
+			a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+			join(t, a, b)
+			taker := &fakeTaker{}
+			b.syncer.WithOS(tc.os).WithHomeTaker(taker)
+
+			code, body := postRecover(t, b, "a", true)
+			var e errorBody
+			if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Error != tc.recover {
+				t.Fatalf("recover: %d %s", code, body)
+			}
+			code, body = postHome(t, a, "b")
+			e = errorBody{}
+			_ = json.Unmarshal(body, &e)
+			refused := tc.move != http.StatusOK
+			if code != tc.move || refused && e.Error != wire.NoWindowsHome || a.group(t).Home != tc.home || (taker.calls == 0) != refused {
+				t.Fatalf("move: %d %s: home %s, %d copies", code, body, a.group(t).Home, taker.calls)
+			}
+		})
+	}
+}
+
 func TestMoveHomeStopsWhenTheNewHomeDoesNotAnswer(t *testing.T) {
 	clock := newClock()
 	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
@@ -127,33 +163,50 @@ func TestMoveHomeStopsWhenTheNewHomeDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// A daemon before OVERSIRE-1022 answers whoami, but it has no POST /v1/group/take-home.
+// An old daemon answers whoami. Before OVERSIRE-1022 it has no POST /v1/group/take-home. Before OVERSIRE-1256 it has
+// the route, but its copy refuses the newest collections.
 func TestMoveHomeStopsAtAnOldDaemon(t *testing.T) {
-	clock := newClock()
-	a, b := newNode(t, "a", clock), newNode(t, "b", clock)
-	join(t, a, b)
-	id, home := b.store.Info()
-	addr := b.net.Listener.Addr().String()
-	b.net.Close()
-	old := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/whoami" {
-			server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "b", Group: id, Home: home})
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	l, err := net.Listen("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old.Listener = l
-	old.Start()
-	t.Cleanup(old.Close)
+	for name, c := range map[string]struct {
+		features []string
+		takes    bool // the daemon has the route
+	}{
+		"no take-home route": {features: []string{wire.FeatureActions}},
+		"no feature actions": {takes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := newClock()
+			a, b := newNode(t, "a", clock), newNode(t, "b", clock)
+			join(t, a, b)
+			id, home := b.store.Info()
+			addr := b.net.Listener.Addr().String()
+			b.net.Close()
+			var taken atomic.Bool
+			old := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v1/whoami":
+					server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: "b", Group: id, Home: home, Features: c.features})
+				case r.URL.Path == "/v1/group/take-home" && c.takes:
+					taken.Store(true)
+					server.WriteJSON(w, http.StatusOK, homeMove{OK: true})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			l, err := net.Listen("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old.Listener = l
+			old.Start()
+			t.Cleanup(old.Close)
 
-	code, body := postHome(t, a, "b")
-	var e errorBody
-	if code != http.StatusBadGateway || json.Unmarshal(body, &e) != nil || e.Error != "b runs an old oversire. Update it, then make it the home." || a.group(t).Home != "a" {
-		t.Fatalf("%d %s: %s", code, body, a.group(t).Home)
+			code, body := postHome(t, a, "b")
+			var e errorBody
+			if code != http.StatusBadGateway || json.Unmarshal(body, &e) != nil || e.Error != "b runs an old oversire. Update it, then make it the home." ||
+				a.group(t).Home != "a" || taken.Load() {
+				t.Fatalf("%d %s: %s, taken %v", code, body, a.group(t).Home, taken.Load())
+			}
+		})
 	}
 }
 

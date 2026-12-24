@@ -22,16 +22,18 @@ const intakeUsage = `usage:
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER] [--comment-file F|-]
+  oversire intake enhance <ID|KEY> [--project P]
   oversire intake triage-all <PROJECT>
   oversire intake delete <KEY>
 <KEY> is the key of the work item, a number with --project, or an intake id with --project.
+enhance starts an agent that writes a better description for an intake item or an item. It changes nothing in the tracker.
 triage-all starts an Enhance session for each pending intake item of the project. delete removes the intake item and its work item. A human runs delete, not an agent.
 --status all means pending and snoozed. --until means 09:00 local time on that day.
 Each command takes --json, --harness H and --session ID.
 --body-file - and --comment-file - read the text from stdin. The text has at most 1 MB.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|triage-all|delete>`.
+// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|triage-all|delete>`.
 func (c *cli) intake(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(intakeUsage)}
@@ -41,7 +43,7 @@ func (c *cli) intake(ctx context.Context, args []string) error {
 		return c.intakeCreate(ctx, args[1:])
 	case "triage-all":
 		return c.intakeTriageAll(ctx, args[1:])
-	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "delete":
+	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "enhance", "delete":
 		return c.intakeSub(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown intake command %q\n%s", args[0], intakeUsage)}
@@ -131,7 +133,7 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
 		}
 	}
-	if sub != "list" && sub != "show" && sub != "delete" {
+	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" {
 		fs.StringVar(&it.commentFile, "comment-file", "", "a Markdown comment for the work item: a file, or - for stdin")
 	}
 }
@@ -188,6 +190,8 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		action, show = "intake.list", c.printIntake
 		a["detail"] = true
 	case "accept", "decline", "delete":
+	case "enhance":
+		action, a = "enhance.start", map[string]any{"project": project, "item": id}
 	case "snooze":
 		switch {
 		case it.until != "" && it.days != 0:
@@ -414,6 +418,7 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
                                                        close an intake item as a duplicate
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER]
                                                        change an intake item and keep it in the intake
+  oversire intake enhance <ID|KEY> [--project P]       start Enhance for one item: an agent writes a better text
   oversire intake triage-all <PROJECT>                 start Enhance for each pending intake item
   oversire intake delete <KEY>                         delete an intake item and its work item (a human only)
 `

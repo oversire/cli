@@ -2,6 +2,7 @@
 package runbook
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -23,60 +24,83 @@ type Problem struct {
 
 var (
 	stepID      = regexp.MustCompile(`^[a-z0-9-]+$`)
-	placeholder = regexp.MustCompile(`\{([a-z]+)\}`)
+	placeholder = regexp.MustCompile(`\{([A-Za-z_]+)\}`)
 	known       = []string{"key", "url", "title", "item", "workspace", "project", "round", "notes", "group", "worktree", "done"}
 )
 
-// Validate checks the rules of the app (Runbook.validate), but not the agent list.
+// Validate checks the rules of a runbook, but not the agent list.
 func Validate(b wire.Runbook) []Problem {
 	var out []Problem
+	for _, p := range check(b, nil) {
+		out = append(out, p.Problem)
+	}
+	return out
+}
+
+// check gives the problems of b in the order of the steps. agent, when not nil, gives the problem of the agent of a step.
+func check(b wire.Runbook, agent func(label string, s wire.RunbookStep) *CheckProblem) []CheckProblem {
+	var out []CheckProblem
 	add := func(step, format string, a ...any) {
-		out = append(out, Problem{Step: step, Text: fmt.Sprintf(format, a...)})
+		out = append(out, CheckProblem{Problem: Problem{Step: step, Text: fmt.Sprintf(format, a...)}, Level: levelError})
 	}
 	if strings.TrimSpace(b.Name) == "" {
-		add("", "The runbook needs a name.")
+		add("", "The runbook has no name.")
 	}
 	if len(b.Steps) == 0 {
-		add("", "The runbook needs at least one step.")
+		add("", "The runbook has no steps.")
 	}
 	seen := map[string]bool{}
 	fixes := map[string]string{} // fix step to its review
 	for i, s := range b.Steps {
-		switch {
-		case !stepID.MatchString(s.ID):
-			add(s.ID, "The step id %q is not valid. Use only a-z, 0-9 and -.", s.ID)
-		case seen[s.ID]:
-			add(s.ID, "Two steps have the id %q.", s.ID)
+		label := cmp.Or(s.Name, s.ID)
+		if !stepID.MatchString(s.ID) {
+			add(s.ID, "%s: the id must use only a-z, 0-9 and -.", label)
+		}
+		if seen[s.ID] {
+			add(s.ID, "%s: two steps have the id %s.", label, s.ID)
 		}
 		seen[s.ID] = true
+		if strings.TrimSpace(s.Name) == "" {
+			add(s.ID, "Step %d has no name.", i+1)
+		}
+		if agent != nil {
+			if p := agent(label, s); p != nil {
+				out = append(out, *p)
+			}
+		}
 		if !strings.Contains(s.Prompt, "{done}") {
-			add(s.ID, "The prompt has no {done}. The agent needs it to end the step.")
+			add(s.ID, "%s: the prompt has no {done}.", label)
 		}
 		for _, m := range placeholder.FindAllStringSubmatch(s.Prompt, -1) {
 			if !slices.Contains(known, m[1]) {
-				add(s.ID, "The prompt has the unknown placeholder {%s}.", m[1])
+				add(s.ID, "%s: {%s} is not a placeholder.", label, m[1])
 			}
 		}
 		if i == 0 && s.PauseBefore {
-			add(s.ID, "The first step cannot pause before it starts.")
+			add(s.ID, "%s: the first step cannot pause before it starts.", label)
 		}
 		if s.Review == nil {
 			continue
 		}
 		if s.Review.Rounds < 0 || s.Review.Rounds > MaxRounds {
-			add(s.ID, "The rounds of a review must be 0 to %d.", MaxRounds)
+			add(s.ID, "%s: the rounds must be 0 to %d.", label, MaxRounds)
 		}
-		fix := b.Index(s.Review.Fix)
-		switch {
-		case fix <= i:
-			add(s.ID, "The fix step %q must be a later step.", s.Review.Fix)
-		case b.Steps[fix].Review != nil:
-			add(s.ID, "The fix step %q cannot be a review.", s.Review.Fix)
-		case fixes[s.Review.Fix] != "":
-			add(s.ID, "The fix step %q is also the fix step of %q.", s.Review.Fix, fixes[s.Review.Fix])
-		default:
-			fixes[s.Review.Fix] = s.ID
+		j := b.Index(s.Review.Fix)
+		if j <= i {
+			add(s.ID, "%s: the fix step must be a step after the review.", label)
+			continue
 		}
+		if b.Steps[j].Review != nil {
+			add(s.ID, "%s: the fix step cannot be a review.", label)
+		}
+		if other := fixes[s.Review.Fix]; other != "" {
+			name := other
+			if o := b.Step(other); o != nil {
+				name = o.Name
+			}
+			add(s.ID, "%s: %s is the fix step of %s already.", label, b.Steps[j].Name, name)
+		}
+		fixes[s.Review.Fix] = s.ID
 	}
 	return out
 }

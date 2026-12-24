@@ -62,6 +62,7 @@ type world struct {
 	putRunsErr error
 	rows       []wire.EventDraft
 	observed   []string
+	ended      []string
 	tried      int
 	triedErr   error
 	cursors    *poll.Cursors
@@ -385,6 +386,13 @@ func (w *world) build() *poll.Poller {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			w.observed = append(w.observed, repo+" "+strconv.Itoa(len(runs))+" "+strconv.Itoa(len(open)))
+		},
+		Ended: func(repo string, ended []provider.ChangeRequest) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			for _, c := range ended {
+				w.ended = append(w.ended, repo+"#"+strconv.Itoa(c.Number)+" "+c.State)
+			}
 		},
 		Tried: func() error { w.mu.Lock(); defer w.mu.Unlock(); w.tried++; return w.triedErr },
 	})

@@ -1,0 +1,26 @@
+{
+  "actions": [
+    {
+      "id": "item.setStatus",
+      "title": "Set status",
+      "help": "Moves one item to a status of its project.",
+      "kind": "change",
+      "command": "item status",
+      "args": [
+        { "name": "key", "type": "string", "help": "The key of the item.", "required": true },
+        { "name": "status", "type": "string", "help": "The name of the status.", "required": true },
+        { "name": "patch", "type": "object", "help": "Other fields.", "fields": [{ "name": "priority", "type": "string", "help": "The priority.", "enum": ["low", "high"] }] }
+      ]
+    },
+    {
+      "id": "vendorAccount.add",
+      "title": "Add account",
+      "help": "Adds one vendor account.",
+      "kind": "settings",
+      "args": [{ "name": "token", "type": "string", "help": "The token.", "secret": true }],
+      "humanOnly": true,
+      "homeOnly": true,
+      "appOnly": "Only a page runs it."
+    }
+  ]
+}

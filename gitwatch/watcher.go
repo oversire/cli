@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	debounce = 2 * time.Second
-	rescan   = time.Minute
-	maxRead  = 1 << 20
+	debounce   = 2 * time.Second
+	rescan     = time.Minute
+	maxRead    = 1 << 20
+	expectLife = 10 * time.Minute // how long an expected removal waits for its row
 )
 
 // Git runs git in a folder (review.Git).
@@ -78,6 +79,16 @@ type Watcher struct {
 	state state
 	paths []string // the checkouts of the last read of the roots
 	last  []string // the common git folders of the last scan
+
+	expectMu sync.Mutex // apart from mu: a scan holds mu when it writes a row
+	expects  map[string]expected
+}
+
+// expected is who removes a worktree folder soon.
+type expected struct {
+	actor wire.ActorType
+	name  string
+	at    time.Time
 }
 
 // Push is a push that a reflog line shows. Dir is the worktree of the branch, else the common git folder.
@@ -131,7 +142,7 @@ func NewWatcher(git Git, sessions Sessions, out Adder, items Items, roots func(c
 		log = slog.Default()
 	}
 	w := &Watcher{git: git, sessions: sessions, out: out, items: items, roots: roots, path: path, log: log, clock: time.Now,
-		state: state{Offsets: map[string]int64{}, Repos: map[string][]worktree{}}}
+		state: state{Offsets: map[string]int64{}, Repos: map[string][]worktree{}}, expects: map[string]expected{}}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, &w.state); err != nil {
 			log.Warn("gitwatch: read the cursors", "err", err)
@@ -144,6 +155,31 @@ func NewWatcher(git Git, sessions Sessions, out Adder, items Items, roots func(c
 		w.state.Repos = map[string][]worktree{}
 	}
 	return w
+}
+
+// Expect gives the next worktree.removed row of the folder dir this actor: the watcher sees only that the folder is
+// gone. It holds 10 minutes. Call it before the removal, and call cancel when the folder stays.
+func (w *Watcher) Expect(dir string, actor wire.ActorType, name string) (cancel func()) {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // git keeps the real path
+	}
+	w.expectMu.Lock()
+	defer w.expectMu.Unlock()
+	w.expects[dir] = expected{actor, name, w.clock()}
+	return func() {
+		w.expectMu.Lock()
+		defer w.expectMu.Unlock()
+		delete(w.expects, dir)
+	}
+}
+
+// remover takes the expected actor of a removed folder.
+func (w *Watcher) remover(dir string) (expected, bool) {
+	w.expectMu.Lock()
+	defer w.expectMu.Unlock()
+	x, ok := w.expects[dir]
+	delete(w.expects, dir)
+	return x, ok && w.clock().Sub(x.at) < expectLife
 }
 
 // Run reads at the start, 2 s after a ref folder changes, and each minute.
@@ -515,6 +551,11 @@ func (w *Watcher) worktreeRow(t worktree, kind string, at time.Time, summary str
 	verb := strings.TrimPrefix(kind, "worktree.")
 	d := wire.EventDraft{ID: "worktree:" + t.Path + ":" + verb + ":" + strconv.FormatInt(at.UnixMilli(), 10), At: at, Kind: kind,
 		ActorType: wire.ActorHuman, Via: "git", Summary: summary}
+	if kind == wire.KindWorktreeRemoved {
+		if x, ok := w.remover(t.Path); ok {
+			d.ActorType, d.Actor = x.actor, x.name
+		}
+	}
 	p := map[string]any{"worktree": t.Path}
 	if t.Branch != "" {
 		p["branch"] = t.Branch

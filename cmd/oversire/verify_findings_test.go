@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
 )
@@ -165,10 +166,6 @@ func TestVerifyFindingsUsageErrors(t *testing.T) {
 	}
 }
 
-func init() {
-	coverAction("finding.fix", "verify findings fix")
-}
-
 func TestFindingFix(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
@@ -201,5 +198,18 @@ func TestFindingFix(t *testing.T) {
 	answerWith(app, wire.AppCallNotAllowed, "An agent cannot run this action.", "")
 	if err := c.verify(context.Background(), []string{"findings", "fix", "vf_1"}); exitCode(err) != 1 {
 		t.Errorf("refusal: %v", err)
+	}
+}
+
+func TestVerifyFindingsRank(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	book.Add(action.Spec{ID: "finding.rank", Title: "Rank findings again", Help: "Ranks.", Kind: action.Change, Command: "verify findings rank",
+		Run: func(context.Context, action.Call) (action.Answer, error) {
+			return action.Answer{Summary: "Ranked 2 findings."}, nil
+		}})
+	appDaemon(t, c, book.Routes()...)
+	if err := c.verify(context.Background(), []string{"findings", "rank"}); err != nil || out.String() != "Ranked 2 findings.\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 }

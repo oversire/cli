@@ -6,7 +6,7 @@
   "x-oversire-schema": 2,
   "$defs": {
     "ActionKind": {
-      "description": "The risk of an action in the action catalog. read: allow. change: ask once in each chat. outward: ask each time. settings: the assistant never runs it.",
+      "description": "The risk of an action. read: shows data. change: changes the work. outward: other people see it. settings: changes how OverSire works.",
       "enum": ["read", "change", "outward", "settings"]
     },
     "ItemPatch": {
@@ -32,7 +32,7 @@
         { "type": "object", "properties": { "type": { "const": "approve" }, "body": { "type": "string" } }, "required": ["type"], "additionalProperties": false },
         { "type": "object", "properties": { "type": { "const": "request-changes" }, "body": { "type": "string" } }, "required": ["type", "body"], "additionalProperties": false },
         { "type": "object", "properties": { "type": { "const": "comment" }, "body": { "type": "string" } }, "required": ["type", "body"], "additionalProperties": false },
-        { "type": "object", "properties": { "type": { "const": "merge" }, "method": { "$ref": "#/$defs/MergeMethod" } }, "required": ["type", "method"], "additionalProperties": false },
+        { "type": "object", "properties": { "type": { "const": "merge" }, "method": { "$ref": "#/$defs/MergeMethod" }, "headSha": { "description": "The head commit that the merge expects. A merge of another head is refused.", "type": "string", "pattern": "^[0-9a-f]{7,40}$" } }, "required": ["type", "method"], "additionalProperties": false },
         { "type": "object", "properties": { "type": { "const": "close" } }, "required": ["type"], "additionalProperties": false }
       ]
     },

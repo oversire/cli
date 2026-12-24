@@ -9,11 +9,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("project.runbooks", "project runbooks")
-	coverAction("project.setRunbooks", "project runbooks")
-}
-
 func runbooksAnswer(call wire.AppCall) wire.AppCallResult {
 	b, _ := json.Marshal(wire.ProjectRunbooks{Project: "CAR", Plan: "plan", Ship: "ship", NoSpec: "plan"})
 	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "CAR plans with Plan and ships with Ship. An item with no spec: plan it first.", Data: b}

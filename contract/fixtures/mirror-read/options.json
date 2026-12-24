@@ -1,0 +1,18 @@
+{
+  "rows": {
+    "labels": [
+      {
+        "id": "l9",
+        "name": "bug",
+        "color": "#ff0000"
+      }
+    ],
+    "members": [
+      {
+        "id": "me",
+        "name": "Me",
+        "color": ""
+      }
+    ]
+  }
+}

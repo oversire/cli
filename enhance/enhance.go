@@ -1,0 +1,416 @@
+// Package enhance starts the agent sessions that write a better text for an intake item or an item (OVERSIRE-1287).
+package enhance
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/agents"
+	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/runtime"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+const (
+	keyPrefix = "enhance:"
+	agent     = "claude"
+	// The automatic start takes a vague item of the last day, with at most autoMax sessions at a time.
+	autoMax    = 2
+	autoAge    = 24 * time.Hour
+	vagueWords = 25
+	bodyMax    = 6000
+	orderTTL   = 30 * time.Minute
+)
+
+// Launcher starts and stops a session on a runtime of this machine (orders.Runner).
+type Launcher interface {
+	Launch(ctx context.Context, rt string, o runtime.Order, r wire.LaunchRequest) (runtime.Started, error)
+	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
+}
+
+// Picker gives the runtime of a launch (runtime.Registry).
+type Picker interface {
+	Pick(ctx context.Context, id string) (string, error)
+}
+
+// Options are the parts of Enhance. All fields are necessary.
+type Options struct {
+	Board    *work.Board
+	Settings *settings.Book
+	Launch   Launcher
+	Runtimes Picker
+	Agents   *agents.Catalog // the env of the agent
+	Sessions *sessions.Book
+	Owns     func() bool     // this daemon owns the automatic work
+	Polled   <-chan struct{} // a signal after each poll
+	Path     string          // the file of the automatic start
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// Enhance starts the sessions, on request and for each new vague intake item.
+type Enhance struct {
+	o  Options
+	mu sync.Mutex // one read and write of the file at a time
+}
+
+func New(o Options) *Enhance { return &Enhance{o: o} }
+
+// Session is a started session.
+type Session struct {
+	Key     string          `json:"key"` // the start key
+	Session wire.SessionRef `json:"session"`
+	PaneKey string          `json:"paneKey,omitempty"`
+}
+
+// subject is what a session enhances.
+type subject struct {
+	key              string // of the item; the project identifier for an intake item with no number
+	id               string // the part of the start key
+	kind             string
+	title, url, body string
+	intake           *provider.IntakeItem // nil for an item
+}
+
+// Start starts the session of an intake item (id or key) or of an item (key). With no project, the key gives it.
+func (e *Enhance) Start(ctx context.Context, project, item string) (Session, error) {
+	if project == "" {
+		key, err := ticket.NormalKey(item)
+		if err != nil {
+			return Session{}, action.NotAllowed("Give the project of the intake item %s.", item)
+		}
+		project, _, _ = strings.Cut(key, "-")
+	}
+	p, err := e.o.Board.Project(project)
+	if err != nil {
+		return Session{}, err
+	}
+	s, err := e.find(ctx, p, item)
+	if err != nil {
+		return Session{}, err
+	}
+	// The automatic start does not start the item a second time.
+	if s.intake != nil {
+		if err := e.tried(*s.intake); err != nil {
+			e.o.Log.Warn("enhance: mark the item", "item", s.key, "err", err)
+		}
+	}
+	return e.launch(ctx, p, s)
+}
+
+// StartAll starts one session for each pending intake item of the project. It gives the count of the sessions.
+func (e *Enhance) StartAll(ctx context.Context, project string) (int, error) {
+	p, err := e.o.Board.Project(project)
+	if err != nil {
+		return 0, err
+	}
+	if p.Intake == nil {
+		return 0, action.NotAllowed("%s has no intake.", p.Summary.Identifier)
+	}
+	errs := make([]error, len(p.Intake))
+	var wg sync.WaitGroup
+	for n, i := range p.Intake {
+		wg.Go(func() { _, errs[n] = e.Start(ctx, p.Summary.Identifier, i.ID) })
+	}
+	wg.Wait()
+	started := 0
+	for _, err := range errs {
+		if err == nil {
+			started++
+		} else {
+			e.o.Log.Warn("enhance: start", "project", p.Summary.Identifier, "err", err)
+		}
+	}
+	if started == 0 && len(errs) > 0 {
+		return 0, errs[0]
+	}
+	return started, nil
+}
+
+// Run starts Enhance for the new vague intake items, at its start and after each poll. It ends with ctx, or when
+// Options.Polled closes.
+func (e *Enhance) Run(ctx context.Context) error {
+	for {
+		if err := e.auto(ctx); err != nil && ctx.Err() == nil {
+			e.o.Log.Warn("enhance: automatic start", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case _, ok := <-e.o.Polled:
+			if !ok {
+				return nil
+			}
+		}
+	}
+}
+
+// Actions gives enhance.start and intake.triageAll.
+func (e *Enhance) Actions() []action.Spec {
+	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE."}
+	required := project
+	required.Required = true
+	return []action.Spec{
+		{ID: "enhance.start", Title: "Enhance", Kind: action.Change, Command: "intake enhance",
+			Help: "Starts an agent that writes a better description for an intake item or an item. The agent changes no file " +
+				"and no tracker data. It refuses while a session of the item works or waits.",
+			Args: []action.Arg{project, {Name: "item", Type: action.String, Required: true,
+				Help: "The id or the key of an intake item, or the key of an item. An id needs the project."}},
+			Run: e.runStart},
+		{ID: "intake.triageAll", Title: "Triage all with AI", Kind: action.Change, Command: "intake triage-all",
+			Help: "Starts an Enhance session for each pending intake item of a project.",
+			Args: []action.Arg{required}, Run: e.runAll},
+	}
+}
+
+func (e *Enhance) runStart(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string `json:"project"`
+		Item    string `json:"item"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := e.Start(ctx, in.Project, in.Item)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "Enhance starts for " + in.Item + ".", Data: s}, nil
+}
+
+func (e *Enhance) runAll(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string `json:"project"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	n, err := e.StartAll(ctx, in.Project)
+	switch {
+	case err != nil:
+		return action.Answer{}, err
+	case n == 0:
+		return action.Answer{Summary: "The intake of " + strings.ToUpper(in.Project) + " is empty."}, nil
+	case n == 1:
+		return action.Answer{Summary: "Enhance starts for 1 intake item."}, nil
+	}
+	return action.Answer{Summary: fmt.Sprintf("Enhance starts for %d intake items.", n)}, nil
+}
+
+// find reads the text of an intake item of the project, else of a loaded item.
+func (e *Enhance) find(ctx context.Context, p work.Snap, item string) (subject, error) {
+	hit, err := e.o.Board.FindIntake(ctx, p, item)
+	if err != nil {
+		it, missing := e.o.Board.Item(item)
+		switch {
+		case missing == nil && it.Project.Summary.Ref == p.Summary.Ref:
+			i := it.Item
+			return subject{key: i.Key, id: i.Key, kind: "a tracker item", title: i.Title, url: i.URL, body: i.Body}, nil
+		case errors.Is(err, provider.ErrNotFound):
+			return subject{}, action.NotAllowed("OverSire has no item %s in %s.", item, p.Summary.Identifier)
+		}
+		return subject{}, err
+	}
+	d, url, err := e.o.Board.IntakeText(ctx, p, hit.Item)
+	if err != nil {
+		return subject{}, err
+	}
+	s := subject{key: hit.Key, id: hit.Key, kind: "a new intake item", title: hit.Item.Name, url: url, body: d.Body, intake: &hit.Item}
+	if s.key == "" && d.Sequence > 0 {
+		s.key = fmt.Sprintf("%s-%d", p.Summary.Identifier, d.Sequence)
+		s.id = s.key
+	}
+	if s.key == "" {
+		s.key, s.id = p.Summary.Identifier, hit.Item.ID
+	}
+	return s, nil
+}
+
+// launch starts the session of s in the workspace folder of the project.
+func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, error) {
+	set := e.o.Settings.Now()
+	root := settings.Expand(set.Root(p.Summary.Ref, p.Summary.Identifier))
+	if root == "" {
+		return Session{}, action.NotAllowed("Choose an Orca workspace for %s first: start any item of the project once.", p.Summary.Identifier)
+	}
+	key := keyPrefix + s.id
+	if !Free(ctx, e.o.Sessions, e.o.Launch, func() runtime.Order { return e.order("stop") }, e.o.Log, key) {
+		return Session{}, action.NotAllowed("Enhance runs for %s already.", s.key)
+	}
+	rt, err := e.o.Runtimes.Pick(ctx, "")
+	if err != nil {
+		return Session{}, err
+	}
+	dir := root
+	if set.Agents.IntakeScratch {
+		dir = filepath.Join(root, ".wt", "enhance-"+strings.ToLower(s.key))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return Session{}, err
+		}
+	}
+	vision, err := e.o.Board.Vision(p.Summary.Ref)
+	if err != nil {
+		return Session{}, err
+	}
+	req := wire.LaunchRequest{Repo: dir, Agent: agent, InPlace: true, Title: "Enhance " + s.key, Key: key,
+		Prompt: s.prompt(set.Agents.IntakePrompt, vision)}
+	if err := e.o.Agents.Apply(&req, agent, s.key, s.title); err != nil {
+		return Session{}, err
+	}
+	st, err := e.o.Launch.Launch(ctx, rt, e.order("start"), req)
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{Key: key, Session: st.Session, PaneKey: st.PaneKey}, nil
+}
+
+// prompt fills the template of the user. A template of an old version gets the built-in text.
+func (s subject) prompt(template, vision string) string {
+	if strings.Contains(template, "{KEY}") || strings.Contains(template, "worker_done") {
+		template = ""
+	}
+	template = strings.ReplaceAll(strings.TrimSpace(template), "You enhance a new intake item.", "You enhance {{kind}}.")
+	context := map[string]string{"kind": s.kind, "key": s.key, "title": s.title, "url": s.url}
+	if vision != "" {
+		context["vision"] = vision
+	}
+	return ai.Fill("enhance", template, wire.AIInput{Text: cmp.Or(wire.Clip(s.body, bodyMax), "(no description)"), Context: context})
+}
+
+// Free ends the old sessions of a start key. A session that works or waits keeps its key: Free then gives false.
+func Free(ctx context.Context, book *sessions.Book, launch Launcher, order func() runtime.Order, log *slog.Logger, key string) bool {
+	for _, s := range book.All() {
+		if s.Key != key || book.Ended(s.ID) {
+			continue
+		}
+		if busy(s.State) {
+			return false
+		}
+		ref := s.Ref()
+		ref.ID = cmp.Or(s.Terminal, s.ID)
+		// A session that is gone does not stop. Its key becomes free all the same.
+		if err := launch.Stop(ctx, s.Runtime, order(), ref); err != nil {
+			log.Debug("start key: stop the old session", "session", s.ID, "err", err)
+		}
+		book.Unkey(ref.ID)
+	}
+	return true
+}
+
+func busy(p wire.SessionPhase) bool {
+	return p == wire.PhaseStarting || p == wire.PhaseWorking || p == wire.PhaseWaiting
+}
+
+func (e *Enhance) order(kind string) runtime.Order {
+	return runtime.Order{ID: "enhance-" + kind + "-" + wire.RandomHex(8), ExpiresAt: e.o.Now().Add(orderTTL)}
+}
+
+// auto starts the new vague intake items.
+func (e *Enhance) auto(ctx context.Context) error {
+	if !e.o.Owns() {
+		return nil
+	}
+	// The first pass saves the time of the first start, also when the switch is off.
+	m, err := e.memory(nil)
+	if err != nil {
+		return err
+	}
+	set := e.o.Settings.Now()
+	if !set.Agents.EnhanceVague || !set.AIJobs.IntakeAgent {
+		return nil
+	}
+	projects, err := e.o.Board.Projects()
+	if err != nil {
+		return err
+	}
+	room := autoMax
+	for _, s := range e.o.Sessions.All() {
+		if strings.HasPrefix(s.Key, keyPrefix) && busy(s.State) && !e.o.Sessions.Ended(s.ID) {
+			room--
+		}
+	}
+	for _, p := range projects {
+		for _, i := range p.Intake {
+			// The app tried some items before the first start of the daemon.
+			_, tried := m.Tried[i.ID]
+			if room <= 0 || tried || e.o.Now().Sub(i.CreatedAt) >= autoAge || i.CreatedAt.Before(m.Since) {
+				continue
+			}
+			s, err := e.find(ctx, p, i.ID)
+			if err != nil {
+				e.o.Log.Warn("enhance: read the intake item", "item", i.ID, "err", err)
+				continue
+			}
+			if !e.o.Owns() {
+				return nil
+			}
+			// The mark goes first: a restart does not pay a second time.
+			if err := e.tried(i); err != nil {
+				return err
+			}
+			if len(strings.Fields(s.body)) >= vagueWords {
+				continue
+			}
+			room--
+			if _, err := e.launch(ctx, p, s); err != nil {
+				e.o.Log.Warn("enhance: automatic start", "item", s.key, "err", err)
+			}
+		}
+	}
+	return nil
+}
+
+// memory is the file of the automatic start.
+type memory struct {
+	Since time.Time            `json:"since"` // the first start
+	Tried map[string]time.Time `json:"tried"` // by intake id: when the item was made
+}
+
+func (e *Enhance) tried(i provider.IntakeItem) error {
+	_, err := e.memory(func(m *memory) { m.Tried[i.ID] = i.CreatedAt })
+	return err
+}
+
+// memory reads the file. It writes a new file, and the file after a change.
+func (e *Enhance) memory(change func(*memory)) (memory, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	m := memory{Tried: map[string]time.Time{}}
+	data, err := os.ReadFile(e.o.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		m.Since = e.o.Now()
+	case err != nil:
+		return m, err
+	default:
+		if err := json.Unmarshal(data, &m); err != nil || change == nil {
+			return m, err
+		}
+	}
+	if change != nil {
+		change(&m)
+	}
+	maps.DeleteFunc(m.Tried, func(_ string, made time.Time) bool { return e.o.Now().Sub(made) >= autoAge })
+	if data, err = json.Marshal(m); err != nil {
+		return m, err
+	}
+	return m, config.WriteFile(e.o.Path, data, 0o600)
+}

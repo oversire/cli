@@ -1,0 +1,11 @@
+{
+  "rows": [
+    {
+      "job": "build",
+      "jobId": "4-build",
+      "messages": [
+        "the build failed"
+      ]
+    }
+  ]
+}

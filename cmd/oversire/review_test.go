@@ -74,7 +74,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <
 	}
 	engine := review.NewEngine(deps)
 	engine.Log = c.log
-	srv.Handle(review.NewRoutes(engine).Routes()...)
+	srv.Handle(review.NewRoutes(engine, func() string { return "" }).Routes()...)
 	srv.Handle(spansFor(c).route())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

@@ -50,6 +50,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Use `oversire item`, `oversire project` and `oversire intake` for the items and the intake of each tracker (Plane, Big Timer). Run `oversire item` with no arguments to see the commands. Put long text in a file: `--body-file <file>`, or `--body-file -` for stdin. The OverSire app on this Mac runs them. Exit 3 means that no app answers: tell the user to open the OverSire app.
 - When a command answers "<Tracker> has no X", the tracker does not have that feature. Skip the step and tell the user.
 - Use `oversire` commands first.
+- For each other thing in OverSire (CI runs, pull requests, the queue, sessions, runbooks, settings), run `oversire help` one time, then `oversire help <command>` for the arguments.
 - For tracker work that no `oversire` command does (for example the list and delete of attachments), use the pass-through: `oversire vendor run --project <PROJECT> -- <command> [flags]`. The app on this Mac runs the CLI of the tracker of the project with its own token. Put the command first, then its flags. Do not give a host or a token flag.
 - `oversire vendor ls` shows the vendor CLIs, their accounts and projects. Before the first `vendor run` for a vendor, run `oversire vendor skill <vendor>` (<vendor> is the PROVIDER of `oversire vendor ls`: plane, bigtimer or github). Do not run a vendor CLI directly.
 - The pass-through sends no stdin. For files, give a path in your folder. The output has at most 1 MB.

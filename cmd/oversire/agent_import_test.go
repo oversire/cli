@@ -16,9 +16,6 @@ import (
 
 func init() {
 	coverRoute("POST /v1/agent-accounts/import", "agent account import")
-	// The usage line has the dry run as a flag, so both actions name the command.
-	coverAction("account.importScan", "agent account import")
-	coverAction("account.import", "agent account import")
 }
 
 const importFakeToken = "fake-import-token-KK4242"

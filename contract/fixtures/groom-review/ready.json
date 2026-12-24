@@ -1,0 +1,27 @@
+{
+  "result": {
+    "proposals": [
+      {
+        "kind": "merge",
+        "keys": ["FAKE-1", "FAKE-2"],
+        "keep": "FAKE-1",
+        "title": "JSON output",
+        "reason": "Both ask for a JSON output.",
+        "confidence": "sure",
+        "description": "Add a JSON output."
+      },
+      { "kind": "done", "keys": ["FAKE-3"], "reason": "A commit does it.", "evidence": ["commit 1a2b3c4"], "confidence": "maybe" }
+    ],
+    "findings": ["Three items name the output."]
+  },
+  "keys": ["FAKE-1", "FAKE-2", "FAKE-3"],
+  "intake": {
+    "FAKE-1": { "id": "in-1", "workItemId": "w-1", "name": "JSON output", "createdAt": "2026-12-01T09:00:00Z", "author": "Ada", "status": "pending" }
+  },
+  "open": 3,
+  "scope": "all",
+  "skipped": ["FAKE-4"],
+  "rounds": 1,
+  "worked": 420,
+  "at": "2026-12-24T10:07:00Z"
+}

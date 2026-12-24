@@ -1,0 +1,637 @@
+package launch
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/orders"
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+)
+
+// MachineSessions are the sessions of one machine of the group. An offline machine has none.
+type MachineSessions struct {
+	Machine  string
+	Sessions []wire.DaemonSession
+	Offline  bool
+	LastSeen *time.Time
+}
+
+// All reads the sessions of each machine of the group, in parallel.
+func (d *Desk) All(ctx context.Context) []MachineSessions {
+	members := d.members()
+	out := make([]MachineSessions, len(members))
+	var wg sync.WaitGroup
+	for i, m := range members {
+		wg.Go(func() {
+			list, err := d.sessionsOf(ctx, m.Machine)
+			out[i] = MachineSessions{Machine: m.Machine, Sessions: list, Offline: err != nil, LastSeen: m.LastSeen}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+func (d *Desk) members() []wire.GroupMember {
+	if list := d.o.Group.Members(); len(list) > 0 {
+		return list
+	}
+	return []wire.GroupMember{d.o.Group.Self()}
+}
+
+func (d *Desk) member(name string) (wire.GroupMember, bool) {
+	list := d.members()
+	i := slices.IndexFunc(list, func(m wire.GroupMember) bool { return strings.EqualFold(m.Machine, name) })
+	if i < 0 {
+		return wire.GroupMember{}, false
+	}
+	return list[i], true
+}
+
+func (d *Desk) sessionsOf(ctx context.Context, machine string) ([]wire.DaemonSession, error) {
+	var page wire.DaemonSessionsPage
+	if err := d.reach(ctx, machine, listWait, http.MethodGet, "/v1/sessions?schema=3", nil, &page); err != nil {
+		return nil, err
+	}
+	for i := range page.Sessions {
+		page.Sessions[i].Machine = machine
+	}
+	return page.Sessions, nil
+}
+
+// offline is the text of a machine that does not answer.
+func (d *Desk) offline(machine string, lastSeen *time.Time) string {
+	if lastSeen == nil {
+		return machine + " is offline. It was never seen."
+	}
+	n := max(d.o.Now().Sub(*lastSeen), 0)
+	ago := fmt.Sprintf("%dd", int(n.Hours()/24))
+	switch {
+	case n < time.Minute:
+		ago = fmt.Sprintf("%ds", int(n.Seconds()))
+	case n < time.Hour:
+		ago = fmt.Sprintf("%dm", int(n.Minutes()))
+	case n < 24*time.Hour:
+		ago = fmt.Sprintf("%dh", int(n.Hours()))
+	}
+	return fmt.Sprintf("%s is offline. Last seen %s ago.", machine, ago)
+}
+
+// Session gives the session of the item key, on any machine of the group. It looks at the start keys of the item (Work,
+// runbook step, Plan), then at the link of the item, then at the only live session in its folder. The first of these
+// with a live session wins, else the first with an ended one.
+func (d *Desk) Session(ctx context.Context, key string) (wire.DaemonSession, bool, error) {
+	var none wire.DaemonSession
+	key = strings.ToUpper(strings.TrimSpace(key))
+	all := d.All(ctx)
+	var list []wire.DaemonSession
+	for _, m := range all {
+		list = append(list, m.Sessions...)
+	}
+	link, _, err := d.o.Links.Get(key)
+	if err != nil {
+		return none, false, err
+	}
+	var steps []string
+	var ended wire.DaemonSession
+	for _, match := range []func(wire.DaemonSession) bool{
+		func(s wire.DaemonSession) bool { return s.Key == "work:"+key },
+		func(s wire.DaemonSession) bool { return slices.Contains(steps, s.ID) },
+		func(s wire.DaemonSession) bool { return slices.Contains(ticket.PlanItems(s), key) },
+		func(s wire.DaemonSession) bool { return link.Pane != "" && s.ID == link.Pane },
+	} {
+		s, ok := newest(list, match)
+		if ok && ticket.Live(s) {
+			return s, true, nil
+		}
+		if ok && ended.ID == "" {
+			ended = s
+		}
+		// The runs are read only when no Work session is live.
+		if steps == nil {
+			steps = d.stepSessions(ctx, key, all)
+		}
+	}
+	if b, ok := d.o.Bindings.Get(key); ok && b.Mode != wire.WorktreeParent {
+		var in []wire.DaemonSession
+		for _, s := range list {
+			if ticket.Live(s) && strings.EqualFold(s.Machine, b.Machine) && inside(s.Cwd, b.Dir()) {
+				in = append(in, s)
+			}
+		}
+		if len(in) == 1 {
+			return in[0], true, nil
+		}
+	}
+	if ended.ID != "" {
+		return ended, true, nil
+	}
+	// The session can be on a machine that does not answer.
+	for _, m := range all {
+		if m.Offline && (m.Machine == d.Machine() || m.Machine == link.Workspace.Account.ID) {
+			return none, false, errors.New(d.offline(m.Machine, m.LastSeen))
+		}
+	}
+	return none, false, nil
+}
+
+// newest gives the last updated match. A live session is before an ended one.
+func newest(list []wire.DaemonSession, match func(wire.DaemonSession) bool) (wire.DaemonSession, bool) {
+	var best wire.DaemonSession
+	found := false
+	for _, s := range list {
+		if !match(s) {
+			continue
+		}
+		live, was := ticket.Live(s), ticket.Live(best)
+		if !found || (live && !was) || (live == was && s.UpdatedAt.After(best.UpdatedAt)) {
+			best, found = s, true
+		}
+	}
+	return best, found
+}
+
+// stepSessions gives the ids of the sessions of the runbook runs of key, from each machine that has a step session.
+func (d *Desk) stepSessions(ctx context.Context, key string, all []MachineSessions) []string {
+	ids := []string{}
+	for _, m := range all {
+		if !slices.ContainsFunc(m.Sessions, func(s wire.DaemonSession) bool { return strings.HasPrefix(s.Key, "runbook:") }) {
+			continue
+		}
+		var runs []wire.RunbookRun
+		if err := d.Call(ctx, m.Machine, http.MethodGet, "/v1/runbook-runs?item="+url.QueryEscape(key), nil, &runs); err != nil {
+			continue
+		}
+		for _, run := range runs {
+			for _, st := range run.Steps {
+				if st.DaemonSession != "" {
+					ids = append(ids, st.DaemonSession)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+func inside(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// KeyOf gives the item key of a session, or "": of its start key, its link, its bound folder, else its group folder.
+func (d *Desk) KeyOf(s wire.DaemonSession) string {
+	if k, ok := ticket.ItemOf(wire.DaemonSession{Key: s.Key}); ok {
+		return k
+	}
+	if links, err := d.o.Links.All(); err == nil {
+		for key, l := range links {
+			if l.Pane != "" && l.Pane == s.ID {
+				return key
+			}
+		}
+	}
+	best, dir := "", ""
+	for _, b := range d.o.Bindings.All() {
+		if b.Mode != wire.WorktreeParent && strings.EqualFold(b.Machine, s.Machine) && inside(s.Cwd, b.Dir()) && len(b.Dir()) > len(dir) {
+			best, dir = b.Key, b.Dir()
+		}
+	}
+	if best != "" {
+		return best
+	}
+	s.Key = ""
+	name, _ := ticket.ItemOf(s)
+	key, _ := ticket.NormalKey(name)
+	return key
+}
+
+// Send types text into the session of the item and presses Return.
+func (d *Desk) Send(ctx context.Context, key, text string) error {
+	if text == "" {
+		return action.NotAllowed("The text is empty.")
+	}
+	s, err := d.of(ctx, key)
+	if err != nil {
+		return err
+	}
+	_, err = d.Order(ctx, s.Machine, wire.SendPayload{Session: s.Ref(), Text: text}, sendWait)
+	return err
+}
+
+// of is Session for a call that needs one.
+func (d *Desk) of(ctx context.Context, key string) (wire.DaemonSession, error) {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if key == "" {
+		return wire.DaemonSession{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+	}
+	s, ok, err := d.Session(ctx, key)
+	if err == nil && !ok {
+		err = action.NotAllowed("%s has no session.", key)
+	}
+	return s, err
+}
+
+// talk are the actions on the sessions that run.
+func (d *Desk) talk() []action.Spec {
+	need := func(name, help string) action.Arg {
+		return action.Arg{Name: name, Type: action.String, Help: help, Required: true}
+	}
+	lines := func(help string) action.Arg { return action.Arg{Name: "lines", Type: action.Int, Help: help} }
+	key := need("key", "The item key, for example OVERSIRE-12.")
+	machine := need("machine", "The machine name.")
+	session := need("session", "The session id from machine.sessions.")
+	return []action.Spec{
+		{ID: "session.send", Title: "Send to session", Kind: action.Outward, Command: "session send", HumanOnly: true, Run: d.send,
+			Help: "Types the text into the agent terminal of the item and presses Return.",
+			Args: []action.Arg{key, need("text", "The text.")}},
+		{ID: "session.history", Title: "Session history", Kind: action.Read, Command: "session history", Run: d.history,
+			Help: "Reads the turns of the agent session of the item: the first prompt, earlier turns and the last turn.",
+			Args: []action.Arg{key}},
+		{ID: "session.tail", Title: "Session screen", Kind: action.Read, Command: "session tail", Run: d.tail,
+			Help: "Reads the last lines of the agent terminal of the item.",
+			Args: []action.Arg{key, lines("The number of lines, at most 200. Default 40.")}},
+		{ID: "session.list", Title: "Sessions", Kind: action.Read, Command: "session ls", Run: d.list,
+			Help: "Lists the agent sessions of each machine of the group. Returns {sessions}, each with the item key when " +
+				"OverSire knows it."},
+		{ID: "session.reveal", Title: "Show terminal", Kind: action.Change, Command: "session reveal", Run: d.reveal,
+			Help: "Shows the agent terminal of the item in Orca. Only on the machine of the session.",
+			Args: []action.Arg{arg("key", key.Help), arg("card", "An Orca card id, in place of a key.")}},
+		{ID: "session.read", Title: "Read session", Kind: action.Read, Command: "machine read", Run: d.read,
+			Help: "Reads an agent session on a machine of the group: its state, prompt, last message and the last screen lines.",
+			Args: []action.Arg{machine, session, lines("Screen lines, at most 200. Default 40.")}},
+		{ID: "session.ask", Title: "Ask session", Kind: action.Outward, Command: "machine ask", HumanOnly: true, Run: d.ask,
+			Help: "Types the text into an agent session on a machine of the group and waits for the reply. With `readOnly` " +
+				"(default), the agent gets the rule to answer only and change no files.",
+			Args: []action.Arg{machine, session, need("text", "The question."),
+				{Name: "timeoutSec", Type: action.Int, Help: "10 to 600. Default 180."},
+				{Name: "readOnly", Type: action.Bool, Help: "Default true."}}},
+		{ID: "machine.sessions", Title: "Machine sessions", Kind: action.Read, Command: "machine sessions", Run: d.machineSessions,
+			Help: "Lists the agent sessions on a machine of the group: id, agent, repo, branch, state and the last message.",
+			Args: []action.Arg{machine}},
+		{ID: "order.start", Title: "Start on machine", Kind: action.Outward, Command: "machine start", HumanOnly: true, Run: d.startOn,
+			Help: "Starts an agent session for the item on another machine of the group. `repo` is the repo path on that machine.",
+			Args: []action.Arg{machine, key, need("repo", "The repo path on the machine."),
+				arg("agent", "The agent name. Empty: the project default."), arg("prompt", "Empty: the project prompt of the item.")}},
+		{ID: "order.get", Title: "Order state", Kind: action.Read, Command: "machine order", Run: d.order,
+			Help: "Reads the state and the result of a work order on a machine of the group.",
+			Args: []action.Arg{machine, need("id", "The order id.")}},
+		{ID: "question.answerRemote", Title: "Answer on machine", Kind: action.Change, Command: "question answer", Run: d.answerOn,
+			Help: "Answers an agent question on a machine of the group. `answers` maps each question item id to an option label, " +
+				"a list of labels, or text.",
+			Args: []action.Arg{machine, need("id", "The question id."),
+				{Name: "answers", Type: action.Object, Help: "Item id → label, labels or text.", Required: true},
+				arg("note", "A note for the agent.")}},
+	}
+}
+
+func (d *Desk) send(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Key, Text string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	if err := d.Send(ctx, in.Key, in.Text); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "Sent to the session of " + strings.ToUpper(strings.TrimSpace(in.Key)) + "."}, nil
+}
+
+func (d *Desk) history(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Key string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := d.of(ctx, in.Key)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	res, err := d.Order(ctx, s.Machine, wire.HistoryPayload{Session: s.Ref()}, sendWait)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if res.Digest == nil {
+		return action.Answer{}, fmt.Errorf("%s gave no history.", s.Machine)
+	}
+	return action.Answer{Summary: fmt.Sprintf("%d turns.", res.Digest.Turns), Data: res.Digest}, nil
+}
+
+// screen reads the last lines of s: 40 with no number, at most 200.
+func (d *Desk) screen(ctx context.Context, s wire.DaemonSession, lines *int) ([]string, error) {
+	n := 40
+	if lines != nil {
+		n = min(max(*lines, 1), 200)
+	}
+	res, err := d.Order(ctx, s.Machine, wire.ReadPayload{Session: s.Ref(), Lines: n}, sendWait)
+	if err != nil {
+		return nil, err
+	}
+	return res.Lines, nil
+}
+
+func (d *Desk) tail(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Key   string
+		Lines *int
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	s, err := d.of(ctx, in.Key)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	lines, err := d.screen(ctx, s, in.Lines)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: cmp.Or(strings.Join(lines, "\n"), "The screen is empty.")}, nil
+}
+
+type sessionRow struct {
+	Machine   string    `json:"machine"`
+	Key       string    `json:"key,omitempty"`
+	Local     bool      `json:"local"` // on the machine of the caller
+	Agent     string    `json:"agent"`
+	State     string    `json:"state"`
+	Since     time.Time `json:"since"`
+	Repo      string    `json:"repo,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	Workspace string    `json:"workspace,omitempty"`
+	Message   string    `json:"message,omitempty"`
+}
+
+func (d *Desk) list(ctx context.Context, c action.Call) (action.Answer, error) {
+	rows := []sessionRow{}
+	for _, m := range d.All(ctx) {
+		for _, s := range m.Sessions {
+			state := string(s.State)
+			if s.Reason == wire.ReasonQuestion {
+				state = "needsInput"
+			}
+			message := strings.TrimSpace(s.LastMessage)
+			if r := []rune(message); len(r) > 300 {
+				message = string(r[:300]) + "…"
+			}
+			rows = append(rows, sessionRow{Machine: m.Machine, Key: d.KeyOf(s), Local: m.Machine == c.Who.Machine, Agent: s.Harness,
+				State: state, Since: s.StateSince, Repo: s.Repo, Branch: s.Branch, Workspace: s.Workspace, Message: message})
+		}
+	}
+	return action.Answer{Summary: count(len(rows), "session"), Data: map[string]any{"sessions": rows}}, nil
+}
+
+func count(n int, word string) string {
+	if n != 1 {
+		word += "s"
+	}
+	return fmt.Sprintf("%d %s.", n, word)
+}
+
+// reveal shows a terminal in Orca. Only the user at the machine of the session sees it.
+func (d *Desk) reveal(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Key, Card string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	self := d.o.Group.Self().Machine
+	var ref wire.SessionRef
+	var what, done, at string
+	if in.Card != "" {
+		what, done, at = "worktree", "Orca shows the worktree.", self
+		var page wire.DaemonWorkspacesPage
+		if err := d.Call(ctx, self, http.MethodGet, "/v1/workspaces", nil, &page); err != nil {
+			return action.Answer{}, err
+		}
+		for _, w := range page.Workspaces {
+			i := slices.IndexFunc(w.Terminals, func(t wire.DaemonTerminal) bool { return !t.Orphaned })
+			if w.ID == in.Card && i >= 0 {
+				ref = wire.SessionRef{Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: w.Runtime, ID: "local"}, ID: w.ID}, ID: w.Terminals[i].ID}
+			}
+		}
+		// A card that is not here is a card of the sessions machine.
+		if ref.ID == "" {
+			at = d.Machine()
+		}
+	} else {
+		s, ok, err := d.Session(ctx, in.Key)
+		if err != nil {
+			return action.Answer{}, err
+		}
+		if !ok {
+			return action.Answer{}, action.NotAllowed("Give the key of an item with a session.")
+		}
+		what, done, at = "terminal", "Orca shows the terminal of "+strings.ToUpper(strings.TrimSpace(in.Key))+".", s.Machine
+		ref = s.Ref()
+		ref.ID = cmp.Or(s.Terminal, ref.ID)
+	}
+	elsewhere := fmt.Errorf("Orca cannot show the %s: it runs on %s.", what, at)
+	if at != self || c.Who.Machine != self {
+		return action.Answer{}, elsewhere
+	}
+	if ref.ID == "" {
+		return action.Answer{}, errors.New("Orca cannot show the worktree: The worktree has no live terminal.")
+	}
+	err := d.reach(ctx, self, sendWait, http.MethodPost, "/v1/reveal", ref, nil)
+	if remote, ok := errors.AsType[*group.RemoteError](err); ok && remote.Code == http.StatusNotImplemented {
+		return action.Answer{}, elsewhere // this machine has no screen for the runtime
+	}
+	if err != nil {
+		return action.Answer{}, fmt.Errorf("Orca cannot show the %s: %w", what, err)
+	}
+	return action.Answer{Summary: done}, nil
+}
+
+// onMachine runs an action on the machine name. A machine that is offline or unknown gives an answer, not an error.
+func (d *Desk) onMachine(title, name string, run func(machine string) (action.Answer, error)) (action.Answer, error) {
+	gone := func(why string) (action.Answer, error) {
+		return action.Answer{Summary: why, Data: map[string]any{"offline": true}}, nil
+	}
+	m, ok := d.member(name)
+	if !ok {
+		return gone(name + " is not in the group.")
+	}
+	a, err := run(m.Machine)
+	switch {
+	case errors.Is(err, group.ErrOffline) || errors.Is(err, errNoDaemon):
+		return gone(d.offline(m.Machine, m.LastSeen))
+	case err != nil && !action.Refused(err):
+		err = fmt.Errorf("%s on %s: %w", title, m.Machine, err)
+	}
+	return a, err
+}
+
+func (d *Desk) machineSessions(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Machine string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	return d.onMachine("Machine sessions", in.Machine, func(m string) (action.Answer, error) {
+		list, err := d.sessionsOf(ctx, m)
+		if list == nil {
+			list = []wire.DaemonSession{}
+		}
+		return action.Answer{Summary: count(len(list), "session"), Data: list}, err
+	})
+}
+
+func (d *Desk) read(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Machine, Session string
+		Lines            *int
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	return d.onMachine("Read session", in.Machine, func(m string) (action.Answer, error) {
+		var s wire.DaemonSession
+		if err := d.reach(ctx, m, callWait, http.MethodGet, "/v1/sessions/"+url.PathEscape(in.Session)+"?schema=3", nil, &s); err != nil {
+			return action.Answer{}, err
+		}
+		s.Machine = m
+		data := map[string]any{"session": s}
+		if s.Workspace != "" {
+			// A screen that cannot be read does not stop the read of the session.
+			if lines, err := d.screen(ctx, s, in.Lines); err == nil {
+				data["screen"] = lines
+			}
+		}
+		return action.Answer{Summary: fmt.Sprintf("%s on %s: %s. %s", s.Harness, m, s.State, s.LastMessage), Data: data}, nil
+	})
+}
+
+func (d *Desk) ask(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Machine, Session, Text string
+		TimeoutSec             int
+		ReadOnly               *bool
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	if in.Text == "" {
+		return action.Answer{}, action.NotAllowed("The text is empty.")
+	}
+	a := wire.SessionAsk{Text: in.Text, ReadOnly: in.ReadOnly, TimeoutSec: min(max(cmp.Or(in.TimeoutSec, wire.DefaultAskTimeout), 10), wire.MaxAskTimeout)}
+	return d.onMachine("Ask session", in.Machine, func(m string) (action.Answer, error) {
+		var r wire.SessionAskReply
+		err := d.reach(ctx, m, a.Timeout()+30*time.Second, http.MethodPost, "/v1/sessions/"+url.PathEscape(in.Session)+"/ask", a, &r)
+		if remote, ok := errors.AsType[*group.RemoteError](err); ok && json.Unmarshal(remote.Body, &r) == nil && r.Message != "" {
+			why := r.Message
+			if r.ScreenTail != "" {
+				why += "\nScreen:\n" + r.ScreenTail
+			}
+			err = errors.New(why)
+		}
+		if err != nil {
+			return action.Answer{}, err
+		}
+		return action.Answer{Summary: cmp.Or(r.Reply, "The turn ended with no reply."), Data: r}, nil
+	})
+}
+
+// startOn gives a start to the machine and does not wait for it: order.get reads it.
+func (d *Desk) startOn(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Machine, Key, Repo, Agent, Prompt string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	return d.onMachine("Start on machine", in.Machine, func(m string) (action.Answer, error) {
+		if in.Repo == "" {
+			return action.Answer{}, action.NotAllowed("Give the repo path on %s.", m)
+		}
+		it, err := d.o.Board.Item(in.Key)
+		if err != nil {
+			return action.Answer{}, action.NotAllowed("No loaded item %s.", in.Key)
+		}
+		key, ref := it.Item.Key, it.Ref()
+		set := d.o.Settings.Now()
+		project := set.Project(it.Project.Summary.Identifier)
+		standard := cmp.Or(project.Agent, set.Projects.Runtime.Agent)
+		name := cmp.Or(in.Agent, standard)
+		agent, err := d.agentOn(m, name, it.Project, Vars{Name: key, Key: key, Title: it.Item.Title})
+		if err != nil {
+			return action.Answer{}, action.NotAllowed("%s", err)
+		}
+		if name == standard && project.AgentModel != "" {
+			agent.Model = project.AgentModel
+		}
+		agent.Command = "" // the daemon of m makes its own command
+		req := wire.LaunchRequest{Repo: in.Repo, Item: &ref, Prompt: cmp.Or(in.Prompt,
+			workPrompt(cmp.Or(project.Prompt, set.Projects.Runtime.Prompt), it.Item, ".wt/"+strings.ToLower(key)))}
+		agent.Apply(&req)
+		id, now := "wo-"+wire.RandomHex(8), d.o.Now().UTC()
+		o := wire.WorkOrder{ID: id, Runner: m, Runtime: wire.RuntimeOversire, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(startWait),
+			State: wire.StateQueued, Payload: req}
+		if err := d.reach(ctx, m, callWait, http.MethodPost, "/v1/orders", o, nil); err != nil {
+			return action.Answer{}, err
+		}
+		return action.Answer{Summary: fmt.Sprintf("Order %s starts %s on %s. Read it with order.get.", id, key, m),
+			Data: map[string]any{"id": id}}, nil
+	})
+}
+
+func (d *Desk) order(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Machine, ID string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	return d.onMachine("Order state", in.Machine, func(m string) (action.Answer, error) {
+		var st orders.OrderState
+		if err := d.reach(ctx, m, callWait, http.MethodGet, "/v1/orders/"+url.PathEscape(in.ID), nil, &st); err != nil {
+			return action.Answer{}, err
+		}
+		summary := fmt.Sprintf("The order is %s.", st.State)
+		if st.Result != nil && st.Result.Error != "" {
+			summary += " " + st.Result.Error
+		}
+		return action.Answer{Summary: summary, Data: st}, nil
+	})
+}
+
+func (d *Desk) answerOn(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Machine, ID, Note string
+		Answers           map[string]any
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	a := wire.QuestionAnswer{ID: in.ID, Note: in.Note}
+	for id, v := range in.Answers {
+		item := wire.QuestionAnswerItem{ID: id, Choices: []string{}}
+		switch v := v.(type) {
+		case string:
+			item.Other = v
+		case []any:
+			for _, x := range v {
+				if label, ok := x.(string); ok {
+					item.Choices = append(item.Choices, label)
+				}
+			}
+		}
+		a.Items = append(a.Items, item)
+	}
+	if len(a.Items) == 0 {
+		return action.Answer{}, action.NotAllowed("Give the answers.")
+	}
+	slices.SortFunc(a.Items, func(x, y wire.QuestionAnswerItem) int { return strings.Compare(x.ID, y.ID) })
+	return d.onMachine("Answer on machine", in.Machine, func(m string) (action.Answer, error) {
+		var res wire.DaemonAnswerResult
+		err := d.reach(ctx, m, sendWait, http.MethodPost, "/v1/questions/"+url.PathEscape(in.ID)+"/answer", a, &res)
+		if remote, ok := errors.AsType[*group.RemoteError](err); ok && json.Unmarshal(remote.Body, &res) == nil && res.Message != "" {
+			err = errors.New(res.Message)
+		}
+		if err != nil {
+			return action.Answer{}, err
+		}
+		return action.Answer{Summary: "The answer is sent.", Data: res}, nil
+	})
+}

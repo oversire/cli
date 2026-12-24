@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,9 +44,6 @@ var (
 // no app does not send them to home.
 var ThisMac = map[string]bool{
 	"app.loginItem": true, "app.setLoginItem": true,
-	"cloud.login": true, "cloud.logout": true, "cloud.setEnabled": true,
-	"vendorAccount.add": true, "vendorAccount.remove": true,
-	"vendor.install": true, "vendor.remove": true,
 }
 
 // Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse
@@ -61,7 +59,7 @@ type HomeCaller interface {
 	Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error)
 }
 
-// LocalCaller answers a call in the daemon (vendors.Calls). handled false: the call goes to the app.
+// LocalCaller answers a call in the daemon (action.Book, vendors.Desk). handled false: the call goes to the app.
 // err is the error of ctx: the time ended or the caller left.
 type LocalCaller interface {
 	Take(ctx context.Context, c wire.AppCall) (res wire.AppCallResult, handled bool, err error)
@@ -75,6 +73,8 @@ type Relay struct {
 	Opener Opener
 	// Home gets the calls that no app on this Mac can run. Nil: no forward.
 	Home HomeCaller
+	// Hint tells why no app can run the call, or "". Nil: no hint.
+	Hint func() string
 
 	notify func(loopbackOnly bool, msg any) int
 	hasApp func() bool
@@ -95,20 +95,15 @@ func New(notify func(loopbackOnly bool, msg any) int, hasApp func() bool, wait t
 
 // Do gives the call a new id, sends it to the app and waits for its result. The wait starts after an open.
 // The end of the wait gives context.DeadlineExceeded. An error of the Opener must not wrap it.
-// Local comes first, with a wait of its own. Else an app on this Mac comes first. The call goes to home only when the open answers that no app is here, and
-// the call has no client.
+// Local comes first, with a wait of its own, and again after an open. Else an app on this Mac comes first. The call
+// goes to home only when the open answers that no app is here, and the call has no client.
 func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error) {
 	c.ID = newID()
 	if len(c.Args) == 0 {
 		c.Args = json.RawMessage("{}")
 	}
-	if r.Local != nil {
-		localCtx, cancel := context.WithTimeout(ctx, r.wait)
-		res, handled, err := r.Local.Take(localCtx, c)
-		cancel()
-		if handled || err != nil {
-			return res, err
-		}
+	if res, handled, err := r.takeLocal(ctx, c); handled || err != nil {
+		return res, err
 	}
 	if !r.hasApp() {
 		err := ErrNoApp
@@ -121,6 +116,10 @@ func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, err
 				return r.Home.Do(ctx, c)
 			}
 			return wire.AppCallResult{}, err
+		}
+		// The open app can give its state to the daemon.
+		if res, handled, err := r.takeLocal(ctx, c); handled || err != nil {
+			return res, err
 		}
 	}
 	ch := make(chan wire.AppCallResult, 1)
@@ -145,6 +144,22 @@ func (r *Relay) Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, err
 		r.Log.Warn("app call: no result", "id", c.ID, "action", c.Action, "change", Action{Name: c.Action, Args: c.Args}.Changes(), "err", ctx.Err())
 		return wire.AppCallResult{}, ctx.Err()
 	}
+}
+
+// takeLocal asks Local. A machine that is not home waits longer, because home can open its app first.
+func (r *Relay) takeLocal(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
+	if r.Local == nil {
+		return wire.AppCallResult{}, false, nil
+	}
+	wait := r.wait
+	if r.Home != nil {
+		if _, away := r.Home.Home(); away {
+			wait = HomeWait
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	return r.Local.Take(ctx, c)
 }
 
 // toHome tells that the call goes to the home daemon, and names it. The open error must say that no app is on
@@ -218,8 +233,12 @@ func (r *Relay) serveCall(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case errors.As(err, &homeErr):
 		server.WriteError(w, homeErr.Status, homeErr.Text)
-	case errors.Is(err, ErrNoApp), errors.Is(err, ErrNotOnMac), errors.Is(err, ErrBusy):
-		server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, ErrNoApp), errors.Is(err, ErrNotOnMac):
+		text := err.Error()
+		if r.Hint != nil {
+			text = strings.TrimSpace(text + " " + r.Hint())
+		}
+		server.WriteError(w, http.StatusServiceUnavailable, text)
 	case errors.Is(err, context.DeadlineExceeded):
 		server.WriteError(w, http.StatusGatewayTimeout, Action{Name: c.Action, Args: c.Args}.TimeoutMessage("The app"))
 	case err != nil:

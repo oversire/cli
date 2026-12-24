@@ -36,10 +36,11 @@ var Synced = []string{
 	"queue-lanes", "queue-triggers", "ignored-failures", "pins", "snoozes", "notes", "agent-links", "memory", "jobs", "suggestions",
 	"item-areas", "work-orders", "billing", "runners", "runner-sessions", "planner-settings", "area-catalog", "area-claims",
 	"area-candidates", "changed-paths", "ai-outputs", "agents", "agent-accounts", "rate-cards", "agent-prices", "worktree-bindings",
-	"queue-autopilot", "queue-autopilot-items", "queue-autopilot-global",
+	"queue-autopilot", "queue-autopilot-items", "queue-autopilot-global", "queue-lane-state", "read-marks",
 }
 
-// HubOnly are the synced collections that only the cloud hub writes. A daemon refuses them.
+// HubOnly are the synced collections that only the cloud hub writes. A daemon refuses a write of a client. The cloud
+// sync and a move of the home bring them.
 var HubOnly = []string{"billing", "work-orders", "runners", "runner-sessions", "area-claims"}
 
 // DecodeOps reads the body of POST /v1/store/ops. A bad op rejects the whole batch.
@@ -56,7 +57,11 @@ func DecodeOps(body []byte) ([]wire.StoreOp, error) {
 		if err := wire.Decode(raw, &op); err != nil {
 			return nil, fmt.Errorf("ops[%d]: %v", i, err)
 		}
-		if err := check(op, fmt.Sprintf("ops[%d]", i)); err != nil {
+		path := fmt.Sprintf("ops[%d]", i)
+		if err := check(op, path); err != nil {
+			return nil, err
+		}
+		if err := hubWrites(op, path); err != nil {
 			return nil, err
 		}
 		ops = append(ops, op)
@@ -83,8 +88,6 @@ func check(op wire.StoreOp, path string) error {
 		return fmt.Errorf("unknown store schema %d", op.Schema)
 	case !slices.Contains(Synced, op.Collection):
 		return fmt.Errorf("%s: %s does not sync", path, op.Collection)
-	case slices.Contains(HubOnly, op.Collection):
-		return fmt.Errorf("%s: only the hub writes %s", path, op.Collection)
 	}
 	if op.Record == nil {
 		if op.Op == wire.StorePut {
@@ -113,6 +116,14 @@ func check(op wire.StoreOp, path string) error {
 	return nil
 }
 
+// hubWrites refuses a write of this daemon or of a client to a collection of HubOnly.
+func hubWrites(op wire.StoreOp, path string) error {
+	if slices.Contains(HubOnly, op.Collection) {
+		return fmt.Errorf("%s: only the hub writes %s", path, op.Collection)
+	}
+	return nil
+}
+
 // utf16Len is the length of the compact JSON in UTF-16 units, like JSON.stringify(record).length.
 func utf16Len(raw json.RawMessage) int {
 	var b bytes.Buffer
@@ -131,7 +142,7 @@ type OpLog struct {
 	db      *sql.DB
 	clock   func() time.Time
 	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
-	onApply func(accepted []wire.StoreOp)
+	onApply func(accepted []wire.StoreOp, head int)
 }
 
 // Open opens or makes the op log at path (<data>/store.db).
@@ -165,8 +176,8 @@ func Open(path string, clock func() time.Time) (*OpLog, error) {
 // Close closes the database.
 func (l *OpLog) Close() error { return l.db.Close() }
 
-// OnApply calls fn with the accepted ops after each Apply, outside the lock of the log.
-func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp)) {
+// OnApply calls fn with the accepted ops and the head after each Apply that accepts an op, outside the lock of the log.
+func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp, head int)) {
 	l.mu.Lock()
 	l.onApply = fn
 	l.mu.Unlock()
@@ -180,16 +191,13 @@ func (l *OpLog) Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
 	fn := l.onApply
 	l.mu.Unlock()
 	if err == nil && fn != nil && len(res.Accepted) > 0 {
-		fn(res.Accepted)
+		fn(res.Accepted, res.Head)
 	}
 	return res, err
 }
 
-// CheckOp applies the rules of the contract and of the store to one op that the daemon makes.
-func CheckOp(op wire.StoreOp) error { return check(op, "op") }
-
-// NextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
-func (l *OpLog) NextHLC(collection, id, device string) (string, error) {
+// nextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
+func (l *OpLog) nextHLC(collection, id, device string) (string, error) {
 	var cur string
 	err := l.db.QueryRow("SELECT hlc FROM records WHERE collection = ? AND id = ?", collection, id).Scan(&cur)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -313,6 +321,8 @@ func (l *OpLog) Pull(after, limit int) (wire.StorePull, error) {
 		return wire.StorePull{}, err
 	}
 	reset := after > 0 && after < pruned
+	// Before the query: a write between the two comes again in the next pull, and is never lost.
+	head := l.Head()
 	var rows *sql.Rows
 	const cols = "SELECT seq, collection, id, hlc, device, op, record, schema FROM records"
 	if reset {
@@ -344,7 +354,7 @@ func (l *OpLog) Pull(after, limit int) (wire.StorePull, error) {
 	if more {
 		return wire.StorePull{Ops: ops[:limit], Cursor: seqs[limit-1], More: true}, nil
 	}
-	return wire.StorePull{Ops: ops, Cursor: max(after, l.Head()), Reset: reset}, nil
+	return wire.StorePull{Ops: ops, Cursor: max(after, head), Reset: reset}, nil
 }
 
 // Prune drops tombstones and log rows older than TombstoneTTL.

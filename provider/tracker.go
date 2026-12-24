@@ -27,12 +27,20 @@ type MemberLister interface {
 	Members(ctx context.Context) ([]wire.PersonDetail, error)
 }
 
+// SelfAssigner adds the user of the token to the assignees of an item and keeps the others. It writes nothing when the
+// user is one. It has no capability.
+type SelfAssigner interface {
+	AssignMe(ctx context.Context, i wire.ItemRef) error
+}
+
 type IntakeTriager interface {
 	// Intake: no statuses means pending.
 	Intake(ctx context.Context, p wire.ProjectRef, statuses ...IntakeStatus) ([]IntakeItem, error)
 	IntakeDetail(ctx context.Context, p wire.ProjectRef, i IntakeItem) (IntakeDetail, error)
 	// IntakeDetails: work item id → detail of each pending item, in one listing. It can leave out an item.
 	IntakeDetails(ctx context.Context, p wire.ProjectRef) (map[string]IntakeDetail, error)
+	// IntakeNumbers: work item id → the number of its key, for all statuses, in one listing.
+	IntakeNumbers(ctx context.Context, p wire.ProjectRef) (map[string]int, error)
 	IntakeURL(p wire.ProjectRef) string
 	Triage(ctx context.Context, p wire.ProjectRef, i IntakeItem, a IntakeAction) error // release 2
 }
@@ -69,6 +77,11 @@ type LabelManager interface {
 type LinkManager interface {
 	Links(ctx context.Context, i wire.ItemRef) ([]string, error)
 	AddLink(ctx context.Context, i wire.ItemRef, url, title string) error // release 2
+}
+
+// BlockWriter keeps one marked part at the end of the body of an item. The rest of the body stays byte for byte.
+type BlockWriter interface {
+	SetBlock(ctx context.Context, i wire.ItemRef, markdown string) (changed bool, err error)
 }
 
 type RelationManager interface {

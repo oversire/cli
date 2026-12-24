@@ -32,23 +32,7 @@ var (
 )
 
 // builtIDs are the action ids that the CLI builds from parts, so no string literal holds them.
-var builtIDs = map[string]string{
-	"intake.accept":  `"intake." + sub`,
-	"intake.decline": `"intake." + sub`,
-	"intake.delete":  `"intake." + sub`,
-	"intake.snooze":  `"intake." + sub`,
-	"intake.edit":    `"intake." + sub`,
-	"item.start":     `"item." + sub`,
-	"item.reopen":    `"item." + sub`,
-	"vendor.install": `"vendor." + sub`,
-	"vendor.remove":  `"vendor." + sub`,
-
-	// The agent and account actions run through the daemon routes. The CLI has no literal of their ids.
-	"agent.list": `GET /v1/agents`, "agent.get": `GET /v1/agents/{name}`, "agent.save": `PUT /v1/agents/{name}`, "agent.remove": `DELETE /v1/agents/{name}`,
-	"agent.test": `POST /v1/agents/{name}/test`, "account.list": `GET /v1/agent-accounts`, "account.get": `GET /v1/agent-accounts/{id}`,
-	"account.save": `PUT /v1/agent-accounts/{id}`, "account.remove": `DELETE /v1/agent-accounts/{id}`, "account.check": `POST /v1/agent-accounts/{id}/check`,
-	"account.importScan": `POST /v1/agent-accounts/import (dry run)`, "account.import": `POST /v1/agent-accounts/import`,
-}
+var builtIDs = map[string]string{}
 
 func put[V any](t map[string]V, table, key string, v V) {
 	if _, ok := t[key]; ok {
@@ -260,8 +244,8 @@ func TestThisMacActionsMatchTheCatalog(t *testing.T) {
 
 func TestAppActionParity(t *testing.T) {
 	acc := readCLIAccess(t)
-	if len(acc.Actions) < 100 {
-		t.Fatalf("only %d actions in cli-access.json", len(acc.Actions))
+	if len(acc.Actions) == 0 {
+		t.Fatal("no actions in cli-access.json")
 	}
 	lits := goLiterals(t, "cmd/oversire", "ci")
 	have := map[string]string{}

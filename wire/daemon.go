@@ -325,7 +325,11 @@ type DaemonInfo struct {
 	Listen    DaemonListen   `json:"listen"`
 	Alerts    *DaemonAlerts  `json:"alerts,omitempty"`
 	Arbor     *ArborInfo     `json:"arbor,omitempty"`
+	OS        string         `json:"os,omitempty"` // GOOS
 }
+
+// NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
+const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
 
 // Values of DaemonInfo.Features. Open set.
 const (
@@ -364,6 +368,20 @@ const (
 	FeatureVendorData       = "vendor-data"        // the daemon can read the vendors: GET /v1/vendor-data and reads=daemon
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir
+	FeatureActions          = "actions"            // the /v1/actions routes: the table of actions
+)
+
+// StateOwner is the answer of GET /v1/state-owner: who has the state of the automatic work.
+type StateOwner struct {
+	Owner string `json:"owner"`
+	Text  string `json:"text,omitempty"`
+}
+
+// Values of StateOwner.Owner.
+const (
+	OwnerDaemon = "daemon"
+	OwnerApp    = "app"
+	OwnerNone   = "none"
 )
 
 // ResumeRequest is the body of POST /v1/sessions/{id}/resume. At absent: now.
@@ -582,6 +600,22 @@ type DaemonQuestion struct {
 // DaemonQuestionsPage is the answer of GET /v1/questions.
 type DaemonQuestionsPage struct {
 	Questions []DaemonQuestion `json:"questions"`
+}
+
+// States of a QuestionView.
+const (
+	QuestionOpen     = "open"
+	QuestionSending  = "sending"
+	QuestionAnswered = "answered"
+	QuestionRaced    = "raced" // our answer came after another one
+	QuestionGone     = "gone"  // the session ended with no answer
+)
+
+// QuestionView is a row of GET /v1/questions?all=1.
+type QuestionView struct {
+	DaemonQuestion
+	State     string `json:"state"`
+	Dismissed bool   `json:"dismissed"`
 }
 
 // AnswerOutcome is the result of an answer.

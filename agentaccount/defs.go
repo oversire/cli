@@ -47,14 +47,6 @@ var providerURLs = map[wire.AgentProvider]string{
 // linksTTL is how long Defs keeps the links of the observed accounts.
 const linksTTL = 2 * time.Second
 
-// Records is the home store (*store.OpLog).
-type Records interface {
-	Record(collection, id string) (json.RawMessage, bool, error)
-	Records(collection string) (map[string]json.RawMessage, error)
-	Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error)
-	NextHLC(collection, id, device string) (string, error)
-}
-
 // SecretKeys lists the keys of the secrets on home (*agentsecret.Store).
 type SecretKeys interface {
 	List() []wire.AgentSecretKey
@@ -72,11 +64,11 @@ type MachineReader interface {
 
 // Defs reads and writes the defined accounts of the home store.
 type Defs struct {
-	store   Records
+	defs    store.Collection[wire.AgentAccountDef]
+	shared  store.Collection[wire.AgentDef] // the shared agents, to read
 	secrets SecretKeys
 	ledger  *Ledger
 	events  Events
-	device  func() string
 	clock   func() time.Time
 
 	prober   AccountProber
@@ -90,11 +82,13 @@ type Defs struct {
 }
 
 // NewDefs makes the reader. device gives the device id of this daemon, the writer of the store ops.
-func NewDefs(store Records, secrets SecretKeys, ledger *Ledger, events Events, device func() string, clock func() time.Time) *Defs {
+func NewDefs(l *store.OpLog, secrets SecretKeys, ledger *Ledger, events Events, device func() string, clock func() time.Time) *Defs {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Defs{store: store, secrets: secrets, ledger: ledger, events: events, device: device, clock: clock, self: func() string { return "" }}
+	return &Defs{defs: store.NewCollection[wire.AgentAccountDef](l, wire.CollectionAgentAccounts, device),
+		shared: store.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), secrets: secrets, ledger: ledger, events: events,
+		clock: clock, self: func() string { return "" }}
 }
 
 // WithChecks sets what Check needs: the reader of secret accounts, the reader of the machines, and the name of this machine.
@@ -105,42 +99,37 @@ func (d *Defs) WithChecks(p AccountProber, m MachineReader, self func() string) 
 
 // Account gives one defined account. ok is false when there is none.
 func (d *Defs) Account(id string) (wire.AgentAccountDef, bool, error) {
-	rec, ok, err := d.store.Record(wire.CollectionAgentAccounts, id)
-	if err != nil || !ok {
-		return wire.AgentAccountDef{}, false, err
-	}
-	var def wire.AgentAccountDef
-	if err := json.Unmarshal(rec, &def); err != nil {
+	def, ok, err := d.defs.Get(id)
+	switch {
+	case err != nil && ok:
 		return wire.AgentAccountDef{}, false, fmt.Errorf("The record of the account %s is not valid.", id)
+	case err != nil || !ok:
+		return wire.AgentAccountDef{}, false, err
 	}
 	return def, true, nil
 }
 
 func (d *Defs) accounts() ([]wire.AgentAccountDef, error) {
-	recs, err := d.store.Records(wire.CollectionAgentAccounts)
+	recs, err := d.defs.All()
 	if err != nil {
 		return nil, err
 	}
 	out := []wire.AgentAccountDef{}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
-		var def wire.AgentAccountDef
-		if json.Unmarshal(recs[id], &def) == nil {
-			out = append(out, def)
-		}
+		out = append(out, recs[id])
 	}
 	return out, nil
 }
 
 func (d *Defs) agents() ([]wire.AgentDef, error) {
-	recs, err := d.store.Records(wire.CollectionAgents)
+	recs, err := d.shared.All()
 	if err != nil {
 		return nil, err
 	}
 	out := []wire.AgentDef{}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
-		var a wire.AgentDef
-		if id != wire.AllAgents && json.Unmarshal(recs[id], &a) == nil {
-			out = append(out, a)
+		if id != wire.AllAgents {
+			out = append(out, recs[id])
 		}
 	}
 	return out, nil
@@ -327,27 +316,20 @@ func (d *Defs) check(def wire.AgentAccountDef) error {
 
 // write puts the record def, or deletes the record when def is nil.
 func (d *Defs) write(id string, def *wire.AgentAccountDef) error {
-	device := d.device()
-	hlc, err := d.store.NextHLC(wire.CollectionAgentAccounts, id, device)
-	if err != nil {
-		return err
+	var err error
+	if def == nil {
+		err = d.defs.Delete(id)
+	} else {
+		err = d.defs.Put(id, *def)
 	}
-	op := wire.StoreOp{Schema: wire.StoreSchema, Collection: wire.CollectionAgentAccounts, ID: id, Op: wire.StoreDelete, HLC: hlc, Device: device}
-	if def != nil {
-		op.Op = wire.StorePut
-		if op.Record, err = json.Marshal(def); err != nil {
-			return err
-		}
-	}
-	if err := store.CheckOp(op); err != nil {
-		return invalid("%s", strings.TrimPrefix(err.Error(), "op.record"))
-	}
-	res, err := d.store.Apply([]wire.StoreOp{op})
+	var bad *store.InvalidError
 	switch {
+	case errors.As(err, &bad):
+		return invalid("%s", bad.Text)
+	case errors.Is(err, store.ErrStale):
+		return refusal{ErrStale, fmt.Sprintf("The account %s changed at the same time. Try again.", id)}
 	case err != nil:
 		return err
-	case len(res.Accepted) == 0:
-		return refusal{ErrStale, fmt.Sprintf("The account %s changed at the same time. Try again.", id)}
 	}
 	d.forgetLinks()
 	return nil

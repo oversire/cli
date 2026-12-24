@@ -86,6 +86,7 @@ type full interface {
 	provider.EpicTracker
 	provider.EpicUpdater
 	provider.LiveFeeder
+	provider.SelfAssigner
 }
 
 type adapterType struct {

@@ -41,6 +41,7 @@ type fixture struct {
 	frames []any
 	online func(Source) bool
 	daemon bool // the daemon reads the vendors
+	owns   bool // the daemon owns the actions
 	caller server.Caller
 }
 
@@ -59,7 +60,7 @@ func newFixture(t *testing.T, g *fakeGroup) *fixture {
 	if g == nil {
 		g = &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}
 	}
-	routes := NewRoutes(s, g, f.holder, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return !f.daemon }, func(m any) {
+	routes := NewRoutes(s, g, f.holder, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return !f.daemon }, func() bool { return f.owns }, func(m any) {
 		f.mu.Lock()
 		f.frames = append(f.frames, m)
 		f.mu.Unlock()
@@ -147,6 +148,20 @@ func TestHeadShowsTheSourceOnline(t *testing.T) {
 	_, data, _ = f.do(t, "GET", "/v1/mirror", nil)
 	if bytes.Contains(data, []byte("sourceOnline")) {
 		t.Fatalf("an offline source: %s", data)
+	}
+	// The daemon that owns the actions is the source, also with no app.
+	f.owns = true
+	_, data, _ = f.do(t, "GET", "/v1/mirror", nil)
+	if !bytes.Contains(data, []byte(`"sourceOnline":true`)) {
+		t.Fatalf("the daemon owns: %s", data)
+	}
+	f = newFixture(t, nil)
+	f.owns = true
+	_, data, _ = f.do(t, "GET", "/v1/mirror", nil)
+	head = wire.MirrorHead{}
+	_ = json.Unmarshal(data, &head)
+	if !head.SourceOnline || head.Source != "mbp" || head.SourceMachine != "mbp" {
+		t.Fatalf("the daemon owns with no source: %s", data)
 	}
 }
 

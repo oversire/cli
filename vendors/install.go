@@ -35,7 +35,7 @@ const (
 	maxArchive   = 64 << 20
 	// installLimit ends a job whose server does not answer.
 	installLimit = 10 * time.Minute
-	// tempPrefix marks the temporary folders of the daemon. The app deletes .staging-* and .old-* in the same folder.
+	// tempPrefix marks the temporary folders of the daemon. An app of release 1 deletes .staging-* and .old-* in the same folder.
 	tempPrefix = ".daemon-"
 )
 

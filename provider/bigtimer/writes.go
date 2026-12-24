@@ -49,6 +49,19 @@ func (t *tracker) assign(ctx context.Context, id, member string, out any) error 
 	return t.post(ctx, issuePath(id)+"/assign", in, out)
 }
 
+// AssignMe makes the user of the token the one assignee.
+func (t *tracker) AssignMe(ctx context.Context, i wire.ItemRef) error {
+	me, err := t.Probe(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := t.row(ctx, i.ID)
+	if err != nil || r.Assignee == me.Person.ID {
+		return err
+	}
+	return t.assign(ctx, i.ID, me.Person.ID, nil)
+}
+
 func size(estimate string) (string, error) {
 	s := strings.ToUpper(strings.TrimSpace(estimate))
 	if !slices.Contains([]string{"S", "M", "L", "XL"}, s) {

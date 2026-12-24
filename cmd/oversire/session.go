@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -40,15 +41,18 @@ const sessionUsage = `usage:
   oversire session history KEY [--json]
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
+  oversire session refresh KEY... | --all
   oversire session keep-going <id|KEY> [on|off] [--json]
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
   oversire session account <id> [<name>]
 <id|KEY> is a session id, or the key of an item. A key finds the live session of that item.
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
-ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
-start, send, plan, reveal, history, tail and result are app actions: the app on this Mac runs them. start, send and plan run
-only when a human runs the command.
+ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
+start, plan, send, reveal, history, tail and result need no app: the daemon runs them. start, send and plan run only
+when a human runs the command.
+refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
+session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
 resume resumes a limited session now, or plans a resume at a time.
@@ -159,6 +163,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionPlan(ctx, args[1:])
 	case "result":
 		return c.sessionResult(ctx, args[1:])
+	case "refresh":
+		return c.sessionRefresh(ctx, args[1:])
 	case "keep-going":
 		return c.sessionKeepGoing(ctx, args[1:])
 	case "resume":
@@ -189,7 +195,7 @@ func (c *cli) sessionClient() (sessionClient, error) {
 	return sessionClient{d}, err
 }
 
-// sessionLs lists the sessions of the daemon. For another machine it asks the app, which holds the group sessions.
+// sessionLs lists the sessions of the daemon. For another machine it runs session.list, which reads the group.
 func (c *cli) sessionLs(ctx context.Context, args []string) error {
 	fs := sessionFlags("ls")
 	machine := fs.String("machine", "", "the machine to list; the default is this machine")
@@ -255,7 +261,7 @@ func sessionState(s wire.DaemonSession) string {
 	return string(s.State)
 }
 
-// sessionLsRemote lists the sessions of another machine of the group from the app.
+// sessionLsRemote lists the sessions of another machine of the group with session.list.
 func (c *cli) sessionLsRemote(ctx context.Context, machine string, asJSON bool) error {
 	f := c.newAppFlags("session ls")
 	*f.json = asJSON
@@ -616,7 +622,7 @@ func (c *cli) sessionAnswer(ctx context.Context, args []string) error {
 	return nil
 }
 
-// sessionApp runs the session actions of the app that take an item key: start, send, reveal, history and tail.
+// sessionApp runs the session actions that take an item key: start, send, reveal, history and tail.
 func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 	f := c.newAppFlags("session " + sub)
 	var root, agent, model string
@@ -687,7 +693,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 }
 
 // sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
-// It runs the app action session.plan, so only a human can run it.
+// It runs the action session.plan, so only a human can run it.
 func (c *cli) sessionPlan(ctx context.Context, args []string) error {
 	f := c.newAppFlags("session plan")
 	why := f.fs.String("why", "", "one sentence in the prompt, for example why the items are one chain")
@@ -733,6 +739,35 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 		return sessionUsageErr(err)
 	}
 	return c.runApp(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
+}
+
+// sessionRefresh reads the status of sessions again (status.refresh).
+func (c *cli) sessionRefresh(ctx context.Context, args []string) error {
+	f := c.newAppFlags("session refresh")
+	all := f.fs.Bool("all", false, "read the open session of each item that is not done")
+	pos, err := f.parse(args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if *all == (len(pos) > 0) {
+		return sessionUsageErr(nil)
+	}
+	keys := make([]string, len(pos))
+	for i, p := range pos {
+		if keys[i], err = ticket.NormalKey(p); err != nil {
+			return sessionUsageErr(err)
+		}
+	}
+	return c.runApp(ctx, f, "status.refresh", map[string]any{"keys": keys, "all": *all}, func(data json.RawMessage) error {
+		var records []aijobs.Record
+		if err := json.Unmarshal(data, &records); err != nil {
+			return err
+		}
+		for _, r := range records {
+			fmt.Fprintf(c.out, "%s: %s: %s\n", r.Key, r.Reply.State, r.Reply.Headline)
+		}
+		return nil
+	})
 }
 
 // sessionKeepGoing turns Keep going on or off for a session, or prints its state.
@@ -900,7 +935,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
   oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
-                                                       start an agent session for an item (the app runs it; a human only)
+                                                       start an agent session for an item (a human only)
   oversire session plan KEY [KEY...] [--why TEXT]      start one Plan session for many items of one project, in the given order (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca
@@ -908,6 +943,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session tail KEY [--lines N]                read the last lines of the agent terminal of an item
   oversire session result approve|ask|hold|blocked|snooze KEY
                                                        act on the end-of-turn result of the session of an item
+  oversire session refresh KEY... | --all              read the sessions again with AI and write their status
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]

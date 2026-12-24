@@ -10,6 +10,8 @@ import (
 type Action struct {
 	Name string
 	Args json.RawMessage
+	// Read marks an action of kind read that readActions does not name.
+	Read bool
 }
 
 // readActions are the actions that change nothing. Any other action counts as a change.
@@ -35,7 +37,7 @@ var shellQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`
 
 // Changes tells whether the action can change data. An unknown action counts as a change.
 func (a Action) Changes() bool {
-	return !readActions[a.Name]
+	return !a.Read && !readActions[a.Name]
 }
 
 // TimeoutMessage is the 504 text. who is the subject of the sentence. A change can be made after

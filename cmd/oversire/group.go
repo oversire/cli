@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -31,6 +32,7 @@ const groupUsage = `Usage:
   oversire group remove <machine|deviceId>   remove a machine, an app or a CLI
   oversire group home <machine>              move home to a member
   oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
+  oversire group take-state [--yes]          give the state to the daemon of the home, with no new app
   oversire group rotate                      make a new group secret
   oversire group peers [--json]              list the daemons that answer on the tailnet
   oversire group ask <host>                  ask the member at host to add this machine
@@ -135,6 +137,7 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		if move.Offline {
 			fmt.Fprintln(c.out, "The old home was offline. The new home starts from the stores of the apps.")
 		}
+		c.printNoTokens(ctx, rest[0])
 		return nil
 	case "recover-home":
 		return c.groupRecoverHome(ctx, d, rest)
@@ -151,6 +154,8 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Request %s sent to %s. Confirm code: %s. The request is open until %s.\nA member runs: oversire group approve %s\nThis machine joins the group at the approval. Run oversire group show to see it.\n",
 			p.Request, rest[0], p.Confirm, p.ExpiresAt.Local().Format(time.TimeOnly), p.Request)
 		return nil
+	case "take-state":
+		return c.groupTakeState(ctx, d, rest)
 	case "rotate":
 		if err := need(0, "rotate"); err != nil {
 			return err
@@ -162,6 +167,56 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// printNoTokens names the accounts that the new home has no token for, because a token does not move.
+func (c *cli) printNoTokens(ctx context.Context, home string) {
+	f := c.newAppFlags("group home")
+	data, err := c.appData(ctx, f, "vendorAccount.list")
+	// The new home learns of the move a moment later.
+	for try := 0; err != nil && try < 5 && ctx.Err() == nil; try++ {
+		time.Sleep(time.Second)
+		data, err = c.appData(ctx, f, "vendorAccount.list")
+	}
+	var rows []wire.VendorAccountRow
+	if err != nil || json.Unmarshal(data, &rows) != nil {
+		fmt.Fprintf(c.out, "OverSire cannot read the accounts of %s. Run there: oversire vendor account ls\n", home)
+		return
+	}
+	for _, r := range rows {
+		if r.Secret != "missing" {
+			continue
+		}
+		fix := "oversire vendor account add " + r.Provider
+		for _, k := range slices.Sorted(maps.Keys(r.Values)) {
+			fix += " --" + k + " " + r.Values[k]
+		}
+		fmt.Fprintf(c.out, "%s has no token for %s. Run there: %s --replace\n", home, r.ID, fix)
+	}
+}
+
+// groupTakeState is for a home whose app cannot run the new version. The daemon refuses an agent.
+func (c *cli) groupTakeState(ctx context.Context, d daemonClient, args []string) error {
+	fs := flag.NewFlagSet("group take-state", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "ask nothing")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return &exitError{2, errors.New("usage: oversire group take-state [--yes]")}
+	}
+	if !*yes {
+		fmt.Fprint(c.out, "The daemon uses its own copy of the state. Changes that only the app has come later, when you open it.\nContinue? [y/N] ")
+		line, err := bufio.NewReader(c.in).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if typed := strings.ToLower(strings.TrimSpace(line)); typed != "y" && typed != "yes" {
+			return &exitError{1, errors.New("Stopped: the daemon does not take the state.")}
+		}
+	}
+	if err := d.withAgent(agentOf(c.env, "", "")).call(ctx, http.MethodPost, "/v1/state-owner", struct{}{}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, "The daemon has the state.")
+	return nil
 }
 
 // groupPeers lists the daemons of the tailnet. The address is the host for `group ask` and `join`.
@@ -215,12 +270,15 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	if *yes && *from == "" {
 		return &exitError{2, errors.New("usage: oversire group recover-home --yes needs --from <machine>")}
 	}
-	var g wire.Group
-	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
-		return err
-	}
 	var me wire.DaemonInfo
 	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me); err != nil {
+		return err
+	}
+	if me.OS == "windows" {
+		return errors.New(wire.NoWindowsHome)
+	}
+	var g wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
 	old := wire.GroupMember{Machine: g.Home}
@@ -317,6 +375,11 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		fmt.Fprintf(c.out, "cloud: %s\n", g.Cloud.Hub)
 	}
 	fmt.Fprintln(c.out, c.automationsLine(ctx, d, g.Home))
+	// "This machine" is right only with no target: a paired CLI shows the group of another machine.
+	var me wire.DaemonInfo
+	if d.target == "" && len(g.Members) == 1 && d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me) == nil && me.OS == "windows" {
+		fmt.Fprintln(c.out, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.")
+	}
 	return nil
 }
 
@@ -332,6 +395,11 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 	case de != nil && de.Plain:
 		return "automations: " + de.Msg
 	case de != nil && de.Status == http.StatusNotFound:
+		// The home daemon holds the lease after it has the state of the app.
+		var s wire.StateOwner
+		if d.call(ctx, http.MethodGet, "/v1/state-owner", nil, &s) == nil && s.Text != "" {
+			return "automations: " + strings.TrimSuffix(strings.TrimPrefix(s.Text, "Automations: "), ".")
+		}
 		return "automations: paused, OverSire is not open on " + home
 	case de != nil && de.Status == http.StatusConflict:
 		return "automations: run on " + home + ", the home"
@@ -396,6 +464,7 @@ const groupHelp = `  oversire group show [--json]                         show t
   oversire group request-code | admit <machine> <code>
   oversire group remove <machine|deviceId> | home <machine> | rotate
   oversire group recover-home [--from <machine>] [--force] [--yes]  make this machine the home when the home machine is lost
+  oversire group take-state [--yes]                    give the state to the daemon of the home, with no new app
   oversire group peers [--json] | ask <host>           list the daemons of the tailnet, or ask a member to add this machine
 `
 

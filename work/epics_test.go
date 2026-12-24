@@ -1,0 +1,423 @@
+package work_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+// relTracker is a tracker whose relations the test sets. It records who asked for each key.
+type relTracker struct {
+	*providertest.FakeTracker
+	mu    sync.Mutex
+	by    map[string][]string // key → the keys that block it
+	fail  map[string]bool
+	delay time.Duration
+	calls []string // "user KEY" or "low KEY"
+}
+
+func (t *relTracker) Relations(ctx context.Context, ref wire.ItemRef) ([]wire.ItemRelation, error) {
+	t.mu.Lock()
+	who := "low "
+	if provider.IsUser(ctx) {
+		who = "user "
+	}
+	t.calls = append(t.calls, who+ref.Key)
+	delay, failed, by := t.delay, t.fail[ref.Key], t.by[ref.Key]
+	t.mu.Unlock()
+	time.Sleep(delay)
+	if failed {
+		return nil, errors.New("timeout")
+	}
+	var out []wire.ItemRelation
+	for _, k := range by {
+		out = append(out, wire.ItemRelation{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: ref.Project, ID: k, Key: k}})
+	}
+	return out, nil
+}
+
+// asked gives the count of the calls of one kind.
+func (t *relTracker) asked(who string) (n int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, c := range t.calls {
+		if len(c) > len(who) && c[:len(who)+1] == who+" " {
+			n++
+		}
+	}
+	return n
+}
+
+type planRig struct {
+	rig
+	tracker *relTracker
+	docs    *docs.Book
+	board   *work.Board
+	rel     *work.Relations
+	path    string
+}
+
+// newPlanRig loads the projects of the testdata files. now nil is the clock of the test.
+func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.Signals, files ...string) *planRig {
+	t.Helper()
+	dir := t.TempDir()
+	m, err := mirror.Open(filepath.Join(dir, "mirror.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, fail: map[string]bool{}},
+		path: filepath.Join(dir, "relations.json")}
+	r.docs = docs.New(docs.Config{Store: m, Now: now, Notify: func(wire.MirrorFrame) {
+		if r.board != nil {
+			r.board.Changed()
+		}
+	}})
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.tracker}, Settings: set, Machine: device, Now: now, Home: home})
+	r.rel = work.NewRelations(r.board, r.path)
+	book := action.NewBook(action.Options{Machine: "mbp"})
+	book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return sig }).Actions()...)
+	r.rig = rig{t: t, book: book, settings: set}
+	for _, file := range files {
+		var data struct {
+			Projects  []poll.TrackerRead  `json:"projects"`
+			BlockedBy map[string][]string `json:"blockedBy"`
+		}
+		raw, err := os.ReadFile(filepath.Join("testdata", file))
+		if err == nil {
+			err = json.Unmarshal(raw, &data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range data.Projects {
+			r.put(p)
+		}
+		for k, v := range data.BlockedBy {
+			r.tracker.by[k] = v
+		}
+	}
+	return r
+}
+
+func (r *planRig) put(p poll.TrackerRead) {
+	r.t.Helper()
+	if err := r.docs.PutProject(r.t.Context(), p, nil); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// demoSignals are the signals of the demo plan: 421 waits for an answer, 425 and 460 are in work.
+func demoSignals() work.Signals {
+	return work.SignalsOf([]wire.DaemonSession{
+		{ID: "s1", Key: "work:OVERSIRE-425", State: wire.PhaseWorking},
+		{ID: "s2", Key: "runbook:r1:ship", Cwd: "/src/.wt/oversire-460/cli", State: wire.PhaseStarting},
+		{ID: "s3", Key: "plan:OVERSIRE-421+OVERSIRE-999", State: wire.PhaseDone},
+		{ID: "s4", Key: "refine:OVERSIRE-431", State: wire.PhaseWorking},
+		{ID: "s5", Key: "enhance:OVERSIRE-440", State: wire.PhaseWaiting},
+		{ID: "s6", Key: "work:OVERSIRE-450", State: wire.PhaseWaiting},
+		{ID: "s7", Key: "work:OVERSIRE-450", State: wire.PhaseWorking},
+	}, []wire.DaemonQuestion{{ID: "q1", Session: "s3"}})
+}
+
+func TestEpicReads(t *testing.T) {
+	today := func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local) }
+	load := func(r *planRig) {
+		keys := []string{}
+		for n := 1; n <= 99; n++ {
+			keys = append(keys, fmt.Sprintf("OPS-%d", n))
+		}
+		for n := 300; n <= 499; n++ {
+			keys = append(keys, fmt.Sprintf("OVERSIRE-%d", n))
+		}
+		// One call reads at most 20 keys.
+		for range 3 {
+			if err := r.rel.Load(r.t.Context(), keys); err != nil {
+				r.t.Fatal(err)
+			}
+		}
+	}
+	all := newPlanRig(t, today, nil, demoSignals(), "plan_demo.json", "plan_cases.json")
+	load(all)
+	for _, tc := range []struct {
+		name, id, args string
+		status         wire.AppCallStatus
+		summary        string
+		data           string // the fields that the data has
+		fresh          bool   // no relation is loaded yet
+	}{
+		{name: "list of a project", id: "epic.list", args: `{"project":"oversire"}`, summary: "9 epics.", data: `[
+			{"project":"OVERSIRE","id":"rd","shortId":"rd","title":"Review desk","state":"active","progress":"6 of 10 done","next":[],"lateDays":2},
+			{"id":"cs","progress":"2 of 5 done","next":["OVERSIRE-431"]},{"id":"rb","next":[]},
+			{"id":"ep","progress":"11 of 11 done","readyToClose":true},{"id":"mc","state":"planned","next":[]},
+			{"id":"c2","next":["OVERSIRE-440"]},{"id":"pl"},{"id":"ln","next":["OVERSIRE-450"]},{"id":"gl","next":["OVERSIRE-480"]}]`},
+		{name: "list of all projects", id: "epic.list", args: `{}`, summary: "16 epics."},
+		{name: "show a late epic", id: "epic.show", args: `{"epic":"review DESK"}`,
+			summary: "Review desk: 6 of 10 done. 5 days late. Next: Keyboard review.",
+			data: `{"project":"OVERSIRE","id":"rd","lateDays":2,"startDate":"2026-11-02","targetDate":"2026-11-16","next":"OVERSIRE-426",
+				"progress":{"done":6,"total":10,"open":4,"started":2,"readyToClose":false},
+				"relations":{"loaded":21,"total":21,"failed":0},
+				"forecast":{"start":"2026-11-02","end":"2026-11-21","lateBy":5},
+				"done":["OVERSIRE-316","OVERSIRE-317","OVERSIRE-318","OVERSIRE-319","OVERSIRE-320","OVERSIRE-321"],
+				"steps":[
+					{"number":7,"key":"OVERSIRE-421","title":"Approval checks","state":"input","start":"2026-11-16","end":"2026-11-18","slack":6,"critical":false},
+					{"number":8,"key":"OVERSIRE-425","state":"working","slack":9},
+					{"number":9,"key":"OVERSIRE-426","state":"waits","waitsOnStep":7,"start":"2026-11-19","end":"2026-11-20"},
+					{"number":10,"key":"OVERSIRE-429","state":"waits","waitsOnStep":9}]}`},
+		{name: "plan of a project", id: "epic.plan", args: `{"project":"OVERSIRE"}`,
+			summary: "OVERSIRE: 9 open epics, 21 open steps, the work ends Nov 27.",
+			data: `{"project":"OVERSIRE","end":"2026-11-27",
+				"critical":["OVERSIRE-431","OVERSIRE-440","OVERSIRE-432","OVERSIRE-435","OVERSIRE-436"]}`},
+		{name: "plan of one epic", id: "epic.plan", args: `{"epic":"cs"}`, summary: "Cloud store: 3 open steps, the work ends Nov 24.",
+			data: `{"critical":["OVERSIRE-431","OVERSIRE-432"],"epics":[{"id":"cs","shortId":"cs","title":"Cloud store",
+				"forecast":{"start":"2026-11-02","end":"2026-11-24","lateBy":-17},
+				"steps":[{"key":"OVERSIRE-431","state":"ready"},{"key":"OVERSIRE-432","waitsOn":["OVERSIRE-431","OVERSIRE-440"]},{"key":"OVERSIRE-433"}]}]}`},
+		{name: "scope of an epic", id: "epic.scope", args: `{"epic":"rd"}`, summary: "Review desk: 4 leaf tickets, 2 with a blocker.",
+			data: `{"kind":"epic","epic":"rd","shortId":"rd","title":"Review desk","parents":[],
+				"leaves":[{"key":"OVERSIRE-421"},{"key":"OVERSIRE-425"},{"key":"OVERSIRE-426","blockers":["OVERSIRE-421"],"external":[]},{"key":"OVERSIRE-429"}]}`},
+		{name: "relations that did not load", id: "epic.plan", args: `{"project":"OVERSIRE"}`, fresh: true,
+			summary: "OVERSIRE: 9 open epics, 21 open steps, the work ends Nov 27. Relations 20 of 21 loaded: the order can change.",
+			data:    `{"relations":{"loaded":20,"total":21,"failed":0}}`},
+		{name: "chain", id: "epic.show", args: `{"epic":"Chain"}`, summary: "Chain: 0 of 4 done. 8 days late. Next: Item OPS-1.",
+			data: `{"steps":[{"key":"OPS-1","start":"2026-11-18","end":"2026-11-18","critical":true},{"key":"OPS-4","critical":false},
+				{"key":"OPS-2","waitsOnStep":1,"start":"2026-11-19","end":"2026-11-20"},{"key":"OPS-3","waitsOnStep":3,"end":"2026-11-28"}]}`},
+		{name: "next by priority", id: "epic.list", args: `{"project":"OPS"}`, summary: "7 epics.",
+			data: `[{"title":"Chain","next":["OPS-4","OPS-1"]},{"title":"Loop"},{"title":"Outside","next":[]},
+				{"title":"Ready","progress":"1 of 1 done","readyToClose":true},
+				{"shortId":"abec97f","progress":"0 of 1 done"},{"shortId":"bbec97f"},{"shortId":"OPS-50"}]`},
+		{name: "cycle", id: "epic.plan", args: `{"epic":"Loop"}`,
+			data: `{"epics":[{"steps":[{"key":"OPS-11"},{"key":"OPS-10","waitsOn":["OPS-11"]}]}]}`},
+		{name: "relation to another project", id: "epic.scope", args: `{"epic":"Outside"}`, summary: "Outside: 1 leaf ticket, 1 with a blocker.",
+			data: `{"leaves":[{"key":"OPS-20","state":"waits","blockers":[],
+				"external":["OPS-21","SLING-9","OPS-97","OVERSIRE-431"],"unknown":["SLING-9"]}]}`},
+		{name: "parent item", id: "epic.scope", args: `{"key":"ops-40"}`, summary: "OPS-40 Parent: 2 leaf tickets, 2 with a blocker.",
+			data: `{"kind":"parent","project":"OPS","item":"OPS-40","key":"OPS-40","title":"Parent","relations":{"loaded":4,"total":4,"failed":0},
+				"parents":[{"key":"OPS-41","title":"Child parent"}],
+				"leaves":[{"key":"OPS-43","status":"Todo","parent":"OPS-41","blockers":[],"external":["OPS-45"]},
+					{"key":"OPS-42","status":"Backlog","blockers":["OPS-43"],"external":["OPS-1","OPS-45"]}]}`},
+		{name: "a key that names an epic", id: "epic.scope", args: `{"key":"ops-50"}`,
+			data: `{"kind":"epic","epic":"e-jira","shortId":"OPS-50","item":"OPS-50","leaves":[{"key":"OPS-50"},{"key":"OPS-51"}]}`},
+		{name: "one ticket", id: "epic.scope", args: `{"key":"OPS-45"}`, status: wire.AppCallNotAllowed,
+			summary: "OPS-45 is one ticket. A run of one ticket is a Ship."},
+		{name: "scope of nothing", id: "epic.scope", args: `{}`, status: wire.AppCallNotAllowed, summary: "Give an epic or the key of a parent item."},
+		{name: "scope of two", id: "epic.scope", args: `{"epic":"rd","key":"OPS-40"}`, status: wire.AppCallNotAllowed, summary: "Give an epic or a key, not both."},
+		{name: "scope of an unknown item", id: "epic.scope", args: `{"key":"ops-77"}`, status: wire.AppCallNotAllowed, summary: "OverSire has no loaded item OPS-77."},
+		{name: "one start of two ids", id: "epic.show", args: `{"epic":"bec97f"}`, status: wire.AppCallNotAllowed,
+			summary: "bec97f matches 2 epics: OPS abec97f Twin one, OPS bbec97f Twin two. Give more characters or the project."},
+		{name: "one start of two ids in a project", id: "epic.show", args: `{"epic":"bec97f","project":"OPS"}`, status: wire.AppCallNotAllowed,
+			summary: "bec97f matches 2 epics: OPS abec97f Twin one, OPS bbec97f Twin two. Give more characters."},
+		{name: "a longer start", id: "epic.show", args: `{"epic":"bbec97f"}`, data: `{"title":"Twin two"}`},
+		{name: "no epic", id: "epic.show", args: `{"epic":"Nope"}`, status: wire.AppCallNotAllowed, summary: "No loaded project has an epic Nope."},
+		{name: "no epic in the project", id: "epic.plan", args: `{"epic":"Chain","project":"OVERSIRE"}`, status: wire.AppCallNotAllowed,
+			summary: "OVERSIRE has no epic Chain. It has: rd Review desk, cs Cloud store, rb Runbooks v2, ep Epics, mc Mobile client, " +
+				"c2 Contract v2, pl Planner cloud, ln Linear tracker, gl GitLab host."},
+		{name: "plan of nothing", id: "epic.plan", args: `{}`, status: wire.AppCallNotAllowed, summary: "Give the project or an epic."},
+		{name: "unknown project", id: "epic.list", args: `{"project":"NONE"}`, status: wire.AppCallNotAllowed, summary: "OverSire has no loaded project NONE."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := all
+			if tc.fresh {
+				r = newPlanRig(t, today, nil, demoSignals(), "plan_demo.json")
+			}
+			r.t = t
+			res, data := r.call(tc.id, tc.args, false)
+			if res.Status != cmpStatus(tc.status) || tc.summary != "" && res.Summary != tc.summary {
+				t.Fatalf("got %s %q", res.Status, res.Summary)
+			}
+			var want any
+			if tc.data != "" {
+				if err := json.Unmarshal([]byte(tc.data), &want); err != nil {
+					t.Fatal(err)
+				}
+				if !holds(want, data) {
+					t.Errorf("data %s", res.Data)
+				}
+			}
+		})
+	}
+}
+
+// The golden file is the output of the Swift epic.scope on the same project.
+func TestEpicScopeAsTheApp(t *testing.T) {
+	r := newPlanRig(t, nil, nil, work.Signals{}, "scope_project.json")
+	raw, err := os.ReadFile("testdata/scope_golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden []struct {
+		Args    json.RawMessage `json:"args"`
+		Summary string          `json:"summary"`
+		Data    any             `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &golden); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range golden {
+		res, data := r.call("epic.scope", string(g.Args), false)
+		if res.Summary != g.Summary || !reflect.DeepEqual(data, g.Data) {
+			t.Errorf("%s: %q %s", g.Args, res.Summary, res.Data)
+		}
+	}
+}
+
+func TestRelations(t *testing.T) {
+	const count = 25
+	key := func(n int) string { return fmt.Sprintf("FAKE-%d", n) }
+	keys := []string{}
+	for n := 1; n <= count; n++ {
+		keys = append(keys, key(n))
+	}
+	project := func(changed time.Time) poll.TrackerRead {
+		ref := wire.ProjectRef{Account: wire.AccountID{Provider: "fake-tracker", ID: "fake"}, ID: "p1", Key: "FAKE"}
+		read := poll.TrackerRead{Summary: provider.Project{Ref: ref, Identifier: "FAKE"}, FetchedAt: time.Now(),
+			StatusOptions: []provider.StatusOption{{ID: "todo", Group: "unstarted"}, {ID: "done", Group: "completed"}}}
+		for n := 1; n <= count+1; n++ {
+			i := provider.Item{ID: key(n), Key: key(n), StatusOptionID: "todo", UpdatedAt: changed}
+			if n > count {
+				i.StatusOptionID = "done"
+			}
+			read.Items = append(read.Items, i)
+		}
+		return read
+	}
+	progress := func(r *planRig, loaded, failed int) {
+		r.t.Helper()
+		if l, total, f := r.rel.Progress(keys); l != loaded || total != count || f != failed {
+			r.t.Errorf("progress %d of %d, %d failed; want %d and %d", l, total, f, loaded, failed)
+		}
+	}
+	asked := func(r *planRig, user, low int) {
+		r.t.Helper()
+		if u, l := r.tracker.asked("user"), r.tracker.asked("low"); u != user || l != low {
+			r.t.Errorf("%d user and %d low reads; want %d and %d", u, l, user, low)
+		}
+	}
+	load := func(r *planRig, k ...string) {
+		r.t.Helper()
+		if err := r.rel.Load(r.t.Context(), k); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	// run starts Run and waits until it has no more work.
+	run := func(r *planRig) {
+		ctx, cancel := context.WithCancel(r.t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.rel.Run(ctx) }()
+		r.t.Cleanup(func() { cancel(); <-done })
+		synctest.Wait()
+	}
+	for _, tc := range []struct {
+		name string
+		home bool
+		do   func(r *planRig)
+	}{
+		{"load reads 20 and Run reads the rest", true, func(r *planRig) {
+			load(r, keys...)
+			progress(r, 20, 0)
+			asked(r, 20, 0)
+			run(r)
+			progress(r, count, 0)
+			asked(r, 20, 5)
+			if list, ok := r.rel.Of("fake-2"); !ok || len(list) != 1 || list[0].Item.Key != "FAKE-1" {
+				r.t.Errorf("of FAKE-2: %v %v", list, ok)
+			}
+		}},
+		{"a slow tracker ends the wait", true, func(r *planRig) {
+			r.tracker.delay = 30 * time.Second
+			start := time.Now()
+			load(r, keys[:3]...)
+			if waited := time.Since(start); waited != 20*time.Second {
+				r.t.Errorf("waited %v", waited)
+			}
+			progress(r, 0, 0)
+			time.Sleep(11 * time.Second)
+			synctest.Wait()
+			progress(r, 3, 0)
+		}},
+		{"an item that changed is read again", true, func(r *planRig) {
+			run(r)
+			asked(r, 0, count)
+			time.Sleep(time.Minute)
+			r.put(project(time.Now()))
+			synctest.Wait()
+			asked(r, 0, 2*count)
+			progress(r, count, 0)
+		}},
+		{"an old record counts as loaded while it is read again", true, func(r *planRig) {
+			load(r, keys[:2]...)
+			time.Sleep(25 * time.Hour)
+			progress(r, 2, 0)
+			load(r, keys[:2]...)
+			asked(r, 2, 0)
+			progress(r, 2, 0)
+			run(r)
+			asked(r, 2, count)
+		}},
+		{"a failed read", true, func(r *planRig) {
+			r.tracker.fail[key(2)] = true
+			load(r, keys[:3]...)
+			progress(r, 2, 1)
+			run(r)
+			asked(r, 3, count-3) // Run does not try the failed key again at once
+			r.tracker.fail[key(2)] = false
+			load(r, key(2))
+			progress(r, count, 0)
+		}},
+		{"forget", true, func(r *planRig) {
+			load(r, keys[:3]...)
+			r.rel.Forget("fake-1", key(2))
+			progress(r, 1, 0)
+			load(r, keys[:3]...)
+			asked(r, 5, 0)
+		}},
+		{"the file keeps the records, and can be lost", true, func(r *planRig) {
+			load(r, keys[:3]...)
+			r.rel = work.NewRelations(r.board, r.path)
+			progress(r, 3, 0)
+			if err := os.WriteFile(r.path, []byte("{broken"), 0o600); err != nil {
+				r.t.Fatal(err)
+			}
+			r.rel = work.NewRelations(r.board, r.path)
+			progress(r, 0, 0)
+			load(r, keys[:3]...)
+			progress(r, 3, 0)
+		}},
+		{"a daemon that is not home reads none", false, func(r *planRig) {
+			run(r)
+			asked(r, 0, 0)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newPlanRig(t, nil, func() bool { return tc.home }, work.Signals{})
+				r.put(project(time.Now()))
+				for n := 2; n <= count; n++ {
+					r.tracker.by[key(n)] = []string{key(n - 1)}
+				}
+				tc.do(r)
+			})
+		})
+	}
+}

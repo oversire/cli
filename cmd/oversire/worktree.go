@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,11 +19,13 @@ const worktreeUsage = `usage:
   oversire worktree ls [--json]
   oversire worktree bindings [--key KEY | --dir DIR] [--json]
   oversire worktree rm KEY [--force] [--line ID]... [--harness H] [--session ID] [--json]
+  oversire worktree rm KEY --dry-run [--json]
 ls shows the git worktrees on this machine. bindings shows the worktree group of each item, or of one KEY or one DIR.
-rm removes the finished worktrees of the item (and the merged branches). The app on this Mac runs it.
+rm removes the finished worktrees of the item (and the merged branches). The daemon on home runs it.
+--dry-run shows each cleanup line with its id, if it is safe, and why. It removes nothing.
 With no --force, rm removes only the lines that are safe. --force also removes a worktree with changes that are not in the base branch.
 --line ID limits the cleanup to that line of the cleanup list of the item. Repeat it for more lines.
-An agent cannot run rm. Ask the user to run it.
+An agent cannot run rm. Ask the user to run it. An agent can run rm --dry-run.
 Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or no app.`
 
 // worktree runs `oversire worktree <ls|bindings|rm>`.
@@ -126,10 +129,11 @@ func (c *cli) worktreeBindings(ctx context.Context, key, dir string, asJSON bool
 	return tw.Flush()
 }
 
-// worktreeRemove runs the app action worktree.remove. It is humanOnly: the app refuses an agent.
+// worktreeRemove runs the action worktree.remove, which an agent gets a refusal for. --dry-run runs worktree.lines.
 func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 	f := c.newAppFlags("worktree rm")
 	force := f.fs.Bool("force", false, "remove also the lines that are not safe")
+	dry := f.fs.Bool("dry-run", false, "show the cleanup lines and remove nothing")
 	var lines []string
 	f.fs.Func("line", "a cleanup line id; repeat for more", func(s string) error {
 		if strings.TrimSpace(s) == "" {
@@ -150,6 +154,12 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 		return f.usage(worktreeUsage, err)
 	}
 	a := map[string]any{"key": key}
+	if *dry {
+		if *force || len(lines) > 0 {
+			return f.usage(worktreeUsage, errors.New("--dry-run takes no --force and no --line"))
+		}
+		return c.runApp(ctx, f, "worktree.lines", a, c.printCleanupLines)
+	}
 	if *force {
 		a["force"] = true
 	}
@@ -159,11 +169,34 @@ func (c *cli) worktreeRemove(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, "worktree.remove", a, nil)
 }
 
+func (c *cli) printCleanupLines(data json.RawMessage) error {
+	var page struct{ Items map[string][]wire.CleanupLine }
+	if err := json.Unmarshal(data, &page); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	for _, lines := range page.Items {
+		fmt.Fprintln(tw, "ID\tSAFE\tLINE\tWHY")
+		for _, l := range lines {
+			safe := "no"
+			switch {
+			case l.Safe:
+				safe = "yes"
+			case !l.Removable:
+				safe = "stays"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", l.ID, safe, l.Title, l.Detail)
+		}
+	}
+	return tw.Flush()
+}
+
 // worktreeHelp is the part of the main usage text for worktree.
 const worktreeHelp = `  oversire worktree ls [--json]                        list the git worktrees on this machine
   oversire worktree bindings [--key K | --dir D] [--json]
                                                        show the worktree group of each item
   oversire worktree rm KEY [--force] [--line ID]...    remove the finished worktrees of an item (a human runs it)
+  oversire worktree rm KEY --dry-run                   show what the removal takes and why; removes nothing
 `
 
 func init() {

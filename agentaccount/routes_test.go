@@ -184,6 +184,12 @@ func TestLevelsRoute(t *testing.T) {
 	if p := tl.Page(); p.Levels.WarnAt != 60 || p.Levels.HighAt != 85 {
 		t.Fatalf("levels %+v", p.Levels)
 	}
+	req := httptest.NewRequest("PUT", "/v1/agent-accounts/levels", strings.NewReader(`{"warnAt":50,"highAt":85}`))
+	req.Header.Set(server.AgentHeader, "claude/5b1e")
+	rt.levels(httptest.NewRecorder(), req.WithContext(server.WithCaller(req.Context(), appMBP)))
+	if rows := tl.rows(); len(rows) != 1 || rows[0].ActorType != wire.ActorAgent || rows[0].Actor != "claude/5b1e" {
+		t.Fatalf("rows of an agent %+v", rows)
+	}
 	if w := call(rt, appMBP, "PUT", "/v1/agent-accounts/levels", []byte(`{"warnAt":90,"highAt":70}`)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Warn at") {
 		t.Fatalf("bad levels: %d %s", w.Code, w.Body)
 	}

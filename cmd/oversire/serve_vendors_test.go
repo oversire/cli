@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/github"
+	"github.com/oversire/cli/provider/plane"
+	"github.com/oversire/cli/vendors"
+	"github.com/oversire/cli/wire"
+)
+
+// vendorRunner is the child process seam: each binary tells version 9.0.0, and each command tells ok.
+type vendorRunner struct{}
+
+func (vendorRunner) Exec(_ context.Context, c proc.Cmd) (proc.Exit, error) {
+	switch {
+	case slices.Equal(c.Args, []string{"--version"}):
+		return proc.Exit{Stdout: []byte("9.0.0\n")}, nil
+	case slices.Equal(c.Args, []string{"skill"}):
+		return proc.Exit{Stdout: []byte("Use wi list.\n")}, nil
+	}
+	return proc.Exit{Stdout: []byte("ok\n")}, nil
+}
+
+type vendorRows struct{ rows []wire.EventDraft }
+
+func (r *vendorRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) { r.rows = append(r.rows, d) }
+
+// vendorBook is the action table of the home "mbp" with no app: one Plane account and a plane-cli on the PATH.
+func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) {
+	t.Helper()
+	log := slog.New(slog.DiscardHandler)
+	no := func() bool { return false }
+	id := wire.AccountID{Provider: "plane", ID: "ocral"}
+	accounts, err := vendors.NewAccounts(vendors.Options{Vault: &memSecrets{m: map[string]string{}},
+		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true }, Owns: func() bool { return true },
+		Plan: func() vendors.Plan {
+			return vendors.Plan{Links: []wire.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
+		}, Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Save(context.Background(), id, map[string]string{"workspace": "ocral"}, "plane_api_0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bin = filepath.Join(dir, "plane-cli")
+	if err := os.WriteFile(bin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rows = &vendorRows{}
+	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: provider.NewRegistry(plane.Descriptor(), github.Descriptor()),
+		Run: vendorRunner{}, Install: vendors.NewInstaller(vendors.InstallerOptions{Run: vendorRunner{}, Root: t.TempDir()}),
+		Rows: rows, Machine: "mbp", Environ: func(string) string { return "" }, Paths: []string{dir}, Now: time.Now})
+	book = action.NewBook(action.Options{Machine: "mbp", AppHere: no, Log: log})
+	book.Add(calls.Actions()...)
+	return book, rows, bin
+}
+
+func TestServeVendors(t *testing.T) {
+	book, rows, bin := vendorBook(t)
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c, book.Routes()...)
+	run := func(args ...string) {
+		t.Helper()
+		out.Reset()
+		if err := c.dispatch(context.Background(), args); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+
+	agentEnv(c, map[string]string{"CLAUDE_CODE_SESSION_ID": "5b6e"})
+	run("vendor", "run", "--project", "oversire", "--", "wi", "list")
+	if out.String() != "ok\n" || len(rows.rows) != 1 || rows.rows[0].ActorType != wire.ActorAgent || !strings.HasPrefix(rows.rows[0].Actor, "claude") {
+		t.Fatalf("%q %+v", out, rows.rows)
+	}
+
+	// The --json answers are the answers that the app and the daemon of release 1 gave. Only the id differs.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"vendor", "ls", "--json"}, want: `{"status":"ok","summary":"1 vendor CLI.","data":[{"provider":"plane","vendor":"Plane",` +
+			`"binary":"plane-cli","path":"BIN","version":"9.0.0","minVersion":"0.2.2","source":"path","state":"ok",` +
+			`"accounts":["plane:ocral"],"projects":["OVERSIRE"]}]}`},
+		{args: []string{"vendor", "skill", "plane", "--json"}, want: `{"status":"ok","summary":"The skill of plane-cli.","data":` +
+			`{"vendor":"plane","binary":"plane-cli","path":"BIN","reference":"skill","markdown":"MD"}}`},
+	} {
+		run(tc.args...)
+		var got, want map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		delete(got, "id")
+		if data, ok := got["data"].(map[string]any); ok {
+			md, _ := data["markdown"].(string)
+			if !strings.HasPrefix(md, "# Plane (plane): plane-cli through OverSire\n") || !strings.HasSuffix(md, "## plane-cli reference\n\nUse wi list.\n") {
+				t.Fatal(md)
+			}
+			data["markdown"] = "MD"
+		}
+		quoted, _ := json.Marshal(bin)
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(tc.want, `"BIN"`, string(quoted))), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !jsonEqual(got, want) {
+			t.Errorf("%v:\n got %v\nwant %v", tc.args, got, want)
+		}
+	}
+	if app.count() != 0 {
+		t.Fatal("a vendor command went to the app")
+	}
+
+	t.Run("a paired CLI cannot install", func(t *testing.T) {
+		ft := newFakeTarget(t, book.Routes()...)
+		c, _ := clientCLI(t, "")
+		pairByCode(t, c, ft)
+		err := runArgs(c, "vendor", "install", "plane")
+		if exitCode(err) != 1 || err.Error() != "vendor.install runs only from a CLI on mbp." {
+			t.Fatal(err)
+		}
+	})
+}

@@ -44,10 +44,7 @@ type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 }
 
-var (
-	unsafeName  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	placeholder = regexp.MustCompile(`(\$?)\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-)
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // WithTests sets what Test needs: the starter, the book that follows the sessions and the finder of home.
 // kick asks for a new link of the sessions to their observed accounts. It can be nil, and so can home.
@@ -92,7 +89,7 @@ func (c *Catalog) Test(ctx context.Context, name string, in wire.AgentTestReques
 	if _, ok := wire.ModeFlags(harness, wire.ModePlan); ok {
 		req.Mode = string(wire.ModePlan)
 	}
-	req.Env, req.EnvSecrets = c.testEnv(d, req)
+	req.Env, req.EnvSecrets = Env(map[string]string{"name": req.Name, "KEY": req.Key, "key": strings.ToLower(req.Key), "title": req.Title}, d)
 
 	done := func(r wire.AgentTestResult, msg string) (wire.AgentTestResult, error) {
 		r.MS = int(c.clock().Sub(start).Milliseconds())
@@ -176,34 +173,6 @@ func (c *Catalog) observed(ctx context.Context, id string) string {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-}
-
-// testEnv gives the env of the agent for the test: the plain rows with the placeholders filled, and the refs of the secrets.
-func (c *Catalog) testEnv(d wire.AgentDef, req wire.LaunchRequest) (map[string]string, map[string]wire.AgentSecretRef) {
-	values := map[string]string{"name": req.Name, "KEY": req.Key, "key": strings.ToLower(req.Key), "title": req.Title}
-	var env map[string]string
-	var secrets map[string]wire.AgentSecretRef
-	for _, v := range d.Env {
-		switch {
-		case v.Secret:
-			if secrets == nil {
-				secrets = map[string]wire.AgentSecretRef{}
-			}
-			secrets[v.Key] = wire.AgentSecretRef{Agent: d.Name, Scope: wire.AgentSecretShared}
-		case v.Value != nil:
-			if env == nil {
-				env = map[string]string{}
-			}
-			env[v.Key] = placeholder.ReplaceAllStringFunc(*v.Value, func(m string) string {
-				p := placeholder.FindStringSubmatch(m)
-				if val, ok := values[p[2]]; ok && p[1] == "" {
-					return val
-				}
-				return m
-			})
-		}
-	}
-	return env, secrets
 }
 
 // agentOnHome reads the agent from the store on this daemon when it is home, else from home.

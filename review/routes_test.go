@@ -16,15 +16,17 @@ import (
 )
 
 // serve puts the routes on a loopback mux and on a Tailscale mux, as the server does: a LoopbackOnly route
-// is not on the Tailscale mux. On Tailscale, "Bearer good" is an app and "Bearer peer" is a daemon of the group.
+// is not on the Tailscale mux. On Tailscale, "Bearer good" is an app and "Bearer peer" is a daemon of the group. "Bearer home" is
+// the daemon of home.
 func serve(t *testing.T, e *Engine) (loop, tailnet string) {
 	t.Helper()
 	loopMux, netMux := http.NewServeMux(), http.NewServeMux()
 	callers := map[string]server.Caller{
 		"Bearer good": {DeviceID: "D1", Name: "mba app", Kind: string(wire.DeviceApp)},
-		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon)},
+		"Bearer peer": {DeviceID: "D2", Name: "mini", Kind: string(wire.DeviceDaemon), Machine: "mini"},
+		"Bearer home": {DeviceID: "D3", Name: "mbp", Kind: string(wire.DeviceDaemon), Machine: "mbp"},
 	}
-	for _, r := range NewRoutes(e).Routes() {
+	for _, r := range NewRoutes(e, func() string { return "mbp" }).Routes() {
 		loopMux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			r.Handle(w, req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true})))
 		})
@@ -251,7 +253,31 @@ func TestUpdatePRRoute(t *testing.T) {
 	if res := decodeAs[wire.PRUpdateResult](t, body); code != 200 || res.Key != "APP-1" || !res.Merged || !res.Removed {
 		t.Fatal(code, body)
 	}
-	if code, body = send(t, "PUT", loop+"/v1/reviews/APP-1/prs", string(data)); code != 200 {
-		t.Fatal(code, body)
+	for _, header := range [][]string{nil, {"Authorization", "Bearer home"}} {
+		url := tailnet
+		if header == nil {
+			url = loop
+		}
+		if code, body = send(t, "PUT", url+"/v1/reviews/APP-1/prs", string(data), header...); code != 200 {
+			t.Fatal(code, body)
+		}
+	}
+}
+
+// Autopilot of the home approves a plan and merges on the machine of the review. Another daemon does not.
+func TestHomeSubmitsAndMerges(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	_, tailnet := serve(t, r.Engine)
+	for _, c := range []struct{ path, body string }{
+		{"/v1/reviews/APP-1/submit", `{"verdict":"approve"}`},
+		{"/v1/reviews/APP-1/merge", `{"removeGroup":false}`},
+	} {
+		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer peer"); code != 403 {
+			t.Errorf("another daemon: %s %d %s", c.path, code, body)
+		}
+		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer home"); code != 200 {
+			t.Errorf("home: %s %d %s", c.path, code, body)
+		}
 	}
 }

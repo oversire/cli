@@ -31,6 +31,7 @@ const verifyUsage = `Usage:
   oversire verify place [heavy|all|none] [--json]   show or set which runs go to other machines
   oversire verify findings [--state S]... [--repo R]... [--json]   list the CI waste that the daemon found
   oversire verify findings fix ID [--mode item|session] [--project P]   make an item for a finding (not for agents)
+  oversire verify findings rank [--json]                            rank the findings with the AI again
   oversire verify stats [--days 7|30] [--org O] [--json]   show the use of Verify
   oversire verify repo [--repo R] [--push-check warn|block|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB]
                        [--env NAME]... [--link OWNER/NAME|../DIR|none]... [--prepare CMD|none]
@@ -734,6 +735,7 @@ const verifyHelp = `  oversire verify [--full] [--fresh] [--json] -- CMD   run a
                                                        the pre-push hook: check each pushed tree for a full pass, or show the hook of each repo
   oversire verify findings [--state S]... [--repo R]... [--json]  list the CI waste that the daemon found
   oversire verify findings show ID | ignore ID --reason R [--days N|--always] | state ID STATE | run
+  oversire verify findings rank [--json]  rank the findings and write the What changed note with the AI again
   oversire verify findings fix ID [--mode item|session] [--project P]  make an item for a finding, and start the Fix runbook (not for agents)
   oversire verify stats [--days 7|30] [--json]         show the use of Verify: requests, cache hits, saved time, waits
 `

@@ -1,15 +1,14 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +34,8 @@ type HintsConfig struct {
 	Got func([]wire.ProviderEvent)
 	// Hooked gets the hooked repos at each read of them, and again when the socket ends.
 	Hooked func(repos []string)
+	// Stored runs at each connect and when the store of the hub changed. It must not block. nil: no one reads the store.
+	Stored func()
 }
 
 // Hints listens to the hub. A signal only tells what to read again.
@@ -43,6 +44,11 @@ type Hints struct {
 	after int64 // the position in the events of the hub
 	repos []string
 	live  atomic.Bool
+
+	mu        sync.Mutex
+	health    json.RawMessage
+	lastEvent time.Time
+	err       error
 }
 
 func NewHints(c HintsConfig) *Hints {
@@ -52,6 +58,26 @@ func NewHints(c HintsConfig) *Hints {
 
 // Live is true while the socket is up.
 func (h *Hints) Live() bool { return h.live.Load() }
+
+// Seen gives the last answer of GET /v1/health and the time of the last events.
+func (h *Hints) Seen() (health json.RawMessage, lastEvent time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.health, h.lastEvent
+}
+
+// Failed gives why the last connection ended. It is nil while the hints are live and before the first end.
+func (h *Hints) Failed() error {
+	if h.Live() {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.err
+}
+
+// Refused tells if err is a token that the hub refused.
+func Refused(err error) bool { return errors.Is(err, errRefused) }
 
 // Run connects and reconnects until ctx ends. A refused token stops it for one hour.
 func (h *Hints) Run(ctx context.Context) error {
@@ -65,6 +91,9 @@ func (h *Hints) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		h.mu.Lock()
+		h.err = err
+		h.mu.Unlock()
 		wait := refusedWait
 		if !errors.Is(err, errRefused) {
 			wait = retry.next(h.c.Now().Sub(start))
@@ -91,6 +120,11 @@ func (h *Hints) session(ctx context.Context) error {
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
+	stored := h.c.Stored
+	if stored == nil {
+		stored = func() {}
+	}
+	stored()
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -106,11 +140,17 @@ func (h *Hints) session(ctx context.Context) error {
 			var m struct {
 				Type string `json:"type"`
 			}
-			if json.Unmarshal(data, &m) == nil && m.Type == "poke" {
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			switch m.Type {
+			case "poke":
 				select {
 				case poke <- struct{}{}:
 				default:
 				}
+			case "store":
+				stored()
 			}
 		}
 	}()
@@ -142,14 +182,21 @@ func (h *Hints) session(ctx context.Context) error {
 
 // hooks reads the hooked repos. The first good read makes Hints live.
 func (h *Hints) hooks(ctx context.Context) error {
+	var raw json.RawMessage
+	if err := h.call(ctx, http.MethodGet, "/v1/health", nil, &raw); err != nil {
+		return err
+	}
 	var health struct {
 		Hooks []struct {
 			Repo string `json:"repo"`
 		} `json:"hooks"`
 	}
-	if err := h.call(ctx, http.MethodGet, "/v1/health", nil, &health); err != nil {
+	if err := json.Unmarshal(raw, &health); err != nil {
 		return err
 	}
+	h.mu.Lock()
+	h.health = raw
+	h.mu.Unlock()
 	h.repos = nil
 	for _, hook := range health.Hooks {
 		h.repos = append(h.repos, hook.Repo)
@@ -170,6 +217,9 @@ func (h *Hints) read(ctx context.Context) error {
 		case page.Truncated:
 			h.c.Got(nil)
 		case len(page.Events) > 0:
+			h.mu.Lock()
+			h.lastEvent = h.c.Now()
+			h.mu.Unlock()
 			h.c.Got(page.Events)
 		}
 		if page.Next != h.after {
@@ -185,36 +235,14 @@ func (h *Hints) read(ctx context.Context) error {
 }
 
 func (h *Hints) call(ctx context.Context, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	var body io.Reader
-	if in != nil {
-		data, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(data)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, h.c.Hub+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+h.c.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := h.c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	switch {
-	case refused(resp.StatusCode):
+	err := (&API{Hub: h.c.Hub, Token: h.c.Token, HTTP: h.c.HTTP}).Do(ctx, method, path, in, out)
+	if e, ok := errors.AsType[*StatusError](err); ok && refused(e.Code) {
 		return errRefused
-	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("%s %s: the hub answered %s", method, path, resp.Status)
-	case out == nil:
-		return nil
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	return nil
 }
 
 func refused(status int) bool {

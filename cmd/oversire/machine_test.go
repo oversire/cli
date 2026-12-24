@@ -17,12 +17,6 @@ import (
 func init() {
 	coverRoute("GET /v1/group/peers", "group peers")
 	coverRoute("POST /v1/group/ask", "group ask")
-	coverAction("machine.sessions", "machine sessions")
-	coverAction("session.read", "machine read")
-	coverAction("order.get", "machine order")
-	coverAction("session.ask", "machine ask")
-	coverAction("order.start", "machine start")
-	coverAction("question.answerRemote", "machine answer")
 }
 
 // macDaemon serves mux as the daemon of c on a free port of a test server. No test reaches port 7690.

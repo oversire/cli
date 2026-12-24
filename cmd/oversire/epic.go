@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"text/tabwriter"
@@ -109,14 +110,16 @@ func (f *appFlags) parse(args []string) ([]string, error) {
 }
 
 // agent names the agent for the event rows of a change: "<harness> <session>". Empty: a human ran the command.
-func (f *appFlags) agent() string {
-	h, s := *f.harness, *f.session
+func (f *appFlags) agent() string { return agentOf(f.getenv, *f.harness, *f.session) }
+
+// agentOf is appFlags.agent for the values of the flags. Empty values come from the env.
+func agentOf(getenv func(string) string, h, s string) string {
 	if s == "" {
-		as := harnessSessionOf(f.getenv)
+		as := harnessSessionOf(getenv)
 		s, h = as.id, cmp.Or(h, as.harness)
 	}
 	if s == "" {
-		s = f.getenv("OVERSIRE_SESSION")
+		s = getenv("OVERSIRE_SESSION")
 	}
 	if h == "" && s != "" {
 		h = "agent"
@@ -338,7 +341,8 @@ func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
 // labelColor is a hex color of a new label.
 var labelColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts|runbooks|sessions>`.
+// project runs `oversire project <north-star|statuses|labels|people|refresh|review|links|settings|artifacts|runbooks|sessions|ls|
+// track|untrack|catalog-refresh>`.
 func (c *cli) project(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(projectUsage)}
@@ -361,6 +365,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	}
 	if sub == "artifacts" {
 		return c.projectArtifacts(ctx, args[1:])
+	}
+	if catalogActions["project "+sub] != "" {
+		return c.catalogCommand(ctx, "project", sub, args[1:])
 	}
 	reads := map[string]struct {
 		action string
@@ -442,13 +449,17 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 	if err != nil {
 		return wire.AppCallResult{}, err
 	}
-	// The daemon can answer these calls with no app, and the CLI cannot know who answers.
-	if !strings.HasPrefix(action, "vendor.") && action != "vendorAccount.list" && action != "vendorAccount.check" {
-		c.noteAppOpen(ctx, d)
-	}
 	if strings.HasPrefix(action, "item.") || strings.HasPrefix(action, "epic.") || strings.HasPrefix(action, "intake.") {
 		start := time.Now()
 		defer func() { c.reportSpan(ctx, wire.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
+	}
+	res, done, err := d.action(ctx, action, wire.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
+	if done {
+		return res, err
+	}
+	// The daemon can answer these calls with no app, and the CLI cannot know who answers.
+	if action != "vendorAccount.list" && action != "vendorAccount.check" {
+		c.noteAppOpen(ctx, d)
 	}
 	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
@@ -486,22 +497,38 @@ func (c *cli) showApp(f *appFlags, res wire.AppCallResult, show func(json.RawMes
 	return show(res.Data)
 }
 
+// action posts to POST /v1/actions/{id}. done is false for HTTP 404: the daemon has no such action, or it does not
+// own the actions. The call then goes to the app. The exit codes are those of appCall.
+func (d daemonClient) action(ctx context.Context, id string, r wire.ActionRequest) (res wire.AppCallResult, done bool, err error) {
+	res, err = d.postCall(ctx, "/v1/actions/"+url.PathEscape(id), r)
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
+		return res, false, nil
+	}
+	return res, true, err
+}
+
 // appCall posts the call to POST /v1/app-calls. No daemon, no app, a home that cannot be reached, or a daemon
 // without app calls gives exit code 3.
 func (d daemonClient) appCall(ctx context.Context, call wire.AppCall) (wire.AppCallResult, error) {
+	res, err := d.postCall(ctx, "/v1/app-calls", call)
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
+		if d.target != "" {
+			return res, &exitError{3, err}
+		}
+		return res, &exitError{3, errors.New("The daemon does not run app calls. Update it: oversire update")}
+	}
+	return res, err
+}
+
+// postCall posts one call of an app or of the daemon. No answer of the daemon or of home gives exit code 3.
+func (d daemonClient) postCall(ctx context.Context, path string, body any) (res wire.AppCallResult, err error) {
 	d.http = &http.Client{Timeout: appCallTimeout}
 	d.maxBody = appcall.MaxResultBody
-	var res wire.AppCallResult
-	err := d.call(ctx, http.MethodPost, "/v1/app-calls", call, &res)
+	err = d.call(ctx, http.MethodPost, path, body, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {
 		case 0, http.StatusServiceUnavailable, http.StatusBadGateway:
 			return res, &exitError{3, err}
-		case http.StatusNotFound:
-			if d.target != "" {
-				return res, &exitError{3, err}
-			}
-			return res, &exitError{3, errors.New("The daemon does not run app calls. Update it: oversire update")}
 		}
 	}
 	return res, err
@@ -971,6 +998,10 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
+  oversire project ls --available [ACCOUNT] [--json]   list the projects of the tracker accounts, and which are tracked
+  oversire project track|untrack ACCOUNT/KEY           track a project, or stop
+  oversire project track|untrack ACCOUNT --all         track all projects of an account, also new ones, or stop
+  oversire project catalog-refresh [ACCOUNT]           fetch the projects of the tracker accounts again
 `
 
 func init() {

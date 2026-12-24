@@ -9,17 +9,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("pr.list", "pr ls")
-	coverAction("pr.get", "pr show")
-	coverAction("pr.approve", "pr approve")
-	coverAction("pr.requestChanges", "pr request-changes")
-	coverAction("pr.comment", "pr comment")
-	coverAction("pr.merge", "pr merge")
-	coverAction("pr.close", "pr close")
-	coverAction("pr.deleteBranch", "pr delete-branch")
-}
-
 func prRun(t *testing.T, c *cli, args ...string) error {
 	t.Helper()
 	return c.dispatch(context.Background(), append([]string{"pr"}, args...))

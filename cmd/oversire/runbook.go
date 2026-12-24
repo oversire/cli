@@ -25,7 +25,7 @@ const runbookUsage = `usage:
   oversire runbook undo
   oversire runbook fix ID [--step STEP [--pick N] | --all]
   oversire runbook rm ID
-  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace] [--root DIR]
   oversire runbook status KEY
   oversire runbook approve|pause|resume|stop KEY
   oversire runbook retry|skip KEY [--step STEP]
@@ -36,10 +36,11 @@ A runbook file is JSON: {"name", "steps": [{"name", "agent", "prompt", "pauseBef
 A patch file is a JSON array of ops. Run oversire runbook show ID to see the format and the agent names.
 fix takes --step STEP, with --pick N for the second fix, or --all for the first fix of each problem. Run oversire runbook check ID to see the fixes.
 retry and skip take the current step when you give no --step. - reads the file from stdin.
-The app on this Mac runs each command, except runs and step: the daemon runs those. Only a human runs rm, start and stop.
+The daemon runs the runbook commands, with no app. stop also stops the session of the live step.
+The daemon keeps 20 changes for undo, and a restart drops them. Only a human runs rm, start and stop.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// runbookActions maps a command to its app action.
+// runbookActions maps a command to its action.
 var runbookActions = map[string]string{
 	"ls": "runbook.list", "show": "runbook.get", "check": "runbook.validate", "create": "runbook.create",
 	"update": "runbook.update", "default": "runbook.setDefault", "undo": "runbook.undo", "fix": "runbook.fix", "rm": "runbook.delete",
@@ -64,7 +65,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown runbook command %q\n%s", sub, runbookUsage)}
 	}
 	f := c.newAppFlags("runbook " + sub)
-	var runbookID, at, step, file, patchFile, place *string
+	var runbookID, at, step, file, patchFile, place, root *string
 	var pick *int
 	var all *bool
 	switch sub {
@@ -72,6 +73,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 		runbookID = f.fs.String("runbook", "", "the runbook id; default: the default of the project")
 		at = f.fs.String("at", "", "the first step; the steps before are skipped")
 		place = f.fs.String("in", "", "where each step opens: tab or workspace; the default is the setting of the project")
+		root = f.fs.String("root", "", "the Orca workspace folder; the default is the saved workspace of the project")
 	case "retry", "skip":
 		step = f.fs.String("step", "", "the step id; default: the current step")
 	case "fix":
@@ -168,6 +170,9 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 			return f.usage(runbookUsage, errors.New("--in takes tab or workspace"))
 		}
 		a["in"] = *place
+	}
+	if root != nil && *root != "" {
+		a["root"] = *root
 	}
 	if step != nil && *step != "" {
 		a["step"] = *step
@@ -511,7 +516,7 @@ func (c *cli) runbookStep(ctx context.Context, args []string) error {
 }
 
 // runbookHelp is the part of the main usage text for runbook.
-const runbookHelp = `  oversire runbook ls                                  list the runbooks (the app on this Mac runs most runbook commands)
+const runbookHelp = `  oversire runbook ls                                  list the runbooks
   oversire runbook show ID                             show the steps of a runbook
   oversire runbook check ID | --file F|-               check a runbook and list its problems
   oversire runbook create --file F|-                   make a runbook from a JSON file
@@ -523,7 +528,7 @@ const runbookHelp = `  oversire runbook ls                                  list
                                                        fix the agent name of a step, or make the strong agent
                                                        (--all: the first fix of each problem)
   oversire runbook rm ID                               delete a runbook (only a human runs it)
-  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace]
+  oversire runbook start KEY [--runbook ID] [--at STEP] [--in tab|workspace] [--root DIR]
                                                        start a run on an item (only a human runs it)
   oversire runbook status KEY                          show the last run of an item
   oversire runbook approve|pause|resume KEY            open the gate of a run, pause it, or go on

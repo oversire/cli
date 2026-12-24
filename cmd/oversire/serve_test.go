@@ -19,11 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/pace"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -112,9 +114,67 @@ func TestServeFeatures(t *testing.T) {
 	if len(info.Harnesses) == 0 || info.Harnesses[0] != want {
 		t.Errorf("harnesses %+v", info.Harnesses)
 	}
-	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs} {
+	for _, f := range []string{wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureLinks, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureCIStats, wire.FeatureAgentAccounts, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureArtifacts, wire.FeatureLaunchTabs, wire.FeatureActions} {
 		if !slices.Contains(info.Features, f) {
 			t.Errorf("features %v have no %q", info.Features, f)
+		}
+	}
+	// Each action of the table has its command: the parity check of the ids that left the app.
+	ar, err := http.Get(base + "/v1/actions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions wire.ActionsPage
+	err = json.NewDecoder(ar.Body).Decode(&actions)
+	ar.Body.Close()
+	if ar.StatusCode != http.StatusOK || err != nil || actions.Actions == nil {
+		t.Fatalf("actions gave %d %v", ar.StatusCode, err)
+	}
+	secret := map[string]bool{}
+	for _, a := range actions.Actions {
+		if a.Command != "" && !usageCovers(a.Command) {
+			t.Errorf("%s: %q is not in the usage text", a.ID, a.Command)
+		}
+		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg wire.ActionArg) bool { return arg.Secret })
+	}
+	// A family that serve does not add is not in the table.
+	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
+		"runbook.start", "runbook.approve", "project.runbooks"} {
+		if _, ok := secret[id]; !ok {
+			t.Errorf("the table has no %s", id)
+		}
+	}
+	// The tools of MCP stay small, and no tool takes a secret.
+	mr, err := http.Post(base+"/v1/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := io.ReadAll(mr.Body)
+	mr.Body.Close()
+	var tools struct {
+		Result struct {
+			Tools []struct {
+				Name, Description string
+				InputSchema       struct {
+					Properties struct{ Action struct{ Enum []string } }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(list, &tools); err != nil || mr.StatusCode != http.StatusOK {
+		t.Fatalf("tools gave %d %v", mr.StatusCode, err)
+	}
+	if n := len(tools.Result.Tools); n == 0 || n > 128 || len(list) > 40_000 {
+		t.Errorf("%d tools in %d bytes", n, len(list))
+	}
+	for _, tool := range tools.Result.Tools {
+		if tool.Description == "" {
+			t.Errorf("the tool %s has no description", tool.Name)
+		}
+		for _, name := range tool.InputSchema.Properties.Action.Enum {
+			if secret[tool.Name+"."+name] {
+				t.Errorf("the tool %s takes a secret with %s", tool.Name, name)
+			}
 		}
 	}
 	if info.Listen.Web != base {
@@ -375,5 +435,30 @@ func TestPaceBindMapsEachKind(t *testing.T) {
 	p.bound(pace.Bound{Entry: pace.Entry{ID: "x", Kind: pace.KindSession, Key: "EPIC-4A44BD"}, Verdict: wire.PacePark, Until: &at})
 	if w := tickets()[2]; w.State != wire.WorkerWorking || w.Until != nil || len(tickets()) != 3 {
 		t.Fatalf("after the go: %+v", w)
+	}
+}
+
+// A bind on the home is in the index, and calls the sender of the bindings page.
+func TestFollowBindings(t *testing.T) {
+	log, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	x, sent := binding.NewIndex("mbp", nil), 0
+	follow := followBindings(x, func() { sent++ })
+	log.OnApply(func(ops []wire.StoreOp, _ int) { follow(ops) })
+	device := func() string { return "mbp" }
+	b := wire.WorktreeBinding{Key: "P-1", Machine: "mbp", Root: "/w", Group: ".wt/p-1", Mode: wire.WorktreeOwn, Source: "create",
+		UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
+	if err := store.NewCollection[wire.WorktreeBinding](log, wire.CollectionWorktreeBindings, device).Put("P-1", b); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := x.Get("P-1"); !ok || sent != 1 {
+		t.Errorf("index %v, sends %d", ok, sent)
+	}
+	mark := wire.ReadMark{ID: "P-1"}
+	if err := store.NewCollection[wire.ReadMark](log, wire.CollectionReadMarks, device).Put("P-1", mark); err != nil || sent != 1 {
+		t.Errorf("another collection: sends %d, %v", sent, err)
 	}
 }

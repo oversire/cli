@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,7 @@ type prDaemon struct {
 	t       *testing.T
 	mu      sync.Mutex
 	app     func(wire.AppCall) wire.AppCallResult // nil: no app answers
+	actions map[string]wire.AppCallResult         // the actions that the daemon runs
 	details map[string]wire.ReviewDetail
 	folded  map[string]wire.ReviewDetail // the answer with fold=1
 	ci      func(repo, ref string) wire.CIRollup
@@ -62,6 +64,17 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		d.events = append(d.events, call.Action)
 		res := d.app(call)
 		res.ID = call.ID
+		json.NewEncoder(w).Encode(res)
+	})
+	mux.HandleFunc("POST /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		res, ok := d.actions[r.PathValue("id")]
+		if !ok {
+			fail(w, http.StatusNotFound, "no such action")
+			return
+		}
+		d.events = append(d.events, r.PathValue("id"))
 		json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("GET /v1/reviews/{key}", func(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +505,20 @@ func TestMergePRSendsTheCallAndRemovesTheGroup(t *testing.T) {
 	var res prMergeResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil || !res.Merged || len(d.updates) != 0 {
 		t.Fatal(err, out)
+	}
+}
+
+// The daemon runs review.mergePR itself (OVERSIRE-1269).
+func TestMergePRWithNoApp(t *testing.T) {
+	c, out, d := mergeClient(t)
+	d.actions = map[string]wire.AppCallResult{"review.mergePR": appOK("merged", nil)}
+	d.details["APP-1"] = prDetail("APP-1", wire.PROpen, pr("o/app", 1))
+	d.ci = func(repo, ref string) wire.CIRollup { return rollup(repo, wire.CISuccess, true) }
+	if err := c.dispatch(context.Background(), []string{"review", "merge", "APP-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "APP-1 is merged on GitHub.") || !slices.Contains(d.events, "review.mergePR") {
+		t.Fatal(out, d.events)
 	}
 }
 

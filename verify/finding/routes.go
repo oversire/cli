@@ -94,22 +94,10 @@ func (r *Routes) setState(w http.ResponseWriter, req *http.Request) {
 	if req.URL.Query().Get("by") == string(wire.ByAgent) {
 		by = string(wire.ByAgent)
 	}
-	before, ok, err := r.st.Get(req.PathValue("id"))
-	if err == nil && !ok {
-		err = ErrNotFound
-	}
-	if err == nil {
-		var f wire.VerifyFinding
-		if f, err = r.st.SetState(before.ID, patch, by); err == nil {
-			if r.events != nil && before.State != f.State {
-				r.events.Add("", changedDraft(f, before.State, by, patch.Reason))
-			}
-			r.notify(f)
-			server.WriteJSON(w, http.StatusOK, f)
-			return
-		}
-	}
+	f, err := r.set(req.PathValue("id"), patch, by)
 	switch {
+	case err == nil:
+		server.WriteJSON(w, http.StatusOK, f)
 	case errors.Is(err, ErrBadState):
 		server.Fail(w, server.Refuse(server.Invalid, "%s", err.Error()))
 	case errors.Is(err, ErrNotFound):
@@ -117,6 +105,26 @@ func (r *Routes) setState(w http.ResponseWriter, req *http.Request) {
 	default:
 		server.Fail(w, err)
 	}
+}
+
+// set changes the state of a finding, writes its event and tells the pages.
+func (r *Routes) set(id string, patch wire.VerifyFindingPatch, by string) (wire.VerifyFinding, error) {
+	before, ok, err := r.st.Get(id)
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return before, err
+	}
+	f, err := r.st.SetState(before.ID, patch, by)
+	if err != nil {
+		return f, err
+	}
+	if r.events != nil && before.State != f.State {
+		r.events.Add("", changedDraft(f, before.State, by, patch.Reason))
+	}
+	r.notify(f)
+	return f, nil
 }
 
 func (r *Routes) runNow(w http.ResponseWriter, req *http.Request) {

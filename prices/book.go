@@ -40,14 +40,6 @@ func (e refusal) Unwrap() error { return e.kind }
 
 func invalid(format string, a ...any) error { return refusal{ErrInvalid, fmt.Sprintf(format, a...)} }
 
-// StoreLog is the home store (*store.OpLog).
-type StoreLog interface {
-	Records(collection string) (map[string]json.RawMessage, error)
-	Record(collection, id string) (json.RawMessage, bool, error)
-	Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error)
-	NextHLC(collection, id, device string) (string, error)
-}
-
 // AccountSource lists the defined accounts (*agentaccount.Defs).
 type AccountSource interface {
 	List() ([]wire.AgentAccountView, error)
@@ -76,7 +68,8 @@ type Events interface {
 
 // Book reads and writes the rate cards and the pricing of the accounts, and makes the engine.
 type Book struct {
-	log      StoreLog
+	cards    store.Collection[wire.RateCard]
+	pricing  store.Collection[wire.AccountPricing]
 	accounts AccountSource
 	agents   AgentSource
 	usage    ItemUsage
@@ -84,13 +77,12 @@ type Book struct {
 	events   Events
 	zone     func() *time.Location
 	clock    func() time.Time
-	device   func() string
 
 	mu sync.Mutex // one write at a time
 }
 
 // NewBook makes the book. device gives the device id of this daemon, the writer of the store ops. zone is the zone of home.
-func NewBook(log StoreLog, accounts AccountSource, agents AgentSource, usage ItemUsage, links events.AccountLinks, ev Events,
+func NewBook(l *store.OpLog, accounts AccountSource, agents AgentSource, usage ItemUsage, links events.AccountLinks, ev Events,
 	zone func() *time.Location, clock func() time.Time, device func() string) *Book {
 	if clock == nil {
 		clock = time.Now
@@ -98,23 +90,20 @@ func NewBook(log StoreLog, accounts AccountSource, agents AgentSource, usage Ite
 	if zone == nil {
 		zone = func() *time.Location { return time.Local }
 	}
-	return &Book{log: log, accounts: accounts, agents: agents, usage: usage, links: links, events: ev, zone: zone, clock: clock, device: device}
+	return &Book{cards: store.NewCollection[wire.RateCard](l, wire.CollectionRateCards, device),
+		pricing:  store.NewCollection[wire.AccountPricing](l, wire.CollectionAgentPrices, device),
+		accounts: accounts, agents: agents, usage: usage, links: links, events: ev, zone: zone, clock: clock}
 }
 
 // cardRecords reads the cards of the store. withBuiltIn adds the built-in card when no record has its id. The built-in card
-// is first, then the other cards by id. A record that does not decode is skipped.
+// is first, then the other cards by id.
 func (b *Book) cardRecords(withBuiltIn bool) (cards []wire.RateCard, edited bool, err error) {
-	recs, err := b.log.Records(wire.CollectionRateCards)
+	recs, err := b.cards.All()
 	if err != nil {
 		return nil, false, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(recs)) {
-		var c wire.RateCard
-		if err := json.Unmarshal(recs[id], &c); err != nil {
-			slog.Warn("prices: a rate card record does not decode", "card", id)
-			continue
-		}
-		cards = append(cards, c)
+		cards = append(cards, recs[id])
 	}
 	_, edited = recs[wire.BuiltInCard]
 	if withBuiltIn && !edited {
@@ -133,23 +122,6 @@ func b2i(v bool) int {
 	return 0
 }
 
-func (b *Book) pricingRecords() (map[string]wire.AccountPricing, error) {
-	recs, err := b.log.Records(wire.CollectionAgentPrices)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]wire.AccountPricing{}
-	for _, id := range slices.Sorted(maps.Keys(recs)) {
-		var p wire.AccountPricing
-		if err := json.Unmarshal(recs[id], &p); err != nil {
-			slog.Warn("prices: a pricing record does not decode", "account", id)
-			continue
-		}
-		out[id] = p
-	}
-	return out, nil
-}
-
 // Engine reads the two collections and makes an engine for now.
 func (b *Book) Engine(_ context.Context) (*Engine, error) {
 	e, _, _, _, err := b.engine()
@@ -161,7 +133,7 @@ func (b *Book) engine() (*Engine, []wire.RateCard, map[string]wire.AccountPricin
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	pricing, err := b.pricingRecords()
+	pricing, err := b.pricing.All()
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -181,16 +153,13 @@ func (b *Book) Cost(ctx context.Context, cells []events.UsageCell, groups int) (
 // UsageVersion gives a hash of the rate cards, the pricing of the accounts and the zone (events.UsageVersioner).
 // A change of one of them makes the kept usage answers old. A read error gives a new version each time.
 func (b *Book) UsageVersion() string {
-	h := fnv.New64a()
-	for _, coll := range []string{wire.CollectionRateCards, wire.CollectionAgentPrices} {
-		recs, err := b.log.Records(coll)
-		if err != nil {
-			return "err:" + strconv.FormatInt(b.clock().UnixNano(), 10)
-		}
-		for _, id := range slices.Sorted(maps.Keys(recs)) {
-			fmt.Fprintf(h, "%s\x00%s\x00%s\x00", coll, id, recs[id])
-		}
+	cards, err1 := b.cards.All()
+	pricing, err2 := b.pricing.All()
+	if err1 != nil || err2 != nil {
+		return "err:" + strconv.FormatInt(b.clock().UnixNano(), 10)
 	}
+	h := fnv.New64a()
+	h.Write(mustJSON([]any{cards, pricing}))
 	return b.zone().String() + ":" + strconv.FormatUint(h.Sum64(), 16)
 }
 
@@ -451,7 +420,7 @@ func (b *Book) PutCard(ctx context.Context, c wire.RateCard, via string, by serv
 	}
 	now := b.clock().UTC()
 	c.UpdatedAt, c.UpdatedBy = now, cmp.Or(by.Name, by.Machine)
-	if err := b.write(wire.CollectionRateCards, c.ID, c); err != nil {
+	if err := writeError(c.ID, b.cards.Put(c.ID, c)); err != nil {
 		return wire.RateCardView{}, err
 	}
 	action := "saved"
@@ -512,7 +481,7 @@ func changedModels(a, b []wire.RateRow) []string {
 func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok, err := b.log.Record(wire.CollectionRateCards, id); err != nil || !ok {
+	if _, ok, err := b.cards.Get(id); !ok {
 		if err == nil {
 			err = refusal{ErrNotFound, fmt.Sprintf("No card %s.", id)}
 		}
@@ -521,7 +490,7 @@ func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
 	action := "reset"
 	if id != wire.BuiltInCard {
 		action = "removed"
-		pricing, err := b.pricingRecords()
+		pricing, err := b.pricing.All()
 		if err != nil {
 			return err
 		}
@@ -537,7 +506,7 @@ func (b *Book) RemoveCard(_ context.Context, id string, by server.Who) error {
 		}
 	}
 	now := b.clock().UTC()
-	if err := b.write(wire.CollectionRateCards, id, nil); err != nil {
+	if err := writeError(id, b.cards.Delete(id)); err != nil {
 		return err
 	}
 	b.add(by, wire.EventDraft{ID: eventID("card", id, now), At: now, Kind: wire.KindPriceChanged, Summary: "Card " + id + " " + action,
@@ -594,7 +563,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 			return wire.AccountPriceView{}, invalid("The card %s does not exist.", id)
 		}
 	}
-	pricing, err := b.pricingRecords()
+	pricing, err := b.pricing.All()
 	if err != nil {
 		return wire.AccountPriceView{}, err
 	}
@@ -609,7 +578,7 @@ func (b *Book) PutPricing(ctx context.Context, p wire.AccountPricing, by server.
 	}
 	now := b.clock().UTC()
 	p.UpdatedAt, p.UpdatedBy = now, cmp.Or(by.Name, by.Machine)
-	if err := b.write(wire.CollectionAgentPrices, p.Account, p); err != nil {
+	if err := writeError(p.Account, b.pricing.Put(p.Account, p)); err != nil {
 		return wire.AccountPriceView{}, err
 	}
 	action, summary := "saved", "Account "+p.Account+" priced as "+string(p.Kind)
@@ -633,12 +602,12 @@ func (b *Book) Forget(accepted []wire.StoreOp) {
 		if op.Op != wire.StoreDelete || op.Collection != wire.CollectionAgentAccounts {
 			continue
 		}
-		if _, ok, err := b.log.Record(wire.CollectionAgentPrices, op.ID); err != nil || !ok {
+		if _, ok, _ := b.pricing.Get(op.ID); !ok {
 			continue
 		}
 		b.mu.Lock()
 		now := b.clock().UTC()
-		err := b.write(wire.CollectionAgentPrices, op.ID, nil)
+		err := writeError(op.ID, b.pricing.Delete(op.ID))
 		b.mu.Unlock()
 		if err != nil {
 			slog.Warn("prices: forget the pricing of a removed account", "account", op.ID, "err", err)
@@ -650,31 +619,16 @@ func (b *Book) Forget(accepted []wire.StoreOp) {
 	}
 }
 
-// write puts the record rec, or deletes the record when rec is nil.
-func (b *Book) write(collection, id string, rec any) error {
-	device := b.device()
-	hlc, err := b.log.NextHLC(collection, id, device)
-	if err != nil {
-		return err
-	}
-	op := wire.StoreOp{Schema: wire.StoreSchema, Collection: collection, ID: id, Op: wire.StoreDelete, HLC: hlc, Device: device}
-	if rec != nil {
-		op.Op = wire.StorePut
-		if op.Record, err = json.Marshal(rec); err != nil {
-			return err
-		}
-	}
-	if err := store.CheckOp(op); err != nil {
-		return invalid("%s", strings.TrimPrefix(err.Error(), "op.record"))
-	}
-	res, err := b.log.Apply([]wire.StoreOp{op})
+// writeError maps the error of a write of the record id to the text for the user.
+func writeError(id string, err error) error {
+	var bad *store.InvalidError
 	switch {
-	case err != nil:
-		return err
-	case len(res.Accepted) == 0:
+	case errors.As(err, &bad):
+		return invalid("%s", bad.Text)
+	case errors.Is(err, store.ErrStale):
 		return refusal{ErrStale, fmt.Sprintf("%s changed at the same time. Try again.", id)}
 	}
-	return nil
+	return err
 }
 
 func (b *Book) add(by server.Who, d wire.EventDraft) {

@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -93,7 +92,6 @@ type Server struct {
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
 
-	joins atomic.Uint64 // see Joins
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -215,9 +213,6 @@ func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
 		}
 	}
 }
-
-// Joins gives the number of loopback clients that connected to /v1/connect since the start of the daemon.
-func (s *Server) Joins() uint64 { return s.joins.Load() }
 
 // HasCaller tells if a connected WebSocket client matches.
 func (s *Server) HasCaller(match func(Caller) bool) bool {
@@ -417,7 +412,7 @@ func (s *Server) closeClients(code websocket.StatusCode, reason string) {
 // guard stops calls from web pages on loopback: an Origin, a Host of another name (DNS rebinding), or a write that is not JSON.
 // A page path (a prefix of HandleWeb) takes a same-origin request with an Origin and a write with no JSON content type: the host page
 // posts a comment from the daemon origin. On /v1 and each other path, a browser fetch (Sec-Fetch-Site same-origin, same-site or
-// cross-site) gets 403 too.
+// cross-site) gets 403 too. A DELETE on /v1/mcp has no body: an AI client ends its session with it and gets 405.
 func (s *Server) guard(port int, next http.Handler) http.Handler {
 	p := strconv.Itoa(port)
 	hosts := []string{"127.0.0.1:" + p, "[::1]:" + p, "localhost:" + p}
@@ -444,7 +439,7 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
-		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")):
+		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
 		case browserFetch(r.Header.Get("Sec-Fetch-Site")):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
@@ -646,15 +641,8 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 // gives the source app the full list of CI watches.
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	caller, _ := CallerFrom(r.Context())
-	// Count before the accept: a list that comes right after the connect must not be older than its connect.
-	if caller.Loopback {
-		s.joins.Add(1)
-	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		if caller.Loopback {
-			s.joins.Add(^uint64(0))
-		}
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
