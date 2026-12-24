@@ -473,7 +473,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(importRoutes.Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(usageCapture.Routes()...)
-	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
+	alertPairing := alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)
+	srv.Handle(alerts.NewRoutes(alertPairing).Routes()...)
 	leases.OnChange = func(l wire.Lease) {
 		keeper.Changed(l)
 		handover.Wake()
@@ -872,6 +873,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
 	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
+	acts.Add(work.NewPeople(board, poller, store.Members).Actions()...)
+	acts.Add(work.NewSearch(board, poller, book, 0).Actions()...)
+	acts.Add(work.NewInsights(board, poller, rows, book).Actions()...)
+	acts.Add(alerts.NewSettings(alerts.SettingsOptions{Cloud: cloudHints.account, Link: alertPairing,
+		Reporter: alertReporter, Now: time.Now, Name: cfg.Machine()}).Actions()...)
 	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
 	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,

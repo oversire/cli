@@ -137,6 +137,12 @@ func TestServeFeatures(t *testing.T) {
 		}
 		secret[a.ID] = slices.ContainsFunc(a.Args, func(arg wire.ActionArg) bool { return arg.Secret })
 	}
+	// A family that serve does not add is not in the table.
+	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all"} {
+		if _, ok := secret[id]; !ok {
+			t.Errorf("the table has no %s", id)
+		}
+	}
 	// The tools of MCP stay small, and no tool takes a secret.
 	mr, err := http.Post(base+"/v1/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	if err != nil {
