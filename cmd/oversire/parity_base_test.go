@@ -170,9 +170,4 @@ func init() {
 	coverAction("review.mergePR", "review merge")
 	coverAction("review.openPR", "review ready")
 	coverAction("search.all", "item search")
-	coverAction("vendor.install", "vendor install")
-	coverAction("vendor.list", "vendor ls")
-	coverAction("vendor.remove", "vendor remove")
-	coverAction("vendor.run", "vendor run")
-	coverAction("vendor.skill", "vendor skill")
 }

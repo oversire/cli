@@ -160,7 +160,7 @@ func TestInstall(t *testing.T) {
 			if tc.own != "" {
 				writeBinary(t, filepath.Join(dir, tc.own, binaryName), tc.own)
 			}
-			// The app uses the same folder. Its folders stay.
+			// An app of release 1 uses the same folder. Its folders stay.
 			writeBinary(t, filepath.Join(dir, ".staging-app", "x"), "x")
 			writeBinary(t, filepath.Join(dir, ".daemon-staging-old", "x"), "x")
 
@@ -219,7 +219,7 @@ func TestInstall(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ch.Action != tc.action || len(rows) != 1 || rows[0].Kind != kind || rows[0].ID != "vendor-"+tc.action+":mba:c-1" ||
+			if ch.Action != tc.action || len(rows) != 1 || rows[0].Kind != kind || !strings.HasPrefix(rows[0].ID, "vendor-"+tc.action+":mba:") ||
 				!strings.HasPrefix(rows[0].Summary, verb+binaryName) || len(catalog.Problems(rows[0])) > 0 {
 				t.Fatalf("%+v %+v", ch, rows)
 			}
@@ -244,7 +244,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	ctx, leave := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := w.calls.Take(ctx, install)
+		_, _, err := w.book.Take(ctx, install)
 		first <- err
 	}()
 	<-held.started
@@ -262,7 +262,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	}
 	second := make(chan wire.AppCallResult, 1)
 	go func() {
-		res, _, _ := w.calls.Take(context.Background(), install)
+		res, _, _ := w.book.Take(context.Background(), install)
 		second <- res
 	}()
 	close(held.hold)

@@ -40,8 +40,6 @@ var builtIDs = map[string]string{
 	"intake.edit":    `"intake." + sub`,
 	"item.start":     `"item." + sub`,
 	"item.reopen":    `"item." + sub`,
-	"vendor.install": `"vendor." + sub`,
-	"vendor.remove":  `"vendor." + sub`,
 
 	// The agent and account actions run through the daemon routes. The CLI has no literal of their ids.
 	"agent.list": `GET /v1/agents`, "agent.get": `GET /v1/agents/{name}`, "agent.save": `PUT /v1/agents/{name}`, "agent.remove": `DELETE /v1/agents/{name}`,

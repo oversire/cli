@@ -22,20 +22,20 @@ const vendorUsage = `usage:
   oversire vendor account add PROVIDER [--workspace W] [--host URL] [--server URL] [--field KEY=VALUE]... [--replace] [--json]   (the token comes on stdin)
   oversire vendor account check ACCOUNT [--json]
   oversire vendor account rm ACCOUNT [--json]
-The app on this Mac runs the vendor CLI of the account (plane-cli, big-timer-cli or gh) with the token of its Keychain.
+The daemon of the home machine runs the vendor CLI of the account (plane-cli, big-timer-cli or gh) with its token.
 --project picks the tracker account of the project. --account is <provider>:<id> or <id>, for example github:oversire.
 vendor ls shows the version, the source (oversire or path) and the state (ok, old, missing) of each vendor CLI.
 vendor run refuses a missing vendor CLI, or one that is older than the version that OverSire needs.
-Put the vendor command first, or give help or --help first. The app refuses the host and token flags, the login and
+Put the vendor command first, or give help or --help first. OverSire refuses the host and token flags, the login and
 config commands, and the stream commands. The output has at most 1 MB. The vendor CLI has 45 s.
-On Plane the app sets the workspace, and with --project the project: do not give -w, or -p with --project.
+On Plane OverSire sets the workspace, and with --project the project: do not give -w, or -p with --project.
 <vendor> is the PROVIDER of vendor ls: plane, bigtimer or github. vendor skill prints how to use the vendor CLI
 through OverSire. Run it before the first vendor run for a vendor.
 vendor install puts the newest checked vendor CLI in ~/.config/oversire/vendors/<vendor>/<version>/ (plane from
 the signed Trebi catalog, bigtimer from its GitHub release). vendor run then uses that copy first. Install gh with
-Homebrew. vendor remove deletes only the OverSire copy. An install waits at most 50 s. A longer install goes on in
-the app: run oversire vendor ls later.
-Exit codes: 0 ok, 1 failed, refused, or a vendor exit that is not 0, 2 usage, 3 no daemon or no app.`
+Homebrew. vendor remove deletes only the OverSire copy. An install waits at most 50 s. A longer install goes on:
+run oversire vendor ls later.
+Exit codes: 0 ok, 1 failed, refused, or a vendor exit that is not 0, 2 usage, 3 no daemon or no answer.`
 
 // vendor runs `oversire vendor ls|run|skill|install|remove`.
 func (c *cli) vendor(ctx context.Context, args []string) error {
@@ -84,7 +84,7 @@ func (c *cli) vendorSkill(ctx context.Context, args []string) error {
 func (c *cli) printVendorSkill(data json.RawMessage) error {
 	var out wire.VendorSkillOutput
 	if err := json.Unmarshal(data, &out); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	fmt.Fprint(c.out, "\n"+strings.TrimRight(out.Markdown, "\n")+"\n")
 	return nil
@@ -133,7 +133,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 	} else {
 		call["account"] = *account
 	}
-	// The app on the paired daemon cannot use a folder of this machine.
+	// The paired daemon cannot use a folder of this machine.
 	if c.clientTarget() == "" {
 		wd, err := c.workdir()
 		if err != nil {
@@ -170,7 +170,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 		return &exitError{1, errors.New(res.Summary)}
 	}
 	if !hasOut {
-		return fmt.Errorf("The app answer is not valid: no vendor output")
+		return fmt.Errorf("The answer is not valid: no vendor output")
 	}
 	if out.Exit != 0 {
 		return &exitError{1, fmt.Errorf("%s exited with %d", out.Vendor, out.Exit)}
@@ -191,7 +191,7 @@ func splitDash(args []string) (flags, rest []string, ok bool) {
 func (c *cli) printVendors(data json.RawMessage) error {
 	var rows []wire.VendorCLIRow
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -221,9 +221,9 @@ func (c *cli) printVendors(data json.RawMessage) error {
 }
 
 // vendorHelp is the part of the main usage text for vendor.
-const vendorHelp = `  oversire vendor ls [--json]                          list the vendor CLIs that the app can run, with the version and the state
+const vendorHelp = `  oversire vendor ls [--json]                          list the vendor CLIs that OverSire can run, with the version and the state
   oversire vendor run [--project P | --account A] -- <command> [flags]
-                                                       run the vendor CLI of the account with the token of the app
+                                                       run the vendor CLI of the account with its token
   oversire vendor skill <vendor>                       print how to use the vendor CLI through OverSire
   oversire vendor install <vendor>                     install the checked vendor CLI in ~/.config/oversire/vendors (plane, bigtimer)
   oversire vendor remove <vendor>                      delete the OverSire copy of the vendor CLI

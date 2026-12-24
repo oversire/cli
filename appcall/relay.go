@@ -46,7 +46,6 @@ var ThisMac = map[string]bool{
 	"app.loginItem": true, "app.setLoginItem": true,
 	"cloud.login": true, "cloud.logout": true, "cloud.setEnabled": true,
 	"vendorAccount.add": true, "vendorAccount.remove": true,
-	"vendor.install": true, "vendor.remove": true,
 }
 
 // Opener opens the app when no app is connected. It gives nil when an app is connected, ErrNoApp to refuse
@@ -62,7 +61,7 @@ type HomeCaller interface {
 	Do(ctx context.Context, c wire.AppCall) (wire.AppCallResult, error)
 }
 
-// LocalCaller answers a call in the daemon (vendors.Calls). handled false: the call goes to the app.
+// LocalCaller answers a call in the daemon (action.Book, vendors.Desk). handled false: the call goes to the app.
 // err is the error of ctx: the time ended or the caller left.
 type LocalCaller interface {
 	Take(ctx context.Context, c wire.AppCall) (res wire.AppCallResult, handled bool, err error)

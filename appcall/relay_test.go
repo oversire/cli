@@ -529,7 +529,7 @@ func TestOpenTimeoutStaysHere(t *testing.T) {
 
 func TestThisMacActionStaysHere(t *testing.T) {
 	r, home := workerRelay(&fakeApp{}, &fakeOpener{err: ErrNoApp})
-	for _, action := range []string{"app.loginItem", "cloud.login", "vendor.install", "vendorAccount.remove"} {
+	for _, action := range []string{"app.loginItem", "cloud.login", "vendorAccount.remove"} {
 		if _, err := r.Do(context.Background(), wire.AppCall{Action: action}); !errors.Is(err, ErrNoApp) {
 			t.Fatal(action, err)
 		}

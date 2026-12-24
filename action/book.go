@@ -78,6 +78,7 @@ func (c Call) Decode(v any) error {
 	return nil
 }
 
+// Answer is the result of an action. Data also goes out with a failed call, for example a partial output.
 type Answer struct {
 	Summary string
 	Data    any
@@ -282,8 +283,10 @@ func (b *Book) answer(ctx context.Context, id string, s Spec, c Call) (wire.AppC
 
 func result(id string, a Answer, err error) wire.AppCallResult {
 	res := wire.AppCallResult{ID: id, Status: wire.AppCallOK, Summary: a.Summary}
-	if err == nil && a.Data != nil {
-		res.Data, err = json.Marshal(a.Data)
+	if a.Data != nil {
+		var bad error
+		res.Data, bad = json.Marshal(a.Data)
+		err = cmp.Or(err, bad)
 	}
 	if err != nil {
 		res.Status, res.Summary = wire.AppCallFailed, err.Error()

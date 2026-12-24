@@ -482,7 +482,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	srv.Handle(vendorAccounts.Routes()...)
-	// The vendor commands run here when the copy of the accounts is current. The app uses the same folder of copies.
+	// The vendor commands. An app of release 1 uses the same folder of copies.
 	vendorRoot := filepath.Join(filepath.Dir(c.paths.Dir), "vendors")
 	if home := config.Home(); home != "" {
 		vendorRoot = filepath.Join(home, "vendors")
@@ -598,13 +598,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		default:
 		}
 	}).Routes()...)
-	appCalls.Local = localCallers{
-		acts,
-		vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
-			Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
-			Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now, Log: c.log}),
-		desk,
-	}
+	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
+		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
+		Paths: []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}, Now: time.Now}).Actions()...)
+	appCalls.Local = localCallers{acts, desk}
 	// The artifacts of the daemon: the store, the This Mac host page, the comments and the routes.
 	artifactsDir := filepath.Join(data, "artifacts")
 	var artifactSvc *artifact.Service
