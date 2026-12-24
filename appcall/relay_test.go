@@ -658,10 +658,31 @@ func TestLocalAnswerComesFirst(t *testing.T) {
 		<-ctx.Done()
 		return wire.AppCallResult{}, true, ctx.Err()
 	})
+	// afterOpen declines the first ask: no app gave the state yet.
+	afterOpen := func() localFunc {
+		asked := false
+		return func(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
+			if !asked {
+				asked = true
+				return wire.AppCallResult{}, false, nil
+			}
+			return takes(ctx, c)
+		}
+	}
+	// forward needs 80 s: home opens its app first.
+	forward := localFunc(func(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
+		if d, ok := ctx.Deadline(); ok && time.Until(d) < 80*time.Second {
+			return wire.AppCallResult{}, true, context.DeadlineExceeded
+		}
+		return takes(ctx, c)
+	})
 	for _, tc := range []struct {
 		name   string
 		local  LocalCaller
 		app    bool // an app is connected
+		opens  bool // the open connects the app
+		away   bool // this machine is not home
+		hint   string
 		status int
 		body   string
 		sent   int // frames to the app
@@ -669,13 +690,25 @@ func TestLocalAnswerComesFirst(t *testing.T) {
 	}{
 		{name: "the daemon answers", local: takes, app: true, status: 200, body: `"summary":"daemon {}"`},
 		{name: "a declined call goes to the app", local: declines, app: true, status: 200, body: `"summary":"app"`, sent: 1},
-		{name: "a declined call of a member goes to home", local: declines, status: 200, body: "from home.", home: 1},
+		{name: "a declined call of a member goes to home", local: declines, away: true, status: 200, body: "from home.", home: 1},
 		{name: "the daemon is too slow", local: slow, app: true, status: 504, body: "The app"},
+		{name: "the app opens and the daemon then owns", local: afterOpen(), opens: true, status: 200, body: `"summary":"daemon {}"`},
+		{name: "the app opens and takes the lease", local: declines, opens: true, status: 200, body: `"summary":"app"`, sent: 1},
+		{name: "no app, with the hint", local: declines, hint: "Run oversire group take-state.", status: 503,
+			body: "Open the OverSire app. Run oversire group take-state."},
+		{name: "a forward takes 80 s", local: forward, away: true, status: 200, body: `"summary":"daemon {}"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &fakeApp{}
-			r, home := workerRelay(app, &fakeOpener{err: ErrNoApp})
-			r.hasApp, r.Local, r.wait = func() bool { return tc.app }, tc.local, 200*time.Millisecond
+			opener := &fakeOpener{err: ErrNoApp}
+			r, home := workerRelay(app, opener)
+			has := tc.app
+			if tc.opens {
+				opener.err, opener.run = nil, func() { has = true }
+			}
+			home.ok = tc.away
+			r.hasApp, r.Local, r.wait = func() bool { return has }, tc.local, 200*time.Millisecond
+			r.Hint = func() string { return tc.hint }
 			app.answer = func(c wire.AppCall) {
 				r.Deliver(wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "app"})
 			}

@@ -49,8 +49,15 @@ type pendingCall struct {
 	src mirror.Source
 }
 
+// LocalCaller answers a call in the daemon (action.Book). handled false: the call goes to the source app.
+type LocalCaller interface {
+	TakeMember(ctx context.Context, c wire.MemberCall) (res wire.AppCallResult, handled bool, err error)
+}
+
 type Relay struct {
 	Log *slog.Logger
+	// Local answers some calls before the source app. Nil: no local answer.
+	Local LocalCaller
 
 	deliver func(match func(server.Caller) bool, msg any) int
 	sources Sources
@@ -71,16 +78,24 @@ func New(deliver func(match func(server.Caller) bool, msg any) int, src Sources,
 		pending: map[string]pendingCall{}, answered: map[string]time.Time{}}
 }
 
-// Do gives the call a new id, sends it to the source app and waits for its result.
+// Do gives the call a new id, asks Local, then sends it to the source app and waits for its result.
 // The end of the wait gives context.DeadlineExceeded.
 func (r *Relay) Do(ctx context.Context, call wire.MemberCall) (wire.AppCallResult, error) {
-	src, ok := r.sources.Source()
-	if !ok {
-		return wire.AppCallResult{}, ErrNoSource
-	}
 	call.ID = newID()
 	if len(call.Args) == 0 {
 		call.Args = json.RawMessage("{}")
+	}
+	if r.Local != nil {
+		localCtx, cancel := context.WithTimeout(ctx, r.wait)
+		res, handled, err := r.Local.TakeMember(localCtx, call)
+		cancel()
+		if handled || err != nil {
+			return res, err
+		}
+	}
+	src, ok := r.sources.Source()
+	if !ok {
+		return wire.AppCallResult{}, ErrNoSource
 	}
 	ch := make(chan wire.AppCallResult, 1)
 	r.mu.Lock()

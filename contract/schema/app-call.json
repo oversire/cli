@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/app-call.json",
   "title": "OverSire app calls",
-  "description": "A CLI command that the app runs (OVERSIRE-484). The CLI calls its local daemon. The daemon sends AppCallFrame on the WebSocket /v1/connect of the app on the same Mac (loopback only). The app runs the action from its action catalog and sends AppCallResult to POST /v1/app-calls/{id}/result. The app runs only the actions of its allowed list. Other actions give notAllowed. The daemon advertises the feature app-calls in DaemonInfo.features. A daemon with no connected app that is not the home sends the call of its own CLI to POST /v1/app-calls on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). A member call (OVERSIRE-528) is an app call from a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, the daemon sends MemberCallFrame on the WebSocket of the source app of the mirror, and the source app answers with AppCallResult to POST /v1/member-calls/{id}/result. The daemon advertises the feature member-calls.",
+  "description": "A CLI command that the app runs (OVERSIRE-484). The CLI calls its local daemon. The daemon sends AppCallFrame on the WebSocket /v1/connect of the app on the same Mac (loopback only). The app runs the action from its action catalog and sends AppCallResult to POST /v1/app-calls/{id}/result. The app runs only the actions of its allowed list. Other actions give notAllowed. The daemon advertises the feature app-calls in DaemonInfo.features. A daemon with no connected app that is not the home sends the call of its own CLI to POST /v1/app-calls on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). A member call (OVERSIRE-528) is an app call from a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, the daemon sends MemberCallFrame on the WebSocket of the source app of the mirror, and the source app answers with AppCallResult to POST /v1/member-calls/{id}/result. The daemon advertises the feature member-calls. The daemon also has one table of actions (OVERSIRE-1252): POST /v1/actions/{id} runs one entry with an ActionRequest and answers with an AppCallResult, and GET /v1/actions gives an ActionsPage. HTTP 404: the table has no such id, or the daemon does not own the actions yet, so the caller sends an app call. The daemon advertises the feature actions.",
   "x-oversire-schema": 2,
   "$defs": {
     "AppCall": {
@@ -94,6 +94,57 @@
         "call": { "$ref": "#/$defs/MemberCall" }
       },
       "required": ["type", "call"],
+      "additionalProperties": false
+    },
+    "ActionKind": { "description": "read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.", "enum": ["read", "change", "outward", "settings"] },
+    "ActionArg": {
+      "description": "One argument of an action. fields lists the fields of an object or of each entry of objects. Absent: the keys are free. secret: the value is a secret.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["string", "int", "bool", "strings", "object", "objects"] },
+        "help": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" },
+        "enum": { "description": "The values of a string.", "type": "array", "items": { "type": "string" } },
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/ActionArg" } },
+        "secret": { "type": "boolean" }
+      },
+      "required": ["name", "type", "help"],
+      "additionalProperties": false
+    },
+    "ActionInfo": {
+      "description": "One entry of the table of actions. command holds the command words, for example item status. humanOnly: each agent is refused. homeOnly: only from the home machine. appOnly: why only a page runs it.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "help": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/$defs/ActionKind" },
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "$ref": "#/$defs/ActionArg" } },
+        "humanOnly": { "type": "boolean" },
+        "homeOnly": { "type": "boolean" },
+        "appOnly": { "type": "string", "minLength": 1 }
+      },
+      "required": ["id", "title", "help", "kind", "args"],
+      "additionalProperties": false
+    },
+    "ActionsPage": {
+      "description": "The answer of GET /v1/actions, sorted by id.",
+      "type": "object",
+      "properties": { "actions": { "type": "array", "items": { "$ref": "#/$defs/ActionInfo" } } },
+      "required": ["actions"],
+      "additionalProperties": false
+    },
+    "ActionRequest": {
+      "description": "The body of POST /v1/actions/{id}. agent and command are as in AppCall.",
+      "type": "object",
+      "properties": {
+        "args": { "type": "object" },
+        "agent": { "type": "string" },
+        "command": { "type": "string" }
+      },
+      "required": ["args"],
       "additionalProperties": false
     },
     "VendorRunArgs": {

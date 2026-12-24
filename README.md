@@ -300,6 +300,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire group remove <machine or device>`, `rotate` | Remove a member, an app or a CLI, or make a new group secret. |
 | `oversire group home <machine>` | Move the home to a member. The command runs only on the home. It asks the new home to copy the stores first (`POST /v1/group/take-home`, internal). Then it moves the home, the automations and the mirror source. A new home that does not answer stops the move with 502. |
 | `oversire group recover-home [--from <machine>] [--force] [--yes]` | Make this machine the home when the home machine is lost for good. The command runs on a WORKER: a member that is not the home. The daemon refuses when the old home answers `whoami`, or when its `lastSeen` in the roster is less than 15 min ago and there is no `--force`. The command prints the old home and asks you to type its name. `--yes` asks nothing and needs `--from`. The apps push their stores to the new home. The old home becomes a WORKER when it comes back. The move writes one `group.home_recovered` row. |
+| `oversire group take-state [--yes]` | Give the state to the daemon of the home when its app cannot run a new version. It asks one time: the daemon uses its own copy, and changes that only the app has come later, when you open it. An agent cannot run it. |
 | `oversire group peers [--json]` | List the daemons that answer on the tailnet: machine, version, group and address. Use the address as the host of `group ask` and `join`. |
 | `oversire group ask <host>` | Ask the member at host to add this machine. It prints the request id and the confirm code. A member runs `group approve <id>`. Only a machine with no group can ask. |
 | `oversire machine sessions M [--json]` | List the agent sessions on machine M of the group. The app on this Mac runs it. An offline machine gives a notice. |
@@ -762,6 +763,24 @@ How the env gets to the agent:
 
 The session book keeps the env keys (not the values) and the defined account of a session. `session.started` has `agent` (the OverSire agent name), `definedAccount` and `envKeys`. The link of a session to its observed account uses the secret of its defined account first.
 
+### Actions
+
+The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The table is empty until the items of epic d1397b move the actions from the app.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/actions` | member | The `ActionsPage` of the table, sorted by id. |
+| `POST /v1/actions/{id}` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `ActionRequest` `{args, agent?, command?}`, at most 16 MiB. Answers 200 with the `AppCallResult`. 404: the table has no such id, or the daemon does not own the actions. 504: the action did not end in 60 s. |
+
+A command posts `/v1/actions/{id}` first. After each 404 it sends an app call. App calls and member calls ask the table before they go to an app.
+
+**The owner.** The daemon of the home owns the actions when the state of the app is there (the file `<data>/owner.json`) and no app holds the lease `automations`. Then the daemon holds the lease with the holder `daemon` and `reads=daemon`. An app that takes the lease clears the file. A new app gives its state with `POST /v1/state-owner`, or a person runs `oversire group take-state`. A home that never had an app owns at once. A move of the home needs the state on the old home.
+
+| Route | Access | What it does |
+|---|---|---|
+| `GET /v1/state-owner` | member, on the home | `StateOwner` `{owner, text?}`. `owner` is `daemon`, `app` or `none`. `oversire status` shows `text`. |
+| `POST /v1/state-owner` | the caller that can hold the lease, no agent | Gives the state to the daemon. 409 while an app holds the lease. |
+
 ### App calls
 
 The `oversire epic`, `oversire project`, `oversire item`, `oversire intake`, `oversire people`, `oversire activity`, `oversire app` and `oversire vendor` commands ask the OverSire app on this Mac to run an action of its action catalog (OVERSIRE-485). The bodies are in `contract/schema/app-call.json`. The feature is `app-calls` in `GET /v1/whoami`.
@@ -966,7 +985,7 @@ The Mac login: a usage row with no defined account (no account, or an observed a
 
 ### Leases
 
-The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. Only the app on the home machine holds the lease `automations` and runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
+The home member of the group keeps named leases in `<data>/leases.json`, also when the group has a cloud. Only the app on the home machine, or the daemon that owns the actions (see Actions), holds the lease `automations`. The holder runs the automatic actions (auto start, Enhance, cleanup, Plane write-back and the AI jobs). The bodies are `LeaseRequest` and `Lease` of `contract/schema/daemon.json`.
 
 | Route | What it does |
 | --- | --- |
@@ -1107,7 +1126,7 @@ An app in Client mode sends each click to the source app of the mirror through t
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/member-calls` | Body `{action, args}`. The daemon makes the id and fills `from` (`machine`, `name`, `device`) from the credential, so a `from` in the body does nothing. On loopback, `from.machine` is this machine. It sends the frame `{"type":"memberCall","call":{id, action, args, from, cli?}}` to the source app and waits for the result, at most 60 s. Answers 200 with the `AppCallResult`. A body of more than 16 MiB gives 413. 400: a bad body. |
+| `POST /v1/member-calls` | Body `{action, args}`. An action of the table that the daemon owns does not go to an app. The daemon makes the id and fills `from` (`machine`, `name`, `device`) from the credential, so a `from` in the body does nothing. On loopback, `from.machine` is this machine. It sends the frame `{"type":"memberCall","call":{id, action, args, from, cli?}}` to the source app and waits for the result, at most 60 s. Answers 200 with the `AppCallResult`. A body of more than 16 MiB gives 413. 400: a bad body. |
 | `POST /v1/member-calls/{id}/result` | Body `AppCallResult`. Only the source app can post it. Answers 204. 400: the id of the body is not the id of the path. 403: the caller is not the source (`{"error":"Only the source app answers."}`). 404: no call waits with this id. 409: the call has a result already. |
 
 The optional field `cli` `{agent?}` of a call tells that an `oversire` command sent it: the daemon itself sends the CI member calls (see CI) with it. The app then names the agent as the actor, and the event row says `via cli@<machine>` when the command ran on another machine. An empty `agent` is a human.

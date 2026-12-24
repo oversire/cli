@@ -162,6 +162,21 @@ func TestNoSourceGives503(t *testing.T) {
 	if code != 503 || !strings.Contains(body, "The OverSire app on mba is not open.") {
 		t.Fatal(code, body)
 	}
+	// The daemon answers with no source app.
+	x.src.ok = false
+	x.relay.Local = localFunc(func(_ context.Context, c wire.MemberCall) (wire.AppCallResult, bool, error) {
+		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "daemon"}, true, nil
+	})
+	code, body = x.post(t, "/v1/member-calls", `{"action":"item.setStatus","args":{}}`)
+	if code != 200 || !strings.Contains(body, `"summary":"daemon"`) || !strings.Contains(body, `"id":"m-`) || x.sock.count() != 1 {
+		t.Fatal(code, body, x.sock.count())
+	}
+}
+
+type localFunc func(context.Context, wire.MemberCall) (wire.AppCallResult, bool, error)
+
+func (f localFunc) TakeMember(ctx context.Context, c wire.MemberCall) (wire.AppCallResult, bool, error) {
+	return f(ctx, c)
 }
 
 func TestTimeoutGives504(t *testing.T) {
