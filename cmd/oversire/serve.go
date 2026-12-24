@@ -77,6 +77,7 @@ import (
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 	"github.com/oversire/cli/worker"
 	"github.com/oversire/cli/zaiquota"
 )
@@ -527,9 +528,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
 	var feed *docs.Book
 	var keepers *docs.CI
-	feedChanged := func(m any) { srv.Notify(false, m); ciIndex.Wake() }
+	var board *work.Board
+	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
+	board, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log,
+		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			return poller.Refresh(ctx, r)
+		}})
+	acts.Add(reads...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog

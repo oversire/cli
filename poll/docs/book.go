@@ -1,6 +1,7 @@
 package docs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,11 +100,12 @@ func each[T any](b *Book, kind wire.MirrorKind, prefix string, f func(id string,
 
 // Project joins the project doc with its item docs.
 func (b *Book) Project(p wire.ProjectRef) (poll.TrackerRead, bool) {
-	s, ok := b.snapshot(p.StoreKey())
+	s, ok := b.Snapshot(p.StoreKey())
 	return s.TrackerRead, ok
 }
 
-func (b *Book) snapshot(key string) (ProjectSnapshot, bool) {
+// Snapshot gives the loaded project of a store key, with its items.
+func (b *Book) Snapshot(key string) (ProjectSnapshot, bool) {
 	var s ProjectSnapshot
 	if !b.read(wire.MirrorProject, key, &s) {
 		return s, false
@@ -114,6 +116,32 @@ func (b *Book) snapshot(key string) (ProjectSnapshot, bool) {
 		return s, false
 	}
 	return s, true
+}
+
+// ProjectRefs gives the refs of the loaded projects, sorted by identifier.
+func (b *Book) ProjectRefs() ([]wire.ProjectRef, error) {
+	var heads []provider.Project
+	err := each(b, wire.MirrorProject, "", func(_ string, s ProjectSnapshot) { heads = append(heads, s.Summary) })
+	slices.SortFunc(heads, func(x, y provider.Project) int {
+		return cmp.Or(strings.Compare(x.Identifier, y.Identifier), strings.Compare(x.Ref.StoreKey(), y.Ref.StoreKey()))
+	})
+	out := make([]wire.ProjectRef, len(heads))
+	for n, h := range heads {
+		out[n] = h.Ref
+	}
+	return out, err
+}
+
+// Activity gives the activity docs whose id starts with prefix and that are not older than since, newest first.
+func (b *Book) Activity(prefix string, since time.Time) ([]provider.ActivityEntry, error) {
+	var out []provider.ActivityEntry
+	err := each(b, wire.MirrorActivity, prefix, func(_ string, e provider.ActivityEntry) {
+		if !e.At.Before(since) {
+			out = append(out, e)
+		}
+	})
+	slices.SortStableFunc(out, func(x, y provider.ActivityEntry) int { return y.At.Compare(x.At) })
+	return out, err
 }
 
 func (b *Book) Runs(repo string) ([]wire.CIRun, bool) {
@@ -212,7 +240,7 @@ func (b *Book) MarkReady() error {
 // It writes the project doc also with no change: FetchedAt is new.
 func (b *Book) PutProject(ctx context.Context, r poll.TrackerRead, changes []poll.ItemDiff) error {
 	key := r.Summary.Ref.StoreKey()
-	old, had := b.snapshot(key)
+	old, had := b.Snapshot(key)
 
 	var w, last batch
 	here := map[string]bool{}

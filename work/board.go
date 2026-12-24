@@ -1,0 +1,236 @@
+// Package work answers about the loaded work: projects, items, intake and activity (OVERSIRE-1259).
+package work
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/capture"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/store"
+	"github.com/oversire/cli/wire"
+)
+
+// Vendors gives the adapter and the name of a vendor (vendors.Desk).
+type Vendors interface {
+	Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error)
+	Name(vendor string) string
+}
+
+// Options are the parts of a Board. A nil Rows writes none. A nil Now or Log is the default.
+type Options struct {
+	Docs     *docs.Book
+	Vendors  Vendors
+	Settings *settings.Book
+	Store    *store.OpLog
+	Refresh  func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error)
+	Rows     *capture.Writer
+	Machine  func() string
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// Item is a loaded item with its project.
+type Item struct {
+	Project docs.ProjectSnapshot
+	Item    provider.Item
+}
+
+func (i Item) Ref() wire.ItemRef { return i.Item.Ref(i.Project.Summary.Ref) }
+
+// Board finds a loaded project or item, and the service that owns it. All actions of the work use it.
+type Board struct {
+	o Options
+
+	mu      sync.Mutex
+	gen     int
+	cache   map[string]docs.ProjectSnapshot // by store key, until the mirror changes
+	numbers map[string]map[string]int       // intake numbers by store key, then by work item id: a number never changes
+}
+
+func NewBoard(o Options) *Board {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	o.Log = cmp.Or(o.Log, slog.Default())
+	return &Board{o: o, cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{}}
+}
+
+// Changed drops the cached projects: the mirror has new docs.
+func (b *Board) Changed() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gen++
+	clear(b.cache)
+}
+
+// snapshot caches the docs of a project: a read of 2,000 items takes more than 50 ms.
+func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
+	b.mu.Lock()
+	s, ok := b.cache[key]
+	gen := b.gen
+	b.mu.Unlock()
+	if ok {
+		return s, true
+	}
+	if s, ok = b.o.Docs.Snapshot(key); ok {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if gen == b.gen {
+			b.cache[key] = s
+		}
+	}
+	return s, ok
+}
+
+// withCategories adds the categories that the user set for the statuses of the project.
+func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
+	return Snap{ProjectSnapshot: s, categories: set.Project(s.Summary.Identifier).Categories}
+}
+
+// projects gives the loaded projects by identifier.
+func (b *Board) projects() ([]Snap, error) {
+	refs, err := b.o.Docs.ProjectRefs()
+	if err != nil {
+		return nil, err
+	}
+	set := b.o.Settings.Now()
+	var out []Snap
+	for _, r := range refs {
+		if s, ok := b.snapshot(r.StoreKey()); ok {
+			out = append(out, withCategories(s, set))
+		}
+	}
+	return out, nil
+}
+
+// Project finds a loaded project by identifier, name or store key, with no case.
+func (b *Board) Project(name string) (Snap, error) {
+	refs, err := b.o.Docs.ProjectRefs()
+	if err != nil {
+		return Snap{}, err
+	}
+	find := func(match func(docs.ProjectSnapshot) bool, try func(wire.ProjectRef) bool) (Snap, bool) {
+		for _, r := range refs {
+			if !try(r) {
+				continue
+			}
+			if s, ok := b.snapshot(r.StoreKey()); ok && match(s) {
+				return withCategories(s, b.o.Settings.Now()), true
+			}
+		}
+		return Snap{}, false
+	}
+	named := func(s docs.ProjectSnapshot) bool {
+		return strings.EqualFold(s.Summary.Identifier, name) || strings.EqualFold(s.Summary.Ref.StoreKey(), name)
+	}
+	// The key of the ref finds most names with no read of the other projects.
+	if s, ok := find(named, func(r wire.ProjectRef) bool { return strings.EqualFold(r.Key, name) }); ok {
+		return s, nil
+	}
+	every := func(wire.ProjectRef) bool { return true }
+	if s, ok := find(named, every); ok {
+		return s, nil
+	}
+	if s, ok := find(func(s docs.ProjectSnapshot) bool { return strings.EqualFold(s.Summary.Title, name) }, every); ok {
+		return s, nil
+	}
+	return Snap{}, action.NotAllowed("OverSire has no loaded project %s.", name)
+}
+
+// Item finds a loaded item by its key.
+func (b *Board) Item(key string) (Item, error) {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if key == "" {
+		return Item{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
+	}
+	refs, err := b.o.Docs.ProjectRefs()
+	if err != nil {
+		return Item{}, err
+	}
+	// The project of the key goes first.
+	prefix, _, _ := strings.Cut(key, "-")
+	other := func(r wire.ProjectRef) int {
+		if strings.EqualFold(r.Key, prefix) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(refs, func(x, y wire.ProjectRef) int { return cmp.Compare(other(x), other(y)) })
+	for _, r := range refs {
+		s, ok := b.snapshot(r.StoreKey())
+		if !ok {
+			continue
+		}
+		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
+			return Item{Project: s, Item: s.Items[n]}, nil
+		}
+	}
+	return Item{}, action.NotAllowed("OverSire has no loaded item %s.", key)
+}
+
+func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
+	var none T
+	p, err := b.o.Vendors.Provider(ctx, account)
+	if err != nil {
+		return none, err
+	}
+	t, ok := p.(T)
+	if !ok {
+		return none, fmt.Errorf("The account of %s has the wrong kind.", b.o.Vendors.Name(account.Provider))
+	}
+	return t, nil
+}
+
+// Tracker gives the tracker adapter of an account.
+func (b *Board) Tracker(ctx context.Context, account wire.AccountID) (provider.Tracker, error) {
+	return adapter[provider.Tracker](ctx, b, account)
+}
+
+// Host gives the code host adapter of an account.
+func (b *Board) Host(ctx context.Context, account wire.AccountID) (provider.CodeHost, error) {
+	return adapter[provider.CodeHost](ctx, b, account)
+}
+
+// CI gives the CI adapter of an account.
+func (b *Board) CI(ctx context.Context, account wire.AccountID) (provider.CIProvider, error) {
+	return adapter[provider.CIProvider](ctx, b, account)
+}
+
+// Need gives a capability interface of an adapter. what names the feature in the refusal, for example "links".
+func Need[T any](b *Board, p provider.Provider, what string) (T, error) {
+	t, ok := p.(T)
+	if !ok {
+		return t, action.NotAllowed("%s has no %s.", b.o.Vendors.Name(p.ID()), what)
+	}
+	return t, nil
+}
+
+// Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
+// refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
+// verb makes the id of the row unique with the time.
+func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
+	if row != nil {
+		d, at := *row, b.o.Now()
+		d.At, d.Machine = at, b.o.Machine()
+		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person
+		d.ID = fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli())
+		b.o.Rows.Add("", d)
+	}
+	if len(r.Projects) == 0 && len(r.Repos) == 0 {
+		return
+	}
+	if _, err := b.o.Refresh(ctx, r); err != nil {
+		b.o.Log.Warn("work: no read after a write", "verb", verb, "err", err)
+	}
+}

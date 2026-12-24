@@ -278,6 +278,17 @@ func (t *FakeTracker) IntakeDetails(ctx context.Context, p wire.ProjectRef) (map
 	return out, err
 }
 
+// IntakeNumbers takes the number from the id of the work item: w3 has FAKE-3.
+func (t *FakeTracker) IntakeNumbers(context.Context, wire.ProjectRef) (map[string]int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]int{}
+	for _, i := range t.intake {
+		out[i.WorkItemID], _ = strconv.Atoi(i.WorkItemID[1:])
+	}
+	return out, nil
+}
+
 func (t *FakeTracker) IntakeURL(wire.ProjectRef) string { return t.project.URL + "/intake" }
 
 // Triage changes the status. accept also makes the item, delete removes the entry.

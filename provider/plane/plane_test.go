@@ -603,6 +603,9 @@ func TestIntake(t *testing.T) {
 	all, err := p.IntakeDetails(ctx, project)
 	check(t, err)
 	equal(t, "details", all, `{"w2":{"sequence":12,"body":"x","labels":["bug"]}}`)
+	numbers, err := p.IntakeNumbers(ctx, project)
+	check(t, err)
+	equal(t, "numbers", numbers, `{"w2":12,"w6":14}`)
 	if got := p.IntakeURL(project); got != s.url+"/acme/projects/P1/intake" {
 		t.Error(got)
 	}
