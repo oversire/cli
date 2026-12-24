@@ -108,16 +108,7 @@ func init() {
 
 	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
 	coverAction("people.list", "people list")
-	coverAction("ci.approve", "ci approve")
-	coverAction("ci.cancel", "ci cancel")
-	coverAction("ci.dispatch", "ci dispatch")
 	coverAction("ci.explain", "ci explain")
-	coverAction("ci.jobs", "ci show")
-	coverAction("ci.log", "ci logs")
-	coverAction("ci.refresh", "ci status")
-	coverAction("ci.rerun", "ci rerun")
-	coverAction("ci.rerunJob", "ci rerun")
-	coverAction("ci.workflows", "ci workflows")
 	coverAction("epic.addItems", "epic add")
 	coverAction("epic.autoClose", "epic auto-close")
 	coverAction("epic.close", "epic close")

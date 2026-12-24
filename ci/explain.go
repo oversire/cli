@@ -188,7 +188,7 @@ func (e *Explainer) once(ctx context.Context, run wire.CIRun, req wire.CIExplain
 
 func (e *Explainer) explain(ctx context.Context, key string, run wire.CIRun, req wire.CIExplainRequest, owns, auto bool) (wire.CIExplanation, error) {
 	if !req.Force {
-		if res, ok, err := e.cached(run.URL, run.ID, req); err != nil || ok {
+		if res, ok, err := savedExplanation(e.outputs, run.URL, run.ID, req); err != nil || ok {
 			return res, err
 		}
 	} else if retry, ok := e.lim.Allow("explain:" + key); !ok {
@@ -269,9 +269,9 @@ func (e *Explainer) explainAction(ctx context.Context, call action.Call) (action
 	return action.Answer{Summary: "Cause: " + res.Cause + "\nFix: " + res.Fix + "\nConfidence: " + res.Confidence, Data: res}, nil
 }
 
-// cached reads the explanation that the app saved to the home store.
-func (e *Explainer) cached(runURL, runID string, req wire.CIExplainRequest) (wire.CIExplanation, bool, error) {
-	rec, ok, err := e.outputs.Record(outputsKind, "ci-explanation:"+runURL+"#"+strconv.Itoa(req.Attempt))
+// savedExplanation reads the explanation of a run attempt from the home store.
+func savedExplanation(outputs OutputReader, runURL, runID string, req wire.CIExplainRequest) (wire.CIExplanation, bool, error) {
+	rec, ok, err := outputs.Record(outputsKind, "ci-explanation:"+runURL+"#"+strconv.Itoa(req.Attempt))
 	if err != nil || !ok {
 		return wire.CIExplanation{}, false, err
 	}

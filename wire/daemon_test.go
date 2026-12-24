@@ -84,6 +84,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[ActionsPage](t, "actions-page")
 	roundTrip[StateOwner](t, "state-owner")
 	roundTrip[ReadMark](t, "read-mark")
+	roundTrip[IgnoredFailure](t, "ignored-failure")
 	roundTrip[QueueLaneState](t, "queue-lane-state")
 }
 

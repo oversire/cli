@@ -105,52 +105,7 @@
     },
     {
       "cli": "allowed",
-      "id": "ci.approve",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.cancel",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.dispatch",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
       "id": "ci.explain",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.jobs",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.log",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.refresh",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.rerun",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.rerunJob",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "ci.workflows",
       "kind": "read"
     },
     {
@@ -625,53 +580,6 @@
       "cli": "allowed",
       "id": "review.openPR",
       "kind": "change"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.cancel",
-      "kind": "change",
-      "reason": "copy of `ci cancel`"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.explain",
-      "kind": "read",
-      "reason": "copy of `ci explain`"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.get",
-      "kind": "read",
-      "reason": "copy of `ci show`"
-    },
-    {
-      "cli": "allowed",
-      "id": "run.ignore",
-      "kind": "change"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.list",
-      "kind": "read",
-      "reason": "copy of `ci ls`"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.log",
-      "kind": "read",
-      "reason": "copy of `ci logs`"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.rerun",
-      "kind": "change",
-      "reason": "copy of `ci rerun`"
-    },
-    {
-      "cli": "excluded",
-      "id": "run.rerunJob",
-      "kind": "change",
-      "reason": "copy of `ci rerun --job`"
     },
     {
       "cli": "allowed",

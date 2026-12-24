@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -286,6 +287,16 @@ func (x *Index) Repo(repo string) (wire.CIRepoState, error) {
 		}
 	}
 	return wire.CIRepoState{}, textError{ErrUntracked, "OverSire does not track " + repo + ". Add the repo in Settings › Code hosts."}
+}
+
+// Repos gives the CI state of each tracked repo.
+func (x *Index) Repos() []wire.CIRepoState {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if x.state == nil {
+		return nil
+	}
+	return slices.Clone(x.state.Repos)
 }
 
 func (x *Index) daemonReads() bool { return x.DaemonReads != nil && x.DaemonReads() }

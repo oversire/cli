@@ -1014,7 +1014,6 @@ func TestCIProgressNewETAAloneAndJobEnd(t *testing.T) {
 
 func init() {
 	coverRoute("GET /v1/ci/stats", "ci stats")
-	coverAction("run.ignore", "ci ignore")
 }
 
 func TestCIStats(t *testing.T) {
