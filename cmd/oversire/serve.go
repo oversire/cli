@@ -532,10 +532,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
-	board, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log,
+	board, relations, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log,
+		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}})
+		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) })
 	acts.Add(reads...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
@@ -935,7 +936,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run, keeper.Run}
-	tasks = append(tasks, paceGate.Run, paceWake.Run)
+	tasks = append(tasks, paceGate.Run, paceWake.Run, relations.Run)
 	if logins != nil {
 		tasks = append(tasks, func(ctx context.Context) error { return logins.Run(ctx, accBook) })
 	}

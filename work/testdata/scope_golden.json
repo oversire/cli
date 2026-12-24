@@ -1,0 +1,8 @@
+[
+{"args": {"epic": "Run scope"},
+ "summary": "Run scope: 2 leaf tickets, 1 with a blocker.",
+ "data": {"epic": "e1", "item": "EPIC-D1C4C24F3B43", "kind": "epic", "leaves": [{"blockers": [], "external": [], "key": "OVERSIRE-1", "state": "ready", "status": "Todo", "title": "Item OVERSIRE-1", "unknown": []}, {"blockers": [], "external": ["OVERSIRE-7"], "key": "OVERSIRE-3", "parent": "OVERSIRE-2", "state": "waits", "status": "Backlog", "title": "Item OVERSIRE-3", "unknown": []}], "parents": [{"key": "OVERSIRE-2", "title": "Item OVERSIRE-2"}], "project": "OVERSIRE", "relations": {"failed": 0, "loaded": 7, "total": 7}, "shortId": "e1", "title": "Run scope"}},
+{"args": {"key": "OVERSIRE-5"},
+ "summary": "OVERSIRE-5 Item OVERSIRE-5: 2 leaf tickets, 1 with a blocker.",
+ "data": {"item": "OVERSIRE-5", "key": "OVERSIRE-5", "kind": "parent", "leaves": [{"blockers": [], "external": [], "key": "OVERSIRE-8", "parent": "OVERSIRE-6", "state": "ready", "status": "Todo", "title": "Item OVERSIRE-8", "unknown": []}, {"blockers": ["OVERSIRE-8"], "external": ["OVERSIRE-1"], "key": "OVERSIRE-7", "parent": "OVERSIRE-6", "state": "waits", "status": "Backlog", "title": "Item OVERSIRE-7", "unknown": []}], "parents": [{"key": "OVERSIRE-6", "title": "Item OVERSIRE-6"}], "project": "OVERSIRE", "relations": {"failed": 0, "loaded": 4, "total": 4}, "title": "Item OVERSIRE-5"}}
+]

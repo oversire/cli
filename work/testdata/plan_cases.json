@@ -1,0 +1,38 @@
+{
+"projects": [
+{
+ "summary": {"ref": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}, "identifier": "OPS", "title": "OPS project", "url": "https://tracker.fake/OPS", "closed": false},
+ "statusOptions": [{"id": "todo", "name": "Todo", "color": "", "group": "unstarted"}, {"id": "backlog", "name": "Backlog", "color": "", "group": "backlog"}, {"id": "doing", "name": "In Progress", "color": "", "group": "started"}, {"id": "done", "name": "Done", "color": "", "group": "completed"}],
+ "items": [
+  {"id": "OPS-1", "key": "OPS-1", "title": "Item OPS-1", "url": "", "statusOptionId": "todo", "fields": {"Estimate": "S"}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-chain"},
+  {"id": "OPS-2", "key": "OPS-2", "title": "Item OPS-2", "url": "", "statusOptionId": "todo", "fields": {"Estimate": "M", "Priority": "Low"}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-chain"},
+  {"id": "OPS-3", "key": "OPS-3", "title": "Item OPS-3", "url": "", "statusOptionId": "todo", "fields": {"Estimate": "XL"}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-chain"},
+  {"id": "OPS-4", "key": "OPS-4", "title": "Item OPS-4", "url": "", "statusOptionId": "todo", "fields": {"Priority": "Urgent"}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-chain"},
+  {"id": "OPS-10", "key": "OPS-10", "title": "Item OPS-10", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-loop"},
+  {"id": "OPS-11", "key": "OPS-11", "title": "Item OPS-11", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-loop"},
+  {"id": "OPS-20", "key": "OPS-20", "title": "Item OPS-20", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-out"},
+  {"id": "OPS-21", "key": "OPS-21", "title": "Elsewhere", "url": "", "statusOptionId": "doing", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z"},
+  {"id": "OPS-30", "key": "OPS-30", "title": "Item OPS-30", "url": "", "statusOptionId": "done", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-ready"},
+  {"id": "OPS-40", "key": "OPS-40", "title": "Parent", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z"},
+  {"id": "OPS-41", "key": "OPS-41", "title": "Child parent", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "parentId": "OPS-40"},
+  {"id": "OPS-42", "key": "OPS-42", "title": "Item OPS-42", "url": "", "statusOptionId": "backlog", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "parentId": "OPS-41"},
+  {"id": "OPS-43", "key": "OPS-43", "title": "Item OPS-43", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "parentId": "OPS-41"},
+  {"id": "OPS-44", "key": "OPS-44", "title": "Item OPS-44", "url": "", "statusOptionId": "done", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "parentId": "OPS-40"},
+  {"id": "OPS-45", "key": "OPS-45", "title": "Lone", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z"},
+  {"id": "OPS-50", "key": "OPS-50", "title": "Item OPS-50", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-jira"},
+  {"id": "OPS-51", "key": "OPS-51", "title": "Item OPS-51", "url": "", "statusOptionId": "todo", "fields": {}, "assignees": [], "labels": [], "updatedAt": "2026-11-10T12:00:00Z", "epicId": "e-jira"}
+ ],
+ "epics": [
+  {"id": "e-chain", "title": "Chain", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}, "targetDate": "2026-11-20T12:00:00Z"},
+  {"id": "e-loop", "title": "Loop", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}},
+  {"id": "e-out", "title": "Outside", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}},
+  {"id": "e-ready", "title": "Ready", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}},
+  {"id": "00000000-0000-4000-8000-00000abec97f", "title": "Twin one", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}},
+  {"id": "00000000-0000-4000-8000-00000bbec97f", "title": "Twin two", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}},
+  {"id": "e-jira", "title": "Billing", "state": "active", "nativeState": "", "url": "", "project": {"account": {"provider": "fake-tracker", "id": "fake"}, "id": "p5", "key": "OPS"}, "key": "OPS-50"}
+ ],
+ "index": [{"id": "stub-1", "stateId": "done", "key": "OPS-98"}, {"id": "stub-2", "stateId": "todo", "key": "OPS-97", "epicId": "00000000-0000-4000-8000-00000abec97f"}]
+}
+],
+"blockedBy": {"OPS-2": ["OPS-1"], "OPS-3": ["OPS-2"], "OPS-10": ["OPS-11"], "OPS-11": ["OPS-10"], "OPS-20": ["SLING-9", "OPS-21", "OPS-98", "OPS-97", "OVERSIRE-431"], "OPS-40": ["OPS-45"], "OPS-42": ["OPS-43", "OPS-1"]}
+}

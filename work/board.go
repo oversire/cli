@@ -36,6 +36,7 @@ type Options struct {
 	Refresh  func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error)
 	Rows     *capture.Writer
 	Machine  func() string
+	Home     func() bool // nil: this machine is home
 	Now      func() time.Time
 	Log      *slog.Logger
 }
@@ -50,7 +51,8 @@ func (i Item) Ref() wire.ItemRef { return i.Item.Ref(i.Project.Summary.Ref) }
 
 // Board finds a loaded project or item, and the service that owns it. All actions of the work use it.
 type Board struct {
-	o Options
+	o       Options
+	changed chan struct{} // a signal for Relations.Run
 
 	mu      sync.Mutex
 	gen     int
@@ -63,7 +65,7 @@ func NewBoard(o Options) *Board {
 		o.Now = time.Now
 	}
 	o.Log = cmp.Or(o.Log, slog.Default())
-	return &Board{o: o, cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{}}
+	return &Board{o: o, changed: make(chan struct{}, 1), cache: map[string]docs.ProjectSnapshot{}, numbers: map[string]map[string]int{}}
 }
 
 // Changed drops the cached projects: the mirror has new docs.
@@ -72,6 +74,10 @@ func (b *Board) Changed() {
 	defer b.mu.Unlock()
 	b.gen++
 	clear(b.cache)
+	select {
+	case b.changed <- struct{}{}:
+	default:
+	}
 }
 
 // snapshot caches the docs of a project: a read of 2,000 items takes more than 50 ms.
@@ -146,6 +152,21 @@ func (b *Board) Project(name string) (Snap, error) {
 		return s, nil
 	}
 	return Snap{}, action.NotAllowed("OverSire has no loaded project %s.", name)
+}
+
+// items gives the loaded items of all projects by upper-case key.
+func (b *Board) items() (map[string]Item, error) {
+	projects, err := b.projects()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Item{}
+	for _, s := range projects {
+		for _, i := range s.Items {
+			out[strings.ToUpper(i.Key)] = Item{Project: s.ProjectSnapshot, Item: i}
+		}
+	}
+	return out, nil
 }
 
 // Item finds a loaded item by its key.

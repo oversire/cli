@@ -253,28 +253,8 @@
     },
     {
       "cli": "allowed",
-      "id": "epic.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.plan",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "epic.removeItems",
       "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.scope",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "epic.show",
-      "kind": "read"
     },
     {
       "cli": "allowed",
