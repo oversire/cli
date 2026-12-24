@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 )
+
+// RevokeLoop runs the part of Run that closes the sockets of a revoked device.
+func (s *Server) RevokeLoop(ctx context.Context) { s.revokeLoop(ctx) }
 
 // Listeners gives the handlers of the loopback and tailnet listeners with no socket, for the tests of package
 // server_test. addr is the tailnet address.

@@ -162,9 +162,11 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func noHold(server.Caller, *websocket.Conn) func() { return func() {} }
+
 func newServer(t *testing.T, open Opener, now func() time.Time) *httptest.Server {
 	t.Helper()
-	api := NewAPI(book{"s-1": {ID: "s-1", Runtime: "orca"}}, open, now)
+	api := NewAPI(book{"s-1": {ID: "s-1", Runtime: "orca"}}, open, noHold, now)
 	mux := http.NewServeMux()
 	for _, r := range api.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
@@ -505,7 +507,7 @@ func TestTurnFrames(t *testing.T) {
 
 func TestRouteIsMember(t *testing.T) {
 	// The server checks the access: loopback with no token, the tailnet with the group credential.
-	r := NewAPI(book{}, fakeOpener{}, time.Now).Routes()
+	r := NewAPI(book{}, fakeOpener{}, noHold, time.Now).Routes()
 	if len(r) != 2 || r[0].Pattern != "GET /v1/sessions/{id}/stream" || r[1].Pattern != "GET /v1/sessions/{id}/turns" {
 		t.Fatalf("%+v", r)
 	}
@@ -629,5 +631,84 @@ func TestTurnsRouteRefusals(t *testing.T) {
 		if code, _ := getTurns(t, srv, q); code != http.StatusBadRequest {
 			t.Fatalf("%s: %d", q, code)
 		}
+	}
+}
+
+// A paired browser uses the stream. A browser that can only read and answer writes nothing into the session.
+func TestStreamReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		access   wire.WebAccess
+		view     wire.StreamView
+		writable bool
+	}{
+		{wire.WebAnswer, wire.ViewTerminal, false},
+		{wire.WebAnswer, wire.ViewChat, false},
+		{"", wire.ViewTerminal, false}, // no level is the lowest level
+		{wire.WebFull, wire.ViewTerminal, true},
+		{wire.WebFull, wire.ViewChat, true},
+	} {
+		t.Run(string(tc.access)+"/"+string(tc.view), func(t *testing.T) {
+			src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+			chat := &fakeTurns{live: make(chan wire.SessionTurn)}
+			held := make(chan server.Caller, 1)
+			api := NewAPI(book{"s-1": {ID: "s-1"}}, fakeOpener{terminal: func() Source { return src }, chat: chat},
+				func(c server.Caller, _ *websocket.Conn) func() { held <- c; return func() {} }, time.Now)
+			mux := http.NewServeMux()
+			for _, r := range api.Routes() {
+				mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+					c := server.Caller{DeviceID: "W1", Kind: string(wire.DeviceWeb), Access: tc.access}
+					r.Handle(w, req.WithContext(server.WithCaller(req.Context(), c)))
+				})
+			}
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/sessions/s-1/stream",
+				&websocket.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.CloseNow() })
+			c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
+			go c.pump()
+			c.json(wire.StreamAttach{View: tc.view, Cols: 100, Rows: 30})
+
+			at, ok := c.next().msg.(wire.StreamAttached)
+			if !ok || at.Writable != tc.writable || at.Resizable != (tc.writable && tc.view == wire.ViewTerminal) {
+				t.Fatalf("attached %+v", at)
+			}
+			if got := <-held; got.DeviceID != "W1" {
+				t.Fatal("the socket is not held", got)
+			}
+			c.input("rm")
+			writes := []wire.Message{wire.StreamSend{Text: "send"}, wire.StreamInterrupt{}}
+			if tc.view == wire.ViewTerminal {
+				writes = append(writes, wire.StreamControl{Cols: 10, Rows: 10})
+			}
+			// The daemon takes the frames in order. The last frame is one that no view takes.
+			for _, m := range append(writes, wire.StreamAttach{View: tc.view}) {
+				c.json(m)
+			}
+			errs := 0
+			c.until(func(f frame) bool {
+				e, ok := f.msg.(wire.StreamError)
+				if ok {
+					errs++
+				}
+				// A read only browser gets one error for each frame. A full browser gets one for the last frame.
+				return ok && (tc.writable && e.Code == "badFrame" || !tc.writable && errs == len(writes)+2)
+			})
+			_, typed, controls := src.state()
+			chat.mu.Lock()
+			defer chat.mu.Unlock()
+			did := len(typed) + len(controls) + len(chat.sent) + chat.stops
+			switch {
+			case !tc.writable && did != 0:
+				t.Fatal("a read only browser wrote", typed, controls, chat.sent, chat.stops)
+			case tc.writable && did == 0:
+				t.Fatal("a full browser wrote nothing")
+			}
+		})
 	}
 }

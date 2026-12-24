@@ -94,6 +94,9 @@ type Server struct {
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
 
+	held    map[*websocket.Conn]Caller // the sockets of Hold
+	drops   uint64                     // Drop calls
+	dropped map[string]uint64          // device id: the drops value of its last Drop
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -104,6 +107,7 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
 		loopMux: http.NewServeMux(), netMux: http.NewServeMux(),
 		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{}, joined: make(chan struct{}),
+		held: map[*websocket.Conn]Caller{}, dropped: map[string]uint64{},
 	}
 	s.started = s.now()
 	s.Handle(
@@ -409,11 +413,56 @@ func (s *Server) revokeLoop(ctx context.Context) {
 func (s *Server) Drop(deviceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.drops++
+	s.dropped[deviceID] = s.drops
+	s.closeLocked(func(c Caller) bool { return !c.Loopback && c.DeviceID == deviceID })
+}
+
+// DropBrowsers closes the sockets of each paired browser with CloseRevoked, for example when the home moves.
+func (s *Server) DropBrowsers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked(func(c Caller) bool { return !c.Loopback && c.IsWeb() })
+}
+
+func (s *Server) closeLocked(match func(Caller) bool) {
 	for c := range s.clients {
-		if !c.caller.Loopback && c.caller.DeviceID == deviceID {
+		if match(c.caller) {
 			go c.conn.Close(CloseRevoked, "device revoked")
 		}
 	}
+	for conn, c := range s.held {
+		if match(c) {
+			go conn.Close(CloseRevoked, "device revoked")
+		}
+	}
+}
+
+// Hold keeps the socket conn of the caller c, so that Drop closes it. Call release when the socket ends.
+func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held[conn] = c
+	s.closeStaleLocked(c, conn)
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, conn)
+	}
+}
+
+// closeStaleLocked closes a new socket when Drop ran for its device after the server checked the credential.
+func (s *Server) closeStaleLocked(c Caller, conn *websocket.Conn) {
+	if !c.Loopback && c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops {
+		go conn.Close(CloseRevoked, "device revoked")
+	}
+}
+
+// dropCount gives the number of Drop calls until now. A request reads it before its credential check.
+func (s *Server) dropCount() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drops
 }
 
 func (s *Server) closeClients(code websocket.StatusCode, reason string) {
@@ -524,10 +573,12 @@ func (s *Server) onTailnet(route Route) http.Handler {
 				}
 			}
 		}
+		drops := s.dropCount()
 		c, ok := s.verify(req)
 		if token != "" {
 			c, ok = s.verifyBrowser(token)
 		}
+		c.drops = drops
 		if ok && s.verifier != nil {
 			s.verifier.DeviceSeen(c.DeviceID)
 		}
@@ -704,6 +755,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	c := &client{conn: conn, caller: caller, out: make(chan []byte, 16)}
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
+	s.closeStaleLocked(caller, conn)
 	close(s.joined)
 	s.joined = make(chan struct{})
 	s.mu.Unlock()

@@ -206,7 +206,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var poller *poll.Poller
 	var keeper *lease.Keeper
 	var auto *automation.Runner
-	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
+	var store *group.Store
+	store = group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if handover != nil {
 			handover.Wake() // the home can change
 		}
@@ -215,6 +216,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		if srv != nil {
 			srv.Notify(false, map[string]string{"type": "group"})
+			// A session of a browser works only on the home.
+			if _, home := store.Info(); home != store.Self().Machine {
+				srv.DropBrowsers()
+			}
 		}
 	})
 	store.Log = c.log
@@ -995,7 +1000,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	agentAPI := agents.NewAPI(models)
 	agentAPI.Log = c.log
 	srv.Handle(agentAPI.Routes()...)
-	streams := term.NewAPI(book, reg, time.Now)
+	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
 	srv.Handle(streams.Routes()...)
 	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })

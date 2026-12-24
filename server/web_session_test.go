@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/server"
@@ -56,6 +58,7 @@ type home struct {
 	now               time.Time
 	dir               string
 	store             *group.Store
+	srv               *server.Server
 	loopback, tailnet http.Handler
 	rows              rows
 	logs              bytes.Buffer
@@ -84,6 +87,10 @@ func newHome(t *testing.T) *home {
 		*group.Syncer
 	}{h.store, joins, syncer}, srv.Drop, clock)
 	srv.Browsers = sessions
+	h.srv = srv
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go srv.RevokeLoop(ctx)
 	ok := func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
@@ -480,5 +487,113 @@ func TestDeviceName(t *testing.T) {
 		if err := json.Unmarshal([]byte(r.body), &s); err != nil || s.Name != tc.want {
 			t.Errorf("%q: %s, want %s", tc.agent, s.Name, tc.want)
 		}
+	}
+}
+
+// socket opens a WebSocket of a browser on the tailnet listener.
+func (h *home) socket(url, path, token string) *websocket.Conn {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, url+path, &websocket.DialOptions{Host: "mbp:7690",
+		HTTPHeader: http.Header{"Origin": {tailHost}, "Cookie": {"oversire_7690=" + token}}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { conn.CloseNow() })
+	return conn
+}
+
+// alive tells if the socket answers a ping. Else it gives the close code.
+func alive(t *testing.T, conn *websocket.Conn) (bool, websocket.StatusCode) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = conn.Write(ctx, websocket.MessageText, []byte("ping"))
+	_, data, err := conn.Read(ctx)
+	return string(data) == "pong", websocket.CloseStatus(err)
+}
+
+func TestRevokeClosesSockets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(h *home, b browser)
+	}{
+		{"remove", func(h *home, b browser) {
+			h.want(h.send(loopHost, http.MethodDelete, "/v1/group/devices/"+b.id, ""), http.StatusOK)
+		}},
+		{"sign-out", func(h *home, b browser) {
+			h.want(h.page(b.token, http.MethodDelete, "/v1/web/session", ""), http.StatusOK)
+		}},
+		{"access-change", func(h *home, b browser) {
+			h.want(h.send(loopHost, http.MethodPut, "/v1/web/devices/"+b.id, `{"access":"answer"}`), http.StatusOK)
+		}},
+		{"home-moved", func(h *home, _ browser) {
+			h.moveHome()
+			h.srv.DropBrowsers()
+		}},
+		{"drop-before-hold", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHome(t)
+			one, other := h.pair(wire.WebFull), h.pair(wire.WebFull)
+			// GET /v1/held holds a socket, as the session stream does.
+			h.srv.Handle(server.Route{Pattern: "GET /v1/held", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+				c, _ := server.CallerFrom(r.Context())
+				if r.URL.RawQuery == "drop" {
+					h.srv.Drop(c.DeviceID) // a revoke between the credential check and the socket
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+				defer h.srv.Hold(c, conn)()
+				for {
+					if _, _, err := conn.Read(context.Background()); err != nil {
+						return
+					}
+					_ = conn.Write(context.Background(), websocket.MessageText, []byte("pong"))
+				}
+			}})
+			_, tailnet := h.srv.Listeners(netip.MustParseAddr("100.64.0.1"))
+			ts := httptest.NewServer(tailnet)
+			t.Cleanup(ts.Close)
+
+			if tc.end == nil {
+				for _, path := range []string{"/v1/held?drop", "/v1/connect"} {
+					if path == "/v1/connect" {
+						h.srv.Drop(one.id) // a later request has a new check: it is not stale
+					}
+					ok, code := alive(t, h.socket(ts.URL, path, one.token))
+					if stale := path == "/v1/held?drop"; ok == stale || stale && code != server.CloseRevoked {
+						t.Fatal(path, ok, code)
+					}
+				}
+				return
+			}
+			sockets := []*websocket.Conn{h.socket(ts.URL, "/v1/connect", one.token), h.socket(ts.URL, "/v1/held", one.token)}
+			kept := h.socket(ts.URL, "/v1/connect", other.token)
+			for _, conn := range append(sockets, kept) {
+				if ok, code := alive(t, conn); !ok {
+					t.Fatal("not open", code)
+				}
+			}
+			tc.end(h, one)
+			for i, conn := range sockets {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_, _, err := conn.Read(ctx)
+				cancel()
+				if websocket.CloseStatus(err) != server.CloseRevoked {
+					t.Fatal("socket", i, err)
+				}
+			}
+			if tc.name == "home-moved" {
+				return // each browser loses its sockets
+			}
+			if ok, code := alive(t, kept); !ok {
+				t.Fatal("the socket of the other browser closed", code)
+			}
+		})
 	}
 }
