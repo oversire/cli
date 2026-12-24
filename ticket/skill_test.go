@@ -621,6 +621,7 @@ func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
 		"port 7690",
 		"Run its tests yourself only when the report shows no pass",
 		"make the shared generated files one time",
+		"makes one commit for each step",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("work body has no %q", want)
@@ -668,6 +669,7 @@ func TestPlanningNamesFilesAndRelations(t *testing.T) {
 			"names each file that it changes",
 			"Propose blocked-by relations among the sub-items",
 			"Main makes them one time at the end",
+			"Propose sub-items only for a reason of \"When to split\"",
 		}
 		if verb != "epic" {
 			want = append(want, "oversire item relate <SUB> --blocked-by <OTHER>")
