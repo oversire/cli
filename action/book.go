@@ -91,6 +91,21 @@ func (e notAllowed) Error() string { return string(e) }
 // NotAllowed gives the error of a call that did not run. Each other error of an action gives the status failed.
 func NotAllowed(format string, a ...any) error { return notAllowed(fmt.Sprintf(format, a...)) }
 
+// Set changes a field of a record when a call gives a value.
+func Set[T any](field, given *T) {
+	if given != nil {
+		*field = *given
+	}
+}
+
+// Refuse makes an error of one of the kinds a call that did not run. Each other error stays.
+func Refuse(err error, kinds ...error) error {
+	if slices.ContainsFunc(kinds, func(k error) bool { return errors.Is(err, k) }) {
+		return notAllowed(err.Error())
+	}
+	return err
+}
+
 var (
 	ErrUnknown = errors.New("no such action")
 	ErrNotHome = errors.New("This machine is not home.")

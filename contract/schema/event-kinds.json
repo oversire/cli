@@ -4588,7 +4588,8 @@
       "kind": "settings.changed",
       "domain": "human",
       "actorTypes": [
-        "human"
+        "human",
+        "agent"
       ],
       "private": false,
       "summary": "the section and the Mac of the change",

@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -107,23 +108,35 @@ func (c *Catalog) test(self func() string) http.HandlerFunc {
 				return
 			}
 		}
-		me := self()
-		if in.Machine != "" && in.Machine != me {
-			server.WriteError(w, http.StatusBadRequest, fmt.Sprintf("This daemon is on %s, not on %s. Run the test on that machine.", me, in.Machine))
-			return
-		}
-		in.Machine = me
-		if c.starter == nil {
-			server.WriteError(w, http.StatusServiceUnavailable, "This daemon cannot start a session.")
-			return
-		}
-		res, err := c.Test(r.Context(), r.PathValue("name"), in, c.starter)
-		if err != nil {
+		res, err := c.testHere(r.Context(), r.PathValue("name"), in, self())
+		switch {
+		case errors.Is(err, errElsewhere):
+			server.WriteError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, errNoStarter):
+			server.WriteError(w, http.StatusServiceUnavailable, err.Error())
+		case err != nil:
 			fail(w, err)
-			return
+		default:
+			server.WriteJSON(w, http.StatusOK, res)
 		}
-		server.WriteJSON(w, http.StatusOK, res)
 	}
+}
+
+var (
+	errElsewhere = errors.New("Run the test on that machine.")
+	errNoStarter = errors.New("This daemon cannot start a session.")
+)
+
+// testHere runs a test on the machine me, for a request that names no other machine.
+func (c *Catalog) testHere(ctx context.Context, name string, in wire.AgentTestRequest, me string) (wire.AgentTestResult, error) {
+	if in.Machine != "" && in.Machine != me {
+		return wire.AgentTestResult{}, fmt.Errorf("This daemon is on %s, not on %s. %w", me, in.Machine, errElsewhere)
+	}
+	in.Machine = me
+	if c.starter == nil {
+		return wire.AgentTestResult{}, errNoStarter
+	}
+	return c.Test(ctx, name, in, c.starter)
 }
 
 func (c *Catalog) remove(self func() string) http.HandlerFunc {

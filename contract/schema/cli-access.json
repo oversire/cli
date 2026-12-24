@@ -42,68 +42,8 @@
   "actions": [
     {
       "cli": "allowed",
-      "id": "account.check",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "account.get",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "account.import",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
-      "id": "account.importScan",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "account.list",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "account.remove",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
-      "id": "account.save",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
       "id": "activity.list",
       "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "agent.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "agent.list",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "agent.remove",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
-      "id": "agent.save",
-      "kind": "settings"
-    },
-    {
-      "cli": "allowed",
-      "id": "agent.test",
-      "kind": "change"
     },
     {
       "cli": "humanOnly",
@@ -575,24 +515,6 @@
     },
     {
       "cli": "excluded",
-      "id": "limits.ack",
-      "kind": "change",
-      "reason": "copy of `agent account limits ack`"
-    },
-    {
-      "cli": "excluded",
-      "id": "limits.setLevels",
-      "kind": "settings",
-      "reason": "copy of `agent account limits levels`"
-    },
-    {
-      "cli": "excluded",
-      "id": "limits.show",
-      "kind": "read",
-      "reason": "copy of `agent account limits`"
-    },
-    {
-      "cli": "excluded",
       "id": "machine.installHooks",
       "kind": "settings",
       "reason": "copy of `hooks install`"
@@ -706,36 +628,6 @@
       "cli": "allowed",
       "id": "pr.requestChanges",
       "kind": "outward"
-    },
-    {
-      "cli": "excluded",
-      "id": "prices.card",
-      "kind": "read",
-      "reason": "copy of `agent prices show`"
-    },
-    {
-      "cli": "excluded",
-      "id": "prices.list",
-      "kind": "read",
-      "reason": "copy of `agent prices ls`"
-    },
-    {
-      "cli": "excluded",
-      "id": "prices.removeCard",
-      "kind": "settings",
-      "reason": "copy of `agent prices rm`"
-    },
-    {
-      "cli": "excluded",
-      "id": "prices.saveCard",
-      "kind": "settings",
-      "reason": "copy of `agent prices set`"
-    },
-    {
-      "cli": "excluded",
-      "id": "prices.setAccount",
-      "kind": "settings",
-      "reason": "copy of `agent account price`"
     },
     {
       "cli": "allowed",
@@ -1128,12 +1020,6 @@
       "cli": "allowed",
       "id": "status.snooze",
       "kind": "change"
-    },
-    {
-      "cli": "excluded",
-      "id": "time.tie",
-      "kind": "change",
-      "reason": "copy of `item time tie`"
     },
     {
       "cli": "humanOnly",

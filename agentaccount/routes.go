@@ -92,7 +92,7 @@ func (r *Routes) levels(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, "The via text has at most 200 characters.")
 		return
 	}
-	out, err := r.ledger.SetLevels(in, r.actor(req, in.Via, ""))
+	out, err := r.ledger.SetLevels(in, r.actor(req, in.Via, server.WhoCalls(req, "").Name))
 	switch {
 	case errors.Is(err, ErrBadLevels):
 		server.WriteError(w, http.StatusBadRequest, err.Error())
@@ -125,11 +125,15 @@ func (r *Routes) actor(req *http.Request, via, agent string) Actor {
 	a := Actor{Type: wire.ActorHuman, Via: via, Machine: machine}
 	if agent != "" {
 		a.Type, a.Name = wire.ActorAgent, agent
-		return a
 	}
-	if r.human != nil {
+	return r.named(a)
+}
+
+// named gives a person with no name the name of the user, else of the machine.
+func (r *Routes) named(a Actor) Actor {
+	if a.Name == "" && r.human != nil {
 		a.Name = r.human()
 	}
-	a.Name = cmp.Or(a.Name, machine)
+	a.Name = cmp.Or(a.Name, a.Machine)
 	return a
 }
