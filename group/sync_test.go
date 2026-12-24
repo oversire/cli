@@ -58,7 +58,8 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	}
 	n.joins = NewJoins(n.store, n.frames.add, clock.Now)
 	n.joins.pollEvery = 10 * time.Millisecond
-	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler))
+	// Each OS of the CI runs the moves of the home.
+	n.syncer = NewSyncer(n.store, nil, slog.New(slog.DiscardHandler)).WithOS("linux")
 
 	routes := append(n.joins.Routes(), n.syncer.Routes()...)
 	routes = append(routes, server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {

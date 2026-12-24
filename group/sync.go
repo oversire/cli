@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ type Syncer struct {
 	pokes    chan poke
 	takers   []HomeTaker
 	follower Follower
+	goos     string // empty: this machine
 
 	shares        []share
 	shareAfter    time.Duration
@@ -322,6 +324,15 @@ func (s *Syncer) refreshSelf(ctx context.Context) {
 	}
 }
 
+// WithOS sets the OS of this machine, as GOOS. Empty means the present machine.
+func (s *Syncer) WithOS(goos string) *Syncer {
+	s.goos = goos
+	return s
+}
+
+// windows tells if this machine cannot be the home (OVERSIRE-1191).
+func (s *Syncer) windows() bool { return cmp.Or(s.goos, runtime.GOOS) == "windows" }
+
 // WithFollower sets the taker of the home version. A member calls it after each pull.
 func (s *Syncer) WithFollower(f Follower) *Syncer {
 	s.follower = f
@@ -388,7 +399,11 @@ type homeMove struct {
 }
 
 // takeHome runs the takers when machine is this machine, the group has no cloud, and the old home is another member.
+// A Windows machine refuses before the copy.
 func (s *Syncer) takeHome(ctx context.Context, machine string) (homeMove, error) {
+	if s.windows() {
+		return homeMove{}, server.Refuse(server.Conflict, "%s", wire.NoWindowsHome)
+	}
 	out := homeMove{OK: true}
 	g, found := s.store.Snapshot()
 	if len(s.takers) == 0 || !found || g.Cloud != nil || machine != s.store.Self().Machine || g.Home == machine {
@@ -565,6 +580,10 @@ func OfflineFor(d time.Duration) string {
 // answer, so each gives offline. Then this machine is the home with the next homeEpoch, and the move writes the
 // group.home_recovered row. A guard that refuses answers 409 and changes nothing.
 func (s *Syncer) recoverHome(w http.ResponseWriter, r *http.Request) {
+	if s.windows() {
+		server.WriteError(w, http.StatusConflict, wire.NoWindowsHome)
+		return
+	}
 	var in struct {
 		From  string `json:"from"`
 		Force bool   `json:"force"`
@@ -826,7 +845,11 @@ func (s *Syncer) Routes() []server.Route {
 				return
 			}
 			out, err := s.takeHome(r.Context(), s.store.Self().Machine)
-			if err != nil {
+			switch {
+			case server.Conflict.Of(err):
+				server.Fail(w, err)
+				return
+			case err != nil:
 				server.WriteError(w, http.StatusBadGateway, err.Error())
 				return
 			}

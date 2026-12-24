@@ -265,7 +265,8 @@
           "additionalProperties": false
         },
         "alerts": { "description": "The cloud alert state of this daemon. Absent on an old daemon.", "$ref": "alerts.json#/$defs/DaemonAlerts" },
-        "arbor": { "description": "The Arbor hub of this machine. Absent on an old daemon.", "$ref": "arbor.json#/$defs/ArborInfo" }
+        "arbor": { "description": "The Arbor hub of this machine. Absent on an old daemon.", "$ref": "arbor.json#/$defs/ArborInfo" },
+        "os": { "description": "The OS of the machine: darwin, linux or windows. A windows machine cannot be the home. Absent on an old daemon.", "type": "string" }
       },
       "required": ["machine", "version", "contract", "roles", "runtimes", "harnesses", "listen"],
       "additionalProperties": false
@@ -705,7 +706,7 @@
       "additionalProperties": false
     },
     "StateOwner": {
-      "description": "The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so. POST /v1/state-owner gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds the lease.",
+      "description": "The answer of GET /v1/state-owner on the home: who has the state of the automatic work. daemon: the daemon owns it. app: an app holds the automations lease. none: the daemon waits for the app of the home, and text says so. On a Windows home, text says that Windows cannot be the home, and the daemon runs nothing. POST /v1/state-owner gives the state to the daemon: only the caller that can hold the lease, no agent, HTTP 409 while an app holds the lease.",
       "type": "object",
       "properties": {
         "owner": { "enum": ["daemon", "app", "none"] },

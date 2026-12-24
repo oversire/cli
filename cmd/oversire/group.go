@@ -270,12 +270,15 @@ func (c *cli) groupRecoverHome(ctx context.Context, d daemonClient, args []strin
 	if *yes && *from == "" {
 		return &exitError{2, errors.New("usage: oversire group recover-home --yes needs --from <machine>")}
 	}
-	var g wire.Group
-	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
-		return err
-	}
 	var me wire.DaemonInfo
 	if err := d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me); err != nil {
+		return err
+	}
+	if me.OS == "windows" {
+		return errors.New(wire.NoWindowsHome)
+	}
+	var g wire.Group
+	if err := d.call(ctx, http.MethodGet, "/v1/group?devices=all", nil, &g); err != nil {
 		return err
 	}
 	old := wire.GroupMember{Machine: g.Home}
@@ -372,6 +375,11 @@ func (c *cli) groupShow(ctx context.Context, d daemonClient, args []string) erro
 		fmt.Fprintf(c.out, "cloud: %s\n", g.Cloud.Hub)
 	}
 	fmt.Fprintln(c.out, c.automationsLine(ctx, d, g.Home))
+	// "This machine" is right only with no target: a paired CLI shows the group of another machine.
+	var me wire.DaemonInfo
+	if d.target == "" && len(g.Members) == 1 && d.call(ctx, http.MethodGet, "/v1/whoami", nil, &me) == nil && me.OS == "windows" {
+		fmt.Fprintln(c.out, "This machine is alone. The automations do not run on Windows. Join a macOS or a Linux home: oversire join <host> <code>.")
+	}
 	return nil
 }
 

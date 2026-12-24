@@ -138,6 +138,8 @@ type Options struct {
 	Home   appcall.HomeCaller // nil: this machine is home
 	// AppHere tells if the app of this Mac is connected.
 	AppHere func() bool
+	// NoHome is why this machine runs no action as home (Windows). Empty: it can.
+	NoHome  string
 	Machine string
 	Version string // the version of the daemon, for MCP
 	Log     *slog.Logger
@@ -235,11 +237,16 @@ func (b *Book) TakeMember(ctx context.Context, c wire.MemberCall) (wire.AppCallR
 // take runs a call that came for an app. handled false: the call goes to the app. A call with a client does not go
 // on to home.
 func (b *Book) take(ctx context.Context, c wire.AppCall, call Call, client bool) (wire.AppCallResult, bool, error) {
+	home := b.awayFrom()
+	// No app can run a call here, so the call does not go to one.
+	if home == "" && b.o.NoHome != "" {
+		return result(c.ID, Answer{}, NotAllowed("%s", b.o.NoHome)), true, nil
+	}
 	s, ok := b.specs[c.Action]
 	if !ok {
 		return wire.AppCallResult{}, false, nil
 	}
-	if home := b.awayFrom(); home != "" {
+	if home != "" {
 		// The args can hold a secret, so they do not leave this machine.
 		if s.HostOnly && call.Door == DoorCLI {
 			return result(c.ID, Answer{}, hostOnly(s, home)), true, nil
