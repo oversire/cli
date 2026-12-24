@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/runbook"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,6 +25,29 @@ func openQueue(o queue.Options) *queue.Queue {
 	o.Runs = runbook.NewStarter(runbook.StartOptions{Desk: o.Desk, Board: o.Board, Books: o.Books})
 	o.Now = time.Now
 	return queue.New(o)
+}
+
+// openAutopilot makes the Autopilot switch over the parts of the queue (OVERSIRE-1273). The engine of the automations
+// gives the holds, the limits and the runs.
+func openAutopilot(q *queue.Queue, o queue.Options, table *events.Store, machine string) *queue.Autopilot {
+	return queue.NewAutopilot(queue.AutopilotOptions{Queue: q, Board: o.Board, Settings: o.Settings, Books: o.Books, Machine: machine,
+		Records: store.NewCollection[wire.QueueAutopilot](o.Store, "queue-autopilot", o.Device),
+		Items:   store.NewCollection[wire.QueueAutopilotItem](o.Store, "queue-autopilot-items", o.Device),
+		Global:  store.NewCollection[wire.QueueAutopilotGlobal](o.Store, "queue-autopilot-global", o.Device),
+		Rows: func(ctx context.Context, project string) ([]wire.Event, error) {
+			// An item record stays 7 days after its end.
+			now := time.Now()
+			list, err := table.Between(ctx, []string{wire.KindAutopilotItemStarted}, now.Add(-7*24*time.Hour), now.Add(time.Minute), events.MaxLimit)
+			return slices.DeleteFunc(list, func(e wire.Event) bool { return !strings.EqualFold(e.Project, project) }), err
+		},
+		Ready: func() bool {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var page wire.DaemonRuntimesPage
+			err := o.Desk.Call(ctx, o.Desk.Machine(), http.MethodGet, "/v1/runtimes", nil, &page)
+			return err == nil && slices.ContainsFunc(page.Runtimes, func(r wire.DaemonRuntime) bool { return r.Reachable })
+		},
+		Now: time.Now})
 }
 
 // queueJob lets the queue of the home follow the work: after each Kick and each minute.

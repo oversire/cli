@@ -467,7 +467,22 @@
         "agentsMay": { "description": "Agents turn autopilot on for this project with no question. Absent: false.", "type": "boolean" },
         "since": { "description": "The time of the last turn on.", "$ref": "#/$defs/Date" },
         "by": { "description": "human, or the name of the agent, of the last change.", "type": "string" },
-        "updatedAt": { "$ref": "#/$defs/Date" }
+        "updatedAt": { "$ref": "#/$defs/Date" },
+        "ask": {
+          "description": "The ask of an agent to turn autopilot on. It waits for the answer of a person (autopilot.answer).",
+          "type": "object",
+          "properties": {
+            "agent": { "type": "string", "minLength": 1 },
+            "at": { "description": "The time of the ask, then of the answer.", "$ref": "#/$defs/Date" },
+            "state": { "enum": ["waits", "confirmed", "declined"] },
+            "slots": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "epic": { "type": "string" },
+            "keys": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
+            "plans": { "enum": ["auto", "review"] }
+          },
+          "required": ["agent", "at", "state"],
+          "additionalProperties": false
+        }
       },
       "required": ["project", "identifier", "mode", "updatedAt"],
       "additionalProperties": false

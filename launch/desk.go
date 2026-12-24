@@ -256,7 +256,7 @@ func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in
 	if cmp.Or(in, set.Project(id).SessionsIn) == inWorkspace {
 		return p, nil
 	}
-	p.Tab, p.WorkDir = tabOf(it), filepath.Join(root, p.Group)
+	p.Tab, p.WorkDir = TabOf(it), filepath.Join(root, p.Group)
 	if filepath.IsAbs(p.Group) {
 		p.WorkDir = filepath.Clean(p.Group)
 	}
@@ -266,8 +266,8 @@ func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in
 	return p, nil
 }
 
-// tabOf gives the tab of an item: of its epic, else of its parent item, else its own (OVERSIRE-1073).
-func tabOf(it work.Item) *wire.LaunchTab {
+// TabOf gives the tab of an item: of its epic, else of its parent item, else its own (OVERSIRE-1073).
+func TabOf(it work.Item) *wire.LaunchTab {
 	cut := func(s string) string {
 		r := []rune(s)
 		return string(r[:min(len(r), maxTabTitle)])

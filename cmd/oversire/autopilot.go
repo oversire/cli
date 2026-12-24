@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -30,19 +31,23 @@ const autopilotUsage = `usage:
   oversire autopilot pause --all 1h|4h|1d|until 09:00|until tomorrow|until mon
   oversire autopilot resume --all
   oversire autopilot skip KEY
+  oversire autopilot answer yes|no|always [--project P]
+  oversire autopilot agents on|off [--project P]
   oversire autopilot log [--project P] [--since T] [--json]
 Each command takes --json, --harness H and --session ID. With no --project, a command takes the project of the working folder.
 On: autopilot takes the ready items of the map order, in N slots (1 to 4). For each item it plans (only an item with no
-spec), ships, merges to main and closes. Then it takes the next item. The app on the home Mac runs it. It never pushes.
+spec), ships, merges to main and closes. Then it takes the next item. The home runs it. It never pushes.
 --epic E takes the ready items of one epic. --keys K,K takes these items. --plans auto lets a plan that passes its review
 go on to Ship. review stops it for you. on --dry-run prints the order, the runbooks, the merge rule, the stop rules and
 the forecast, and changes nothing.
 Pause: no new item starts, the running steps finish, and autopilot comes back at the time. --all pauses all projects; the
 switches stay. Off: no new item starts. The order and the pins stay.
-When an agent turns autopilot on, the app asks you to confirm first, unless the project lets agents do it. The command
-waits for your answer. Off and pause need no confirm.
+When an agent turns autopilot on, a question waits for you, unless the project lets agents do it. Answer it in OverSire
+or with answer: yes, no, or always (yes, and agents turn it on with no question). An agent cannot answer. The command of
+the agent waits for your answer. agents on|off sets if agents turn autopilot on with no question. Off and pause need no
+confirm.
 log shows the autopilot event rows of a project. --since T is today (the default), Nh, Nd or YYYY-MM-DD.
-The app on this Mac runs each command but log. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs each command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
 const autopilotHelp = `  oversire autopilot [--project P] [--json]               show the autopilot state of a project: on, paused or off
   oversire autopilot --all [--json]                           show all projects and the global pause
@@ -54,10 +59,12 @@ const autopilotHelp = `  oversire autopilot [--project P] [--json]              
                                                              pause the new starts of all projects
   oversire autopilot resume --all                             end the global pause
   oversire autopilot skip KEY                                stop following an item, until the next turn on
+  oversire autopilot answer yes|no|always [--project P]      answer an agent that asks to turn autopilot on
+  oversire autopilot agents on|off [--project P]             let agents turn autopilot on with no question
   oversire autopilot log [--project P] [--since T] [--json]   show the autopilot event rows of a project
 `
 
-// autopilotPauseForms are the pause specs that the app accepts (QueueAutopilotPause.until).
+// autopilotPauseForms are the pause specs that the daemon accepts.
 var autopilotPauseForms = []*regexp.Regexp{
 	regexp.MustCompile(`^([1-9]|[1-6][0-9]|7[0-2])h$`),
 	regexp.MustCompile(`^[1-7]d$`),
@@ -77,14 +84,14 @@ func init() {
 	addFamily(family{name: "autopilot", order: 342, usage: autopilotHelp, run: (*cli).autopilot})
 }
 
-// autopilot runs `oversire autopilot <on|off|pause|resume|skip|log>`. With no word it shows the state.
+// autopilot runs `oversire autopilot <on|off|pause|resume|skip|answer|agents|log>`. With no word it shows the state.
 func (c *cli) autopilot(ctx context.Context, args []string) error {
 	sub := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, args = args[0], args[1:]
 	}
 	switch sub {
-	case "", "on", "off", "pause", "resume", "skip", "log":
+	case "", "on", "off", "pause", "resume", "skip", "answer", "agents", "log":
 	default:
 		return &exitError{2, fmt.Errorf("unknown autopilot command %q\n%s", sub, autopilotUsage)}
 	}
@@ -111,7 +118,7 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
 	uses := map[string]string{
 		"": "project all", "on": "project slots epic keys plans dry-run", "off": "project", "pause": "project all",
-		"resume": "project all", "log": "project since",
+		"resume": "project all", "answer": "project", "agents": "project", "log": "project since",
 	}[sub]
 	for fl := range given {
 		if !strings.Contains(" harness session json "+uses+" ", " "+fl+" ") {
@@ -134,6 +141,14 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 	case "skip":
 		if len(pos) != 1 {
 			return f.usage(autopilotUsage, errors.New("skip takes one item key"))
+		}
+	case "answer":
+		if len(pos) != 1 || !slices.Contains([]string{"yes", "no", "always"}, pos[0]) {
+			return f.usage(autopilotUsage, errors.New("answer takes yes, no or always"))
+		}
+	case "agents":
+		if len(pos) != 1 || pos[0] != "on" && pos[0] != "off" {
+			return f.usage(autopilotUsage, errors.New("agents takes on or off"))
 		}
 	}
 	target := map[string]any{}
@@ -181,6 +196,12 @@ func (c *cli) autopilot(ctx context.Context, args []string) error {
 			return f.usage(autopilotUsage, err)
 		}
 		return c.runApp(ctx, f, "autopilot.skip", map[string]any{"key": key}, nil)
+	case "answer":
+		target["answer"] = pos[0]
+		return c.runApp(ctx, f, "autopilot.answer", target, c.printAutopilotStatus)
+	case "agents":
+		target["on"] = pos[0] == "on"
+		return c.runApp(ctx, f, "autopilot.agents", target, nil)
 	}
 	return c.autopilotLog(ctx, f, since)
 }
@@ -258,7 +279,7 @@ func autopilotPauseSpec(words []string) (string, error) {
 	return "", errors.New("pause takes 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun")
 }
 
-// autopilotOn turns autopilot on. When an agent asks and the app waits for the yes of the user, the command polls
+// autopilotOn turns autopilot on. When an agent asks and the daemon waits for the yes of the user, the command polls
 // autopilot.get until the answer or the end of the wait.
 func (c *cli) autopilotOn(ctx context.Context, f *appFlags, target, a map[string]any) error {
 	res, err := c.callApp(ctx, f, "autopilot.set", a)

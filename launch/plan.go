@@ -120,7 +120,7 @@ func planKeys(keys []string) []string {
 func epicTab(items []work.Item) *wire.LaunchTab {
 	var tab *wire.LaunchTab
 	for _, it := range items {
-		t := tabOf(it)
+		t := TabOf(it)
 		if !strings.HasPrefix(t.Key, "epic:") || tab != nil && *tab != *t {
 			return nil
 		}

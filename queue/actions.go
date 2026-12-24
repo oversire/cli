@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
@@ -368,8 +369,16 @@ func (q *Queue) setSlots(ctx context.Context, c action.Call) (action.Answer, err
 	if err != nil {
 		return action.Answer{}, err
 	}
-	n, pk := min(4, max(1, in.Slots)), snap.Summary.Ref.StoreKey()
-	if _, err := q.o.Settings.Edit(ctx, c.Who, settings.Agents, func(v map[string]any) error {
+	n := min(4, max(1, in.Slots))
+	if err := q.saveSlots(ctx, c.Who, snap.Summary.Ref.StoreKey(), n); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: snap.Summary.Identifier + " runs " + number(n, "session") + " at a time."}, nil
+}
+
+// saveSlots keeps how many sessions of the project run at a time.
+func (q *Queue) saveSlots(ctx context.Context, who server.Who, pk string, n int) error {
+	if _, err := q.o.Settings.Edit(ctx, who, settings.Agents, func(v map[string]any) error {
 		slots, _ := v["slots"].(map[string]any)
 		if slots == nil {
 			slots = map[string]any{}
@@ -378,12 +387,9 @@ func (q *Queue) setSlots(ctx context.Context, c action.Call) (action.Answer, err
 		v["slots"] = slots
 		return nil
 	}); err != nil {
-		return action.Answer{}, err
+		return err
 	}
-	if err := q.copySlots(pk, n); err != nil {
-		return action.Answer{}, err
-	}
-	return action.Answer{Summary: snap.Summary.Identifier + " runs " + number(n, "session") + " at a time."}, nil
+	return q.copySlots(pk, n)
 }
 
 // copySlots puts the slots in the Planner settings of the project: the cloud reads them there.

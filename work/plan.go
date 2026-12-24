@@ -544,6 +544,9 @@ func (p Plan) Nodes() []PlanNode {
 	return out
 }
 
+// End gives the first day after all open work, in days from today.
+func (p Plan) End() int { return p.end }
+
 // Read tells that a read of at least one relation of the plan ended. With none, the map order is not known.
 func (p Plan) Read() bool { return p.loaded > 0 }
 

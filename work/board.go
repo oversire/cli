@@ -182,6 +182,26 @@ func (b *Board) Project(name string) (Snap, error) {
 	return Snap{}, action.NotAllowed("OverSire has no loaded project %s.", name)
 }
 
+// ProjectAt finds the project of a call: the named one, else the one whose workspace folder holds a dir.
+func (b *Board) ProjectAt(project string, dirs []string) (docs.ProjectSnapshot, error) {
+	if project != "" {
+		s, err := b.Project(project)
+		return s.ProjectSnapshot, err
+	}
+	all, err := b.Projects()
+	if err != nil {
+		return docs.ProjectSnapshot{}, err
+	}
+	list := make([]provider.Project, len(all))
+	for i, s := range all {
+		list[i] = s.Summary
+	}
+	if p, ok := b.o.Settings.Now().Under(list, dirs); ok {
+		return all[slices.IndexFunc(list, func(x provider.Project) bool { return x.Ref == p.Ref })].ProjectSnapshot, nil
+	}
+	return docs.ProjectSnapshot{}, action.NotAllowed("Give --project. No project has this folder as your workspace.")
+}
+
 // items gives the loaded items of all projects by upper-case key.
 func (b *Board) items() (map[string]Item, error) {
 	projects, err := b.Projects()

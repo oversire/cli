@@ -53,51 +53,6 @@
       "thisMac": true
     },
     {
-      "cli": "allowed",
-      "id": "autopilot.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.list",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.pause",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.pauseAll",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.preview",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.resume",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.resumeAll",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.set",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "autopilot.skip",
-      "kind": "change"
-    },
-    {
       "cli": "excluded",
       "id": "conduct.list",
       "kind": "read",

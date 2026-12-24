@@ -702,7 +702,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
 		func() *runbook.Engine { return runbooks }, func() ([]wire.QueueLane, error) { return works.Lanes() }, cfg.Machine(), capt)
 	acts.Add(projectActions...)
-	works = openQueue(queue.Options{Board: board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
+	queueOptions := queue.Options{Board: board, Relations: relations, Settings: prefs.book, Store: oplog, Device: device, Desk: starts,
 		Books: runbookBooks, CIPassed: ciPassed(plan, feed), AreaHolds: cloudHints.account.CanPlan, Log: c.log,
 		Cloud: func(ctx context.Context) (string, bool) {
 			_, id, _, signed := cloudHints.account.Client(ctx)
@@ -710,7 +710,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 				id = device()
 			}
 			return id, cloudHints.live().State == "live"
-		}})
+		}}
+	works = openQueue(queueOptions)
+	acts.Add(openAutopilot(works, queueOptions, rows, cfg.Machine()).Actions()...)
 	acts.Add(works.Actions()...)
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {

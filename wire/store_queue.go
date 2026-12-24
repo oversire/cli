@@ -50,6 +50,62 @@ type PlannerSettings struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+// The states of the ask of an agent to turn autopilot on.
+const (
+	AskWaits     = "waits"
+	AskConfirmed = "confirmed"
+	AskDeclined  = "declined"
+)
+
+// QueueAutopilot is a record of queue-autopilot: the Autopilot switch of a project. The id is the project.
+type QueueAutopilot struct {
+	Project     string             `json:"project"` // ProjectRef.StoreKey
+	Identifier  string             `json:"identifier"`
+	Mode        string             `json:"mode"` // on or off
+	PausedUntil *time.Time         `json:"pausedUntil,omitempty"`
+	Scope       *AutopilotScope    `json:"scope,omitempty"`
+	Plans       string             `json:"plans,omitempty"` // auto or review; empty: auto
+	AgentsMay   bool               `json:"agentsMay,omitempty"`
+	Since       *time.Time         `json:"since,omitempty"`
+	By          string             `json:"by,omitempty"` // human, or the name of the agent
+	UpdatedAt   time.Time          `json:"updatedAt"`
+	Ask         *QueueAutopilotAsk `json:"ask,omitempty"`
+}
+
+// QueueAutopilotAsk is the ask of an agent to turn autopilot on, with the options of its call. At is the time of the
+// ask, then of the answer.
+type QueueAutopilotAsk struct {
+	Agent string    `json:"agent"`
+	At    time.Time `json:"at"`
+	State string    `json:"state"` // waits, confirmed or declined
+	Slots int       `json:"slots,omitempty"`
+	Epic  string    `json:"epic,omitempty"`
+	Keys  []string  `json:"keys,omitempty"`
+	Plans string    `json:"plans,omitempty"`
+}
+
+// QueueAutopilotItem is a record of queue-autopilot-items: an item that autopilot took. The id is the key.
+type QueueAutopilotItem struct {
+	Key       string    `json:"key"`
+	Project   string    `json:"project"` // ProjectRef.StoreKey
+	Step      string    `json:"step"`    // plan, ship or merge
+	State     string    `json:"state"`   // running, waits, stopped, merged or skipped
+	Stop      string    `json:"stop,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Run       string    `json:"run,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// QueueAutopilotGlobal is the record `all` of queue-autopilot-global: the pause of all projects.
+type QueueAutopilotGlobal struct {
+	ID          string     `json:"id"`
+	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
+	Spec        string     `json:"spec,omitempty"`
+	By          string     `json:"by,omitempty"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+}
+
 // Suggestion is a record of suggestions (suggestion.json). The queue reads the plan changes and decides them.
 type Suggestion struct {
 	ID             string          `json:"id"`

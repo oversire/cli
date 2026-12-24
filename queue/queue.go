@@ -237,8 +237,11 @@ func (v *view) running() []string {
 	return slices.Sorted(maps.Keys(out))
 }
 
-func (v *view) slots() int {
-	n, ok := v.q.o.Settings.Now().Agents.Slots[v.snap.Summary.Ref.StoreKey()]
+func (v *view) slots() int { return v.q.slots(v.snap.Summary.Ref.StoreKey()) }
+
+// slots gives how many sessions of the project of the store key run at a time.
+func (q *Queue) slots(pk string) int {
+	n, ok := q.o.Settings.Now().Agents.Slots[pk]
 	if !ok {
 		return defaultSlots
 	}
@@ -866,13 +869,18 @@ func (q *Queue) Order(ctx context.Context, project string) ([]Row, error) {
 	if !v.plan.Read() {
 		return nil, action.NotAllowed("OverSire has not read the relations of %s yet.", v.snap.Summary.Identifier)
 	}
+	return v.rows(lane.Pins), nil
+}
+
+// rows gives the open items of the map in queue order, each with its hold.
+func (v *view) rows(pins []string) []Row {
 	var keys []string
 	for _, n := range v.plan.Nodes() {
 		if !n.Done {
 			keys = append(keys, n.Key)
 		}
 	}
-	o := v.order(lane.Pins)
+	o := v.order(pins)
 	rows := make([]Row, 0, len(keys))
 	for _, k := range o.sorted(keys) {
 		n := v.nodes[k]
@@ -887,7 +895,7 @@ func (q *Queue) Order(ctx context.Context, project string) ([]Row, error) {
 		}
 		rows = append(rows, r)
 	}
-	return rows, nil
+	return rows
 }
 
 // Absorb adds each open item with the start label or the bot assignee to its lane, one time, takes out each entry that
