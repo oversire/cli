@@ -12,7 +12,6 @@ import (
 )
 
 func init() {
-	coverAction("work.context", "item context")
 	coverAction("groom.undo", "groom undo")
 }
 

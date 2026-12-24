@@ -579,15 +579,17 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
-	acts.Add(questions.NewBoard(store, func(s wire.DaemonSession) string {
-		// A runbook session key names its run, not its item.
+	// A runbook session key names its run, not its item.
+	keyOf := func(s wire.DaemonSession) string {
 		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
-	}, func(ctx context.Context) (out []wire.DaemonSession) {
+	}
+	asked := questions.NewBoard(store, keyOf, func(ctx context.Context) (out []wire.DaemonSession) {
 		for _, m := range starts.All(ctx) {
 			out = append(out, m.Sessions...)
 		}
 		return out
-	}).Actions()...)
+	})
+	acts.Add(asked.Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -727,6 +729,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	works = openQueue(queueOptions)
 	acts.Add(openAutopilot(works, queueOptions, rows, cfg.Machine()).Actions()...)
 	acts.Add(works.Actions()...)
+	acts.Add(itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
+		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store).Actions()...)
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)

@@ -67,7 +67,7 @@ working folder. --share-parent-group puts a sub-item in the group of its parent.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
-The daemon runs the command, but item epic and item context run in the app on this Mac.
+The daemon runs the command, but item epic runs in the app on this Mac.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 const (

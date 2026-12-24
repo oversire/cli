@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 // The time limits of the calls to a daemon. A form is typed page by page.
@@ -144,8 +145,33 @@ func (b *Board) list(ctx context.Context, c action.Call) (action.Answer, error) 
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
+	rows := b.rows(ctx, in.All)
+	summary := fmt.Sprintf("%d questions.", len(rows))
+	if len(rows) == 1 {
+		summary = "1 question."
+	}
+	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"questions": rows}, action.ReadLimit)}, nil
+}
+
+// Of gives the open questions of the item key, for work.context.
+func (b *Board) Of(ctx context.Context, key string) (out []work.QuestionFact) {
+	for _, row := range b.rows(ctx, false) {
+		if row.Key == nil || !strings.EqualFold(*row.Key, key) {
+			continue
+		}
+		texts := make([]string, len(row.Items))
+		for n, i := range row.Items {
+			texts[n] = i.Text
+		}
+		out = append(out, work.QuestionFact{ID: row.ID, Text: strings.Join(texts, " / "), Items: len(row.Items), Via: row.Via, AskedAt: row.AskedAt})
+	}
+	return out
+}
+
+// rows gives the questions that are not hidden, oldest first. all adds the closed ones.
+func (b *Board) rows(ctx context.Context, all bool) []boardRow {
 	list, _ := b.read(ctx, b.machines())
-	list = slices.DeleteFunc(list, func(f found) bool { return f.q.Dismissed || !in.All && f.q.State != wire.QuestionOpen })
+	list = slices.DeleteFunc(list, func(f found) bool { return f.q.Dismissed || !all && f.q.State != wire.QuestionOpen })
 	slices.SortFunc(list, func(x, y found) int { return byAge(x.q.DaemonQuestion, y.q.DaemonQuestion) })
 	keys := map[string]string{}
 	if len(list) > 0 {
@@ -173,11 +199,7 @@ func (b *Board) list(ctx context.Context, c action.Call) (action.Answer, error) 
 		}
 		rows = append(rows, row)
 	}
-	summary := fmt.Sprintf("%d questions.", len(rows))
-	if len(rows) == 1 {
-		summary = "1 question."
-	}
-	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"questions": rows}, action.ReadLimit)}, nil
+	return rows
 }
 
 // given makes the answer of the item q from a label, a list of labels or a text.

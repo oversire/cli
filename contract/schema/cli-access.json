@@ -158,11 +158,6 @@
       "id": "machine.setHome",
       "kind": "settings",
       "reason": "copy of `group home`"
-    },
-    {
-      "cli": "allowed",
-      "id": "work.context",
-      "kind": "read"
     }
   ],
   "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1. thisMac marks an action that a daemon with no app keeps on its Mac (OVERSIRE-1027).",

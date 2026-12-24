@@ -511,7 +511,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item parent <KEY> <PARENT\|none>` | Set the parent, or remove it with `none`. |
 | `oversire item link <KEY> <URL> [--title T]` | Add a web link. The URL is http or https. |
 | `oversire item attach <KEY> <FILE> [--name N]` | Upload a file of at most 10 MB. |
-| `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. |
+| `oversire item context <KEY> [--json]` | Show all that OverSire knows about an item: sub-items, relations, areas, branch, PRs, runs, sessions, questions and the queue state. It prints JSON. The daemon answers. |
 | `oversire item usage <KEY> [--tree] [--by phase\|agent\|model\|session\|day] [--since D] [--until D] [--cost] [--json]` | Show the tokens of an item. Default `--by phase`. `--tree` adds the sub-items. See "Usage totals". |
 | `oversire item time <KEY> [--tree] [--wall] [--spans] [--agent main\|ID] [--since T] [--until T] [--json]` | Show the agent time of an item: model, machine, remote, you and tools, the phases, the agents, the waits on you, the commands and the longest spans. `--tree` adds the sub-items (or the items of an epic) with one row for each item. `--wall` adds the wall time. `--spans` lists the spans. See "Agent time". |
 | `oversire item time tie <KEY> --session S [--agent main\|ID] [--since T] [--until T] [--json]` | Agent time: tie time by hand. Tie the time of a session, or of one agent of it, to an item. `--session` takes the id or its first 8 or more characters. With no bound, the window is the full session. See "Manual ties". |
