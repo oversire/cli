@@ -736,7 +736,29 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return id, cloudHints.live().State == "live"
 		}}
 	works = openQueue(queueOptions)
-	acts.Add(openAutopilot(works, queueOptions, rows, cfg.Machine()).Actions()...)
+	// The engine of autopilot (OVERSIRE-1296) is made with the other automations, before the server serves a status.
+	var pilot *automation.Pilot
+	limits := func() []automation.Limit {
+		catalog, err := agentCatalog.List()
+		if err != nil {
+			c.log.Warn("automations: autopilot: the agents", "err", err)
+		}
+		page := accLedger.Page()
+		return automation.Limits(page, paceBook, accountAgents(page.Defined, catalog), time.Now())
+	}
+	autopilot := openAutopilot(works, queueOptions, rows, cfg.Machine(), queue.AutopilotOptions{
+		Holds: func(project string) []wire.AutopilotHold { return pilot.Holds(project) },
+		Limits: func() []wire.AutopilotLimited {
+			var out []wire.AutopilotLimited
+			for _, l := range limits() {
+				out = append(out, wire.AutopilotLimited{Agent: l.Agent, ResetsAt: l.Until, Why: l.Why})
+			}
+			return out
+		},
+		Runs: func(ctx context.Context) ([]wire.RunbookRun, error) {
+			return slices.DeleteFunc(runs.All(ctx).Runs, func(r wire.RunbookRun) bool { return !r.State.Open() }), nil
+		}})
+	acts.Add(autopilot.Actions()...)
 	acts.Add(works.Actions()...)
 	acts.Add(itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
 		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store).Actions()...)
@@ -861,7 +883,34 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		acts: acts, board: board, rows: rows}
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
-	auto, memory, flaky := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
+	var order review.Order
+	if cfg.Review != nil {
+		order = cfg.Review.Order
+	}
+	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
+	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
+		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
+		Notify: func(ev wire.ReviewEvent) {
+			srv.Notify(false, ev)
+			auto.Wake()
+			if arborKeeper != nil {
+				arborKeeper.Kick()
+			}
+		}, Events: capt, Bindings: bindings, MergeRows: rows})
+	reviews.Log = c.log
+	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
+	roots := func(ctx context.Context) []string {
+		roots, _ := reviewStore.Roots()
+		for _, r := range reg.Repos(ctx).Repos {
+			roots = append(roots, r.Path)
+		}
+		return roots
+	}
+	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
+	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
+		Runs: runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
+	auto, memory, flaky, pilot := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
 			runs: func() map[string][]wire.CIRun {
 				out := map[string][]wire.CIRun{}
@@ -882,6 +931,24 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			group:    store,
 			bindings: bindings,
 			binder:   binder,
+
+			cleaner: cleaner,
+			linked:  starts.Linked,
+
+			pilot: automation.PilotDeps{Queue: works, Switch: autopilot, Runs: runs, Books: runbookBooks, Bindings: bindings,
+				Group: store, Machine: starts.Machine, Limits: limits, Rows: capt,
+				Sessions: func(ctx context.Context) (out []wire.DaemonSession) {
+					for _, m := range starts.All(ctx) {
+						out = append(out, m.Sessions...)
+					}
+					return out
+				},
+				Start: autopilotStart(board, runbookBooks, starter),
+				Refresh: func(ctx context.Context) {
+					if err := accRoutes.Refresh(ctx); err != nil {
+						c.log.Warn("automations: autopilot: read the limits", "err", err)
+					}
+				}},
 		})
 	srv.Handle(memory.Routes()...)
 	syncer.WithHomeTaker(memory)
@@ -919,6 +986,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(r wire.RunbookRun) {
 		runbookRows.OnChange(r)
 		srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
+		auto.Wake()
 	}, time.Now)
 	runbooks.Log = c.log
 	runbooks.Groups = bindings.GroupPath
@@ -1009,20 +1077,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	mapRoutes.Explain = broker.Explain
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)
-	var order review.Order
-	if cfg.Review != nil {
-		order = cfg.Review.Order
-	}
-	reviewStore := review.NewStore(filepath.Join(data, "reviews"))
-	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
-		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
-		Notify: func(ev wire.ReviewEvent) {
-			srv.Notify(false, ev)
-			if arborKeeper != nil {
-				arborKeeper.Kick()
-			}
-		}, Events: capt, Bindings: bindings, MergeRows: rows})
-	reviews.Log = c.log
 	srv.Handle(review.NewRoutes(reviews, func() string { _, home := store.Info(); return home }).Routes()...)
 	acts.Add(pullRequests(reviewServe{board: board, settings: prefs.book, acts: acts, itemOf: itemOf, landing: landing,
 		log: c.log}).Actions()...)
@@ -1036,19 +1090,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	arborKeeper = arbor.NewKeeper(arbor.Options{Paths: c.paths, Override: config.Home() != "", Folders: reviews.Folders, Exe: daemonExe, Rows: capt, Machine: cfg.Machine(), Now: time.Now, Log: c.log})
 	srv.Handle(arborKeeper.Routes()...)
 	runtimeAPI.AddCapabilities(runtime.CapRunbooks, runtime.CapReviews)
-	// The git watcher reads the repos of the runtimes and the folder roots of the reviews.
-	roots := func(ctx context.Context) []string {
-		roots, _ := reviewStore.Roots()
-		for _, r := range reg.Repos(ctx).Repos {
-			roots = append(roots, r.Path)
-		}
-		return roots
-	}
-	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
-	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	srv.Handle(scanner.Routes()...)
-	acts.Add(cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
-		Runs: runs, Group: store, Cmds: c.cmds, ItemOf: itemOf, Log: c.log}).Actions()...)
+	acts.Add(cleaner.Actions()...)
 
 	// CI attestation: the daemon that sees the push posts oversire/verify/<job> through gh, and keeps the pre-push hooks.
 	attestor := verify.NewAttestor(verify.NewGit(), verifyHome, verify.NewGH(c.cmds.Run), capture.NewVerifyRows(capt), cfg.Machine(), time.Now, c.log)

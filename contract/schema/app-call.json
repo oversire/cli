@@ -411,6 +411,20 @@
             "additionalProperties": false
           }
         },
+        "holds": {
+          "description": "The steps that wait for the end of a hold on one of their agents.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": { "enum": ["plan", "ship"] },
+              "agents": { "type": "array", "items": { "type": "string" } },
+              "until": { "description": "The latest end of the holds, when it is known.", "type": "string", "format": "date-time" }
+            },
+            "required": ["step", "agents"],
+            "additionalProperties": false
+          }
+        },
         "mergedToday": {
           "description": "The items that autopilot merged today.",
           "type": "array",

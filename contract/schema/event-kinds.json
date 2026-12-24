@@ -1547,7 +1547,8 @@
       "domain": "git",
       "actorTypes": [
         "agent",
-        "human"
+        "human",
+        "system"
       ],
       "private": false,
       "summary": "the worktree path",

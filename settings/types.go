@@ -74,9 +74,15 @@ type AgentsSettings struct {
 	StartLabel string            `json:"startLabel"`
 	BotUser    string            `json:"botUser"`
 	WriteBack  WriteBackSettings `json:"writeBack"`
-	Cleanup    struct {
-		RunHooks bool `json:"runHooks"` // orca worktree rm --run-hooks
-	} `json:"cleanup"`
+	Cleanup    CleanupSettings   `json:"cleanup"`
+}
+
+// CleanupSettings holds the automatic clean up of finished items.
+type CleanupSettings struct {
+	Auto        bool `json:"auto"`
+	WaitMinutes int  `json:"waitMinutes"` // after the item is finished
+	OnlyOurs    bool `json:"onlyOurs"`    // only items with a session that OverSire started
+	RunHooks    bool `json:"runHooks"`    // orca worktree rm --run-hooks
 }
 
 // WriteBackSettings holds the switches of the write-back to the tracker.

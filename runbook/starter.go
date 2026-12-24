@@ -3,7 +3,6 @@ package runbook
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/oversire/cli/action"
@@ -50,7 +49,7 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 	if in != "" && in != string(wire.PlaceTab) && in != string(wire.PlaceWorkspace) {
 		return run, action.NotAllowed("in is tab or workspace.")
 	}
-	check, agents := books.checker()
+	check, _ := books.checker()
 	if errs := lines(check(b), levelError); errs != "" {
 		return run, action.NotAllowed("%s has problems.\n%s", b.Name, errs)
 	}
@@ -62,12 +61,7 @@ func (s *Starter) Start(ctx context.Context, who server.Who, key string, a RunAs
 		StartAt: a.At, Notes: a.Notes, Origin: a.Origin,
 		Item: wire.ItemRef{Project: it.Project.Summary.Ref, ID: it.Item.ID, Key: key, URL: it.Item.URL}}
 	for _, step := range b.Steps {
-		// An agent that does not exist runs the default agent under its own name (OVERSIRE-1080).
-		name := step.Agent
-		if !slices.Contains(agents, name) {
-			name = books.o.Settings.Now().Projects.Runtime.Agent
-		}
-		l, err := s.o.Desk.Agent(name, it.Project, launch.Vars{Name: key, Key: key, Title: it.Item.Title})
+		l, err := s.o.Desk.Agent(books.AgentOf(step.Agent), it.Project, launch.Vars{Name: key, Key: key, Title: it.Item.Title})
 		if err != nil {
 			return run, action.NotAllowed("%s", err)
 		}

@@ -263,3 +263,21 @@ func TestUpdatePRRoute(t *testing.T) {
 		}
 	}
 }
+
+// Autopilot of the home approves a plan and merges on the machine of the review. Another daemon does not.
+func TestHomeSubmitsAndMerges(t *testing.T) {
+	t.Parallel()
+	_, r, _ := codeRig(t)
+	_, tailnet := serve(t, r.Engine)
+	for _, c := range []struct{ path, body string }{
+		{"/v1/reviews/APP-1/submit", `{"verdict":"approve"}`},
+		{"/v1/reviews/APP-1/merge", `{"removeGroup":false}`},
+	} {
+		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer peer"); code != 403 {
+			t.Errorf("another daemon: %s %d %s", c.path, code, body)
+		}
+		if code, body := send(t, "POST", tailnet+c.path, c.body, "Authorization", "Bearer home"); code != 200 {
+			t.Errorf("home: %s %d %s", c.path, code, body)
+		}
+	}
+}

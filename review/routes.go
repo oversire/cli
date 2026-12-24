@@ -12,7 +12,7 @@ const maxBody = 1 << 20
 
 // Routes serves the reviews of the engine. The reads and the writes of the user are for members.
 // The agent calls (reply, ready, plan) are only on loopback. A daemon of the group only reads, but the daemon of home
-// sends the state of the pull requests.
+// sends the state of the pull requests, and its autopilot approves and merges.
 // A merge with a caller is an agent call: only loopback sends it.
 type Routes struct {
 	engine *Engine
@@ -32,6 +32,9 @@ func (rt *Routes) Routes() []server.Route {
 	app := func(h http.HandlerFunc) http.HandlerFunc {
 		return server.RefuseDaemon("Only an app changes a review.", h)
 	}
+	orHome := func(h http.HandlerFunc) http.HandlerFunc {
+		return server.RefuseDaemonUnlessHome(rt.home, "Only an app or the home changes a review.", h)
+	}
 	return []server.Route{
 		member("GET /v1/reviews", rt.list),
 		local("POST /v1/reviews/backfill", rt.backfill),
@@ -41,11 +44,11 @@ func (rt *Routes) Routes() []server.Route {
 		member("PATCH /v1/reviews/{key}/comments/{id}", app(rt.editComment)),
 		member("DELETE /v1/reviews/{key}/comments/{id}", app(rt.deleteComment)),
 		member("PUT /v1/reviews/{key}/viewed", app(rt.viewed)),
-		member("POST /v1/reviews/{key}/submit", app(rt.submit)),
+		member("POST /v1/reviews/{key}/submit", orHome(rt.submit)),
 		member("DELETE /v1/reviews/{key}/approval", app(rt.unapprove)),
-		member("POST /v1/reviews/{key}/merge", app(rt.merge)),
+		member("POST /v1/reviews/{key}/merge", orHome(rt.merge)),
 		member("POST /v1/reviews/{key}/fix", app(rt.fix)),
-		member("PUT /v1/reviews/{key}/prs", server.RefuseDaemonUnlessHome(rt.home, "Only an app or the home changes a review.", rt.updatePR)),
+		member("PUT /v1/reviews/{key}/prs", orHome(rt.updatePR)),
 		local("POST /v1/reviews/{key}/comments/{id}/reply", rt.reply),
 		local("POST /v1/reviews/{key}/ready", rt.ready),
 		local("PUT /v1/reviews/{key}/plan", rt.plan),

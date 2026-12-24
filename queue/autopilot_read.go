@@ -49,12 +49,12 @@ func (v *view) candidates(pins []string, scope *wire.AutopilotScope) []Row {
 	if scope == nil {
 		return rows
 	}
-	in := scopeKeys(v.snap, *scope)
+	in := ScopeKeys(v.snap, *scope)
 	return slices.DeleteFunc(rows, func(r Row) bool { return !in[r.Key] })
 }
 
-// scopeKeys gives the upper case keys of the scope.
-func scopeKeys(p work.Snap, scope wire.AutopilotScope) map[string]bool {
+// ScopeKeys gives the upper case keys of the scope.
+func ScopeKeys(p work.Snap, scope wire.AutopilotScope) map[string]bool {
 	out := map[string]bool{}
 	for _, k := range scope.Keys {
 		out[strings.ToUpper(k)] = true
@@ -76,8 +76,8 @@ func scopeKeys(p work.Snap, scope wire.AutopilotScope) map[string]bool {
 	return out
 }
 
-// plans tells what a plan that passes its review does. With no value, the queue rule of the project applies.
-func (a *Autopilot) plans(r wire.QueueAutopilot) string {
+// Plans tells what a plan that passes its review does. With no value, the queue rule of the project applies.
+func (a *Autopilot) Plans(r wire.QueueAutopilot) string {
 	if r.Plans != "" {
 		return r.Plans
 	}
@@ -179,7 +179,7 @@ func (a *Autopilot) heldNote(project string, limits []wire.AutopilotLimited) str
 	if a.o.Holds == nil {
 		return ""
 	}
-	holds := slices.SortedFunc(slices.Values(a.o.Holds(project)), func(x, y StepHold) int { return strings.Compare(string(x.Step), string(y.Step)) })
+	holds := slices.SortedFunc(slices.Values(a.o.Holds(project)), func(x, y wire.AutopilotHold) int { return strings.Compare(x.Step, y.Step) })
 	type group struct{ why, until string }
 	var order []group
 	agents := map[group][]string{}
@@ -201,23 +201,34 @@ func (a *Autopilot) heldNote(project string, limits []wire.AutopilotLimited) str
 	}
 	lines := make([]string, len(order))
 	for i, g := range order {
-		who := strings.Join(agents[g], ", ")
-		until, reset := "", ""
-		if g.until != "" {
-			until, reset = " until "+g.until, " until the reset at "+g.until
-		}
-		switch g.why {
-		case "ahead":
-			lines[i] = who + " is ahead of the pace" + until + ". A new start that uses it waits."
-		case "reserve":
-			lines[i] = who + " is at your reserve" + reset + ". A new start that uses it waits."
-		case "failed":
-			lines[i] = "OverSire cannot read the pace of " + who + ". A new start that uses it waits."
-		default:
-			lines[i] = who + " is at its account limit" + until + ". A new start that uses it waits for the reset."
-		}
+		lines[i] = holdSentence(g.why, strings.Join(agents[g], ", "), g.until)
 	}
 	return strings.Join(lines, " ")
+}
+
+func holdSentence(why, agents, end string) string {
+	until, reset := "", ""
+	if end != "" {
+		until, reset = " until "+end, " until the reset at "+end
+	}
+	switch why {
+	case "ahead":
+		return agents + " is ahead of the pace" + until + ". A new start that uses it waits."
+	case "reserve":
+		return agents + " is at your reserve" + reset + ". A new start that uses it waits."
+	case "failed":
+		return "OverSire cannot read the pace of " + agents + ". A new start that uses it waits."
+	}
+	return agents + " is at its account limit" + until + ". A new start that uses it waits for the reset."
+}
+
+// HoldText is the sentence of a hold, as the status shows it. until is the end of the hold, or nil.
+func (a *Autopilot) HoldText(why, agents string, until *time.Time) string {
+	end := ""
+	if until != nil {
+		end = a.when(*until)
+	}
+	return holdSentence(why, agents, end)
 }
 
 // line gives the state of the switch and the pause that holds, as a status and an overview show them.
@@ -259,7 +270,7 @@ func (a *Autopilot) status(ctx context.Context, p work.Snap) (wire.AutopilotStat
 	if err != nil {
 		return none, err
 	}
-	st := wire.AutopilotStatus{Project: id, Name: p.Summary.Title, Slots: a.o.Queue.slots(r.Project), Since: r.Since, Plans: a.plans(r),
+	st := wire.AutopilotStatus{Project: id, Name: p.Summary.Title, Slots: a.o.Queue.Slots(r.Project), Since: r.Since, Plans: a.Plans(r),
 		Scope: r.Scope, AgentsMay: r.AgentsMay, RunsOn: a.o.Machine, AllPausedUntil: a.ahead(g.PausedUntil), ForecastEnd: a.forecast(v)}
 	st.State, st.PausedBy, st.Until = a.line(r, g)
 	switch {
@@ -276,6 +287,12 @@ func (a *Autopilot) status(ctx context.Context, p work.Snap) (wire.AutopilotStat
 		st.Note = a.heldNote(id, limits)
 	}
 	st.Limited = limits
+	if a.o.Holds != nil {
+		st.Holds = a.o.Holds(id)
+	}
+	if a.o.Holds != nil {
+		st.Holds = a.o.Holds(id)
+	}
 	if st.Running, err = a.running(ctx, items, h); err != nil {
 		return none, err
 	}
@@ -342,7 +359,7 @@ func (a *Autopilot) overview(ctx context.Context) (wire.AutopilotOverview, error
 	byName := func(x, y wire.QueueAutopilot) int { return strings.Compare(x.Identifier, y.Identifier) }
 	for _, r := range slices.SortedFunc(maps.Values(records), byName) {
 		items := slices.DeleteFunc(slices.Clone(all), func(i wire.QueueAutopilotItem) bool { return i.Project != r.Project })
-		line := wire.AutopilotProjectLine{Project: r.Identifier, Slots: a.o.Queue.slots(r.Project),
+		line := wire.AutopilotProjectLine{Project: r.Identifier, Slots: a.o.Queue.Slots(r.Project),
 			MergedToday: len(a.mergedToday(items, history{}))}
 		if i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == r.Project }); i >= 0 {
 			line.Name = projects[i].Summary.Title
@@ -381,8 +398,8 @@ func (a *Autopilot) preview(ctx context.Context, p work.Snap, s Scope) (wire.Aut
 		return none, err
 	}
 	id := p.Summary.Identifier
-	pv := wire.AutopilotPreview{Project: id, Name: p.Summary.Title, Slots: cmp.Or(s.Slots, a.o.Queue.slots(r.Project)),
-		Plans: cmp.Or(s.Plans, a.plans(r), "auto"), Order: []wire.AutopilotOrderRow{}, AllPausedUntil: a.ahead(g.PausedUntil),
+	pv := wire.AutopilotPreview{Project: id, Name: p.Summary.Title, Slots: cmp.Or(s.Slots, a.o.Queue.Slots(r.Project)),
+		Plans: cmp.Or(s.Plans, a.Plans(r), "auto"), Order: []wire.AutopilotOrderRow{}, AllPausedUntil: a.ahead(g.PausedUntil),
 		ForecastEnd: a.forecast(v), Refusal: a.refusal(p),
 		Stops: []string{"A decision at a gate", "A failed test", "Review gaps after the rounds", "A step that ends with no verdict",
 			"A merge conflict", "An account limit"}}

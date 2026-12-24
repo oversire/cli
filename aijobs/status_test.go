@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -146,6 +147,27 @@ func (h *statusHome) decide(actor wire.ActorType) {
 }
 
 func TestStatus(t *testing.T) {
+	// quietDone is a done result of a quiet screen: with AI mode auto it frees the queue slot with no person.
+	quietDone := func(mode, handled string, released ...string) func(t *testing.T, h *statusHome) {
+		return func(t *testing.T, h *statusHome) {
+			h.edit(settings.Agents, map[string]any{"aiMode": mode})
+			h.reply = func(string) string { return "```json\n" + `{"state":"Done","headline":"Shipped."}` + "\n```" }
+			var got []string
+			h.job.WithHooks(aijobs.Hooks{Release: func(key string) { got = append(got, key) }})
+			h.session("A-1", wire.PhaseWorking, "")
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error)
+			go func() { done <- h.job.Run(ctx) }()
+			time.Sleep(40 * time.Minute)
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+			if r := h.record(); r.Phase != "quiet" || r.Handled != handled || !slices.Equal(got, released) {
+				t.Errorf("%+v, released %q", r, got)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		used int
@@ -201,6 +223,8 @@ func TestStatus(t *testing.T) {
 				t.Fatalf("%+v %s", r, h.tasks)
 			}
 		}},
+		{name: "a done result frees the slot with AI mode auto", run: quietDone("auto", "approved", "A-1")},
+		{name: "a done result stays open with AI mode ask", run: quietDone("ask", "open")},
 		{name: "a screen that changes gives none", run: func(t *testing.T, h *statusHome) {
 			n := 0
 			h.screen = func() []string { n++; return []string{"line " + strconv.Itoa(n)} }

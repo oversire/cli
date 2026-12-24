@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ func (c *Cleaner) Run(ctx context.Context, who server.Who, key string, lines []w
 	}()
 	var repos []string
 	for _, l := range lines {
-		text, repo, err := c.remove(ctx, key, l, force)
+		text, repo, err := c.remove(ctx, who, key, l, force)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", l.Title, err))
 			continue
@@ -60,17 +61,19 @@ func (c *Cleaner) Run(ctx context.Context, who server.Who, key string, lines []w
 }
 
 // remove removes one line. repo is the GitHub repo of a removed remote branch.
-func (c *Cleaner) remove(ctx context.Context, key string, l wire.CleanupLine, force bool) (text, repo string, err error) {
-	switch {
-	case l.Kind == wire.CleanupGroup:
-		return "", "", errors.New("OverSire cannot remove a worktree group yet.")
-	case !l.Removable:
+func (c *Cleaner) remove(ctx context.Context, who server.Who, key string, l wire.CleanupLine, force bool) (text, repo string, err error) {
+	if !l.Removable {
 		return "", "", errors.New(l.Detail)
 	}
 	switch l.Kind {
+	case wire.CleanupGroup:
+		text, err = c.removeGroup(ctx, who, key, l)
 	case wire.CleanupPane:
 		text, err = c.closePane(ctx, key, l, force)
 	case wire.CleanupCard, wire.CleanupWorktree:
+		if l.Kind == wire.CleanupWorktree && l.Machine == c.Machine() {
+			defer c.expect(who, l.Folder)()
+		}
 		text, err = c.removeSpace(ctx, key, l, force)
 	case wire.CleanupLocalBranch:
 		text, err = c.deleteLocal(ctx, key, l, force)
@@ -80,6 +83,54 @@ func (c *Cleaner) remove(ctx context.Context, key string, l wire.CleanupLine, fo
 		err = errors.New("It cannot go.")
 	}
 	return text, "", err
+}
+
+// expect tells the git watcher that who removes the folder dir. Call done after the removal: when the folder stays,
+// it takes that back.
+func (c *Cleaner) expect(who server.Who, dir string) (done func()) {
+	cancel := c.o.Watch.Expect(dir, who.Type, who.Name)
+	return func() {
+		if _, err := os.Stat(dir); err == nil {
+			cancel()
+		}
+	}
+}
+
+// removeGroup removes a worktree group, after the safety rules for each of its worktrees. force does not apply.
+func (c *Cleaner) removeGroup(ctx context.Context, who server.Who, key string, l wire.CleanupLine) (string, error) {
+	machines := c.machines(ctx)
+	self := c.Machine()
+	if slices.ContainsFunc(machines, func(m machine) bool {
+		return m.name == self && m.liveOn(wire.DaemonWorkspace{ID: l.Folder, Path: l.Folder})
+	}) || c.itemLive(machines, key) {
+		return "", errors.New("An agent is live in it.")
+	}
+	if err := c.runStops(ctx, key, false); err != nil {
+		return "", err
+	}
+	gits, err := filepath.Glob(filepath.Join(l.Folder, "*", ".git"))
+	if err != nil {
+		return "", err
+	}
+	var trees []string
+	for _, git := range gits {
+		dir := filepath.Dir(git)
+		if why := c.keep(key, dir, c.checkout(ctx, dir), ""); why != "" {
+			return "", fmt.Errorf("%s: %s", filepath.Base(dir), why)
+		}
+		trees = append(trees, dir)
+	}
+	for _, dir := range trees {
+		defer c.expect(who, dir)()
+	}
+	kept, err := c.o.Reviews.RemoveGroup(ctx, l.Folder)
+	switch {
+	case err != nil:
+		return "", err
+	case kept != "":
+		return "", fmt.Errorf("The group stays: %s.", kept)
+	}
+	return "Removed worktree group .wt/" + filepath.Base(l.Folder) + "/", nil
 }
 
 // runStops is the check of the open runs. force switches it off.
@@ -204,7 +255,7 @@ func (c *Cleaner) branchStops(ctx context.Context, key string, force bool) error
 func (c *Cleaner) deleteLocal(ctx context.Context, key string, l wire.CleanupLine, force bool) (string, error) {
 	name := l.ID[strings.LastIndex(l.ID, "|")+1:]
 	if !force {
-		base := c.base(ctx, l.Folder)
+		base := c.git.Base(ctx, l.Folder)
 		if base == "" {
 			return "", errors.New("OverSire finds no base branch.")
 		}
@@ -268,7 +319,8 @@ func (c *Cleaner) Actions() []action.Spec {
 				"and for each line if it is safe to remove. With no `key`: each finished item that left something behind."},
 		{ID: "worktree.remove", Title: "Remove worktree", Kind: action.Outward, Command: "worktree rm", HumanOnly: true, Run: c.removeAction,
 			Help: "Removes the finished worktrees of the item, its Orca cards and panes, and its merged branches. `force` also removes " +
-				"worktrees with changes that are not in the base branch. `lines` limits the cleanup lines.",
+				"worktrees with changes that are not in the base branch. `lines` limits the cleanup lines. A worktree group goes " +
+				"only when `lines` names it, and `force` does not apply to it.",
 			Args: []action.Arg{need, {Name: "force", Type: action.Bool, Help: "Remove also the lines that are not safe."},
 				{Name: "lines", Type: action.Strings, Help: "Cleanup line ids. Empty: all lines."}}},
 	}
@@ -329,7 +381,8 @@ func (c *Cleaner) removeAction(ctx context.Context, call action.Call) (action.An
 		return action.Answer{}, err
 	}
 	lines := slices.DeleteFunc(all, func(l wire.CleanupLine) bool {
-		return !l.Removable || l.Kind == wire.CleanupGroup || !l.Safe && !in.Force || len(in.Lines) > 0 && !slices.Contains(in.Lines, l.ID)
+		named := slices.Contains(in.Lines, l.ID)
+		return !l.Removable || !l.Safe && !in.Force || len(in.Lines) > 0 && !named || l.Kind == wire.CleanupGroup && !named
 	})
 	if len(lines) == 0 {
 		safe := " that is safe"

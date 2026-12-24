@@ -1,8 +1,10 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -259,6 +261,84 @@ func TestMergeKeepsUnknownFiles(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(g, "notes.txt")); err != nil || string(data) != "keep me\n" {
 		t.Fatal("the file is gone", err)
 	}
+}
+
+// TestRemoveGroup removes a group by its folder, with the base branch as the proof that no work gets lost.
+func TestRemoveGroup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		folder string // the name of the group; empty: os-5
+		change func(w *ws, r *rig, g string)
+		kept   string // empty: the group goes
+		fails  bool
+	}{
+		{name: "clean, with a link"},
+		{name: "a name that is not a key", folder: "spike.old"},
+		{name: "a file of the Finder", change: func(w *ws, _ *rig, g string) { w.write(filepath.Join(g, ".DS_Store"), "x") }},
+		{name: "an unknown file", change: func(w *ws, _ *rig, g string) { w.write(filepath.Join(g, "notes.txt"), "keep me\n") },
+			kept: "the folder keeps notes.txt"},
+		{name: "a changed file", change: func(w *ws, _ *rig, g string) { w.write(filepath.Join(g, "cli", "README.md"), "more\n") },
+			kept: "dirty"},
+		{name: "a new file", change: func(w *ws, _ *rig, g string) { w.write(filepath.Join(g, "cli", "new.go"), "package n\n") },
+			kept: "dirty"},
+		{name: "a commit that is not in the base", change: func(w *ws, _ *rig, g string) {
+			w.commit(filepath.Join(g, "cli"), "Work", map[string]string{"c.go": "package c\n"})
+		}, kept: "unmerged"},
+		{name: "no base branch", change: func(w *ws, _ *rig, _ string) { w.git(filepath.Join(w.root, "cli"), "branch", "-m", "main", "trunk") },
+			kept: "unmerged"},
+		{name: "a session that works", change: func(_ *ws, r *rig, g string) {
+			r.book.put(wire.DaemonSession{ID: "s1", Cwd: filepath.Join(g, "cli"), State: wire.PhaseWorking})
+		}, kept: "working"},
+		{name: "a folder with no group", change: func(w *ws, _ *rig, g string) {
+			w.git(filepath.Join(w.root, "cli"), "worktree", "remove", filepath.Join(g, "cli"))
+		},
+			fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWS(t)
+			w.repo("cli")
+			w.write(filepath.Join(w.root, "CLAUDE.md"), "rules\n")
+			g := w.group(cmp.Or(tc.folder, "os-5"), "cli")
+			if err := os.Symlink("../../CLAUDE.md", filepath.Join(g, "CLAUDE.md")); err != nil {
+				t.Fatal(err)
+			}
+			r := newRig(t, w.root)
+			if tc.change != nil {
+				tc.change(w, r, g)
+			}
+			before := files(t, g)
+			kept, err := r.RemoveGroup(t.Context(), g)
+			if kept != tc.kept || (err != nil) != tc.fails {
+				t.Fatalf("kept %q, err %v", kept, err)
+			}
+			_, gone := os.Stat(g)
+			if tc.kept == "" && !tc.fails {
+				if !os.IsNotExist(gone) {
+					t.Fatal("the group stays", files(t, g))
+				}
+				return
+			}
+			if after := files(t, g); !slices.Equal(after, before) {
+				t.Fatalf("files %v, want %v", after, before)
+			}
+		})
+	}
+}
+
+// files gives each path below dir.
+func files(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		out = append(out, p)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestNotPushedItems(t *testing.T) {

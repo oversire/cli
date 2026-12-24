@@ -216,8 +216,8 @@ func TestAutopilotStatus(t *testing.T) {
 		o.Limits = func() []wire.AutopilotLimited {
 			return []wire.AutopilotLimited{{Agent: "claude", ResetsAt: &reset}, {Agent: "codex", ResetsAt: &reset, Why: "ahead"}}
 		}
-		o.Holds = func(string) []queue.StepHold {
-			return []queue.StepHold{{Step: queue.StepShip, Agents: []string{"codex"}}, {Step: queue.StepPlan, Agents: []string{"claude"}}}
+		o.Holds = func(string) []wire.AutopilotHold {
+			return []wire.AutopilotHold{{Step: "ship", Agents: []string{"codex"}}, {Step: "plan", Agents: []string{"claude"}}}
 		}
 		o.Runs = func(context.Context) ([]wire.RunbookRun, error) {
 			return []wire.RunbookRun{{Item: wire.ItemRef{Key: "FAKE-1"}, Machine: "mini", WorkDir: "/w/.wt/fake-1", Current: "b",
@@ -243,7 +243,7 @@ func TestAutopilotStatus(t *testing.T) {
 	note := "claude is at its account limit until 12:00. A new start that uses it waits for the reset. " +
 		"codex is ahead of the pace until 12:00. A new start that uses it waits."
 	switch {
-	case !reflect.DeepEqual(st.Running, running) || st.Busy != 2 || st.Note != note || len(st.Limited) != 2:
+	case !reflect.DeepEqual(st.Running, running) || st.Busy != 2 || st.Note != note || len(st.Limited) != 2 || len(st.Holds) != 2:
 		t.Fatalf("running %+v, note %q", st.Running, st.Note)
 	case len(st.NeedsYou) != 1 || st.NeedsYou[0].Key != "FAKE-2":
 		t.Fatalf("needs you %+v", st.NeedsYou)
