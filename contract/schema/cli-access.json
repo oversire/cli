@@ -512,11 +512,6 @@
       "reason": "copy of `session ls`"
     },
     {
-      "cli": "humanOnly",
-      "id": "session.plan",
-      "kind": "outward"
-    },
-    {
       "cli": "allowed",
       "id": "session.read",
       "kind": "read"
@@ -529,11 +524,6 @@
     {
       "cli": "humanOnly",
       "id": "session.send",
-      "kind": "outward"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.start",
       "kind": "outward"
     },
     {

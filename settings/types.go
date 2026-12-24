@@ -46,7 +46,8 @@ type OrcaSettings struct {
 
 // RuntimeSettings holds the agents of the runtime settings that the daemon reads.
 type RuntimeSettings struct {
-	Agent    string                     `json:"agent"` // the default agent
+	Agent    string                     `json:"agent"`  // the default agent
+	Prompt   string                     `json:"prompt"` // the first message of a Work session
 	Commands map[string]string          `json:"commands"`
 	Profiles map[string]json.RawMessage `json:"profiles"`
 }

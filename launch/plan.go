@@ -1,0 +1,171 @@
+package launch
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/ticket"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+// maxPlan is the most items of one Plan session.
+const maxPlan = 20
+
+// Plan starts one Plan session for the items of keys, of one project, in the order of keys (OVERSIRE-1088). The agent
+// of step 1 of the Plan runbook plans them. why is one sentence of the prompt.
+func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why string) (Started, error) {
+	keys = planKeys(keys)
+	switch {
+	case len(keys) == 0:
+		return Started{}, action.NotAllowed("Give at least one item key.")
+	case len(keys) > maxPlan:
+		return Started{}, action.NotAllowed("Plan together takes at most %d items. Give fewer keys.", maxPlan)
+	}
+	first, err := d.o.Board.Item(keys[0])
+	if err != nil {
+		return Started{}, err
+	}
+	snap := first.Project
+	id := snap.Summary.Identifier
+	var live wire.DaemonSessionsPage
+	if err := d.call(ctx, d.Machine(), http.MethodGet, "/v1/sessions?schema=3", nil, &live); err != nil {
+		return Started{}, action.NotAllowed("%s", err)
+	}
+	var items []work.Item
+	for _, key := range keys {
+		i := slices.IndexFunc(snap.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) })
+		if i < 0 {
+			return Started{}, action.NotAllowed("%s is not an item of the same project.", key)
+		}
+		if slices.ContainsFunc(live.Sessions, func(s wire.DaemonSession) bool { return ticket.Live(s) && ticket.HasItem(s, key) }) {
+			return Started{}, action.NotAllowed("%s has a live session. Stop it, or leave it out.", key)
+		}
+		items = append(items, work.Item{Project: snap, Item: snap.Items[i]})
+	}
+	var book wire.Runbook
+	if d.o.PlanBook != nil {
+		book, err = d.o.PlanBook(id)
+	}
+	if err != nil || len(book.Steps) == 0 {
+		return Started{}, action.NotAllowed("%s has no Plan runbook. Set Plan with in the project settings.", id)
+	}
+	set := d.o.Settings.Now()
+	root := savedRoot(set, snap)
+	if root == "" {
+		return Started{}, action.NotAllowed("Choose an Orca workspace folder for %s first.", id)
+	}
+	name, title := "plan-"+strings.ToLower(keys[0]), "Plan · "+keys[0]
+	if n := len(keys); n > 1 {
+		name, title = name+"-"+strconv.Itoa(n), title+" +"+strconv.Itoa(n-1)
+	}
+	// An agent that does not exist runs the default agent (OVERSIRE-1080).
+	agentName := book.Steps[0].Agent
+	if !strings.HasPrefix(agentName, "orca:") {
+		if _, err := d.def(agentName); err != nil {
+			agentName = set.Projects.Runtime.Agent
+		}
+	}
+	agent, err := d.Agent(agentName, snap, Vars{Name: name, Key: keys[0], Title: title})
+	if err != nil {
+		return Started{}, action.NotAllowed("%s", err)
+	}
+	startKey := "plan:" + strings.Join(keys, "+")
+	tab := epicTab(items)
+	if tab == nil {
+		tab = &wire.LaunchTab{Key: startKey, Title: title}
+	}
+	req := wire.LaunchRequest{Repo: root, Name: keys[0], Title: title, Key: startKey, Tab: tab,
+		Prompt: planPrompt(items, snap.Summary.Title, strings.TrimSpace(why))}
+	agent.Apply(&req)
+	s, err := d.open(ctx, keys[0], req)
+	switch {
+	case err != nil:
+		return Started{}, action.NotAllowed("The session did not start: %s", err)
+	case s.Reused:
+		return Started{}, action.NotAllowed("A Plan session for these items runs already. OverSire shows that session.")
+	}
+	summary := fmt.Sprintf("Plan session %s with %d item", name, len(keys))
+	if len(keys) > 1 {
+		summary += "s"
+	}
+	payload, _ := json.Marshal(map[string]any{"runbook": book.ID, "keys": keys, "step": book.Steps[0].ID}) // strings only
+	for _, it := range items {
+		d.o.Board.Wrote(ctx, who, "plan", &wire.EventDraft{Kind: wire.KindPlanStarted, Item: it.Item.Key, ParentItem: it.Subject().Parent,
+			Project: strings.ToLower(id), Summary: summary, Payload: payload}, wire.VendorRefresh{})
+	}
+	return s, nil
+}
+
+// planKeys gives the keys in upper case, in their order, each one time.
+func planKeys(keys []string) []string {
+	var out []string
+	for _, k := range keys {
+		if k = strings.ToUpper(strings.TrimSpace(k)); k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// epicTab gives the tab of the one epic of all items, else nil.
+func epicTab(items []work.Item) *wire.LaunchTab {
+	var tab *wire.LaunchTab
+	for _, it := range items {
+		t := tabOf(it)
+		if !strings.HasPrefix(t.Key, "epic:") || tab != nil && *tab != *t {
+			return nil
+		}
+		tab = t
+	}
+	return tab
+}
+
+// planPrompt is the first message of a Plan session: the head, then the steps of each item.
+func planPrompt(items []work.Item, project, why string) string {
+	keys, list, steps := make([]string, len(items)), make([]string, len(items)), make([]string, len(items))
+	for i, it := range items {
+		keys[i] = it.Item.Key
+		list[i] = "  " + it.Item.Key + ": " + it.Item.Title + " " + it.Item.URL
+		steps[i] = strings.ReplaceAll(planSteps, "{key}", it.Item.Key)
+	}
+	if why != "" {
+		why += " "
+	}
+	head := strings.NewReplacer("{keys}", and(keys), "{why}", why, "{project}", project, "{list}", strings.Join(list, "\n")).Replace(planHead)
+	return head + "\n" + strings.Join(steps, "\n") + "\nStop when each plan is handed off. The review of each item comes back to this session. " +
+		"Answer each comment, change the plan, and run the same command again.\n"
+}
+
+// and gives "A, B and C".
+func and(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+const planHead = `Plan {keys} together, in this order. {why}Do not write code. Ask me when a decision is mine.
+The items of {project}, in the order of the plan:
+{list}
+The items share decisions. Settle each decision once, for all the items.
+Write one plan for each item to .oversire/plans/<KEY>.md, in this order. Start each part with a ## heading:
+logic flow, files and interfaces, test plan, order.
+For each item, in this order:`
+
+const planSteps = `{key}:
+  Replace the description of {key} with the refined details:
+    oversire item edit {key} --body-file <file>
+  Do not edit the OverSire block in the description.
+  For a sizeable item, add sub-items in a sensible order, each with the same detail,
+  and set the "blocked by" relations. Post the plan as a comment on {key}.
+  Then hand off the plan for review:
+    oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note "<one line>"`

@@ -238,16 +238,20 @@ func (c *Creates) bindWorktree(ctx context.Context, call action.Call) (action.An
 		Key string `json:"key"`
 		bindArgs
 	}
-	it, s, err := c.b.open(call, &in, &in.Key)
+	it, _, err := c.b.open(call, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	p, _ := s.item(it.Item.ParentID)
-	subject := binding.Subject{Key: it.Item.Key, Title: it.Item.Title, Parent: p.Key, Project: s.Summary.Ref}
-	b, err := c.binder.Bind(ctx, call.Who, subject, in.request(), "link")
+	b, err := c.binder.Bind(ctx, call.Who, it.Subject(), in.request(), "link")
 	if err != nil {
 		return action.Answer{}, action.NotAllowed("No worktree binding for %s: %s", it.Item.Key, err)
 	}
 	return action.Answer{Summary: it.Item.Key + " works in " + b.Group + " on " + b.Machine + ".",
 		Data: map[string]any{"key": it.Item.Key, "worktree": folderData(b)}}, nil
+}
+
+// Subject gives the item as the binder takes it, with the key of its loaded parent.
+func (i Item) Subject() binding.Subject {
+	p, _ := Snap{ProjectSnapshot: i.Project}.item(i.Item.ParentID)
+	return binding.Subject{Key: i.Item.Key, Title: i.Item.Title, Parent: p.Key, Project: i.Project.Summary.Ref}
 }

@@ -19,7 +19,7 @@ const (
 	answerWait = 60 * time.Minute
 )
 
-// Direct takes work orders from the apps of the group without the hub.
+// Direct takes work orders from the apps of the group and from the daemon of home, without the hub.
 // The results and the session states go to the WebSocket clients as runner.json frames.
 type Direct struct {
 	Log *slog.Logger
@@ -27,6 +27,7 @@ type Direct struct {
 	runner *Runner
 	notify func(any)
 	clock  func() time.Time
+	home   func() string // the machine of the home daemon; empty: no group
 
 	mu       sync.Mutex
 	states   map[string]wire.State // the orders that run now: queued, then acked
@@ -51,8 +52,8 @@ type PermissionBody struct {
 	Allow      *bool   `json:"allow"`
 }
 
-func NewDirect(runner *Runner, notify func(any), clock func() time.Time) *Direct {
-	return &Direct{Log: slog.Default(), runner: runner, notify: notify, clock: clock,
+func NewDirect(runner *Runner, notify func(any), clock func() time.Time, home func() string) *Direct {
+	return &Direct{Log: slog.Default(), runner: runner, notify: notify, clock: clock, home: home,
 		states: map[string]wire.State{}, sessions: map[string]wire.RunnerSession{}}
 }
 
@@ -206,17 +207,20 @@ func (d *Direct) sendOrder(s wire.RunnerSession, now, expires time.Time, p wire.
 		Suggestion: s.Order, CreatedAt: now, ExpiresAt: expires, State: wire.StateQueued, Payload: p}
 }
 
-// ordersFrom refuses a daemon credential: daemons do not order each other, except to read (readOnly).
+// ordersFrom refuses a daemon credential: daemons do not order each other, except to read (readOnly). The daemon of
+// home gives orders: it starts the sessions.
 func (d *Direct) ordersFrom(w http.ResponseWriter, r *http.Request) bool {
-	if c, _ := server.CallerFrom(r.Context()); c.IsDaemon() {
+	if c, _ := server.CallerFrom(r.Context()); c.IsDaemon() && !d.fromHome(c) {
 		server.WriteError(w, http.StatusForbidden, "only an app gives orders")
 		return false
 	}
 	return true
 }
 
+func (d *Direct) fromHome(c server.Caller) bool { return c.IsDaemon() && c.Machine == d.home() }
+
 // start runs o in the background unless it runs already. The order outlives the request r.
-// The caller goes with the order: an order from loopback or from an app of the group skips the allow list.
+// The caller goes with the order: an order from loopback, from an app of the group or from home skips the allow list.
 func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 	c, ok := server.CallerFrom(r.Context())
 	caller := c.Name
@@ -242,7 +246,11 @@ func (d *Direct) start(o wire.WorkOrder, r *http.Request) {
 			d.mu.Unlock()
 		}()
 		ctx := context.Background()
-		if ok {
+		switch {
+		case d.fromHome(c):
+			// The order of home is an order that the daemon gives itself.
+			ctx = server.WithCaller(ctx, self)
+		case ok:
 			ctx = server.WithCaller(ctx, c)
 		}
 		start := d.clock()

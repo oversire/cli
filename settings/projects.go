@@ -22,6 +22,7 @@ type ProjectSettings struct {
 	BranchTemplate string          `json:"branchTemplate"`
 	Agent          string          `json:"agent"`
 	AgentModel     string          `json:"agentModel"`
+	Prompt         string          `json:"prompt"`     // wins over projects.runtime.prompt
 	SessionsIn     string          `json:"sessionsIn"` // tab (the default) or workspace
 	Artifacts      string          `json:"artifacts"`
 	Review         ReviewSettings  `json:"review"`

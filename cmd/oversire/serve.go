@@ -48,6 +48,7 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/keepgoing"
+	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/membercall"
@@ -338,6 +339,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var signals *planner.Signals
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
+	var folders *folderJob
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -348,7 +350,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return jobs.Run(ctx) },
 			func(ctx context.Context) error { return status.Run(ctx) },
 			func(ctx context.Context) error { return signals.Run(ctx) },
-			func(ctx context.Context) error { return landing.Run(ctx) }}})
+			func(ctx context.Context) error { return landing.Run(ctx) },
+			func(ctx context.Context) error { return folders.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -486,7 +489,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var feed *docs.Book
 	var keepers *docs.CI
 	var board *work.Board
-	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake() }
+	feedChanged := func(m any) { board.Changed(); srv.Notify(false, m); ciIndex.Wake(); folders.Kick() }
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
@@ -539,12 +542,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
-	board, relations, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
+	board, relations, binder, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
 		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
+	folders = newFolderJob(binder, board, store, c.log)
+	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store}, oplog, device).Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -799,7 +804,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	streams := term.NewAPI(book, reg, time.Now)
 	streams.Log = c.log
 	srv.Handle(streams.Routes()...)
-	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now)
+	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
 	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)

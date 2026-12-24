@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,7 +12,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 func init() {
@@ -36,8 +42,6 @@ func init() {
 	coverAction("question.list", "question ls")
 	coverAction("question.answer", "question answer")
 	coverAction("question.dismiss", "question dismiss")
-	coverAction("session.start", "session start")
-	coverAction("session.plan", "session plan")
 	coverAction("session.send", "session send")
 	coverAction("session.reveal", "session reveal")
 	coverAction("session.history", "session history")
@@ -560,6 +564,26 @@ func TestSessionRefresh(t *testing.T) {
 	for _, args := range [][]string{{"session", "refresh"}, {"session", "refresh", "nokey"}, {"session", "refresh", "OVERSIRE-12", "--all"}} {
 		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// With no app, the daemon takes a start and a plan.
+func TestSessionStartOfTheDaemon(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	m, err := mirror.Open(filepath.Join(t.TempDir(), "mirror.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	board := work.NewBoard(work.Options{Docs: docs.New(docs.Config{Store: m}), Log: c.log})
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(launch.NewDesk(launch.Options{Board: board}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	for _, args := range []string{"session start OVERSIRE-12", "session plan OVERSIRE-12"} {
+		err := c.dispatch(context.Background(), strings.Fields(args))
+		if err == nil || err.Error() != "OverSire has no loaded item OVERSIRE-12." || app.count() != 0 {
+			t.Errorf("%s: %v, %d app calls", args, err, app.count())
 		}
 	}
 }
