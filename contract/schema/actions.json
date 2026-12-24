@@ -6,7 +6,7 @@
   "x-oversire-schema": 2,
   "$defs": {
     "ActionKind": {
-      "description": "The risk of an action in the action catalog. read: allow. change: ask once in each chat. outward: ask each time. settings: the assistant never runs it.",
+      "description": "The risk of an action. read: shows data. change: changes the work. outward: other people see it. settings: changes how OverSire works.",
       "enum": ["read", "change", "outward", "settings"]
     },
     "ItemPatch": {
