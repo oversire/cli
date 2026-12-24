@@ -347,6 +347,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
 	var cat *catalog.Book
 	var jobs *aijobs.Runner
+	var status *aijobs.Status
 	var watched func(repo string, run wire.CIRun) bool
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
@@ -355,7 +356,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
 		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
 			func(ctx context.Context) error { return stateSync.Run(ctx) },
-			func(ctx context.Context) error { return jobs.Run(ctx) }}})
+			func(ctx context.Context) error { return jobs.Run(ctx) },
+			func(ctx context.Context) error { return status.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -764,9 +766,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	findingNotify := func(f wire.VerifyFinding) {
 		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
 	}
-	jobsRead := jobsServe{sessions: sessionHost{book: book, group: store, settings: prefs.book, log: c.log}, feed: feed, plan: plan,
-		ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify, acts: acts}
-	jobs, watched = c.serveJobs(jobOptions, jobsRead), jobsRead.watched
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
+		acts: acts, board: board, rows: rows}
+	jobs, status = c.serveJobs(jobOptions, jobsRead)
+	watched = jobsRead.watched
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead

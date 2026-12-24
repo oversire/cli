@@ -1,13 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	agentwire "github.com/trebi-ai/agent-wire"
@@ -25,6 +28,7 @@ import (
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -33,9 +37,13 @@ import (
 	"github.com/oversire/cli/vendors"
 	"github.com/oversire/cli/verify/finding"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
-const aiService = "oversire.ai"
+const (
+	aiService = "oversire.ai"
+	readWait  = 30 * time.Second // for the read of a session on another machine
+)
 
 // aiServe is what the AI engine and its jobs need from the daemon (OVERSIRE-1186).
 type aiServe struct {
@@ -102,10 +110,12 @@ type jobsServe struct {
 	findings *finding.Store
 	changed  func(wire.VerifyFinding)
 	acts     *action.Book
+	board    *work.Board
+	rows     *events.Store
 }
 
-// serveJobs adds the jobs of the daemon and their actions. The keeper runs the runner.
-func (c *cli) serveJobs(o aijobs.Options, d jobsServe) *aijobs.Runner {
+// serveJobs adds the jobs of the daemon and their actions. The keeper runs both.
+func (c *cli) serveJobs(o aijobs.Options, d jobsServe) (*aijobs.Runner, *aijobs.Status) {
 	lanes := homestore.NewCollection[struct{ Entries []json.RawMessage }](d.oplog, "queue-lanes", d.device)
 	facts := aijobs.Facts{
 		Runs: func(since time.Time) []ci.HistoryRun {
@@ -144,7 +154,45 @@ func (c *cli) serveJobs(o aijobs.Options, d jobsServe) *aijobs.Runner {
 	}
 	findings := aijobs.NewFindings(o, d.findings, stats, d.changed)
 	d.acts.Add(findings.Actions()...)
-	return aijobs.NewRunner(o, d.explain, aijobs.NewDigest(o, facts), findings)
+	status := aijobs.NewStatus(o, aijobs.World{Sessions: d.sessions.book, Others: d.sessions.others, History: d.sessions.history,
+		Screen: d.sessions.screen, Board: d.board, Links: d.links, Rows: d.rows.Query})
+	d.acts.Add(status.Actions()...)
+	return aijobs.NewRunner(o, d.explain, aijobs.NewDigest(o, facts), findings), status
+}
+
+// links gives the words of the pull request and of the CI of an item: the latest run of each workflow.
+func (d jobsServe) links(key string) (pr, ci string) {
+	plan := d.plan()
+	pr, ci = "none", "none"
+	latest := map[string]wire.CIRun{}
+	for _, repo := range plan.Repos {
+		links := plan.Links
+		list, _ := d.feed.Changes(repo.Path)
+		links.Changes = map[string][]provider.ChangeRequest{repo.Path: list}
+		for _, c := range list {
+			if pr == "none" && links.OfChange(repo.Path, c) == key {
+				pr = fmt.Sprintf("#%d %s", c.Number, strings.ToLower(c.State))
+			}
+		}
+		runs, _ := d.feed.Runs(repo.Path)
+		for _, r := range runs {
+			id := repo.Path + "|" + cmp.Or(r.WorkflowName, r.Name)
+			if links.OfRun(repo.Path, r) == key && r.CreatedAt >= latest[id].CreatedAt {
+				latest[id] = r
+			}
+		}
+	}
+	for _, r := range latest {
+		switch {
+		case r.Status != "completed":
+			return pr, "Running"
+		case r.Conclusion == "failure":
+			ci = "Failed"
+		case ci == "none":
+			ci = "Passed"
+		}
+	}
+	return pr, ci
 }
 
 // watched tells if a working or waiting session is on the item or on the branch of a run.
@@ -171,6 +219,8 @@ func (d jobsServe) watched(repo string, run wire.CIRun) bool {
 
 // sessionHost reads the sessions of the machine that runs the sessions (the setting sessions).
 type sessionHost struct {
+	machine  string
+	reg      *runtime.Registry
 	book     *sessions.Book
 	group    *group.Store
 	settings *settings.Book
@@ -184,15 +234,60 @@ func (h sessionHost) remote() (daemonClient, bool) {
 }
 
 func (h sessionHost) all() []wire.DaemonSession {
+	if _, ok := h.remote(); !ok {
+		return h.book.All()
+	}
+	return h.others()
+}
+
+// others gives the sessions of the sessions machine when that is another machine.
+func (h sessionHost) others() []wire.DaemonSession {
 	d, ok := h.remote()
 	if !ok {
-		return h.book.All()
+		return nil
 	}
 	list, err := d.Sessions(context.Background())
 	if err != nil {
 		h.log.Warn("ai: sessions of the sessions machine", "err", err)
 	}
 	return list
+}
+
+// read runs a read order of a session: on this machine, or through the daemon of its machine.
+func (h sessionHost) read(ctx context.Context, s wire.DaemonSession, p wire.Payload) (wire.WorkOrderResult, error) {
+	var none wire.WorkOrderResult
+	if s.Machine == h.machine {
+		if !h.reg.Has(s.Runtime) {
+			return none, runtime.ErrUnsupported
+		}
+		res, err := h.reg.Do(ctx, wire.WorkOrder{Runtime: s.Runtime, Payload: p})
+		if res == nil {
+			return none, err
+		}
+		return *res, err
+	}
+	base, token, ok := h.group.MemberEndpoint(s.Machine)
+	if !ok {
+		return none, errors.New("No daemon of " + s.Machine + " is in the group.")
+	}
+	d := daemonClient{base: base, token: token, http: &http.Client{Timeout: 10 * time.Second}}
+	return d.order(ctx, s, "status-"+wire.RandomHex(8), p, readWait)
+}
+
+func (h sessionHost) history(ctx context.Context, s wire.DaemonSession, b wire.HistoryBudget) (wire.SessionDigest, error) {
+	res, err := h.read(ctx, s, wire.HistoryPayload{Session: orderRef(s), Budget: &b})
+	if err == nil && res.Digest == nil {
+		err = errors.New("The session gave no history.")
+	}
+	if err != nil {
+		return wire.SessionDigest{}, err
+	}
+	return *res.Digest, nil
+}
+
+func (h sessionHost) screen(ctx context.Context, s wire.DaemonSession) ([]string, error) {
+	res, err := h.read(ctx, s, wire.ReadPayload{Session: orderRef(s), Lines: 200})
+	return res.Lines, err
 }
 
 // ownedCause is the cause job with the owner of the automatic work.

@@ -1,0 +1,27 @@
+{
+  "id": "9f2c4a7b1d3e5f60",
+  "key": "OVERSIRE-153",
+  "reply": {
+    "state": "blocked",
+    "headline": "The code is shipped. Test it and set the secret.",
+    "done": ["Added the route", "Added the command"],
+    "next": [],
+    "needsYou": [
+      { "text": "Test Tell the agent", "kind": "manual-check" },
+      { "text": "Set the secret", "kind": "secret" }
+    ],
+    "blockedBy": ["OVERSIRE-12"],
+    "nudge": ""
+  },
+  "ticks": [true, false],
+  "at": "2026-12-22T09:00:00.123Z",
+  "trigger": "turnEnd",
+  "byAI": true,
+  "phase": "needsInput",
+  "message": "753cd6b14bd78081",
+  "since": "2026-12-22T08:59:00Z",
+  "read": "Read 3 turns, 3 closing messages and the description",
+  "handled": "open",
+  "snoozedUntil": "2026-12-23T09:00:00Z",
+  "partial": "The history read failed: no transcript"
+}

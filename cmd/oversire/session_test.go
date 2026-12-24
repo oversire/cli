@@ -538,6 +538,32 @@ func TestSessionResultApprove(t *testing.T) {
 	}
 }
 
+func TestSessionRefresh(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Read the status of 1 sessions.", `[{"key":"OVERSIRE-12","reply":{"state":"done","headline":"Shipped."}}]`)
+	for args, want := range map[string]string{
+		"oversire-12": `{"all":false,"keys":["OVERSIRE-12"]}`,
+		"--all":       `{"all":true,"keys":[]}`,
+	} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), []string{"session", "refresh", args}); err != nil {
+			t.Fatal(args, err)
+		}
+		if call := app.last(t); call.Action != "status.refresh" || string(call.Args) != want {
+			t.Fatal(args, call.Action, string(call.Args))
+		}
+		if out.String() != "Read the status of 1 sessions.\nOVERSIRE-12: done: Shipped.\n" {
+			t.Fatalf("got %q", out)
+		}
+	}
+	for _, args := range [][]string{{"session", "refresh"}, {"session", "refresh", "nokey"}, {"session", "refresh", "OVERSIRE-12", "--all"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
 func TestSessionStartAgentRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)

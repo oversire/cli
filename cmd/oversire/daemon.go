@@ -261,40 +261,56 @@ var sessionStopWait = 30 * time.Second
 
 // Stop ends a daemon session with a sessionStop order and waits for its result.
 func (d daemonClient) Stop(ctx context.Context, s wire.DaemonSession) error {
-	now := time.Now().UTC()
+	id := fmt.Sprintf("ticket-stop-%d", time.Now().UnixMilli())
+	if _, err := d.order(ctx, s, id, wire.StopPayload{Session: orderRef(s)}, sessionStopWait); err != nil {
+		return fmt.Errorf("The daemon did not stop the session: %w", err)
+	}
+	return nil
+}
+
+// orderRef is the ref of a session in an order: its terminal when it has one.
+func orderRef(s wire.DaemonSession) wire.SessionRef {
 	ref := s.Ref()
 	if s.Terminal != "" {
 		ref.ID = s.Terminal
 	}
+	return ref
+}
+
+// order gives the daemon a direct order for a session and waits for its result.
+func (d daemonClient) order(ctx context.Context, s wire.DaemonSession, id string, p wire.Payload, wait time.Duration) (wire.WorkOrderResult, error) {
+	var none wire.WorkOrderResult
+	now := time.Now().UTC()
 	// A direct order names itself as its suggestion, as the app does.
-	id := fmt.Sprintf("ticket-stop-%d", now.UnixMilli())
 	o := wire.WorkOrder{ID: id, Runner: s.Machine, Runtime: s.Runtime, Suggestion: id, CreatedAt: now,
-		ExpiresAt: now.Add(5 * time.Minute), Payload: wire.StopPayload{Session: ref}}
+		ExpiresAt: now.Add(5 * time.Minute), Payload: p}
 	if err := d.call(ctx, http.MethodPost, "/v1/orders", o, nil); err != nil {
-		return err
+		return none, err
 	}
-	deadline := time.Now().Add(sessionStopWait)
+	deadline := time.Now().Add(wait)
 	for {
 		var st orders.OrderState
 		if err := d.call(ctx, http.MethodGet, "/v1/orders/"+url.PathEscape(o.ID), nil, &st); err != nil {
-			return err
+			return none, err
 		}
 		switch st.State {
 		case wire.StateDone:
-			return nil
-		case wire.StateFailed, wire.StateExpired:
-			reason := string(st.State)
-			if st.Result != nil && st.Result.Error != "" {
-				reason = st.Result.Error
+			if st.Result == nil {
+				return none, nil
 			}
-			return fmt.Errorf("The daemon did not stop the session: %s", reason)
+			return *st.Result, nil
+		case wire.StateFailed, wire.StateExpired:
+			if st.Result != nil && st.Result.Error != "" {
+				return none, errors.New(st.Result.Error)
+			}
+			return none, fmt.Errorf("The order is %s.", st.State)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("The daemon did not stop the session in %s.", sessionStopWait)
+			return none, fmt.Errorf("The order did not end in %s.", wait)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return none, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

@@ -51,15 +51,18 @@ type RuntimeSettings struct {
 }
 
 type AgentsSettings struct {
-	CI CIRights `json:"ci"`
-	PR PRRights `json:"pr"`
+	AIMode       string   `json:"aiMode"` // off, ask or auto
+	QuietMinutes float64  `json:"quietMinutes"`
+	CI           CIRights `json:"ci"`
+	PR           PRRights `json:"pr"`
 }
 
 // AIJobsSettings holds the switches of the AI jobs that the daemon reads.
 type AIJobsSettings struct {
-	CIExplain  bool `json:"ciExplain"`
-	Digest     bool `json:"digest"`
-	DigestHour int  `json:"digestHour"`
+	CIExplain   bool `json:"ciExplain"`
+	Digest      bool `json:"digest"`
+	DigestHour  int  `json:"digestHour"`
+	AgentChecks bool `json:"agentChecks"`
 }
 
 type CIRights struct {

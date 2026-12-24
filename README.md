@@ -568,6 +568,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session keep-going <id\|KEY> [on\|off] [--json]` | Turn Keep going on or off for one session (`PUT /v1/sessions/{id}/keep-going`). With no `on` or `off`, print the state and the counts (`GET /v1/sessions/{id}`). |
 | `oversire session resume <id\|KEY> [--at <HH:MM\|RFC 3339>] [--json]` | Resume a limited session now, or plan a resume at a time (`POST /v1/sessions/{id}/resume`). |
 | `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | App actions `status.approve`, `status.ask`, `status.hold`, `status.markBlocked` and `status.snooze`: act on the end-of-turn result of a session. |
+| `oversire session refresh KEY... \| --all` | Read the sessions again with AI and write their status (`status.refresh`), also while a session works. The daemon also does this at each turn end, after your decision, and after `agents.quietMinutes` with the same screen (`aiJobs.agentChecks`). |
 | `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks the app (`question.list`): all machines, also the answered ones. |
 | `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
 | `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |

@@ -67,7 +67,7 @@ func newJobsHome(t *testing.T, at time.Time, used int) *jobsHome {
 	h.edit(settings.AIJobs, map[string]any{"ciExplain": true, "digest": true, "digestHour": json.Number("8")})
 	state := filepath.Join(dir, "ai.json")
 	if used > 0 {
-		b, _ := json.Marshal(map[string]any{"date": at.Format(time.DateOnly), "today": map[string]any{"automatic": used}})
+		b, _ := json.Marshal(map[string]any{"date": at.Format(time.DateOnly), "today": map[string]any{"automatic": used}, "status": used})
 		if err := os.WriteFile(state, b, 0o600); err != nil {
 			t.Fatal(err)
 		}

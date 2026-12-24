@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/worker"
@@ -40,6 +41,7 @@ const sessionUsage = `usage:
   oversire session history KEY [--json]
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
+  oversire session refresh KEY... | --all
   oversire session keep-going <id|KEY> [on|off] [--json]
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
   oversire session account <id> [<name>]
@@ -49,6 +51,8 @@ watch prints the turns (chat) or the screen (terminal) of the session until you 
 ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
 start, send, plan, reveal, history, tail and result are app actions: the app on this Mac runs them. start, send and plan run
 only when a human runs the command.
+refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
+session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
 resume resumes a limited session now, or plans a resume at a time.
@@ -159,6 +163,8 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionPlan(ctx, args[1:])
 	case "result":
 		return c.sessionResult(ctx, args[1:])
+	case "refresh":
+		return c.sessionRefresh(ctx, args[1:])
 	case "keep-going":
 		return c.sessionKeepGoing(ctx, args[1:])
 	case "resume":
@@ -735,6 +741,35 @@ func (c *cli) sessionResult(ctx context.Context, args []string) error {
 	return c.runApp(ctx, f, actions[args[0]], map[string]any{"key": key}, nil)
 }
 
+// sessionRefresh reads the status of sessions again (status.refresh).
+func (c *cli) sessionRefresh(ctx context.Context, args []string) error {
+	f := c.newAppFlags("session refresh")
+	all := f.fs.Bool("all", false, "read the open session of each item that is not done")
+	pos, err := f.parse(args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	if *all == (len(pos) > 0) {
+		return sessionUsageErr(nil)
+	}
+	keys := make([]string, len(pos))
+	for i, p := range pos {
+		if keys[i], err = ticket.NormalKey(p); err != nil {
+			return sessionUsageErr(err)
+		}
+	}
+	return c.runApp(ctx, f, "status.refresh", map[string]any{"keys": keys, "all": *all}, func(data json.RawMessage) error {
+		var records []aijobs.Record
+		if err := json.Unmarshal(data, &records); err != nil {
+			return err
+		}
+		for _, r := range records {
+			fmt.Fprintf(c.out, "%s: %s: %s\n", r.Key, r.Reply.State, r.Reply.Headline)
+		}
+		return nil
+	})
+}
+
 // sessionKeepGoing turns Keep going on or off for a session, or prints its state.
 func (c *cli) sessionKeepGoing(ctx context.Context, args []string) error {
 	fs := sessionFlags("keep-going")
@@ -908,6 +943,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session tail KEY [--lines N]                read the last lines of the agent terminal of an item
   oversire session result approve|ask|hold|blocked|snooze KEY
                                                        act on the end-of-turn result of the session of an item
+  oversire session refresh KEY... | --all              read the sessions again with AI and write their status
   oversire session keep-going <id|KEY> [on|off] [--json]
                                                        turn Keep going on or off for a session, or show its counts
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
