@@ -113,11 +113,11 @@ func (s *Signals) runScan(ctx context.Context, c action.Call) (action.Answer, er
 		}
 		total += n
 	}
-	what := in.Project
-	if what == "" {
-		what = fmt.Sprintf("%d projects", len(names))
+	what := " of " + in.Project
+	if in.Project == "" {
+		what = fmt.Sprintf(". Projects: %d", len(names))
 	}
-	return action.Answer{Summary: fmt.Sprintf("Read the imports of %s: %d area candidates.", what, total),
+	return action.Answer{Summary: fmt.Sprintf("Read the imports%s. Area candidates: %d.", what, total),
 		Data: map[string]any{"candidates": total}}, nil
 }
 

@@ -219,8 +219,8 @@ func TestAreaScanAction(t *testing.T) {
 		name, args, summary string
 		canPlan             bool
 	}{
-		{name: "one project", args: `{"project":"fake"}`, canPlan: true, summary: "Read the imports of fake: 1 area candidates."},
-		{name: "each project", args: `{}`, canPlan: true, summary: "Read the imports of 1 projects: 1 area candidates."},
+		{name: "one project", args: `{"project":"fake"}`, canPlan: true, summary: "Read the imports of fake. Area candidates: 1."},
+		{name: "each project", args: `{}`, canPlan: true, summary: "Read the imports. Projects: 1. Area candidates: 1."},
 		{name: "no cloud account", args: `{}`, summary: "The Planner needs a cloud account. Run oversire cloud login on the home machine."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
