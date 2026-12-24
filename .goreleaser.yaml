@@ -6,7 +6,8 @@ project_name: oversire
 before:
   hooks:
     - go mod tidy
-    - go test ./...
+    - sh -c "cd web && npm ci && npm run build"
+    - sh -c "OVERSIRE_REQUIRE_UI=1 go test ./..."
 
 builds:
   - id: oversire
@@ -32,6 +33,10 @@ archives:
     files:
       - LICENSE
       - README.md
+      # The license of the fonts of the web app.
+      - src: web/public/licenses/OFL.txt
+        dst: licenses
+        strip_parent: true
 
 checksum:
   name_template: checksums.txt

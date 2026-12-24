@@ -9,14 +9,15 @@ import (
 )
 
 func TestParsePath(t *testing.T) {
-	ok := []string{"item/OVERSIRE-400", "/item/oversire-400/changes", "home", "run/r-1.a_b", "item/A-1/b/c/d", "SETTINGS", "artifacts", "artifacts/ACME"}
+	ok := []string{"item/OVERSIRE-400", "/item/oversire-400/changes", "home", "run/r-1.a_b", "item/A-1/b/c/d", "SETTINGS", "artifacts", "artifacts/ACME",
+		"pr/o/r/1", "session/mbp:claude:1", "needs/q:1", "groom", "snap/1"}
 	for _, r := range ok {
 		if _, err := ParsePath(r, ""); err != nil {
 			t.Errorf("%q: %v", r, err)
 		}
 	}
 	bad := []string{"", "nope/x", "item//x", "item/../x", "item/a..b", "item/a/b/c/d/e", "item/-x", "javascript:alert(1)",
-		"item/x?y", "item/" + string(bytes.Repeat([]byte("a"), 300))}
+		"item/x?y", "session/:x", "item/" + string(bytes.Repeat([]byte("a"), 300))}
 	for _, r := range bad {
 		if _, err := ParsePath(r, ""); err != ErrBadRoute {
 			t.Errorf("%q: got %v", r, err)
@@ -24,6 +25,9 @@ func TestParsePath(t *testing.T) {
 	}
 	if _, err := ParsePath("item/A-1", "a/b"); err != ErrBadRoute {
 		t.Errorf("a bad focus: %v", err)
+	}
+	if _, err := ParsePath("item/A-1", "a:b"); err != ErrBadRoute {
+		t.Errorf("a focus with a colon: %v", err)
 	}
 	p, _ := ParsePath("/item/A-1/changes", "A-2")
 	if p != (Path{"item/A-1/changes", "A-2"}) {

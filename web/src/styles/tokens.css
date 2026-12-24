@@ -1,0 +1,46 @@
+/* The tokens of the approved design, graphite ground. The names are the names of arbor/web. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eceef1, #090a0c);
+  --panel: light-dark(#ffffff, #111215);
+  --raise: light-dark(#ffffff, #1b1d21);
+  --soft: light-dark(#f3f4f6, #191b1f);
+  --sel: light-dark(#e6e9ed, #24272d);
+  --line: light-dark(#e2e5e9, #23262b);
+  --edge: light-dark(#7a808b, #757b86);
+  --ink: light-dark(#14161a, #eef0f3);
+  --mute: light-dark(#5a606b, #9da3ae);
+  --grn: light-dark(#007253, #2fbd92);
+  --ver: light-dark(#ad4300, #f0803c);
+  --org: light-dark(#8a5d00, #eda81a);
+  --sky: light-dark(#0069a6, #5bb8ee);
+  --pur: light-dark(#8e4b75, #d68bb4);
+  --focus: light-dark(#0072b2, #56b4e9);
+  --add: light-dark(#e3f4ee, #0f2a22);
+  --del: light-dark(#fbeae0, #331a0c);
+  --shadow:
+    light-dark(0 0 0 1px #14161a14, 0 0 0 1px #ffffff12),
+    light-dark(0 16px 40px #14161a24, 0 18px 48px #000000a6);
+  --sans: "Red Hat Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Red Hat Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* The license is /ui/licenses/OFL.txt. */
+@font-face {
+  font-family: "Red Hat Text";
+  src: url("../fonts/RedHatText-VF.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Red Hat Mono";
+  src: url("../fonts/RedHatMono-VF.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}

@@ -76,6 +76,15 @@ The daemon keeps the shared Arbor hub of the machine and gives its addresses to 
 
 `oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]` prints the Arbor address of the changes of a review, or of one file at a line. Each command has `--json`, and the commands act on the local machine in client mode.
 
+## Web app
+
+The daemon serves the web app under `/ui/`, and `/` goes there. On this machine the address is `http://127.0.0.1:7690/ui/`.
+
+- A browser has no access to `/v1` until the sign-in of OVERSIRE-1193. The app shows "This browser has no access".
+- The source is in `web/`. To put the app in a local binary, run `cd web && npm ci && npm run build` before `go build`. Without a build, `/ui/` tells how to make one. `go build` and `go test` need no Node.
+- To work on the app, start a test daemon (`OVERSIRE_DAEMON_HOME`, its own port). Then run `cd web && OVERSIRE_DEV_DAEMON=http://127.0.0.1:<port> npm run dev` and open `http://localhost:5173/ui/`. The development proxy removes the browser headers of the calls of the dev page. Thus the daemon treats them as calls of a local client. Do not use the installed service.
+- Node is pinned in `mise.toml`. `web/AGENTS.md` is the contract for the pages.
+
 ## Pair with the hub
 
 1. In the OverSire console, make a pairing code with the role **runner**.
@@ -1928,6 +1937,7 @@ go vet ./...
 go test ./...
 OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
 scripts/contract-check.sh   # compare the copies in ../oversire and ../cloud with contract/
+(cd web && npm ci && npm run lint && npm test && npm run build)   # the web app
 ```
 
 `go.mod` has `toolchain go1.26.5`. Go 1.21 or later downloads this toolchain by itself.
@@ -2000,7 +2010,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 
 ## Release
 
-Push a tag `v*` to make a release. GoReleaser builds darwin, linux and windows for amd64 and arm64.
+Push a tag `v*` to make a release. The release needs Node: GoReleaser builds the web app first. GoReleaser builds darwin, linux and windows for amd64 and arm64.
 Each archive is `oversire_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows) with the binary `oversire`, plus `checksums.txt` and Linux `.deb` and `.rpm` packages.
 The macOS binaries get a Developer ID signature and notarization through the secrets `MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_KEY`.
 Windows Authenticode signatures need a certificate. See the TODO in `.goreleaser.yaml`.

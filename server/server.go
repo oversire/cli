@@ -144,12 +144,13 @@ func (s *Server) HandleWeb(prefixes []string, h http.Handler) {
 	}
 }
 
-// isWeb tells if a path is under a prefix of HandleWeb.
+// isWeb tells if a path is under a prefix of HandleWeb. A pattern that ends with {$} matches only its exact path.
 func (s *Server) isWeb(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prefix := range s.web {
-		if strings.HasPrefix(path, prefix) {
+		exact, ok := strings.CutSuffix(prefix, "{$}")
+		if ok && path == exact || !ok && strings.HasPrefix(path, prefix) {
 			return true
 		}
 	}
