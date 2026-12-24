@@ -17,7 +17,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// The input limits are those of CIPrompts of the app.
+// The limits of the record and of the input.
 const (
 	causeKind  = "ci-explanation"
 	causeKeep  = 100

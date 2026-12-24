@@ -14,7 +14,7 @@ type Settings struct {
 	Projects ProjectsSettings
 	Linking  poll.LinkRules
 	Agents   AgentsSettings
-	AIJobs   struct{}
+	AIJobs   AIJobsSettings
 	Sessions SessionsSettings
 	Engine   EngineSettings
 }
@@ -53,6 +53,13 @@ type RuntimeSettings struct {
 type AgentsSettings struct {
 	CI CIRights `json:"ci"`
 	PR PRRights `json:"pr"`
+}
+
+// AIJobsSettings holds the switches of the AI jobs that the daemon reads.
+type AIJobsSettings struct {
+	CIExplain  bool `json:"ciExplain"`
+	Digest     bool `json:"digest"`
+	DigestHour int  `json:"digestHour"`
 }
 
 type CIRights struct {
