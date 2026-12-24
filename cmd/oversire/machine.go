@@ -21,10 +21,10 @@ const machineUsage = `usage:
 M is a machine of the group. SESSION is a session id from machine sessions. ID is an order id from machine start.
 read shows the state of a session and its last screen lines (1 to 200, default 40).
 ask types the text into the session and prints the reply. The agent answers only and changes no files, unless you give --write.
-The call to the app ends after 60 s, so --timeout takes 10 to 55 s (default 50).
+The call ends after 60 s, so --timeout takes 10 to 55 s (default 50).
 start starts an agent for the item KEY on M. PATH is the repo path on M. The default agent is the project default.
 answer is the same as question answer --machine M.
-The ask and start commands run only when a human calls them. The app on this Mac runs each command.
+The ask and start commands run only when a human calls them. The daemon runs each command, with no app.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
 func machineUsageErr(err error) error {

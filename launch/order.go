@@ -16,13 +16,15 @@ import (
 
 const (
 	callWait  = 15 * time.Second
+	listWait  = 5 * time.Second   // one machine of a list
+	sendWait  = 45 * time.Second  // less than the limit of an action
 	startWait = 330 * time.Second // the whole wait of a start
 )
 
 var errNoDaemon = errors.New("No OverSire daemon runs on the sessions machine. See Settings › Machines.")
 
-// Order gives p to the daemon of machine as a work order, and waits at most wait for its end. The order goes to the
-// first runtime of the machine that can do it.
+// Order gives p to the daemon of machine as a work order, and waits at most wait for its end. The order of a session
+// goes to its runtime, else to the first runtime of the machine that can do it.
 func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait time.Duration) (*wire.WorkOrderResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -65,11 +67,16 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	return res, nil
 }
 
+// reach calls the /v1 API of machine within limit. The error of a machine that does not answer has group.ErrOffline.
+func (d *Desk) reach(ctx context.Context, machine string, limit time.Duration, method, path string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return d.o.Group.Call(ctx, machine, method, path, body, out)
+}
+
 // Call calls the /v1 API of machine, and gives the error as a text for the user.
 func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, callWait)
-	defer cancel()
-	err := d.o.Group.Call(ctx, machine, method, path, body, out)
+	err := d.reach(ctx, machine, callWait, method, path, body, out)
 	remote, answered := errors.AsType[*group.RemoteError](err)
 	switch {
 	case err == nil:
@@ -82,12 +89,23 @@ func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out
 	return remote
 }
 
-// pick takes the runtime of a list with the rule of runtime.Registry.Pick. A launch of a runtime agent wants the
-// runtime that has agent kinds.
+// pick gives the runtime of the session of p. A payload with no session takes a runtime of the list with the rule of
+// runtime.Registry.Pick. A launch of a runtime agent wants the runtime that has agent kinds.
 func pick(list []wire.DaemonRuntime, p wire.Payload) string {
 	want := runtime.CapWorkspaces
-	if l, ok := p.(wire.LaunchRequest); ok && l.RuntimeAgent != "" {
-		want = runtime.CapAgentKinds
+	switch p := p.(type) {
+	case wire.LaunchRequest:
+		if p.RuntimeAgent != "" {
+			want = runtime.CapAgentKinds
+		}
+	case wire.SendPayload:
+		return p.Session.Workspace.Account.Provider
+	case wire.ReadPayload:
+		return p.Session.Workspace.Account.Provider
+	case wire.HistoryPayload:
+		return p.Session.Workspace.Account.Provider
+	case wire.StopPayload:
+		return p.Session.Workspace.Account.Provider
 	}
 	first := ""
 	for _, r := range list {

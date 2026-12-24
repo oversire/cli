@@ -566,7 +566,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
 	folders = newFolderJob(binder, board, store, c.log)
-	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
+	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Bindings: bindings, Group: store,
 		PlanBook: func(project string) (wire.Runbook, error) {
 			b, _ := runbookBooks.Plan(project)
 			return b, nil

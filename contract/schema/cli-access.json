@@ -204,25 +204,10 @@
       "reason": "copy of `group remove`"
     },
     {
-      "cli": "allowed",
-      "id": "machine.sessions",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "machine.setHome",
       "kind": "settings",
       "reason": "copy of `group home`"
-    },
-    {
-      "cli": "allowed",
-      "id": "order.get",
-      "kind": "read"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "order.start",
-      "kind": "outward"
     },
     {
       "cli": "allowed",
@@ -242,11 +227,6 @@
     {
       "cli": "allowed",
       "id": "question.answer",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "question.answerRemote",
       "kind": "change"
     },
     {
@@ -344,42 +324,6 @@
       "cli": "humanOnly",
       "id": "runbook.stop",
       "kind": "outward"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.ask",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.history",
-      "kind": "read"
-    },
-    {
-      "cli": "excluded",
-      "id": "session.list",
-      "kind": "read",
-      "reason": "copy of `session ls`"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.read",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.reveal",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.send",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "session.tail",
-      "kind": "read"
     },
     {
       "cli": "allowed",

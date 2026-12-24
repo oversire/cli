@@ -35,6 +35,7 @@ type Options struct {
 	Settings *settings.Book
 	Agents   *agents.Catalog
 	Binder   *binding.Binder
+	Bindings *binding.Index
 	Group    *group.Store
 	Links    store.Collection[wire.AgentLink]
 	PlanBook func(project string) (wire.Runbook, error) // the Plan runbook of a project; nil: none
@@ -155,6 +156,11 @@ func (d *Desk) open(ctx context.Context, key string, req wire.LaunchRequest) (St
 
 // Agent gives the launch of the agent name in the project p: the command, the env and the account.
 func (d *Desk) Agent(name string, p docs.ProjectSnapshot, v Vars) (wire.AgentLaunch, error) {
+	return d.agentOn(d.Machine(), name, p, v)
+}
+
+// agentOn is Agent for a start on the machine m.
+func (d *Desk) agentOn(m, name string, p docs.ProjectSnapshot, v Vars) (wire.AgentLaunch, error) {
 	var none wire.AgentLaunch
 	if id, ok := strings.CutPrefix(name, "orca:"); ok && id != "" {
 		return wire.AgentLaunch{Profile: name, CLI: id, RuntimeAgent: id}, nil // Orca starts its own agent kind
@@ -163,7 +169,7 @@ func (d *Desk) Agent(name string, p docs.ProjectSnapshot, v Vars) (wire.AgentLau
 	if err != nil {
 		return none, err
 	}
-	if m := d.Machine(); len(def.RunsOn) > 0 && !slices.Contains(def.RunsOn, m) {
+	if len(def.RunsOn) > 0 && !slices.Contains(def.RunsOn, m) {
 		return none, fmt.Errorf("%s runs only on %s. Run sessions on is %s.", name, strings.Join(def.RunsOn, ", "), m)
 	}
 	command, err := def.ResolvedCommand(v.Name, v.Key, v.Title)

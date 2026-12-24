@@ -13,9 +13,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -25,7 +29,7 @@ func init() {
 	coverRoute("GET /v1/sessions/{id}", "session show")
 	coverRoute("POST /v1/sessions/{id}/ask", "session ask")
 	coverRoute("POST /v1/sessions/{id}/handover", "session handover")
-	// The command runs the app action session.reveal. The app calls this route.
+	// The daemon action session.reveal does the same as this route.
 	coverRoute("POST /v1/reveal", "session reveal")
 	coverRoute("GET /v1/sessions/{id}/stream", "session watch")
 	coverRoute("GET /v1/sessions/{id}/turns", "session turns")
@@ -42,10 +46,6 @@ func init() {
 	coverAction("question.list", "question ls")
 	coverAction("question.answer", "question answer")
 	coverAction("question.dismiss", "question dismiss")
-	coverAction("session.send", "session send")
-	coverAction("session.reveal", "session reveal")
-	coverAction("session.history", "session history")
-	coverAction("session.tail", "session tail")
 	coverAction("status.approve", "session result approve")
 	coverAction("status.ask", "session result ask")
 	coverAction("status.hold", "session result hold")
@@ -584,6 +584,43 @@ func TestSessionStartOfTheDaemon(t *testing.T) {
 		err := c.dispatch(context.Background(), strings.Fields(args))
 		if err == nil || err.Error() != "OverSire has no loaded item OVERSIRE-12." || app.count() != 0 {
 			t.Errorf("%s: %v, %d app calls", args, err, app.count())
+		}
+	}
+}
+
+// With no app, the daemon lists the sessions of a machine.
+func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ops.Close() })
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(launch.NewDesk(launch.Options{Group: machines, Bindings: binding.NewIndex("mbp", nil),
+		Links: store.NewCollection[wire.AgentLink](ops, wire.CollectionAgentLinks, func() string { return "mbp" })}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Name = "laptop" // the command then takes mbp for another machine
+	if err := c.paths.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+		t.Fatal(err)
+	}
+	harness, state, key := "claude", wire.PhaseWorking, "work:OVERSIRE-3"
+	appBook.Apply(sessions.Patch{ID: "s1", Harness: &harness, State: &state, Key: &key})
+	for args, want := range map[string]string{"session ls --machine mbp": "mbp      OVERSIRE-3", "machine sessions mbp": "s1  claude"} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), strings.Fields(args)); err != nil {
+			t.Fatal(args, err)
+		}
+		if got := out.String(); !strings.Contains(got, want) || app.count() != 0 {
+			t.Errorf("%s: %d app calls\n%s", args, app.count(), got)
 		}
 	}
 }
