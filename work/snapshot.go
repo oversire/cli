@@ -63,8 +63,8 @@ func (s Snap) Children(id string) []provider.Item {
 	return s.sorted(out)
 }
 
-// openBelow gives the ids of the items with an open sub-item at some level, also one that is only in the index.
-func (s Snap) openBelow() map[string]bool {
+// OpenBelow gives the ids of the items with an open sub-item at some level, also one that is only in the index.
+func (s Snap) OpenBelow() map[string]bool {
 	parent, open := map[string]string{}, []string{}
 	add := func(id, p, status string) {
 		if _, ok := parent[id]; ok {
@@ -135,8 +135,8 @@ func (s Snap) ref(id, url string) wire.ItemRef {
 	return ref
 }
 
-// openDescendants gives the ids of the open sub-items at all levels, a parent before its sub-items.
-func (s Snap) openDescendants(id string) []string {
+// OpenDescendants gives the ids of the open sub-items at all levels, a parent before its sub-items.
+func (s Snap) OpenDescendants(id string) []string {
 	type kid struct{ id, status string }
 	kids, seen := map[string][]kid{}, map[string]bool{}
 	add := func(id, parent, status string) {
@@ -172,7 +172,7 @@ func (s Snap) openDescendants(id string) []string {
 
 // CloseRefusal tells why the status must not go on the item: it closes a parent with open sub-items. "" permits it.
 func (s Snap) CloseRefusal(id, statusID string) string {
-	n := len(s.openDescendants(id))
+	n := len(s.OpenDescendants(id))
 	if n == 0 || !s.Closed(statusID) {
 		return ""
 	}
@@ -183,7 +183,7 @@ func (s Snap) CloseRefusal(id, statusID string) string {
 	return fmt.Sprintf("%s has %d open sub-items. Close them first.", item.Key, n)
 }
 
-// finished tells that the item is closed, and all its sub-items at all levels are closed. below is openBelow.
+// finished tells that the item is closed, and all its sub-items at all levels are closed. below is OpenBelow.
 func (s Snap) finished(item provider.Item, below map[string]bool) bool {
 	return s.Closed(item.StatusOptionID) && !below[item.ID]
 }

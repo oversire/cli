@@ -65,6 +65,9 @@ func groupDaemon(t *testing.T, c *cli) (*group.Store, *group.Joins, *lease.Book)
 	joins := group.NewJoins(store, nil, nil)
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), time.Now)
 	routes := append(joins.Routes(), group.NewSyncer(store, nil, nil).Routes()...)
+	keeper := lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: func() bool { return true }, Home: func() string { return "mbp" },
+		Self: "mbp", Path: filepath.Join(t.TempDir(), "owner.json"), Fresh: func() bool { return false }})
+	routes = append(routes, keeper.Routes(store)...)
 	for _, r := range append(routes, lease.NewRoutes(leases, store).Routes()...) {
 		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet && req.Header.Get("Content-Type") != "application/json" {
@@ -179,6 +182,10 @@ func TestJoinCommand(t *testing.T) {
 	}
 }
 
+func init() {
+	internalRoute("GET /v1/automations/memory", "a new home copies the memory of the automations of the old home")
+}
+
 func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	store, joins, book := groupDaemon(t, c)
@@ -200,8 +207,8 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 		return ""
 	}
 
-	// Nobody holds the lease: the automations are paused.
-	if s := show(); !strings.HasSuffix(s, "automations: paused, OverSire is not open on mbp\n") {
+	// Nobody holds the lease, and the daemon does not have the state of the app.
+	if s := show(); !strings.HasSuffix(s, "automations: wait for the OverSire app on mbp\n") {
 		t.Fatal(s)
 	}
 	if _, err := book.Acquire("automations", wire.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {

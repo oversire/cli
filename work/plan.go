@@ -170,7 +170,7 @@ func (s Snap) finishedKeys() map[string]bool {
 			out[strings.ToUpper(i.Key)] = s.Closed(i.StateID)
 		}
 	}
-	below := s.openBelow()
+	below := s.OpenBelow()
 	for _, i := range s.Items {
 		out[strings.ToUpper(i.Key)] = s.finished(i, below)
 	}
@@ -247,7 +247,7 @@ func (s Snap) selection(root string) selection {
 		}
 		byID[i.ID] = i
 	}
-	below, epicOf, finished := s.openBelow(), s.epicOf(), s.finishedKeys()
+	below, epicOf, finished := s.OpenBelow(), s.epicOf(), s.finishedKeys()
 	done := func(i provider.Item) bool { return finished[strings.ToUpper(i.Key)] }
 	under := map[string]bool{} // the root and the items under it
 	var walk func(id string)

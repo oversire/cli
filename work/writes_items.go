@@ -253,7 +253,7 @@ func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to pro
 	}
 	ids := []string{i.Item.ID}
 	if subItems {
-		ids = append(ids, w.s.openDescendants(i.Item.ID)...)
+		ids = append(ids, w.s.OpenDescendants(i.Item.ID)...)
 	}
 	failed := 0
 	var last error
@@ -794,7 +794,7 @@ func (w *ItemWrites) closeSubItems(ctx context.Context, c action.Call) (action.A
 		return action.Answer{}, err
 	}
 	var refs []wire.ItemRef
-	for _, id := range wr.s.openDescendants(wr.item.Item.ID) {
+	for _, id := range wr.s.OpenDescendants(wr.item.Item.ID) {
 		ref := wr.s.ref(id, wr.item.Item.URL)
 		named := func(k string) bool { return strings.EqualFold(k, id) || strings.EqualFold(k, ref.Key) }
 		if len(in.Keys) == 0 || slices.ContainsFunc(in.Keys, named) {

@@ -202,6 +202,12 @@ func (s Snap) rollup(e provider.Epic, today int) rollup {
 	return r
 }
 
+// Progress counts the open members of an epic. An epic is ready to close when it is open and all its members are done.
+func (s Snap) Progress(e provider.Epic) (open int, readyToClose bool) {
+	r := s.rollup(e, 0) // the day counts only for the late days
+	return r.open, r.readyToClose
+}
+
 // nextReady gives the loaded items of an epic that can start: open, not in progress or review, not blocked. Priority
 // first, then the page order.
 func (s Snap) nextReady(epic string, blocked map[string]bool) []string {
@@ -411,7 +417,7 @@ func (r *EpicReads) scope(ctx context.Context, c action.Call) (action.Answer, er
 		return action.Answer{}, err
 	}
 	s := withCategories(it.Project, r.b.o.Settings.Now())
-	if !s.openBelow()[it.Item.ID] {
+	if !s.OpenBelow()[it.Item.ID] {
 		return action.Answer{}, action.NotAllowed("%s is one ticket. A run of one ticket is a Ship.", it.Item.Key)
 	}
 	return answer(s, PlanScope{Parent: &it.Item}, "")

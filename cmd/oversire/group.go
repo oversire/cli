@@ -387,6 +387,11 @@ func (c *cli) automationsLine(ctx context.Context, d daemonClient, home string) 
 	case de != nil && de.Plain:
 		return "automations: " + de.Msg
 	case de != nil && de.Status == http.StatusNotFound:
+		// The home daemon holds the lease after it has the state of the app.
+		var s wire.StateOwner
+		if d.call(ctx, http.MethodGet, "/v1/state-owner", nil, &s) == nil && s.Text != "" {
+			return "automations: " + strings.TrimSuffix(strings.TrimPrefix(s.Text, "Automations: "), ".")
+		}
 		return "automations: paused, OverSire is not open on " + home
 	case de != nil && de.Status == http.StatusConflict:
 		return "automations: run on " + home + ", the home"

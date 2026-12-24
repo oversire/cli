@@ -174,7 +174,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 		CommentsNote string    `json:"commentsNote,omitempty"`
 	}{facts: s.facts(it.Item), SubItems: []subItem{}, CommentCount: it.Item.CommentCount}
 	out.Body = strings.TrimSpace(it.Item.Body)
-	below := s.openBelow()
+	below := s.OpenBelow()
 	for _, k := range s.Children(it.Item.ID) {
 		o, _ := s.option(k.StatusOptionID)
 		out.SubItems = append(out.SubItems, subItem{Key: k.Key, Title: k.Title, Status: o.Name, Done: s.finished(k, below)})

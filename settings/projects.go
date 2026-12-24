@@ -29,6 +29,7 @@ type ProjectSettings struct {
 	Runbook        string          `json:"runbook"`     // ships an item; empty: the runbook ship
 	PlanRunbook    string          `json:"planRunbook"` // empty: the runbook plan
 	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
+	CloseDoneEpics *bool           `json:"closeDoneEpics"`
 }
 
 // ReviewSettings says where the code of a project is reviewed. A missing key has its default.

@@ -38,6 +38,8 @@ type ProjectsSettings struct {
 	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
 	Orca            OrcaSettings               `json:"orca"`
 	Runtime         RuntimeSettings            `json:"runtime"`
+
+	ReopenOpenParents bool `json:"reopenOpenParents"` // the parent guard
 }
 
 // OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.

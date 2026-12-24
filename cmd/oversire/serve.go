@@ -35,6 +35,7 @@ import (
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
 	"github.com/oversire/cli/ask"
+	"github.com/oversire/cli/automation"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/catalog"
@@ -198,6 +199,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var handover *poll.Handover
 	var poller *poll.Poller
 	var keeper *lease.Keeper
+	var auto *automation.Runner
 	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
 		if handover != nil {
 			handover.Wake() // the home can change
@@ -325,6 +327,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if stateSync != nil {
 			stateSync.Kick()
 		}
+		if auto != nil {
+			auto.Wake()
+		}
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
@@ -355,7 +360,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
 			func(ctx context.Context) error { return enhancer.Run(ctx) },
-			func(ctx context.Context) error { return folders.Run(ctx) }}})
+			func(ctx context.Context) error { return folders.Run(ctx) },
+			func(ctx context.Context) error { return auto.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -499,6 +505,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		srv.Notify(false, m)
 		ciIndex.Wake()
 		folders.Kick()
+		auto.Wake()
 		select {
 		case polled <- struct{}{}:
 		default:
@@ -562,6 +569,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return poller.Refresh(ctx, r)
 		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
+	var memory *automation.Memory
+	auto, memory = openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log}, data, c.paths.Dir)
+	srv.Handle(memory.Routes()...)
+	syncer.WithHomeTaker(memory)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
@@ -708,6 +719,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			cat.Publish(ctx)
 		}
 		planMoved()
+		auto.Wake()
 	})
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
