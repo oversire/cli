@@ -104,11 +104,6 @@
       "kind": "change"
     },
     {
-      "cli": "allowed",
-      "id": "ci.explain",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "conduct.list",
       "kind": "read",
