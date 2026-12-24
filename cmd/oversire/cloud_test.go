@@ -6,15 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentsecret"
@@ -22,6 +29,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -398,3 +406,213 @@ func TestHintsAccountBeforePairing(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// cloudHome is the group of the fake cloud: it serves the store.
+type cloudHome struct{}
+
+func (cloudHome) Snapshot() (wire.Group, bool) { return wire.Group{Home: "cloud"}, true }
+func (cloudHome) Self() wire.GroupMember       { return wire.GroupMember{Machine: "cloud"} }
+
+// The daemon with a sign-in syncs only while it owns the automatic work, and it reads before its jobs start.
+func TestCloudStateSync(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "windows" {
+		t.Skip("builds and runs the daemon")
+	}
+	dir, err := os.MkdirTemp("", "cloud-sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	data := filepath.Join(dir, "data")
+
+	// The fake cloud: a real store, and the socket of the hints.
+	log, err := store.Open(filepath.Join(dir, "cloud.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	var mu sync.Mutex
+	var calls []string
+	var sock *websocket.Conn
+	held := make(chan struct{}) // the first read waits for it
+	mux := http.NewServeMux()
+	for _, r := range store.NewRoutes(log, cloudHome{}, nil).Routes() {
+		mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+			mu.Lock()
+			calls = append(calls, req.Method)
+			first := len(calls) == 1
+			mu.Unlock()
+			if first {
+				<-held
+			}
+			r.Handle(w, req)
+		})
+	}
+	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"hooks":[]}`) })
+	mux.HandleFunc("GET /v1/events", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"events":[],"next":0,"head":0}`) })
+	mux.HandleFunc("GET /v1/connect", func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		sock = c
+		mu.Unlock()
+		for {
+			if _, _, err := c.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	})
+	cloud := httptest.NewServer(mux)
+	t.Cleanup(cloud.Close)
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	storeCalls := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	// An app used this home before and quit, so the daemon has no mark. The sign-in is there.
+	leases, _ := json.Marshal(map[string]wire.Lease{"automations": {Name: "automations", Holder: "app-1", HolderName: "mbp", Epoch: 1,
+		Until: time.Now().Add(-time.Hour).UTC()}})
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"config.json":      fmt.Sprintf(`{"roles":["serve"],"serve":{"port":%d,"tailscale":false}}`, port),
+		"data/leases.json": string(leases),
+		"data/cloud.json":  `{"v":1,"hub":"` + cloud.URL + `","device":"A","on":true}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vault := agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(data, "cloud-secrets"), func(string) (string, error) { return "", exec.ErrNotFound })
+	if err := vault.Set(context.Background(), "A", "account-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := filepath.Join(dir, "oversire")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	logs := &bytes.Buffer{}
+	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
+	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir, "SHELL=")
+	cmd.Stdout, cmd.Stderr = logs, logs
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("cloud calls %v\nlog:\n%s", storeCalls(), logs)
+		}
+	})
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	call := func(method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(25 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("no " + what)
+			}
+		}
+	}
+	pin := func(id string) wire.StoreOp {
+		return wire.StoreOp{Schema: wire.StoreSchema, Collection: "pins", ID: id, Op: wire.StorePut, Device: "mba",
+			HLC: fmt.Sprintf("%015d-000000-mba", time.Now().UnixMilli()), Record: json.RawMessage(`{}`)}
+	}
+	inCloud := func(id string) bool { _, ok, _ := log.Record("pins", id); return ok }
+	homeWrites := func(id string) {
+		body, _ := json.Marshal(wire.StoreOps{Ops: []wire.StoreOp{pin(id)}})
+		if code, text := call("POST", "/v1/store/ops", string(body)); code != http.StatusOK {
+			t.Fatal(code, text)
+		}
+	}
+	atHome := func(id string) bool {
+		_, text := call("GET", "/v1/store/ops", "")
+		return strings.Contains(text, `"id":"`+id+`"`)
+	}
+	catalogDoc := func() bool {
+		_, text := call("GET", "/v1/mirror/docs?limit=1000", "")
+		return strings.Contains(text, `"kind":"catalog"`)
+	}
+
+	until("daemon", func() bool { code, _ := call("GET", "/v1/whoami", ""); return code == http.StatusOK })
+	until("socket of the hints", func() bool { mu.Lock(); defer mu.Unlock(); return sock != nil })
+	time.Sleep(cloudSoonAndMore)
+	if got := storeCalls(); len(got) != 0 {
+		t.Fatal("no mark, so no call", got)
+	}
+
+	if _, err := log.Apply([]wire.StoreOp{pin("old-app")}); err != nil {
+		t.Fatal(err)
+	}
+	if code, text := call("POST", "/v1/state-owner", ""); code != http.StatusOK {
+		t.Fatal(code, text)
+	}
+	until("read of the cloud", func() bool { return len(storeCalls()) == 1 })
+	time.Sleep(time.Second)
+	if catalogDoc() {
+		t.Fatal("a job ran before the read ended")
+	}
+	release()
+	until("catalog of the job", catalogDoc)
+	until("record of the cloud at home", func() bool { return atHome("old-app") })
+	homeWrites("from-home")
+	until("record of the home in the cloud", func() bool { return inCloud("from-home") })
+	// The frame of the socket starts a read. The next round by time comes much later.
+	if _, err := log.Apply([]wire.StoreOp{pin("poked")}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	conn := sock
+	mu.Unlock()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"store","head":3}`)); err != nil {
+		t.Fatal(err)
+	}
+	until("record after the frame", func() bool { return atHome("poked") })
+	c, out, _ := testCLI(t, "")
+	if err := c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &config.ServeConfig{Port: port}}); err != nil {
+		t.Fatal(err)
+	}
+	until("status", func() bool {
+		out.Reset()
+		return c.dispatch(context.Background(), []string{"cloud", "status"}) == nil && strings.Contains(out.String(), "State sync: up to date.")
+	})
+
+	time.Sleep(cloudSoonAndMore) // the rounds of the last writes end
+	if code, text := call("POST", "/v1/leases/automations", `{"holder":"app-1","holderName":"mbp","ttlSeconds":600}`); code != http.StatusOK {
+		t.Fatal(code, text)
+	}
+	before := len(storeCalls())
+	homeWrites("after-app")
+	time.Sleep(cloudSoonAndMore)
+	if got := len(storeCalls()); got != before || inCloud("after-app") {
+		t.Fatal("an app has the lease, so no call", before, got)
+	}
+}
+
+// cloudSoonAndMore is longer than the wait from a change to its round.
+const cloudSoonAndMore = 3 * time.Second

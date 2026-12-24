@@ -318,6 +318,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err := bindings.Load(oplog); err != nil {
 		c.log.Warn("worktree bindings", "err", err)
 	}
+	var stateSync *homestore.CloudSync
 	// OnApply keeps one callback.
 	oplog.OnApply(func(ops []wire.StoreOp, head int) {
 		// The apps pull on this frame, also for a write of this daemon.
@@ -328,6 +329,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		bindings.Apply(ops)
 		if _, _, self := store.HomeEndpoint(); self {
 			pricesBook.Forget(ops)
+		}
+		if stateSync != nil {
+			stateSync.Kick()
 		}
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
@@ -345,7 +349,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
-		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) }}})
+		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
+			func(ctx context.Context) error { return stateSync.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -551,7 +556,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) { keepers.Observe(repo, runs, open) },
 		Tried:   feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
-	if err := c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+	stateSync, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if isHome() {
 				return true, store.Self().Machine
@@ -560,7 +565,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return false, home
 		},
 		plan: plan, accounts: func() []wire.VendorAccountState { return poller.Accounts() },
-		hints: cloudHints, acts: acts, srv: srv}); err != nil {
+		hints: cloudHints, acts: acts, srv: srv, store: oplog, owns: keeper.Owns})
+	if err != nil {
 		return nil, err
 	}
 	planChanged := make(chan struct{}, 1)
@@ -608,7 +614,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		},
 	})
 	prefs.feed, prefs.desk, prefs.accounts, prefs.registry = feed, desk, vendorAccounts, registry
-	keeper.WithStart(prefs.write)
+	// After the docs: the jobs do not read old state.
+	keeper.WithStart(prefs.write, stateSync.CatchUp)
 	planMoved := func() {
 		poller.PlanChanged()
 		handover.Wake()

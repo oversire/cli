@@ -13,6 +13,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/server"
+	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -28,16 +29,21 @@ type cloudServe struct {
 	hints                      *homeHints
 	acts                       *action.Book
 	srv                        *server.Server
+	store                      *homestore.OpLog
+	owns                       func() bool // the daemon runs the automatic work (lease.Keeper.Owns)
 }
 
-// serveCloud adds the sign-in, its actions and its routes, and gives it to the hints.
-func (c *cli) serveCloud(d cloudServe) error {
+// serveCloud adds the sign-in, its actions and its routes, and gives it to the hints and to the state sync.
+func (c *cli) serveCloud(d cloudServe) (*homestore.CloudSync, error) {
+	// A redirect can take a pairing code or a token to another host.
+	client := &http.Client{Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var stateSync *homestore.CloudSync
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(d.data, "cloud.json"),
 		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, cloudService, filepath.Join(d.data, "cloud-secrets"), exec.LookPath),
-		// A redirect can take a pairing code to another host.
-		HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		Home: d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
+		HTTP:  client,
+		Home:  d.home, Name: d.machine, Human: d.human, Rows: d.rows, Now: time.Now, Log: c.log,
 		Tracks: func() (repos, workspaces []string) {
 			p := d.plan()
 			for _, r := range p.Repos {
@@ -57,15 +63,23 @@ func (c *cli) serveCloud(d cloudServe) error {
 					live.LastPoll = *s.PolledAt
 				}
 			}
+			if s := stateSync.Status(); d.owns() && s.State != "" {
+				_, home := d.home()
+				live.Sync, live.SyncText = s, s.Text(home)
+			}
 			return live
 		},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	stateSync = homestore.NewCloudSync(homestore.CloudOptions{Log: d.store, Path: filepath.Join(d.data, "cloud-sync.json"),
+		Account: account.Client, HTTP: client, Now: time.Now, Logger: c.log})
 	d.acts.Add(account.Actions()...)
 	d.srv.Handle(account.Routes()...)
 	d.hints.account = account
+	d.hints.stored = stateSync.Kick
 	account.Watch(d.hints.restart)
-	return nil
+	account.Watch(stateSync.Kick)
+	return stateSync, nil
 }
