@@ -63,7 +63,7 @@ func newNodeV(t *testing.T, name, version string, clock *fakeClock) *node {
 	routes := append(n.joins.Routes(), n.syncer.Routes()...)
 	routes = append(routes, server.Route{Pattern: "GET /v1/whoami", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 		id, home := n.store.Info()
-		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home})
+		server.WriteJSON(w, http.StatusOK, wire.DaemonInfo{Machine: name, Group: id, Home: home, Features: []string{wire.FeatureActions}})
 	}})
 	// The lease routes answer 409 on a daemon that is not the home.
 	leases := lease.NewBook(filepath.Join(t.TempDir(), "leases.json"), clock.Now)

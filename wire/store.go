@@ -1,12 +1,36 @@
 package wire
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // StoreSchema is the x-oversire-schema number of store.json.
 const StoreSchema = 2
 
 // StoreSchemasAccepted are the store schema numbers that a store accepts: this one and the one before.
 var StoreSchemasAccepted = []int{1, 2}
+
+const (
+	CollectionReadMarks      = "read-marks"
+	CollectionQueueLaneState = "queue-lane-state"
+)
+
+// ReadMark is a record of read-marks (store.json $defs.ReadMark): what the user saw of one item. ID is the item key
+// in upper case. A nil ReadAt is "not read".
+type ReadMark struct {
+	ID       string     `json:"id"`
+	ReadAt   *time.Time `json:"readAt,omitempty"`
+	LookedAt *time.Time `json:"lookedAt,omitempty"` // the last look at the item page
+}
+
+// QueueLaneState is a record of queue-lane-state (store.json $defs.QueueLaneState). The id is the project.
+type QueueLaneState struct {
+	Project     string    `json:"project"`
+	LastStarted string    `json:"lastStarted,omitempty"` // item key
+	Error       string    `json:"error,omitempty"`       // why the lane cannot start
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
 
 // StoreOpKind is put or delete.
 type StoreOpKind string

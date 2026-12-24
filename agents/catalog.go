@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,14 +40,6 @@ func invalid(format string, a ...any) error {
 	return refusal{ErrInvalid, fmt.Sprintf(format, a...)}
 }
 
-// Records is the home store (*store.OpLog).
-type Records interface {
-	Record(collection, id string) (json.RawMessage, bool, error)
-	Records(collection string) (map[string]json.RawMessage, error)
-	Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error)
-	NextHLC(collection, id, device string) (string, error)
-}
-
 // AccountRecords reads the defined accounts (*agentaccount.Defs).
 type AccountRecords interface {
 	Account(id string) (wire.AgentAccountDef, bool, error)
@@ -64,7 +57,7 @@ type Sessions interface {
 
 // Catalog reads and writes the shared agents of the home store.
 type Catalog struct {
-	store    Records
+	defs     store.Collection[wire.AgentDef]
 	accounts AccountRecords
 	events   Events
 	device   func() string
@@ -81,11 +74,12 @@ type Catalog struct {
 }
 
 // NewCatalog makes the catalog. device gives the device id of this daemon, the writer of the store ops.
-func NewCatalog(store Records, accounts AccountRecords, events Events, device func() string, clock func() time.Time) *Catalog {
+func NewCatalog(l *store.OpLog, accounts AccountRecords, events Events, device func() string, clock func() time.Time) *Catalog {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Catalog{store: store, accounts: accounts, events: events, device: device, clock: clock, testWait: testWait}
+	return &Catalog{defs: store.NewCollection[wire.AgentDef](l, wire.CollectionAgents, device), accounts: accounts, events: events, device: device,
+		clock: clock, testWait: testWait}
 }
 
 // WithSessions sets the sessions that fill AgentView.UsedBy.
@@ -96,18 +90,16 @@ func (c *Catalog) WithSessions(s Sessions) *Catalog {
 
 // List gives each agent by name. The record * (the env of all agents) is not an agent.
 func (c *Catalog) List() ([]wire.AgentView, error) {
-	recs, err := c.store.Records(wire.CollectionAgents)
+	recs, err := c.defs.All()
 	if err != nil {
 		return nil, err
 	}
 	out := []wire.AgentView{}
 	used := c.used()
-	for _, id := range slices.Sorted(mapKeys(recs)) {
-		var d wire.AgentDef
-		if id == wire.AllAgents || json.Unmarshal(recs[id], &d) != nil {
-			continue
+	for _, id := range slices.Sorted(maps.Keys(recs)) {
+		if id != wire.AllAgents {
+			out = append(out, c.view(recs[id], used))
 		}
-		out = append(out, c.view(d, used))
 	}
 	return out, nil
 }
@@ -125,13 +117,12 @@ func (c *Catalog) Get(name string) (wire.AgentView, error) {
 }
 
 func (c *Catalog) read(name string) (wire.AgentDef, bool, error) {
-	rec, ok, err := c.store.Record(wire.CollectionAgents, name)
-	if err != nil || !ok {
-		return wire.AgentDef{}, false, err
-	}
-	var d wire.AgentDef
-	if err := json.Unmarshal(rec, &d); err != nil {
+	d, ok, err := c.defs.Get(name)
+	switch {
+	case err != nil && ok:
 		return wire.AgentDef{}, false, fmt.Errorf("The record of the agent %s is not valid.", name)
+	case err != nil || !ok:
+		return wire.AgentDef{}, false, err
 	}
 	return d, true, nil
 }
@@ -187,7 +178,7 @@ func (c *Catalog) Put(d wire.AgentDef, by server.Who) (wire.AgentView, error) {
 	}
 	now := c.clock().UTC()
 	d.UpdatedAt, d.UpdatedBy = now, cmp.Or(by.Name, by.Machine)
-	if err := c.write(d.Name, &d, now); err != nil {
+	if err := c.write(d.Name, &d); err != nil {
 		return wire.AgentView{}, err
 	}
 	action := "saved"
@@ -218,7 +209,7 @@ func (c *Catalog) Remove(name string, by server.Who) error {
 		return err
 	}
 	now := c.clock().UTC()
-	if err := c.write(name, nil, now); err != nil {
+	if err := c.write(name, nil); err != nil {
 		return err
 	}
 	c.add(by, wire.EventDraft{ID: "daemon:agent:" + name + ":rm:" + strconv.FormatInt(now.UnixMilli(), 10), At: now,
@@ -227,34 +218,25 @@ func (c *Catalog) Remove(name string, by server.Who) error {
 	return nil
 }
 
-// write puts the record d, or deletes the record when d is nil. A write that loses by the clock is an error.
-func (c *Catalog) write(name string, d *wire.AgentDef, now time.Time) error {
-	device := c.device()
-	hlc, err := c.store.NextHLC(wire.CollectionAgents, name, device)
-	if err != nil {
-		return err
-	}
-	op := wire.StoreOp{Schema: wire.StoreSchema, Collection: wire.CollectionAgents, ID: name, Op: wire.StoreDelete, HLC: hlc, Device: device}
-	if d != nil {
+// write puts the record d, or deletes the record when d is nil.
+func (c *Catalog) write(name string, d *wire.AgentDef) error {
+	var err error
+	if d == nil {
+		err = c.defs.Delete(name)
+	} else {
 		if d.Env == nil {
 			d.Env = []wire.AgentEnvVar{}
 		}
-		op.Op = wire.StorePut
-		if op.Record, err = json.Marshal(d); err != nil {
-			return err
-		}
+		err = c.defs.Put(name, *d)
 	}
-	if err := store.CheckOp(op); err != nil {
-		return invalid("%s", strings.TrimPrefix(err.Error(), "op.record"))
-	}
-	res, err := c.store.Apply([]wire.StoreOp{op})
+	var bad *store.InvalidError
 	switch {
-	case err != nil:
-		return err
-	case len(res.Accepted) == 0:
+	case errors.As(err, &bad):
+		return invalid("%s", bad.Text)
+	case errors.Is(err, store.ErrStale):
 		return refusal{ErrStale, fmt.Sprintf("The agent %s changed at the same time. Try again.", name)}
 	}
-	return nil
+	return err
 }
 
 func (c *Catalog) add(by server.Who, d wire.EventDraft) {
@@ -355,16 +337,6 @@ func label(name string) string {
 func knownHarness(s string) bool {
 	h := agentwire.Harness(s)
 	return h != agentwire.Fake && slices.Contains(agentwire.Harnesses(), h)
-}
-
-func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 func mustJSON(v any) json.RawMessage {

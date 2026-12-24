@@ -316,7 +316,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		c.log.Warn("worktree bindings", "err", err)
 	}
 	// OnApply keeps one callback.
-	oplog.OnApply(func(ops []wire.StoreOp) {
+	oplog.OnApply(func(ops []wire.StoreOp, head int) {
+		// The apps pull on this frame, also for a write of this daemon.
+		if srv != nil {
+			srv.Notify(false, map[string]any{"type": "store", "head": head})
+		}
 		secretHome.Forget(ops)
 		bindings.Apply(ops)
 		if _, _, self := store.HomeEndpoint(); self {
@@ -339,7 +343,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
-	storeRoutes := homestore.NewRoutes(oplog, store, func(m any) { srv.Notify(false, m) }, c.log)
+	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
 	syncer.WithHomeTaker(storeRoutes)
 	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
 		WithMachine(cfg.Machine(), capt.Human())

@@ -439,6 +439,7 @@ var recordShapes = map[string]shape{
 	"agent-prices": object(fields{"account": agentAccountID, "kind": oneOf("subscription", "card", "none"), "fee?": number(0.000001, wire.MaxFee),
 		"period?": oneOf("monthly", "yearly"), "renewDay?": integer(1, 31), "renewMonth?": integer(1, 12), "weighCard?": cardID,
 		"card?": cardID, "discountPct?": number(0, 100), "updatedAt": date, "updatedBy?": text(1, 200)}),
+	"read-marks": object(fields{"id": itemKey, "readAt?": date, "lookedAt?": date}),
 	"worktree-bindings": object(fields{"key": itemKey, "machine": nonEmpty, "root": text(1, 1024), "group": groupDir,
 		"branch": text(0, 250), "parent?": itemKey, "mode": oneOf("own", "parent"),
 		"source": oneOf("create", "intake", "session", "auto", "link"), "updatedAt": date, "updatedBy?": text(1, 200)}),
