@@ -136,7 +136,16 @@ func TestBook(t *testing.T) {
 			section: "projects", answer: "Projects settings saved on mbp.", value: `{"id":"new"}`, keys: `["runtime"]`},
 		{name: "agent removes a runbook", who: agent, id: "settings.set",
 			args: `{"section":"projects","values":{"runtime.runbooks":[{"id":"plan"}]}}`, section: "projects",
-			answer: "An agent cannot run runbook.delete. Ask the user to run it."},
+			answer: "An agent cannot delete a runbook. Ask the user to run oversire runbook rm.", value: `"name":"Ship"`},
+		{name: "agent removes a runbook with a patch", who: agent, id: "settings.patch",
+			args: `{"section":"projects","value":{"runtime":{"runbooks":[{"id":"plan"}]}},"baseHash":"HASH"}`, section: "projects",
+			answer: "An agent cannot delete a runbook. Ask the user to run oversire runbook rm.", value: `"name":"Ship"`},
+		{name: "agent changes a runbook", who: agent, id: "settings.set",
+			args:    `{"section":"projects","values":{"runtime.runbooks":[{"id":"plan","name":"P"},{"id":"ship"},{"id":"fix"}]}}`,
+			section: "projects", answer: "Projects settings saved on mbp.", value: `"name":"P"`, keys: `["runtime"]`},
+		{name: "a person removes a runbook", who: person, id: "settings.set",
+			args: `{"section":"projects","values":{"runtime.runbooks":[{"id":"plan"}]}}`, section: "projects",
+			answer: "Projects settings saved on mbp.", value: `"runbooks":[{"id":"plan"}]`, keys: `["runtime"]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)

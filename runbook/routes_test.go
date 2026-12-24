@@ -86,7 +86,7 @@ func TestRoutes(t *testing.T) {
 	bad := linear()
 	bad.Steps[0].Prompt = "No done."
 	if code, body := send(t, "POST", loop+"/v1/runbook-runs", startBody(t, "OVERSIRE-9", bad)); code != 400 ||
-		body != `{"error":"The runbook is not valid.","problems":[{"step":"plan","text":"The prompt has no {done}. The agent needs it to end the step."}]}` {
+		body != `{"error":"The runbook is not valid.","problems":[{"step":"plan","text":"Plan: the prompt has no {done}."}]}` {
 		t.Fatal(code, body)
 	}
 	if code, _ := send(t, "POST", loop+"/v1/runbook-runs", `{"item":{},"x":1}`); code != 400 {

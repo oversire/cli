@@ -326,17 +326,7 @@
     },
     {
       "cli": "allowed",
-      "id": "project.runbooks",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "project.setNorthStar",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.setRunbooks",
       "kind": "change"
     },
     {
@@ -410,31 +400,6 @@
       "kind": "change"
     },
     {
-      "cli": "allowed",
-      "id": "runbook.create",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.delete",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.fix",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.list",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "runbook.markDone",
       "kind": "change",
@@ -457,11 +422,6 @@
     },
     {
       "cli": "allowed",
-      "id": "runbook.setDefault",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "runbook.skip",
       "kind": "change"
     },
@@ -479,21 +439,6 @@
       "cli": "humanOnly",
       "id": "runbook.stop",
       "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.undo",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.update",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.validate",
-      "kind": "read"
     },
     {
       "cli": "humanOnly",

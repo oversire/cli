@@ -109,6 +109,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
+	var runbookBooks *runbook.Definitions
 	places := events.NewResolver(rows, func(run string) string {
 		if runbooks == nil {
 			return ""
@@ -549,7 +550,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
 	acts.Add(reads...)
 	folders = newFolderJob(binder, board, store, c.log)
-	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store}, oplog, device).Actions()...)
+	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
+		PlanBook: func(project string) (wire.Runbook, error) {
+			b, _ := runbookBooks.Plan(project)
+			return b, nil
+		}}, oplog, device).Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -672,7 +677,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return err
 	})
 	acts.Add(cat.Actions()...)
-	acts.Add(settings.NewProjectActions(prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg)).Actions()...)
+	var projectActions []action.Spec
+	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
+		func() *runbook.Engine { return runbooks }, cfg.Machine(), capt)
+	acts.Add(projectActions...)
+	keeper.WithStart(func(ctx context.Context) {
+		if err := runbookBooks.Seed(ctx); err != nil {
+			c.log.Warn("runbooks: seed the defaults", "err", err)
+		}
+	})
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)
 		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {

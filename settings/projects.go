@@ -26,6 +26,9 @@ type ProjectSettings struct {
 	SessionsIn     string          `json:"sessionsIn"` // tab (the default) or workspace
 	Artifacts      string          `json:"artifacts"`
 	Review         ReviewSettings  `json:"review"`
+	Runbook        string          `json:"runbook"`     // ships an item; empty: the runbook ship
+	PlanRunbook    string          `json:"planRunbook"` // empty: the runbook plan
+	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
 }
 
 // ReviewSettings says where the code of a project is reviewed. A missing key has its default.

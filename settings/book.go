@@ -60,8 +60,7 @@ var defaultsJSON []byte
 var (
 	ErrConflict = errors.New("the settings changed")
 	errInvalid  = errors.New("the value is not valid")
-	// errRunbook is the text of runbook.delete (OVERSIRE-1277).
-	errRunbook = errors.New("An agent cannot run runbook.delete. Ask the user to run it.")
+	errRunbook  = errors.New("An agent cannot delete a runbook. Ask the user to run oversire runbook rm.")
 )
 
 // AccountSummary is one service of the home in the settings doc, with no secret.
@@ -299,6 +298,9 @@ func (b *Book) Patch(_ context.Context, who server.Who, s Section, value json.Ra
 			return nil, "", errInvalid
 		}
 		next := withDefaults(s, given)
+		if err := keepRunbooks(who, s, old, next); err != nil {
+			return nil, "", err
+		}
 		// An app that sends this value again in its settings doc changes nothing.
 		from := ""
 		if who.Type == wire.ActorHuman && strings.HasPrefix(who.Via, "app") {
@@ -344,10 +346,6 @@ func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[
 		return nil, nil, errInvalid
 	}
 	maps.DeleteFunc(v, func(_ string, e any) bool { return e == nil })
-	// An agent adds and changes runbooks. Only a person removes one.
-	if s == Projects && who.Type == wire.ActorAgent && !keepsRunbooks(old, v) {
-		return nil, nil, errRunbook
-	}
 	keys := changedKeys(old, v)
 	e, stored := b.file.Sections[s]
 	before := e
@@ -368,22 +366,6 @@ func (b *Book) commit(who server.Who, s Section, next func(map[string]any) (map[
 		return nil, nil, err
 	}
 	return keys, slices.Clone(b.watch), nil
-}
-
-// keepsRunbooks tells that each runbook of old is in next.
-func keepsRunbooks(old, next map[string]any) bool {
-	ids := func(projects map[string]any) []any {
-		runtime, _ := projects["runtime"].(map[string]any)
-		list, _ := runtime["runbooks"].([]any)
-		var out []any
-		for _, r := range list {
-			m, _ := r.(map[string]any)
-			out = append(out, m["id"])
-		}
-		return out
-	}
-	have := ids(next)
-	return !slices.ContainsFunc(ids(old), func(id any) bool { return !slices.Contains(have, id) })
 }
 
 // personAddress gives the engine address after a change of a person. A change of the format alone does not take over

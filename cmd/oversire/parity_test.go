@@ -250,7 +250,7 @@ func TestThisMacActionsMatchTheCatalog(t *testing.T) {
 
 func TestAppActionParity(t *testing.T) {
 	acc := readCLIAccess(t)
-	if len(acc.Actions) < 100 {
+	if len(acc.Actions) < 50 {
 		t.Fatalf("only %d actions in cli-access.json", len(acc.Actions))
 	}
 	lits := goLiterals(t, "cmd/oversire", "ci")

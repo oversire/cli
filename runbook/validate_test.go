@@ -68,17 +68,17 @@ func TestValidate(t *testing.T) {
 		wants []string // "step: text part"
 	}{
 		{"good", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("a"), review("b", "c", 2), ok("c")}}, nil},
-		{"no name and no step", wire.Runbook{}, []string{": needs a name", ": at least one step"}},
-		{"bad id", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("Plan_1")}}, []string{"Plan_1: is not valid"}},
-		{"same id", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("a"), ok("a")}}, []string{"a: Two steps"}},
-		{"no done", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.Prompt = "Do {key}." })}}, []string{"a: no {done}"}},
-		{"unknown placeholder", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.Prompt += " {branch} {Key}" })}}, []string{"a: unknown placeholder {branch}"}},
-		{"first pauses", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.PauseBefore = true })}}, []string{"a: cannot pause"}},
-		{"rounds", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "b", 6), ok("b"), review("c", "d", -1), ok("d")}}, []string{"a: must be 0 to 5", "c: must be 0 to 5"}},
-		{"fix before", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("b"), review("a", "b", 1)}}, []string{"a: must be a later step"}},
-		{"no fix step", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "x", 1)}}, []string{"a: must be a later step"}},
+		{"no name and no step", wire.Runbook{}, []string{": has no name", ": has no steps"}},
+		{"bad id", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("Plan_1")}}, []string{"Plan_1: must use only"}},
+		{"same id", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("a"), ok("a")}}, []string{"a: two steps have the id a"}},
+		{"no done", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.Prompt = "Do {key}." })}}, []string{"a: has no {done}"}},
+		{"unknown placeholder", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.Prompt += " {branch} {Key}" })}}, []string{"a: {branch} is not a placeholder", "a: {Key} is not a placeholder"}},
+		{"first pauses", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{with(ok("a"), func(s *wire.RunbookStep) { s.PauseBefore = true })}}, []string{"a: first step cannot pause"}},
+		{"rounds", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "b", 6), ok("b"), review("c", "d", -1), ok("d")}}, []string{"a: rounds must be 0 to 5", "c: rounds must be 0 to 5"}},
+		{"fix before", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{ok("b"), review("a", "b", 1)}}, []string{"a: must be a step after"}},
+		{"no fix step", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "x", 1)}}, []string{"a: must be a step after"}},
 		{"fix is a review", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "b", 1), review("b", "c", 1), ok("c")}}, []string{"a: cannot be a review"}},
-		{"one fix for two reviews", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "c", 1), review("b", "c", 1), ok("c")}}, []string{`b: is also the fix step of "a"`}},
+		{"one fix for two reviews", wire.Runbook{Name: "A", Steps: []wire.RunbookStep{review("a", "c", 1), review("b", "c", 1), ok("c")}}, []string{"b: c is the fix step of a already"}},
 	}
 	for _, c := range cases {
 		got := Validate(c.b)

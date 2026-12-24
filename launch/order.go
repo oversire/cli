@@ -27,7 +27,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	var page wire.DaemonRuntimesPage
-	if err := d.call(ctx, machine, http.MethodGet, "/v1/runtimes", nil, &page); err != nil {
+	if err := d.Call(ctx, machine, http.MethodGet, "/v1/runtimes", nil, &page); err != nil {
 		return nil, err
 	}
 	rt := pick(page.Runtimes, p)
@@ -38,7 +38,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	o := wire.WorkOrder{ID: id, Runner: machine, Runtime: rt, Suggestion: id, CreatedAt: now, ExpiresAt: now.Add(wait),
 		State: wire.StateQueued, Payload: p}
 	var st orders.OrderState
-	if err := d.call(ctx, machine, http.MethodPost, "/v1/orders", o, &st); err != nil {
+	if err := d.Call(ctx, machine, http.MethodPost, "/v1/orders", o, &st); err != nil {
 		return nil, err
 	}
 	ended := []wire.State{wire.StateDone, wire.StateFailed, wire.StateExpired}
@@ -48,7 +48,7 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 			return nil, fmt.Errorf("%s did not end the order in time.", machine)
 		case <-time.After(pause):
 		}
-		if err := d.call(ctx, machine, http.MethodGet, "/v1/orders/"+id, nil, &st); err != nil {
+		if err := d.Call(ctx, machine, http.MethodGet, "/v1/orders/"+id, nil, &st); err != nil {
 			return nil, err
 		}
 	}
@@ -65,8 +65,8 @@ func (d *Desk) Order(ctx context.Context, machine string, p wire.Payload, wait t
 	return res, nil
 }
 
-// call calls the /v1 API of machine, and gives the error as a text for the user.
-func (d *Desk) call(ctx context.Context, machine, method, path string, body, out any) error {
+// Call calls the /v1 API of machine, and gives the error as a text for the user.
+func (d *Desk) Call(ctx context.Context, machine, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callWait)
 	defer cancel()
 	err := d.o.Group.Call(ctx, machine, method, path, body, out)
