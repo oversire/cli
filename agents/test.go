@@ -44,10 +44,7 @@ type HomeFinder interface {
 	MirrorHome() (base, token string, self bool)
 }
 
-var (
-	unsafeName  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	placeholder = regexp.MustCompile(`(\$?)\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-)
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // WithTests sets what Test needs: the starter, the book that follows the sessions and the finder of home.
 // kick asks for a new link of the sessions to their observed accounts. It can be nil, and so can home.
@@ -92,7 +89,7 @@ func (c *Catalog) Test(ctx context.Context, name string, in wire.AgentTestReques
 	if _, ok := wire.ModeFlags(harness, wire.ModePlan); ok {
 		req.Mode = string(wire.ModePlan)
 	}
-	addEnv(&req, d.Name, d.Env, envValues(req.Name, req.Key, req.Title))
+	req.Env, req.EnvSecrets = Env(map[string]string{"name": req.Name, "KEY": req.Key, "key": strings.ToLower(req.Key), "title": req.Title}, d)
 
 	done := func(r wire.AgentTestResult, msg string) (wire.AgentTestResult, error) {
 		r.MS = int(c.clock().Sub(start).Milliseconds())

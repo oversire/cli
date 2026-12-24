@@ -96,7 +96,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	g := &rig{rts: &fakeRuntimes{}, jr: &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, caller: server.Caller{Loopback: true}}
-	g.d = NewDirect(NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now }), g.notify, func() time.Time { return now })
+	g.d = NewDirect(NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now }), g.notify, func() time.Time { return now }, func() string { return "mbp" })
 	g.d.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
 	for _, r := range g.d.Routes() {
@@ -306,7 +306,15 @@ func TestDirectRefusesDaemon(t *testing.T) {
 	if code, _ := g.post(t, "/v1/orders", order("wo-1", "claude", now.Add(time.Hour))); code != http.StatusAccepted {
 		t.Fatal("app:", code)
 	}
+	// The daemon of home gives orders, and the allow list does not apply to them.
+	g.setCaller(server.Caller{DeviceID: "d-1", Kind: string(wire.DeviceDaemon), Machine: "mbp"})
+	if code, _ := g.post(t, "/v1/orders", order("wo-3", "codex", now.Add(time.Hour))); code != http.StatusAccepted {
+		t.Fatal("home:", code)
+	}
 	g.d.Wait()
+	if _, st := g.state(t, "wo-3"); st.State != wire.StateDone {
+		t.Fatalf("home: %+v", st)
+	}
 }
 
 func TestDirectBadBody(t *testing.T) {
@@ -393,7 +401,7 @@ func TestDirectResultFrame(t *testing.T) {
 	srv.Log = slog.New(slog.DiscardHandler)
 	jr := &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}
 	d := NewDirect(NewRunner(&fakeRuntimes{}, fakeAllow{agent: "claude"}, jr, func() time.Time { return now }),
-		func(m any) { srv.Notify(false, m) }, func() time.Time { return now })
+		func(m any) { srv.Notify(false, m) }, func() time.Time { return now }, func() string { return "mbp" })
 	d.Log = srv.Log
 	srv.Handle(d.Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -101,9 +101,9 @@ func (a *ProjectActions) Actions() []action.Spec {
 	}
 }
 
-// match gives the project of a read: the explicit project, else the project of the key, else the project with the
+// Match gives the project of a read: the explicit project, else the project of the key, else the project with the
 // longest workspace folder that holds a dir. Two projects with the same folder give no project.
-func (a *ProjectActions) match(c action.Call) (provider.Project, error) {
+func (a *ProjectActions) Match(c action.Call) (provider.Project, error) {
 	var in struct {
 		Project string   `json:"project"`
 		Key     string   `json:"key"`
@@ -168,8 +168,8 @@ func (a *ProjectActions) match(c action.Call) (provider.Project, error) {
 	return best[0], nil
 }
 
-// named gives the project of a change.
-func (a *ProjectActions) named(name string) (provider.Project, error) {
+// Named gives the project of a change.
+func (a *ProjectActions) Named(name string) (provider.Project, error) {
 	for _, p := range a.src.Projects() {
 		if strings.EqualFold(p.Identifier, name) {
 			return p, nil
@@ -315,7 +315,7 @@ func reviewLine(r wire.ProjectReview) string {
 }
 
 func (a *ProjectActions) review(ctx context.Context, c action.Call) (action.Answer, error) {
-	p, err := a.match(c)
+	p, err := a.Match(c)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -335,7 +335,7 @@ func (a *ProjectActions) setReview(ctx context.Context, c action.Call) (action.A
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	p, err := a.named(in.Project)
+	p, err := a.Named(in.Project)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -423,7 +423,7 @@ func hasFold(list []string, s string) bool {
 }
 
 func (a *ProjectActions) links(ctx context.Context, c action.Call) (action.Answer, error) {
-	p, err := a.match(c)
+	p, err := a.Match(c)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -442,7 +442,7 @@ func (a *ProjectActions) setLinks(ctx context.Context, c action.Call) (action.An
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	p, err := a.named(in.Project)
+	p, err := a.Named(in.Project)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -559,7 +559,7 @@ func (a *ProjectActions) sessionsOf(p provider.Project) action.Answer {
 }
 
 func (a *ProjectActions) sessions(_ context.Context, c action.Call) (action.Answer, error) {
-	p, err := a.match(c)
+	p, err := a.Match(c)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -576,7 +576,7 @@ func (a *ProjectActions) setSessions(ctx context.Context, c action.Call) (action
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	p, err := a.named(in.Project)
+	p, err := a.Named(in.Project)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -665,7 +665,7 @@ func (a *ProjectActions) artifacts(_ context.Context, c action.Call) (action.Ans
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	p, err := a.named(in.Project)
+	p, err := a.Named(in.Project)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -681,7 +681,7 @@ func (a *ProjectActions) setArtifacts(ctx context.Context, c action.Call) (actio
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	p, err := a.named(in.Project)
+	p, err := a.Named(in.Project)
 	if err != nil {
 		return action.Answer{}, err
 	}

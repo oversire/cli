@@ -365,7 +365,7 @@ func (e *Engine) Patch(run, step string, p wire.StepPatch) (wire.RunbookRun, err
 			}
 		}
 		if p.Prompt != "" {
-			if probs := Validate(wire.Runbook{Name: r.Runbook.Name, Steps: []wire.RunbookStep{{ID: step, Prompt: p.Prompt}}}); len(probs) > 0 {
+			if probs := Validate(wire.Runbook{Name: r.Runbook.Name, Steps: []wire.RunbookStep{{ID: step, Name: st.Name, Prompt: p.Prompt}}}); len(probs) > 0 {
 				return &Error{Refusal: server.Refusal{Kind: server.Invalid, Text: "The prompt is not valid."}, Problems: probs}
 			}
 			st.Prompt = p.Prompt

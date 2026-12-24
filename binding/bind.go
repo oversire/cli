@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ type Request struct {
 	Machine     string
 	Branch      string
 	ShareParent bool
+	Root        string // the workspace root, when there is one already
 }
 
 // Subject is the item that gets a folder. The key of Project is its identifier.
@@ -38,6 +40,7 @@ type Options struct {
 	Settings *settings.Book
 	Rows     func(context.Context, server.Who, wire.EventDraft) error
 	Now      func() time.Time
+	Item     func(key string) (Subject, bool) // a loaded item, for Adopt
 }
 
 // Binder makes the worktree bindings (OVERSIRE-584, 1264). The store must give its ops to the index.
@@ -77,7 +80,7 @@ func (b *Binder) Bind(ctx context.Context, w server.Who, s Subject, r Request, s
 		}
 		next.Branch = cmp.Or(r.Branch, branchName(project.BranchTemplate, next.Key, s.Title), key)
 	}
-	next.Root = cmp.Or(next.Root, set.Projects.Orca.Roots[s.Project.StoreKey()], project.OrcaRoot)
+	next.Root = cmp.Or(next.Root, r.Root, set.Projects.Orca.Roots[s.Project.StoreKey()], project.OrcaRoot)
 	if next.Root == "" && !filepath.IsAbs(next.Group) {
 		return none, fmt.Errorf("the project %s has no workspace root. Set it in Settings › Projects.", s.Project.Key)
 	}
@@ -105,6 +108,46 @@ func (b *Binder) Bind(ctx context.Context, w server.Who, s Subject, r Request, s
 	_ = b.o.Rows(ctx, w, wire.EventDraft{Kind: "item.worktree.bound", Item: next.Key, ParentItem: next.Parent,
 		Project: strings.ToLower(s.Project.Key), Summary: next.Group + " on " + next.Machine, Payload: raw})
 	return next, nil
+}
+
+// Adopt binds the group of a code review of a sub-item that has no binding, so that its review folds into the parent.
+// It is for the items made before the bindings (OVERSIRE-584).
+func (b *Binder) Adopt(ctx context.Context, reviews []wire.ReviewSummary) error {
+	var errs []error
+	for _, r := range reviews {
+		if _, ok := b.o.Index.Get(r.Key); ok || r.Kind != wire.ReviewCode || r.Parts != nil || r.Group == "" {
+			continue
+		}
+		s, ok := b.o.Item(r.Key)
+		if !ok || s.Parent == "" {
+			continue
+		}
+		req := Request{Group: r.Group, Machine: r.Machine, Root: r.Root}
+		if len(r.Repos) > 0 {
+			req.Branch = r.Repos[0].Branch
+		}
+		if _, err := b.Bind(ctx, server.Who{Type: wire.ActorSystem, Name: "binder"}, s, req, "auto"); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", r.Key, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ReconcileParents writes the parent of each binding again when the tracker moved the item. parent gives the parent
+// key of a loaded item.
+func (b *Binder) ReconcileParents(_ context.Context, parent func(key string) (string, bool)) error {
+	var errs []error
+	for _, have := range b.o.Index.All() {
+		p, ok := parent(have.Key)
+		p = strings.ToUpper(p)
+		// An item with no parent keeps the shared group until a person moves it.
+		if !ok || p == have.Parent || p == "" && have.Mode == wire.WorktreeParent {
+			continue
+		}
+		have.Parent, have.UpdatedAt = p, b.o.Now().UTC().Truncate(time.Second)
+		errs = append(errs, b.o.Records.Put(have.Key, have))
+	}
+	return errors.Join(errs...)
 }
 
 // branchName fills the branch template of a project. The default is "{key}/{slug}".

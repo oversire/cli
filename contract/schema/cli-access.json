@@ -241,16 +241,6 @@
     },
     {
       "cli": "allowed",
-      "id": "project.runbooks",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "project.setRunbooks",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
       "id": "question.answer",
       "kind": "change"
     },
@@ -315,31 +305,6 @@
       "kind": "change"
     },
     {
-      "cli": "allowed",
-      "id": "runbook.create",
-      "kind": "change"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "runbook.delete",
-      "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.fix",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.list",
-      "kind": "read"
-    },
-    {
       "cli": "excluded",
       "id": "runbook.markDone",
       "kind": "change",
@@ -358,11 +323,6 @@
     {
       "cli": "allowed",
       "id": "runbook.retry",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.setDefault",
       "kind": "change"
     },
     {
@@ -386,21 +346,6 @@
       "kind": "outward"
     },
     {
-      "cli": "allowed",
-      "id": "runbook.undo",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.update",
-      "kind": "change"
-    },
-    {
-      "cli": "allowed",
-      "id": "runbook.validate",
-      "kind": "read"
-    },
-    {
       "cli": "humanOnly",
       "id": "session.ask",
       "kind": "outward"
@@ -417,11 +362,6 @@
       "reason": "copy of `session ls`"
     },
     {
-      "cli": "humanOnly",
-      "id": "session.plan",
-      "kind": "outward"
-    },
-    {
       "cli": "allowed",
       "id": "session.read",
       "kind": "read"
@@ -434,11 +374,6 @@
     {
       "cli": "humanOnly",
       "id": "session.send",
-      "kind": "outward"
-    },
-    {
-      "cli": "humanOnly",
-      "id": "session.start",
       "kind": "outward"
     },
     {

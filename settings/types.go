@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/wire"
 )
 
 // Settings is the typed view of the settings. It holds only the keys that Go code reads.
@@ -44,11 +45,15 @@ type OrcaSettings struct {
 	Roots map[string]string `json:"roots"`
 }
 
-// RuntimeSettings holds the agents of the runtime settings that the daemon reads.
+// RuntimeSettings holds the agents and the runbooks of the runtime settings that the daemon reads.
 type RuntimeSettings struct {
-	Agent    string                     `json:"agent"` // the default agent
+	Agent    string                     `json:"agent"`  // the default agent
+	Prompt   string                     `json:"prompt"` // the first message of a Work session
 	Commands map[string]string          `json:"commands"`
 	Profiles map[string]json.RawMessage `json:"profiles"`
+	// Runbooks is nil when the settings have no list yet.
+	Runbooks        []wire.Runbook `json:"runbooks"`
+	FixRunbookAdded bool           `json:"fixRunbookAdded"`
 }
 
 type AgentsSettings struct {
@@ -103,6 +108,14 @@ type EngineSettings struct {
 	MaxTokens     int    `json:"maxTokens"`
 	ExtraContext  string `json:"extraContext"`
 	Enabled       bool   `json:"enabled"`
+}
+
+// DefaultRunbooks gives the runbooks of a new home: Plan, Ship and Fix.
+func DefaultRunbooks() []wire.Runbook {
+	var p ProjectsSettings
+	// The embedded defaults always decode.
+	_ = json.Unmarshal(canon(defaultOf(Projects)), &p)
+	return p.Runtime.Runbooks
 }
 
 // Project gives the settings of one project by its identifier.

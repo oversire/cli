@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/runbook"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -22,16 +26,7 @@ func init() {
 	coverRoute("POST /v1/runbook-runs/{id}/steps/{step}/skip", "runbook skip")
 	coverRoute("PATCH /v1/runbook-runs/{id}/steps/{step}", "runbook step")
 
-	coverAction("runbook.list", "runbook ls")
-	coverAction("runbook.get", "runbook show")
-	coverAction("runbook.validate", "runbook check")
 	coverAction("runbook.status", "runbook status")
-	coverAction("runbook.create", "runbook create")
-	coverAction("runbook.update", "runbook update")
-	coverAction("runbook.setDefault", "runbook default")
-	coverAction("runbook.undo", "runbook undo")
-	coverAction("runbook.fix", "runbook fix")
-	coverAction("runbook.delete", "runbook rm")
 	coverAction("runbook.start", "runbook start")
 	coverAction("runbook.stop", "runbook stop")
 	coverAction("runbook.approve", "runbook approve")
@@ -48,6 +43,28 @@ func writeTemp(t *testing.T, name, text string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// With no app, the daemon keeps the runbooks of the home.
+func TestRunbookOfTheDaemon(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	book, err := settings.Open(settings.Options{Path: filepath.Join(t.TempDir(), "settings.json"), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(runbook.NewDefinitions(runbook.DefOptions{Settings: book, Tracked: func() []provider.Project { return nil },
+		Agents: func() []string { return []string{"claude"} }, Machine: "mbp", Rows: noRows{}}).Actions()...)
+	app := appDaemon(t, c, acts.Routes()...)
+	file := writeTemp(t, "r.json", `{"name":"Mine","steps":[{"name":"Do","agent":"claude","prompt":"Do {key}. {done}"}]}`)
+	for _, args := range [][]string{{"runbook", "create", "--file", file}, {"runbook", "ls"}} {
+		if err := c.dispatch(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := out.String(); !strings.HasPrefix(got, "Mine is saved (id mine).\n") || !strings.Contains(got, "mine  ") || app.count() != 0 {
+		t.Fatal(got, app.count())
+	}
 }
 
 func TestRunbookLs(t *testing.T) {

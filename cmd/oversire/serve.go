@@ -49,6 +49,7 @@ import (
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/keepgoing"
+	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/lease"
 	"github.com/oversire/cli/link"
 	"github.com/oversire/cli/membercall"
@@ -109,6 +110,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	runner.WithKeys(book)
 	var runbooks *runbook.Engine
+	var runbookBooks *runbook.Definitions
 	places := events.NewResolver(rows, func(run string) string {
 		if runbooks == nil {
 			return ""
@@ -340,6 +342,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var watched func(repo string, run wire.CIRun) bool
 	var landing *review.Landing
 	var enhancer *enhance.Enhance
+	var folders *folderJob
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
@@ -351,7 +354,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			func(ctx context.Context) error { return status.Run(ctx) },
 			func(ctx context.Context) error { return signals.Run(ctx) },
 			func(ctx context.Context) error { return landing.Run(ctx) },
-			func(ctx context.Context) error { return enhancer.Run(ctx) }}})
+			func(ctx context.Context) error { return enhancer.Run(ctx) },
+			func(ctx context.Context) error { return folders.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -494,6 +498,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		board.Changed()
 		srv.Notify(false, m)
 		ciIndex.Wake()
+		folders.Kick()
 		select {
 		case polled <- struct{}{}:
 		default:
@@ -551,7 +556,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			prefs.write(ctx)
 		},
 		Live: func(id wire.AccountID) string { return poller.Live(id) }})
-	board, relations, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
+	board, relations, binder, reads := openWork(work.Options{Docs: feed, Vendors: desk, Settings: prefs.book, Store: oplog, Rows: capt, Machine: cfg.Machine, Log: c.log, Base: ctx,
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
@@ -560,6 +565,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Owns: keeper.Owns, Polled: polled, Log: c.log}, data)
 	acts.Add(enhancer.Actions()...)
+	folders = newFolderJob(binder, board, store, c.log)
+	acts.Add(openStarts(launch.Options{Board: board, Settings: prefs.book, Agents: agentCatalog, Binder: binder, Group: store,
+		PlanBook: func(project string) (wire.Runbook, error) {
+			b, _ := runbookBooks.Plan(project)
+			return b, nil
+		}}, oplog, device).Actions()...)
 	hasDocs := func() bool {
 		_, catalog := feed.Catalog()
 		return prefs.book.Usable() && catalog
@@ -682,7 +693,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return err
 	})
 	acts.Add(cat.Actions()...)
-	acts.Add(settings.NewProjectActions(prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg)).Actions()...)
+	var projectActions []action.Spec
+	runbookBooks, projectActions = openRunbooks(ctx, prefs.book, prefs.projectSources(cat, agentCatalog, accDefs, reg), agentCatalog,
+		func() *runbook.Engine { return runbooks }, cfg.Machine(), capt)
+	acts.Add(projectActions...)
+	keeper.WithStart(func(ctx context.Context) {
+		if err := runbookBooks.Seed(ctx); err != nil {
+			c.log.Warn("runbooks: seed the defaults", "err", err)
+		}
+	})
 	prefs.book.Watch(func(s []settings.Section) {
 		prefs.write(ctx)
 		if slices.Contains(s, settings.Repos) || slices.Contains(s, settings.Projects) {
@@ -814,7 +833,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	streams := term.NewAPI(book, reg, time.Now)
 	streams.Log = c.log
 	srv.Handle(streams.Routes()...)
-	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now)
+	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
 	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)

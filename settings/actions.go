@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
 )
 
 const sectionHelp = "repos, ci, projects, linking, agents, aiJobs, sessions or engine."
@@ -103,13 +105,14 @@ func (b *Book) set(ctx context.Context, c action.Call) (action.Answer, error) {
 		return action.Answer{}, action.NotAllowed("Give the new value of the section.")
 	}
 	keys, err := b.Edit(ctx, c.Who, in.Section, func(v map[string]any) error {
+		old, _ := decodeObject(canon(v))
 		// A parent comes before its keys.
 		for _, path := range slices.Sorted(maps.Keys(values)) {
 			if !setPath(in.Section, v, path, values[path]) {
 				return action.NotAllowed("%s has no setting %s.", in.Section.Title(), path)
 			}
 		}
-		return nil
+		return keepRunbooks(c.Who, in.Section, old, v)
 	})
 	return b.answer(in.Section, keys, err)
 }
@@ -128,6 +131,29 @@ func (b *Book) answer(s Section, keys []string, err error) (action.Answer, error
 		return action.Answer{Summary: s.Title() + " settings did not change."}, nil
 	}
 	return action.Answer{Summary: s.Title() + " settings saved on " + b.o.Machine + "."}, nil
+}
+
+// keepRunbooks refuses a settings command of an agent that removes a runbook. An agent adds and changes runbooks.
+// Only a person removes one: an open run or the queue can use it (OVERSIRE-1277).
+func keepRunbooks(who server.Who, s Section, old, next map[string]any) error {
+	if s != Projects || who.Type != wire.ActorAgent {
+		return nil
+	}
+	ids := func(projects map[string]any) []any {
+		runtime, _ := projects["runtime"].(map[string]any)
+		list, _ := runtime["runbooks"].([]any)
+		var out []any
+		for _, r := range list {
+			m, _ := r.(map[string]any)
+			out = append(out, m["id"])
+		}
+		return out
+	}
+	have := ids(next)
+	if slices.ContainsFunc(ids(old), func(id any) bool { return !slices.Contains(have, id) }) {
+		return errRunbook
+	}
+	return nil
 }
 
 // setPath sets one key of a section by its dot path. A null removes the key. It gives false for a path that the

@@ -49,8 +49,8 @@ const sessionUsage = `usage:
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, the app on this Mac gives the sessions.
-start, send, plan, reveal, history, tail and result are app actions: the app on this Mac runs them. start, send and plan run
-only when a human runs the command.
+start and plan need no app: the daemon starts the session. send, reveal, history, tail and result are app actions: the app
+on this Mac runs them. start, send and plan run only when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
 session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
@@ -693,7 +693,7 @@ func (c *cli) sessionApp(ctx context.Context, sub string, args []string) error {
 }
 
 // sessionPlan starts one Plan session for many items of one project, in the given order (OVERSIRE-1088).
-// It runs the app action session.plan, so only a human can run it.
+// It runs the action session.plan, so only a human can run it.
 func (c *cli) sessionPlan(ctx context.Context, args []string) error {
 	f := c.newAppFlags("session plan")
 	why := f.fs.String("why", "", "one sentence in the prompt, for example why the items are one chain")
@@ -935,7 +935,7 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session answer <id> --permission P --allow|--deny | --question Q --item I ("<text>" | --choice LABEL...) [--note N]
                                                        answer the open permission or question of a session
   oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace]
-                                                       start an agent session for an item (the app runs it; a human only)
+                                                       start an agent session for an item (a human only)
   oversire session plan KEY [KEY...] [--why TEXT]      start one Plan session for many items of one project, in the given order (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca

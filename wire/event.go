@@ -184,6 +184,7 @@ const (
 	KindQueueHeld                 = "queue.held"
 	KindRunbookStepStarted        = "runbook.step_started"
 	KindRunbookStepEnded          = "runbook.step_ended"
+	KindRunbookChanged            = "runbook.changed"
 	KindAutomationRan             = "automation.ran"
 	KindGroomApplied              = "groom.applied"
 	KindGroupHomeChanged          = "group.home_changed"

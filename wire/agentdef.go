@@ -1,7 +1,10 @@
 package wire
 
 import (
+	"errors"
+	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -102,6 +105,51 @@ func (d AgentDef) StartCommand() string {
 		parts = append(parts, flags...)
 	}
 	return strings.Join(append(parts, d.Flags...), " ")
+}
+
+var (
+	commandPlaceholder = regexp.MustCompile(`\{([^}]*)\}`)
+	bareWord           = regexp.MustCompile(`^[A-Za-z0-9._/:-]+$`)
+)
+
+// ResolvedCommand gives StartCommand with each {name}, {KEY}, {key} and {title} replaced by its shell-quoted value. A
+// terminal types the text into a shell, so a command with a shell operator or an open quote gives an error.
+func (d AgentDef) ResolvedCommand(name, key, title string) (string, error) {
+	t := strings.TrimSpace(d.StartCommand())
+	if t == "" {
+		return "", errors.New("Type a command.")
+	}
+	if first := []rune(t)[0]; !unicode.IsLetter(first) && !unicode.IsDigit(first) && !strings.ContainsRune("_./~-", first) {
+		return "", errors.New("Start with a program name.")
+	}
+	for _, op := range shellOperators {
+		if strings.Contains(t, op) {
+			return "", fmt.Errorf("Remove the shell operator %s.", strings.Replace(op, "\n", "newline", 1))
+		}
+	}
+	values := map[string]string{"name": name, "KEY": key, "key": strings.ToLower(key), "title": title}
+	for _, m := range commandPlaceholder.FindAllStringSubmatch(t, -1) {
+		if _, ok := values[m[1]]; !ok {
+			return "", fmt.Errorf("Unknown placeholder {%s}. Use {name}, {KEY}, {key} or {title}.", m[1])
+		}
+	}
+	if strings.Count(t, "'")%2 == 1 || strings.Count(t, `"`)%2 == 1 {
+		return "", errors.New("A quote is open. Close it, or remove it.")
+	}
+	return commandPlaceholder.ReplaceAllStringFunc(t, func(m string) string { return shellQuote(values[m[1:len(m)-1]]) }), nil
+}
+
+// shellQuote keeps a plain word. Else the value goes in single quotes without its own quotes, and each shell operator
+// becomes a space, so the check of the runner accepts a quoted title.
+func shellQuote(v string) string {
+	if bareWord.MatchString(v) {
+		return v
+	}
+	v = strings.NewReplacer("'", "", "\r", "\n").Replace(v)
+	for _, op := range shellOperators {
+		v = strings.ReplaceAll(v, op, " ")
+	}
+	return "'" + v + "'"
 }
 
 // FlagProblems gives the problems of the flags, one line each. A flag has no control character and no shell operator.

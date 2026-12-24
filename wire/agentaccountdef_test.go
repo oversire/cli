@@ -233,3 +233,38 @@ func TestAccountEnvKeepsASecretRowWithoutValue(t *testing.T) {
 		t.Fatal(plain, secrets)
 	}
 }
+
+func TestResolvedCommand(t *testing.T) {
+	for _, c := range []struct {
+		command, name, key, title string
+		want                      string // the command, or the problem
+	}{
+		{command: "claude -n {name}", name: "FRITZ-7", want: "claude -n FRITZ-7"},
+		{command: "claude -n {name} --permission-mode plan", name: "Fix the S3 retry", want: "claude -n 'Fix the S3 retry' --permission-mode plan"},
+		{command: "  claude -n {name} --append '{KEY}' {key} {title} ", name: "ENG-4", key: "ENG-4", title: "Don't; break | it\nnow",
+			want: "claude -n ENG-4 --append 'ENG-4' eng-4 'Dont  break   it now'"},
+		{command: "c {name} {KEY} {title}", key: "a/b:c.d_e-f", title: "$(rm -rf ~)", want: "c '' a/b:c.d_e-f ' rm -rf ~)'"},
+		{command: `/opt/bin/claude --append-system-prompt "be brief"`, want: `/opt/bin/claude --append-system-prompt "be brief"`},
+		{command: "   ", want: "Type a command."},
+		{command: "{name} claude", want: "Start with a program name."},
+		{command: "claude -n {item}", want: "Unknown placeholder {item}. Use {name}, {KEY}, {key} or {title}."},
+		{command: "claude -n 'x", want: "A quote is open. Close it, or remove it."},
+		{command: `claude -n "x`, want: "A quote is open. Close it, or remove it."},
+		{command: "claude; rm", want: "Remove the shell operator ;."},
+		{command: "claude | tee", want: "Remove the shell operator |."},
+		{command: "claude & x", want: "Remove the shell operator &."},
+		{command: "claude `x`", want: "Remove the shell operator `."},
+		{command: "claude $(x)", want: "Remove the shell operator $(."},
+		{command: "claude > x", want: "Remove the shell operator >."},
+		{command: "claude < x", want: "Remove the shell operator <."},
+		{command: "claude\nrm", want: "Remove the shell operator newline."},
+	} {
+		got, err := (AgentDef{Command: c.command}).ResolvedCommand(c.name, c.key, c.title)
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%q: got %q, want %q", c.command, got, c.want)
+		}
+	}
+}

@@ -34,7 +34,9 @@ func TestBind(t *testing.T) {
 		s        Subject
 		r        Request
 		ensure   bool
-		want     string // "machine mode dir branch source parent", or the error
+		adopt    string // the key of a code review that Adopt takes. s is the loaded item.
+		moved    bool   // ReconcileParents runs: s is the loaded item
+		want     string // "machine mode dir branch source parent", "none", or the error
 		row      string // actor and summary
 	}{
 		{name: "the defaults", s: of("fake-1", ""), want: "mbp own " + filepath.Join(root, ".wt/fake-1") + " fake-1/fix-the-door-and-the-big create ",
@@ -62,6 +64,15 @@ func TestBind(t *testing.T) {
 			ensure: true, want: "mini own " + filepath.Join(root, ".wt/x") + " b create "},
 		{name: "ensure makes the default one", s: of("FAKE-1", ""), ensure: true,
 			want: "mbp own " + filepath.Join(root, ".wt/fake-1") + " fake-1/fix-the-door-and-the-big auto ", row: "system binder .wt/fake-1 on mbp"},
+		{name: "adopt the review of a sub-item", s: of("FAKE-2", "FAKE-1"), adopt: "FAKE-2",
+			want: "mini own " + filepath.Join(root, "trees/two") + " feat auto FAKE-1", row: "system binder trees/two on mini"},
+		{name: "adopt keeps a bound item", have: []wire.WorktreeBinding{bind("FAKE-2", "mbp", ".wt/x", "", wire.WorktreeOwn)},
+			s: of("FAKE-2", "FAKE-1"), adopt: "FAKE-2", want: "mbp own " + filepath.Join(root, ".wt/x") + " b create "},
+		{name: "adopt skips an unknown key", s: of("FAKE-2", "FAKE-1"), adopt: "FAKE-9", want: "none"},
+		{name: "an item that moved", have: []wire.WorktreeBinding{bind("FAKE-2", "mbp", ".wt/x", "FAKE-1", wire.WorktreeOwn)},
+			s: of("FAKE-2", "fake-3"), moved: true, want: "mbp own " + filepath.Join(root, ".wt/x") + " b create FAKE-3"},
+		{name: "a shared folder stays with no parent", have: []wire.WorktreeBinding{bind("FAKE-2", "mbp", ".wt/p", "FAKE-1", wire.WorktreeParent)},
+			s: of("FAKE-2", ""), moved: true, want: "mbp parent " + filepath.Join(root, ".wt/p") + " b create FAKE-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, person := context.Background(), server.Who{Type: wire.ActorHuman, Name: "ann"}
@@ -102,21 +113,36 @@ func TestBind(t *testing.T) {
 			}
 			var row string
 			binder := NewBinder(Options{Index: x, Records: records, Settings: set, Now: func() time.Time { return now },
+				Item: func(key string) (Subject, bool) { return tc.s, key == tc.s.Key },
 				Rows: func(_ context.Context, w server.Who, d wire.EventDraft) error {
 					row = fmt.Sprintf("%s %s %s", w.Type, w.Name, d.Summary)
 					return nil
 				}})
 			var got wire.WorktreeBinding
-			if tc.ensure {
+			found := true
+			switch {
+			case tc.adopt != "":
+				err = binder.Adopt(ctx, []wire.ReviewSummary{{Key: tc.adopt, Kind: wire.ReviewCode, Machine: "mini", Group: "trees/two",
+					Root: root, Repos: []wire.ReviewRepo{{Branch: "feat"}}}})
+				got, found = x.Get(tc.adopt)
+			case tc.moved:
+				err = binder.ReconcileParents(ctx, func(string) (string, bool) { return tc.s.Parent, true })
+				got, found = x.Get(tc.s.Key)
+			case tc.ensure:
 				got, err = binder.Ensure(ctx, person, tc.s, "auto")
-			} else {
+			default:
 				got, err = binder.Bind(ctx, person, tc.s, tc.r, "create")
 			}
 			text := fmt.Sprintf("%s %s %s %s %s %s", got.Machine, got.Mode, got.Dir(), got.Branch, got.Source, got.Parent)
-			if err != nil {
+			switch {
+			case err != nil:
 				text = err.Error()
-			} else if kept, _ := x.Get(got.Key); kept.Dir() != got.Dir() {
-				t.Errorf("the index has %+v", kept)
+			case !found:
+				text = "none"
+			default:
+				if kept, _ := x.Get(got.Key); kept.Dir() != got.Dir() {
+					t.Errorf("the index has %+v", kept)
+				}
 			}
 			if text != tc.want {
 				t.Errorf("got  %q\nwant %q", text, tc.want)
