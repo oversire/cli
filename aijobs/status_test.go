@@ -1,0 +1,362 @@
+package aijobs_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+const (
+	statusTask   = "status of one coding agent session"
+	asks         = "I need you to set the secret."
+	asksHash     = "753cd6b14bd78081"
+	blockedReply = "```json\n" + `{"state":"Blocked","headline":"Shipped. Test it.","done":["a","b","c","d","e"],"next":[],` +
+		`"needsYou":[{"text":"Test Tell the agent","kind":"manual-check"},"Set the secret",""],"blockedBy":["a-1","oversire-12","x"]}` + "\n```"
+)
+
+var claudeScreen = []string{"❯ tune the engine", "⏺ The tests run.", "✻ Cooking… (1m 2s)", "────────", "❯ ", "────────", "  ⏵⏵ auto mode on"}
+
+type noHints struct{}
+
+func (noHints) Append(wire.ProviderEvent) {}
+
+// statusHome is a jobsHome with the sessions, the events and the project A: A-1 is open and A-2 is done.
+type statusHome struct {
+	*jobsHome
+	book    *sessions.Book
+	rows    *events.Store
+	job     *aijobs.Status
+	world   aijobs.World
+	screen  func() []string
+	history error
+}
+
+func newStatusHome(t *testing.T, used int) *statusHome {
+	t.Helper()
+	h := &statusHome{jobsHome: newJobsHome(t, time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), used),
+		screen: func() []string { return claudeScreen }}
+	h.reply = func(string) string { return blockedReply }
+	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
+	h.book = sessions.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
+	rows, err := events.Open(filepath.Join(dir, "events.db"), h.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirrors, err := mirror.Open(filepath.Join(dir, "mirror.db"), h.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rows.Close(); mirrors.Close() })
+	h.rows = rows
+	feed := docs.New(docs.Config{Store: mirrors, Notify: func(wire.MirrorFrame) {}, May: func() bool { return true }, Log: quiet})
+	item := func(id, key, status string) provider.Item {
+		return provider.Item{ID: id, Key: key, Title: "Tune the engine", Body: "Make it fast.", StatusOptionID: status}
+	}
+	ref := wire.ProjectRef{Account: wire.AccountID{Provider: "plane", ID: "ws"}, ID: "p1"}
+	if err := feed.PutProject(context.Background(), poll.TrackerRead{
+		Summary:       provider.Project{Ref: ref, Identifier: "A", Title: "A"},
+		StatusOptions: []provider.StatusOption{{ID: "doing", Name: "In Progress", Group: "started"}, {ID: "done", Name: "Done", Group: "completed"}},
+		Items:         []provider.Item{item("i1", "A-1", "doing"), item("i2", "A-2", "done")},
+		FetchedAt:     h.Now(),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.world = aijobs.World{Sessions: h.book, Rows: rows.Query,
+		Board: work.NewBoard(work.Options{Docs: feed, Settings: h.Settings, Now: h.Now, Log: quiet}),
+		Links: func(string) (string, string) { return "#7 open", "Passed" },
+		History: func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error) {
+			return wire.SessionDigest{Turns: 1, Last: []wire.LastTurn{{Prompt: "Tune it", Text: "It is fast.", Tools: 3}}}, h.history
+		},
+		Screen: func(context.Context, wire.DaemonSession) ([]string, error) { return h.screen(), nil },
+	}
+	h.job = aijobs.NewStatus(h.Options, h.world)
+	return h
+}
+
+func (h *statusHome) session(key string, state wire.SessionPhase, message string) {
+	runtime, start := "orca", "work:"+key
+	h.book.Apply(sessions.Patch{ID: "t:" + key, Source: sessions.SourceHook, Runtime: &runtime, Key: &start, State: &state, LastMessage: &message})
+}
+
+// live runs one life of the job for d.
+func (h *statusHome) live(d time.Duration) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	job := aijobs.NewStatus(h.Options, h.world)
+	go func() {
+		defer close(done)
+		if err := job.Run(ctx); err != nil {
+			h.t.Error(err)
+		}
+	}()
+	time.Sleep(d)
+	cancel()
+	<-done
+}
+
+func (h *statusHome) record() (r aijobs.Record) {
+	h.Out.Body("session-status", "A-1", &r)
+	return r
+}
+
+// write keeps a record as a decision of a person in an app does.
+func (h *statusHome) write(r aijobs.Record) {
+	h.t.Helper()
+	if err := h.Out.Put("session-status", "A-1", r.Message, r, 200); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *statusHome) calls(want int) {
+	h.t.Helper()
+	if got := h.count(statusTask); got != want {
+		h.t.Fatalf("calls: %d, want %d", got, want)
+	}
+}
+
+func (h *statusHome) decide(actor wire.ActorType) {
+	h.t.Helper()
+	time.Sleep(time.Second)
+	now := h.Now()
+	if _, err := h.rows.Append(context.Background(), []wire.EventDraft{{ID: "test:" + string(actor), At: now, Kind: wire.KindQuestionAnswered,
+		Item: "A-1", ActorType: actor, Actor: "x", Via: "app", Machine: "mbp", Summary: "Answered the question"}}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		used int
+		run  func(t *testing.T, h *statusHome)
+	}{
+		{name: "a turn end writes one record, the same message has no second call, also after a restart", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(5 * time.Minute)
+			h.calls(1)
+			r := h.record()
+			want := aijobs.Record{ID: r.ID, Key: "A-1", At: r.At, Since: r.Since, Ticks: []bool{false, false}, Trigger: "turnEnd", ByAI: true,
+				Phase: "done", Message: asksHash, Read: "Read 1 turn and the description", Handled: "open",
+				Reply: aijobs.Reply{State: "blocked", Headline: "Shipped. Test it.", Done: []string{"a", "b", "c", "d"}, Next: []string{},
+					NeedsYou:  []aijobs.Step{{Text: "Test Tell the agent", Kind: "manual-check"}, {Text: "Set the secret", Kind: "other"}},
+					BlockedBy: []string{"OVERSIRE-12"}}}
+			if r.ID == "" || !reflect.DeepEqual(r, want) {
+				t.Fatalf("%+v", r)
+			}
+			for _, part := range []string{"Item A-1: Tune the engine", "Plane status: In progress. Session state: Session done.",
+				"CI: Passed. PR: #7 open.", "Make it fast.", "AGENT (3 tool calls)"} {
+				if h.count(part) != 1 {
+					t.Errorf("the input has no %q: %s", part, h.tasks)
+				}
+			}
+			h.live(5 * time.Minute)
+			h.calls(1)
+			h.session("A-1", wire.PhaseWaiting, "Another message.")
+			h.live(time.Minute)
+			h.calls(2)
+		}},
+		{name: "a decision of a person after the status gives one call", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseWaiting, asks)
+			h.live(time.Minute)
+			h.decide(wire.ActorAgent)
+			h.live(time.Minute)
+			h.calls(1)
+			h.decide(wire.ActorHuman)
+			h.live(5 * time.Minute)
+			h.calls(2)
+			if r := h.record(); r.Trigger != "decision" || r.Phase != "needsInput" || h.count("Answered the question") != 1 {
+				t.Fatalf("%+v", r)
+			}
+		}},
+		{name: "a quiet screen gives one call", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseWorking, "")
+			h.live(10*time.Minute + 30*time.Second)
+			h.calls(0)
+			h.live(30 * time.Minute)
+			h.calls(1)
+			h.live(30 * time.Minute)
+			h.calls(1)
+			if r := h.record(); r.Trigger != "idle" || r.Phase != "quiet" || h.count("The tests run.") != 1 || h.count("Cooking") != 0 {
+				t.Fatalf("%+v %s", r, h.tasks)
+			}
+		}},
+		{name: "a screen that changes gives none", run: func(t *testing.T, h *statusHome) {
+			n := 0
+			h.screen = func() []string { n++; return []string{"line " + strconv.Itoa(n)} }
+			h.session("A-1", wire.PhaseWorking, "")
+			h.live(30 * time.Minute)
+			h.calls(0)
+		}},
+		{name: "a limited session has none", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseLimited, asks)
+			h.live(30 * time.Minute)
+			h.calls(0)
+		}},
+		{name: "a done item has none", run: func(t *testing.T, h *statusHome) {
+			h.session("A-2", wire.PhaseDone, asks)
+			h.live(30 * time.Minute)
+			h.calls(0)
+		}},
+		{name: "no status with AI mode off", run: func(t *testing.T, h *statusHome) {
+			h.edit(settings.Agents, map[string]any{"aiMode": "off"})
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(30 * time.Minute)
+			h.calls(0)
+			if _, err := h.job.Read(context.Background(), "A-1"); err == nil || !strings.Contains(err.Error(), "needs AI") {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a client daemon has none", run: func(t *testing.T, h *statusHome) {
+			h.owns = false
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(30 * time.Minute)
+			h.calls(0)
+		}},
+		{name: "call 201 of the day does not start", used: 200, run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(30 * time.Minute)
+			h.calls(0)
+		}},
+		{name: "a failed history read gives a partial status from the screen", run: func(t *testing.T, h *statusHome) {
+			h.history = errors.New("no transcript")
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(time.Minute)
+			if r := h.record(); r.Partial != "The history read failed: no transcript" || r.Read != "Read the screen and the description" ||
+				h.count("The tests run.") != 1 {
+				t.Fatalf("%+v", r)
+			}
+		}},
+		{name: "a refresh keeps the ticks of the same steps and the snooze of the same message", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseDone, asks)
+			h.session("A-2", wire.PhaseDone, asks)
+			h.live(time.Minute)
+			until := h.Now().Add(time.Hour).UTC().Truncate(time.Second)
+			r := h.record()
+			r.Ticks, r.SnoozedUntil = []bool{false, true}, &until
+			h.write(r)
+			book := action.NewBook(action.Options{Machine: "mbp", Log: h.Log})
+			book.Add(h.job.Actions()...)
+			refresh := func(args string) aijobs.Record {
+				a, err := book.Run(context.Background(), "status.refresh", action.Call{Args: json.RawMessage(args)})
+				records, _ := a.Data.([]aijobs.Record)
+				if err != nil || len(records) != 1 || a.Summary != "Read the status of 1 sessions." {
+					t.Fatal(a, err)
+				}
+				return records[0]
+			}
+			if got := refresh(`{"keys":["a-1"]}`); got.Trigger != "manual" || !reflect.DeepEqual(got.Ticks, r.Ticks) ||
+				got.SnoozedUntil == nil || !got.SnoozedUntil.Equal(until) {
+				t.Fatalf("%+v", got)
+			}
+			h.session("A-1", wire.PhaseWorking, "Another message.")
+			if got := refresh(`{"all":true}`); got.Phase != "working" || !reflect.DeepEqual(got.Ticks, r.Ticks) || got.SnoozedUntil != nil {
+				t.Fatalf("%+v", got)
+			}
+			h.calls(3)
+			if _, err := h.job.Read(context.Background(), "A-9"); err == nil || err.Error() != "A-9 has no session." {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a decision of the user during the read stays", run: func(t *testing.T, h *statusHome) {
+			h.session("A-1", wire.PhaseDone, asks)
+			h.live(time.Minute)
+			h.hold = make(chan struct{})
+			done := make(chan aijobs.Record)
+			go func() {
+				r, err := h.job.Read(context.Background(), "A-1")
+				if err != nil {
+					t.Error(err)
+				}
+				done <- r
+			}()
+			synctest.Wait()
+			r := h.record()
+			r.Handled = "held"
+			h.write(r)
+			close(h.hold)
+			if got := <-done; got.Handled != "held" || h.record().Handled != "held" {
+				t.Fatalf("%+v", got)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { tc.run(t, newStatusHome(t, tc.used)) })
+		})
+	}
+}
+
+func TestStatusReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newStatusHome(t, 0)
+		h.session("A-1", wire.PhaseDone, asks)
+		for _, tc := range []struct{ reply, state string }{
+			{reply: `Here it is: {"state":"STUCK","needsYou":[{"text":""},7]} Done.`, state: "stuck"},
+			{reply: `{"state":"maybe"}`},
+			{reply: "No status."},
+		} {
+			h.reply = func(string) string { return tc.reply }
+			r, err := h.job.Read(context.Background(), "A-1")
+			if tc.state == "" {
+				if err == nil || err.Error() != "A-1: The AI reply had no status." {
+					t.Errorf("%s: %v", tc.reply, err)
+				}
+				continue
+			}
+			if err != nil || r.Reply.State != tc.state || len(r.Reply.NeedsYou) != 0 {
+				t.Errorf("%s: %+v %v", tc.reply, r.Reply, err)
+			}
+		}
+	})
+}
+
+// The fixture holds the field names that the app reads.
+func TestRecordFixture(t *testing.T) {
+	b, err := os.ReadFile("../contract/fixtures/session-status/blocked.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r aijobs.Record
+	var want, got map[string]any
+	if err := errors.Join(json.Unmarshal(b, &r), json.Unmarshal(b, &want)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(r)
+	if err := errors.Join(err, json.Unmarshal(out, &got)); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// The app compares the hash of the record with the hash that it makes of the message.
+func TestMessageHash(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newStatusHome(t, 0)
+		for message, want := range map[string]string{"": "cbf29ce484222325", asks: asksHash,
+			"Fertig: café déjà vu 🚀": "57c29d9c98784b0b"} {
+			h.session("A-1", wire.PhaseDone, message)
+			if r, err := h.job.Read(context.Background(), "A-1"); err != nil || r.Message != want {
+				t.Errorf("%q: %s %v", message, r.Message, err)
+			}
+		}
+	})
+}

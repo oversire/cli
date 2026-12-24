@@ -27,6 +27,7 @@ import (
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/agentsecret"
+	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
 	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/appopen"
@@ -346,13 +347,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	mirrors.Log = c.log
 	leases := lease.NewBook(filepath.Join(data, "leases.json"), time.Now)
 	var cat *catalog.Book
+	var jobs *aijobs.Runner
+	var status *aijobs.Status
+	var watched func(repo string, run wire.CIRun) bool
 	// The keeper holds the automations lease while the daemon owns the actions (OVERSIRE-1252).
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: isHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
 		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
 		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
-			func(ctx context.Context) error { return stateSync.Run(ctx) }}})
+			func(ctx context.Context) error { return stateSync.Run(ctx) },
+			func(ctx context.Context) error { return jobs.Run(ctx) },
+			func(ctx context.Context) error { return status.Run(ctx) }}})
 	// First: an old home without the state stops a move.
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -562,8 +568,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	poller = poll.New(poll.Config{Registry: registry, Env: providerEnv, Accounts: vendorAccounts.List, Desk: desk, Plan: plan,
 		Docs: feed, Rows: rows, Cursors: poll.OpenCursors(filepath.Join(data, "poll-cursors.json")), Machine: cfg.Machine,
-		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) { keepers.Observe(repo, runs, open) },
-		Tried:   feed.MarkReady})
+		Observe: func(repo string, runs []wire.CIRun, open []provider.ChangeRequest) {
+			keepers.Observe(repo, runs, open)
+			// The poll does not wait for the sessions of another machine.
+			failed := slices.Clone(runs)
+			go jobs.Failed(repo, failed, func(r wire.CIRun) bool { return watched(repo, r) })
+		},
+		Tried: feed.MarkReady})
 	keepers = docs.NewCI(feed, poller, providerEnv.Gates)
 	// The plan of the webhooks comes from the catalog itself: the doc of a lost catalog can be short.
 	hookPlan := func() (poll.Plan, bool) {
@@ -747,7 +758,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, members, ciRead, ciLimit, store.Self)
 	srv.Handle(ci.NewRoutes(ciIndex, ciLogs, members, ciRead, ciLimit, ciFwd, store.Self, findings.ActiveCount).Routes()...)
-	cause := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
+	cause, jobOptions := c.serveAI(aiServe{data: data, goos: goos, machine: cfg.Machine, device: device, settings: prefs.book, oplog: oplog,
 		rows: rows, probe: probe, accounts: accLedger, tokens: vendorAccounts, poller: poller, jobs: ciRead, logs: ciLogs,
 		keeper: keeper, acts: acts, srv: srv})
 	acts.Add(ciOps(ciServe{index: ciIndex, logs: ciLogs, read: ciRead, poller: poller, plan: plan, changes: feed.Changes,
@@ -755,6 +766,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	explainer := ci.NewExplainer(ciIndex, oplog, members, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
+	findingNotify := func(f wire.VerifyFinding) {
+		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
+	}
+	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
+		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
+		acts: acts, board: board, rows: rows}
+	jobs, status = c.serveJobs(jobOptions, jobsRead)
+	watched = jobsRead.watched
 	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead
@@ -928,9 +947,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(hookInstaller.Routes()...)
 
 	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
-	findingNotify := func(f wire.VerifyFinding) {
-		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
-	}
 	findingRunner := finding.NewRunner(findings, finding.Detectors(), finding.BookInput{Book: ciBook,
 		Workflows: finding.NewGitWorkflows(review.NewGit(c.cmds), roots),
 		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: c.cmds}.Facts}, capt, findingNotify, time.Now)

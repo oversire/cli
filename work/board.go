@@ -113,6 +113,11 @@ func withCategories(s docs.ProjectSnapshot, set settings.Settings) Snap {
 	return Snap{ProjectSnapshot: s, categories: set.Project(s.Summary.Identifier).Categories}
 }
 
+// Category gives the category of the status of an item, with the categories of the user.
+func (b *Board) Category(i Item) provider.StatusCategory {
+	return withCategories(i.Project, b.o.Settings.Now()).group(i.Item.StatusOptionID)
+}
+
 // projects gives the loaded projects by identifier.
 func (b *Board) projects() ([]Snap, error) {
 	refs, err := b.o.Docs.ProjectRefs()

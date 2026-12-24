@@ -22,8 +22,10 @@ const findingsUsage = `usage:
   oversire verify findings ignore ID --reason TEXT [--days N | --always] [--json]
   oversire verify findings state ID new|open|inProgress [--item KEY] [--session ID] [--json]
   oversire verify findings run [--json]
+  oversire verify findings rank [--json]
   oversire verify findings fix ID [--mode item|session] [--project P] [--json]
 A finding is a pattern of CI waste that the home daemon found in 30 days of history. The daemon runs the detectors each hour.
+rank asks the AI engine to rank the findings again and to write the What changed note. The daemon does it each Monday.
 fix makes a tracker item for the finding. The mode session (default) also starts the Fix runbook. A human runs it, not an agent.
 show prints the rank, the reason and the fix steps of the weekly AI job, and the links of the fix.
 The state inProgress needs --item or --session, or a link that the finding has.
@@ -43,6 +45,8 @@ func (c *cli) verifyFindings(ctx context.Context, rest []string) error {
 			return c.findingState(ctx, rest[1:])
 		case "run":
 			return c.findingRun(ctx, rest[1:])
+		case "rank":
+			return c.findingRank(ctx, rest[1:])
 		case "fix":
 			return c.findingFix(ctx, rest[1:])
 		}
@@ -265,6 +269,15 @@ func (c *cli) findingRun(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "%d detectors found %d candidates: %d opened, %d opened again, %d fixed.\n", rep.Detectors, rep.Candidates, rep.Opened, rep.Changed, rep.Fixed)
 	return nil
+}
+
+func (c *cli) findingRank(ctx context.Context, args []string) error {
+	f := c.newAppFlags("verify findings rank")
+	pos, err := f.parse(args)
+	if err != nil || len(pos) > 0 {
+		return findingsUsageErr()
+	}
+	return c.runApp(ctx, f, "finding.rank", map[string]any{}, nil)
 }
 
 // findingFix makes an item for a finding, and with --mode session starts the Fix runbook. The app refuses an agent.

@@ -81,9 +81,6 @@ func (d *Direct) Report(s wire.RunnerSession) {
 func (d *Direct) Wait() { d.wg.Wait() }
 
 func (d *Direct) post(w http.ResponseWriter, r *http.Request) {
-	if !d.ordersFrom(w, r) {
-		return
-	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxOrderBody))
 	if err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
@@ -92,6 +89,9 @@ func (d *Direct) post(w http.ResponseWriter, r *http.Request) {
 	var o wire.WorkOrder
 	if err := json.Unmarshal(body, &o); err != nil {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !readOnly(o.Payload) && !d.ordersFrom(w, r) {
 		return
 	}
 	if l, ok := o.Payload.(wire.LaunchRequest); ok {
@@ -206,7 +206,7 @@ func (d *Direct) sendOrder(s wire.RunnerSession, now, expires time.Time, p wire.
 		Suggestion: s.Order, CreatedAt: now, ExpiresAt: expires, State: wire.StateQueued, Payload: p}
 }
 
-// ordersFrom refuses a daemon credential: daemons do not order each other.
+// ordersFrom refuses a daemon credential: daemons do not order each other, except to read (readOnly).
 func (d *Direct) ordersFrom(w http.ResponseWriter, r *http.Request) bool {
 	if c, _ := server.CallerFrom(r.Context()); c.IsDaemon() {
 		server.WriteError(w, http.StatusForbidden, "only an app gives orders")
