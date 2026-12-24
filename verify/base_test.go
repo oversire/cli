@@ -110,6 +110,34 @@ func TestRemoteBaseOfALink(t *testing.T) {
 	}
 }
 
+// git describe gives the version tag of the requester, in the repo and in a link.
+func TestRemoteSendsTheVersionTag(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home, member := pair(t, Exec{})
+	home.take.Store(true)
+	ws := realTemp(t)
+	app, sib := filepath.Join(ws, "app"), filepath.Join(ws, "sib")
+	branchApp(t, app, "o/app")
+	branchApp(t, sib, "o/sib")
+	git(t, app, "tag", "v1.0.0", "HEAD~1")
+	git(t, app, "tag", "other")
+	git(t, sib, "tag", "-a", "-m", "release", "v2.3.4")
+	member.b.keyer.Settings = func(_ context.Context, repo string) wire.VerifyRepoSettings {
+		if repo != "o/app" {
+			return wire.VerifyRepoSettings{}
+		}
+		return wire.VerifyRepoSettings{Links: []string{"o/sib"}}
+	}
+
+	h := member.request(t, app, true, "sh", "-c", `echo "app $(git describe --tags --abbrev=0) sib $(git -C ../sib describe)"`)
+	if h.Run.Machine != "mbp" {
+		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
+	}
+	if _, log := waitPassed(t, member, h.Run.ID); !strings.Contains(log, "app v1.0.0 sib v2.3.4") {
+		t.Fatal(log)
+	}
+}
+
 // A repo with no main and no master sends no base. The run still goes.
 func TestRemoteWithoutDefaultBranch(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
