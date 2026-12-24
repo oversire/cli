@@ -1,15 +1,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
+	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/runbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
@@ -17,6 +23,9 @@ import (
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
+
+// contextWait is the most time that work.context waits for the other machines.
+const contextWait = 15 * time.Second
 
 // openWork makes the board of the loaded work, the relations of its items in the folder data, and the actions that
 // read and change them (OVERSIRE-1259, 1264, 1266).
@@ -35,6 +44,46 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 		}})
 	return b, rel, binder, slices.Concat(work.NewReads(b).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
 		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
+}
+
+// itemContext makes work.context. The sessions and the questions of an item come from all machines.
+func itemContext(o work.ContextOptions, starts *launch.Desk, asked *questions.Board, keyOf func(wire.DaemonSession) string,
+	places *events.Resolver, members *group.Store) *work.Context {
+	o.Sessions = func(key string) (out []work.SessionFact) {
+		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
+		defer cancel()
+		here := members.Self().Machine
+		for _, m := range starts.All(ctx) {
+			for _, s := range m.Sessions {
+				if !strings.EqualFold(cmp.Or(keyOf(s), places.Item(events.Hint{Branch: s.Branch})), key) {
+					continue
+				}
+				state := string(s.State)
+				if s.Reason == wire.ReasonQuestion {
+					state = "needsInput"
+				}
+				out = append(out, work.SessionFact{Machine: m.Machine, Local: strings.EqualFold(m.Machine, here), Agent: s.Harness,
+					State: state, Since: s.StateSince.UTC().Format(time.RFC3339), Repo: s.Repo, Branch: s.Branch, Workspace: s.Workspace,
+					Message: s.LastMessage})
+			}
+		}
+		slices.SortStableFunc(out, func(a, b work.SessionFact) int {
+			if a.Local != b.Local {
+				if a.Local {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Machine, b.Machine)
+		})
+		return out
+	}
+	o.Questions = func(key string) []work.QuestionFact {
+		ctx, cancel := context.WithTimeout(context.Background(), contextWait)
+		defer cancel()
+		return asked.Of(ctx, key)
+	}
+	return work.NewContext(o)
 }
 
 // followBindings puts the store ops on the index of the bindings. A change of a binding calls changed, the sender of

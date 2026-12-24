@@ -4,10 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/aijobs"
+	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/questions"
+	"github.com/oversire/cli/sessions"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,19 +47,60 @@ func TestQuestionLs(t *testing.T) {
 	}
 }
 
-func TestQuestionLsAllAsksTheApp(t *testing.T) {
+// With no app, the daemon lists and hides the questions, and takes the action of a session result.
+func TestQuestionsAndResultsOfTheDaemon(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	app := appDaemon(t, c)
-	answerWith(app, wire.AppCallOK, "1 question.", `{"questions":[{"id":"q1","key":"OVERSIRE-12","state":"answered","via":"hook","answerable":true,"askedAt":"2026-11-09T09:00:00Z","items":[{"id":"i1","text":"Which database?"}]}]}`)
-	_ = out
-	if err := c.dispatch(context.Background(), []string{"question", "ls", "--all"}); err != nil {
+	ops, err := store.Open(filepath.Join(t.TempDir(), "store.db"), time.Now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if app.last(t).Action != "question.list" || string(app.last(t).Args) != `{"all":true}` {
-		t.Fatal(app.last(t))
+	t.Cleanup(func() { ops.Close() })
+	book := sessions.NewBook("mbp", "", nil, time.Now)
+	runtime, state, message := wire.RuntimeCLI, wire.PhaseDone, "Added it.\n\nShall I go on?"
+	book.Apply(sessions.Patch{ID: "s1", Source: sessions.SourceHook, Runtime: &runtime, State: &state, LastMessage: &message})
+	asks := questions.NewChannel(book, nil, nil, nil, nil)
+	asks.Check(context.Background(), "s1")
+	machines := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &memSecrets{m: map[string]string{}}, nil, nil)
+
+	results := ai.NewOutputs(store.NewCollection[wire.AIOutput](ops, "ai-outputs", func() string { return "mbp" }), time.Now)
+	if err := results.Put("session-status", "OVERSIRE-12", "", aijobs.Record{ID: "r1", Key: "OVERSIRE-12", Reply: aijobs.Reply{State: "done"}}, 10); err != nil {
+		t.Fatal(err)
 	}
-	if got := out.String(); !strings.HasPrefix(got, "1 question.\n") || !strings.Contains(got, "OVERSIRE-12") || !strings.Contains(got, "answered") {
-		t.Fatalf("got\n%s", got)
+	var freed []string
+	status := aijobs.NewStatus(aijobs.Options{Out: results, Now: time.Now}, aijobs.World{}).
+		WithHooks(aijobs.Hooks{Release: func(key string) { freed = append(freed, key) }})
+
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(status.Actions()...)
+	acts.Add(questions.NewBoard(machines, func(wire.DaemonSession) string { return "OVERSIRE-12" }, func(context.Context) []wire.DaemonSession {
+		return book.All()
+	}).Actions()...)
+	app := appDaemon(t, c, append(acts.Routes(), asks.Routes()...)...)
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := machines.EnsureCreated(wire.GroupMember{Machine: "mbp", Host: "mbp", Port: cfg.Serve.Port, Roles: []string{"serve"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	id := "daemon:mbp:" + asks.Open()[0].ID
+	for _, tc := range []struct{ args, want string }{
+		{"question ls --all", "1 question."},
+		{"question dismiss " + id, "The question is hidden."},
+		{"question ls --all", "0 questions."},
+		{"session result approve oversire-12", "Approve result: OVERSIRE-12."},
+	} {
+		out.Reset()
+		if err := c.dispatch(context.Background(), strings.Fields(tc.args)); err != nil {
+			t.Fatal(tc.args, err)
+		}
+		if !strings.HasPrefix(out.String(), tc.want) {
+			t.Errorf("%s: %q, want %q", tc.args, out, tc.want)
+		}
+	}
+	if app.count() != 0 || !slices.Equal(freed, []string{"OVERSIRE-12"}) {
+		t.Errorf("app calls %d, freed %v", app.count(), freed)
 	}
 }
 

@@ -466,8 +466,29 @@
       "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt"],
       "additionalProperties": false
     },
+    "QuestionView": {
+      "description": "A DaemonQuestion with its state. sending: an answer is typed now. raced: the answer came after another one. gone: the session ended with no answer.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/DaemonQuestion/properties/id" },
+        "session": { "$ref": "#/$defs/DaemonQuestion/properties/session" },
+        "terminal": { "$ref": "#/$defs/DaemonQuestion/properties/terminal" },
+        "harness": { "$ref": "#/$defs/DaemonQuestion/properties/harness" },
+        "via": { "$ref": "#/$defs/DaemonQuestion/properties/via" },
+        "items": { "$ref": "#/$defs/DaemonQuestion/properties/items" },
+        "answerable": { "$ref": "#/$defs/DaemonQuestion/properties/answerable" },
+        "source": { "$ref": "#/$defs/DaemonQuestion/properties/source" },
+        "askedAt": { "$ref": "#/$defs/DaemonQuestion/properties/askedAt" },
+        "expiresAt": { "$ref": "#/$defs/DaemonQuestion/properties/expiresAt" },
+        "keepGoing": { "$ref": "#/$defs/DaemonQuestion/properties/keepGoing" },
+        "state": { "enum": ["open", "sending", "answered", "raced", "gone"] },
+        "dismissed": { "description": "The user hid the question. The agent still waits.", "type": "boolean" }
+      },
+      "required": ["id", "session", "harness", "via", "items", "answerable", "source", "askedAt", "state", "dismissed"],
+      "additionalProperties": false
+    },
     "DaemonQuestionsPage": {
-      "description": "The answer of GET /v1/questions.",
+      "description": "The answer of GET /v1/questions. With all=1 each row is a QuestionView.",
       "type": "object",
       "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/DaemonQuestion" } } },
       "required": ["questions"],

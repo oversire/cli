@@ -698,6 +698,69 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// A dismissed question leaves GET /v1/questions. Recent keeps it, and each closed one with how it ended.
+func TestDismissAndRecent(t *testing.T) {
+	answer := func(t *testing.T, r *rig, id string) {
+		t.Helper()
+		a := wire.QuestionAnswer{ID: id, Items: []wire.QuestionAnswerItem{{ID: ItemReply, Other: "Yes"}}}
+		if _, err := r.ch.Answer(context.Background(), id, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(r *rig) { r.ch.Check(context.Background(), pane) }
+	for _, tc := range []struct {
+		name  string
+		close func(t *testing.T, r *rig, id string)
+		want  string
+	}{
+		{"our answer", answer, wire.QuestionAnswered},
+		{"the terminal", func(_ *testing.T, r *rig, _ string) { r.session(wire.PhaseWorking, "", ""); check(r) }, wire.QuestionAnswered},
+		{"an answer after the terminal", func(t *testing.T, r *rig, id string) {
+			r.session(wire.PhaseWorking, "", "")
+			answer(t, r, id)
+		}, wire.QuestionRaced},
+		{"the session failed", func(_ *testing.T, r *rig, _ string) { r.session(wire.PhaseFailed, "", ""); check(r) }, wire.QuestionGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.session(wire.PhaseDone, "", "Added it.\n\nShall I go on?")
+			q := r.open(t)
+			url := r.serve(t)
+			list := func(query string) []wire.QuestionView {
+				t.Helper()
+				resp, err := http.Get(url + "/v1/questions" + query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				var page struct{ Questions []wire.QuestionView }
+				_ = json.NewDecoder(resp.Body).Decode(&page)
+				return page.Questions
+			}
+			dismiss := func(id string) int {
+				t.Helper()
+				resp, err := http.Post(url+"/v1/questions/"+id+"/dismiss", "application/json", strings.NewReader("{}"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				return resp.StatusCode
+			}
+			events := r.log.count()
+			if got, unknown := dismiss(q.ID), dismiss("form:nope"); got != http.StatusOK || unknown != http.StatusNotFound || r.log.count() != events+1 {
+				t.Fatalf("dismiss %d, unknown %d, events %d", got, unknown, r.log.count()-events)
+			}
+			if all := list("?all=1"); len(list("")) != 0 || len(r.ch.Open()) != 1 || len(all) != 1 || !all[0].Dismissed || all[0].State != wire.QuestionOpen {
+				t.Fatalf("list %+v, all %+v", list(""), all)
+			}
+			tc.close(t, r, q.ID)
+			if all := list("?all=1"); len(all) != 1 || all[0].State != tc.want || len(r.ch.Open()) != 0 {
+				t.Fatalf("all: %+v", all)
+			}
+		})
+	}
+}
+
 type noHits struct{}
 
 func (noHits) Search(context.Context, string, string) ([]string, error) { return nil, nil }

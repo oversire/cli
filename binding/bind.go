@@ -78,7 +78,7 @@ func (b *Binder) Bind(ctx context.Context, w server.Who, s Subject, r Request, s
 		if next.Group == "" || slices.Contains(strings.Split(next.Group, "/"), "..") {
 			return none, fmt.Errorf("the path %s is empty or has a .. part.", template)
 		}
-		next.Branch = cmp.Or(r.Branch, branchName(project.BranchTemplate, next.Key, s.Title), key)
+		next.Branch = cmp.Or(r.Branch, BranchName(project.BranchTemplate, next.Key, s.Title), key)
 	}
 	next.Root = cmp.Or(next.Root, r.Root, set.Projects.Orca.Roots[s.Project.StoreKey()], project.OrcaRoot)
 	if next.Root == "" && !filepath.IsAbs(next.Group) {
@@ -150,8 +150,8 @@ func (b *Binder) ReconcileParents(_ context.Context, parent func(key string) (st
 	return errors.Join(errs...)
 }
 
-// branchName fills the branch template of a project. The default is "{key}/{slug}".
-func branchName(template, key, title string) string {
+// BranchName fills the branch template of a project. The default is "{key}/{slug}".
+func BranchName(template, key, title string) string {
 	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	slug := strings.Join(words[:min(len(words), 6)], "-")
 	return strings.NewReplacer("{KEY}", key, "{key}", strings.ToLower(key), "{slug}", slug, "{title}", title).

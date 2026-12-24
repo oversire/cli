@@ -59,6 +59,18 @@ func (o *Outputs) Body(kind, subject string, into any) (hash string, ok bool) {
 	return rec.Hash, true
 }
 
+// Bodies gives the bodies of the results of a kind.
+func (o *Outputs) Bodies(kind string) ([]json.RawMessage, error) {
+	all, err := o.records.All()
+	var out []json.RawMessage
+	for _, r := range all {
+		if r.Kind == kind {
+			out = append(out, r.Body)
+		}
+	}
+	return out, err
+}
+
 // Delete removes the result of a subject.
 func (o *Outputs) Delete(kind, subject string) error {
 	return o.records.Delete(outputID(kind, subject))

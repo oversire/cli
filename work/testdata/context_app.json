@@ -1,0 +1,147 @@
+{
+  "activity": [],
+  "areas": [],
+  "blockers": [],
+  "branch": "sling-1/docs",
+  "branchFrom": "pr",
+  "ci": "failed",
+  "item": {
+    "assignees": [
+      "ada"
+    ],
+    "body": "The sync drops rows.",
+    "group": "todo",
+    "key": "SLING-1",
+    "labels": [
+      "sync"
+    ],
+    "priority": "High",
+    "project": "SLING",
+    "status": "Todo",
+    "title": "Fix the sync",
+    "updatedAt": "2026-09-21T14:13:20Z",
+    "url": "https://plane/SLING-1"
+  },
+  "key": "SLING-1",
+  "notes": [],
+  "orders": [],
+  "progress": {
+    "done": 1,
+    "total": 1
+  },
+  "prs": [
+    {
+      "author": "ada",
+      "base": "main",
+      "draft": false,
+      "head": "sling-1/docs",
+      "mine": true,
+      "number": 12,
+      "repo": "o/r",
+      "state": "OPEN",
+      "title": "Fix part 12",
+      "updatedAt": "2026-10-21T10:00:00Z",
+      "url": "https://github.com/o/r/pull/12"
+    },
+    {
+      "author": "ada",
+      "base": "main",
+      "draft": false,
+      "head": "sling-1/fix",
+      "mine": true,
+      "number": 11,
+      "repo": "o/r",
+      "state": "OPEN",
+      "title": "Fix part 11",
+      "updatedAt": "2026-10-20T10:00:00Z",
+      "url": "https://github.com/o/r/pull/11"
+    }
+  ],
+  "questions": [
+    {
+      "askedAt": "2026-09-21T14:13:20Z",
+      "id": "fake:q1",
+      "items": 1,
+      "text": "Drop the old rows?",
+      "via": "form"
+    }
+  ],
+  "runs": [
+    {
+      "branch": "sling-1/docs",
+      "conclusion": "success",
+      "id": "22",
+      "onBase": false,
+      "pr": 12,
+      "repo": "o/r",
+      "sha": "sha22",
+      "status": "completed",
+      "updatedAt": "2026-10-20T10:02:00Z",
+      "url": "https://github.com/o/r/actions/runs/22",
+      "workflow": "CI"
+    },
+    {
+      "branch": "sling-1/fix",
+      "conclusion": "failure",
+      "failedJobs": [
+        {
+          "conclusion": "failure",
+          "id": "j1",
+          "name": "test",
+          "url": "https://github.com/o/r/runs/29/j1"
+        }
+      ],
+      "id": "29",
+      "onBase": false,
+      "pr": 11,
+      "repo": "o/r",
+      "sha": "sha29",
+      "status": "completed",
+      "updatedAt": "2026-10-20T10:09:00Z",
+      "url": "https://github.com/o/r/actions/runs/29",
+      "workflow": "CI"
+    },
+    {
+      "branch": "main",
+      "conclusion": "success",
+      "id": "23",
+      "onBase": true,
+      "repo": "o/r",
+      "sha": "sha23",
+      "status": "completed",
+      "updatedAt": "2026-10-20T10:03:00Z",
+      "url": "https://github.com/o/r/actions/runs/23",
+      "workflow": "CI"
+    }
+  ],
+  "sessions": [
+    {
+      "agent": "claude",
+      "local": true,
+      "machine": "this Mac",
+      "message": "Tests run.",
+      "repo": "o/r",
+      "since": "2026-09-21T14:13:20Z",
+      "state": "working",
+      "workspace": "w1"
+    },
+    {
+      "agent": "codex",
+      "branch": "sling-1/fix",
+      "local": false,
+      "machine": "studio",
+      "message": "Which schema?",
+      "repo": "o/r",
+      "since": "2026-09-21T14:13:20Z",
+      "state": "needsInput"
+    }
+  ],
+  "subItems": [
+    {
+      "done": true,
+      "key": "SLING-2",
+      "status": "Done",
+      "title": "Item 2"
+    }
+  ]
+}

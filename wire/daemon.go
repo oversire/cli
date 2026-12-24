@@ -598,6 +598,22 @@ type DaemonQuestionsPage struct {
 	Questions []DaemonQuestion `json:"questions"`
 }
 
+// States of a QuestionView.
+const (
+	QuestionOpen     = "open"
+	QuestionSending  = "sending"
+	QuestionAnswered = "answered"
+	QuestionRaced    = "raced" // our answer came after another one
+	QuestionGone     = "gone"  // the session ended with no answer
+)
+
+// QuestionView is a row of GET /v1/questions?all=1.
+type QuestionView struct {
+	DaemonQuestion
+	State     string `json:"state"`
+	Dismissed bool   `json:"dismissed"`
+}
+
 // AnswerOutcome is the result of an answer.
 type AnswerOutcome string
 

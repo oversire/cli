@@ -41,14 +41,14 @@ type Relations struct {
 
 	mu      sync.Mutex
 	records map[string]relationRecord // by upper-case key
-	failed  map[string]time.Time      // the last failed read of each key
+	failed  map[string]failedRead     // the last failed read of each key
 	reading map[string]chan struct{}  // closed at the end of the read
 	queue   []string                  // the keys that Run reads
 }
 
 func NewRelations(b *Board, path string) *Relations {
 	r := &Relations{b: b, path: path, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
-		failed: map[string]time.Time{}, reading: map[string]chan struct{}{}}
+		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}}
 	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &r.records) != nil {
 		r.records = map[string]relationRecord{}
 	}
@@ -61,6 +61,18 @@ func (r *Relations) Of(key string) (list []wire.ItemRelation, loaded bool) {
 	defer r.mu.Unlock()
 	rec, ok := r.records[strings.ToUpper(key)]
 	return rec.Relations, ok
+}
+
+type failedRead struct {
+	at  time.Time
+	err error
+}
+
+// Failure gives the error of the last read of the key, or nil.
+func (r *Relations) Failure(key string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed[strings.ToUpper(key)].err
 }
 
 // all gives the relations of each loaded key.
@@ -136,7 +148,7 @@ func (r *Relations) Progress(keys []string) (loaded, total, failed int) {
 		total++
 		if _, ok := r.records[k]; ok {
 			loaded++
-		} else if !r.failed[k].IsZero() {
+		} else if r.failed[k].err != nil {
 			failed++
 		}
 	}
@@ -210,7 +222,7 @@ func (r *Relations) scan() {
 		for _, i := range s.Items {
 			k := strings.ToUpper(i.Key)
 			rec, ok := r.records[k]
-			if s.finished(i, below) || queued[k] || (ok && !rec.stale(i, now)) || now.Sub(r.failed[k]) < relationsRetry {
+			if s.finished(i, below) || queued[k] || (ok && !rec.stale(i, now)) || now.Sub(r.failed[k].at) < relationsRetry {
 				continue
 			}
 			r.queue = append(r.queue, k)
@@ -240,7 +252,7 @@ func (r *Relations) read(ctx context.Context, key string) {
 	defer close(done)
 	delete(r.reading, key)
 	if err != nil {
-		r.failed[key] = r.b.o.Now()
+		r.failed[key] = failedRead{r.b.o.Now(), err}
 		r.b.o.Log.Debug("work: relations", "key", key, "err", err)
 		return
 	}

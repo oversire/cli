@@ -360,3 +360,73 @@ func TestMessageHash(t *testing.T) {
 		}
 	})
 }
+
+func TestResultActions(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, args string
+		state, phase       string
+		sendErr            error
+		sent, released     []string
+		want               func(r *aijobs.Record)
+		fail               string
+	}{
+		{name: "approve sends the nudge to a stuck session", action: "status.approve", args: `{"key":"a-1"}`, state: "stuck",
+			sent: []string{"A-1: Go on."}, want: func(r *aijobs.Record) { r.Handled = "approved" }},
+		{name: "approve frees the slot of a finished session", action: "status.approve", args: `{"id":"r1"}`, state: "done", phase: "quiet",
+			released: []string{"A-1"}, want: func(r *aijobs.Record) { r.Handled = "approved" }},
+		{name: "approve of a session that works frees no slot", action: "status.approve", args: `{"key":"A-1"}`, state: "done", phase: "working",
+			want: func(r *aijobs.Record) { r.Handled = "approved" }},
+		{name: "ask names the open steps", action: "status.ask", args: `{"key":"A-1"}`, state: "unfinished",
+			sent: []string{"A-1: The goal of A-1 is not met yet. Continue with:\n- Add the test"}, want: func(r *aijobs.Record) { r.Handled = "approved" }},
+		{name: "a failed send keeps the result open", action: "status.ask", args: `{"key":"A-1"}`, state: "unfinished",
+			sendErr: action.NotAllowed("A-1 has no session."), fail: "Could not send to the session of A-1: A-1 has no session."},
+		{name: "hold", action: "status.hold", args: `{"key":"A-1"}`, state: "done", want: func(r *aijobs.Record) { r.Handled = "held" }},
+		{name: "mark blocked takes the next steps", action: "status.markBlocked", args: `{"key":"A-1"}`, state: "unfinished",
+			want: func(r *aijobs.Record) {
+				r.Reply.State, r.Reply.NeedsYou, r.Ticks = "blocked", []aijobs.Step{{Text: "Add the test", Kind: "other"}}, []bool{false}
+			}},
+		{name: "snooze hides it for one day", action: "status.snooze", args: `{"id":"r1","key":"A-9"}`, state: "blocked",
+			want: func(r *aijobs.Record) { until := r.At.Add(24 * time.Hour); r.SnoozedUntil = &until }},
+		{name: "an unknown key", action: "status.hold", args: `{"key":"A-9"}`, state: "done", fail: "No session result for A-9."},
+		{name: "a result of the app with no AI is kept", action: "status.hold",
+			args:  `{"key":"A-1","result":{"id":"app","key":"A-1","at":"2027-01-01T00:00:00Z","handled":"open","reply":{"state":"blocked"}}}`,
+			state: "done", want: func(r *aijobs.Record) {
+				*r = aijobs.Record{ID: "app", Key: "A-1", At: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Handled: "held",
+					Reply: aijobs.Reply{State: "blocked"}}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newStatusHome(t, 0)
+				before := aijobs.Record{ID: "r1", Key: "A-1", At: h.Now().UTC().Truncate(time.Second), Phase: tc.phase, Handled: "open",
+					Reply: aijobs.Reply{State: tc.state, Next: []string{"Add the test"}, Nudge: "Go on."}}
+				h.write(before)
+				var sent, released []string
+				h.job.WithHooks(aijobs.Hooks{
+					Send: func(_ context.Context, key, text string) error {
+						if tc.sendErr == nil {
+							sent = append(sent, key+": "+text)
+						}
+						return tc.sendErr
+					},
+					Release: func(key string) { released = append(released, key) },
+				})
+				book := action.NewBook(action.Options{Machine: "mbp", Log: h.Log})
+				book.Add(h.job.Actions()...)
+				_, err := book.Run(context.Background(), tc.action, action.Call{Args: json.RawMessage(tc.args)})
+				if tc.fail == "" && err != nil || tc.fail != "" && (err == nil || err.Error() != tc.fail) {
+					t.Fatal(err)
+				}
+				want := before
+				if tc.want != nil {
+					tc.want(&want)
+				}
+				got, _ := json.Marshal(h.record())
+				wanted, _ := json.Marshal(want)
+				if string(got) != string(wanted) || !reflect.DeepEqual(sent, tc.sent) || !reflect.DeepEqual(released, tc.released) {
+					t.Errorf("record %s\n  want %s\nsent %q released %q", got, wanted, sent, released)
+				}
+			})
+		})
+	}
+}

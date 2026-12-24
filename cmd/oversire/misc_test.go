@@ -11,10 +11,6 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func init() {
-	coverAction("work.context", "item context")
-}
-
 // runMisc runs the command against a fake app that answers ok. It gives the last call, its args as JSON, the output and the error.
 func runMisc(t *testing.T, data string, args ...string) (call wire.AppCall, argJSON, out string, err error) {
 	t.Helper()

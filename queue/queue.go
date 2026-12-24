@@ -427,14 +427,33 @@ func (q *Queue) change(v *view, edit func(*wire.QueueLane)) (wire.QueueLane, err
 	return l, q.write(l)
 }
 
+// Place gives the place of the item key in the queue, with the reason of queue.list.
+func (q *Queue) Place(key string) (work.QueueFact, bool) {
+	l, i, err := q.entry(key)
+	if err != nil || i < 0 {
+		return work.QueueFact{}, false
+	}
+	out := work.QueueFact{Project: l.Identifier, Position: i + 1, Length: len(l.Entries), Condition: l.Entries[i].Condition}
+	f, err := q.facts(context.Background())
+	if err != nil {
+		q.o.Log.Debug("queue: place", "err", err)
+	}
+	// A lane of a project that is not loaded gives no reason.
+	if v, ok, err := q.laneView(l, f); ok && err == nil {
+		state, _, _ := q.states.Get(l.Project)
+		out.Waits = v.listLane(l, state).Entries[i].Waits
+	}
+	return out, true
+}
+
 // laneView gives the view of the project of a lane. ok is false when the project is not loaded.
-func (q *Queue) laneView(l wire.QueueLane) (v *view, ok bool, err error) {
+func (q *Queue) laneView(l wire.QueueLane, f facts) (v *view, ok bool, err error) {
 	projects, err := q.o.Board.Projects()
 	i := slices.IndexFunc(projects, func(s work.Snap) bool { return s.Summary.Ref.StoreKey() == l.Project })
 	if err != nil || i < 0 {
 		return nil, false, err
 	}
-	v, err = q.view(projects[i], facts{})
+	v, err = q.view(projects[i], f)
 	return v, err == nil, err
 }
 
@@ -572,7 +591,7 @@ func (q *Queue) Remove(key string) (bool, error) {
 	drop := func(l *wire.QueueLane) {
 		l.Entries = slices.DeleteFunc(l.Entries, func(e wire.QueueEntry) bool { return e.Key == key })
 	}
-	v, ok, err := q.laneView(l)
+	v, ok, err := q.laneView(l, facts{})
 	if err != nil {
 		return false, err
 	}
@@ -604,7 +623,7 @@ func (q *Queue) Move(key string, by int) (string, error) {
 	if to < 0 || to >= len(l.Pins) || by == 0 {
 		return key + " did not move: it is already at that end of the pins.", nil
 	}
-	v, ok, err := q.laneView(l)
+	v, ok, err := q.laneView(l, facts{})
 	if err != nil {
 		return "", err
 	}
@@ -918,7 +937,7 @@ func (q *Queue) Absorb(ctx context.Context) error {
 		for _, e := range l.Entries {
 			ran[e.Key] = f.ran(e, e.Added)
 		}
-		v, ok, err := q.laneView(l)
+		v, ok, err := q.laneView(l, facts{})
 		if err != nil {
 			return err
 		}
