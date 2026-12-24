@@ -131,7 +131,7 @@ type OpLog struct {
 	db      *sql.DB
 	clock   func() time.Time
 	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
-	onApply func(accepted []wire.StoreOp)
+	onApply func(accepted []wire.StoreOp, head int)
 }
 
 // Open opens or makes the op log at path (<data>/store.db).
@@ -165,8 +165,8 @@ func Open(path string, clock func() time.Time) (*OpLog, error) {
 // Close closes the database.
 func (l *OpLog) Close() error { return l.db.Close() }
 
-// OnApply calls fn with the accepted ops after each Apply, outside the lock of the log.
-func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp)) {
+// OnApply calls fn with the accepted ops and the head after each Apply that accepts an op, outside the lock of the log.
+func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp, head int)) {
 	l.mu.Lock()
 	l.onApply = fn
 	l.mu.Unlock()
@@ -180,16 +180,13 @@ func (l *OpLog) Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
 	fn := l.onApply
 	l.mu.Unlock()
 	if err == nil && fn != nil && len(res.Accepted) > 0 {
-		fn(res.Accepted)
+		fn(res.Accepted, res.Head)
 	}
 	return res, err
 }
 
-// CheckOp applies the rules of the contract and of the store to one op that the daemon makes.
-func CheckOp(op wire.StoreOp) error { return check(op, "op") }
-
-// NextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
-func (l *OpLog) NextHLC(collection, id, device string) (string, error) {
+// nextHLC gives a clock for a write of device that wins over the stored record of collection and id, a tombstone too.
+func (l *OpLog) nextHLC(collection, id, device string) (string, error) {
 	var cur string
 	err := l.db.QueryRow("SELECT hlc FROM records WHERE collection = ? AND id = ?", collection, id).Scan(&cur)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

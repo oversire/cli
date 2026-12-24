@@ -24,20 +24,16 @@ type Group interface {
 type Routes struct {
 	log    *OpLog
 	group  Group
-	notify func(any)
 	client *http.Client
 	logger *slog.Logger
 }
 
-// NewRoutes makes the store routes. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(log *OpLog, group Group, notify func(any), logger *slog.Logger) *Routes {
-	if notify == nil {
-		notify = func(any) {}
-	}
+// NewRoutes makes the store routes.
+func NewRoutes(log *OpLog, group Group, logger *slog.Logger) *Routes {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Routes{log: log, group: group, notify: notify, client: &http.Client{Timeout: 30 * time.Second}, logger: logger}
+	return &Routes{log: log, group: group, client: &http.Client{Timeout: 30 * time.Second}, logger: logger}
 }
 
 // notHome is the 409 body when this daemon does not serve the store. Home is the machine that does; Cloud is set when the cloud hub does.
@@ -99,21 +95,12 @@ func (r *Routes) write(w http.ResponseWriter, req *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := r.apply(ops)
+	res, err := r.log.Apply(ops)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, res)
-}
-
-// apply writes ops and tells the clients to pull when one op won.
-func (r *Routes) apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
-	res, err := r.log.Apply(ops)
-	if err == nil && len(res.Accepted) > 0 {
-		r.notify(map[string]any{"type": "store", "head": res.Head})
-	}
-	return res, err
 }
 
 // TakeHome copies all records of the old home at base (GET /v1/store/ops from 0 until more is false) with their HLC.
@@ -135,7 +122,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 				return records, false, fmt.Errorf("store: the old home sent a bad op: %w", err)
 			}
 		}
-		if _, err := r.apply(page.Ops); err != nil {
+		if _, err := r.log.Apply(page.Ops); err != nil {
 			return records, false, err
 		}
 		records += len(page.Ops)

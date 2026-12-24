@@ -316,7 +316,7 @@ func TestOpenMakesTheFolder(t *testing.T) {
 func TestRecordAndOnApply(t *testing.T) {
 	l := openLog(t)
 	var got []wire.StoreOp
-	l.OnApply(func(ops []wire.StoreOp) { got = append(got, ops...) })
+	l.OnApply(func(ops []wire.StoreOp, _ int) { got = append(got, ops...) })
 	put := wire.StoreOp{Schema: 2, Collection: "agents", ID: "claude", Op: wire.StorePut, Record: json.RawMessage(`{"name":"claude","runsOn":["mba"]}`),
 		HLC: hlc(1000, 0, "mac"), Device: "mac"}
 	mustApply(t, l, put)
@@ -524,41 +524,5 @@ func TestShapeQueueAutopilot(t *testing.T) {
 		if _, err := DecodeOps(put(c.collection, c.id, []byte(c.record))); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
-	}
-}
-
-func TestNextHLC(t *testing.T) {
-	l := openLog(t)
-	ms := start.UnixMilli()
-	got, err := l.NextHLC("agents", "a", "dev")
-	if err != nil || got != hlc(ms, 0, "dev") {
-		t.Fatalf("empty = %q %v", got, err)
-	}
-	// A record from a device with a fast clock: the next write goes after it.
-	mustApply(t, l, wire.StoreOp{Schema: 2, Collection: "agents", ID: "a", Op: wire.StorePut, HLC: hlc(ms+5000, 3, "app"), Device: "app",
-		Record: json.RawMessage(`{"name":"a","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`)})
-	got, _ = l.NextHLC("agents", "a", "dev")
-	if got != hlc(ms+5000, 4, "dev") {
-		t.Fatalf("after a fast clock = %q", got)
-	}
-	res := mustApply(t, l, wire.StoreOp{Schema: 2, Collection: "agents", ID: "a", Op: wire.StoreDelete, HLC: got, Device: "dev"})
-	if len(res.Accepted) != 1 {
-		t.Fatal("the next clock did not win")
-	}
-	// A tombstone counts too.
-	if next, _ := l.NextHLC("agents", "a", "dev"); next != hlc(ms+5000, 5, "dev") {
-		t.Fatalf("after a tombstone = %q", next)
-	}
-}
-
-func TestCheckOp(t *testing.T) {
-	op := wire.StoreOp{Schema: 2, Collection: "agent-accounts", ID: "claude:btd", Op: wire.StorePut, HLC: hlc(1, 0, "d"), Device: "d",
-		Record: json.RawMessage(`{"id":"claude:btd","harness":"claude","provider":"anthropic","login":"subscription","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`)}
-	if err := CheckOp(op); err != nil {
-		t.Fatal(err)
-	}
-	op.Record = json.RawMessage(`{"id":"btd","harness":"claude","provider":"anthropic","login":"subscription","env":[],"updatedAt":"2026-11-02T10:00:00Z"}`)
-	if err := CheckOp(op); err == nil {
-		t.Fatal("a bad account id passed")
 	}
 }
