@@ -4,6 +4,9 @@ go 1.26.0
 
 toolchain go1.26.5
 
+// npm packages can hold Go files.
+ignore ./web/node_modules
+
 require (
 	github.com/coder/websocket v1.8.14
 	github.com/oversire/arbor v0.3.0
