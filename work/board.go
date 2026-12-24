@@ -200,6 +200,17 @@ func (b *Board) Item(key string) (Item, error) {
 	return Item{}, action.NotAllowed("OverSire has no loaded item %s.", key)
 }
 
+// repos gives the tracked repos by name, with no case.
+func (b *Board) repos() []string {
+	c, _ := b.o.Docs.Catalog()
+	var out []string
+	for _, r := range docs.PlanOf(b.o.Settings.Now(), c, nil, func(string) bool { return false }).Repos {
+		out = append(out, r.Path)
+	}
+	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
+	return out
+}
+
 func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, error) {
 	var none T
 	p, err := b.o.Vendors.Provider(ctx, account)

@@ -16,7 +16,7 @@ const peopleUsage = `usage:
   oversire people show <ID> [--json]
 show gives one person from the id of people list: the name, login, email, sources and machines.
 Without --project the list has all projects, the code host collaborators and the owners of the machines.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
 const activityUsage = `usage:
   oversire activity list [--project P] [--unread] [--limit N] [--json]

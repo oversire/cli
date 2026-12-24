@@ -20,6 +20,7 @@ type Catalog struct {
 		Summary provider.Project `json:"summary"`
 	} `json:"projects"`
 	Repos struct {
+		User   string `json:"user"` // the login of the user on the code host
 		Owners []struct {
 			Login string   `json:"login"`
 			Repos []string `json:"repos"`

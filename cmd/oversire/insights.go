@@ -12,7 +12,7 @@ const insightsUsage = `usage:
   oversire insights [--json]
 It shows the counters of Home and Insights: failing and running runs, the CI pass rate of 7 days, open PRs and reviews,
 your items, items closed and PRs merged this week, and session hours this week.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon.`
 
 // insights runs `oversire insights`.
 func (c *cli) insights(ctx context.Context, args []string) error {

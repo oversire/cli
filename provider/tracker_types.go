@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -133,6 +134,12 @@ type Item struct {
 	EpicID         string            `json:"epicId,omitempty"`
 	OtherEpicIDs   []string          `json:"otherEpicIds,omitempty"`
 	CreatedAt      time.Time         `json:"createdAt,omitzero"`
+}
+
+// Mine tells that me made the item or has it.
+func (i Item) Mine(me string) bool {
+	mine := func(n string) bool { return strings.EqualFold(n, me) }
+	return me != "" && (mine(i.Author) || slices.ContainsFunc(i.Assignees, mine))
 }
 
 // Ref is the ref of the item in the project p.

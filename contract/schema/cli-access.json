@@ -261,11 +261,6 @@
     },
     {
       "cli": "allowed",
-      "id": "insights.summary",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
       "id": "intake.accept",
       "kind": "change"
     },
@@ -448,16 +443,6 @@
       "cli": "humanOnly",
       "id": "order.start",
       "kind": "outward"
-    },
-    {
-      "cli": "allowed",
-      "id": "people.get",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "people.list",
-      "kind": "read"
     },
     {
       "cli": "allowed",
@@ -750,11 +735,6 @@
     {
       "cli": "allowed",
       "id": "runbook.validate",
-      "kind": "read"
-    },
-    {
-      "cli": "allowed",
-      "id": "search.all",
       "kind": "read"
     },
     {

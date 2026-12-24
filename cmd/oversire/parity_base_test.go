@@ -107,7 +107,6 @@ func init() {
 		"POST /v1/verify/unit-passes", "POST /v1/verify/unit-passes/query", "POST /v1/verify/findings/ai", "GET /v1/verify/note")
 
 	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
-	coverAction("people.list", "people list")
 	coverAction("ci.approve", "ci approve")
 	coverAction("ci.cancel", "ci cancel")
 	coverAction("ci.dispatch", "ci dispatch")
@@ -151,5 +150,4 @@ func init() {
 	coverAction("project.setNorthStar", "project north-star")
 	coverAction("review.mergePR", "review merge")
 	coverAction("review.openPR", "review ready")
-	coverAction("search.all", "item search")
 }
