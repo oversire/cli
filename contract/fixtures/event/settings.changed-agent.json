@@ -1,0 +1,13 @@
+{
+  "seq": 213,
+  "id": "limits:mini:-:settings:1793650500000",
+  "at": "2026-11-02T18:28:20Z",
+  "seenAt": "2026-11-02T18:28:21Z",
+  "kind": "settings.changed",
+  "machine": "mini",
+  "actorType": "agent",
+  "actor": "claude/5b1e2c4d",
+  "via": "cli@mba",
+  "summary": "Limits settings changed from mba",
+  "payload": { "section": "limits", "keys": ["warnAt"], "from": "mba" }
+}

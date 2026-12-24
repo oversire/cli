@@ -436,7 +436,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(accDefs.Routes(ciFwd, selfMachine)...)
 	srv.Handle(agentCatalog.Routes(ciFwd, selfMachine)...)
 	srv.Handle(pricesBook.Routes(ciFwd, selfMachine)...)
-	srv.Handle(accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback })).Routes()...)
+	importRoutes := accountimport.NewRoutes(accountimport.NewLoopHome(func() string { return srv.Listen().Loopback }))
+	srv.Handle(importRoutes.Routes()...)
 	srv.Handle(eventRoutes.Routes()...)
 	srv.Handle(usageCapture.Routes()...)
 	srv.Handle(alerts.NewRoutes(alerts.NewPairing(alertReporter, hubCredentials{c}, hub.Pair)).Routes()...)
@@ -465,6 +466,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: appCalls.Home,
 		AppHere: func() bool { return srv.HasClient(true) }, Machine: cfg.Machine(), Log: c.log})
+	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	srv.Handle(acts.Routes()...)
 	srv.Handle(appCalls.Routes()...)
 	srv.Handle(appOpener.Routes()...)

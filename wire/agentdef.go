@@ -1,6 +1,8 @@
 package wire
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,6 +34,21 @@ type AgentEnvVar struct {
 	Key    string  `json:"key"`
 	Value  *string `json:"value,omitempty"`
 	Secret bool    `json:"secret"`
+}
+
+// WithPlainRows gives the secret rows of rows and one plain row for each entry of plain, by key.
+func WithPlainRows(rows []AgentEnvVar, plain map[string]string) []AgentEnvVar {
+	out := []AgentEnvVar{}
+	for _, r := range rows {
+		if r.Secret {
+			out = append(out, r)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(plain)) {
+		v := plain[k]
+		out = append(out, AgentEnvVar{Key: k, Value: &v})
+	}
+	return out
 }
 
 // AgentDef is a shared agent in the home store. The id is the name. The name "*" holds the env for all agents.
