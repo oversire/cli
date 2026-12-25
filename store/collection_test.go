@@ -79,6 +79,11 @@ func TestCollection(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 		},
+		"a record with escaped slashes counts them as one": func(t *testing.T) {
+			raw := `{"text":"` + strings.Repeat(`\/`, maxRecordBytes*2/3) + `"}`
+			mustApply(t, openLog(t), wire.StoreOp{Schema: 2, Collection: "notes", ID: "a", Op: wire.StorePut,
+				Record: json.RawMessage(raw), HLC: hlc(1000, 0, "app"), Device: "app"})
+		},
 		"a record that does not decode": func(t *testing.T) {
 			l := openLog(t)
 			mustApply(t, l, wire.StoreOp{Schema: 2, Collection: "notes", ID: "a", Op: wire.StorePut, Record: json.RawMessage(`{"text":5}`),
