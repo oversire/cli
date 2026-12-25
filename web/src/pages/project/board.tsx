@@ -3,7 +3,6 @@ import { canWrite } from '../../api/session'
 import type { ItemRow } from '../../api/wire/work'
 import type { RouteProps } from '../../shell/registry'
 import { setQuery } from '../../shell/router'
-import { announce } from '../../ui/announce'
 import { Link } from '../../ui/Link'
 import { Loaded } from '../../ui/Loaded'
 import { Select } from '../../ui/Select'
@@ -34,23 +33,23 @@ function Card({ item, marks, states, move, changed }: CardProps) {
       draggable={canWrite.value}
       onDragStart={(e) => e.dataTransfer?.setData('text/plain', item.key)}
     >
-      <StatusGlyph state={state} label={STATE_WORDS[state]} />
-      <div class="two">
-        <Link
-          to={`item/${item.key}`}
-          class="lk"
-          data-fid={`card:${item.key}`}
-          onKeyDown={(e) => {
-            const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-            if (!step || !e.shiftKey || !canWrite.value) return
-            e.preventDefault()
-            move(item, neighbor(states, item.statusId, step))
-          }}
-        >
-          {item.title}
-        </Link>
+      <Link
+        to={`item/${item.key}`}
+        class="lk"
+        data-fid={`card:${item.key}`}
+        onKeyDown={(e) => {
+          const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+          if (!step || !e.shiftKey || !canWrite.value) return
+          e.preventDefault()
+          move(item, neighbor(states, item.statusId, step))
+        }}
+      >
+        {item.title}
+      </Link>
+      <span class="f">
+        <StatusGlyph state={state} label={STATE_WORDS[state]} />
         <span class="k">{item.key}</span>
-      </div>
+      </span>
       <span class="act h">
         <ItemMenu item={item} changed={changed} />
       </span>
@@ -67,12 +66,9 @@ export function Board({ params, query }: RouteProps) {
 
   const move: Move = (item, to) => {
     if (!to || to.id === item.statusId) return
-    let said = false
     const from = { id: item.statusId ?? '', name: item.status ?? '' }
+    // The toast of the move tells the new state to a screen reader.
     void moveItem(io, item.key, from, to, () => {
-      // The second call is from "Undo".
-      if (!said) announce(`${item.key} is ${to.name}`)
-      said = true
       void items.reload().then(() => focusCard(item.key))
       setQuery({ col: to.id })
     })

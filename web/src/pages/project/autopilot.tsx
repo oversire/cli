@@ -35,7 +35,7 @@ function Preview({ p }: { p: AutopilotPreview }) {
         <p class="empty">No item is ready.</p>
       )}
       {p.stops && (
-        <ul class="s m">
+        <ul class="s m project-stops">
           {p.stops.map((s) => (
             <li key={s}>{s}</li>
           ))}

@@ -8,6 +8,7 @@ import { Bar } from '../../ui/Bar'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
+import { Icon } from '../../ui/Icon'
 import { Loaded } from '../../ui/Loaded'
 import { Row, Rows } from '../../ui/Rows'
 import { Section } from '../../ui/Section'
@@ -53,6 +54,7 @@ function Goal({ project }: { project: string }) {
     <Loaded of={goal}>
       {({ text }) => (
         <div class="box project-goal">
+          <Icon name="star" />
           <span class="grow">{text || 'This project has no goal.'}</span>
           {canWrite.value && (
             <Button small onClick={() => setEditing(true)}>

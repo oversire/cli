@@ -120,32 +120,34 @@ export const Items = withEpic(function ItemsBody({ view, reload }) {
         </div>
       )}
       {view.members.length ? (
-        <Rows label="Items">
-          {view.members.map((m) => {
-            const item = known.get(m.key)
-            return (
-              <Row
-                key={m.key}
-                id={m.key}
-                to={`item/${m.key}`}
-                title={m.title}
-                k={m.key}
-                state={memberGlyph(m.state)}
-                actions={
-                  <>
-                    {canWrite.value && (
-                      <Button small onClick={() => void takeOut(view, m.key, reload)}>
-                        Take out
-                      </Button>
-                    )}
-                    {item && <ItemMenu item={item} changed={reload} />}
-                  </>
-                }
-                end={<span class="s m">{m.status}</span>}
-              />
-            )
-          })}
-        </Rows>
+        <div class="epic-items">
+          <Rows label="Items">
+            {view.members.map((m) => {
+              const item = known.get(m.key)
+              return (
+                <Row
+                  key={m.key}
+                  id={m.key}
+                  to={`item/${m.key}`}
+                  title={m.title}
+                  k={m.key}
+                  state={memberGlyph(m.state)}
+                  actions={
+                    <>
+                      {canWrite.value && (
+                        <Button small onClick={() => void takeOut(view, m.key, reload)}>
+                          Take out
+                        </Button>
+                      )}
+                      {item && <ItemMenu item={item} changed={reload} />}
+                    </>
+                  }
+                  end={<span class="s m">{m.status}</span>}
+                />
+              )
+            })}
+          </Rows>
+        </div>
       ) : (
         <p class="empty">This epic has no items.</p>
       )}

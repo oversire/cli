@@ -23,18 +23,38 @@
   cursor: pointer;
 }
 .project-board {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(170px, 1fr);
+  gap: 14px;
+  align-items: start;
   overflow-x: auto;
 }
 .project-board > section {
-  flex: 1 0 220px;
   min-width: 0;
   min-height: 160px;
 }
-.project-card {
+/* The card is a row, so the arrows and the menu keys of a row work on it. */
+.row.project-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 11px 12px;
+  background: var(--soft);
   overflow-wrap: anywhere;
+}
+.row.project-card:hover {
+  background: var(--sel);
+}
+.row.project-card .lk {
+  white-space: normal;
+  line-height: 1.35;
+}
+.row.project-card .act {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
 }
 .project-phone {
   display: none;
@@ -43,12 +63,25 @@
   max-height: 30vh;
   overflow: auto;
 }
+/* The numbers and bullets stay in the box. */
+.project-order,
+.project-stops {
+  padding-left: 20px;
+}
 @media (max-width: 760px) {
   .project-two {
     grid-template-columns: minmax(0, 1fr);
   }
   .project-phone {
     display: block;
+  }
+  .project-board {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A card has its own line for the key. */
+  .row.project-card .k {
+    display: inline;
   }
   .project-board > section:not(.on) {
     display: none;
