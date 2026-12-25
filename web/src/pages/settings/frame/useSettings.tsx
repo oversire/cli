@@ -19,6 +19,7 @@ export type Section =
   | 'engine'
   | 'notices'
   | 'snap'
+  | 'backup'
 export type Shown = { value: Record<string, unknown>; hash: string }
 
 async function read(section: Section, signal: AbortSignal): Promise<Shown> {

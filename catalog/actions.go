@@ -67,6 +67,7 @@ type availableRepo struct {
 
 type available struct {
 	ID        string             `json:"id"`
+	Builtin   bool               `json:"builtin,omitempty"` // the ticket store of OverSire
 	Projects  []availableProject `json:"projects,omitempty"`
 	Repos     []availableRepo    `json:"repos,omitempty"`
 	FetchedAt string             `json:"fetchedAt,omitempty"`
@@ -103,7 +104,7 @@ func (b *Book) availableProjects(_ context.Context, c action.Call) (action.Answe
 		if in.Workspace != "" && w.ID != in.Workspace {
 			continue
 		}
-		a := available{ID: w.ID, Error: w.Error}
+		a := available{ID: w.ID, Error: w.Error, Builtin: slices.Contains(trackers, wire.AccountID{Provider: provider.BuiltinID, ID: w.ID})}
 		if !w.FetchedAt.IsZero() {
 			a.FetchedAt = w.FetchedAt.Format(time.RFC3339)
 		}

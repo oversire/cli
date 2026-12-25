@@ -220,3 +220,42 @@ export function alertResult(r: AlertHistoryRow, now: number, channels: Record<st
   }
   return r.reason ? `Not sent: ${why[r.reason]}` : 'Not sent'
 }
+
+// The data of backup.status. It has no wire type.
+export type BackupStatus = {
+  folder: string
+  lastGood?: string
+  items: number
+  files: number
+  fault?: string
+  faultAt?: string
+  lost?: number // files of the last good copy with no bytes
+}
+
+// "today, 3:04 AM" or "Dec 23, 3:04 AM".
+export function backupWhen(iso: string, now: Date): string {
+  const at = new Date(iso)
+  const day =
+    at.toDateString() === now.toDateString()
+      ? 'today'
+      : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return `${day}, ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+}
+
+const counted = (n: number, what: string) => `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+export function lastCopy({ lastGood, items, files, lost }: BackupStatus, now: Date): string {
+  if (!lastGood) return 'No copy yet.'
+  const rest = lost ? `Files with no bytes: ${lost}.` : 'Each file of the copy opened.'
+  const counts = `with ${counted(items, 'ticket')} and ${counted(files, 'file')}`
+  return `${capital(backupWhen(lastGood, now))}, ${counts}. ${rest}`
+}
+
+export function backupFault({ fault = '', folder }: BackupStatus): string {
+  if (fault.startsWith('backup: the folder is not there')) {
+    return `The folder ${folder} is not there. Connect the disk, then select "Back up now".`
+  }
+  return `${capital(fault.replace(/^backup: /, ''))}. Select "Back up now" to try again.`
+}

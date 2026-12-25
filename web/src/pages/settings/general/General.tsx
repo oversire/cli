@@ -9,12 +9,14 @@ import { Button } from '../../../ui/Button'
 import { Loaded } from '../../../ui/Loaded'
 import { Section } from '../../../ui/Section'
 import { Segmented } from '../../../ui/Segmented'
-import { act, useGet } from '../agents/api'
+import { Status } from '../../../ui/Status'
+import { toast } from '../../../ui/toast'
+import { act, runAction, useAction, useGet, write } from '../agents/api'
 import { options } from '../agents/model'
-import { PickRow, PromptRow, SwitchRow } from '../agents/parts'
+import { PickRow, PromptRow, SwitchRow, TextRow } from '../agents/parts'
 import { SettingRow } from '../frame/SettingRow'
 import { SettingsBody, useSettings } from '../frame/useSettings'
-import { read } from './model'
+import { type BackupStatus, backupFault, backupWhen, lastCopy, read } from './model'
 
 const FIRST_PAGES = [
   { value: '', label: 'Home' },
@@ -98,6 +100,65 @@ function Items() {
             </div>
           )
         }}
+      </SettingsBody>
+    </Section>
+  )
+}
+
+function Backup() {
+  const book = useSettings('backup')
+  const status = useAction<BackupStatus>('backup.status')
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    let done = ''
+    const failed = await write(
+      '',
+      async () => {
+        done = await runAction('backup.now')
+      },
+      status,
+    )
+    toast(failed ? { title: failed, state: 'fail' } : { title: done, state: 'pass' })
+    setBusy(false)
+  }
+  return (
+    <Section title="Backup">
+      <SettingsBody of={book.book} page="general">
+        {({ value }) => (
+          <Loaded of={status}>
+            {(s) => (
+              <>
+                {s.fault && (
+                  <div class="note" role="alert">
+                    <Status state="fail">
+                      The last backup failed{s.faultAt ? ` ${backupWhen(s.faultAt, new Date())}` : ''}
+                    </Status>
+                    <span class="s m">{backupFault(s)}</span>
+                  </div>
+                )}
+                <div class="fm">
+                  <TextRow
+                    label="Folder"
+                    help="Use a disk that is not the disk of the home machine. OverSire makes a copy each day."
+                    value={String(read(value, 'folder') ?? '')}
+                    onSave={(folder) => void book.set({ folder }).then(() => status.reload())}
+                  />
+                  <div class="fr">
+                    <div class="grow">
+                      <span class="gen-label">Last good copy</span>
+                      <p class="s m">{lastCopy(s, new Date())}</p>
+                    </div>
+                    {s.lastGood && !s.fault && <Status state="pass">Checked</Status>}
+                    <Button small disabled={busy || !canWrite.value || !s.folder} onClick={() => void run()}>
+                      {busy ? 'Backs up' : 'Back up now'}
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </Loaded>
+        )}
       </SettingsBody>
     </Section>
   )
@@ -289,6 +350,7 @@ export function General() {
     <>
       <Browser />
       <Items />
+      <Backup />
       <Capture />
       <Snap />
       <ThisMachine />

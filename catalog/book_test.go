@@ -360,7 +360,7 @@ func TestCreateProject(t *testing.T) {
 	}{
 		{id: "project.create", args: `{"key":"new","name":"New one"}`, want: "NEW", listed: `"key":"NEW","name":"New one","tracked":true`},
 		{id: "project.create", args: `{"key":"app","name":"Again"}`, refused: true},
-		{id: "project.archive", args: `{"project":"NEW"}`, want: "archived", listed: `[{"key":"APP"`},
+		{id: "project.archive", args: `{"project":"NEW"}`, want: "archived", listed: `"builtin":true,"projects":[{"key":"APP"`},
 		{id: "project.archive", args: `{"project":"NEW","on":false}`, want: "back", listed: `"key":"NEW"`},
 		{id: "project.archive", args: `{"project":"NONE"}`, refused: true},
 	} {
@@ -382,7 +382,7 @@ func TestCreateProject(t *testing.T) {
 		if err != nil || !strings.Contains(string(list), c.listed) {
 			t.Errorf("after %s %s: %s %v", c.id, c.args, list, err)
 		}
-		if strings.HasPrefix(c.listed, "[") && strings.Contains(string(list), `"key":"NEW"`) {
+		if c.want == "archived" && strings.Contains(string(list), `"key":"NEW"`) {
 			t.Errorf("an archived project stays in the list: %s", list)
 		}
 	}

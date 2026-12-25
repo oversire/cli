@@ -175,16 +175,18 @@ export function Vendors() {
                 <FormError text={row.error} />
                 <Facts items={facts(row)} />
                 <div class="f gen-acts">
-                  <Button
-                    small
-                    disabled={off}
-                    aria-label={`Check ${row.displayName}`}
-                    onClick={() =>
-                      void act('', () => runAction('vendorAccount.check', { account: row.id }), list)
-                    }
-                  >
-                    Check
-                  </Button>
+                  {!row.auth.includes('builtin') && (
+                    <Button
+                      small
+                      disabled={off}
+                      aria-label={`Check ${row.displayName}`}
+                      onClick={() =>
+                        void act('', () => runAction('vendorAccount.check', { account: row.id }), list)
+                      }
+                    >
+                      Check
+                    </Button>
+                  )}
                   {row.layer === 'tracker' && row.secret !== 'none' && (
                     <HomeOnly>
                       <Button
