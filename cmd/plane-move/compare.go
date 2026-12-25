@@ -16,7 +16,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,8 +38,6 @@ var compareKinds = []string{"items", "open items", "numbers", "titles", "bodies"
 
 // notMoved are the relation kinds of Plane that the store does not have. Each gets a line of its own.
 var notMoved = []string{"start_before", "finish_before", "implements"}
-
-const samples = 20 // the items of each project that compare reads through oversire
 
 var (
 	tagRE        = regexp.MustCompile(`<[^>]*>`)
@@ -408,9 +405,8 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 	return out, nil
 }
 
-// show reads some items and the epics through the daemon, as a user does.
+// show reads each item and epic through the daemon, as a user does.
 func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error {
-	line := ComparedKind{Project: p.key, Kind: "oversire item show"}
 	read := func(into any, args ...string) error {
 		data, err := c.Show(ctx, args...)
 		if err == nil {
@@ -421,25 +417,69 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 		}
 		return nil
 	}
-	ids := slices.Sorted(maps.Keys(p.items))
-	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
-	outside := 0
-	for _, id := range ids {
-		if line.Plane == samples {
+	ids := slices.SortedFunc(maps.Keys(p.items), func(a, b string) int {
+		return cmp.Compare(number(p.items[a]["sequence_id"]), number(p.items[b]["sequence_id"]))
+	})
+
+	// The list has no archived item and no item that waits in the intake.
+	listed := map[string]bool{}
+	for offset := 0; ; {
+		var page struct {
+			Data struct {
+				Items []struct {
+					Key string `json:"key"`
+				} `json:"items"`
+				Total int `json:"total"`
+			} `json:"data"`
+		}
+		err := read(&page, "item", "list", "--project", p.key, "--limit", "1000", "--offset", strconv.Itoa(offset), "--json")
+		if err != nil {
+			return err
+		}
+		for _, item := range page.Data.Items {
+			listed[item.Key] = true
+		}
+		offset += len(page.Data.Items)
+		if len(page.Data.Items) == 0 || offset >= page.Data.Total {
 			break
 		}
+	}
+	list := ComparedKind{Project: p.key, Kind: "oversire item list", Store: len(listed)}
+	for _, id := range ids {
+		if text(p.items[id]["archived_at"]) != "" || p.triage(id) != "" {
+			continue
+		}
+		list.Plane++
+		key := p.itemKey(p.items[id])
+		if !listed[key] {
+			list.Differences = append(list.Differences, key+": not in the list")
+		}
+		delete(listed, key)
+	}
+	for _, key := range slices.Sorted(maps.Keys(listed)) {
+		list.Differences = append(list.Differences, key+": only in the list")
+	}
+
+	line := ComparedKind{Project: p.key, Kind: "oversire item show", Plane: len(ids)}
+	for _, id := range ids {
 		item := p.items[id]
 		key := p.itemKey(item)
 		var view wire.ItemView
-		if err := read(&view, "item", "show", key, "--full", "--json"); err != nil {
-			// The daemon loads only the newest items of a project (projects.itemsPerProject).
-			if strings.Contains(err.Error(), "has no loaded item") {
-				outside++
+		err := read(&view, "item", "show", key, "--full", "--json")
+		if err != nil && p.triage(id) != "" { // an item of the intake opens there
+			var answer struct {
+				Data wire.IntakeList `json:"data"`
+			}
+			err = read(&answer, "intake", "show", key, "--project", p.key, "--json")
+			if err == nil && len(answer.Data.Items) == 1 && answer.Data.Items[0].Title == title(item) {
+				line.Store++
 				continue
 			}
-			return err
 		}
-		line.Plane++
+		if err != nil {
+			line.Differences = append(line.Differences, key+": does not open: "+err.Error())
+			continue
+		}
 		if view.Key == key {
 			line.Store++
 		} else {
@@ -467,12 +507,6 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 		}
 		if len(relations) > 0 && len(view.Relations) == 0 {
 			line.Differences = append(line.Differences, key+": oversire shows no relation")
-		}
-	}
-	if outside > 0 {
-		out.Notes = append(out.Notes, fmt.Sprintf("%s: the daemon does not load %d of the items that compare asked for", p.key, outside))
-		if line.Plane == 0 {
-			line.Differences = append(line.Differences, "the daemon loads no item of the project")
 		}
 	}
 	epics := ComparedKind{Project: p.key, Kind: "oversire epic show"}
@@ -506,7 +540,7 @@ func (c *Compare) show(ctx context.Context, p *planePull, out *Comparison) error
 				text(m["id"]), short80(text(m["name"])), least, most, short80(view.Title), n))
 		}
 	}
-	out.Lines = append(out.Lines, line, epics)
+	out.Lines = append(out.Lines, list, line, epics)
 	return nil
 }
 
@@ -723,6 +757,15 @@ func noPriority(s string) string {
 
 var stateGroups = []string{"backlog", "unstarted", "started", "completed", "cancelled"}
 
+// triage is the intake status of an item that waits in the intake or did not pass it.
+func (p *planePull) triage(id string) string {
+	status, known := p.intake[id]["status"].(float64)
+	if !known {
+		return ""
+	}
+	return map[float64]string{-2: "pending", -1: "declined", 0: "snoozed", 2: "duplicate"}[status]
+}
+
 // state is the state of an item in the store: the intake state of Plane becomes the first backlog state.
 func (p *planePull) state(item map[string]any) map[string]any {
 	if s, ok := p.states[text(item["state"])]; ok && slices.Contains(stateGroups, text(s["group"])) {
@@ -876,8 +919,7 @@ func (p *planePull) facts(others map[string]string) (facts, error) {
 			f.set("archived items", key, "")
 		}
 		if in, ok := p.intake[id]; ok {
-			status, known := in["status"].(float64)
-			if kind, ok := map[float64]string{-2: "pending", -1: "declined", 0: "snoozed", 2: "duplicate"}[status]; ok && known {
+			if kind := p.triage(id); kind != "" {
 				f.set("intake "+kind, key, "")
 			}
 			f.set("origins", "intake "+cmp.Or(text(in["id"]), id), "")

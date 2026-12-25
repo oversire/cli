@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -195,10 +196,25 @@ func TestCompareShow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	epics := map[string]string{"m1": "Release", "m2": "Old"}
+	var listed, asked []string
 	c := &Compare{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home,
 		Show: func(_ context.Context, args ...string) ([]byte, error) {
-			if args[0] == "epic" {
-				return []byte(`{"status":"ok","data":{"title":"` + map[string]string{"m1": "Release", "m2": "Old"}[args[2]] + `"}}`), nil
+			switch args[0] + " " + args[1] {
+			case "epic show":
+				return []byte(`{"status":"ok","data":{"title":"` + epics[args[2]] + `"}}`), nil
+			case "item list": // a page of one item
+				offset, err := strconv.Atoi(args[slices.Index(args, "--offset")+1])
+				if err != nil {
+					return nil, err
+				}
+				listed = append(listed, strconv.Itoa(offset))
+				page := []string{`{"key":"FRITZ-1"}`, `{"key":"FRITZ-99"}`}
+				return []byte(`{"status":"ok","data":{"total":2,"items":[` + page[offset] + `]}}`), nil
+			}
+			asked = append(asked, args[0]+" "+args[2])
+			if args[0] == "intake" && args[2] == "FRITZ-3" { // it opens in the intake
+				return []byte(`{"status":"ok","data":{"total":1,"items":[{"title":"Item 3"}]}}`), nil
 			}
 			return nil, errors.New("exit status 1: oversire: OverSire has no loaded item " + args[2] + ".")
 		}}
@@ -206,15 +222,34 @@ func TestCompareShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(listed, []string{"0", "1"}) {
+		t.Errorf("pages = %q", listed)
+	}
+	seen := 0
 	for _, l := range out.Lines {
-		switch {
-		case l.Kind == "oversire item show" && !slices.Equal(l.Differences, []string{"the daemon loads no item of the project"}):
-			t.Errorf("item show = %q", l.Differences)
-		case l.Kind == "oversire epic show" && (l.Store != 2 || len(l.Differences) > 0):
-			t.Errorf("epic show = %d, %q", l.Store, l.Differences)
+		switch l.Kind {
+		case "oversire item list":
+			seen++
+			if !slices.Contains(l.Differences, "FRITZ-99: only in the list") || slices.Contains(l.Differences, "FRITZ-1: not in the list") ||
+				len(l.Differences) != l.Plane {
+				t.Errorf("item list = %d, %q", l.Plane, l.Differences)
+			}
+		case "oversire item show":
+			seen++
+			if l.Store != 1 || len(l.Differences) != l.Plane-1 || !strings.HasPrefix(l.Differences[0], "FRITZ-1: does not open: ") {
+				t.Errorf("item show = %d, %d, %q", l.Plane, l.Store, l.Differences)
+			}
+		case "oversire epic show":
+			seen++
+			if l.Store != 2 || len(l.Differences) > 0 {
+				t.Errorf("epic show = %d, %q", l.Store, l.Differences)
+			}
 		}
 	}
-	if !slices.ContainsFunc(out.Notes, func(n string) bool { return strings.Contains(n, "does not load") }) {
-		t.Errorf("notes = %q", out.Notes)
+	if seen != 3 {
+		t.Errorf("lines of oversire = %d", seen)
+	}
+	if slices.Contains(asked, "intake FRITZ-1") {
+		t.Errorf("an item that is not in the intake was read there: %q", asked)
 	}
 }
