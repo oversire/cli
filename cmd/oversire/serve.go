@@ -394,7 +394,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(prefs.book)
 	tickets := oversire.NewHome(dbs.tickets)
 	syncer.WithRequiredTaker(tickets)
-	backups := c.openBackup(data, cfg.Machine(), dbs.core, prefs.book.Now)
+	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
 	prefs.book.Watch(func(changed []settings.Section) {
 		if slices.Contains(changed, settings.Backup) && isHome() {
 			go func() {
@@ -799,7 +799,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
 		}
-		if err := prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
+		if err := prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Name: "settings", Via: "daemon", Machine: cfg.Machine()}); err != nil {
 			c.log.Warn("settings: renew the default prompts", "err", err)
 		}
 	})

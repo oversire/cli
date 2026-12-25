@@ -66,7 +66,9 @@ type Options struct {
 	State            string
 	Machine, Version string
 	Folder           func() string // "": no backup
-	KeepDays         func() int
+	// HasItems tells if the tickets have an item. Run and Restore need no HasItems.
+	HasItems func(context.Context) (bool, error)
+	KeepDays func() int
 	// Read gives the count of the rows of a copy by table, and the hashes of the files that it names.
 	Read func(ctx context.Context, path string) (counts map[string]int, hashes []string, err error)
 	// Schema gives the count of the schema steps of each owner that this program knows.
@@ -153,14 +155,31 @@ func (b *Backup) Status() Status {
 }
 
 // Daily makes a copy when the last good copy is older than a day, or when the last run failed. Without a folder it
-// does nothing.
+// does nothing. It also does nothing when the tickets have no item and a copy in the folder has items: the empty copy
+// of a new home must not be the newest one.
 func (b *Backup) Daily(ctx context.Context) error {
 	s := b.load(b.o.Folder())
 	if s.Folder == "" || s.Fault == "" && b.o.Now().Sub(s.Good) < daily {
 		return nil
 	}
-	_, err := b.Run(event.WithActor(ctx, event.Actor{Type: "system", Name: "backup", Via: "daemon"}))
+	has, err := b.o.HasItems(ctx)
+	if err != nil || !has && holdsItems(ctx, s.Folder) {
+		return err
+	}
+	_, err = b.Run(event.WithActor(ctx, event.Actor{Type: "system", Name: "backup", Via: "daemon"}))
 	return err
+}
+
+// holdsItems tells if a copy in the folder has an item. A folder that does not answer has none: Run gives the fault.
+func holdsItems(ctx context.Context, folder string) bool {
+	if reach(ctx, folder) != nil {
+		return false
+	}
+	names, _ := copies(folder)
+	return slices.ContainsFunc(names, func(name string) bool {
+		m, err := readManifest(folder, name)
+		return err == nil && m.Counts["items"] > 0
+	})
 }
 
 // Run makes one copy, checks it and removes the copies that are too old. A failed run keeps the older copies.

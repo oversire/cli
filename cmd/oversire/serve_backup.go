@@ -17,11 +17,12 @@ import (
 	"github.com/oversire/cli/settings"
 )
 
-// openBackup makes the backup of the data folder. db is nil for a restore.
-func (c *cli) openBackup(data, machine string, db *corestore.DB, book func() settings.Settings) *backup.Backup {
+// openBackup makes the backup of the data folder. db and hasItems are nil for a restore.
+func (c *cli) openBackup(data, machine string, db *corestore.DB, hasItems func(context.Context) (bool, error),
+	book func() settings.Settings) *backup.Backup {
 	return backup.New(backup.Options{
 		DB: db, Files: filepath.Join(data, "tickets", "files"), State: filepath.Join(data, "backup.json"),
-		Machine: machine, Version: version,
+		Machine: machine, Version: version, HasItems: hasItems,
 		Folder:   func() string { return book().Backup.Folder },
 		KeepDays: func() int { return book().Backup.KeepDays },
 		Read:     tracker.ReadCopy, Schema: c.programSchema, Now: time.Now,

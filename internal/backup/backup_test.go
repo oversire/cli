@@ -61,6 +61,11 @@ func newFixture(t *testing.T, sub ...string) *fixture {
 			}
 			return map[string]int{"tickets": 1, "event": 1}, nil
 		},
+		HasItems: func(ctx context.Context) (bool, error) {
+			var has bool
+			err := f.db.Read(ctx).QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM items)").Scan(&has)
+			return has, err
+		},
 		Now: func() time.Time { return f.now },
 	})
 	return f
@@ -457,6 +462,24 @@ func TestBackupProblem(t *testing.T) {
 }
 
 // A copy of each of 14 days and one of each of 8 weeks stay, with the files that they name.
+// A new home that gets the folder of the old home must not add its empty copy.
+func TestDailyOfEmptyHome(t *testing.T) {
+	old := newFixture(t)
+	old.add("a")
+	old.run()
+	fresh := newFixture(t)
+	fresh.chosen, fresh.now = old.folder, old.now.Add(time.Hour)
+	must(t, fresh.b.Daily(t.Context()))
+	if got := fresh.names(); len(got) != 1 {
+		t.Fatalf("copies after the daily run of an empty home: %v", got)
+	}
+	fresh.add("b")
+	must(t, fresh.b.Daily(t.Context()))
+	if got := fresh.names(); len(got) != 2 {
+		t.Fatalf("copies after the daily run with an item: %v", got)
+	}
+}
+
 func TestKeeps(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

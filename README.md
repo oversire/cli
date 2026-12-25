@@ -299,7 +299,7 @@ oversire backup folder /Volumes/Backup/oversire
 
 Set the folder with `oversire backup folder PATH`. Use a disk that is not the disk of the data. `""` stops the backup.
 
-The home makes one copy each day and checks it. `oversire backup now` makes one at once. The daemon keeps each copy of the last `backup.keepDays` days (14) and the newest copy of each of the last 8 weeks. A problem shows when there is no folder, when the last good copy is older than 48 hours, when a check failed, or when a file of a ticket has no bytes.
+The home makes one copy each day and checks it. It makes no daily copy when it has no item and a copy in the folder has items. `oversire backup now` makes one at once. The daemon keeps each copy of the last `backup.keepDays` days (14) and the newest copy of each of the last 8 weeks. A problem shows when there is no folder, when the last good copy is older than 48 hours, when a check failed, or when a file of a ticket has no bytes.
 
 ### Restore
 
@@ -308,6 +308,8 @@ The home makes one copy each day and checks it. `oversire backup now` makes one 
 3. Start the daemon: `oversire daemon install`.
 
 The database from before stays next to the new one. The command prints its path. On a new machine, set the folder first: `oversire backup folder PATH`.
+
+A backup has `core.db` and the files. It does not have the settings. When `oversire project ls` does not show a project after the restore, run `oversire project catalog-refresh home`, then `oversire project track home/KEY` for each project.
 
 ### Move of the home
 
