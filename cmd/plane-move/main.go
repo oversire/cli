@@ -19,6 +19,7 @@ const (
 	planeHost = "https://api.plane.so"
 	usage     = `usage:
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
+  plane-move pull --probe --project P --dir D
 The Plane token comes from PLANE_API_TOKEN.`
 )
 
@@ -42,6 +43,7 @@ func run(ctx context.Context, args []string, token string, out io.Writer) error 
 	perMinute := flags.Int("per-minute", 20, "the most API calls in one minute")
 	changed := flags.Bool("changed", false, "read the changes since the pull before")
 	events := flags.String("events", "", "the core.db of the daemon, for --changed (default: in its data folder)")
+	probe := flags.Bool("probe", false, "ask Plane which counts and archive routes it has")
 	workspace := flags.String("workspace", "ocral", "the Plane workspace")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -57,6 +59,9 @@ func run(ctx context.Context, args []string, token string, out io.Writer) error 
 		return errors.New("set PLANE_API_TOKEN")
 	}
 	pull := newPull(*project, *dir, newClient(planeHost, *workspace, token, *perMinute, wallClock{}), out)
+	if *probe {
+		return pull.Probe(ctx)
+	}
 	pull.changed, pull.events = *changed, *events
 	if pull.events == "" {
 		data, err := config.DataDir()

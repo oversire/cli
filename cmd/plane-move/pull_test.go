@@ -517,3 +517,29 @@ func TestPullChanged(t *testing.T) {
 		t.Errorf("marker = %+v", m)
 	}
 }
+
+func TestProbe(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	dir := t.TempDir()
+	var out strings.Builder
+	p := f.pull(dir)
+	p.out = &out
+	if err := p.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"counts in the v1 list: attachment_count, link_count",
+		"counts in the v2 list (fields): HTTP 404",
+		"route v1-archived-issues: HTTP 404",
+		"key lookup of numbers that the v1 list does not have: ENG-2 HTTP 404, ENG-3 archived, ENG-5 HTTP 404, ENG-7 HTTP 404",
+		"attachments ok (2 rows, count 1)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "probe", "items-v1", "0001.json")); err != nil {
+		t.Error(err)
+	}
+}
