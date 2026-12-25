@@ -24,6 +24,8 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	webstream "github.com/oversire/cli/internal/server"
+	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/websession"
 	"github.com/oversire/cli/wire"
@@ -517,6 +519,38 @@ func TestPairLogsNoSecret(t *testing.T) {
 			if len(secret) > 6 && strings.Contains(text, secret) || strings.Contains(text, "code="+secret) || strings.Contains(text, `"`+secret+`"`) {
 				t.Errorf("the %s holds a secret: %s", name, text)
 			}
+		}
+	}
+}
+
+// Only a browser reports a failure. The texts go to the log with no secret.
+func TestWebReportRights(t *testing.T) {
+	h := newHome(t)
+	var log bytes.Buffer
+	lines := slog.New(logbook.New(&log, new(slog.LevelVar)))
+	h.srv.Handle(server.WebReportRoute(webstream.NewReportBook(lines, h.srv.RoutePattern, func() time.Time { return h.now })))
+	const path, token = "/v1/web-reports", "ghp_0123456789abcdef0123"
+	body := `{"tab":"t1","reports":[{"kind":"call","message":"token=` + token + `","stack":"at f (a.js:1:2) ` + token + `",` +
+		`"count":1,"status":500,"call":"GET /v1/thing","before":["click ` + token + `","POST /v1/nothing/abc 403"],"at":"2026-12-24T10:00:00Z"}]}`
+	full, answer := h.pair(wire.WebFull), h.pair(wire.WebAnswer)
+
+	h.want(h.from(loopHost, "", "", http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.page(full.token, http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.page(answer.token, http.MethodPost, path, body), http.StatusNoContent)
+	h.want(h.send(loopHost, http.MethodPost, path, body, "Origin", loopHost), http.StatusForbidden)
+	h.want(h.from(loopHost, "", "", http.MethodPost, path, body, "Origin", "http://evil.example"), http.StatusForbidden)
+	h.want(h.page("", http.MethodPost, path, body), http.StatusUnauthorized)
+	h.want(h.send(loopHost, http.MethodPost, path, body), http.StatusNotFound)
+	h.want(h.page(full.token, http.MethodPost, path, `{"extra":1}`), http.StatusBadRequest)
+	h.want(h.page(full.token, http.MethodPost, path, `{"tab":"`+strings.Repeat("x", 70_000)+`"}`), http.StatusRequestEntityTooLarge)
+
+	text := log.String()
+	if strings.Contains(text, token) || strings.Count(text, "msg=web") != 3 {
+		t.Fatal(text)
+	}
+	for _, part := range []string{"source=web", `call="GET /v1/thing"`, "POST unknown 403"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("no %s in %s", part, text)
 		}
 	}
 }

@@ -74,6 +74,7 @@ func init() {
 	coverRoutes("worker brief", "GET /v1/workers/{id}/brief")
 
 	internalRoutesFor("the shim keeps a WebSocket here", "GET /v1/connect")
+	internalRoutesFor("a page of the browser reports its own failure", "POST /v1/web-reports")
 	internalRoutesFor("the app pulls the event log page and acks it", "GET /v1/events", "POST /v1/ack")
 	internalRoutesFor("the ingest of the hooks of the agent CLIs (`oversire hook` posts it)", "POST /v1/hooks/{harness}")
 	internalRoutesFor("the daemon resolves the env of a session start", "POST /v1/agent-secrets/resolve")

@@ -25,6 +25,8 @@ var (
 		"question.answer",
 		// press checks that the button answers a question.
 		"POST /v1/notices/{id}/press",
+		// A page tells of its own failure.
+		"POST /v1/web-reports",
 	}
 	// The reads that need full access: they start an AI job, run a program with the secrets of an account,
 	// read the vendors again, or give the clipboard or the screenshots of the user.

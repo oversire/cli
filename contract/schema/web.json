@@ -98,6 +98,45 @@
       },
       "required": ["on"],
       "additionalProperties": false
+    },
+    "WebReport": {
+      "description": "One failure of a page. A call path has no query. The daemon writes the route pattern in place of the path, and it cuts a long text.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "render: a part of a page stopped. error and promise: an error with no catch. call: a 5xx answer. network: no connection. preload: a file of the page did not load.",
+          "enum": ["render", "error", "promise", "call", "network", "preload"]
+        },
+        "part": { "description": "The part of the page that stopped.", "type": "string" },
+        "message": { "type": "string" },
+        "stack": { "type": "string" },
+        "route": { "description": "The route pattern of the page.", "type": "string" },
+        "trace": { "description": "The trace of the action that failed: 32 hex characters.", "type": "string" },
+        "count": { "description": "How many times the same failure came.", "type": "integer", "minimum": 1 },
+        "status": { "description": "The status of a call.", "type": "integer" },
+        "call": { "description": "<METHOD> <path> of a call.", "type": "string" },
+        "before": {
+          "description": "The last steps before the failure, the newest last: go <route>, <METHOD> <path> <status>, event <kind>, state <signal>.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "at": { "$ref": "daemon.json#/$defs/Date" }
+      },
+      "required": ["kind", "message", "count", "at"],
+      "additionalProperties": false
+    },
+    "WebReports": {
+      "description": "The body of POST /v1/web-reports: at most 64 KB and 20 reports. Only a browser sends it.",
+      "type": "object",
+      "properties": {
+        "tab": { "description": "A random id of the tab.", "type": "string" },
+        "build": { "description": "The version of the daemon that gave the page.", "type": "string" },
+        "reports": { "type": "array", "items": { "$ref": "#/$defs/WebReport" }, "maxItems": 20 },
+        "refused": { "description": "The calls that the daemon refused with a 4xx status.", "type": "integer", "minimum": 0 },
+        "dropped": { "description": "The reports over the limit of the tab.", "type": "integer", "minimum": 0 }
+      },
+      "required": ["tab", "reports"],
+      "additionalProperties": false
     }
   }
 }

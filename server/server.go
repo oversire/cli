@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -756,6 +758,38 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	defer s.leave(c)
 	err = s.Stream.Serve(context.Background(), conn, c.stream, func(data []byte) { s.clientState(c, data) })
 	s.Log.Debug("a stream ends", "err", err)
+}
+
+// WebReportRoute takes the failures of the pages. Only a browser calls it.
+func WebReportRoute(book *webstream.ReportBook) Route {
+	return Route{Pattern: "POST /v1/web-reports", Access: Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		c, _ := CallerFrom(r.Context())
+		if !c.IsWeb() {
+			http.NotFound(w, r)
+			return
+		}
+		var in webstream.WebReports
+		err := ReadJSON(r, webstream.MaxReportBody, &in)
+		if err == nil {
+			err = book.Add(r.Context(), cmp.Or(c.DeviceID, "loopback"), in)
+		}
+		switch {
+		case errors.Is(err, webstream.ErrTooMany):
+			WriteError(w, http.StatusTooManyRequests, err.Error())
+		case errors.Is(err, ErrTooLarge):
+			WriteError(w, http.StatusRequestEntityTooLarge, err.Error())
+		case err != nil:
+			WriteError(w, http.StatusBadRequest, err.Error())
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}}
+}
+
+// RoutePattern gives the pattern of the route of a call, or "" when no route matches.
+func (s *Server) RoutePattern(method, path string) string {
+	_, pattern := s.loopMux.Handler(&http.Request{Method: method, Host: "localhost", URL: &url.URL{Path: path}})
+	return pattern
 }
 
 // join adds a socket. False: the access of its caller changed after the check, and the socket is closed.

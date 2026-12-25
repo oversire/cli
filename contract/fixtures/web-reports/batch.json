@@ -1,0 +1,16 @@
+{
+  "tab": "9f2c11ab",
+  "build": "0.3.117",
+  "reports": [
+    {
+      "kind": "error",
+      "message": "TypeError: rows is undefined",
+      "stack": "TypeError: rows is undefined\n    at Queue (index-Cx1.js:12:44)",
+      "route": "settings/machines",
+      "count": 1,
+      "at": "2026-12-25T10:00:00Z"
+    }
+  ],
+  "refused": 1,
+  "dropped": 3
+}
