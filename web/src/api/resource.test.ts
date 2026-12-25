@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { ApiError, get } from './client'
 import { FakeSocket, fakeSocket } from './fakeSocket'
 import { live } from './live'
-import { reloadLive, resource } from './resource'
+import { forget, reloadLive, resource } from './resource'
 
 beforeAll(() => {
   vi.stubGlobal('location', new URL('http://mbp:7690/ui/'))
@@ -41,10 +41,14 @@ it('loads on first use, one at a time plus one queued', async () => {
   calls[1]?.end(2)
   await settle()
   expect([calls.length, r.data.value, r.loading.value]).toEqual([2, 2, false])
+  forget()
+  expect(r.data.value).toBe(2)
   release()
   release()
   give({ t: 'state', state: { sessions: 2 } })
   expect(calls).toHaveLength(2)
+  forget()
+  expect(r.data.value).toBeUndefined()
 })
 
 it('gives the trace of a change to the calls of the load', async () => {

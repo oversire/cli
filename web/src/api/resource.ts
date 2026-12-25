@@ -127,3 +127,8 @@ export function useResource<T>(key: string, load: (signal: AbortSignal) => Promi
 export async function reloadLive(): Promise<void> {
   await Promise.all([...cache.values()].filter((r) => r.inUse()).map((r) => r.reload()))
 }
+
+// Drops the data that no view uses, so the next view loads it again.
+export function forget(): void {
+  for (const r of cache.values()) if (!r.inUse()) r.data.value = undefined
+}

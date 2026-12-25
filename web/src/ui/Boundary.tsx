@@ -1,6 +1,7 @@
 import { Component, type ComponentChildren, createRef } from 'preact'
 import { errorText } from '../api/client'
 import { reporter } from '../api/report'
+import { forget } from '../api/resource'
 import { announce } from './announce'
 import { Button } from './Button'
 import { copy } from './LogView'
@@ -26,7 +27,8 @@ export class Boundary extends Component<Props, State> {
   private around: Around | undefined
 
   override componentDidCatch(error: unknown): void {
-    this.focused = document.activeElement // before the card takes the place of the part
+    // Before the card takes the place of the part. After a retry, the button is gone.
+    if (!this.around) this.focused = document.activeElement
     this.around = undefined
     reporter.report('render', error, { part: this.props.part })
     announce(`A part of the page stopped: ${this.props.part}`)
@@ -50,6 +52,8 @@ export class Boundary extends Component<Props, State> {
     const parent = outer?.parentElement
     if (outer && parent)
       this.around = { parent, before: outer.previousElementSibling, after: outer.nextElementSibling }
+    this.focused = document.activeElement
+    forget() // the old data can be the cause
     this.setState({ failed: false, error: undefined })
   }
 
@@ -58,14 +62,15 @@ export class Boundary extends Component<Props, State> {
     const at = this.around
     this.around = undefined
     if (!at) return
+    let first: Element | null = null
     let el = at.before ? at.before.nextElementSibling : at.parent.firstElementChild
-    for (; el && el !== at.after; el = el.nextElementSibling) {
-      const first = el.matches(FIRST) ? el : el.querySelector(FIRST)
-      if (!(first instanceof HTMLElement)) continue
-      if (/^H\d$/.test(first.tagName)) first.tabIndex = -1
-      first.focus()
-      return
-    }
+    for (; el && el !== at.after && !first; el = el.nextElementSibling)
+      first = el.matches(FIRST) ? el : el.querySelector(FIRST)
+    // A part that still loads has none: the element around it keeps the place.
+    first ??= at.parent
+    if (!(first instanceof HTMLElement)) return
+    if (first === at.parent || /^H\d$/.test(first.tagName)) first.tabIndex = -1
+    first.focus()
   }
 
   private async copyReport(): Promise<void> {
