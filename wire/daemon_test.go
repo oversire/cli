@@ -36,6 +36,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[QuestionView](t, "question-view")
 	roundTrip[MachineSessions](t, "machine-sessions")
 	roundTrip[QuestionRow](t, "question-row")
+	roundTrip[SessionSummary](t, "session-summary")
 	roundTrip[DaemonAnswerResult](t, "daemon-answer-result")
 	roundTrip[DaemonInfo](t, "daemon-info")
 	roundTrip[OpenRouteFrame](t, "open-route-frame")

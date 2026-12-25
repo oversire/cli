@@ -994,6 +994,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciWatches.Reader = ciRead
 	srv.Handle(ciWatches.Routes(ciFwd)...)
 	srv.Handle(asker.Routes()...)
+	summaries := ask.NewSummaries(ask.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
+		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
+		Item: func(s wire.DaemonSession) (string, string) {
+			key := keyOf(s)
+			it, err := board.Item(key)
+			if err != nil {
+				return key, ""
+			}
+			return key, it.Item.Title
+		}})
+	acts.Add(summaries.Actions()...)
+	srv.Handle(summaries.Routes()...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log

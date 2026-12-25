@@ -496,6 +496,14 @@ export type SessionRow = {
   workspace?: string
 }
 
+export type SessionSummary = {
+  at: Date
+  decisions: string[]
+  done: string[]
+  files: string[]
+  questions: string[]
+}
+
 export type SessionView = "chat" | "terminal"
 
 export type StateOwner = {

@@ -41,6 +41,9 @@ const sessionUsage = `usage:
   oversire session history KEY [--json]
   oversire session tail KEY [--lines N]
   oversire session result approve|ask|hold|blocked|snooze KEY
+  oversire session stop <id|KEY> [--machine M]
+  oversire session summary <id|KEY> [--new] [--machine M]
+  oversire session about <id|KEY> "<question>" [--machine M]
   oversire session refresh KEY... | --all
   oversire session keep-going <id|KEY> [on|off] [--machine M] [--json]
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--machine M] [--json]
@@ -57,6 +60,9 @@ session of each item that is not done.
 plan starts one Plan session for many items of one project, in the given order (1 to 20 keys). Only a human runs it.
 keep-going turns Keep going on or off for one session. With no on or off, it prints the state and the counts.
 resume resumes a limited session now, or plans a resume at a time.
+stop stops the agent of a session. The worktree and the turns stay. Only a human runs it.
+summary shows the AI summary of a session, and --new writes a new one. about answers a question from the transcript.
+Both use the AI engine of the machine of the session.
 account records the Claude account of a session that no OverSire launch recorded, or shows it. The name is the
 part after claude:, for example btd.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
@@ -215,11 +221,76 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionResume(ctx, args[1:])
 	case "account":
 		return c.sessionAccount(ctx, args[1:])
+	case "stop", "summary", "about":
+		return c.sessionAct(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown session command %q\n%s", args[0], sessionUsage)}
 }
 
 const machineFlagHelp = "the machine of the session; the default is this machine"
+
+// sessionAct runs an action on one session of this machine or of another machine of the group.
+func (c *cli) sessionAct(ctx context.Context, sub string, args []string) error {
+	f := c.newAppFlags("session " + sub)
+	machine := f.fs.String("machine", "", machineFlagHelp)
+	var fresh *bool
+	if sub == "summary" {
+		fresh = f.fs.Bool("new", false, "write a new summary")
+	}
+	pos, err := f.parse(args)
+	if err != nil {
+		return sessionUsageErr(err)
+	}
+	want := 1
+	if sub == "about" {
+		want = 2
+	}
+	if len(pos) != want {
+		return sessionUsageErr(nil)
+	}
+	s, err := c.sessionClient()
+	if err != nil {
+		return err
+	}
+	x, q, err := s.at(ctx, pos[0], *machine, c.machine())
+	if err != nil {
+		return err
+	}
+	in := map[string]any{"id": x.ID}
+	if m := q.Get("machine"); m != "" {
+		in["machine"] = m
+	}
+	switch {
+	case sub == "stop":
+		return c.runApp(ctx, f, "session.stop", in, nil)
+	case sub == "about":
+		in["question"] = pos[1]
+		return c.runApp(ctx, f, "session.about", in, nil)
+	case *fresh:
+		return c.runApp(ctx, f, "session.summarize", in, c.printSummary)
+	}
+	return c.runApp(ctx, f, "session.summary", in, c.printSummary)
+}
+
+// printSummary prints the AI summary of a session. A session with no summary has no data.
+func (c *cli) printSummary(data json.RawMessage) error {
+	var s wire.SessionSummary
+	if len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return fmt.Errorf("The app answer is not valid: %w", err)
+	}
+	for _, part := range []struct {
+		title string
+		list  []string
+	}{{"Done", s.Done}, {"Files", s.Files}, {"Decisions", s.Decisions}, {"Open questions", s.Questions}} {
+		if len(part.list) > 0 {
+			fmt.Fprintf(c.out, "%s:\n- %s\n", part.title, strings.Join(part.list, "\n- "))
+		}
+	}
+	return nil
+}
 
 // sessionFlags makes a flag set that prints nothing; a parse error is a usage error.
 func sessionFlags(name string) *flag.FlagSet {
@@ -1003,5 +1074,10 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
                                                        turn Keep going on or off for a session, or show its counts
   oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--machine M] [--json]
                                                        resume a limited session now, or plan a resume at a time
+  oversire session stop <id|KEY> [--machine M]         stop the agent of a session (a human only)
+  oversire session summary <id|KEY> [--new] [--machine M]
+                                                       show the AI summary of a session (--new: write a new one)
+  oversire session about <id|KEY> "<question>" [--machine M]
+                                                       answer a question from the transcript of a session
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
 `

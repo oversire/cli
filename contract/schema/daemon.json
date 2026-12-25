@@ -168,6 +168,19 @@
       "required": ["machine", "id", "local", "agent", "runtime", "state", "since"],
       "additionalProperties": false
     },
+    "SessionSummary": {
+      "description": "The AI summary of a session: GET and POST /v1/sessions/{id}/summary. The machine of the session keeps it.",
+      "type": "object",
+      "properties": {
+        "done": { "type": "array", "items": { "type": "string" } },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "decisions": { "type": "array", "items": { "type": "string" } },
+        "questions": { "type": "array", "items": { "type": "string" } },
+        "at": { "description": "The time of the summary.", "$ref": "#/$defs/Date" }
+      },
+      "required": ["done", "files", "decisions", "questions", "at"],
+      "additionalProperties": false
+    },
     "OfflineMachine": {
       "description": "A machine of the group that did not answer.",
       "type": "object",

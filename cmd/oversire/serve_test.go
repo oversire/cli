@@ -121,7 +121,8 @@ func TestServeFeatures(t *testing.T) {
 	}
 	// OVERSIRE-1312: these routes take ?machine=<member> to another machine of the group.
 	for _, route := range []string{"GET /v1/sessions/s1/turns", "POST /v1/sessions/s1/handover", "POST /v1/sessions/s1/resume",
-		"PUT /v1/sessions/s1/keep-going", "POST /v1/questions/q1/hold", "GET /v1/questions/q1/given", "POST /v1/runtimes/orca/retry"} {
+		"PUT /v1/sessions/s1/keep-going", "GET /v1/sessions/s1/summary",
+		"POST /v1/sessions/s1/summary", "POST /v1/sessions/s1/about", "POST /v1/questions/q1/hold", "GET /v1/questions/q1/given", "POST /v1/runtimes/orca/retry"} {
 		method, path, _ := strings.Cut(route, " ")
 		req, err := http.NewRequest(method, base+path+"?machine=nope", strings.NewReader("{}"))
 		if err != nil {

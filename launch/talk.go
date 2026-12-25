@@ -254,6 +254,9 @@ func (d *Desk) talk() []action.Spec {
 		{ID: "session.send", Title: "Send to session", Kind: action.Outward, Command: "session send", HumanOnly: true, Run: d.send,
 			Help: "Types the text into the agent terminal of the item and presses Return.",
 			Args: []action.Arg{key, need("text", "The text.")}},
+		{ID: "session.stop", Title: "Stop session", Kind: action.Change, Command: "session stop", HumanOnly: true, Run: d.stop,
+			Help: "Stops the agent of a session. The worktree and the turns stay.",
+			Args: []action.Arg{need("id", "The session id from session.list."), arg("machine", "The machine of the session. Default: this machine.")}},
 		{ID: "session.history", Title: "Session history", Kind: action.Read, Command: "session history", Run: d.history,
 			Help: "Reads the turns of the agent session of the item: the first prompt, earlier turns and the last turn.",
 			Args: []action.Arg{key}},
@@ -303,6 +306,33 @@ func (d *Desk) send(ctx context.Context, c action.Call) (action.Answer, error) {
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: "Sent to the session of " + strings.ToUpper(strings.TrimSpace(in.Key)) + "."}, nil
+}
+
+func (d *Desk) stop(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ ID, Machine string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	name := cmp.Or(in.Machine, d.o.Group.Self().Machine)
+	m, ok := d.member(name)
+	if !ok {
+		return action.Answer{}, action.NotAllowed("%s is not in the group.", name)
+	}
+	list, err := d.sessionsOf(ctx, m.Machine)
+	if err != nil {
+		return action.Answer{}, errors.New(d.offline(m.Machine, m.LastSeen))
+	}
+	i := slices.IndexFunc(list, func(s wire.DaemonSession) bool { return s.ID == in.ID })
+	switch {
+	case i < 0:
+		return action.Answer{}, action.NotAllowed("No session with this id on %s.", m.Machine)
+	case !ticket.Live(list[i]):
+		return action.Answer{}, action.NotAllowed("The session ended already.")
+	}
+	if _, err := d.Order(ctx, m.Machine, wire.StopPayload{Session: list[i].Ref()}, sendWait); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "The session stops."}, nil
 }
 
 func (d *Desk) history(ctx context.Context, c action.Call) (action.Answer, error) {

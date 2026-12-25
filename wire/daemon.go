@@ -237,6 +237,15 @@ type SessionRow struct {
 	Limit     *SessionLimit `json:"limit,omitempty"`
 }
 
+// SessionSummary is the AI summary of a session, as the machine of the session keeps it.
+type SessionSummary struct {
+	Done      []string  `json:"done"`
+	Files     []string  `json:"files"`
+	Decisions []string  `json:"decisions"`
+	Questions []string  `json:"questions"`
+	At        time.Time `json:"at"`
+}
+
 // OfflineMachine is a machine of the group that did not answer.
 type OfflineMachine struct {
 	Machine  string     `json:"machine"`
