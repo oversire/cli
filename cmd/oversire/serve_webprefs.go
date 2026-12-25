@@ -49,6 +49,7 @@ type webPrefs struct {
 	hooks    *hooks.Installer
 	ai       *ai.Client
 	forward  forwarder
+	backup   func() string // the fault of the backup, or ""
 }
 
 // forwarder sends a route of a member to the home (ci.Forward).
@@ -102,6 +103,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 			return "The AI engine is not ready: " + why
 		}),
 		problems.Members(self, isHome, d.store.Members, time.Now),
+		problems.Backup(self, d.backup),
 	)
 	d.srv.Handle(set.Routes()...)
 

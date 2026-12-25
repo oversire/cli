@@ -24,8 +24,8 @@ const (
 	// ProbeTimeout is the time limit of one whoami probe, in Discover and before a dial of an address that is not in the roster.
 	ProbeTimeout = time.Second
 	// copyTimeout is the time limit of the order to a member to copy the stores of the old home. The member copies the
-	// whole home store before it answers.
-	copyTimeout = 2 * time.Minute
+	// whole home store, the tickets and their files before it answers.
+	copyTimeout = 10 * time.Minute
 	// recoverSilence is the time that the old home must be silent before a member recovers the home.
 	recoverSilence = 15 * time.Minute
 	// probeHomeTimeout is the time limit of all the probes of the old home in a recovery.
@@ -46,6 +46,7 @@ type Syncer struct {
 	every    time.Duration
 	pokes    chan poke
 	takers   []HomeTaker
+	required RequiredTaker // nil: none
 	follower Follower
 	goos     string // empty: this machine
 
@@ -397,6 +398,22 @@ func (s *Syncer) WithHomeTaker(t HomeTaker) *Syncer {
 	return s
 }
 
+// RequiredTaker copies data that has no other copy. A move of the home stops without it, also in a group with a
+// cloud.
+type RequiredTaker interface {
+	HomeTaker
+	// Feature gives the daemon feature that a new home needs for the data of this machine, or "" when there is none.
+	Feature(ctx context.Context) (string, error)
+	// Release ends what a copy from this machine stopped, after a move that failed.
+	Release()
+}
+
+// WithRequiredTaker adds the taker that runs first.
+func (s *Syncer) WithRequiredTaker(t RequiredTaker) *Syncer {
+	s.required = t
+	return s
+}
+
 // homeMove is the answer of POST /v1/group/home and POST /v1/group/take-home.
 type homeMove struct {
 	OK      bool `json:"ok"`
@@ -404,19 +421,27 @@ type homeMove struct {
 	Offline bool `json:"offline,omitempty"`
 }
 
-// takeHome runs the takers when machine is this machine, the group has no cloud, and the old home is another member.
+// takeHome runs the takers when machine is this machine and the old home is another member. With a cloud only the
+// required taker runs. When the old home does not answer the required taker, the move stops, unless force is true.
 // A Windows machine refuses before the copy.
-func (s *Syncer) takeHome(ctx context.Context, machine string) (homeMove, error) {
+func (s *Syncer) takeHome(ctx context.Context, machine string, force bool) (homeMove, error) {
 	if s.windows() {
 		return homeMove{}, server.Refuse(server.Conflict, "%s", wire.NoWindowsHome)
 	}
 	out := homeMove{OK: true}
 	g, found := s.store.Snapshot()
-	if len(s.takers) == 0 || !found || g.Cloud != nil || machine != s.store.Self().Machine || g.Home == machine {
+	if !found || machine != s.store.Self().Machine || g.Home == machine {
 		return out, nil
 	}
+	var takers []HomeTaker
+	if s.required != nil {
+		takers = append(takers, s.required)
+	}
+	if g.Cloud == nil {
+		takers = append(takers, s.takers...)
+	}
 	old, isMember := s.member(g.Home)
-	if !isMember {
+	if !isMember || len(takers) == 0 {
 		return out, nil
 	}
 	base := memberURL(old.Addrs, old.Host, old.Port)
@@ -427,10 +452,13 @@ func (s *Syncer) takeHome(ctx context.Context, machine string) (homeMove, error)
 	if t := s.store.Tokens(); len(t) > 0 {
 		token = t[0]
 	}
-	for _, t := range s.takers {
+	for i, t := range takers {
 		n, offline, err := t.TakeHome(ctx, base, token)
 		if err != nil {
 			return out, fmt.Errorf("group: copy the state of %s: %w", old.Machine, err)
+		}
+		if offline && i == 0 && s.required != nil && !force {
+			return out, server.Refuse(server.Conflict, "%s does not answer, and its tickets are only there. Wait for it, or use --force if %s is lost and restore a backup.", old.Machine, old.Machine)
 		}
 		out.Records += n
 		out.Offline = out.Offline || offline
@@ -454,13 +482,23 @@ func (s *Syncer) orderTakeHome(ctx context.Context, machine string) (homeMove, e
 		cands[i].verify = true
 	}
 	old := fmt.Errorf("%s runs an old oversire. Update it, then make it the home.", machine)
+	need := []string{wire.FeatureActions}
+	if s.required != nil {
+		feature, err := s.required.Feature(ctx)
+		if err != nil {
+			return homeMove{}, err
+		}
+		if feature != "" {
+			need = append(need, feature)
+		}
+	}
 	base, code, err := s.reach(ctx, m, cands, func(base string) (int, error) {
 		// The copy of an older daemon refuses the newest collections, and one refused op stops it.
 		var info wire.DaemonInfo
 		if c, err := s.peers.do(ctx, http.MethodGet, base+"/v1/whoami", "", nil, &info); err != nil {
 			return c, err
 		}
-		if !slices.Contains(info.Features, wire.FeatureActions) {
+		if slices.ContainsFunc(need, func(f string) bool { return !slices.Contains(info.Features, f) }) {
 			return http.StatusOK, old
 		}
 		refused := 0
@@ -514,6 +552,9 @@ func (s *Syncer) moveHome(w http.ResponseWriter, r *http.Request) {
 	if _, other := s.member(in.Machine); other {
 		var err error
 		if out, err = s.orderTakeHome(r.Context(), in.Machine); err != nil {
+			if s.required != nil {
+				s.required.Release()
+			}
 			server.WriteError(w, http.StatusBadGateway, err.Error())
 			return
 		}
@@ -629,8 +670,12 @@ func (s *Syncer) recoverHome(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), recoverTimeout)
 	defer cancel()
-	move, err := s.takeHome(ctx, self)
-	if err != nil {
+	move, err := s.takeHome(ctx, self, in.Force)
+	switch {
+	case server.Conflict.Of(err):
+		refuse(err.Error())
+		return
+	case err != nil:
 		server.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -861,7 +906,7 @@ func (s *Syncer) Routes() []server.Route {
 				server.WriteError(w, http.StatusForbidden, errHomeDaemon.Error())
 				return
 			}
-			out, err := s.takeHome(r.Context(), s.store.Self().Machine)
+			out, err := s.takeHome(r.Context(), s.store.Self().Machine, false)
 			switch {
 			case server.Conflict.Of(err):
 				server.Fail(w, err)

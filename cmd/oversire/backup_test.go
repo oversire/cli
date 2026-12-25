@@ -1,0 +1,100 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/internal/tracker"
+	"github.com/oversire/cli/settings"
+)
+
+func init() {
+	internalRoute("GET /v1/tickets/export", "a new home copies the tickets of the old home")
+	internalRoute("GET /v1/tickets/files/{sha}", "a new home copies the files of the tickets of the old home")
+}
+
+// The commands copy a real ticket store, and restore puts the copy back.
+func TestBackupCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	book, err := settings.Open(settings.Options{Path: c.paths.Settings(), Machine: "mbp", Rows: noRows{}, Log: c.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	dbs, err := openDataFiles(t.Context(), data, c.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbs.close() })
+	write := func(ops ...tracker.Op) []tracker.Result {
+		t.Helper()
+		res, err := dbs.tickets.Apply(t.Context(), tracker.Batch{Ops: ops})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	project := write(tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "ABC", Name: "ABC"}})[0].ID
+	item := tracker.CreateItem{Project: project, ItemDraft: tracker.ItemDraft{Title: "one"}}
+	write(item)
+	backups := c.openBackup(data, "mbp", dbs.core, book.Now)
+	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
+	acts.Add(book.Actions()...)
+	acts.Add(backupActions(backups)...)
+	appDaemon(t, c, acts.Routes()...)
+	cfg, _, err := c.paths.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = data
+	if err := c.paths.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	folder, name := t.TempDir(), ""
+	run := func(args, want string) {
+		t.Helper()
+		out.Reset()
+		got := ""
+		if err := c.dispatch(context.Background(), append([]string{"backup"}, strings.Fields(args)...)); err != nil {
+			got = err.Error()
+		}
+		if got += out.String(); !strings.Contains(got, want) {
+			t.Fatalf("%s: %q, want %q", args, got, want)
+		}
+	}
+	const agent = " --harness claude --session s1"
+	run("folder", "No backup folder is set.")
+	run("now", "no folder is set.")
+	run("folder "+folder+agent, "An agent cannot change the backup settings.")
+	run("folder relative", "The value of Backup is not valid.")
+	run("folder "+folder, "Backup settings saved on mbp.")
+	run("folder", folder)
+	run("now", "Backup made: ")
+	list, err := backups.List(t.Context())
+	if err != nil || len(list) != 1 || list[0].Counts["items"] != 1 || list[0].Counts["projects"] != 1 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	name = list[0].Name
+	run("ls", name)
+	run("check", "The backup is good: "+name)
+	run("check 2000-01-01T00-00-00", "there is no copy with this name")
+
+	write(item)
+	run("restore "+name+agent, "An agent cannot run oversire backup restore.")
+	run("restore "+name, "the daemon runs.")
+	if err := dbs.close(); err != nil {
+		t.Fatal(err)
+	}
+	run("restore "+name, "Restored "+name+", 1 items")
+	if !strings.Contains(out.String(), filepath.Join(data, "core.db.before-")) {
+		t.Errorf("output %q", out.String())
+	}
+	after, err := tracker.CountFile(t.Context(), filepath.Join(data, "core.db"))
+	if err != nil || after["items"] != 1 {
+		t.Errorf("%v %v", after, err)
+	}
+}

@@ -188,6 +188,9 @@ func TestSameKeyOtherAccount(t *testing.T) {
 		t.Errorf("ABC-1 = %q, %v", it.ID, err)
 	}
 	f.refused(tracker.ErrNotFound, edit("li", tracker.ItemPatch{Title: ptr("x")}))
+	if raw, _, counts := f.export(); strings.Contains(raw, "linked") || counts["items"] != 1 || counts["projects"] != 1 {
+		t.Errorf("export = %v %s", counts, raw)
+	}
 }
 
 func TestInternalImports(t *testing.T) {

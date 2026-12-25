@@ -64,6 +64,7 @@ import (
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/questions"
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/review"
@@ -391,6 +392,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(mirrors)
 	prefs := c.openSettings(cfg.Machine(), capt, mirrors, keeper)
 	syncer.WithHomeTaker(prefs.book)
+	tickets := oversire.NewHome(dbs.tickets)
+	syncer.WithRequiredTaker(tickets)
+	backups := c.openBackup(data, cfg.Machine(), dbs.core, prefs.book.Now)
+	prefs.book.Watch(func(changed []settings.Section) {
+		if slices.Contains(changed, settings.Backup) && isHome() {
+			go func() {
+				if err := backups.Daily(ctx); err != nil {
+					c.log.Warn("backup", "err", err)
+				}
+			}()
+		}
+	})
 	ciBook, err := ci.Open(filepath.Join(data, "ci.db"), time.Now)
 	if err != nil {
 		return nil, err
@@ -431,7 +444,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, wire.FeatureActions}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, wire.FeatureActions, wire.FeatureTickets}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -467,6 +480,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	https := websession.NewHTTPS(c.paths, tailnet, srv, serveCfg.ListenPort(), c.log)
 	srv.Handle(browsers.Routes(srv, https)...)
 	srv.Handle(storeRoutes.Routes()...)
+	for pattern, handle := range tickets.Routes() {
+		srv.Handle(server.Route{Pattern: pattern, Access: server.Member, Handle: fromDaemon(handle)})
+	}
 	srv.Handle(bindings.Routes()...)
 	srv.Handle(secretHome.Routes()...)
 	srv.Handle(accRoutes.Routes()...)
@@ -499,6 +515,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log, Human: capt.Human()})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	acts.Add(prefs.book.Actions()...)
+	acts.Add(backupActions(backups)...)
 	srv.Handle(acts.Routes()...)
 	srv.Handle(prefs.book.Routes()...)
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
@@ -1195,7 +1212,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, dbs.run,
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run, queued.Run}
+		paceBook.Run, handover.Run, keeper.Run, queued.Run, backupJob(backups, dbs, isHome)}
 	if serveCfg.UseTailscale() {
 		tasks = append(tasks, https.Run)
 	}
@@ -1212,7 +1229,17 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	prefTasks, problemSet := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, signals: pageSignals, store: store, syncer: syncer,
 		home: prefs, catalog: cat, accounts: vendorAccounts, desk: desk, poller: poller, cloud: cloudHints, sync: stateSync,
-		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})
+		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd,
+		backup: func() string {
+			if !isHome() {
+				return ""
+			}
+			items, err := dbs.tickets.HasItems(ctx)
+			if err != nil {
+				c.log.Warn("backup: the items", "err", err)
+			}
+			return backups.Status().Problem(time.Now(), items)
+		}})
 	tasks = append(tasks, prefTasks...)
 	tasks = append(tasks, noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
 		settings: prefs.book.Now, problems: problemSet, state: keeper.State, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,

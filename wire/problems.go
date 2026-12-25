@@ -5,7 +5,7 @@ import "time"
 // Problem is one thing that does not work now (problem.json Problem). It closes when the state is good again.
 type Problem struct {
 	ID      string    `json:"id"`
-	Area    string    `json:"area"` // vendors, poll, cloud, alerts, update, hooks, ai or machines. Open set.
+	Area    string    `json:"area"` // vendors, poll, cloud, alerts, update, hooks, ai, backup or machines. Open set.
 	Host    string    `json:"host"` // the machine of the problem
 	Subject string    `json:"subject"`
 	Message string    `json:"message"`
