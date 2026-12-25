@@ -24,6 +24,7 @@ import { TextArea } from '../../ui/TextArea'
 import { toast } from '../../ui/toast'
 import { act, questionList, read, sessionList, useData, useNow, usePoll } from './api'
 import { Chat } from './Chat'
+import { copyText } from './copy'
 import { delayed } from './delayed'
 import { age, handoff, isOpen, markOf, openQuestion, sessionPath, who } from './model'
 import { answerSoon, KeepGoing, undo } from './Question'
@@ -77,14 +78,8 @@ async function stop(row: SessionRow): Promise<void> {
   if (yes) await run(() => act('session.stop', { id: row.id, machine: row.machine }))
 }
 
-async function copy(text: string): Promise<void> {
-  // A plain HTTP page has no clipboard API.
-  const area = document.createElement('textarea')
-  area.value = text
-  document.body.append(area)
-  area.select()
-  const done = document.execCommand('copy')
-  area.remove()
+function copy(text: string): void {
+  const done = copyText(text)
   toast({ title: done ? 'The hand-off note is on the clipboard.' : 'This browser did not copy the note.' })
 }
 
@@ -104,7 +99,7 @@ function moreItems(row: SessionRow, write: boolean, live: boolean): MenuItem[] {
   items.push({
     label: 'Copy hand-off',
     icon: 'copy',
-    run: () => void copy(handoff(row, summaryOf(row).data.value ?? undefined)),
+    run: () => copy(handoff(row, summaryOf(row).data.value ?? undefined)),
   })
   if (write) {
     items.push({ label: 'Summarize', run: () => void summarize(row) })

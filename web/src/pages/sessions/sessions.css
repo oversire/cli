@@ -108,3 +108,27 @@
   padding: 0;
   border: 0;
 }
+
+.sq-term {
+  box-sizing: border-box;
+  height: 60vh;
+  min-height: 240px;
+  padding: 8px;
+  overflow: auto;
+  color: var(--ink);
+  background: light-dark(#f7f8f9, #0c0d0f);
+  border-radius: 10px;
+}
+.sq-keys {
+  display: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 759px) {
+  .sq-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
