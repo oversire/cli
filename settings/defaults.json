@@ -235,5 +235,9 @@
     "repoColors": {},
     "repos": []
   },
-  "sessions": {}
+  "sessions": {},
+  "snap": {
+    "keepDays": 30,
+    "sendMode": "agent"
+  }
 }

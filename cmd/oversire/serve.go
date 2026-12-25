@@ -76,6 +76,7 @@ import (
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/snap"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/term"
 	"github.com/oversire/cli/testmap"
@@ -613,6 +614,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
+	srv.Handle(snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: board, Settings: prefs.book,
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now}).Routes(ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
 		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))

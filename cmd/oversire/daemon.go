@@ -173,6 +173,24 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 	return nil
 }
 
+// raw sends a body of the type typ as it is, and gives at most 64 MB of the answer. An empty typ is JSON.
+func (d daemonClient) raw(ctx context.Context, method, path, typ string, body []byte) ([]byte, error) {
+	d.contentType = typ
+	resp, err := d.do(ctx, method, path, body)
+	if err != nil {
+		return nil, d.noAnswer()
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, d.statusError(resp, data)
+	}
+	return data, nil
+}
+
 // statusError makes the error of an answer that is not 2xx: the JSON error of the daemon, else
 // its status and its body. A paired CLI names the fix of a 401 and of a plain 404.
 func (d daemonClient) statusError(resp *http.Response, data []byte) *daemonError {

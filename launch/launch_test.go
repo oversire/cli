@@ -207,6 +207,7 @@ type rig struct {
 	docs             *docs.Book
 	read             poll.TrackerRead // the loaded project
 	files            string           // the folder of the uploaded files
+	desk             *launch.Desk
 }
 
 var fake = provider.Project{Identifier: "FAKE", Title: "Fake project",
@@ -292,6 +293,7 @@ func newRig(t *testing.T) *rig {
 			}
 			return wire.Runbook{ID: "plan", Steps: []wire.RunbookStep{{ID: "plan", Agent: "claude"}}}, nil
 		}})
+	r.desk = desk
 	r.acts.Add(desk.Actions()...)
 	r.acts.Add(work.NewIntakeWrites(board, binder).Actions()...)
 	r.acts.Add(work.NewItemWrites(board, work.NewRelations(board, filepath.Join(dir, "relations.json"))).Actions()...)

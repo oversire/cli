@@ -206,6 +206,22 @@ func (b *Book) Run(ctx context.Context, id string, c Call) (Answer, error) {
 	return s.Run(ctx, c)
 }
 
+// Invoke runs the action id for who from Go code, with args as its arguments, and reads its data into out.
+func (b *Book) Invoke(ctx context.Context, who server.Who, id string, args map[string]any, out any) error {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	a, err := b.Run(ctx, id, Call{Who: who, Door: DoorCLI, Args: raw})
+	if err != nil {
+		return err
+	}
+	if raw, err = json.Marshal(a.Data); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
 // Take answers an app call (appcall.LocalCaller).
 func (b *Book) Take(ctx context.Context, c wire.AppCall) (wire.AppCallResult, bool, error) {
 	call := Call{Who: server.Who{Type: wire.ActorHuman, Via: "cli", Machine: b.o.Machine}, Door: DoorCLI, Args: c.Args}

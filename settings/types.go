@@ -19,6 +19,7 @@ type Settings struct {
 	AIJobs   AIJobsSettings
 	Sessions SessionsSettings
 	Engine   EngineSettings
+	Snap     SnapSettings
 }
 
 type ReposSettings struct {
@@ -68,6 +69,14 @@ type RuntimeSettings struct {
 	// The first message of a new session with an intake item, and of one with files and no item.
 	SessionIntakePrompt string `json:"sessionIntakePrompt"`
 	SessionFilesPrompt  string `json:"sessionFilesPrompt"`
+	// The first message of a session on the screenshots of a snap basket.
+	SnapPrompt string `json:"snapPrompt"`
+}
+
+// SnapSettings is the Snap basket.
+type SnapSettings struct {
+	KeepDays int             `json:"keepDays"` // days that a sent basket stays: 7, 30 or 90
+	SendMode wire.SnapTarget `json:"sendMode"` // the target of a send with none: intake or agent
 }
 
 type AgentsSettings struct {

@@ -1,0 +1,25 @@
+{
+  "id": "2026-12-25-101500-acme",
+  "project": "ACME",
+  "why": "window",
+  "revision": 3,
+  "state": "open",
+  "createdAt": "2026-12-25T10:15:00Z",
+  "shots": [
+    {
+      "id": "a1b2c3d4",
+      "kind": "window",
+      "app": "Safari",
+      "title": "Acme board",
+      "guess": "ACME",
+      "width": 1440,
+      "height": 900,
+      "crop": { "x": 0, "y": 0, "w": 720, "h": 450 },
+      "note": "The counts are wrong.",
+      "marks": [{ "rect": { "x": 40, "y": 30, "w": 200, "h": 80 }, "note": "This total" }],
+      "addedAt": "2026-12-25T10:15:00Z"
+    }
+  ],
+  "title": "Snap basket · 1 shot · The counts are wrong.",
+  "text": "Snap basket · 1 shot. Marks are boxes in pixels of the attached PNG, from the top-left corner.\n"
+}

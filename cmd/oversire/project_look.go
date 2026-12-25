@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -142,32 +141,19 @@ func (c *cli) projectIcon(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if d.contentType = http.DetectContentType([]byte(raw)); d.contentType != "image/png" && d.contentType != "image/jpeg" {
+		typ := http.DetectContentType([]byte(raw))
+		if typ != "image/png" && typ != "image/jpeg" {
 			return f.usage(projectUsage, errors.New("give a PNG or a JPEG file"))
 		}
-		resp, err := d.do(ctx, http.MethodPut, path, []byte(raw))
-		if err != nil {
-			return d.noAnswer()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-			return d.statusError(resp, data)
+		if _, err := d.raw(ctx, http.MethodPut, path, typ, []byte(raw)); err != nil {
+			return err
 		}
 		fmt.Fprintf(c.out, "%s uses the uploaded image when its icon is auto or upload.\n", p)
 		return nil
 	}
-	resp, err := d.do(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		return d.noAnswer()
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	data, err := d.raw(ctx, http.MethodGet, path, "", nil)
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode/100 != 2 {
-		return d.statusError(resp, data)
 	}
 	if err := os.WriteFile(*out, data, 0o644); err != nil {
 		return err

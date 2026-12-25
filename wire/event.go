@@ -230,6 +230,8 @@ const (
 	KindVendorCall                = "vendor.call"
 	KindVendorInstalled           = "vendor.installed"
 	KindVendorRemoved             = "vendor.removed"
+	KindSnapAdded                 = "snap.added"
+	KindSnapSent                  = "snap.sent"
 )
 
 // The agent and account kinds. Contract: event-kinds.json. The app writes agent.changed from its own edits too.

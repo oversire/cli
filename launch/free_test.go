@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -212,5 +214,29 @@ func TestSessionOptions(t *testing.T) {
 	machines := []wire.SessionMachine{{ID: "gone", Name: "gone"}, {ID: "mbp", Name: "mbp", Online: true}, {ID: "mini", Name: "mini", Online: true}}
 	if !slices.Equal(got.Machines, machines) || !slices.Contains(got.Agents, "codex") || !slices.Contains(got.Agents, "reviewer") {
 		t.Fatalf("%+v %v", got.Machines, got.Agents)
+	}
+}
+
+// The session of a snap basket: the checks come before its item exists.
+func TestInCheckout(t *testing.T) {
+	r := newRig(t)
+	r.runtimeSettings()
+	if _, err := r.desk.InCheckout(t.Context(), docs.ProjectSnapshot{TrackerRead: poll.TrackerRead{Summary: provider.Project{Identifier: "WEB"}}}, "A basket"); err == nil ||
+		err.Error() != "Set the folder of WEB in the project settings." {
+		t.Fatal(err)
+	}
+	start, err := r.desk.InCheckout(t.Context(), docs.ProjectSnapshot{TrackerRead: r.read}, "A basket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start(t.Context(), "FAKE-9", "Look"); err != nil {
+		t.Fatal(err)
+	}
+	want := free("", "Look", func(p *wire.LaunchRequest) { p.Title, p.Command = "snap-FAKE-9", "claude -n snap-fake" })
+	if len(r.self.starts) != 1 || !reflect.DeepEqual(r.self.starts[0], want) {
+		t.Errorf("starts: %+v", r.self.starts)
+	}
+	if _, ok := r.desk.Linked("FAKE-9"); !ok {
+		t.Error("the item has no link")
 	}
 }

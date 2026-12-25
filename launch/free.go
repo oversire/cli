@@ -5,7 +5,6 @@ package launch
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -16,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -97,7 +97,7 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 	prompt := text
 	switch {
 	case n.Intake:
-		if err := d.run(ctx, who, "intake.create", map[string]any{"project": key, "title": cmp.Or(strings.TrimSpace(n.Title), title),
+		if err := d.o.Acts.Invoke(ctx, who, "intake.create", map[string]any{"project": key, "title": cmp.Or(strings.TrimSpace(n.Title), title),
 			"body": text}, &item); err != nil {
 			return none, err
 		}
@@ -138,6 +138,37 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 	return s, nil
 }
 
+// InCheckout makes each check of a session in the checkout of p, and gives its start, so that a caller can make the
+// item of the session between the two. The start links the session to the item key.
+func (d *Desk) InCheckout(ctx context.Context, p docs.ProjectSnapshot, title string) (
+	func(ctx context.Context, key, prompt string) (Started, error), error) {
+	set, id := d.o.Settings.Now(), p.Summary.Identifier
+	folder := savedRoot(set, p)
+	if folder == "" {
+		return nil, action.NotAllowed("Set the folder of %s in the project settings.", id)
+	}
+	project := set.Project(id)
+	agent, err := d.Agent(cmp.Or(project.Agent, set.Projects.Runtime.Agent), p,
+		Vars{Name: "snap-" + strings.ToLower(id), Key: id, Title: title})
+	if err != nil {
+		return nil, err
+	}
+	agent.Model = cmp.Or(project.AgentModel, agent.Model)
+	machine := d.Machine()
+	var page wire.DaemonRuntimesPage
+	if err := d.Call(ctx, machine, http.MethodGet, "/v1/runtimes", nil, &page); err != nil {
+		return nil, err
+	}
+	if pick(page.Runtimes, wire.LaunchRequest{RuntimeAgent: agent.RuntimeAgent}) == "" {
+		return nil, action.NotAllowed("%s has no agent runtime that runs.", machine)
+	}
+	return func(ctx context.Context, key, prompt string) (Started, error) {
+		req := wire.LaunchRequest{Repo: folder, Prompt: prompt, Title: "snap-" + key, InPlace: true}
+		agent.Apply(&req)
+		return d.open(ctx, machine, key, req)
+	}, nil
+}
+
 // uploaded gives the size of the files. It refuses a path that POST /v1/files did not give.
 func (d *Desk) uploaded(paths []string) (int64, error) {
 	var size int64
@@ -151,22 +182,6 @@ func (d *Desk) uploaded(paths []string) (int64, error) {
 	return size, nil
 }
 
-// run runs the action id of the daemon as who, and reads its data into out.
-func (d *Desk) run(ctx context.Context, who server.Who, id string, args map[string]any, out any) error {
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return err
-	}
-	a, err := d.o.Acts.Run(ctx, id, action.Call{Who: who, Door: action.DoorCLI, Args: raw})
-	if err != nil {
-		return err
-	}
-	if raw, err = json.Marshal(a.Data); err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, out)
-}
-
 // attach adds the files to the intake item. A file that does not upload does not stop the start: the note names it.
 func (d *Desk) attach(ctx context.Context, who server.Who, project string, item intakeItem, paths []string) string {
 	var missing []string
@@ -174,7 +189,7 @@ func (d *Desk) attach(ctx context.Context, who server.Who, project string, item 
 		name := filepath.Base(p)
 		data, err := os.ReadFile(p)
 		if err == nil {
-			err = d.run(ctx, who, "item.attach", map[string]any{"key": item.Key, "name": name, "data": data,
+			err = d.o.Acts.Invoke(ctx, who, "item.attach", map[string]any{"key": item.Key, "name": name, "data": data,
 				"mimeType": mime.TypeByExtension(filepath.Ext(name)), "project": project, "id": item.ID, "url": item.URL}, new(any))
 		}
 		if err != nil {

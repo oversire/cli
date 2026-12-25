@@ -6623,6 +6623,69 @@
           "root"
         ]
       }
+    },
+    {
+      "kind": "snap.added",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the project of the basket, never the title of a window",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "basket": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "basket",
+          "count"
+        ]
+      }
+    },
+    {
+      "kind": "snap.sent",
+      "domain": "human",
+      "actorTypes": [
+        "human",
+        "agent"
+      ],
+      "private": false,
+      "summary": "the count of screenshots and the target, never the title of a window",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "basket": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target": {
+            "enum": [
+              "intake",
+              "agent",
+              "item",
+              "session"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "basket",
+          "count",
+          "target"
+        ]
+      }
     }
 
   ]

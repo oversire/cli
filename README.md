@@ -474,6 +474,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire intake apply <ID\|KEY> [--skip F]... [--accept] [--queue]` | Write the result: the description with the original text, the priority, the labels and the relations. F is an id of `--show`. `--accept` also accepts an intake item; `--queue` also sets the start label. With nothing to write and no accept, it discards the result. An agent cannot run it. |
 | `oversire intake triage-all <PROJECT>` | Start an Enhance session for each pending intake item of the project. |
 | `oversire intake delete <KEY>` | Delete the intake item and its work item. A person or an agent runs it. |
+| `oversire snap add FILE\|- [--basket ID] [--project P]` | Put a PNG or a JPEG into the open basket of the project on the home. Snap basket keeps screenshots there until you send them. The web page `/ui/snap` shows and edits them. |
+| `oversire snap ls`, `snap show ID`, `snap export ID DIR` | List the baskets, print one with the text of its ticket, or write its pictures with their crops and boxes. |
+| `oversire snap set ID --file F\|-`, `snap rm ID` | Replace the project, the notes, the crops and the boxes of a basket, or remove it. |
+| `oversire snap send ID [--to intake\|agent\|item\|session] [--key K] [--session S]` | Make an intake item, make one and start an agent, add the basket to an item, or type it into a session. With no `--to`, the send mode of the settings (`snap.sendMode`). Only a person sends to an agent or a session. A sent basket stays for `snap.keepDays` days. |
 | `oversire people list [--project P] [--json]` | List the people: NAME, LOGIN, SOURCES, MACHINES and ID. Without `--project` the list has all projects, the code host collaborators and the owners of the machines. The email is only in `--json`. |
 | `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
 | `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
