@@ -33,7 +33,9 @@
         "via": { "description": "hook, git, app@<machine>, cli, cli@<machine> (an `oversire` command on another machine), web (a browser on this machine), web@<browser> (a paired browser), poll, webhook, daemon.", "type": "string", "minLength": 1 },
         "summary": { "description": "At most 200 code points. The only text that leaves the home daemon, and only when private is false.", "type": "string", "maxLength": 200 },
         "payload": { "description": "The fields of the kind (event-kinds.json). At most 4 KB. Kept 90 days on the home, never mirrored.", "type": "object" },
-        "private": { "description": "True for prompt text: the summary does not leave the user's Macs either. Absent means false.", "const": true }
+        "private": { "description": "True for prompt text: the summary does not leave the user's Macs either. Absent means false.", "const": true },
+        "trace": { "description": "32 lower case hex characters. The piece of work that made the row. The log lines of that work have the same trace.", "type": "string" },
+        "cause": { "description": "The id of the event that caused this row.", "type": "string" }
       },
       "required": ["id", "at", "kind", "actorType", "actor", "via", "summary"],
       "additionalProperties": false
@@ -61,7 +63,9 @@
         "via": { "type": "string", "minLength": 1 },
         "summary": { "type": "string", "maxLength": 200 },
         "payload": { "type": "object" },
-        "private": { "const": true }
+        "private": { "const": true },
+        "trace": { "type": "string" },
+        "cause": { "type": "string" }
       },
       "required": ["seq", "seenAt", "id", "at", "kind", "actorType", "actor", "via", "summary"],
       "additionalProperties": false

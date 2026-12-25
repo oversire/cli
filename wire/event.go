@@ -74,6 +74,8 @@ type EventDraft struct {
 	Summary    string          `json:"summary"`
 	Payload    json.RawMessage `json:"payload,omitempty"`
 	Private    bool            `json:"private,omitempty"`
+	Trace      string          `json:"trace,omitempty"` // the work that made the row
+	Cause      string          `json:"cause,omitempty"` // the id of the event that caused the row
 }
 
 // Event is one row of the events table: a draft plus its place on the daemon that answers.
