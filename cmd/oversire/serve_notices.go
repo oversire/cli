@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/queue"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
+	"github.com/oversire/cli/snap"
 	"github.com/oversire/cli/statuslight"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
@@ -49,6 +50,7 @@ type noticesServe struct {
 	accounts  *agentaccount.Ledger
 	pace      *pace.Book
 	bindings  *binding.Index
+	snaps     *snap.Book
 	artifacts string // the folder of the artifacts
 	data      string
 	run       openin.Runner
@@ -82,7 +84,15 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 			}
 			return n
 		},
+		Shots: func() int {
+			n, err := d.snaps.Waiting()
+			if err != nil {
+				d.log.Warn("status light: read the snap baskets", "err", err)
+			}
+			return n
+		},
 	}, d.srv, time.Now)
+	d.snaps.OnChange(desk.Wake)
 	desk.After(light.Update)
 	d.srv.OnScreen(desk.Screen)
 	d.srv.OnScreen(light.Screen)

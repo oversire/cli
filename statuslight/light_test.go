@@ -60,6 +60,7 @@ func TestStatusLight(t *testing.T) {
 		{name: "a snoozed stuck row", runs: []wire.CIRun{run("1", "queued", "")},
 			want: wire.StatusLight{State: "passing", Badge: "check", Label: "All runs passing"}},
 		{name: "unread items", sources: sources{unread: 3}, want: wire.StatusLight{State: "none", Badge: "none", Dot: true, Label: "No runs"}},
+		{name: "waiting screenshots", sources: sources{shots: 2}, want: wire.StatusLight{State: "none", Badge: "none", Shots: 2, Label: "No runs"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := &screens{}
@@ -71,6 +72,7 @@ func TestStatusLight(t *testing.T) {
 				Limits:  func() wire.AgentAccountsPage { return wire.AgentAccountsPage{Accounts: tc.accounts} },
 				Problem: func() int { return tc.problems },
 				Unread:  func() int { return tc.unread },
+				Shots:   func() int { return tc.shots },
 			}, srv, func() time.Time { return now })
 			list := wire.NeedsList{Rows: tc.rows}
 			// A screen gets the light at each change, and a new screen gets the last one.
@@ -88,5 +90,6 @@ func TestStatusLight(t *testing.T) {
 // sources are the other reads of a row.
 type sources struct {
 	problems, unread int
+	shots            int
 	accounts         []wire.AgentAccount
 }

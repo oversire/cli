@@ -69,12 +69,27 @@ type Options struct {
 
 // Book is the baskets of the home. Each basket is a folder with basket.json and one PNG for each screenshot.
 type Book struct {
-	o    Options
-	mu   sync.Mutex      // held for each read and write of the folder
-	busy map[string]bool // the baskets that a send holds
+	o       Options
+	mu      sync.Mutex      // held for each read and write of the folder
+	busy    map[string]bool // the baskets that a send holds
+	changed func()
 }
 
-func NewBook(o Options) *Book { return &Book{o: o, busy: map[string]bool{}} }
+func NewBook(o Options) *Book { return &Book{o: o, busy: map[string]bool{}, changed: func() {}} }
+
+// OnChange runs fn after each change of a basket. fn must not call the book.
+func (b *Book) OnChange(fn func()) { b.changed = fn }
+
+// Waiting counts the screenshots that did not go out.
+func (b *Book) Waiting() (n int, err error) {
+	list, err := b.List()
+	for _, k := range list.Baskets {
+		if k.State != wire.SnapSent {
+			n += len(k.Shots)
+		}
+	}
+	return n, err
+}
 
 // record is basket.json. ItemID and ItemProject name the item of a partial basket for its uploads.
 type record struct {
@@ -137,6 +152,7 @@ func (b *Book) get(id string) (record, error) {
 
 func (b *Book) save(r *record) error {
 	r.Revision++
+	defer b.changed()
 	return config.WriteJSON(b.path(r.ID, "basket.json"), r)
 }
 
@@ -408,6 +424,7 @@ func (b *Book) Set(id string, in wire.SnapSet) (wire.SnapBasket, error) {
 	}
 	r.Shots = shots
 	if len(shots) == 0 {
+		defer b.changed()
 		return r.SnapBasket, os.RemoveAll(b.path(r.ID))
 	}
 	err = b.save(&r)
@@ -474,6 +491,7 @@ func (b *Book) Remove(id string) error {
 	if _, err := b.claim(id); err != nil {
 		return err
 	}
+	defer b.changed()
 	return os.RemoveAll(b.path(id))
 }
 

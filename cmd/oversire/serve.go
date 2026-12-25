@@ -596,8 +596,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
-	srv.Handle(snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: board, Settings: prefs.book,
-		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now}).Routes(ciFwd.Wrap)...)
+	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: board, Settings: prefs.book,
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now})
+	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
 		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
@@ -1224,7 +1225,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks = append(tasks, prefTasks...)
 	tasks = append(tasks, noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
 		settings: prefs.book.Now, problems: problemSet, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,
-		accounts: accLedger, pace: paceBook, bindings: bindings, artifacts: artifactsDir, data: data, run: c.cmds,
+		accounts: accLedger, pace: paceBook, bindings: bindings, snaps: snaps, artifacts: artifactsDir, data: data, run: c.cmds,
 		wrap: ciFwd.Wrap}.serveNotices())
 	return tasks, nil
 }
