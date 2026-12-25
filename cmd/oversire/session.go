@@ -36,6 +36,8 @@ const sessionUsage = `usage:
   oversire session answer <id> --question Q --item I ("<text>" | --choice LABEL...) [--note N]
   oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace] [--note TEXT]
   oversire session plan KEY [KEY...] [--why TEXT]
+  oversire session options [--json]
+  oversire session new --project P [--title T] [--agent A] [--machine M] [--intake] [--file PATH]... ["<prompt>"]
   oversire session send KEY "<text>"
   oversire session reveal KEY
   oversire session history KEY [--json]
@@ -49,6 +51,7 @@ const sessionUsage = `usage:
 ask is read-only by default: the agent answers and changes no file. --write lifts that. The timeout is 10 min at most.
 watch prints the turns (chat) or the screen (terminal) of the session until you press Ctrl-C.
 ls takes the local daemon. With --machine M for another machine, it asks each machine of the group.
+new starts a session with no item (a human only). options gives the projects, agents and machines that new takes.
 start, plan, send, reveal, history, tail and result need no app: the daemon runs them. start, send and plan run only
 when a human runs the command.
 refresh reads the sessions again with AI and writes their status, also while a session works. --all reads the open
@@ -161,6 +164,10 @@ func (c *cli) session(ctx context.Context, args []string) error {
 		return c.sessionApp(ctx, args[0], args[1:])
 	case "plan":
 		return c.sessionPlan(ctx, args[1:])
+	case "options":
+		return c.sessionOptions(ctx, args[1:])
+	case "new":
+		return c.sessionNew(ctx, args[1:])
 	case "result":
 		return c.sessionResult(ctx, args[1:])
 	case "refresh":
@@ -941,6 +948,9 @@ const sessionHelp = `  oversire session ls [--machine M] [--json]           list
   oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab|workspace] [--note TEXT]
                                                        start an agent session for an item (a human only)
   oversire session plan KEY [KEY...] [--why TEXT]      start one Plan session for many items of one project, in the given order (a human only)
+  oversire session options [--json]                    list the projects, agents and machines of a new session
+  oversire session new --project P [--title T] [--agent A] [--machine M] [--intake] [--file PATH]... ["<prompt>"]
+                                                       start a session with no item (a human only)
   oversire session send KEY "<text>"                   type a text into the agent terminal of an item (a human only)
   oversire session reveal KEY                          show the agent terminal of an item in Orca
   oversire session history KEY [--json]                read the turns of the session of an item

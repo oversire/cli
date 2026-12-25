@@ -74,6 +74,19 @@ export type AppOpenState = {
   opening: boolean
 }
 
+export type CleanupLine = {
+  detail: string
+  folder?: string
+  id: string
+  kind: "pane" | "session" | "card" | "worktree" | "group" | "localBranch" | "remoteBranch" | "pr"
+  machine?: MachineName
+  removable: boolean
+  safe: boolean
+  title: string
+  url?: string
+  workspace?: string
+}
+
 export type DaemonAnswerResult = {
   code?: string
   message?: string
@@ -287,6 +300,16 @@ export type GroupMember = {
   version?: string
 }
 
+export type GroupWorktrees = {
+  bindings: store.WorktreeBinding[]
+  machines: {
+    machine: MachineName
+    offline?: boolean
+    tooOld?: boolean
+    worktrees: WorktreeInfo[]
+  }[]
+}
+
 export type HarnessHooks = {
   exe?: string
   hooks: "installed" | "missing" | "untrusted" | "outdated" | "unsupported"
@@ -360,6 +383,16 @@ export type LeaseRequest = {
 }
 
 export type MachineName = string
+
+export type NewSession = {
+  agent?: string
+  files?: string[]
+  intake?: boolean
+  machine?: string
+  project: string
+  prompt?: string
+  title?: string
+}
 
 export type QuestionView = {
   answerable: boolean
@@ -436,7 +469,30 @@ export type SessionLimit = {
   resumeAt?: Date
 }
 
+export type SessionMachine = {
+  id: MachineName
+  name: string
+  online: boolean
+}
+
+export type SessionOptions = {
+  agents: string[]
+  intake: boolean
+  machine: MachineName
+  machines: SessionMachine[]
+  maxBytes: number
+  projects: SessionProject[]
+}
+
 export type SessionPhase = "starting" | "working" | "waiting" | "done" | "failed" | "limited"
+
+export type SessionProject = {
+  agent: string
+  folder?: string
+  intake: boolean
+  key: string
+  name: string
+}
 
 export type SessionReason = "question" | "permission" | "turnEnd" | "interrupted" | "error" | "monitoring"
 

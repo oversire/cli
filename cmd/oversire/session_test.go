@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -43,7 +45,6 @@ func init() {
 	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
 	coverRoute("PUT /v1/session-accounts/{session}", "session account")
 	coverRoute("GET /v1/session-accounts/{session}", "session account")
-
 }
 
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
@@ -860,6 +861,41 @@ func TestSessionStartModel(t *testing.T) {
 	}
 	if !strings.Contains(sessionUsage, "[--model M]") || !strings.Contains(sessionHelp, "[--model M]") {
 		t.Fatal("the usage does not name --model")
+	}
+}
+
+// OVERSIRE-1313: session new uploads its files first, then sends their paths.
+func TestSessionNewCommand(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
+	}})
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session starts in repo."}
+	}
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		args         []string
+		action, want string
+	}{
+		{[]string{"new", "--project", "oversire", "Fix the door"}, "session.new",
+			`{"agent":"","intake":false,"machine":"","project":"OVERSIRE","prompt":"Fix the door","title":""}`},
+		{[]string{"new", "--project", "OVERSIRE", "--intake", "--title", "Door", "--agent", "codex", "--machine", "mini", "--file", file}, "session.new",
+			`{"agent":"codex","files":["/up/1a/notes.txt"],"intake":true,"machine":"mini","project":"OVERSIRE","title":"Door"}`},
+		{[]string{"options"}, "session.options", `{}`},
+	} {
+		if err := c.dispatch(t.Context(), append([]string{"session"}, x.args...)); err != nil {
+			t.Fatal(err)
+		}
+		if call := app.last(t); call.Action != x.action || string(call.Args) != x.want {
+			t.Fatal(call.Action, string(call.Args))
+		}
+	}
+	if err := c.dispatch(t.Context(), []string{"session", "new", "Fix the door"}); err == nil || app.count() != 3 {
+		t.Fatal("a session with no project started", err)
 	}
 }
 

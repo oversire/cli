@@ -86,7 +86,7 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 	req := wire.LaunchRequest{Repo: root, Name: keys[0], Title: title, Key: startKey, Tab: tab,
 		Prompt: planPrompt(items, snap.Summary.Title, strings.TrimSpace(why))}
 	agent.Apply(&req)
-	s, err := d.open(ctx, keys[0], req)
+	s, err := d.open(ctx, d.Machine(), keys[0], req)
 	switch {
 	case err != nil:
 		return Started{}, action.NotAllowed("The session did not start: %s", err)

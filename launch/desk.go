@@ -40,6 +40,8 @@ type Options struct {
 	Links    store.Collection[wire.AgentLink]
 	PlanBook func(project string) (wire.Runbook, error) // the Plan runbook of a project; nil: none
 	Now      func() time.Time
+	Acts     *action.Book // the writes of the intake item of a new session
+	Files    string       // the folder of the files of POST /v1/files
 }
 
 // Desk starts sessions on the sessions machine.
@@ -63,6 +65,7 @@ type Place struct {
 // Started is a session that a start gave.
 type Started struct {
 	Session wire.SessionRef `json:"session"`
+	Pane    string          `json:"pane,omitempty"` // the id of the session in the session list
 	Machine string          `json:"machine"`
 	Folder  string          `json:"folder"` // the workspace root
 	Place   string          `json:"place"`  // tab or workspace
@@ -130,7 +133,7 @@ func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (St
 	if place.Tab != nil {
 		req.Title = key + " · " + strings.TrimPrefix(agent.Profile, "orca:")
 	}
-	s, err := d.open(ctx, key, req)
+	s, err := d.open(ctx, d.Machine(), key, req)
 	if err != nil || !s.Reused {
 		return s, err
 	}
@@ -147,9 +150,8 @@ func (d *Desk) Live(key string) error {
 		"Stop it to start a new one.", key, where)
 }
 
-// open gives req to the sessions machine, and keeps the link of the item key to the session.
-func (d *Desk) open(ctx context.Context, key string, req wire.LaunchRequest) (Started, error) {
-	machine := d.Machine()
+// open gives req to machine. With an item key, it keeps the link of the item to the session.
+func (d *Desk) open(ctx context.Context, machine, key string, req wire.LaunchRequest) (Started, error) {
 	res, err := d.Order(ctx, machine, req, startWait)
 	if err != nil {
 		return Started{}, err
@@ -161,12 +163,14 @@ func (d *Desk) open(ctx context.Context, key string, req wire.LaunchRequest) (St
 	if req.Tab != nil {
 		place = inTab
 	}
-	link := wire.AgentLink{Key: key, Pane: res.PaneKey, At: d.o.Now().UTC().Truncate(time.Second), // the app reads no fraction of a second
-		Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: res.Session.Workspace.ID}}
-	if err := d.o.Links.Put(key, link); err != nil {
-		slog.Warn("launch: the link of the session is not kept", "key", key, "err", err)
+	if key != "" {
+		link := wire.AgentLink{Key: key, Pane: res.PaneKey, At: d.o.Now().UTC().Truncate(time.Second), // the app reads no fraction of a second
+			Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: res.Session.Workspace.ID}}
+		if err := d.o.Links.Put(key, link); err != nil {
+			slog.Warn("launch: the link of the session is not kept", "key", key, "err", err)
+		}
 	}
-	return Started{Session: *res.Session, Machine: machine, Folder: req.Repo, Place: place, Note: res.Note, Reused: res.Reused}, nil
+	return Started{Session: *res.Session, Pane: res.PaneKey, Machine: machine, Folder: req.Repo, Place: place, Note: res.Note, Reused: res.Reused}, nil
 }
 
 // Agent gives the launch of the agent name in the project p: the command, the env and the account.

@@ -1,0 +1,14 @@
+{
+  "projects": [
+    { "key": "FAKE", "name": "Fake project", "folder": "/code/fake", "agent": "claude", "intake": true },
+    { "key": "DEMO", "name": "Demo", "agent": "orca:opencode", "intake": false }
+  ],
+  "agents": ["claude", "codex", "reviewer"],
+  "machines": [
+    { "id": "mbp", "name": "mbp", "online": true },
+    { "id": "mini", "name": "mini", "online": false }
+  ],
+  "machine": "mbp",
+  "intake": true,
+  "maxBytes": 10485760
+}

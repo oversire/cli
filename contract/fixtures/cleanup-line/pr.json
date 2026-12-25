@@ -1,0 +1,9 @@
+{
+  "id": "pr:acme/fake#12",
+  "kind": "pr",
+  "title": "acme/fake #12",
+  "detail": "Merged.",
+  "safe": true,
+  "removable": false,
+  "url": "https://github.com/acme/fake/pull/12"
+}

@@ -33,6 +33,20 @@ func (d *Desk) Actions() []action.Spec {
 				{Name: "keys", Type: action.Strings, Help: "The item keys, 1 to 20, in the order of the plan. They belong to one project.", Required: true},
 				arg("why", "One sentence in the prompt, for example why the items are one chain."),
 			}},
+		{ID: "session.new", Title: "New session", Kind: action.Change, Command: "session new", HumanOnly: true, Run: d.newSession,
+			Help: "Starts a coding agent session with no item in the folder of the project. With `intake`, OverSire first makes an " +
+				"intake item with the prompt and the files.",
+			Args: []action.Arg{
+				{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE.", Required: true},
+				arg("prompt", "What the agent must do."),
+				arg("title", "The title of the intake item. Empty: the first line of the prompt."),
+				arg("agent", "The agent: a CLI such as claude, an added agent, or orca:<id> for an agent kind of Orca. Empty: the project default."),
+				arg("machine", "The machine of the group that runs the session. Empty: the sessions machine."),
+				{Name: "files", Type: action.Strings, Help: "The paths that POST /v1/files of this daemon gave."},
+				{Name: "intake", Type: action.Bool, Help: "True makes an intake item first."},
+			}},
+		{ID: "session.options", Title: "Session options", Kind: action.Read, Command: "session options", Run: d.options,
+			Help: "Gives the projects, agents and machines that a new session can have, and the defaults."},
 	}, d.talk()...)
 }
 

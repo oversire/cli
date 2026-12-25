@@ -323,6 +323,9 @@ func (c *Cleaner) Actions() []action.Spec {
 				"only when `lines` names it, and `force` does not apply to it.",
 			Args: []action.Arg{need, {Name: "force", Type: action.Bool, Help: "Remove also the lines that are not safe."},
 				{Name: "lines", Type: action.Strings, Help: "Cleanup line ids. Empty: all lines."}}},
+		{ID: "worktree.list", Title: "Worktrees", Kind: action.Read, Command: "worktree ls --all", Run: c.list,
+			Help: "Gives the git worktrees of each machine of the group, and the worktree group of each item. " +
+				"An offline machine and one with an old daemon give no worktrees."},
 	}
 }
 

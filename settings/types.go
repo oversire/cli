@@ -38,6 +38,7 @@ type ProjectsSettings struct {
 	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
 	Orca            OrcaSettings               `json:"orca"`
 	Runtime         RuntimeSettings            `json:"runtime"`
+	Capture         CaptureSettings            `json:"capture"`
 
 	ReopenOpenParents bool `json:"reopenOpenParents"` // the parent guard
 }
@@ -45,6 +46,14 @@ type ProjectsSettings struct {
 // OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.
 type OrcaSettings struct {
 	Roots map[string]string `json:"roots"`
+}
+
+// CaptureSettings holds the choices of the New session dialog. The hotkeys of the app are not read.
+type CaptureSettings struct {
+	Session struct {
+		Intake   bool `json:"intake"`   // the default of the intake choice
+		MaxBytes int  `json:"maxBytes"` // the limit of the files of a session with no intake item
+	} `json:"session"`
 }
 
 // RuntimeSettings holds the agents and the runbooks of the runtime settings that the daemon reads.
@@ -56,6 +65,9 @@ type RuntimeSettings struct {
 	// Runbooks is nil when the settings have no list yet.
 	Runbooks        []wire.Runbook `json:"runbooks"`
 	FixRunbookAdded bool           `json:"fixRunbookAdded"`
+	// The first message of a new session with an intake item, and of one with files and no item.
+	SessionIntakePrompt string `json:"sessionIntakePrompt"`
+	SessionFilesPrompt  string `json:"sessionFilesPrompt"`
 }
 
 type AgentsSettings struct {

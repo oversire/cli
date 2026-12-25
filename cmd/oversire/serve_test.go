@@ -141,7 +141,7 @@ func TestServeFeatures(t *testing.T) {
 	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
 		"runbook.start", "runbook.approve", "project.runbooks",
 		"project.setLook", "project.trackerSettings", "project.memory", "project.setMemory", "project.removeMemory", "vendor.catalog",
-		"conduct.preview", "conduct.start"} {
+		"conduct.preview", "conduct.start", "session.new", "session.options", "worktree.list"} {
 		if _, ok := secret[id]; !ok {
 			t.Errorf("the table has no %s", id)
 		}
