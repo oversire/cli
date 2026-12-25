@@ -380,11 +380,14 @@ var (
 func (w *writer) finish() string {
 	lines := strings.Split(string(w.out), "\n")
 	blank := func(line string) bool { return strings.Trim(line, " >"+hardBreak) == "" }
+	fenced := false // Plane can have a fence as words, and Markdown reads it as code
 	for i, l := range lines {
 		l, broken := strings.CutSuffix(strings.TrimRight(l, " "), hardBreak)
 		l = strings.TrimRight(l, " ")
+		fence := strings.HasPrefix(strings.TrimLeft(l, " >-"), "```")
+		fenced = fenced != fence
 		// A break at the end of a block shows nothing.
-		if broken && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) {
+		if broken && !fence && !fenced && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) {
 			l += "  "
 		}
 		lines[i] = l

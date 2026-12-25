@@ -29,7 +29,7 @@ import (
 )
 
 // compareKinds are the lines of the report, in their order.
-var compareKinds = []string{"items", "open items", "numbers", "titles", "bodies", "states", "priorities", "labels on items",
+var compareKinds = []string{"items", "open items", "numbers", "titles", "bodies", "hard breaks", "list depth", "states", "priorities", "labels on items",
 	"assignees", "dates", "parents", "archived items", "comments", "comment authors", "comment times", "files",
 	"bytes and hashes of files", "pictures in texts", "links", "relations blocks", "relations duplicate",
 	"relations relatesTo", "cross-project relations inside the store", "relations to a linked item", "epics", "epic goals",
@@ -56,6 +56,14 @@ var (
 	urlRE     = regexp.MustCompile(`https?://[^\s)\]<>"']+`)
 	wordRE    = regexp.MustCompile(`[\p{L}\p{N}]+`)
 	itemKeyRE = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9]*-[0-9]+\b`)
+
+	// In a table and in code, also a fence of words, a break is not a hard break.
+	cutRE      = regexp.MustCompile("(?s)<table\\b.*?</table>|<pre\\b.*?</pre>|<code\\b[^>]*>.*?</code>|```.*?(?:```|\\z)")
+	breakRE    = regexp.MustCompile(`<br\b[^>]*>`)
+	blockEndRE = regexp.MustCompile(`^(?:\s|</(?:strong|em|b|i|s|del|a|span|u|mark)>)*(?:</?(?:p|div|li|ul|ol|blockquote|h[1-6])\b|$)`)
+	listTagRE  = regexp.MustCompile(`<(/?)(ul|ol|li)\b`)
+	markerRE   = regexp.MustCompile(`^(?:> ?)*( *)([-*+]|[0-9]{1,9}[.)])(?: +|$)`)
+	fenceRE    = regexp.MustCompile("^[> \t]*(?:(?:[-*+]|[0-9]+[.)]) +)?```")
 )
 
 const uuidPattern = `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
@@ -144,8 +152,79 @@ func (f facts) set(kind, entity, value string) {
 	f[kind][entity] = value
 }
 
+// htmlForm adds the forms of a text of Plane that its words do not tell: the breaks that show, and the number of list
+// items at each depth.
+func (f facts) htmlForm(entity, source string) {
+	source = strings.ReplaceAll(blockRE.ReplaceAllString(source, ""), "<code></code>", "``")
+	source = cutRE.ReplaceAllString(source, "x")
+	breaks := 0
+	for _, after := range breakRE.Split(source, -1)[1:] {
+		if !blockEndRE.MatchString(after) {
+			breaks++
+		}
+	}
+	depth, items := 0, []int{}
+	for _, t := range listTagRE.FindAllStringSubmatch(source, -1) {
+		switch {
+		case t[2] == "li" && t[1] == "":
+			items = countAt(items, max(depth, 1))
+		case t[2] == "li":
+		case t[1] == "":
+			depth++
+		default:
+			depth--
+		}
+	}
+	f.form(entity, breaks, items)
+}
+
+// markdownForm is htmlForm of the Markdown of the store.
+func (f facts) markdownForm(entity, source string) {
+	breaks, items, fenced := 0, []int{}, false
+	var columns []int // of the text of the open list items
+	lines := strings.Split(source, "\n")
+	for _, line := range lines {
+		if fenced {
+			fenced = !fenceRE.MatchString(line)
+			continue
+		}
+		if strings.HasSuffix(line, "  ") {
+			breaks++
+		}
+		if m := markerRE.FindStringSubmatch(line); m != nil {
+			for len(columns) > 0 && len(m[1]) < columns[len(columns)-1] {
+				columns = columns[:len(columns)-1]
+			}
+			columns = append(columns, len(m[1])+len(m[2])+1)
+			items = countAt(items, len(columns))
+		} else if line != "" && line[0] != ' ' {
+			columns = nil
+		}
+		fenced = fenceRE.MatchString(line)
+	}
+	f.form(entity, breaks, items)
+}
+
+func (f facts) form(entity string, breaks int, items []int) {
+	if breaks > 0 {
+		f.set("hard breaks", entity, strconv.Itoa(breaks))
+	}
+	if len(items) > 0 {
+		f.set("list depth", entity, fmt.Sprint(items))
+	}
+}
+
+// countAt adds one item at a depth, from 1.
+func countAt(items []int, depth int) []int {
+	for len(items) < depth {
+		items = append(items, 0)
+	}
+	items[depth-1]++
+	return items
+}
+
 // anyOf are the kinds where Plane can permit more than one value, with "|" between them.
-var anyOf = []string{"files", "epic members"}
+var anyOf = []string{"epic members"}
 
 // diff gives the lines of one project.
 func diff(project string, plane, store facts) []ComparedKind {
@@ -402,8 +481,9 @@ type planePull struct {
 	project                 map[string]any
 	items                   map[string]map[string]any // the fields of all rows of the item
 	states                  map[string]map[string]any
-	highest                 int    // the highest number of all rows, also of a deleted item
-	backlog                 string // the first backlog state
+	highest                 int               // the highest number of all rows, also of a deleted item
+	own                     map[string]string // the asset of each id that a second file row of an item can have
+	backlog                 string            // the first backlog state
 	labels                  map[string]string
 	members                 map[string]map[string]any
 	modules                 []map[string]any
@@ -482,7 +562,7 @@ func (p *planePull) rows(pattern string) ([]map[string]any, error) {
 }
 
 func readPlane(dir string) (*planePull, error) {
-	p := &planePull{dir: dir, items: map[string]map[string]any{}, states: map[string]map[string]any{},
+	p := &planePull{dir: dir, items: map[string]map[string]any{}, states: map[string]map[string]any{}, own: map[string]string{},
 		labels: map[string]string{}, members: map[string]map[string]any{}, intake: map[string]map[string]any{}}
 	mark, err := p.rows(marked)
 	if err != nil || len(mark) != 1 {
@@ -736,6 +816,7 @@ func (p *planePull) facts(others map[string]string) (facts, error) {
 		f.set("numbers", id, key)
 		f.set("titles", key, title(item))
 		f.set("bodies", key, fingerprint(p.plain(text(item["description_html"]))))
+		f.htmlForm(key, text(item["description_html"]))
 		f.set("states", key, text(state["name"]))
 		if group := text(state["group"]); group != "completed" && group != "cancelled" && text(item["archived_at"]) == "" {
 			f.set("open items", key, "")
@@ -814,15 +895,15 @@ func (p *planePull) details(f facts, id, key string, item map[string]any) error 
 		}
 		at := key + " " + text(m["id"])
 		f.set("comments", at, fingerprint(p.plain(text(m["comment_html"]))))
+		f.htmlForm(at, text(m["comment_html"]))
 		f.set("comment authors", at, cmp.Or(text(m["actor"]), text(m["created_by"])))
 		f.set("comment times", at, millis(m["created_at"]))
 		f.set("origins", "comment "+text(m["id"]), "")
 		sources = append(sources, text(m["comment_html"]))
 	}
 	file := func(asset string) error {
-		if of := f["files"][asset]; !slices.Contains(strings.Split(of, "|"), key) {
-			f.set("files", asset, strings.TrimPrefix(of+"|"+key, "|"))
-		}
+		p.own[ownRow(asset, id)] = asset
+		f.set("files", asset+" "+key, "")
 		f.set("origins", "file "+asset, "")
 		value, err := sumOfFile(filepath.Join(p.dir, "files", asset))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1001,6 +1082,7 @@ func (s *storeData) facts(p *planePull) facts {
 		f.set("numbers", id, key)
 		f.set("titles", key, r["title"])
 		f.set("bodies", key, fingerprint(plainMarkdown(r["body"])))
+		f.markdownForm(key, r["body"])
 		f.set("states", key, statusName[r["status_id"]])
 		if group := statusGroup[r["status_id"]]; group != "completed" && group != "cancelled" && r["archived_at"] == "0" {
 			f.set("open items", key, "")
@@ -1019,7 +1101,7 @@ func (s *storeData) facts(p *planePull) facts {
 			f.set("intake "+r["triage"], key, "")
 		}
 		for _, picture := range mdSourceRE.FindAllStringSubmatch(r["body"], -1) {
-			f.set("pictures in texts", key+" "+picture[1], "")
+			f.set("pictures in texts", key+" "+cmp.Or(p.own[picture[1]], picture[1]), "")
 		}
 	}
 	// of calls fn with each row of a table that is of an item of the project.
@@ -1039,21 +1121,23 @@ func (s *storeData) facts(p *planePull) facts {
 		}
 		at := key + " " + r["id"]
 		f.set("comments", at, fingerprint(plainMarkdown(r["body"])))
+		f.markdownForm(at, r["body"])
 		f.set("comment authors", at, r["author"])
 		f.set("comment times", at, r["created_at"])
 		for _, picture := range mdSourceRE.FindAllStringSubmatch(r["body"], -1) {
-			f.set("pictures in texts", key+" "+picture[1], "")
+			f.set("pictures in texts", key+" "+cmp.Or(p.own[picture[1]], picture[1]), "")
 		}
 	})
 	of("files", func(key string, r map[string]string) {
-		f.set("files", r["id"], key)
+		asset := cmp.Or(p.own[r["id"]], r["id"])
+		f.set("files", asset+" "+key, "")
 		value := "the store has no bytes"
 		if len(r["sha256"]) > 2 {
 			if got, err := sumOfFile(filepath.Join(s.files, r["sha256"][:2], r["sha256"])); err == nil {
 				value = got
 			}
 		}
-		f.set("bytes and hashes of files", r["id"], value)
+		f.set("bytes and hashes of files", asset, value)
 	})
 	of("links", func(key string, r map[string]string) { f.set("links", key+" "+r["url"], r["title"]) })
 	counts := map[string]int{}

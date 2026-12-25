@@ -19,11 +19,13 @@ func comparePulls(t *testing.T) folder {
 	t.Helper()
 	f := fullPulls(t)
 	f.put("FRITZ/intake-v1/0002.json", v1List(
+		// A second item shows a picture of the first one.
 		obj{"id": "in6", "issue": fid(6), "status": -1, "issue_detail": v1Item(fid(6), 6, "FRITZ-triage",
-			"description_html", "<p>Write [title](url) for a link</p>")},
+			"description_html", "<p>Write [title](url) for a link</p><image-component src=\""+asset4+"\"></image-component>"+
+				"<ol><li><p>a<br>b</p><ul><li><p>c</p><pre><code>- d<br></code></pre></li></ul></li></ol><p>e<br></p>")},
 		obj{"id": "in7", "issue": fid(7), "status": 0, "issue_detail": v1Item(fid(7), 7, "FRITZ-triage",
 			// Plane can have Markdown as words: a split fence, the number of a list and a picture in code.
-			"description_html", "<p><code></code>`kotlin<br>val x<br>```</p><p><strong>2.</strong> two</p><p>0. zero</p>"+
+			"description_html", "<p><code></code>`kotlin<br>val x<br>```</p><p><strong>2.</strong> two</p><p>Only 0. zero</p>"+
 				"<p><code>![a label](https://example.com/p.png)</code></p>")},
 	))
 	f.put("FRITZ/item/"+fid(3)+"/relations.json", obj{"duplicate": []any{fid(4)}, "relates_to": []any{tid}})
@@ -110,6 +112,8 @@ func TestCompareFindsEach(t *testing.T) {
 		"numbers":           item("number = 99", "5"),
 		"titles":            item("title = 'x'", "1"),
 		"bodies":            item("body = body || ' more'", "1"),
+		"hard breaks":       item("body = replace(body, 'a  ' || char(10), 'a' || char(10))", "6"),
+		"list depth":        item("body = replace(body, '- c', 'c')", "6"),
 		"states":            item("status_id = 'FRITZ-unstarted'", "5"),
 		"priorities":        item("priority = 'low'", "1"),
 		"labels on items":   sqlDamage("DELETE FROM item_labels"),

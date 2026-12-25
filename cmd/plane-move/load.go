@@ -449,6 +449,12 @@ func (l *Load) converter(ctx context.Context, home homeFolder, data *ticketData,
 			count(c.used, key)
 		}
 	}
+	// A file row that is there keeps its item, also when a later load brings a second one.
+	c.owners = map[string]string{}
+	for _, r := range old["files"] {
+		id, _ := r["id"].(string)
+		c.owners[id], _ = r["item_id"].(string)
+	}
 	keys := map[any]string{}
 	for _, r := range old["projects"] {
 		keys[r["id"]], _ = r["key"].(string)

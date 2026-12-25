@@ -142,7 +142,8 @@ type converter struct {
 
 	out     tables
 	blobs   map[string]string // the file of the pull, to its hash
-	files   map[string]bool   // the asset ids that have a row
+	files   map[string]bool   // the ids of the file rows
+	owners  map[string]string // the item of the file row of an asset, by asset id
 	notes   []string
 	sortEnd int // the last sort number of the epics
 }
@@ -290,8 +291,23 @@ func (c *converter) project(p *rawProject) error {
 // name is the name of a mentioned user.
 func (c *converter) name(id string) string { return c.people[id] }
 
-// text is the Markdown of a body or a comment, and the ids of its pictures.
-func (c *converter) text(html string) (string, []string) {
+// fileID is the id of the file row of an asset on an item. A row has one item, so each other item that shows the asset
+// gets a row of its own.
+func (c *converter) fileID(asset, item string) string {
+	if owner := c.owners[asset]; owner != "" && owner != item {
+		return ownRow(asset, item)
+	}
+	c.owners[asset] = item
+	return asset
+}
+
+// ownRow is the id of a second file row of an asset. It does not change.
+func ownRow(asset, item string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("plane-move/file/"+asset+"/"+item)).String()
+}
+
+// text is the Markdown of a body or a comment of an item, and the asset ids of its pictures.
+func (c *converter) text(item, html string) (string, []string) {
 	var pictures []string
 	html = codeLanguageRE.ReplaceAllString(html, `<pre class="$1"><code>`)
 	out := markdownPictureRE.ReplaceAllStringFunc(plane.Markdown(html, c.name), func(found string) string {
@@ -301,7 +317,7 @@ func (c *converter) text(html string) (string, []string) {
 			return found
 		}
 		pictures = append(pictures, asset[1])
-		return "![" + part[1] + "](" + asset[1] + ")"
+		return "![" + part[1] + "](" + c.fileID(asset[1], item) + ")"
 	})
 	return c.moved.links(out), pictures
 }
@@ -338,7 +354,7 @@ func (c *converter) item(p *rawProject, i *itemRow, statuses, labels map[string]
 	} else {
 		c.note("%s: the pull has no description", key)
 	}
-	body, pictures := c.text(c.withoutBlock(key, html))
+	body, pictures := c.text(id, c.withoutBlock(key, html))
 
 	status := string(i.State)
 	in, isIntake := p.intake[id]
@@ -422,7 +438,7 @@ func (c *converter) details(p *rawProject, i *itemRow, pictures []string) error 
 		if m.DeletedAt != "" {
 			continue
 		}
-		body, more := c.text(m.HTML)
+		body, more := c.text(id, m.HTML)
 		pictures = append(pictures, more...)
 		c.add("comments", row{"id": string(m.ID), "item_id": id, "body": body,
 			"author": c.person(string(cmp.Or(m.Actor, m.CreatedBy))), "agent": c.agents[planeVendor+"-comment:"+string(m.ID)],
@@ -475,9 +491,11 @@ func (c *converter) details(p *rawProject, i *itemRow, pictures []string) error 
 	return c.history(p, id)
 }
 
-// file adds the row of one file, when the pull has its bytes. A file has one row, also when two texts show it.
+// file adds the row of one file of an item, when the pull has its bytes. Two texts of an item share the row.
 func (c *converter) file(p *rawProject, key, asset string, r row) error {
-	if c.files[asset] || !idRE.MatchString(asset) {
+	item := r["item_id"].(string)
+	id := c.fileID(asset, item)
+	if c.files[id] || !idRE.MatchString(asset) {
 		return nil
 	}
 	path := filepath.Join(p.dir, "files", asset)
@@ -516,11 +534,12 @@ func (c *converter) file(p *rawProject, key, asset string, r row) error {
 		}
 		r["name"] = "picture-" + short(asset) + ext
 	}
-	r["id"], r["size"], r["sha256"], r["deleted_at"] = asset, size, hex.EncodeToString(h.Sum(nil)), 0
+	r["id"], r["size"], r["sha256"], r["deleted_at"] = id, size, hex.EncodeToString(h.Sum(nil)), 0
 	c.add("files", r)
-	c.files[asset], c.blobs[path] = true, r["sha256"].(string)
-	item := r["item_id"].(string)
-	c.origin("file", asset, key, c.itemURL(key), item)
+	c.files[id], c.blobs[path] = true, r["sha256"].(string)
+	if id == asset {
+		c.origin("file", asset, key, c.itemURL(key), item)
+	}
 	return nil
 }
 
