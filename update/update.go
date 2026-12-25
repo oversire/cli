@@ -78,7 +78,7 @@ type WriteError struct {
 }
 
 func (e *WriteError) Error() string {
-	msg := fmt.Sprintf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again from the OverSire app", e.Dir, e.Exe)
+	msg := fmt.Sprintf("update: no write access to %s. Give your user write access to it, or remove %s and install the CLI again with install.sh", e.Dir, e.Exe)
 	if e.Move != "" {
 		msg += fmt.Sprintf(", and the move to %s failed: %v", e.Move, e.Err)
 	}

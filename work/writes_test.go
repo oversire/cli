@@ -16,6 +16,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
@@ -91,7 +92,7 @@ func (r *rig) written() []string {
 
 // run is call for an agent, or for a person at a CLI.
 func (r *rig) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	return r.book.Do(ctx, wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
+	return r.book.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 }
 
 // flaky is a tracker whose writes of one item fail.
@@ -145,7 +146,7 @@ func TestItemWrites(t *testing.T) {
 		{name: "status", calls: []actionCall{{id: "item.setStatus", args: `{"key":"fake-3","status":"done"}`, summary: "FAKE-3 is Done."}},
 			rows: []string{"item.state_changed FAKE-3 " + user + ": In Progress → Done"}, log: []string{"mark i3 done human", "read"},
 			check: func(t *testing.T, r *rig) {
-				if _, data := r.call("item.get", `{"key":"FAKE-3"}`, false); !holds(map[string]any{"status": "Done"}, data) {
+				if _, data := r.call("item.get", `{"key":"FAKE-3"}`); !holds(map[string]any{"status": "Done"}, data) {
 					t.Errorf("item show does not have the write: %v", data)
 				}
 			}},
@@ -179,7 +180,7 @@ func TestItemWrites(t *testing.T) {
 				summary: "FAKE has no priority soon. It has: Urgent, High, Medium, Low, None."}},
 			rows: []string{}, log: []string{"mark i3 - human", "read"},
 			check: func(t *testing.T, r *rig) {
-				if _, data := r.call("item.get", `{"key":"FAKE-3"}`, false); !holds(map[string]any{"priority": "Low"}, data) {
+				if _, data := r.call("item.get", `{"key":"FAKE-3"}`); !holds(map[string]any{"priority": "Low"}, data) {
 					t.Errorf("item: %v", data)
 				}
 			}},
@@ -477,7 +478,7 @@ func TestShow(t *testing.T) {
 	made := provider.Item{ID: "i50", Key: "FAKE-50", Title: "Made", StatusOptionID: "todo", Fields: map[string]string{}}
 	epic := provider.Epic{ID: "e50", Title: "Made epic"}
 	get := func(r *rig) string {
-		res, _ := r.call("item.get", `{"key":"FAKE-50"}`, false)
+		res, _ := r.call("item.get", `{"key":"FAKE-50"}`)
 		return res.Summary
 	}
 	r := newRig(t, nil)

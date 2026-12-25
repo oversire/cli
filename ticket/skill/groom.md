@@ -1,6 +1,6 @@
 # oversire groom [PROJECT] [--backlog] [--stale N]: groom the intake
 
-Goal: a short, clear intake. Groom merges the items that tell the same problem, closes the items that are done or obsolete, and folds items under a parent. It does the same work as Groom in the app (`oversire/docs/groom.md`), in this chat.
+Goal: a short, clear intake. Groom merges the items that tell the same problem, closes the items that are done or obsolete, and folds items under a parent. It does the same work as Groom in the web UI (`cli/docs/groom.md`), in this chat.
 
 ## 1. Find the project
 
@@ -20,13 +20,13 @@ Run `oversire ticket groom <PROJECT>`.
 - Read the intake: `oversire intake list --project <PROJECT> --detail --limit 200 --json`. To include snoozed items, add `--status all`. The list has no comments.
 - With `--backlog`, also read `oversire item list --project <PROJECT> --group todo --limit 200`.
 - Skip the items in a started, completed or cancelled state, and the busy items.
-- The skill cannot see the queue lanes of the app. Tell the user this one time.
+- The skill cannot see the queue lanes. Tell the user this one time.
 - Read at most 200 items. With more, tell the user and use the intake only.
 - For each item, read the key, title, description, state, labels, created, updated and comments.
 
 ## 4. Check old items against the code
 
-For each item older than N days (`--stale`, default 14, as in the app):
+For each item older than N days (`--stale`, default 14, as in the web UI):
 
 - Run `git log --all --grep <KEY>` in each repository.
 - Run `gh pr list --search <KEY> --state all`.
@@ -55,7 +55,7 @@ Use the kinds and the rules of the Groom prompt (`cli/contract/prompts/groom.md`
 
 ## 7. Apply
 
-Show one table of the writes. Then write one item at a time, as the app does:
+Show one table of the writes. Then write one item at a time, as the web UI does:
 
 | Kind | Work item | Intake item |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ Show one table of the writes. Then write one item at a time, as the app does:
 | vague | No write. | No write. |
 
 - A failed line stays in the list with its error. Offer to try again only the failed lines.
-- The Undo of the app does not cover these writes. Tell the user this.
+- The Undo of the web UI does not cover these writes. Tell the user this.
 
 Then write the event rows:
 
@@ -78,5 +78,5 @@ Then write the event rows:
 ## 8. Next
 
 - Report the counts for each kind.
-- For the vague items, offer Enhance in the app, or `plan`.
+- For the vague items, offer Enhance in the web UI, or `plan`.
 - Ask: "Plan the N items that stay?" On yes, run `oversire ticket skill plan` and do "Many tickets" with these keys. Skip the scope question.

@@ -140,7 +140,7 @@ func (h prHandoff) one(ctx context.Context, folder, title string) (wire.ReviewPR
 	}
 	var pr wire.ReviewPR
 	if err := json.Unmarshal(res.Data, &pr); err != nil || pr.Number == 0 {
-		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("The app gave no pull request for %s.", name)}
+		return wire.ReviewPR{}, &exitError{1, fmt.Errorf("The daemon gave no pull request for %s.", name)}
 	}
 	if pr.Folder == "" {
 		pr.Folder = name

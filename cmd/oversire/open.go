@@ -17,12 +17,20 @@ import (
 
 const openUsage = "usage: oversire open <KEY|route> [--on <machine>] [--json] [--harness H --session ID]"
 
-// open sends a page to the OverSire app, shim or page where the user is, or on the machine of --on. With no
-// receiver, it opens the browser of this machine.
+// open runs `oversire open`.
 func (c *cli) open(ctx context.Context, args []string) error {
-	f := c.newAppFlags("open")
-	on := f.fs.String("on", "", "the machine of the app")
+	return c.openPage(ctx, "open", "", args)
+}
+
+// openPage sends a page to the shim or the page where the user is, or on the machine of --on. With no receiver,
+// it opens the browser of this machine. start is the page of a call with no page.
+func (c *cli) openPage(ctx context.Context, command, start string, args []string) error {
+	f := c.newAppFlags(command)
+	on := f.fs.String("on", "", "the machine of the page")
 	pos, err := f.parse(args)
+	if err == nil && len(pos) == 0 && start != "" {
+		pos = []string{start}
+	}
 	if err != nil || len(pos) != 1 {
 		return &exitError{2, errors.New(openUsage)}
 	}

@@ -249,7 +249,7 @@ func TestEpicReads(t *testing.T) {
 				r = newPlanRig(t, today, nil, demoSignals(), "plan_demo.json")
 			}
 			r.t = t
-			res, data := r.call(tc.id, tc.args, false)
+			res, data := r.call(tc.id, tc.args)
 			if res.Status != cmpStatus(tc.status) || tc.summary != "" && res.Summary != tc.summary {
 				t.Fatalf("got %s %q", res.Status, res.Summary)
 			}
@@ -291,7 +291,7 @@ func TestEpicScopeAsTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, g := range golden {
-		res, data := r.call("epic.scope", string(g.Args), false)
+		res, data := r.call("epic.scope", string(g.Args))
 		if res.Summary != g.Summary || !reflect.DeepEqual(data, g.Data) {
 			t.Errorf("%s: %q %s", g.Args, res.Summary, res.Data)
 		}

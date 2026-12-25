@@ -24,7 +24,7 @@ type flight struct {
 
 // Logs is the log cache in front of the daemon reader and the app.
 type Logs struct {
-	app
+	actions
 	book *Book
 	x    *Index
 	read Reader
@@ -35,7 +35,7 @@ type Logs struct {
 }
 
 func NewLogs(book *Book, x *Index, calls Caller, read Reader, lim *Limiter, self func() wire.GroupMember) *Logs {
-	return &Logs{app: app{calls: calls, self: self}, book: book, x: x, read: read, lim: lim, flights: map[string]*flight{}}
+	return &Logs{actions: actions{calls: calls, self: self}, book: book, x: x, read: read, lim: lim, flights: map[string]*flight{}}
 }
 
 // Get gives the last lines of the log of a job. A miss, an open log older than 20 s and fresh send one ci.log call.
@@ -144,7 +144,7 @@ func (l *Logs) vendorLog(ctx context.Context, repo, jobID string) (v wire.CILogV
 		return v, err
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
-		return v, &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no log for job " + jobID + "."}
+		return v, &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no log for job " + jobID + "."}
 	}
 	return v, nil
 }

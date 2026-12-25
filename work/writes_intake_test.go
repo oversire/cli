@@ -71,7 +71,7 @@ func (c creating) CreateIntake(ctx context.Context, p wire.ProjectRef, d provide
 // pending gives the keys of the pending intake items that intake list shows.
 func pending(t *testing.T, r *rig) []string {
 	t.Helper()
-	_, data := r.call("intake.list", `{}`, false)
+	_, data := r.call("intake.list", `{}`)
 	keys := []string{}
 	for _, i := range data.(map[string]any)["items"].([]any) {
 		keys = append(keys, i.(map[string]any)["key"].(string))

@@ -25,7 +25,6 @@ import (
 type Sockets interface {
 	Screens() []server.Screen
 	SendScreen(id uint64, msg any) bool
-	DeliverTo(match func(server.Caller) bool, msg any) int
 	HasCaller(match func(server.Caller) bool) bool
 	IsOwnAddr(a netip.Addr) bool
 }
@@ -42,7 +41,7 @@ type Events interface {
 }
 
 var (
-	ErrNoApp          = errors.New("No OverSire app, shim or page is open.")
+	ErrNoApp          = errors.New("No OverSire shim or page is open.")
 	ErrUnknownMachine = errors.New("No machine of the group has this name.")
 )
 
@@ -51,7 +50,7 @@ type NotRunningError struct{ Machine string }
 
 func (e *NotRunningError) Error() string { return "OverSire on " + e.Machine + " is not running." }
 
-// NeedsUpdateError is an app that is connected but sends no presence: it is too old to open links.
+// NeedsUpdateError is an app that is connected but does not tell that it opens links: it is too old.
 type NeedsUpdateError struct{ Machine string }
 
 func (e *NeedsUpdateError) Error() string { return "Update OverSire on " + e.Machine + "." }
@@ -66,7 +65,6 @@ type Opener struct {
 	Home func() (base string, self bool)
 
 	sockets Sockets
-	book    *Book
 	group   Group
 	events  Events
 	now     func() time.Time
@@ -75,11 +73,11 @@ type Opener struct {
 	rows []time.Time // the /go/ rows of the last minute
 }
 
-func NewOpener(s Sockets, b *Book, g Group, ev Events, now func() time.Time) *Opener {
-	return &Opener{Log: slog.Default(), sockets: s, book: b, group: g, events: ev, now: now}
+func NewOpener(s Sockets, g Group, ev Events, now func() time.Time) *Opener {
+	return &Opener{Log: slog.Default(), sockets: s, group: g, events: ev, now: now}
 }
 
-// receiver is a client that can open a page: a shim, an app or a page.
+// receiver is a client that can open a page: a shim or a page.
 type receiver struct {
 	machine string
 	page    bool
@@ -87,8 +85,7 @@ type receiver struct {
 	send    func(msg any) bool
 }
 
-// receivers gives the clients that can open a page, the best first: a shim or an app before a page, then the
-// latest input.
+// receivers gives the clients that can open a page, the best first: a shim before a page, then the latest input.
 func (o *Opener) receivers(self string) (out []receiver) {
 	for _, s := range o.sockets.Screens() {
 		if !s.Links {
@@ -100,11 +97,6 @@ func (o *Opener) receivers(self string) (out []receiver) {
 		}
 		out = append(out, receiver{cmp.Or(machine, s.Caller.Name), s.Caller.IsWeb(), s.InputAt,
 			func(msg any) bool { return o.sockets.SendScreen(s.ID, msg) }})
-	}
-	for _, p := range o.book.All() {
-		if o.sockets.HasCaller(p.Match) {
-			out = append(out, receiver{p.Machine, false, p.InputAt, func(msg any) bool { return o.sockets.DeliverTo(p.Match, msg) > 0 }})
-		}
 	}
 	page := map[bool]int{true: 1}
 	slices.SortStableFunc(out, func(a, b receiver) int {
@@ -222,31 +214,12 @@ func (o *Opener) allowRow() bool {
 	return true
 }
 
-// Routes gives /go/ (Public), POST /v1/presence (an app) and POST /v1/open (loopback).
+// Routes gives /go/ (Public) and POST /v1/open (loopback).
 func (o *Opener) Routes() []server.Route {
 	return []server.Route{
 		{Pattern: "GET /go/{path...}", Access: server.Public, Handle: o.serveGo},
-		{Pattern: "POST /v1/presence", Access: server.Member, Handle: server.RefuseDaemon("Only an app sends its presence.", o.servePresence)},
 		{Pattern: "POST /v1/open", Access: server.LoopbackOnly, Handle: o.serveOpen},
 	}
-}
-
-func (o *Opener) servePresence(w http.ResponseWriter, r *http.Request) {
-	c, ok := server.CallerFrom(r.Context())
-	if !ok || !c.Loopback && c.DeviceID == "" || c.IsCLI() {
-		server.WriteError(w, http.StatusForbidden, "Only an app sends its presence.")
-		return
-	}
-	var p wire.AppPresence
-	if !server.Decode(w, r, 1<<10, "presence: ", &p) {
-		return
-	}
-	if p.Idle < 0 {
-		server.WriteError(w, http.StatusBadRequest, "presence: idle must not be negative")
-		return
-	}
-	o.book.Report(c, o.group.Self().Machine, time.Duration(p.Idle)*time.Second)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {

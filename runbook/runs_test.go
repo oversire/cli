@@ -34,6 +34,20 @@ func TestRuns(t *testing.T) {
 	down := func(d bool) func() { return func() { g.down.Store(d) } }
 	const unknown3 = "mini is offline. OverSire does not know if FAKE-3 has a run there."
 
+	// done ends the current step of the run of key, as `oversire step done` does.
+	done := func(key string) func() {
+		return func() {
+			run, _, err := runs.Of(t.Context(), key)
+			if err == nil {
+				_, err = g.home.e.Done(run.ID, run.Current, wire.StepDone{Verdict: wire.VerdictDone})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.home.e.wg.Wait()
+		}
+	}
+
 	for _, tc := range []struct {
 		before    func()
 		verb, ask string
@@ -46,16 +60,11 @@ func TestRuns(t *testing.T) {
 		{verb: "start", ask: `{"key":"fake-1","id":"gated"}`, want: "Gated on FAKE-1: Plan (step 1 of 4), "},
 		{verb: "start", ask: `{"key":"FAKE-1"}`, want: "FAKE-1 has an open run of Gated. Stop it first."},
 		{verb: "status", ask: `{"key":"fake-1"}`, want: "Gated on FAKE-1: Plan (step 1 of 4), working."},
-		{verb: "markDone", ask: `{"key":"FAKE-1","step":"nope"}`, want: "Gated has no step nope."},
-		{verb: "markDone", ask: `{"key":"FAKE-1","verdict":"pass"}`, want: "Only a review ends with pass or gaps."},
-		{verb: "markDone", ask: `{"key":"FAKE-1","verdict":"x"}`, want: "The verdict must be done or blocked."},
 		{verb: "pause", ask: `{"key":"FAKE-1"}`, want: "paused."},
 		{verb: "resume", ask: `{"key":"FAKE-1"}`, want: "working."},
-		{verb: "markDone", ask: `{"key":"FAKE-1"}`, want: "Build (step 2 of 4), waits for your approval."},
+		{before: done("FAKE-1"), verb: "status", ask: `{"key":"FAKE-1"}`, want: "Build (step 2 of 4), waits for your approval."},
 		{verb: "approve", ask: `{"key":"FAKE-1"}`, want: "Build (step 2 of 4), "},
 		{verb: "skip", ask: `{"key":"FAKE-1"}`, want: "Review (step 3 of 4), "},
-		{verb: "markDone", ask: `{"key":"FAKE-1"}`, want: "Give the verdict of the review: pass, gaps or blocked."},
-		{verb: "markDone", ask: `{"key":"FAKE-1","verdict":"done"}`, want: "A review ends with pass, gaps or blocked."},
 		{verb: "retry", ask: `{"key":"FAKE-1"}`, want: "The step review runs now."},
 		{verb: "stop", ask: `{"key":"FAKE-1"}`, want: "stopped."},
 		{verb: "status", ask: `{"key":"FAKE-1"}`, want: `"state":"stopped","machine":"mbp"`},

@@ -91,12 +91,6 @@ export type CIFailuresAnswer = {
   stale: boolean
 }
 
-export type CIFrame = {
-  event: "watches"
-  type: "ci"
-  watches: CIWatch[]
-}
-
 export type CIHistoryDoc = {
   day: string
   final: boolean

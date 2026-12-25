@@ -31,9 +31,9 @@ type noEvents struct{}
 
 func (noEvents) AddFor(wire.DaemonSession, wire.EventDraft) {}
 
-// linkDaemon runs a daemon with the link routes. The app of mbp is on loopback, and it gives its presence when
-// present is true. It gives the openRoute frames that the app gets.
-func linkDaemon(t *testing.T, c *cli, present bool) <-chan wire.OpenRoute {
+// linkDaemon runs a daemon with the link routes. The shim of mbp is on loopback, and it tells that it opens links
+// when links is true. It gives the openRoute frames that the shim gets.
+func linkDaemon(t *testing.T, c *cli, links bool) <-chan wire.OpenRoute {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -53,7 +53,7 @@ func linkDaemon(t *testing.T, c *cli, present bool) <-chan wire.OpenRoute {
 	srv := server.NewServer(cfg, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
-	o := link.NewOpener(srv, link.NewBook(time.Now), oneGroup{}, noEvents{}, time.Now)
+	o := link.NewOpener(srv, oneGroup{}, noEvents{}, time.Now)
 	o.Log = c.log
 	srv.Handle(o.Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -81,10 +81,13 @@ func linkDaemon(t *testing.T, c *cli, present bool) <-chan wire.OpenRoute {
 		t.Fatal("the daemon did not register the websocket client")
 	}
 	t.Cleanup(func() { conn.CloseNow() })
-	d, _ := c.daemonClient()
-	if present {
-		if err := d.call(ctx, "POST", "/v1/presence", wire.AppPresence{Idle: 14}, nil); err != nil {
+	if links {
+		data, _ := json.Marshal(wire.ClientState{Type: wire.FrameClient, Links: true, Idle: 14})
+		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
 			t.Fatal(err)
+		}
+		for srv.Screens() == nil || !srv.Screens()[0].Links {
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	frames := make(chan wire.OpenRoute, 4)
@@ -162,12 +165,16 @@ func TestOpenWithNoReceiverOpensTheBrowser(t *testing.T) {
 	linkDaemon(t, c, false)
 	var opened []string
 	c.browse = func(u string) error { opened = append(opened, u); return nil }
-	if err := c.dispatch(context.Background(), []string{"open", "OVERSIRE-1"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(opened) != 1 || !strings.HasPrefix(opened[0], "http://127.0.0.1:") || !strings.HasSuffix(opened[0], "/go/item/OVERSIRE-1") ||
-		out.String() != "Opened in the browser: "+opened[0]+"\n" {
-		t.Fatalf("opened %v, out %q", opened, out)
+	for args, page := range map[string]string{"open OVERSIRE-1": "/go/item/OVERSIRE-1", "app open": "/go/home", "app open OVERSIRE-2": "/go/item/OVERSIRE-2"} {
+		opened = nil
+		out.Reset()
+		if err := c.dispatch(context.Background(), strings.Fields(args)); err != nil {
+			t.Fatal(err)
+		}
+		if len(opened) != 1 || !strings.HasPrefix(opened[0], "http://127.0.0.1:") || !strings.HasSuffix(opened[0], page) ||
+			out.String() != "Opened in the browser: "+opened[0]+"\n" {
+			t.Fatalf("%s: opened %v, out %q", args, opened, out)
+		}
 	}
 }
 

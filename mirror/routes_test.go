@@ -7,9 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -24,23 +22,10 @@ type fakeGroup struct {
 func (f *fakeGroup) Snapshot() (wire.Group, bool) { return f.g, f.ok }
 func (f *fakeGroup) Self() wire.GroupMember       { return wire.GroupMember{Machine: f.self} }
 
-type fakeHolder struct{ l *wire.Lease }
-
-func (f *fakeHolder) Get(name string) (wire.Lease, bool) {
-	if f.l == nil || name != "automations" {
-		return wire.Lease{}, false
-	}
-	return *f.l, true
-}
-
 type fixture struct {
 	store  *Store
-	holder *fakeHolder
 	srv    *httptest.Server
-	mu     sync.Mutex
-	frames []any
 	online func(Source) bool
-	daemon bool // the daemon reads the vendors
 	owns   bool // the daemon owns the actions
 	caller server.Caller
 }
@@ -56,15 +41,11 @@ var (
 func newFixture(t *testing.T, g *fakeGroup) *fixture {
 	t.Helper()
 	s, _ := newStore(t)
-	f := &fixture{store: s, holder: &fakeHolder{l: &wire.Lease{Name: "automations", Holder: "app-1", HolderName: "mbp", Epoch: 1, Until: time.Now().Add(time.Hour)}}, caller: local}
+	f := &fixture{store: s, caller: local}
 	if g == nil {
 		g = &fakeGroup{g: wire.Group{ID: "g", Home: "mbp"}, ok: true, self: "mbp"}
 	}
-	routes := NewRoutes(s, g, f.holder, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return !f.daemon }, func() bool { return f.owns }, func(m any) {
-		f.mu.Lock()
-		f.frames = append(f.frames, m)
-		f.mu.Unlock()
-	})
+	routes := NewRoutes(s, g, g.Self, func(src Source) bool { return f.online != nil && f.online(src) }, func() bool { return f.owns })
 	mux := http.NewServeMux()
 	for _, r := range routes.Routes() {
 		if r.Access != server.Member {
@@ -99,23 +80,19 @@ func (f *fixture) do(t *testing.T, method, path string, body any, header ...stri
 	return resp.StatusCode, data, resp.Header
 }
 
-func (f *fixture) put(t *testing.T, docs ...wire.MirrorDoc) (int, []byte) {
+func (f *fixture) put(t *testing.T, docs ...wire.MirrorDoc) {
 	t.Helper()
-	p := put(f.store, docs...)
-	code, data, _ := f.do(t, http.MethodPut, "/v1/mirror/docs", p)
-	return code, data
+	if _, err := write(f.store, docs...); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestPutAndReadEndToEnd(t *testing.T) {
+func TestReadEndToEnd(t *testing.T) {
 	f := newFixture(t, nil)
-	f.caller = mbaApp
-	code, data := f.put(t, doc(wire.MirrorItem, "p/A-1", `{"n":1}`), doc(wire.MirrorCatalog, "home", `{}`))
-	var res wire.MirrorPutResult
-	if err := json.Unmarshal(data, &res); err != nil || code != 200 || res.Applied != 2 || res.Head.Head != 2 {
-		t.Fatalf("put: %d %s", code, data)
-	}
+	seedSource(t, f.store)
+	f.put(t, doc(wire.MirrorItem, "p/A-1", `{"n":1}`), doc(wire.MirrorCatalog, "home", `{}`))
 	f.caller = miniApp
-	code, data, _ = f.do(t, "GET", "/v1/mirror/docs?after=1&epoch="+res.Head.Epoch, nil)
+	code, data, _ := f.do(t, "GET", "/v1/mirror/docs?after=1&epoch="+f.store.Head().Epoch, nil)
 	var page wire.MirrorPage
 	if err := json.Unmarshal(data, &page); err != nil || code != 200 || len(page.Docs) != 1 || page.Docs[0].ID != "home" {
 		t.Fatalf("docs: %d %s", code, data)
@@ -127,21 +104,20 @@ func TestPutAndReadEndToEnd(t *testing.T) {
 	}
 	code, data, _ = f.do(t, "GET", "/v1/mirror", nil)
 	var head wire.MirrorHead
-	if err := json.Unmarshal(data, &head); err != nil || code != 200 || head.Head != 2 || head.SourceMachine != "mba" || head.SourceName != "mbp" {
+	if err := json.Unmarshal(data, &head); err != nil || code != 200 || head.Head != 2 || head.Source != "app-1" {
 		t.Fatalf("head: %d %s", code, data)
 	}
 }
 
 func TestHeadShowsTheSourceOnline(t *testing.T) {
 	f := newFixture(t, nil)
-	f.caller = mbaApp
-	f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`))
+	seedSource(t, f.store)
 	var got Source
 	f.online = func(s Source) bool { got = s; return true }
 	_, data, _ := f.do(t, "GET", "/v1/mirror", nil)
 	var head wire.MirrorHead
 	_ = json.Unmarshal(data, &head)
-	if !head.SourceOnline || got != (Source{App: "app-1", Device: "D-mba", Name: "OverSire on mba", Machine: "mba"}) {
+	if !head.SourceOnline || got != (Source{App: "app-1", Device: "d1", Loopback: true}) {
 		t.Fatalf("%s %+v", data, got)
 	}
 	f.online = nil
@@ -173,7 +149,7 @@ func TestRoutesWhenNotHome(t *testing.T) {
 	} {
 		f := newFixture(t, g)
 		f.caller = mbaApp
-		for _, c := range [][2]string{{"GET", "/v1/mirror"}, {"GET", "/v1/mirror/docs"}, {"GET", "/v1/mirror/index"}, {"PUT", "/v1/mirror/docs"}} {
+		for _, c := range [][2]string{{"GET", "/v1/mirror"}, {"GET", "/v1/mirror/docs"}, {"GET", "/v1/mirror/index"}} {
 			code, data, _ := f.do(t, c[0], c[1], map[string]any{})
 			var e struct{ Error, Home string }
 			if code != 409 || json.Unmarshal(data, &e) != nil || e.Home != "mbp" || e.Error != "mbp is home" {
@@ -190,124 +166,24 @@ func TestRoutesWhenNotHome(t *testing.T) {
 func TestRoutesOnHomeWithCloud(t *testing.T) {
 	f := newFixture(t, &fakeGroup{g: wire.Group{ID: "g", Home: "mbp", Cloud: &wire.GroupCloud{Hub: "h", Account: "a"}}, ok: true, self: "mbp"})
 	f.caller = mbaApp
-	if code, data := f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`)); code != 200 {
+	if code, data, _ := f.do(t, "GET", "/v1/mirror", nil); code != 200 {
 		t.Fatalf("%d %s", code, data)
 	}
 }
 
-func TestPutNeedsLeaseHolder(t *testing.T) {
-	f := newFixture(t, nil)
-	f.caller = mbaApp
-	p := put(f.store, doc(wire.MirrorItem, "p/A-1", `{}`))
-	p.Source, p.SourceName = "app-2", "mba"
-	code, data, _ := f.do(t, "PUT", "/v1/mirror/docs", p)
-	if code != 403 || string(bytes.TrimSpace(data)) != `{"error":"mba does not hold the automations lease."}` {
-		t.Fatalf("%d %s", code, data)
-	}
-	f.holder.l = nil
-	if code, _ = f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`)); code != 403 {
-		t.Fatalf("an expired lease: %d", code)
-	}
-	if f.store.Head().Head != 0 {
-		t.Fatal("a refused put wrote")
-	}
-}
-
-func TestPutRejectsDaemonCredential(t *testing.T) {
+// A daemon reads the head and the docs, as the apps of its machine do, but not the index.
+func TestADaemonReadsNoIndex(t *testing.T) {
 	f := newFixture(t, nil)
 	f.caller = daemon
-	for _, c := range [][2]string{{"PUT", "/v1/mirror/docs"}, {"GET", "/v1/mirror/index"}} {
-		code, data, _ := f.do(t, c[0], c[1], put(f.store, doc(wire.MirrorItem, "p/A-1", `{}`)))
-		if code != 403 || string(bytes.TrimSpace(data)) != `{"error":"only an app writes the mirror"}` {
-			t.Fatalf("%s: %d %s", c[1], code, data)
-		}
+	code, data, _ := f.do(t, "GET", "/v1/mirror/index", nil)
+	if code != 403 || string(bytes.TrimSpace(data)) != `{"error":"only an app reads the index"}` {
+		t.Fatalf("index: %d %s", code, data)
 	}
-	if f.store.Head().Head != 0 {
-		t.Fatal("a daemon wrote")
-	}
-	// A daemon reads the head and the docs, as the apps of its machine do.
 	if code, _, _ := f.do(t, "GET", "/v1/mirror", nil); code != 200 {
 		t.Fatalf("head: %d", code)
 	}
 	if code, _, _ := f.do(t, "GET", "/v1/mirror/docs", nil); code != 200 {
 		t.Fatalf("docs: %d", code)
-	}
-}
-
-func TestPutAcceptsLoopback(t *testing.T) {
-	f := newFixture(t, nil)
-	f.caller = local
-	if code, data := f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`)); code != 200 {
-		t.Fatalf("%d %s", code, data)
-	}
-	src, _ := f.store.Source()
-	if !src.Loopback || src.Machine != "mbp" || src.Device != "" {
-		t.Fatalf("%+v", src)
-	}
-}
-
-func TestPutErrors(t *testing.T) {
-	f := newFixture(t, nil)
-	f.caller = mbaApp
-	p := put(f.store, doc(wire.MirrorItem, "p/A-1", `{}`))
-	p.Epoch = "old"
-	code, data, _ := f.do(t, "PUT", "/v1/mirror/docs", p)
-	var e struct{ Error, Epoch string }
-	if code != 409 || json.Unmarshal(data, &e) != nil || e.Epoch != f.store.Head().Epoch || e.Error != "The mirror changed. Send all again." {
-		t.Fatalf("epoch: %d %s", code, data)
-	}
-	var many []wire.MirrorDoc
-	for i := 0; i <= MaxDocs; i++ {
-		many = append(many, doc(wire.MirrorItem, "p/"+time.Duration(i).String(), `{}`))
-	}
-	code, data = f.put(t, many...)
-	if code != 413 || string(bytes.TrimSpace(data)) != `{"error":"The batch is too large."}` {
-		t.Fatalf("too large: %d %s", code, data)
-	}
-	if code, _ = f.put(t, doc("nope", "x", `{}`)); code != 400 {
-		t.Fatalf("bad doc: %d", code)
-	}
-	if code, _, _ = f.do(t, "PUT", "/v1/mirror/docs", map[string]any{"epoch": f.store.Head().Epoch, "extra": 1}); code != 400 {
-		t.Fatalf("unknown field: %d", code)
-	}
-	big := bytes.Repeat([]byte("a"), maxBody+10)
-	req, _ := http.NewRequest("PUT", f.srv.URL+"/v1/mirror/docs", bytes.NewReader(big))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 413 {
-		t.Fatalf("body over the limit: %d", resp.StatusCode)
-	}
-}
-
-func TestPutSendsFrame(t *testing.T) {
-	f := newFixture(t, nil)
-	f.caller = mbaApp
-	f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`))
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.frames) != 1 {
-		t.Fatalf("%d frames", len(f.frames))
-	}
-	b, _ := json.Marshal(f.frames[0])
-	if string(b) != `{"type":"mirror","head":1,"epoch":"`+f.store.Head().Epoch+`"}` {
-		t.Fatalf("%s", b)
-	}
-	f.mu.Unlock()
-	f.put(t, doc(wire.MirrorItem, "p/A-1", `{}`))
-	f.mu.Lock()
-	if len(f.frames) != 1 {
-		t.Fatal("a put that changed nothing sent a frame")
-	}
-	f.mu.Unlock()
-	p := put(f.store)
-	p.Ready = true
-	f.do(t, "PUT", "/v1/mirror/docs", p)
-	f.mu.Lock()
-	if len(f.frames) != 2 {
-		t.Fatal("ready did not send a frame")
 	}
 }
 
@@ -415,9 +291,7 @@ func TestDocsQueryRules(t *testing.T) {
 func TestRoutesWithCI(t *testing.T) {
 	f := newFixture(t, nil)
 	f.caller = mbaApp
-	if code, data := f.put(t, doc(wire.MirrorRuns, "o/r", `{"runs":[]}`), doc(wire.MirrorCIJobs, "o/r/1/1", `{"repo":"o/r"}`)); code != 200 {
-		t.Fatalf("put: %d %s", code, data)
-	}
+	f.put(t, doc(wire.MirrorRuns, "o/r", `{"runs":[]}`), doc(wire.MirrorCIJobs, "o/r/1/1", `{"repo":"o/r"}`))
 	count := func(path string) int {
 		_, data, _ := f.do(t, "GET", path, nil)
 		var v struct{ Docs []json.RawMessage }
@@ -437,36 +311,6 @@ func TestRoutesWithCI(t *testing.T) {
 	}
 	if n := count("/v1/mirror/docs?with=ci"); n != 2 {
 		t.Errorf("docs with=ci: %d", n)
-	}
-}
-
-// While the daemon reads, a late batch of the app changes no vendor data and not the ready state.
-func TestPutWhileTheDaemonReads(t *testing.T) {
-	for _, c := range []struct {
-		name         string
-		doc          wire.MirrorDoc
-		ready        bool
-		stored, same int
-	}{
-		{"a runs doc", doc(wire.MirrorRuns, "o/r", `{}`), true, 0, 1},
-		{"a runs tombstone", wire.MirrorDoc{Kind: wire.MirrorRuns, ID: "o/r", V: 1, At: time.Now(), Deleted: true}, false, 0, 1},
-		{"a settings doc", doc(wire.MirrorSettings, "home", `{}`), true, 1, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, nil)
-			f.daemon, f.caller = true, mbaApp
-			was := f.store.Head().Ready
-			p := put(f.store, c.doc)
-			p.Ready = c.ready
-			code, data, _ := f.do(t, http.MethodPut, "/v1/mirror/docs", p)
-			var res wire.MirrorPutResult
-			if err := json.Unmarshal(data, &res); code != 200 || err != nil {
-				t.Fatalf("%d %s", code, data)
-			}
-			if res.Applied != c.stored || res.Same != c.same || f.store.Head().Ready != was {
-				t.Fatalf("%+v ready %v", res, f.store.Head().Ready)
-			}
-		})
 	}
 }
 

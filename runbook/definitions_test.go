@@ -127,11 +127,11 @@ func (r *defRig) edit(change func(runtime map[string]any)) {
 // take gives the summary of the action, or the text of its refusal.
 func (r *defRig) take(who server.Who, id, args string) string {
 	r.t.Helper()
-	call := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}}
+	in := wire.ActionRequest{Args: json.RawMessage(args)}
 	if who.Type == wire.ActorAgent {
-		call.CLI.Agent = who.Name
+		in.Agent = who.Name
 	}
-	res, err := r.acts.Do(r.t.Context(), call)
+	res, err := r.acts.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, in)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -295,23 +295,6 @@ func TestUndo(t *testing.T) {
 		"Runbook quick-fix undone", "Runbook fix undone: name", "Runbook quick-fix undone"}
 	if got := r.rows.books(); !slices.Equal(got, want) {
 		t.Fatalf("rows %q", got)
-	}
-
-	// The app restores a default runbook that is gone.
-	restore := func(want string) {
-		t.Helper()
-		a, err := r.acts.Run(t.Context(), "runbook.restore", action.Call{Who: byPerson, Door: action.DoorApp})
-		if err != nil || a.Summary != want {
-			t.Fatal(a.Summary, err)
-		}
-	}
-	restore("The default runbooks are there already.")
-	run("runbook.delete", `{"id":"fix"}`, "Fix is deleted.")
-	restore("Restored: Fix.")
-	undo("Undid: Default runbooks.")
-	undo("Undid: Delete Fix.")
-	if r.list() != allBooks {
-		t.Fatal(r.list())
 	}
 
 	// A value that changed again stays.

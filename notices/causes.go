@@ -39,6 +39,11 @@ func (d *Desk) states(ctx context.Context) []*notice {
 			Subtitle: "Since " + p.Since.Local().Format("15:04"), Body: excerpt(p.Message, 200), Level: wire.NoticeActive,
 			Sound: fails.on(set.Notices.Sound), Route: p.Route})
 	}
+	// An app that is gone can leave the home with no state: nothing runs until take-state.
+	if st := d.s.State(); st.Owner == wire.OwnerNone {
+		add("state", nil, wire.Notice{ID: ID("state"), At: d.now().UTC(), Title: "⚠ Automations are off", Body: st.Text,
+			Level: wire.NoticeActive, Sound: fails.on(set.Notices.Sound), Route: "settings/machines"})
+	}
 	for _, j := range d.s.Joins() {
 		act := "/v1/group/requests/" + url.PathEscape(j.Request) + "/"
 		approve, deny := call("Approve", post(act+"approve", nil)), call("Deny", post(act+"deny", nil))

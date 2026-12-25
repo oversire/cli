@@ -12,7 +12,7 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | `work <KEY> [--slots N]` | Work a ticket, in this session or in a new session. Each sub-item gets its own group from a parent branch. N subagents run at one time (default 3). |
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
 | `ship <KEY> [--slots N]` | Plan, work, merge and close a ticket in one run. It stops only for open design decisions, a failed test or a merge conflict. |
-| `autopilot [PROJECT]` | Turn on, pause or turn off the autopilot of a project. The app plans, ships and merges the queue in map order. |
+| `autopilot [PROJECT]` | Turn on, pause or turn off the autopilot of a project. The daemon plans, ships and merges the queue in map order. |
 | `run <epic ID or KEY>` | Start a conductor run in this session: workers do the leaf tickets of an epic or a parent, OverSire paces and merges them. |
 | `groom [PROJECT] [--backlog]` | Groom the intake of the project: merge, close and fold items, after your yes. |
 | `sweep [--project P]` | Clean up started tickets: set Done what is merged, end the old sessions, fix wrong states. |
@@ -67,7 +67,7 @@ Then run `oversire ticket skill <command>` and do its steps.
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. Only `oversire review ready` pushes, and only in pull request mode. Do not run `git push`, `gh pr create` or `gh pr merge`.
 {{else -}}
 - Only `ship` merges, and only with `oversire review merge`. The other commands do not merge. No command pushes.
-- Autopilot merges in the app, not in the session.
+- Autopilot merges in the daemon, not in the session.
 - `run` merges only with `oversire conduct merge` and `oversire conduct finish`.
 {{end -}}
 - Do not ask the user to approve a plan that they asked for. Ask only about open design decisions.

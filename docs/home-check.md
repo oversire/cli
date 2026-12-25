@@ -35,7 +35,7 @@ A test daemon uses no data of the live home. Set the automations to off before t
 | A8 | The four commands of [A8](#a8). | Each one: `... settings saved on check.` |
 | A9 | Stop the daemon with Ctrl-C. Start it as in A2. Do A5 and `settings show` again. | The lease is there at once. The values of A8 stay. |
 | A10 | The two commands of [A10](#a10). | After the first: `state-owner` is `app`. After the second: `none`, with a text. It stays `none` after 2 min and after a restart. The free lease alone starts nothing. |
-| A11 | `OVERSIRE_DAEMON_HOME=<dir> oversire status`, then `... oversire item list` | `status` says that the automations wait for the OverSire app on `check`. `item list` exits 3, and its text names `oversire group take-state`. |
+| A11 | `OVERSIRE_DAEMON_HOME=<dir> oversire status`, then `... oversire item list` | `status` says `automations: run oversire group take-state on check`. `item list` exits 3, and its text names `oversire group take-state`. |
 | A12 | `OVERSIRE_DAEMON_HOME=<dir> oversire group take-state --yes` | `state-owner` is `daemon`, A5 is good again, and the values of A8 are there. |
 | A13 | `curl -s -X POST -H 'Content-Type: application/json' -d '{"args":{}}' http://127.0.0.1:7790/v1/actions/no.such` | HTTP 404. |
 | A13b | `OVERSIRE_DAEMON_HOME=<dir> oversire help item`, then `curl -s -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:7790/v1/mcp` | The help shows `item.setStatus` with its args. MCP has the tools `item` and `ci`. No app opens. |
@@ -73,7 +73,7 @@ curl -s -X DELETE -H 'Content-Type: application/json' 'http://127.0.0.1:7790/v1/
 
 ## Part B: a Mac home with the app closed
 
-Before the day (person): install the new daemon and app on mbp. Open the app one time. Wait until `curl -s http://127.0.0.1:7690/v1/state-owner` gives `daemon`. Before that, the answer `none` and the status line "Automations: wait for the OverSire app on mbp." are correct.
+Before the day (person): install the new daemon on mbp. If `curl -s http://127.0.0.1:7690/v1/state-owner` gives `none`, run `oversire group take-state` one time. Then it gives `daemon`.
 
 Start (person): quit OverSire on mbp and mba. `pgrep -fl oversire` shows only `oversire daemon run` and its helpers, and no `OverSire.app`.
 
@@ -97,8 +97,8 @@ Start (person): quit OverSire on mbp and mba. `pgrep -fl oversire` shows only `o
 | B16 | Afternoon | From mba (a paired CLI), answer a question of an agent with `oversire question answer`. | The agent goes on. |
 | B17 | Afternoon | Set the Mac to sleep for 20 min. | 2 min after the wake, B2 and B3 are good. No row is there two times. |
 | B18 | Evening | `oversire autopilot log --since today`, and `GET /v1/events/rows` for `P` | No id and no act is there two times. |
-| B19 | Evening (person) | Open OverSire on mbp. | It shows the state of the day. The lease and the state stay with the daemon (B1). |
-| B20 | Next morning | Look in the app at the CI digest and at the Enhance result of a vague intake item. | There is one of each from the night. |
+| B19 | Evening (person) | Open the web UI on mbp. | It shows the state of the day. The lease and the state stay with the daemon (B1). |
+| B20 | Next morning | Look in the web UI at the CI digest and at the Enhance result of a vague intake item. | There is one of each from the night. |
 
 The words of `queue` and `autopilot` come from the README. Check the words of `runbook`, `plan` and `question` on the day of the check.
 

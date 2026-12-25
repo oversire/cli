@@ -302,7 +302,7 @@ func (c *cli) itemMarkdown(ctx context.Context, f *appFlags, key string) (string
 	}
 	var d struct{ Markdown string }
 	if err := json.Unmarshal(res.Data, &d); err != nil || d.Markdown == "" {
-		return "", fmt.Errorf("The app gave no Markdown for %s.", key)
+		return "", fmt.Errorf("The daemon gave no Markdown for %s.", key)
 	}
 	return d.Markdown, nil
 }

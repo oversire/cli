@@ -42,6 +42,7 @@ type noticesServe struct {
 	events    *events.Store
 	settings  func() settings.Settings
 	problems  *problems.Set
+	state     func() wire.StateOwner
 	joins     *group.Joins
 	verify    *verify.Ledger
 	repoRuns  func() map[string][]wire.CIRun
@@ -69,6 +70,7 @@ func (d noticesServe) serveNotices() func(context.Context) error {
 		Problems:  d.problems.Open,
 		Joins:     d.joins.Pending,
 		Runs:      d.openVerifyRuns,
+		State:     d.state,
 		Flaky:     d.takesAgain,
 	}, d.srv, time.Now)
 	light := statuslight.NewLight(statuslight.Sources{

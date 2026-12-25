@@ -1,6 +1,6 @@
 # OverSire wire contract
 
-This folder owns the types that the daemon (Go), the app (Swift) and the cloud (TypeScript) share. Each side has its own types. `oversire/Contract/` and `cloud/src/contract/` hold byte copies of `schema/`, `fixtures/` and `prompts/`. Do not edit a copy.
+This folder owns the types that the daemon (Go), the cloud (TypeScript) and the web UI (TypeScript) share. Each side has its own types. `cloud/src/contract/` holds a byte copy of `schema/`, `fixtures/` and `prompts/`. The tests of the shim in `oversire/Tests/OverSireShimTests/fixtures/` hold byte copies of three fixture folders: `notice`, `status-light` and `popover`. Do not edit a copy.
 
 ## Files
 
@@ -11,13 +11,13 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `ai-task.json`: `AITask`, `AIInput`, `AIResult`, `AIUsage`.
   - `account.json`: `AccountConfig`.
   - `store.json`: the store records, `QueueLaneState` and `StoreOp`. Version 2.
-  - `jobs.json`: `Job`, `JobTrigger`, `EventFilter`, `JobRun`. Swift names them `AIJob` and `AIJobRun`.
+  - `jobs.json`: `Job`, `JobTrigger`, `EventFilter`, `JobRun`.
   - `suggestion.json`: `Suggestion`, `Proposal`.
   - `work-order.json`: `WorkOrder`, `WorkOrderDraft`, `SessionOrder`, `WorkOrderResult`.
   - `memory.json`: `MemoryEntry`, `MemoryDraft`, `ProjectMemory`.
   - `billing.json`: `UsageRow`, `LedgerEntry`, `BillingState`. Money is an integer in micro-USD.
   - `ai-endpoint.json`: `AIEndpoint`, `AIRoute`.
-  - `groom.json`: `GroomResult`, `GroomProposal`, `GroomReview`. The result block of a Groom session, and the review record of a run. The daemon writes them and the app reads them.
+  - `groom.json`: `GroomResult`, `GroomProposal`, `GroomReview`. The result block of a Groom session, and the review record of a run. The daemon writes them.
   - `verify-run.json`: `VerifyRun`, `VerifyStall`, `VerifySpan`, `VerifyRequest`, `VerifyRunAnswer`, `VerifyRunsPage`, `VerifyLog`, `VerifyLoad`, `VerifyMachineSettings`, `VerifyPlace`, `VerifyPlacement`, `VerifyPlacementFrame`, `VerifyClaim`, `VerifyClaimAnswer`, `VerifyRemote`, `VerifyRepoSettings`, `VerifyJobCover`, `VerifyPushCheckAnswer`, `VerifyStatus`, `VerifyStatusesPage`, `VerifyFrame`, `VerifyMachines`, `VerifyMachine`, `VerifyAgain`. The Verify broker and the ledger on the group home.
   - `test-map.json`: `TestMap`, `TestMapSuite`, `TestMapUnit`, `TestMapRule`, `TestMapProposal`, `TestMapRevision`. The test map of a repo.
   - `verify-finding.json`: `VerifyFinding`, `VerifyEvidence`, `VerifyFindingPatch`, `VerifyFindingsPage`, `VerifyFindingFrame`. The findings of the Verify detectors.
@@ -39,32 +39,24 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `status-light.json`: `StatusLight`, `StatusLightFrame`. The light of the menu bar.
   - `popover.json`: `Popover`, `PopoverTab`, `PopoverSection`, `PopoverRow`, `PopoverBar`, `PopoverLink`. The rows of the menu bar popover.
   - `open-in.json`: `OpenInRequest`. A folder in the file manager or a terminal of the daemon machine.
-- `fixtures/<type>/<case>.json`: sample values. The folder name is the type. `fixtures/mirror-read/<word>.json` has no schema: it is the answer of the daemon to one word of `mirror.read`, and the app decodes it.
+- `fixtures/<type>/<case>.json`: sample values. The folder name is the type.
 - `prompts/<taskKind>.md`: the prompt of each AI task kind. `prompts/README.md` has the format.
 
 ## Change the contract
 
 1. Edit `schema/`, `fixtures/` or `prompts/` here. Add a fixture for a new type. Update the Go types in `wire/`.
-2. Copy the three folders to `oversire/Contract/` and `cloud/src/contract/`. Copy only into a worktree of your group, not through a link to a primary checkout.
-3. In `oversire`, make only the changes of the table below. The app is frozen, and it permits only these two changes, in the same ticket as the contract change:
-
-   | Contract change | What fails | What the freeze permits |
-   | --- | --- | --- |
-   | A new field in a fixture of a type that Swift has | `testFixturesRoundTrip`: Swift drops the field, so the JSON is different | Add the field to the Swift type and its coding. No UI and no logic that uses it. |
-   | A new or changed prompt in `prompts/*.md` | `testPromptFilesAreInTheApp` | Run `scripts/gen-prompts.sh` and commit `PromptFiles.swift`. No hand edit. |
-
-   Both change `Sources/`, so the next push of `oversire` makes a release.
-4. In `cloud`, update `types.ts` and `decode.ts` when the cloud reads the type. A new fixture folder always needs a line in `TYPES` of `test/contract.test.ts`. A new schema file with a version above 1 needs a line in `VERSIONS` there. An extra event fixture `event/<kind>-<case>.json` needs a line in `special` there.
-5. Run `scripts/contract-check.sh` here.
+2. Copy the three folders to `cloud/src/contract/`. Copy only into a worktree of your group, not through a link to a primary checkout. When a fixture of `notice`, `status-light` or `popover` changes, copy it to `oversire/Tests/OverSireShimTests/fixtures/` too, and update the Swift type of the shim when the shim reads the field.
+3. In `cloud`, update `types.ts` and `decode.ts` when the cloud reads the type. A new fixture folder always needs a line in `TYPES` of `test/contract.test.ts`. A new schema file with a version above 1 needs a line in `VERSIONS` there. An extra event fixture `event/<kind>-<case>.json` needs a line in `special` there.
+4. Run `scripts/contract-check.sh` here.
 
 ## Tests
 
 Each fixture must decode, encode again and give the same JSON (compare with sorted keys).
-Go: `go test ./wire`. Swift: `swift test --filter ContractTests`. TypeScript: `npm test` in `cloud`.
+Go: `go test ./wire`. TypeScript: `npm test` in `cloud`. The shim: `swift test` in `oversire`.
 
 ## Version rule
 
-Each schema file has `"x-oversire-schema"`. It is 1 for most files. `app-call.json`, `daemon.json` and `artifact.json` are 3. `actions.json`, `jobs.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
+Each schema file has `"x-oversire-schema"`. It is 1 for most files. `app-call.json` and `daemon.json` are 4. `artifact.json` is 3. `actions.json`, `ci.json`, `jobs.json`, `link.json`, `mirror.json`, `store.json` and `suggestion.json` are 2. The messages that cross the network
 (`ProviderEvent`, `AITask`, `AIResult`) carry the same number in their `schema` field.
 
 - A new optional field is compatible. Keep the number.

@@ -19,7 +19,7 @@ for k in $used; do
   fi
 done
 if [ "$status" -ne 0 ]; then
-  echo "Add the kind to contract/schema/event-kinds.json first, with a fixture. Then copy the contract to oversire and cloud." >&2
+  echo "Add the kind to contract/schema/event-kinds.json first, with a fixture. Then copy the contract to cloud." >&2
   exit 1
 fi
 echo "event-kinds-check: $(printf '%s\n' "$used" | grep -c .) kinds in the Go code are in the catalog."

@@ -10,7 +10,7 @@ import (
 const ContractVersion = 1
 
 // DaemonContract is the x-oversire-schema number of daemon.json.
-const DaemonContract = 3
+const DaemonContract = 4
 
 type Op string
 

@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -243,7 +244,7 @@ func (r *hooksRig) follow(repos []string, workspaces ...string) {
 }
 
 func (r *hooksRig) call(id, args, agent string) wire.AppCallResult {
-	res, err := r.acts.Do(context.Background(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
+	res, err := r.acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(id, err)
 	}

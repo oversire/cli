@@ -2,7 +2,6 @@ package ci
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,9 +16,6 @@ import (
 )
 
 const (
-	// maxLogText is the most characters of the log of run.log: a long log gives its last part.
-	maxLogText = 24_000
-
 	giveRun      = "Give the repo and the run id."
 	giveRunJob   = "Give the repo, the run id and the job id."
 	giveJob      = "Give the repo and the job id."
@@ -75,11 +71,6 @@ func wrote(res wire.CIActionResult, err error) (action.Answer, error) {
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: res.Summary, Data: res}, nil
-}
-
-// summary is wrote for the old ids of the pages: they give only the text.
-func summary(res wire.CIActionResult, err error) (action.Answer, error) {
-	return action.Answer{Summary: res.Summary}, err
 }
 
 // reading refuses a vendor read while the daemon does not read the CI. The CI routes then call this action through
@@ -146,21 +137,6 @@ func (o *Ops) Actions() []action.Spec {
 		entry(action.Spec{ID: "ci.refresh", Title: "Refresh CI", Kind: action.Read, Command: "ci status",
 			Help: "Fetches the runs of a repo once.", Args: []action.Arg{repo}}, giveRepo, o.refreshAction),
 
-		entry(action.Spec{ID: "run.rerun", Title: "Re-run", Kind: action.Change, AppOnly: "copy of `ci rerun`",
-			Help: "Runs a workflow run again. `failedOnly` runs only the failed jobs.", Args: []action.Arg{repo, runID, failedOnly}}, giveRun,
-			func(ctx context.Context, call action.Call, a opsArgs) (action.Answer, error) {
-				return summary(o.Rerun(ctx, call.Who, RunAsk{Repo: a.Repo, Run: a.RunID, Failed: a.FailedOnly}))
-			}),
-		entry(action.Spec{ID: "run.rerunJob", Title: "Re-run job", Kind: action.Change, AppOnly: "copy of `ci rerun --job`",
-			Help: "Runs one job of a run again.", Args: []action.Arg{repo, runID, jobID}}, giveRunJob,
-			func(ctx context.Context, call action.Call, a opsArgs) (action.Answer, error) {
-				return summary(o.Rerun(ctx, call.Who, RunAsk{Repo: a.Repo, Run: a.RunID, Job: a.JobID}))
-			}),
-		entry(action.Spec{ID: "run.cancel", Title: "Cancel run", Kind: action.Change, AppOnly: "copy of `ci cancel`",
-			Help: "Cancels a running workflow run.", Args: []action.Arg{repo, runID}}, giveRun,
-			func(ctx context.Context, call action.Call, a opsArgs) (action.Answer, error) {
-				return summary(o.Cancel(ctx, call.Who, a.Repo, a.RunID))
-			}),
 		entry(action.Spec{ID: "run.ignore", Title: "Ignore run", Kind: action.Change, Command: "ci ignore",
 			Help: "Hides a failed or stuck run from the status light, or shows it again.",
 			Args: []action.Arg{repo, runID, arg("on", action.Bool, "False shows the run again. Default true.")}}, giveRun,
@@ -168,16 +144,11 @@ func (o *Ops) Actions() []action.Spec {
 				text, err := o.Ignore(call.Who, a.Repo, a.RunID, a.On == nil || *a.On)
 				return action.Answer{Summary: text}, err
 			}),
-		entry(action.Spec{ID: "run.log", Title: "Job log", Kind: action.Read, AppOnly: "copy of `ci logs`",
-			Help: "Reads the log of a job. Long logs give their last part.", Args: []action.Arg{repo, jobID}}, giveJob, o.runLogAction),
 		entry(action.Spec{ID: "run.list", Title: "Runs", Kind: action.Read, AppOnly: "copy of `ci ls`",
 			Help: "Lists the loaded workflow runs, newest first, with their item key. `failed` true: only the failures that count " +
 				"(the latest run of each workflow, not ignored). Returns {runs, total}.",
 			Args: []action.Arg{arg("repo", action.String, repo.Help), arg("failed", action.Bool, "Only the failing runs."),
 				arg("branch", action.String, "Only runs on this branch."), arg("limit", action.Int, "Default 30, at most 200.")}}, "", o.listAction),
-		entry(action.Spec{ID: "run.get", Title: "Run", Kind: action.Read, AppOnly: "copy of `ci show`",
-			Help: "Reads one loaded workflow run with its jobs, the failed steps of each job and the saved AI explanation. Read a job log with run.log.",
-			Args: []action.Arg{repo, runID, arg("jobs", action.Bool, "Read the jobs. Default true.")}}, giveRun, o.getAction),
 	}
 }
 
@@ -219,18 +190,6 @@ func (o *Ops) logAction(ctx context.Context, _ action.Call, a opsArgs) (action.A
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: fmt.Sprintf("%d lines of job %s.", len(v.Lines), a.JobID), Data: v}, nil
-}
-
-func (o *Ops) runLogAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	v, err := o.log(ctx, a.Repo, a.JobID, maxLogLines)
-	if err != nil {
-		return action.Answer{}, err
-	}
-	text := []rune(strings.Join(v.Lines, "\n"))
-	if len(text) > maxLogText {
-		return action.Answer{Summary: "…\n" + string(text[len(text)-maxLogText:])}, nil
-	}
-	return action.Answer{Summary: string(text)}, nil
 }
 
 // loaded gives a run of the index with the name of its repo.
@@ -317,7 +276,7 @@ func (o *Ops) refreshAction(ctx context.Context, _ action.Call, a opsArgs) (acti
 	return action.Answer{Summary: "The runs of " + st.Repo + " are fresh."}, nil
 }
 
-// runRow is a run of run.list and run.get.
+// runRow is a run of run.list.
 func (o *Ops) runRow(repo string, r wire.CIRun, ignored map[string]wire.IgnoredFailure) map[string]any {
 	row := map[string]any{"repo": repo, "id": r.ID, "number": r.Number, "workflow": workflowOf(r), "title": r.DisplayTitle,
 		"branch": r.HeadBranch, "sha": r.HeadSha, "event": r.Event, "status": r.Status, "url": r.URL, "updatedAt": r.UpdatedAt}
@@ -402,54 +361,4 @@ func (o *Ops) listAction(_ context.Context, _ action.Call, a opsArgs) (action.An
 		text += " failing"
 	}
 	return action.Answer{Summary: text + ".", Data: action.Clip(map[string]any{"runs": rows, "total": len(list)}, action.ReadLimit)}, nil
-}
-
-func (o *Ops) getAction(ctx context.Context, _ action.Call, a opsArgs) (action.Answer, error) {
-	repo, run, err := o.loaded(a.Repo, a.RunID)
-	if err != nil {
-		return action.Answer{}, err
-	}
-	ignored, err := o.o.Ignored.All()
-	if err != nil {
-		return action.Answer{}, err
-	}
-	row := o.runRow(repo, run, ignored)
-	ask := wire.CIExplainRequest{Repo: repo, Attempt: attempt(0, run)}
-	if e, ok, err := savedExplanation(o.o.Outputs, run.URL, run.ID, ask); err != nil {
-		return action.Answer{}, err
-	} else if ok {
-		row["explanation"] = map[string]any{"cause": e.Cause, "fix": e.Fix, "confidence": e.Confidence}
-	}
-	if a.Jobs == nil || *a.Jobs {
-		if d, err := o.jobs(ctx, repo, run.ID, ask.Attempt, false); err != nil {
-			row["notes"] = []string{"The jobs did not load."}
-		} else {
-			row["jobs"] = jobRows(d.Jobs)
-		}
-	}
-	text := fmt.Sprintf("%s #%d: %s.", workflowOf(run), run.Number, cmp.Or(run.Conclusion, run.Status))
-	return action.Answer{Summary: text, Data: action.Clip(row, action.ReadLimit)}, nil
-}
-
-func jobRows(jobs []wire.CIJob) []map[string]any {
-	out := []map[string]any{}
-	for _, j := range jobs {
-		row := map[string]any{"id": j.ID, "name": j.Name}
-		for k, v := range map[string]string{"status": j.Status, "conclusion": j.Conclusion, "url": j.URL} {
-			if v != "" {
-				row[k] = v
-			}
-		}
-		var bad []string
-		for _, s := range j.Steps {
-			if s.Conclusion == "failure" {
-				bad = append(bad, s.Name)
-			}
-		}
-		if len(bad) > 0 {
-			row["failedSteps"] = bad
-		}
-		out = append(out, row)
-	}
-	return out
 }

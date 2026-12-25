@@ -88,59 +88,63 @@ func newDesk(t *testing.T) *deskWorld {
 			return nil
 		},
 	})
-	// The app of this Mac is connected: it takes no vendor account call.
-	w.book = action.NewBook(action.Options{AppHere: func() bool { return true }, Machine: "mba", Log: log})
+	w.book = action.NewBook(action.Options{Machine: "mba", Log: log})
 	w.book.Add(w.desk.Actions()...)
 	return w
 }
 
-func deskCall(action string, args any) wire.MemberCall {
+// vcall is one action call of a CLI on the machine from.
+type vcall struct {
+	from, action string
+	args         json.RawMessage
+	agent        string
+}
+
+func (c vcall) send(ctx context.Context, book *action.Book) (wire.AppCallResult, error) {
+	via := "cli"
+	if c.from != "mba" {
+		via = "cli@" + c.from
+	}
+	return book.Command(ctx, server.Who{Type: wire.ActorHuman, Via: via, Machine: c.from}, c.action,
+		wire.ActionRequest{Args: c.args, Agent: c.agent})
+}
+
+func deskCall(action string, args any) vcall {
 	b, _ := json.Marshal(args)
 	return humanCall("vendorAccount."+action, b)
 }
 
 // humanCall is the call of a person at the CLI of mba.
-func humanCall(action string, args json.RawMessage) wire.MemberCall {
-	return wire.MemberCall{ID: "c-1", Action: action, Args: args, From: wire.MemberCaller{Machine: "mba"}, CLI: &wire.MemberCLI{}}
+func humanCall(action string, args json.RawMessage) vcall {
+	return vcall{from: "mba", action: action, args: args}
 }
 
-func addCall(vendor, token string, values map[string]string, replace bool) wire.MemberCall {
+func addCall(vendor, token string, values map[string]string, replace bool) vcall {
 	return deskCall("add", wire.VendorAccountAddArgs{Provider: vendor, Values: values, Token: token, Replace: replace})
 }
 
 // editCall is the save of the account form: it names the account that it changes.
-func editCall(replacing, token string, values map[string]string) wire.MemberCall {
+func editCall(replacing, token string, values map[string]string) vcall {
 	return deskCall("add", wire.VendorAccountAddArgs{Provider: "plane", Values: values, Token: token, Replacing: replacing})
 }
 
-func oneCall(action, account string) wire.MemberCall {
+func oneCall(action, account string) vcall {
 	return deskCall(action, map[string]string{"account": account})
 }
 
 var acme = map[string]string{"workspace": "acme"}
 
 // take wants an answer of the daemon.
-func (w *deskWorld) take(c wire.MemberCall) wire.AppCallResult {
+func (w *deskWorld) take(c vcall) wire.AppCallResult {
 	w.t.Helper()
-	res, err := w.book.Do(context.Background(), c)
-	if err != nil || res.ID != c.ID {
-		w.t.Fatal(err, res)
-	}
-	return res
-}
-
-// click is a click in the app of a Mac.
-func (w *deskWorld) click(machine string, c wire.MemberCall) wire.AppCallResult {
-	w.t.Helper()
-	c.From, c.CLI = wire.MemberCaller{Machine: machine}, nil
-	res, err := w.book.Do(context.Background(), c)
+	res, err := c.send(context.Background(), w.book)
 	if err != nil {
 		w.t.Fatal(err, res)
 	}
 	return res
 }
 
-func (w *deskWorld) ok(c wire.MemberCall) wire.AppCallResult {
+func (w *deskWorld) ok(c vcall) wire.AppCallResult {
 	w.t.Helper()
 	res := w.take(c)
 	if res.Status != wire.AppCallOK {
@@ -150,35 +154,25 @@ func (w *deskWorld) ok(c wire.MemberCall) wire.AppCallResult {
 }
 
 func TestDeskAccess(t *testing.T) {
-	remote := func(c wire.MemberCall) wire.MemberCall { c.From.Machine = "mbp"; return c }
-	agent := func(c wire.MemberCall) wire.MemberCall { c.CLI = &wire.MemberCLI{Agent: "claude s1"}; return c }
-	const client = "This Mac is a client. Run it on the home Mac mba."
+	remote := func(c vcall) vcall { c.from = "mbp"; return c }
+	agent := func(c vcall) vcall { c.agent = "claude s1"; return c }
 	for _, tc := range []struct {
 		name    string
-		call    wire.MemberCall
-		click   string // the Mac of a click in the app
+		call    vcall
 		refusal string // of a notAllowed answer
 	}{
-		{name: "an add with the app connected", call: addCall("plane", "t", map[string]string{"workspace": "two"}, false)},
+		{name: "an add", call: addCall("plane", "t", map[string]string{"workspace": "two"}, false)},
 		{name: "an agent adds", call: agent(addCall("plane", "t", acme, false)),
 			refusal: "An agent cannot run vendorAccount.add. Ask the user to run it."},
 		{name: "a remove from an other machine", call: remote(oneCall("remove", "app")),
 			refusal: "vendorAccount.remove runs only from a CLI on mba."},
-		{name: "a click on a client Mac adds", call: addCall("plane", "t", acme, false), click: "mbp", refusal: client},
-		{name: "a click on a client Mac removes", call: oneCall("remove", "plane:app"), click: "mbp", refusal: client},
-		{name: "a click on the home Mac", call: oneCall("remove", "plane:app"), click: "mba"},
-		{name: "a remove of an account from the app", call: oneCall("remove", "plane:app")},
+		{name: "a remove", call: oneCall("remove", "plane:app")},
 		{name: "a list from an other machine", call: remote(agent(deskCall("list", nil)))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newDesk(t)
-			w.sync(list(acct("plane:app", "1", "t")))
-			var res wire.AppCallResult
-			if tc.click != "" {
-				res = w.click(tc.click, tc.call)
-			} else {
-				res = w.take(tc.call)
-			}
+			w.seed(acct("plane:app", "1", "t"))
+			res := w.take(tc.call)
 			want := wire.AppCallOK
 			if tc.refusal != "" {
 				want = wire.AppCallNotAllowed
@@ -199,7 +193,7 @@ func TestAdd(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		setup   func(*deskWorld)
-		call    wire.MemberCall
+		call    vcall
 		probe   error
 		status  wire.AppCallStatus
 		summary string
@@ -226,7 +220,7 @@ func TestAdd(t *testing.T) {
 			summary: "OverSire has no account plane:nope. Run oversire vendor account ls."},
 		{name: "edit of an account of another vendor", setup: func(w *deskWorld) { w.ok(addCall("bigtimer", "tok", bt, false)) },
 			call: editCall("bigtimer:bt.example.com:8443", "", acme), summary: "bigtimer:bt.example.com:8443 is not an account of Plane."},
-		{name: "replace with no stored token", setup: func(w *deskWorld) { w.sync(list(secretRow("plane:acme", "", acme))) },
+		{name: "replace with no stored token", setup: func(w *deskWorld) { w.seed(secretRow("plane:acme", "", acme)) },
 			call: addCall("plane", "", acme, true), summary: "Fill in API token."},
 		{name: "exists", setup: exists, call: addCall("plane", "new", acme, false),
 			summary: "OverSire has the account plane:acme already. To change it, run oversire vendor account add with --replace.", token: "old"},
@@ -293,9 +287,9 @@ func TestAddRowAndSavedValues(t *testing.T) {
 		!reflect.DeepEqual(payload, want) {
 		t.Errorf("%+v %v", row, payload)
 	}
-	// A save of the form with no token keeps the token, and the row names the app.
-	w.click("mba", editCall("plane:acme", "", map[string]string{"workspace": "acme", "host": "https://plane.example.com"}))
-	if row = w.rows.all()[1]; row.Via != "app@mba" || string(row.Payload) != `{"account":"plane:acme","action":"saved","provider":"plane","scope":"vendor"}` {
+	// A save with no token keeps the token.
+	w.ok(editCall("plane:acme", "", map[string]string{"workspace": "acme", "host": "https://plane.example.com"}))
+	if row = w.rows.all()[1]; row.Via != "cli" || string(row.Payload) != `{"account":"plane:acme","action":"saved","provider":"plane","scope":"vendor"}` {
 		t.Error(row.Via, string(row.Payload))
 	}
 	w.open() // the record is in the index file, as one of the daemon
@@ -310,7 +304,7 @@ func TestAddHidesTheToken(t *testing.T) {
 	const marker = "marker-7f3a9c"
 	for _, tc := range []struct {
 		name  string
-		call  wire.MemberCall
+		call  vcall
 		setup func(*deskWorld)
 	}{
 		{name: "good", call: addCall("plane", marker, acme, false)},
@@ -343,8 +337,8 @@ func TestAddHidesTheToken(t *testing.T) {
 func TestDeskCheck(t *testing.T) {
 	synced := func(w *deskWorld) {
 		w.plan.Owners = map[string][]string{"oversire": nil}
-		w.sync(list(acct("plane:acme", "1", "tok"), acct("bigtimer:acme", "1", "tok"),
-			wire.VendorAccountSecret{Account: wire.AccountID{Provider: "plane", ID: "bare"}, Values: map[string]string{"workspace": "bare"}}))
+		w.seed(acct("plane:acme", "1", "tok"), acct("bigtimer:acme", "1", "tok"),
+			secretRow("plane:bare", "", map[string]string{"workspace": "bare"}))
 	}
 	for _, tc := range []struct {
 		name, account string
@@ -393,8 +387,8 @@ func TestDeskCheck(t *testing.T) {
 
 func TestDeskList(t *testing.T) {
 	w := newDesk(t)
-	w.sync(list(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
-		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"})))
+	w.seed(secretRow("plane:acme", "tok", map[string]string{"workspace": "acme"}),
+		secretRow("bigtimer:bt.example.com", "", map[string]string{"server": "https://bt.example.com"}))
 	w.plan = Plan{Owners: map[string][]string{"flarco": {"flarco/a"}},
 		Links: []wire.VendorProjectLink{link("SLING", "plane:acme"), link("OVERSIRE", "plane:acme")}}
 	res := w.ok(deskCall("list", nil))
@@ -459,12 +453,12 @@ func TestProviderFollowsTheToken(t *testing.T) {
 		return p
 	}
 	values := map[string]string{"workspace": "acme"}
-	w.sync(list(secretRow("plane:acme", "one", values)))
+	w.seed(secretRow("plane:acme", "one", values))
 	first := get()
 	if get() != first {
 		t.Error("a new instance with no change")
 	}
-	w.sync(list(secretRow("plane:acme", "two", values)))
+	w.seed(secretRow("plane:acme", "two", values))
 	if get() == first || w.made[len(w.made)-1] != "two" {
 		t.Error("the instance has the old token", w.made)
 	}
@@ -508,26 +502,16 @@ func TestAccountHooks(t *testing.T) {
 	}
 	w.desk.o.OnCheck = func(id wire.AccountID) { checked = append(checked, id.Provider+":"+id.ID) }
 	w.desk.o.Live = func(id wire.AccountID) string { return "live " + id.ID }
-	for _, c := range []struct {
-		name string
-		row  wire.VendorAccountSecret
-		want []string
-	}{
-		{"a new account", secretRow("plane:acme", "one", acme), []string{"plane:acme"}},
-		{"a new token", secretRow("plane:acme", "two", acme), []string{"plane:acme"}},
-		{"the same list", secretRow("plane:acme", "two", acme), []string{}},
-		{"a refused row", secretRow("plane:acme", "", map[string]string{"workspace": "other"}), []string{}},
-	} {
+	for _, token := range []string{"one", "two"} {
 		changed = nil
-		w.sync(list(c.row))
-		if !reflect.DeepEqual(changed, [][]string{c.want}) {
-			t.Errorf("%s: %q", c.name, changed)
+		w.seed(secretRow("plane:acme", token, acme))
+		if !reflect.DeepEqual(changed, [][]string{{"plane:acme"}}) {
+			t.Errorf("%s: %q", token, changed)
 		}
 	}
-	w.sync(list(secretRow("plane:acme", "two", acme)))
 	w.ok(oneCall("check", "plane:acme"))
 	w.probe = provider.ErrUnauthorized
-	w.sync(list(secretRow("plane:acme", "three", acme))) // a new adapter gets the error
+	w.seed(secretRow("plane:acme", "three", acme)) // a new adapter gets the error
 	w.take(oneCall("check", "plane:acme"))
 	if !reflect.DeepEqual(checked, []string{"plane:acme"}) {
 		t.Error("checked", checked)

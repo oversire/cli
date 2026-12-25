@@ -1,14 +1,13 @@
 # Prompts
 
-One file for each AI task kind: `<taskKind>.md`. The app (Swift), the cloud (TypeScript) and the runner (Go) render the same files.
+One file for each AI task kind: `<taskKind>.md`. The cloud (TypeScript) and the daemon (Go) render the same files.
 The caller builds the `AIInput`. The file turns the input into the system text and the user text.
 
-`jobs/<kind>.md` holds the prompts of the cloud jobs, one for each `Job` kind. Only the cloud renders them. The app does not embed them.
+`jobs/<kind>.md` holds the prompts of the cloud jobs, one for each `Job` kind. Only the cloud renders them. The daemon does not embed them.
 Each job prompt replies `{"suggest":false}` or `{"suggest":true,"title","body","proposal"?}`. The cloud makes a `Suggestion` from the reply.
 `jobs/plan.md` (paid) is the Planner. It proposes a plan change for one queue lane: order moves, relations and area tags. Its reply names items by key (`"item":"KEY-1"`). The hub maps each key to an `ItemRef`. Schema 1 named it `sequence`.
 
 The input `vision` is the project vision: the memory entry with kind `vision`, max 500 characters. The job prompts `triage` and `plan` use it in an `{{#if vision}}` block. Thus a project without a vision gives the same text as before.
-In the app, the vision goes into the intake prompt (`EnhancePrompt`) and into the `text` of the queue order task.
 
 ## File format
 
@@ -48,8 +47,6 @@ There is no other syntax. A single `{` or `}` is plain text.
 
 ## Rules
 
-- The output of each prompt must not change by accident. `oversire/Tests/OverSireAITests/PromptGoldenTests.swift` renders each prompt
-  with fixed inputs and compares the result with `Golden/prompts.json`.
-- `oversire/Contract/prompts/` and `cloud/src/contract/prompts/` hold copies. `scripts/contract-check.sh` in cli compares them.
-- In the app, `oversire/Sources/OverSireAI/Prompts/PromptFiles.swift` holds the files as Swift text.
-  `oversire/scripts/gen-prompts.sh` writes it. `ContractTests` checks that it is current.
+- The output of each prompt must not change by accident. `TestRender` in `cli/ai` renders each prompt
+  with fixed inputs and compares the result with `ai/testdata/prompts.json`.
+- `cloud/src/contract/prompts/` holds a copy. `scripts/contract-check.sh` in cli compares it.

@@ -99,7 +99,7 @@ func TestSearch(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.book.Add(work.NewSearch(r.board, repos{providertest.NewFakeCI(), host}, session(), 50*time.Millisecond).Actions()...)
-			res, data := r.call("search.all", tc.args, false)
+			res, data := r.call("search.all", tc.args)
 			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %s %q %s", res.Status, res.Summary, cmpStatus(tc.status), tc.summary, res.Data)
 			}
@@ -188,7 +188,7 @@ func TestInsights(t *testing.T) {
 				{URL: "https://code.fake/fake/other/pull/9", UpdatedAt: "2026-10-02T12:00:00Z"}}}
 			board := work.NewBoard(work.Options{Docs: r.docs, Settings: r.settings, Store: r.store, Now: func() time.Time { return tc.now }})
 			r.book.Add(work.NewInsights(board, hostRepos{found}, log, session()).Actions()...)
-			res, data := r.call("insights.summary", `{}`, false)
+			res, data := r.call("insights.summary", `{}`)
 			if res.Status != wire.AppCallOK || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %q %s", res.Status, res.Summary, tc.summary, res.Data)
 			}
@@ -216,3 +216,12 @@ type hostRepos struct{ host provider.CodeHost }
 
 func (hostRepos) CI(string) (provider.CIProvider, bool)   { return nil, false }
 func (h hostRepos) Host(string) (provider.CodeHost, bool) { return h.host, true }
+
+type repos struct {
+	ci   *providertest.FakeCI
+	host *providertest.FakeCodeHost
+}
+
+func (r repos) CI(repo string) (provider.CIProvider, bool) { return r.ci, repo == "fake/app" }
+
+func (r repos) Host(repo string) (provider.CodeHost, bool) { return r.host, repo == "fake/app" }

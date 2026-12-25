@@ -127,7 +127,7 @@ func TestCreate(t *testing.T) {
 			before, _ := r.f.Items(t.Context(), r.project().Ref, now.AddDate(-1, 0, 0), 100)
 			for _, c := range tc.calls {
 				r.at = r.at.Add(1e9) // the id of a row has the time
-				res, data := r.call(c.id, c.args, false)
+				res, data := r.call(c.id, c.args)
 				if res.Status != cmpStatus(c.status) || res.Summary != c.summary || c.data != nil && !holds(c.data, data) {
 					t.Errorf("%s: %s %q %v\nwant %q", c.id, res.Status, res.Summary, data, c.summary)
 				}

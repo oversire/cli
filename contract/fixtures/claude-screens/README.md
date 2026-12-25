@@ -1,7 +1,7 @@
 # Claude screen fixtures
 
 These files are recorded screens and transcripts of Claude Code in an Orca terminal.
-The daemon reads them (the Go package `questions` in `oversire/cli`). The app has no screen parser: it gets the questions from the daemon.
+The daemon reads them (the Go package `questions` in `oversire/cli`). The web UI and the shim get the questions from the daemon.
 The tests also replay the keys that answer each pause.
 This folder is not a wire type. The contract tests skip it.
 
@@ -60,4 +60,4 @@ Do these steps when Claude Code changes its screen, or when a test of a new paus
    ```
 
 8. Add a test for the keys to `questions/screen_test.go` if the keys change.
-9. Copy the contract to the app and the cloud.
+9. Copy the contract to the cloud.

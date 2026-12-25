@@ -236,7 +236,7 @@ func (c *cli) printNoTokens(ctx context.Context, home string) {
 	}
 }
 
-// groupTakeState is for a home whose app cannot run the new version. The daemon refuses an agent.
+// groupTakeState is for a home that did not get the state from its old app. The daemon refuses an agent.
 func (c *cli) groupTakeState(ctx context.Context, d daemonClient, args []string) error {
 	fs := flag.NewFlagSet("group take-state", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "ask nothing")
@@ -244,7 +244,7 @@ func (c *cli) groupTakeState(ctx context.Context, d daemonClient, args []string)
 		return &exitError{2, errors.New("usage: oversire group take-state [--yes]")}
 	}
 	if !*yes {
-		fmt.Fprint(c.out, "The daemon uses its own copy of the state. Changes that only the app has come later, when you open it.\nContinue? [y/N] ")
+		fmt.Fprint(c.out, "The daemon uses its own copy of the state. Changes that only an old OverSire app has do not come to the daemon.\nContinue? [y/N] ")
 		line, err := bufio.NewReader(c.in).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err

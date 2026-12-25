@@ -56,7 +56,7 @@ func TestStatusUntracked(t *testing.T) {
 func TestStatusNoCIData(t *testing.T) {
 	a := newAPI(t)
 	a.put(runsDoc("o/r"))
-	if e := a.errText("/v1/ci/status?repo=o/r&ref=main", 503); e != "The OverSire app on mba sends no CI data. Update the app." {
+	if e := a.errText("/v1/ci/status?repo=o/r&ref=main", 503); e != "The daemon has no CI data yet. Run oversire data status." {
 		t.Fatal(e)
 	}
 }
@@ -75,7 +75,7 @@ func TestStatusFreshOnce(t *testing.T) {
 	a := seeded(t)
 	var roll wire.CIRollup
 	a.getJSON("/v1/ci/status?repo=o/r&ref=main&fresh=1", 200, &roll)
-	if got := a.calls.actions(); len(got) != 1 || got[0] != "ci.refresh" || a.calls.calls[0].From.Machine != "mbp" {
+	if got := a.calls.actions(); len(got) != 1 || got[0] != "ci.refresh" || a.calls.calls[0].Who.Machine != "mbp" {
 		t.Fatalf("%v", got)
 	}
 	code, body, h := a.get("/v1/ci/status?repo=o/r&ref=main&fresh=1")
@@ -92,7 +92,7 @@ func TestStatusFreshOnce(t *testing.T) {
 
 func TestStatusFreshFailureFreesTheWindow(t *testing.T) {
 	a := seeded(t)
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
+	a.calls.reply = func(ran) (wire.AppCallResult, error) {
 		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil
 	}
 	if e := a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 502); e != "GitHub said no." {
@@ -185,10 +185,10 @@ func TestAppResultErrors(t *testing.T) {
 	}{
 		{wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil, 502, "GitHub said no."},
 		{wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Not tracked."}, nil, 422, "Not tracked."},
-		{wire.AppCallResult{Status: wire.AppCallOK, Data: []byte(`[1]`)}, nil, 502, "The OverSire app sent no jobs for run 9001."},
+		{wire.AppCallResult{Status: wire.AppCallOK, Data: []byte(`[1]`)}, nil, 502, "OverSire sent no jobs for run 9001."},
 	} {
 		c := c
-		a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return c.res, c.err }
+		a.calls.reply = func(ran) (wire.AppCallResult, error) { return c.res, c.err }
 		if e := a.errText("/v1/ci/runs/9001?repo=o/r&fresh=1", c.code); e != c.text {
 			t.Errorf("%s != %s", e, c.text)
 		}

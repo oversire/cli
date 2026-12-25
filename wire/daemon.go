@@ -289,44 +289,6 @@ type HookSettings struct {
 	VerifyRedirect *bool `json:"verifyRedirect,omitempty"`
 }
 
-// AppOpenSettings is the body of PUT /v1/app/settings. Loopback only.
-// Via names the program that makes the change, for example "cli" or "app@mbp".
-type AppOpenSettings struct {
-	AutoOpen bool   `json:"autoOpen"`
-	Via      string `json:"via,omitempty"`
-}
-
-// The values of AppOpenRecord.Result.
-const (
-	AppOpenOK      = "ok"
-	AppOpenTimeout = "timeout"
-	AppOpenFailed  = "failed"
-)
-
-// AppOpenRecord is the last open of the app by the daemon. The daemon keeps it in memory.
-type AppOpenRecord struct {
-	At      time.Time `json:"at"`
-	Command string    `json:"command,omitempty"`
-	Agent   string    `json:"agent,omitempty"`
-	Result  string    `json:"result"`
-	WaitMs  int       `json:"waitMs,omitempty"`
-}
-
-// AppOpenState is the answer of GET /v1/app, PUT /v1/app/settings and POST /v1/app/open. Loopback only.
-type AppOpenState struct {
-	Connected bool           `json:"connected"`
-	CanOpen   bool           `json:"canOpen"`
-	AutoOpen  bool           `json:"autoOpen"`
-	Opening   bool           `json:"opening"`
-	Last      *AppOpenRecord `json:"last,omitempty"`
-}
-
-// AppOpenRequest is the body of POST /v1/app/open.
-type AppOpenRequest struct {
-	Command string `json:"command,omitempty"`
-	Agent   string `json:"agent,omitempty"`
-}
-
 // HookProblem tells why the hooks of a harness do not work. Open set.
 type HookProblem string
 
@@ -379,7 +341,6 @@ const (
 	FeatureLaunchEnv        = "launch-env"         // LaunchRequest.Env reaches the agent process
 	FeatureAgentSecrets     = "agent-secrets"      // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
 	FeatureMirror           = "mirror"             // the /v1/mirror routes: the mirror feed for the client apps
-	FeatureMemberCalls      = "member-calls"       // the /v1/member-calls routes: the clicks of a client app
 	FeatureMirrorCI         = "mirror-ci"          // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
 	FeatureCIHistory        = "ci-history"         // the mirror kind ciHistory: 35 days of runs with jobs
 	FeatureVerifyFindings   = "verify-findings"    // the /v1/verify/findings routes and the frame verifyFinding
@@ -389,10 +350,9 @@ const (
 	FeatureVerify           = "verify"             // the /v1/verify routes and HookSettings.VerifyRedirect
 	FeatureCIActions        = "ci-actions"         // the POST /v1/ci write routes: rerun, cancel, dispatch and approve
 	FeatureCIStats          = "ci-stats"           // GET /v1/ci/stats and GET /v1/verify/stats
-	FeatureLinks            = "links"              // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
+	FeatureLinks            = "links"              // the routes /go/ and /v1/open, and the frame openRoute
 	FeatureTestMaps         = "test-maps"          // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
 	FeatureVerifyPlacement  = "verify-placement"   // GET|PUT /v1/verify/placement, VerifyClaimAnswer.Placement and the frame verifyPlacement
-	FeatureAppOpen          = "app-open"           // GET /v1/app and POST /v1/app/open (loopback only)
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 	FeatureCloudAlerts      = "cloud-alerts"       // POST /v1/alerts/link and DaemonInfo.Alerts
 	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits
@@ -406,7 +366,6 @@ const (
 	FeatureCLIClients       = "cli-clients"        // the device kind cli, the loopback routes for a cli credential on Tailscale, POST /v1/group/leave and GET /v1/group?devices=all
 	FeatureArtifacts        = "artifacts"          // the /v1/artifacts routes, /a/, /_t/, /h/, /artifacts/ and /bridge
 	FeatureArbor            = "arbor"              // DaemonInfo.Arbor and the /v1/arbor routes
-	FeatureVendorAccounts   = "vendor-accounts"    // PUT /v1/vendor-accounts (loopback only)
 	FeatureVendorData       = "vendor-data"        // the daemon can read the vendors: GET /v1/vendor-data and reads=daemon
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir

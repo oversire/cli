@@ -244,7 +244,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	ctx, leave := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
-		_, err := w.book.Do(ctx, install)
+		_, err := install.send(ctx, w.book)
 		first <- err
 	}()
 	<-held.started
@@ -262,7 +262,7 @@ func TestInstallOneAtATime(t *testing.T) {
 	}
 	second := make(chan wire.AppCallResult, 1)
 	go func() {
-		res, _ := w.book.Do(context.Background(), install)
+		res, _ := install.send(context.Background(), w.book)
 		second <- res
 	}()
 	close(held.hold)

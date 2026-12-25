@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/ci.json",
   "title": "OverSire CI ops",
-  "description": "The CI data for the agents (OVERSIRE-542). The app writes the `ciJobs`, `ciChecks`, `ciState` and `ciHistory` docs and the `runs` doc into the mirror feed (mirror.json). The home daemon reads these bodies and answers GET /v1/ci with the answer types below. The daemon makes no vendor call. The app serves the app-call actions ci.* (app-call.json). The daemon advertises the features mirror-ci and ci in DaemonInfo.features. Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.",
-  "x-oversire-schema": 1,
+  "description": "The CI data for the agents (OVERSIRE-542). The home daemon writes the `ciJobs`, `ciChecks`, `ciState` and `ciHistory` docs and the `runs` doc into the mirror feed (mirror.json). It reads these bodies and answers GET /v1/ci with the answer types below. The daemon advertises the features mirror-ci and ci in DaemonInfo.features. Times are ISO 8601 text. The types marked P2 and P3 belong to later phases of the CI ops epic.",
+  "x-oversire-schema": 2,
   "$defs": {
     "Date": {
       "type": "string",
@@ -1225,7 +1225,7 @@
       "additionalProperties": false
     },
     "CIWatch": {
-      "description": "P3. One commit that an agent waits on. The home daemon keeps the list and sends it to the source app, which polls these commits at the active interval. The daemon always sets `expiresAt`.",
+      "description": "P3. One commit that an agent waits on. The home daemon keeps the list and polls these commits at the active interval. The daemon always sets `expiresAt`.",
       "type": "object",
       "properties": {
         "repo": {
@@ -1361,34 +1361,6 @@
       },
       "required": [
         "done"
-      ],
-      "additionalProperties": false
-    },
-    "CIFrame": {
-      "description": "P3. A frame of GET /v1/connect from the home daemon to the source app. It carries the full watch list, not a delta, so a lost frame does no harm. An unknown `event` is dropped.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "ci"
-        },
-        "event": {
-          "description": "Open for later events.",
-          "type": "string",
-          "enum": [
-            "watches"
-          ]
-        },
-        "watches": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CIWatch"
-          }
-        }
-      },
-      "required": [
-        "type",
-        "event",
-        "watches"
       ],
       "additionalProperties": false
     }

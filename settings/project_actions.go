@@ -82,16 +82,16 @@ func (a *ProjectActions) Actions() []action.Spec {
 		{ID: "project.sessions", Title: "Sessions open in", Kind: action.Read, Command: "project sessions", Args: read,
 			Help: "Gives where the sessions of a project open, and with which agent and model. `openIn` tab: each session is a pane of the tab of its epic, " +
 				"else of its parent item, else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. " +
-				"`agent` is the agent of the sessions, or null for the default agent of the app; `model` is its model, or null for the default of the agent. " +
+				"`agent` is the agent of the sessions, or null for the default agent of OverSire; `model` is its model, or null for the default of the agent. " +
 				"Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group, agent, model}.",
 			Run: a.sessions},
 		{ID: "project.setSessions", Title: "Set where sessions open", Kind: action.Change, Command: "project sessions",
 			Help: "Changes the sessions of a project: `openIn` tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item); " +
-				"`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of the app); " +
+				"`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of OverSire); " +
 				"`model` (the model of that agent; empty: the default of the agent). A missing arg stays. Returns the setting, as project.sessions does.",
 			Args: []action.Arg{project,
 				str("openIn", "tab or workspace."),
-				str("agent", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of the app."),
+				str("agent", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of OverSire."),
 				str("model", "The model of that agent. Empty: the default of the agent.")},
 			Run: a.setSessions},
 		{ID: "project.review", Title: "Review setting", Kind: action.Read, Command: "project review", Args: read,

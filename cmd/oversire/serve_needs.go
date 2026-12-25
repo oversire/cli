@@ -93,7 +93,7 @@ func (d needsServe) ignored() map[string]wire.IgnoredFailure {
 // questionRows gives the open questions of all machines, as question.list does.
 func (d needsServe) questionRows(ctx context.Context) []wire.QuestionRow {
 	var list struct{ Questions []wire.QuestionRow }
-	a, err := d.acts.Run(ctx, "question.list", action.Call{Door: action.DoorCLI})
+	a, err := d.acts.Run(ctx, "question.list", action.Call{})
 	if err == nil {
 		var raw []byte
 		if raw, err = json.Marshal(a.Data); err == nil {

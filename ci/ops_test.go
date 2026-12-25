@@ -135,14 +135,11 @@ func newOpsRig(t *testing.T) *opsRig {
 	return r
 }
 
-// call runs an action as the CLI on the home does. The old run.* ids are clicks of a page.
+// call runs an action as the CLI on the home does.
 func (r *opsRig) call(id, args, agent string) wire.AppCallResult {
 	r.t.Helper()
-	c := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}}
-	if strings.HasPrefix(id, "run.") && id != "run.ignore" {
-		c.CLI = nil
-	}
-	res, err := r.book.Do(context.Background(), c)
+	res, err := r.book.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id,
+		wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatalf("%s: %v", id, err)
 	}
@@ -184,7 +181,7 @@ func TestOps(t *testing.T) {
 			{before: after(59 * time.Second), id: "ci.rerun", args: on("4"), status: ok, want: "Run 4 was rerun a moment ago. No new rerun.", run: "4"},
 			{before: after(2 * time.Second), id: "ci.rerun", args: on("4"), status: ok, want: "Run 4 attempt 2 is already running. No new rerun.", run: "4"},
 			{before: func(r *opsRig) { _ = r.ci.FakeCI.Perform(context.Background(), wire.RunRef{ID: "4"}, wire.RunCancel) },
-				id: "run.rerun", args: `{"repo":"fake/app","runId":"4"}`, status: ok, want: "Run 4 runs again."},
+				id: "ci.rerun", args: on("4"), status: ok, want: "Run 4 runs again.", run: "4"},
 		}, []string{"rerun 4", "rerun 4"}, nil, []int{2, 3}},
 		{"failed jobs only", []opsStep{
 			{id: "ci.rerun", args: `{"repo":"fake/app","run":"1","failedOnly":true}`, status: no, want: "Run 1 has no failed jobs."},
@@ -343,13 +340,22 @@ func TestOps(t *testing.T) {
 
 	t.Run("run.ignore", func(t *testing.T) {
 		r := newOpsRig(t)
-		failing := func() int {
-			var d struct{ Total int }
-			res := r.call("run.list", `{"failed":true}`, "")
-			if err := json.Unmarshal(res.Data, &d); err != nil {
-				t.Fatalf("run.list: %+v", res)
+		list := func(args string) (d struct {
+			Total int
+			Runs  []map[string]any
+		}) {
+			a, err := r.book.Run(context.Background(), "run.list", action.Call{Args: json.RawMessage(args)})
+			if err != nil {
+				t.Fatal(err)
 			}
-			return d.Total
+			b, _ := json.Marshal(a.Data)
+			if err := json.Unmarshal(b, &d); err != nil {
+				t.Fatalf("run.list: %s", b)
+			}
+			return d
+		}
+		failing := func() int {
+			return list(`{"failed":true}`).Total
 		}
 		ignore := func(on bool, want string) {
 			if res := r.call("run.ignore", fmt.Sprintf(`{"repo":"fake/app","runId":"4","on":%v}`, on), ""); res.Summary != want {
@@ -357,8 +363,11 @@ func TestOps(t *testing.T) {
 			}
 		}
 		ignore(true, "OverSire ignores the failure of run 4.")
-		if res := r.call("run.get", `{"repo":"fake/app","runId":"4"}`, ""); failing() != 0 || !strings.Contains(string(res.Data), `"ignored":true`) {
-			t.Fatalf("after on: %d failing, %s", failing(), res.Data)
+		ignored := slices.ContainsFunc(list(`{"repo":"fake/app"}`).Runs, func(row map[string]any) bool {
+			return row["id"] == "4" && row["ignored"] == true
+		})
+		if failing() != 0 || !ignored {
+			t.Fatalf("after on: %d failing, ignored %v", failing(), ignored)
 		}
 		ignore(false, "Run 4 counts again.")
 		if failing() != 1 {

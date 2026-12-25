@@ -41,22 +41,18 @@ func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
 
 // fakeCLI is the agent-wire seam: each turn answers reply.
 type fakeCLI struct {
-	mu      sync.Mutex
-	reqs    []agentwire.StartRequest
-	steps   []string // prompt, permission allow or deny, close
-	fail    int      // the next starts that fail
-	release chan struct{}
+	mu    sync.Mutex
+	reqs  []agentwire.StartRequest
+	steps []string // prompt, permission allow or deny, close
+	fail  int      // the next starts that fail
 }
 
 func (f *fakeCLI) Start(_ context.Context, req agentwire.StartRequest) (agentwire.Session, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
-	fail, release := f.fail > 0, f.release
+	fail := f.fail > 0
 	f.fail = max(0, f.fail-1)
 	f.mu.Unlock()
-	if release != nil {
-		<-release
-	}
 	if fail {
 		return nil, errors.New("exit status 1")
 	}
@@ -462,67 +458,6 @@ func TestDayLimit(t *testing.T) {
 	}
 }
 
-func (e *env) spec(id string) action.Spec {
-	e.t.Helper()
-	for _, s := range e.c.Actions() {
-		if s.ID == id {
-			return s
-		}
-	}
-	e.t.Fatal("no action " + id)
-	return action.Spec{}
-}
-
-func TestTaskAgain(t *testing.T) {
-	e := newEnv(t, with(cliFirst, "fallback", "wait"))
-	ask := func(ctx context.Context, id string) (action.Answer, error) {
-		b, _ := json.Marshal(task(id, "text"))
-		return e.spec("ai.task").Run(ctx, action.Call{Args: b})
-	}
-	if _, err := ask(context.Background(), "a"); err != nil {
-		t.Fatal(err)
-	}
-	// The call ends before the task. The task goes on.
-	short := func(id string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer cancel()
-		if _, err := ask(ctx, id); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal(err)
-		}
-	}
-	release := make(chan struct{})
-	e.cli.release = release
-	short("b")
-	joined := make(chan action.Answer)
-	go func() {
-		res, err := ask(context.Background(), "b")
-		if err != nil {
-			t.Error(err)
-		}
-		joined <- res
-	}()
-	time.Sleep(50 * time.Millisecond)
-	close(release)
-	first := <-joined
-	again, err := ask(context.Background(), "b")
-	if err != nil || first.Summary != "from the CLI" || again.Summary != first.Summary || e.cli.started() != 3 {
-		t.Fatalf("%q %q %v, %d starts", first.Summary, again.Summary, err, e.cli.started())
-	}
-	if _, err := ask(context.Background(), "c"); err != nil || e.cli.started() != 4 {
-		t.Fatal(err, e.cli.started())
-	}
-	// Nobody waits: the failed task has no second try.
-	held := make(chan struct{})
-	e.cli.release, e.cli.fail = held, 1
-	short("d")
-	close(held)
-	time.Sleep(100 * time.Millisecond)
-	if _, err := ask(context.Background(), "d"); err == nil || e.cli.started() != 5 {
-		t.Fatal(err, e.cli.started())
-	}
-}
-
 func TestRunHidesSecrets(t *testing.T) {
 	e := newEnv(t, nil)
 	e.o.Secrets = func() []string { return []string{"vendor-value-42", "short"} }
@@ -580,7 +515,7 @@ func TestKeyUsageRow(t *testing.T) {
 
 func TestAIActions(t *testing.T) {
 	e := newEnv(t, nil)
-	book := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler), AppHere: func() bool { return false }})
+	book := action.NewBook(action.Options{Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
 	book.Add(e.c.Actions()...)
 	mux := http.NewServeMux()
 	for _, r := range append(book.Routes(), e.c.Routes()...) {
@@ -604,7 +539,6 @@ func TestAIActions(t *testing.T) {
 			want: `"harness":"codex","name":"Codex","version":"2.1.0","supported":true,"ready":true,"login":"ok","detail":"codex cannot run with its tools off.`},
 		{name: "test", method: "POST", path: "/v1/actions/ai.test", body: `{}`, code: 200, want: "The Test passed in"},
 		{name: "test of an agent", method: "POST", path: "/v1/actions/ai.test", body: `{"agent":"claude s1"}`, code: 200, want: `"status":"notAllowed"`},
-		{name: "task of a CLI", method: "POST", path: "/v1/actions/ai.task", body: `{}`, code: 200, want: `"status":"notAllowed"`},
 		{name: "half a pair", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002","format":"openai"}`, code: 400, want: "not valid"},
 		{name: "key of an agent", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002"}`, agent: true, code: 403, want: "An agent cannot set the AI key."},
 		{name: "new key", method: "PUT", path: "/v1/ai/key", body: `{"key":"new-key-0002"}`, code: 204},

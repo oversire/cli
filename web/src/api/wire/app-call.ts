@@ -167,27 +167,6 @@ export type AutopilotStatus = {
   waiting?: number
 }
 
-export type MemberCall = {
-  action: string
-  args: Record<string, unknown>
-  cli?: {
-    agent?: string
-  }
-  from: MemberCaller
-  id: string
-}
-
-export type MemberCallRequest = {
-  action: string
-  args: Record<string, unknown>
-}
-
-export type MemberCaller = {
-  device?: string
-  machine: string
-  name: string
-}
-
 export type ProjectLinks = {
   branchTemplate?: string
   github: string[]

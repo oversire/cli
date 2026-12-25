@@ -16,7 +16,7 @@ import (
 
 const digestUsage = "usage: oversire digest --harness claude|codex --session <id or file> [--markers] [--source S] [--earlier N] [--full N] [--max-chars N]"
 
-// digest prints the SessionDigest of a session, the same as oversire/scripts/digest.py.
+// digest prints the SessionDigest of a session.
 // With --markers, an error goes to stdout as OVERSIRE-DIGEST-ERROR and the exit code is 1.
 func (c *cli) digest(args []string) error {
 	fs := flag.NewFlagSet("digest", flag.ContinueOnError)
