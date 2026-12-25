@@ -140,6 +140,7 @@ function NewProject({ onMade, onClose }: { onMade(): Promise<unknown>; onClose()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const make = async () => {
+    if (busy) return
     setBusy(true)
     let done = ''
     const failed = await write('', async () => {
@@ -176,7 +177,7 @@ function NewProject({ onMade, onClose }: { onMade(): Promise<unknown>; onClose()
           <Button kind="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" kind="main" disabled={busy || !name.trim() || !key.trim()}>
+          <Button type="submit" kind="main" disabled={!name.trim() || !key.trim()} aria-disabled={busy}>
             Make the project
           </Button>
         </div>

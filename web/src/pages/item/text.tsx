@@ -272,6 +272,7 @@ function CommentEdit({ item, comment, changed, onClose }: CommentProps & { onClo
   const field = () => form.current?.querySelector('textarea')?.focus()
   useEffect(field, [])
   const submit = async () => {
+    if (busy) return
     setBusy(true)
     // The store has no guard for a comment, so the page reads it again before the write.
     const view = await itemView(item.key).catch(() => undefined)
@@ -312,7 +313,7 @@ function CommentEdit({ item, comment, changed, onClose }: CommentProps & { onClo
         <Button kind="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" kind="main" disabled={busy || !text.trim()}>
+        <Button type="submit" kind="main" disabled={!text.trim()} aria-disabled={busy}>
           Save
         </Button>
       </div>

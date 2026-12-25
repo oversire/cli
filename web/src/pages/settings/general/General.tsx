@@ -110,6 +110,7 @@ function Backup() {
   const status = useAction<BackupStatus>('backup.status')
   const [busy, setBusy] = useState(false)
   const run = async () => {
+    if (busy) return
     setBusy(true)
     let done = ''
     const failed = await write(
@@ -150,7 +151,12 @@ function Backup() {
                       <p class="s m">{lastCopy(s, new Date())}</p>
                     </div>
                     {s.lastGood && !s.fault && <Status state="pass">Checked</Status>}
-                    <Button small disabled={busy || !canWrite.value || !s.folder} onClick={() => void run()}>
+                    <Button
+                      small
+                      disabled={!canWrite.value || !s.folder}
+                      aria-disabled={busy}
+                      onClick={() => void run()}
+                    >
                       {busy ? 'Backs up' : 'Back up now'}
                     </Button>
                   </div>
