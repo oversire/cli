@@ -521,11 +521,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
-	tickets, runTickets, err := openTickets(ctx, data)
-	if err != nil {
-		return nil, err
-	}
-	registry := providers(tickets, web.Get)
+	registry := providers(dbs.tickets, web.Get)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Builtin: registry.Builtin(),
 		Vault:   agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
@@ -1197,9 +1193,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run, artifactSvc.Feedback().Run, artifactSvc.Crops().Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
-		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, dbs.prune,
+		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, dbs.run,
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run, queued.Run, runTickets}
+		paceBook.Run, handover.Run, keeper.Run, queued.Run}
 	if serveCfg.UseTailscale() {
 		tasks = append(tasks, https.Run)
 	}

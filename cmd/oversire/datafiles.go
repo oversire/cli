@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"time"
@@ -10,12 +11,14 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/app"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
 )
 
-// dataFiles are core.db and telemetry.db of the data folder, with the events on them.
+// dataFiles are core.db and telemetry.db of the data folder, with the events and the tickets on them.
 type dataFiles struct {
 	core, telemetry *corestore.DB
 	rows            *events.Store
+	tickets         *tracker.Store
 }
 
 // openDataFiles first moves an old events.db to the two files.
@@ -38,15 +41,21 @@ func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataF
 	if f.rows, err = events.New(ctx, f.core, f.telemetry, time.Now); err != nil {
 		return nil, err
 	}
+	f.tickets = tracker.New(f.core, f.rows.Log(), filepath.Join(data, "tickets", "files"), time.Now)
+	// The store serves the first request before run starts.
+	m := f.tickets.Module()
+	if err = f.core.Migrate(ctx, m.Name, m.Schema); err != nil {
+		return nil, fmt.Errorf("the ticket store: %w", err)
+	}
 	return f, nil
 }
 
-// prune clears the old private text of both files each day, until ctx ends.
-func (f *dataFiles) prune(ctx context.Context) error {
+// run does the jobs of the modules until ctx ends. Each day they clear the old private text of both files.
+func (f *dataFiles) run(ctx context.Context) error {
 	daily := func(run func(context.Context) error) []app.Job {
 		return []app.Job{{Name: "prune", Every: 24 * time.Hour, Run: run}}
 	}
-	return app.Run(ctx, f.core, f.rows.Log(),
+	return app.Run(ctx, f.core, f.rows.Log(), f.tickets.Module(),
 		app.Module{Name: "event", Jobs: daily(func(ctx context.Context) error {
 			_, err := f.rows.Log().Prune(ctx, time.Now().Add(-events.Keep))
 			return err

@@ -441,7 +441,8 @@ type vendors struct{ p provider.Provider }
 func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
 	return v.p, nil
 }
-func (vendors) Name(string) string { return "Fake" }
+func (vendors) Name(string) string          { return "Fake" }
+func (vendors) Emitted(string, string) bool { return false }
 
 type secrets struct{ m sync.Map }
 

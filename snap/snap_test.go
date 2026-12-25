@@ -81,7 +81,8 @@ func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, e
 	return v.t, nil
 }
 
-func (vendors) Name(string) string { return "Fake" }
+func (vendors) Name(string) string          { return "Fake" }
+func (vendors) Emitted(string, string) bool { return false }
 
 // desk is the sessions machine.
 type desk struct {

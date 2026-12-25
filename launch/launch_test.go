@@ -191,7 +191,8 @@ type vendors struct{ f *providertest.FakeTracker }
 func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
 	return v.f, nil
 }
-func (vendors) Name(string) string { return "Fake" }
+func (vendors) Name(string) string          { return "Fake" }
+func (vendors) Emitted(string, string) bool { return false }
 
 type rig struct {
 	t                *testing.T
