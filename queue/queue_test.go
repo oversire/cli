@@ -215,6 +215,7 @@ type rig struct {
 	areaHolds bool
 	live      bool // the link to the cloud
 	passed    map[string]bool
+	relations map[string][]wire.ItemRelation // of the tracker, by key
 }
 
 // newRig is the home mbp with a member gone that is offline. FAKE has the items of the queue order test of the app:
@@ -286,6 +287,7 @@ func newRig(t *testing.T) *rig {
 
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz", nil)
 	adapter := tracker{providertest.NewFakeTracker(), map[string][]wire.ItemRelation{}}
+	r.relations = adapter.relations
 	blockedBy := func(key, by string) {
 		adapter.relations[key] = []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: fake.Ref, Key: by}}}
 	}
@@ -598,6 +600,16 @@ func TestQueue(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestQueueHoldsOnOtherProject(t *testing.T) {
+	r := newRig(t)
+	r.relations["FAKE-1"] = []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: app.Ref, Key: "APP-1"}}}
+	r.read()
+	r.call("queue.add", `{"key":"FAKE-1"}`, "")
+	if got := data(t, r.call("queue.list", `{"project":"FAKE"}`, "")); !strings.Contains(got, `"waits":"Waits on the open blockers APP-1."`) {
+		t.Error(got)
 	}
 }
 

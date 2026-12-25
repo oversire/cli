@@ -541,7 +541,7 @@ func TestNextWaitsForBlockersToMerge(t *testing.T) {
 	}
 }
 
-func TestNextKeepsOutsideBlockers(t *testing.T) {
+func TestReadyExternal(t *testing.T) {
 	g := newRig(t)
 	tickets := openTickets(1)
 	tickets[0].External = []string{"OVERSIRE-1040"}

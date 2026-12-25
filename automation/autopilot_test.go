@@ -26,6 +26,7 @@ import (
 	"github.com/oversire/cli/binding"
 	machines "github.com/oversire/cli/group"
 	"github.com/oversire/cli/launch"
+	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -113,6 +114,7 @@ type pilotRig struct {
 	refreshs int
 	lose     bool // the answer of each start is lost
 	noStart  bool // and the start does not happen
+	rel      *work.Relations
 }
 
 func (r *pilotRig) git(dir string, args ...string) string {
@@ -252,6 +254,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: desk, Board: r.board, Books: books})
 	relations := work.NewRelations(r.board, filepath.Join(r.data, "relations.json"))
 	r.must(relations.Load(t.Context(), []string{"FAKE-1", "FAKE-2", "FAKE-3", "FAKE-4", "FAKE-5", "FAKE-6", "FAKE-7"}))
+	r.rel = relations
 	r.queue = queue.New(queue.Options{Board: r.board, Relations: relations, Settings: r.settings, Store: r.oplog, Device: device, Desk: desk,
 		Books: books, Runs: starter, CIPassed: func(string) bool { return false }, AreaHolds: func() bool { return false },
 		Cloud: func(context.Context) (string, bool) { return "", false }, Now: clock, Log: slog.New(slog.DiscardHandler)})
@@ -431,6 +434,22 @@ func (r *pilotRig) state(key string) string {
 	it, err := r.board.Item(key)
 	r.must(err)
 	return it.Item.StatusOptionID
+}
+
+func TestAutopilotHoldsOnOtherProject(t *testing.T) {
+	r := newPilotRig(t, false)
+	app := provider.Project{Identifier: "APP", Title: "App", Ref: wire.ProjectRef{Account: r.p.Account, ID: "p2", Key: "APP"}}
+	r.must(r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: app, FetchedAt: r.now,
+		StatusOptions: []provider.StatusOption{{ID: "todo", Name: "Todo", Group: "unstarted"}},
+		Items:         []provider.Item{{ID: "a1", Key: "APP-1", Title: "Blocker", StatusOptionID: "todo"}}}, nil))
+	r.board.Changed()
+	r.must(r.f.Relate(t.Context(), wire.ItemRef{Project: r.p, ID: "i5", Key: "FAKE-5"}, wire.RelationPatch{Add: []wire.ItemRelation{
+		{Kind: wire.RelBlockedBy, Item: wire.ItemRef{Project: app.Ref, ID: "a1", Key: "APP-1"}}}}))
+	r.rel.Forget("FAKE-5")
+	r.must(r.rel.Load(t.Context(), []string{"FAKE-5"}))
+	r.turnOn(queue.Scope{Keys: []string{"FAKE-5", "FAKE-6"}})
+	r.look()
+	r.check(map[string]string{"FAKE-6": "ship running"}, []string{"FAKE-6:started:ship"}, 1)
 }
 
 func TestPilot(t *testing.T) {
