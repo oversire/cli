@@ -26,7 +26,9 @@ var (
 	}
 	// The reads that need full access: they start an AI job, run a program with the secrets of an account,
 	// or read the vendors again.
-	webFullReads = []string{"ci.explain", "run.explain", "account.check", "ci.refresh", "app.refresh"}
+	webFullReads = []string{"ci.explain", "run.explain", "account.check", "ci.refresh", "app.refresh",
+		// The screenshots can show what a read does not give.
+		"GET /v1/snaps", "GET /v1/snaps/{id}", "GET /v1/snaps/{id}/shots/{shot}/image"}
 	// The host-only routes that a paired browser with full access calls. A browser on loopback calls them all.
 	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}", "PUT /v1/web/devices/{id}"}
 )

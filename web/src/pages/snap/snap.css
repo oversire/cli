@@ -1,0 +1,133 @@
+/* The Snap basket pages: the picture with its boxes, and the places to send it. */
+.snap-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 32px;
+  align-items: start;
+}
+.snap-main,
+.snap-side,
+.snap-done,
+.snap-send,
+.snap-send form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.snap-send form {
+  align-items: flex-start;
+  gap: 8px;
+}
+.snap-send .fld {
+  align-self: stretch;
+}
+.snap-tools,
+.snap-add,
+.snap-go,
+.snap-take {
+  flex-wrap: wrap;
+}
+.snap-tools [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+.snap-pic {
+  position: relative;
+  align-self: center;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--soft);
+  user-select: none;
+}
+.snap-pic.draw {
+  cursor: crosshair;
+  touch-action: none;
+}
+.snap-pic img {
+  position: absolute;
+  max-width: none;
+}
+.snap-mark,
+.snap-frame {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 2.5px solid #d55e00;
+  border-radius: 6px;
+  background: transparent;
+  /* The white line holds the contrast on a dark and on a light picture. */
+  box-shadow:
+    0 0 0 1.5px #fff,
+    inset 0 0 0 1.5px #fff;
+  touch-action: none;
+}
+button.snap-mark:not(:disabled),
+.snap-frame {
+  cursor: move;
+}
+.snap-frame {
+  border-color: #000;
+  border-style: dashed;
+  border-radius: 0;
+}
+.snap-mark:focus-visible,
+.snap-frame:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.snap-mark b {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 0 0 6px 0;
+  background: #ad4300;
+  color: #fff;
+  font: 600 12px / 18px var(--mono);
+  text-align: center;
+}
+.snap-corner {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 7px;
+  background: #ad4300;
+  cursor: nwse-resize;
+}
+.snap-note {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.snap-note .fld {
+  flex: 1;
+  min-width: 0;
+}
+.snap-warn {
+  display: flex;
+  gap: 6px;
+  color: var(--org);
+}
+.snap-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.snap-done {
+  max-width: 900px;
+  gap: 24px;
+}
+.snap-done .snap-pic {
+  align-self: flex-start;
+}
+@media (max-width: 900px) {
+  .snap-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

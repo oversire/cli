@@ -1,0 +1,15 @@
+{
+  "seq": 5202,
+  "id": "snap:2026-12-25-101500-acme:sent",
+  "at": "2026-12-25T10:20:00Z",
+  "seenAt": "2026-12-25T10:20:00Z",
+  "kind": "snap.sent",
+  "item": "ACME-12",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "web",
+  "summary": "Sent 1 screenshot of ACME to a new ticket",
+  "payload": { "basket": "2026-12-25-101500-acme", "count": 1, "target": "intake" }
+}

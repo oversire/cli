@@ -1,0 +1,6 @@
+{
+  "baskets": [
+    { "id": "2026-12-25-101500-acme", "project": "ACME", "why": "last", "revision": 1, "state": "open", "createdAt": "2026-12-25T10:15:00Z", "shots": [] },
+    { "id": "2026-12-24-090000-web", "project": "WEB", "revision": 2, "state": "sent", "to": "session", "session": "s1", "createdAt": "2026-12-24T09:00:00Z", "sentAt": "2026-12-24T09:05:00Z", "shots": [] }
+  ]
+}

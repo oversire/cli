@@ -32,6 +32,7 @@ const OVERSIRE: Domain = {
     'queue.*',
     'secret.*',
     'settings.*',
+    'snap.*',
     'vendor.*',
   ],
 }

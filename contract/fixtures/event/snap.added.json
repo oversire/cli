@@ -1,0 +1,14 @@
+{
+  "seq": 5201,
+  "id": "snap:2026-12-25-101500-acme:a1b2c3d4",
+  "at": "2026-12-25T10:15:00Z",
+  "seenAt": "2026-12-25T10:15:00Z",
+  "kind": "snap.added",
+  "project": "ACME",
+  "machine": "mbp",
+  "actorType": "human",
+  "actor": "flarco@gmail.com",
+  "via": "web",
+  "summary": "Added a screenshot to the ACME basket",
+  "payload": { "basket": "2026-12-25-101500-acme", "count": 1 }
+}

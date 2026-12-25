@@ -1,0 +1,8 @@
+{
+  "revision": 3,
+  "project": "ACME",
+  "shots": [
+    { "id": "a1b2c3d4", "note": "The counts are wrong.", "crop": { "x": 0, "y": 0, "w": 720, "h": 450 }, "marks": [{ "rect": { "x": 40, "y": 30, "w": 200, "h": 80 } }] },
+    { "id": "e5f6a7b8", "marks": [] }
+  ]
+}
