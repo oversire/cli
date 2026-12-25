@@ -58,7 +58,7 @@ function useChoices(project: string): Choices {
   return choices
 }
 
-async function base64(file: File): Promise<string> {
+export async function base64(file: File): Promise<string> {
   const url = await new Promise<string>((done, fail) => {
     const reader = new FileReader()
     reader.onload = () => done(String(reader.result))

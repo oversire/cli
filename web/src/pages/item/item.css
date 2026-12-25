@@ -1,0 +1,147 @@
+/* The item page: two columns that become one on a narrow screen. */
+.it-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 288px;
+  gap: 44px;
+  align-items: start;
+}
+.it-main,
+.it-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.it-side .facts dt {
+  width: 84px;
+}
+.it-side .facts dd {
+  min-width: 0;
+  padding-block: 2px;
+}
+.it-side .inp,
+.it-side .sel {
+  width: 100%;
+}
+.it-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.it-form > .btn {
+  align-self: flex-start;
+}
+.it-wrap {
+  flex-wrap: wrap;
+}
+.it-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.it-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+.it-list a {
+  overflow-wrap: anywhere;
+}
+.it-side .k {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The tabs scroll on a narrow screen. They do not shrink into each other. */
+.it-page .tab {
+  flex: none;
+}
+.it-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.it-legend {
+  list-style: none;
+}
+.it-comment {
+  display: flex;
+  gap: 10px;
+}
+.it-file:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.it-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 40px;
+}
+.it-big {
+  font-size: 28px;
+  font-weight: 600;
+}
+.it-lane {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 24px;
+}
+/* A short turn on a long time range stays visible. */
+.it-lane .lane i {
+  min-width: 2px;
+}
+.it-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.it-event {
+  width: 100%;
+  min-height: 32px;
+  flex-wrap: wrap;
+}
+button.it-event {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+button.it-event:hover {
+  background: var(--soft);
+}
+.bar > i.run {
+  --c: var(--sky);
+}
+.bar > i.you {
+  --c: var(--org);
+}
+.bar > i.pass {
+  --c: var(--grn);
+}
+.bar > i.queue {
+  --c: var(--pur);
+}
+
+@media (max-width: 760px) {
+  .it-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .it-event {
+    min-height: 48px;
+  }
+  .it-event > .grow {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .it-lane > a,
+  .it-place a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

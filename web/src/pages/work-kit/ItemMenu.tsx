@@ -13,7 +13,7 @@ export const io: WriteIO = { act, ask, toast }
 export type ItemFacts = Pick<ItemRow, 'key' | 'project' | 'url' | 'favorite' | 'status' | 'statusId'>
 
 // A page on plain HTTP has no navigator.clipboard.
-async function copy(text: string): Promise<void> {
+export async function copy(text: string): Promise<void> {
   if (navigator.clipboard) {
     await navigator.clipboard.writeText(text)
   } else {
