@@ -25,7 +25,7 @@ import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
 import { act, read, run } from './calls'
 import { useOptions } from './NewSession'
-import { itemKey } from './newSession'
+import { itemKey } from './newSessionModel'
 import {
   type BulkRemoval,
   bulkRemoval,
@@ -38,7 +38,7 @@ import {
   STATES,
   type Tree,
   trees,
-} from './worktrees'
+} from './worktreesModel'
 import './start.css'
 
 type Data = { list: GroupWorktrees; lines: Lines; resume: NeedsAct[] }

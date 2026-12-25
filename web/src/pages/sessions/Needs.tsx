@@ -24,7 +24,7 @@ import {
   runtimeName,
   titleOf,
   waitText,
-} from './question'
+} from './questionModel'
 
 const questionPath = (q: QuestionRow) => `needs/${encodeURIComponent(q.id)}`
 

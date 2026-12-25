@@ -13,7 +13,7 @@ import {
   resultMark,
   typed,
   waitText,
-} from './question'
+} from './questionModel'
 
 const item = (id: string, kind: QuestionRowItem['kind']): QuestionRowItem => ({
   id,

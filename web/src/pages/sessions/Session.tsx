@@ -28,7 +28,7 @@ import { copyText } from './copy'
 import { delayed } from './delayed'
 import { age, handoff, isOpen, markOf, openQuestion, sessionPath, who } from './model'
 import { answerSoon, KeepGoing, undo } from './Question'
-import { runtimeName } from './question'
+import { runtimeName } from './questionModel'
 import { TerminalView } from './Terminal'
 
 const summaryOf = (row: SessionRow): Resource<SessionSummary | null> =>

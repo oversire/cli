@@ -14,7 +14,7 @@ import { copyText } from './copy'
 import type { Feed } from './feed'
 import { FONT, fontFor, type Hold, holderText, type SizeEvent, sizeOf, sizeStep } from './size'
 import type { SessionStream, StreamState } from './stream'
-import { openPane, type Pane } from './terminal'
+import { openPane, type Pane } from './terminalModel'
 
 const READER = 'oversire.screenReader'
 const PADDING = 16 // of the box, both sides

@@ -24,7 +24,7 @@ import {
   rawID,
   resultMark,
   typed,
-} from './question'
+} from './questionModel'
 
 // The results of the answers of this tab, by question id.
 export const results = signal<Record<string, DaemonAnswerResult>>({})

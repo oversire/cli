@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CleanupLine, GroupWorktrees, WorktreeInfo } from '../../api/wire/daemon'
-import { bulkRemoval, changes, guessText, removal, trees } from './worktrees'
+import { bulkRemoval, changes, guessText, removal, trees } from './worktreesModel'
 
 const tree = (path: string, more: Partial<WorktreeInfo> = {}): WorktreeInfo => ({
   path,

@@ -33,7 +33,7 @@ import {
   pasteName,
   projectOf,
   titleOf,
-} from './newSession'
+} from './newSessionModel'
 import './start.css'
 
 // What the browser keeps between visits.

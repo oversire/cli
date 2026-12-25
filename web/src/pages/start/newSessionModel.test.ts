@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionOptions, SessionProject } from '../../api/wire/daemon'
-import { addFiles, blocker, type Form, intakeBlocker, itemKey, pasteName, projectOf } from './newSession'
+import { addFiles, blocker, type Form, intakeBlocker, itemKey, pasteName, projectOf } from './newSessionModel'
 
 const project: SessionProject = { key: 'ABC', name: 'Alpha', folder: '/w/abc', agent: 'claude', intake: true }
 const options: SessionOptions = {

@@ -7,7 +7,7 @@ import { Button } from '../../ui/Button'
 import { LinkButton } from '../../ui/LinkButton'
 import { TextInput } from '../../ui/TextInput'
 import { toast } from '../../ui/toast'
-import { runtimeName } from './question'
+import { runtimeName } from './questionModel'
 import type { SessionStream, StreamState } from './stream'
 import { restart } from './useStream'
 
