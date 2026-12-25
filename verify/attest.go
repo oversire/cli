@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/gitwatch"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/wire"
 )
 
@@ -106,10 +106,10 @@ func (a *Attestor) Run(ctx context.Context) error {
 
 func (a *Attestor) attest(ctx context.Context, p gitwatch.Push) {
 	remote, err := a.git.Run(ctx, p.Dir, nil, "remote", "get-url", p.Remote)
-	if err != nil || gitrepo.Host(remote) != "github.com" {
+	if err != nil || gitremote.Host(remote) != "github.com" {
 		return
 	}
-	repo, ok := gitrepo.ParseRemote(remote)
+	repo, ok := gitremote.ParseRemote(remote)
 	if !ok {
 		return
 	}

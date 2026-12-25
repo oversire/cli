@@ -1,5 +1,5 @@
-// Package gitrepo reads git remote URLs.
-package gitrepo
+// Package gitremote reads git remote URLs.
+package gitremote
 
 import (
 	"net/url"

@@ -1,4 +1,4 @@
-package gitrepo
+package gitremote
 
 import "testing"
 

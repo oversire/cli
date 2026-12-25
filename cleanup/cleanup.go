@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
@@ -206,7 +206,7 @@ func (c *Cleaner) seen(ctx context.Context, folders []wire.WorktreeInfo) []strin
 func (c *Cleaner) readMain(ctx context.Context, dir string) mainCheckout {
 	m := mainCheckout{dir: dir, base: c.git.Base(ctx, dir)}
 	if url, err := c.git.Run(ctx, dir, "config", "--get", "remote.origin.url"); err == nil {
-		m.repo, _ = gitrepo.ParseRemote(url)
+		m.repo, _ = gitremote.ParseRemote(url)
 	}
 	if m.base == "" {
 		return m // no base: no branch is merged

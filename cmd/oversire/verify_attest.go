@@ -18,7 +18,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/verify"
 	"github.com/oversire/cli/wire"
 )
@@ -39,7 +39,7 @@ func (c *cli) verifyPushCheck(ctx context.Context, args []string) error {
 	if len(args) != 2 {
 		return verifyUsageErr()
 	}
-	repo, ok := gitrepo.ParseRemote(args[1])
+	repo, ok := gitremote.ParseRemote(args[1])
 	if !ok {
 		return nil
 	}

@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/gitrepo"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -245,8 +245,8 @@ func repos(ctx context.Context, root string, bases map[string]string) []wire.Pro
 	add := func(dir, folder string) {
 		r := wire.ProjectReviewRepo{Folder: folder, Base: bases[folder]}
 		raw, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "remote.origin.url").Output()
-		if remote := strings.TrimSpace(string(raw)); err == nil && gitrepo.Host(remote) == "github.com" {
-			r.Repo, _ = gitrepo.ParseRemote(remote)
+		if remote := strings.TrimSpace(string(raw)); err == nil && gitremote.Host(remote) == "github.com" {
+			r.Repo, _ = gitremote.ParseRemote(remote)
 		}
 		out = append(out, r)
 	}

@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ci"
-	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/gitremote"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -382,7 +382,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 // Repo gives owner/name from the origin remote.
 func (g gitDir) Repo(ctx context.Context) (string, error) {
 	out, err := g.run(ctx, g.dir, "remote", "get-url", "origin")
-	if repo, ok := gitrepo.ParseRemote(out); err == nil && ok {
+	if repo, ok := gitremote.ParseRemote(out); err == nil && ok {
 		return repo, nil
 	}
 	return "", errors.New("Cannot read the repo from the origin remote. Give it with --repo owner/name.")
