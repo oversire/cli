@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -26,7 +27,7 @@ func serveAs(t *testing.T, s *Store, c server.Caller) *httptest.Server {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		mux.ServeHTTP(w, req.WithContext(server.WithCaller(req.Context(), c)))
+		mux.ServeHTTP(w, req.WithContext(server.WithCaller(obs.WithTrace(req.Context(), reqTrace), c)))
 	}))
 	t.Cleanup(srv.Close)
 	return srv

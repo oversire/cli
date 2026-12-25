@@ -17,7 +17,7 @@ When you add or change a feature, add its events in the same change.
 
 ## The table
 
-The table is SQLite, in `<data>/events.db` of each daemon. The home daemon holds all the rows of the group.
+The table is SQLite, in `<data>/core.db` of each daemon (see "The two files"). The home daemon holds all the rows of the group.
 
 | Column | Use |
 |---|---|
@@ -32,10 +32,33 @@ The table is SQLite, in `<data>/events.db` of each daemon. The home daemon holds
 | `summary` | One short line. |
 | `payload` | Small JSON. Its fields are in the catalog. |
 | `private` | The summary holds prompt text. |
+| `trace` | The request or the job that made the row, as hex characters. A copied row keeps its trace. An old row has none. |
+| `cause` | The id of the event that caused the row. Most rows have none. |
+
+`oversire events ls --trace ID` and `GET /v1/events/rows?trace=ID` give the rows of one trace. `ID` is the trace or its first 6 characters or more.
 
 The table `item_links` keeps the parent of each item. The daemon gets the links from the tracker (`POST /v1/events/links` takes them too). A row with no `parent_item` gets the parent from this table.
 
 An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.eventKey`: the tracker key of the epic, else `EPIC-` and 12 hex characters of a SHA-256 of the project and the epic id. A links update does not change the `parent_item` of an `epic.*` row. The daemon writes `epic.updated` when it changes an epic. An epic update with a health writes `epic.updated` with the fields `health` and `note`. A health change from the poll writes `epic.updated` with the fields `health`. The poll writes the other `epic.*` rows. A change from an `oversire` command names the agent as the actor. `tree=1` on the key of an epic gives the epic rows of all its items.
+
+## The two files
+
+The daemon keeps its rows in two SQLite files in `<data>`. Thus the many usage and span rows do not slow the events.
+
+| File | Tables |
+|---|---|
+| `core.db` | `events`, `item_links`, the cursors of the events (also the outbox to the home), `hints` |
+| `telemetry.db` | `usage`, `spans`, `usage_outbox`, `spans_outbox` |
+
+An older daemon kept all tables in `<data>/events.db`. A daemon moves this file one time, at its start, before it opens the port.
+
+- Each seq and each event id stays the same. The rows that wait for the home still wait.
+- The move needs free space of more than 1.2 times the size of `events.db`. With less, the daemon does not start. The log tells how much space is necessary.
+- No other process can have `events.db` open. Else the daemon does not start.
+- A move that stops continues at the next start. The log has one line at the start and one at the end of each part, with the bytes, the rows and the time.
+- `events.db` stays for 14 days after the last copy of a new row. The first start after that time removes it.
+
+**An older version after a downgrade.** It reads and writes `events.db`. It has all rows up to the move, but not the rows that came after the move. These rows come back with the next update, and the new rows of the older version move too. After the 14 days, the older version starts with an empty table. Write this in the release notes of the version with the move.
 
 ## The kinds
 
@@ -169,7 +192,7 @@ A write from an `oversire` command names the agent as the actor. This holds for 
 1. **The daemon.** `cli/capture` writes the rows of the hook calls, the session book, the questions, the reviews, the runbook steps and the queue. `cli/gitwatch` reads the reflogs and writes the git rows. A working session in a worktree makes its git rows agent rows.
 2. **The actions.** Each action of the daemon writes the rows of its change. A button of a notice of the shim posts the same action.
    **The daemon reader.** The home daemon (`cli/poll`) reads the repos and the tracker projects, compares each answer with the stored state, and writes one row for each difference: `ci.*`, `pr.*`, `item.*`, `comment.created`, `intake.created` and `epic.*`. The ids are those of an action and of a webhook, so a repeat is dropped. A pull request or epic of a first read gives no row, and a run older than 3 days gives none. `VendorMark` of a refresh names the agent or the system as the actor.
-3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change.
+3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change. An older home refuses `trace` and `cause` with 400. Then the outbox sends the rows again without them.
 4. **The spool.** When the daemon does not answer a writer, the writer keeps the rows in `<data>/events.spool`. `oversire ticket applied` is such a writer. A refusal or a server error is not spooled. The daemon reads the spool at the start and each 10 s.
 5. **The readers.** `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` gives the rows of an item and its sub-items. A new row also goes out as an `event` frame on the daemon socket. The web UI reads the open pages again.
 
@@ -194,7 +217,7 @@ A usage limit writes `session.limited`, `session.resumed`, `session.resume_plann
 
 ## Usage rows
 
-A usage row holds the tokens of one model message. It is not an event row: one row for each message would fill the Timeline. The rows are in the table `usage` of the daemon. The contract is `contract/schema/token-usage.json`.
+A usage row holds the tokens of one model message. It is not an event row: one row for each message would fill the Timeline. The rows are in the table `usage` of `telemetry.db`. The contract is `contract/schema/token-usage.json`.
 
 | Field | Meaning |
 |---|---|
@@ -214,7 +237,7 @@ Privacy: the rows stay in the group. No row and no `subagentTask` goes to the cl
 
 ## Span rows
 
-A span row holds one stretch of time of one agent, with a start and an end to the millisecond. It is not an event row: there are hundreds of spans each hour. The rows are in the table `spans` of the daemon, next to `usage`. The contract is `contract/schema/agent-span.json`.
+A span row holds one stretch of time of one agent, with a start and an end to the millisecond. It is not an event row: there are hundreds of spans each hour. The rows are in the table `spans` of `telemetry.db`, next to `usage`. The contract is `contract/schema/agent-span.json`.
 
 | Field | Meaning |
 |---|---|

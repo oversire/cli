@@ -100,10 +100,17 @@ const trebiCatalogKey = "Av6bL0fDX2i7hUF5ioVDsznuNX6OJE8hzMc82/wj7oM="
 
 func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
-	rows, err := events.Open(filepath.Join(data, "events.db"), time.Now)
+	// Before the hints and the listeners: no caller sees the files before the move ends.
+	dbs, err := openDataFiles(ctx, data, c.log)
 	if err != nil {
 		return nil, err
 	}
+	c.atExit = func() {
+		if err := dbs.close(); err != nil {
+			c.log.Warn("stop: close the data files", "err", err)
+		}
+	}
+	rows := dbs.rows
 	hints := eventlog.New(eventlog.DefaultCapacity)
 	if err := hints.Keep(ctx, rows); err != nil {
 		c.log.Warn("events: read the kept hints", "err", err)
@@ -1190,7 +1197,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	tasks := []func(context.Context) error{srv.Run, book.Run, ingest.Run, watcher.Run, syncer.Run, asks.Run, kg.Run, drain, c.pruneStore(oplog), c.pruneMirror(mirrors), ciIndex.Run, ciWatches.Run, ciNotify.Resume, c.pruneCI(ciBook, findings), findingRunner.Run, runbooks.Run, reviews.Run, workers.Run, broker.Run, verifyOutbox.Run, attestor.Run, arborKeeper.Run, artifactSvc.Feedback().Run, artifactSvc.Crops().Run,
 		func(ctx context.Context) error { return hookInstaller.Run(ctx, gitRows.GitDirs, pushModes) },
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
-		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
+		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, dbs.prune,
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
 		paceBook.Run, handover.Run, keeper.Run, queued.Run, runTickets}
 	if serveCfg.UseTailscale() {

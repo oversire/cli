@@ -140,11 +140,7 @@ func TestRetieDoesNotQueueTheOutbox(t *testing.T) {
 
 func TestRetieSkipsOldSessions(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(filepath.Join(t.TempDir(), "events.db"), func() time.Time { return t0.Add(Keep + time.Hour) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openClock(t, func() time.Time { return t0.Add(Keep + time.Hour) })
 	addSpans(t, s, untiedSpan("claude:m1", 0, time.Minute))
 	s.Append(ctx, []wire.EventDraft{agentRow("t:1", "comment.created", "OVERSIRE-900", "s1", t0.Add(time.Minute))})
 	if res, err := s.RetieAll(ctx); err != nil || res != (RetieResult{}) {

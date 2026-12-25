@@ -120,7 +120,7 @@ func (s *Store) TieManual(ctx context.Context, req wire.AgentSpanTieRequest, by 
 func (s *Store) resolveSession(ctx context.Context, id string) (string, error) {
 	next := func(op, from string) (string, error) {
 		var out string
-		err := s.read.QueryRowContext(ctx, "SELECT session FROM spans WHERE session "+op+" ? ORDER BY session LIMIT 1", from).Scan(&out)
+		err := s.telemetry.Read(ctx).QueryRowContext(ctx, "SELECT session FROM spans WHERE session "+op+" ? ORDER BY session LIMIT 1", from).Scan(&out)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
 		}
@@ -227,7 +227,7 @@ func (s *Store) Untied(ctx context.Context, f UntiedFilter) (wire.AgentUntiedPag
 			OR repo IN (SELECT repo FROM spans WHERE project = ? AND item IS NOT NULL AND repo IS NOT NULL))`
 		args = append(args, f.Project, f.Project)
 	}
-	rows, err := s.read.QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE end_ms > ? AND session IN ("+inner+") ORDER BY seq",
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT "+spanColumns+" FROM spans WHERE end_ms > ? AND session IN ("+inner+") ORDER BY seq",
 		append([]any{since}, args...)...)
 	if err != nil {
 		return wire.AgentUntiedPage{}, err

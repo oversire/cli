@@ -19,11 +19,14 @@ import (
 const eventsUsage = `usage:
   oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
   oversire events ls --newest [--before N] [--kinds a,b] [--project P] [--since T] [--limit N] [--json]
+  oversire events ls --trace ID [--limit N] [--json]
 The list has the rows of the events table, oldest first. Without --item it has the rows of all items.
 --newest gives the newest rows first. --before N keeps the rows older than the row N, for the next page.
 --tree adds the rows of the sub-items of KEY. --kinds is a comma list; git.* takes a domain.
 --project P keeps the rows of one project, with no regard to case. --since T keeps the rows from the RFC 3339 time T.
 The two need the list of all items: they do not go with --item.
+--trace keeps the rows of one request. ID is the trace of a row (--json shows it) or its first 6 characters or more.
+It goes only with --limit and --json.
 N of --limit is 1 to 1000. The default is 500. When more rows exist, the output tells the --after value for the next page.
 Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 `
@@ -32,6 +35,7 @@ func init() {
 	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
                                                        list the rows of the events table
   oversire events ls --newest [--before N]             list the newest rows first
+  oversire events ls --trace ID                        list the rows of one trace
 `})
 }
 
@@ -61,6 +65,7 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	limit := fs.Int("limit", 0, "most rows")
 	newest := fs.Bool("newest", false, "newest rows first")
 	before := fs.Int64("before", 0, "seq of the oldest row that you have, with --newest")
+	trace := fs.String("trace", "", "the rows of one trace")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := workerParse(fs, args[1:])
 	if err != nil {
@@ -70,6 +75,8 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	switch {
 	case len(pos) > 0:
 		return eventsUsageErr(nil)
+	case *trace != "" && (*item+*kinds+*project+*since != "" || *tree || *newest || *after != 0 || *before != 0):
+		return eventsUsageErr(errors.New("--trace goes only with --limit and --json"))
 	case *tree && *item == "":
 		return eventsUsageErr(errors.New("--tree needs --item"))
 	case (*project != "" || *since != "") && *item != "":
@@ -95,6 +102,9 @@ func (c *cli) events(ctx context.Context, args []string) error {
 		if *tree {
 			q.Set("tree", "1")
 		}
+	}
+	if *trace != "" {
+		q.Set("trace", *trace)
 	}
 	if *kinds != "" {
 		q.Set("kinds", *kinds)

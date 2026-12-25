@@ -36,7 +36,7 @@ func TestUsageReadsRunInParallel(t *testing.T) {
 	// Two slow reads hold two connections of the pool. With one connection, the second read waits until the deadline.
 	var held []*sql.Rows
 	for range 2 {
-		rows, err := s.read.QueryContext(ctx, "SELECT seq FROM usage")
+		rows, err := s.telemetry.Read(ctx).QueryContext(ctx, "SELECT seq FROM usage")
 		if err != nil {
 			t.Fatalf("a read waits for the other read: %v", err)
 		}

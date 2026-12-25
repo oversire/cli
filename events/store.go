@@ -1,17 +1,13 @@
-// Package events keeps the events table of the daemon (OVERSIRE-377): one row for each change in the work.
-// The home daemon holds the full table. Each other daemon keeps a local copy and sends its rows to the home (Outbox).
+// Package events keeps the events of the daemon (OVERSIRE-377) with its usage rows and agent spans.
+// The event rows are in core.db, the usage rows and the spans in telemetry.db.
+// The home daemon holds all rows. Each other daemon keeps a local copy and sends its rows to the home (Outbox).
 package events
 
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,8 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -31,23 +29,50 @@ const (
 	MaxAppend = 500
 )
 
+// A schema step also runs on a file that the move made. Such a file has the tables, so each statement says IF NOT EXISTS.
+const (
+	hintsSchema = `CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);`
+
+	telemetrySchema = `
+	CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
+		seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
+		observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
+		phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
+		cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL,
+		tie TEXT);
+	CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+	CREATE INDEX IF NOT EXISTS usage_item ON usage(item, at);
+	CREATE INDEX IF NOT EXISTS usage_parent ON usage(parent_item, at);
+	CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);
+	CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);
+	CREATE TABLE IF NOT EXISTS spans (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, start_ms INTEGER NOT NULL,
+		end_ms INTEGER NOT NULL, seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, session TEXT NOT NULL,
+		subagent TEXT, subagent_type TEXT, model TEXT, kind TEXT NOT NULL, sub TEXT, name TEXT, host TEXT,
+		approx INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, turn INTEGER, parent TEXT, waits_on TEXT, output_tokens INTEGER,
+		phase TEXT, runtime TEXT, agent TEXT, item TEXT, parent_item TEXT, project TEXT, repo TEXT, tie TEXT);
+	CREATE INDEX IF NOT EXISTS spans_item ON spans(item, start_ms);
+	CREATE INDEX IF NOT EXISTS spans_parent ON spans(parent_item, start_ms);
+	CREATE INDEX IF NOT EXISTS spans_session ON spans(session, subagent, start_ms);
+	CREATE TABLE IF NOT EXISTS spans_outbox (seq INTEGER PRIMARY KEY);`
+)
+
 var (
 	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]*:.+$`)
 	kindPattern = regexp.MustCompile(`^[a-z]+(\.[a-z_]+)+$`)
 	keyPattern  = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]*$`)
 )
 
-// Store is the events table in SQLite (<data>/events.db).
+// Store reads and writes the events, the usage rows and the spans.
+// A transaction of telemetry can read core. A transaction of core never touches telemetry.
 type Store struct {
-	db    *sql.DB // the writes, the heads and the outbox: one connection
-	read  *sql.DB // the reads of the UI: a pool of query-only connections
-	clock func() time.Time
-	mu    sync.Mutex // one write at a time, so that seq grows with the commit order
+	core, telemetry *store.DB
+	log             *event.Log
+	clock           func() time.Time
 
+	mu    sync.Mutex  // queue
 	queue func() bool // true: new rows also go to the outbox
 
 	subMu    sync.Mutex
-	subs     map[int]func([]wire.Event)
 	usageSub map[int]func([]wire.TokenUsage)
 	spanSub  map[int]func([]wire.AgentSpan)
 	nextSub  int
@@ -56,104 +81,34 @@ type Store struct {
 	usageCache usageCache
 }
 
-// readConns is the size of the read pool. The Usage tab sends 8 reads at the same time (9 for 7 days).
-const readConns = 8
-
-// Open opens or makes the table at path.
-func Open(path string, clock func() time.Time) (*Store, error) {
+// New makes the tables that the files do not have. The caller owns the files and closes them.
+func New(ctx context.Context, core, telemetry *store.DB, clock func() time.Time) (*Store, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	log, err := event.New(ctx, core)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("events: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-			at INTEGER NOT NULL, seen_at INTEGER NOT NULL, kind TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT,
-			repo TEXT, machine TEXT, provider TEXT, session TEXT, corr TEXT, actor_type TEXT NOT NULL, actor TEXT NOT NULL,
-			on_behalf TEXT, via TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT, private INTEGER NOT NULL DEFAULT 0);
-		CREATE INDEX IF NOT EXISTS events_item ON events(item, at);
-		CREATE INDEX IF NOT EXISTS events_parent ON events(parent_item, at);
-		CREATE INDEX IF NOT EXISTS events_session ON events(session, at);
-		CREATE INDEX IF NOT EXISTS events_kind ON events(kind, at);
-		CREATE INDEX IF NOT EXISTS events_actor ON events(actor, at);
-		CREATE TABLE IF NOT EXISTS item_links (item TEXT PRIMARY KEY, parent TEXT, updated_at INTEGER NOT NULL);
-		CREATE INDEX IF NOT EXISTS item_links_parent ON item_links(parent);
-		CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY);
-		CREATE TABLE IF NOT EXISTS hints (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS usage (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
-			seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, runtime TEXT, model TEXT NOT NULL, account TEXT,
-			observed_account TEXT, agent TEXT, session TEXT NOT NULL, subagent TEXT, subagent_type TEXT, subagent_task TEXT, role TEXT,
-			phase TEXT NOT NULL, item TEXT, parent_item TEXT, project TEXT, repo TEXT, input INTEGER NOT NULL, output INTEGER NOT NULL,
-			cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, reasoning INTEGER NOT NULL);
-		CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
-		CREATE INDEX IF NOT EXISTS usage_item ON usage(item, at);
-		CREATE INDEX IF NOT EXISTS usage_parent ON usage(parent_item, at);
-		CREATE INDEX IF NOT EXISTS usage_session ON usage(session, at);
-		CREATE TABLE IF NOT EXISTS usage_outbox (seq INTEGER PRIMARY KEY);
-		CREATE TABLE IF NOT EXISTS spans (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, start_ms INTEGER NOT NULL,
-			end_ms INTEGER NOT NULL, seen_at INTEGER NOT NULL, machine TEXT NOT NULL, harness TEXT NOT NULL, session TEXT NOT NULL,
-			subagent TEXT, subagent_type TEXT, model TEXT, kind TEXT NOT NULL, sub TEXT, name TEXT, host TEXT,
-			approx INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, turn INTEGER, parent TEXT, waits_on TEXT, output_tokens INTEGER,
-			phase TEXT, runtime TEXT, agent TEXT, item TEXT, parent_item TEXT, project TEXT, repo TEXT, tie TEXT);
-		CREATE INDEX IF NOT EXISTS spans_item ON spans(item, start_ms);
-		CREATE INDEX IF NOT EXISTS spans_parent ON spans(parent_item, start_ms);
-		CREATE INDEX IF NOT EXISTS spans_session ON spans(session, subagent, start_ms);
-		CREATE TABLE IF NOT EXISTS spans_outbox (seq INTEGER PRIMARY KEY);`)
-	if err == nil {
-		err = addUsageColumns(db)
+	if err := core.Migrate(ctx, "hints", []store.Step{{Name: "tables", SQL: hintsSchema}}); err != nil {
+		return nil, fmt.Errorf("events: %w", err)
 	}
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("events: open %s: %w", path, err)
+	if err := telemetry.Migrate(ctx, "telemetry", []store.Step{{Name: "tables", SQL: telemetrySchema}}); err != nil {
+		return nil, fmt.Errorf("events: %w", err)
 	}
-	// mmap: the connections share the pages of the file, and a read copies no page into its own cache.
-	read, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)&_pragma=mmap_size(1073741824)")
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	read.SetMaxOpenConns(readConns)
-	read.SetMaxIdleConns(readConns)
-	return &Store{db: db, read: read, clock: clock, subs: map[int]func([]wire.Event){}, usageSub: map[int]func([]wire.TokenUsage){},
-		spanSub: map[int]func([]wire.AgentSpan){}}, nil
+	s := &Store{core: core, telemetry: telemetry, log: log, clock: clock,
+		usageSub: map[int]func([]wire.TokenUsage){}, spanSub: map[int]func([]wire.AgentSpan){}}
+	// A module can write an epic row with no Append.
+	log.OnRows(func(rows []event.Row) {
+		if slices.ContainsFunc(rows, func(r event.Row) bool { return strings.HasPrefix(r.Kind, "epic.") }) {
+			s.usageChanged()
+		}
+	})
+	return s, nil
 }
 
-// addUsageColumns adds the columns that came after the first usage table.
-func addUsageColumns(db *sql.DB) error {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info('usage')`)
-	if err != nil {
-		return err
-	}
-	have := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return err
-		}
-		have[n] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, c := range [][2]string{{"tie", "TEXT"}} {
-		if !have[c[0]] {
-			if _, err := db.Exec(`ALTER TABLE usage ADD COLUMN ` + c[0] + ` ` + c[1]); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (s *Store) Close() error { return errors.Join(s.read.Close(), s.db.Close()) }
+// Log gives the event log of core.db.
+func (s *Store) Log() *event.Log { return s.log }
 
 // Normalize checks a draft and fits it to the limits: the summary on one line of at most 200 code points,
 // and no payload over 4 KB. It does not check the kind against the catalog: the set is open.
@@ -210,67 +165,70 @@ func (s *Store) QueueWhen(fn func() bool) {
 	s.mu.Unlock()
 }
 
-// Append writes the new drafts in one transaction and gives the rows that were new. A repeat id is a no-op.
-// A draft with no parent gets it from item_links. On a member that is not home, the new rows also go to the outbox.
-func (s *Store) Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Event, error) {
+func (s *Store) queued() bool {
 	s.mu.Lock()
-	queue := s.queue != nil && s.queue()
+	fn := s.queue
 	s.mu.Unlock()
-	return s.add(ctx, drafts, queue)
+	return fn != nil && fn()
 }
 
-func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, queue bool) ([]wire.Event, error) {
-	out, err := s.insert(ctx, drafts, queue)
-	if err == nil && len(out) > 0 {
-		s.publish(out)
+// Append writes the new drafts in one transaction and gives the rows that were new. A repeat id is a no-op.
+// A draft with no parent gets it from item_links. A draft with no trace gets the trace of ctx.
+func (s *Store) Append(ctx context.Context, drafts []wire.EventDraft) ([]wire.Event, error) {
+	return s.add(ctx, drafts, false)
+}
+
+// draftKind gives the kind and the payload of a draft to event.EmitNew.
+type draftKind struct {
+	kind    string
+	payload json.RawMessage
+}
+
+func (k draftKind) Kind() string { return k.kind }
+
+func (k draftKind) MarshalJSON() ([]byte, error) {
+	if len(k.payload) == 0 {
+		return []byte("null"), nil
 	}
-	return out, err
+	return k.payload, nil
 }
 
-// insert writes the drafts in one transaction. The caller publishes the rows after the lock is released.
-func (s *Store) insert(ctx context.Context, drafts []wire.EventDraft, queue bool) ([]wire.Event, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.clock().UTC().Truncate(time.Millisecond)
-	tx, err := s.db.BeginTx(ctx, nil)
+// add is Append. copied marks rows of another daemon: they do not go to the home again.
+func (s *Store) add(ctx context.Context, drafts []wire.EventDraft, copied bool) ([]wire.Event, error) {
+	checked := make([]wire.EventDraft, len(drafts))
+	for i, d := range drafts {
+		var err error
+		if checked[i], err = Normalize(d); err != nil {
+			return nil, err
+		}
+	}
+	var seqs []int64
+	err := s.core.Tx(ctx, func(tx *store.Tx) error {
+		for _, d := range checked {
+			actor := event.Actor{Type: string(d.ActorType), Name: d.Actor, OnBehalf: d.OnBehalf, Via: d.Via}
+			row := event.WithCause(event.WithActor(tx.Context(), actor), d.Cause, 0)
+			if d.Trace != "" {
+				row = obs.WithTrace(row, d.Trace)
+			}
+			seq, err := event.EmitNew(tx.With(row), draftKind{d.Kind, d.Payload}, event.Subject{ID: d.ID, At: d.At, Item: d.Item,
+				Parent: d.ParentItem, Project: d.Project, Repo: d.Repo, Machine: d.Machine, Provider: d.Provider, Session: d.Session,
+				Corr: d.Corr, Summary: d.Summary, Private: d.Private, Copied: copied})
+			if err != nil {
+				return err
+			}
+			if seq > 0 {
+				seqs = append(seqs, seq)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("events: append: %w", err)
 	}
-	defer tx.Rollback()
-	out := []wire.Event{}
-	for _, raw := range drafts {
-		d, err := Normalize(raw)
-		if err != nil {
-			return nil, err
-		}
-		if d.Item != "" && d.ParentItem == "" {
-			var p sql.NullString
-			if err := tx.QueryRowContext(ctx, "SELECT parent FROM item_links WHERE item = ?", d.Item).Scan(&p); err == nil {
-				d.ParentItem = p.String
-			}
-		}
-		var seq int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO events (id, at, seen_at, kind, item, parent_item, project, repo, machine, provider,
-			session, corr, actor_type, actor, on_behalf, via, summary, payload, private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING RETURNING seq`,
-			d.ID, d.At.UnixMilli(), now.UnixMilli(), d.Kind, null(d.Item), null(d.ParentItem), null(d.Project), null(d.Repo),
-			null(d.Machine), null(d.Provider), null(d.Session), null(d.Corr), string(d.ActorType), d.Actor, null(d.OnBehalf), d.Via,
-			d.Summary, nullBytes(d.Payload), d.Private).Scan(&seq)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if queue {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO outbox (seq) VALUES (?)", seq); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, wire.Event{Seq: seq, SeenAt: now, EventDraft: d})
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	// The rows are in the file. A caller that goes away now does not change that.
+	out, err := s.written(context.WithoutCancel(ctx), seqs)
+	if err != nil {
+		return nil, fmt.Errorf("events: append: %w", err)
 	}
 	if slices.ContainsFunc(out, func(e wire.Event) bool { return strings.HasPrefix(e.Kind, "epic.") }) {
 		s.usageChanged()
@@ -278,172 +236,84 @@ func (s *Store) insert(ctx context.Context, drafts []wire.EventDraft, queue bool
 	return out, nil
 }
 
-// Head is the last seq.
-func (s *Store) Head(ctx context.Context) (int64, error) {
-	var h sql.NullInt64
-	err := s.db.QueryRowContext(ctx, "SELECT MAX(seq) FROM events").Scan(&h)
-	return h.Int64, err
+// written reads the rows of seqs, which are in order. Their parent and seen_at come from the write.
+func (s *Store) written(ctx context.Context, seqs []int64) ([]wire.Event, error) {
+	out := make([]wire.Event, 0, len(seqs))
+	for len(out) < len(seqs) {
+		next := seqs[len(out)]
+		page, err := s.log.Page(ctx, event.Query{After: next - 1, Limit: MaxLimit})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range page.Rows {
+			if len(out) < len(seqs) && r.Seq == seqs[len(out)] {
+				out = append(out, toWire(r))
+			}
+		}
+		if len(out) < len(seqs) && seqs[len(out)] == next {
+			return nil, fmt.Errorf("no row %d", next)
+		}
+	}
+	return out, nil
 }
 
-const columns = `seq, id, at, seen_at, kind, item, parent_item, project, repo, machine, provider, session, corr,
-	actor_type, actor, on_behalf, via, summary, payload, private`
+// Head is the last seq.
+func (s *Store) Head(ctx context.Context) (int64, error) { return s.log.Head(ctx) }
 
 // Query gives the rows of an item after q.After, in seq order. Tree adds the rows of its sub-items:
 // parent_item is the item, or item_links names the item as the parent.
 func (s *Store) Query(ctx context.Context, q wire.EventQuery) (wire.EventPage, error) {
-	key := upperKey(q.Item)
-	if key == "" {
+	if upperKey(q.Item) == "" {
 		return wire.EventPage{}, fmt.Errorf("item %q is not a key", q.Item)
 	}
-	where := "item = ?"
-	args := []any{key}
-	if q.Tree {
-		where = "(item = ? OR parent_item = ? OR item IN (SELECT item FROM item_links WHERE parent = ?))"
-		args = []any{key, key, key}
-	}
-	return s.page(ctx, where, args, q.Kinds, q.After, q.Limit)
+	return s.page(ctx, event.Query{Item: q.Item, Tree: q.Tree, Kinds: q.Kinds, After: q.After, Limit: q.Limit})
 }
 
 // QueryAll gives the rows of all items after q.After, in seq order. Only the rows of q.Kinds come. It ignores q.Item and q.Tree.
 func (s *Store) QueryAll(ctx context.Context, q wire.EventQuery) (wire.EventPage, error) {
-	return s.page(ctx, "item IS NOT NULL AND item <> ''", nil, q.Kinds, q.After, q.Limit)
+	return s.page(ctx, event.Query{WithItem: true, Kinds: q.Kinds, After: q.After, Limit: q.Limit})
 }
 
 // Tail gives all rows after the seq after, for a home move and the CLI.
 func (s *Store) Tail(ctx context.Context, after int64, limit int) (wire.EventPage, error) {
-	return s.page(ctx, "1 = 1", nil, nil, after, limit)
+	return s.page(ctx, event.Query{After: after, Limit: limit})
 }
 
-func (s *Store) page(ctx context.Context, where string, args []any, kinds []string, after int64, limit int) (wire.EventPage, error) {
-	return s.cut(ctx, "seq > ?", "seq", where, args, kinds, after, limit)
-}
-
-// newest gives the rows with a seq below before, newest first. 0 means from the newest row.
-func (s *Store) newest(ctx context.Context, where string, args []any, kinds []string, before int64, limit int) (wire.EventPage, error) {
-	if before == 0 {
-		before = math.MaxInt64
-	}
-	return s.cut(ctx, "seq < ?", "seq DESC", where, args, kinds, before, limit)
-}
-
-// cut reads one page from the row that cursor names, in the given order.
-func (s *Store) cut(ctx context.Context, cursor, order, where string, args []any, kinds []string, from int64, limit int) (wire.EventPage, error) {
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	limit = min(limit, MaxLimit)
-	if len(kinds) > 0 {
-		var or []string
-		for _, k := range kinds {
-			if d, ok := strings.CutSuffix(k, ".*"); ok {
-				or = append(or, "kind LIKE ?")
-				args = append(args, d+".%")
-			} else {
-				or = append(or, "kind = ?")
-				args = append(args, k)
-			}
-		}
-		where += " AND (" + strings.Join(or, " OR ") + ")"
-	}
-	args = append(args, from, limit+1)
-	rows, err := s.read.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE "+where+" AND "+cursor+" ORDER BY "+order+" LIMIT ?", args...)
+func (s *Store) page(ctx context.Context, q event.Query) (wire.EventPage, error) {
+	p, err := s.log.Page(ctx, q)
 	if err != nil {
 		return wire.EventPage{}, err
 	}
-	defer rows.Close()
-	p := wire.EventPage{Events: []wire.Event{}, Next: from % math.MaxInt64}
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return p, err
-		}
-		if len(p.Events) == limit {
-			p.More = true
-			break
-		}
-		p.Events = append(p.Events, e)
-		p.Next = e.Seq
-	}
-	if err := rows.Err(); err != nil {
-		return p, err
-	}
-	rows.Close()
-	var h sql.NullInt64
-	err = s.read.QueryRowContext(ctx, "SELECT MAX(seq) FROM events").Scan(&h)
-	p.Head = h.Int64
-	return p, err
+	return wire.EventPage{Events: toWireRows(p.Rows), Next: p.Next, Head: p.Head, More: p.More}, nil
 }
 
 // Between gives the rows of the kinds with at in [since, until), oldest first, at most limit rows.
 func (s *Store) Between(ctx context.Context, kinds []string, since, until time.Time, limit int) ([]wire.Event, error) {
-	if len(kinds) == 0 {
-		return nil, errors.New("kinds is empty")
-	}
-	args := make([]any, 0, len(kinds)+3)
-	for _, k := range kinds {
-		args = append(args, k)
-	}
-	args = append(args, since.UnixMilli(), until.UnixMilli(), limit)
-	q := "SELECT " + columns + " FROM events WHERE kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ") AND at >= ? AND at < ? ORDER BY at, seq LIMIT ?"
-	rows, err := s.read.QueryContext(ctx, q, args...)
+	rows, err := s.log.Between(ctx, kinds, since, until, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []wire.Event{}
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return out, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return toWireRows(rows), nil
 }
 
-type scanner interface{ Scan(...any) error }
-
-func scan(r scanner) (wire.Event, error) {
-	var e wire.Event
-	var at, seen int64
-	var item, parent, project, repo, machine, provider, session, corr, onBehalf, payload sql.NullString
-	var actorType string
-	err := r.Scan(&e.Seq, &e.ID, &at, &seen, &e.Kind, &item, &parent, &project, &repo, &machine, &provider, &session, &corr,
-		&actorType, &e.Actor, &onBehalf, &e.Via, &e.Summary, &payload, &e.Private)
-	e.At, e.SeenAt = time.UnixMilli(at).UTC(), time.UnixMilli(seen).UTC()
-	e.Item, e.ParentItem, e.Project, e.Repo = item.String, parent.String, project.String, repo.String
-	e.Machine, e.Provider, e.Session, e.Corr, e.OnBehalf = machine.String, provider.String, session.String, corr.String, onBehalf.String
-	e.ActorType = wire.ActorType(actorType)
-	if payload.Valid {
-		e.Payload = json.RawMessage(payload.String)
-	}
-	return e, err
+func toWire(r event.Row) wire.Event {
+	return wire.Event{Seq: r.Seq, SeenAt: r.SeenAt, EventDraft: wire.EventDraft{ID: r.ID, At: r.At, Kind: r.Kind, Item: r.Item,
+		ParentItem: r.Parent, Project: r.Project, Repo: r.Repo, Machine: r.Machine, Provider: r.Provider, Session: r.Session,
+		Corr: r.Corr, ActorType: wire.ActorType(r.Actor.Type), Actor: r.Actor.Name, OnBehalf: r.Actor.OnBehalf, Via: r.Actor.Via,
+		Summary: r.Summary, Payload: r.Payload, Private: r.Private, Trace: r.Trace, Cause: r.Cause}}
 }
 
-// Subscribe calls fn with the new rows after each append. fn must not block.
+func toWireRows(rows []event.Row) []wire.Event {
+	out := make([]wire.Event, len(rows))
+	for i, r := range rows {
+		out[i] = toWire(r)
+	}
+	return out
+}
+
+// Subscribe calls fn with the new rows after each commit, also the rows that a module writes. fn must not block.
 func (s *Store) Subscribe(fn func([]wire.Event)) (cancel func()) {
-	s.subMu.Lock()
-	defer s.subMu.Unlock()
-	id := s.nextSub
-	s.nextSub++
-	s.subs[id] = fn
-	return func() {
-		s.subMu.Lock()
-		delete(s.subs, id)
-		s.subMu.Unlock()
-	}
-}
-
-func (s *Store) publish(rows []wire.Event) {
-	s.subMu.Lock()
-	fns := make([]func([]wire.Event), 0, len(s.subs))
-	for _, fn := range s.subs {
-		fns = append(fns, fn)
-	}
-	s.subMu.Unlock()
-	for _, fn := range fns {
-		fn(rows)
-	}
+	return s.log.OnRows(func(rows []event.Row) { fn(toWireRows(rows)) })
 }
 
 func null(s string) any {
@@ -451,11 +321,4 @@ func null(s string) any {
 		return nil
 	}
 	return s
-}
-
-func nullBytes(b []byte) any {
-	if len(b) == 0 {
-		return nil
-	}
-	return string(b)
 }

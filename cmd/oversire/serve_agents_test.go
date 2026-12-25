@@ -14,6 +14,7 @@ import (
 	"github.com/oversire/cli/agentaccount"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/prices"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/store"
@@ -59,11 +60,7 @@ func agentActions(t *testing.T) *action.Book {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { oplog.Close() })
-	rows, err := events.Open(filepath.Join(dir, "events.db"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rows.Close() })
+	rows := eventstest.Open(t, nil)
 	now := time.Now().UTC()
 	if _, err := rows.AppendSpans(context.Background(), []wire.AgentSpan{{ID: "claude:a", Start: now.Add(-time.Minute), End: now,
 		Machine: "mbp", Harness: "claude", Session: "sess-12345678", Kind: wire.SpanMachine, Sub: "test", Name: "go test", Source: wire.SpanTranscript}}); err != nil {

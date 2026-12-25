@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -33,7 +34,7 @@ func TestHintsLiveThroughARestart(t *testing.T) {
 	}
 }
 
-func TestAppendDoesNotWaitForTheStoreLock(t *testing.T) {
+func TestAppendDoesNotWaitForTheStore(t *testing.T) {
 	s := open(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	a := eventlog.New(3)
@@ -45,7 +46,17 @@ func TestAppendDoesNotWaitForTheStoreLock(t *testing.T) {
 		a.Run(ctx)
 		close(stopped)
 	}()
-	s.mu.Lock()
+	// Another transaction holds the writer of core.db.
+	held, release := make(chan struct{}), make(chan struct{})
+	written := make(chan error, 1)
+	go func() {
+		written <- s.core.Tx(context.Background(), func(*store.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
 	done := make(chan struct{})
 	go func() {
 		a.Append(wire.ProviderEvent{ID: "e1", At: t0})
@@ -54,11 +65,14 @@ func TestAppendDoesNotWaitForTheStoreLock(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		s.mu.Unlock()
+		close(release)
 		cancel()
-		t.Fatal("Append waits for the store lock")
+		t.Fatal("Append waits for the store")
 	}
-	s.mu.Unlock()
+	close(release)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 	<-stopped
 	b := eventlog.New(3)

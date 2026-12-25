@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -26,17 +25,12 @@ func openTicking(t *testing.T) *Store {
 	t.Helper()
 	var mu sync.Mutex
 	now := t0.Add(time.Hour)
-	s, err := Open(filepath.Join(t.TempDir(), "events.db"), func() time.Time {
+	return openClock(t, func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
 		now = now.Add(time.Millisecond)
 		return now
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
 }
 
 func lane(sp wire.AgentSpan, session, subagent string) wire.AgentSpan {
@@ -175,11 +169,7 @@ func TestTieManualRefusesBadInput(t *testing.T) {
 		t.Fatalf("a refused tie wrote %d rows", len(page.Events))
 	}
 
-	old, err := Open(filepath.Join(t.TempDir(), "events.db"), func() time.Time { return t0.Add(Keep + time.Hour) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
+	old := openClock(t, func() time.Time { return t0.Add(Keep + time.Hour) })
 	addSpans(t, old, untiedSpan("claude:a", 0, time.Minute))
 	if _, err := old.TieManual(ctx, wire.AgentSpanTieRequest{Item: "OVERSIRE-1", Session: "s1"}, humanWho); !errors.Is(err, ErrBadTie) {
 		t.Fatalf("old session: %v", err)

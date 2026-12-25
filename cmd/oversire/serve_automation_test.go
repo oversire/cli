@@ -21,6 +21,7 @@ import (
 	"github.com/oversire/cli/capture"
 	"github.com/oversire/cli/cleanup"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/launch"
@@ -81,9 +82,7 @@ func TestDaemonAutomationsWithNoApp(t *testing.T) {
 	oplog, err := store.Open(filepath.Join(dir, "store.db"), time.Now)
 	must(err)
 	defer oplog.Close()
-	table, err := events.Open(filepath.Join(dir, "events.db"), time.Now)
-	must(err)
-	defer table.Close()
+	table := eventstest.Open(t, time.Now)
 	writer := capture.NewWriter(table, nil, nil, "mbp", "fritz", quiet)
 	set, err := settings.Open(settings.Options{Path: filepath.Join(dir, "settings.json"), Machine: "mbp", Rows: noRows{}})
 	must(err)
