@@ -123,8 +123,27 @@ export const LOG_STEP = 200
 export const LOG_MAX = 2000
 export type LogFilter = 'all' | 'warn' | 'error'
 
-export function logQuery(level: LogFilter, q: string, limit: number) {
-  return { level: level === 'all' ? undefined : level, q: q || undefined, limit }
+export type LogSource = 'all' | 'daemon' | 'web'
+
+// The daemon has no filter for its own lines only, so the page hides the web lines (inSource).
+export function logQuery(level: LogFilter, source: LogSource, q: string, limit: number) {
+  return {
+    level: level === 'all' ? undefined : level,
+    source: source === 'web' ? source : undefined,
+    q: q || undefined,
+    limit,
+  }
+}
+
+export function inSource(lines: LogLine[], source: LogSource): LogLine[] {
+  return source === 'daemon' ? lines.filter((l) => l.attrs?.source !== 'web') : lines
+}
+
+// A line of a web page also shows its failure, so the user does not open each line.
+export function lineText({ message, attrs }: LogLine): string {
+  if (attrs?.source !== 'web') return message
+  const failure = attrs.status ? [attrs.call, attrs.status] : [attrs.err]
+  return [message, ...failure].filter(Boolean).join(' ')
 }
 
 const attrText = (line: LogLine) =>

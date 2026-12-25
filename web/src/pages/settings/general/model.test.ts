@@ -4,7 +4,10 @@ import type { VendorKind } from '../../../api/wire/app-call'
 import {
   addable,
   alertResult,
+  inSource,
   keyed,
+  type LogSource,
+  lineText,
   logQuery,
   ownerGroups,
   type Pick,
@@ -94,8 +97,27 @@ describe('the repository list', () => {
   })
 })
 
+it.each<[LogSource, string | undefined, string[]]>([
+  ['all', undefined, ['poll', 'web rows is undefined', 'web PUT /v1/items/{key} 500']],
+  ['daemon', undefined, ['poll']],
+  ['web', 'web', ['poll', 'web rows is undefined', 'web PUT /v1/items/{key} 500']], // the daemon filters
+])('shows the lines of the source %s, with the failure of a web page', (source, asked, want) => {
+  const line = { at: '2026-01-01T00:00:00Z', level: 'error' as const }
+  const lines = [
+    { ...line, message: 'poll', attrs: { err: 'not shown' } },
+    { ...line, message: 'web', attrs: { source: 'web', err: 'rows is undefined' } },
+    {
+      ...line,
+      message: 'web',
+      attrs: { source: 'web', err: 'Internal', call: 'PUT /v1/items/{key}', status: '500' },
+    },
+  ]
+  expect(logQuery('all', source, '', 200).source).toBe(asked)
+  expect(inSource(lines, source).map(lineText)).toEqual(want)
+})
+
 it('reads the log with no empty filter, and keys equal lines apart', () => {
-  expect(logQuery('all', '', 200)).toEqual({ level: undefined, q: undefined, limit: 200 })
+  expect(logQuery('all', 'all', '', 200)).toEqual({ level: undefined, q: undefined, limit: 200 })
   const line = { at: '2026-01-01T00:00:00Z', level: 'info' as const, message: 'poll' }
   const [a, b] = keyed([line, line])
   expect(a?.key).not.toBe(b?.key)
