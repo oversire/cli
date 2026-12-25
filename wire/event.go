@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/fleet"
 	"github.com/oversire/cli/internal/settings"
 )
 
@@ -176,8 +177,8 @@ const (
 	KindAutomationRan             = "automation.ran"
 	KindGroomApplied              = "groom.applied"
 	KindGroomUndone               = "groom.undone"
-	KindGroupHomeChanged          = "group.home_changed"
-	KindGroupHomeRecovered        = "group.home_recovered"
+	KindGroupHomeChanged          = fleet.KindGroupHomeChanged
+	KindGroupHomeRecovered        = fleet.KindGroupHomeRecovered
 	KindSweepApplied              = "sweep.applied"
 	KindWorkerStarted             = "worker.started"
 	KindWorkerAnswered            = "worker.answered"
@@ -191,11 +192,11 @@ const (
 	KindConductPaused             = "conduct.paused"
 	KindConductResumed            = "conduct.resumed"
 	KindConductFinished           = "conduct.finished"
-	KindLinkOpened                = "link.opened"
+	KindLinkOpened                = fleet.KindLinkOpened
 	KindAppOpened                 = "app.opened"
-	KindDevicePaired              = "device.paired"
-	KindDeviceRevoked             = "device.revoked"
-	KindDeviceAccessChanged       = "device.access_changed"
+	KindDevicePaired              = fleet.KindDevicePaired
+	KindDeviceRevoked             = fleet.KindDeviceRevoked
+	KindDeviceAccessChanged       = fleet.KindDeviceAccessChanged
 	KindSettingsChanged           = settings.KindSettingsChanged
 	KindProjectSettingsChanged    = settings.KindProjectSettingsChanged
 	KindSessionLimited            = "session.limited"

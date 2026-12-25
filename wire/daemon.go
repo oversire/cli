@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // SessionPhase is the state of a DaemonSession. The same values as AgentSession.Phase in the app.
@@ -333,9 +335,6 @@ type DaemonInfo struct {
 	OS        string         `json:"os,omitempty"` // GOOS
 }
 
-// NoWindowsHome is why a Windows machine does not become the home and runs nothing as home.
-const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS or a Linux machine."
-
 // Values of DaemonInfo.Features. Open set.
 const (
 	FeatureLaunchEnv        = "launch-env"         // LaunchRequest.Env reaches the agent process
@@ -369,24 +368,10 @@ const (
 	FeatureVendorData       = "vendor-data"        // the daemon can read the vendors: GET /v1/vendor-data and reads=daemon
 	FeatureUsageLimit       = "usage-limit"        // the phase limited, DaemonSession.limit, ?schema=3, POST /v1/sessions/{id}/resume and afterLimit
 	FeatureLaunchTabs       = "launch-tabs"        // LaunchRequest.Tab and WorkDir; RunbookStart.Place, Tab and WorkDir
-	FeatureActions          = "actions"            // the /v1/actions routes: the table of actions
+	FeatureActions          = fleet.FeatureActions // the /v1/actions routes: the table of actions
 	FeatureTickets          = "tickets"            // the built-in ticket store, and the /v1/tickets routes that move it
 )
 
-// StateOwner is the answer of GET /v1/state-owner: who has the state of the automatic work.
-type StateOwner struct {
-	Owner string `json:"owner"`
-	Text  string `json:"text,omitempty"`
-}
-
-// Values of StateOwner.Owner.
-const (
-	OwnerDaemon = "daemon"
-	OwnerApp    = "app"
-	OwnerNone   = "none"
-)
-
-// ResumeRequest is the body of POST /v1/sessions/{id}/resume. At absent: now.
 type ResumeRequest struct {
 	At *time.Time `json:"at,omitempty"`
 }
@@ -450,107 +435,6 @@ type DaemonListen struct {
 	Loopback  string `json:"loopback"`
 	Tailscale string `json:"tailscale,omitempty"`
 	Web       string `json:"web,omitempty"` // the base of the /go/ links
-}
-
-// DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon,
-// DeviceCLI an oversire CLI with no daemon on its machine, DeviceWeb a paired browser.
-type DeviceKind string
-
-const (
-	DeviceDaemon DeviceKind = "daemon"
-	DeviceApp    DeviceKind = "app"
-	DeviceCLI    DeviceKind = "cli"
-	DeviceWeb    DeviceKind = "web"
-)
-
-// GroupMember is one machine (daemon) of the group.
-type GroupMember struct {
-	Machine  string     `json:"machine"`
-	Host     string     `json:"host"`
-	Addrs    []string   `json:"addrs"`
-	Port     int        `json:"port"`
-	Roles    []string   `json:"roles"`
-	JoinedAt time.Time  `json:"joinedAt"`
-	LastSeen *time.Time `json:"lastSeen,omitempty"`
-	Version  string     `json:"version,omitempty"` // the CLI version; each member writes its own entry
-}
-
-// GroupDevice is one credential holder: a daemon, an app or a CLI.
-type GroupDevice struct {
-	DeviceID string     `json:"deviceId"`
-	Name     string     `json:"name"`
-	Kind     DeviceKind `json:"kind"`
-	Machine  string     `json:"machine"`
-	IssuedBy string     `json:"issuedBy"`
-	IssuedAt time.Time  `json:"issuedAt"`
-	LastSeen *time.Time `json:"lastSeen,omitempty"` // the last call of the device to this daemon
-}
-
-type RemovedMember struct {
-	Machine string    `json:"machine"`
-	At      time.Time `json:"at"`
-}
-
-// GroupCloud is the cloud hub of a group.
-type GroupCloud struct {
-	Hub     string `json:"hub"`
-	Account string `json:"account"`
-}
-
-// Group is the "My machines" group. It never holds the secret. Only a JoinResult holds it.
-type Group struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Home    string          `json:"home"`
-	Version int             `json:"version"`
-	Members []GroupMember   `json:"members"`
-	Devices []GroupDevice   `json:"devices"`
-	Revoked []string        `json:"revoked"`
-	Removed []RemovedMember `json:"removed"`
-	Cloud   *GroupCloud     `json:"cloud,omitempty"`
-	// HomeEpoch increases at each change of the home. A merge takes home and homeEpoch from the side with the higher
-	// homeEpoch, so an old home that comes back does not set its stale home again. Absent means 0.
-	HomeEpoch int `json:"homeEpoch,omitempty"`
-}
-
-// GroupInvite is a join code that a member made.
-type GroupInvite struct {
-	Code      string    `json:"code"`
-	Via       string    `json:"via"`
-	ExpiresAt time.Time `json:"expiresAt"`
-}
-
-// JoinRequest is the body of POST /v1/group/join and POST /v1/group/requests.
-// Code is empty for a request that waits for approval.
-type JoinRequest struct {
-	Code    string     `json:"code,omitempty"`
-	Machine string     `json:"machine"`
-	Host    string     `json:"host"`
-	Addrs   []string   `json:"addrs,omitempty"`
-	Port    int        `json:"port,omitempty"`
-	Roles   []string   `json:"roles,omitempty"`
-	Kind    DeviceKind `json:"kind"`
-	Nonce   string     `json:"nonce"`
-}
-
-// JoinPending is a join request that waits for approval. Both sides show Confirm.
-type JoinPending struct {
-	Request   string    `json:"request"`
-	Confirm   string    `json:"confirm"`
-	ExpiresAt time.Time `json:"expiresAt"`
-}
-
-// DeviceCredential holds a token that is opaque to clients.
-type DeviceCredential struct {
-	DeviceID string `json:"deviceId"`
-	Token    string `json:"token"`
-}
-
-// JoinResult is an accepted join. Only a result for DeviceDaemon holds Secret (base64 of 32 bytes).
-type JoinResult struct {
-	Group      Group            `json:"group"`
-	Secret     string           `json:"secret,omitempty"`
-	Credential DeviceCredential `json:"credential"`
 }
 
 // QuestionVia has the same values as SessionQuestion.Via in the app.
@@ -743,33 +627,4 @@ type SessionAskReply struct {
 	ScreenTail  string     `json:"screenTail,omitempty"`
 	Error       string     `json:"error,omitempty"`
 	Message     string     `json:"message,omitempty"`
-}
-
-// LeaseRequest is the body of POST /v1/leases/{name} on the home daemon.
-type LeaseRequest struct {
-	Holder     string `json:"holder"` // the store device id of the app
-	HolderName string `json:"holderName"`
-	TTLSeconds int    `json:"ttlSeconds"`
-	Take       bool   `json:"take,omitempty"` // Ignored by the route. Apps before OVERSIRE-1019 send it.
-	// Reads is the query value reads: the strict decode of an old daemon refuses a new body field.
-	Reads string `json:"-"`
-}
-
-// ReadsDaemon is the Reads of an app that takes the vendor data from the daemon.
-const ReadsDaemon = "daemon"
-
-// Limits of LeaseRequest.TTLSeconds.
-const (
-	LeaseMinTTL = 30
-	LeaseMaxTTL = 600
-)
-
-// Lease is one named lease: one holder until Until. Epoch increases at each new holder.
-type Lease struct {
-	Name       string    `json:"name"`
-	Holder     string    `json:"holder"`
-	HolderName string    `json:"holderName"`
-	Epoch      int       `json:"epoch"`
-	Until      time.Time `json:"until"`
-	Reads      string    `json:"reads,omitempty"` // ReadsDaemon or empty
 }
