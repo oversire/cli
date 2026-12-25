@@ -76,7 +76,7 @@ The Merge dialog shows the merge mode of each repository:
 | Rebase | The base moved, and `git merge-tree` finds no conflict. The daemon rebases the branch, then fast-forwards. |
 | Conflict | The rebase has conflicts. **Fix the conflict** sends the conflict files to the session. The agent rebases and runs `oversire review ready` again. |
 
-The merge is all or none: when one repository fails, the daemon merges none. The repositories merge in the order of `review.order` in the daemon config, for example `["agent-binder", "cli", "oversire", "cloud"]`. A repository that is not in the list merges after them, in alphabetic order. **Remove the worktree group** removes the worktrees and the links of `.wt/<KEY>/` after the merge. A file that is not a link, for example `.wt/<KEY>/.claude/`, keeps the folder: the merge is done, and OverSire tells you that the group stays. After a merge from the web UI, OverSire sets the item to Done. The daemon never pushes: the base branch shows under "Merged and not pushed".
+The merge is all or none: when one repository fails, the daemon merges none. The repositories merge in the order of `review.order` in the daemon config, for example `["cli", "oversire", "cloud"]`. A repository that is not in the list merges after them, in alphabetic order. **Remove the worktree group** removes the worktrees and the links of `.wt/<KEY>/` after the merge. A file that is not a link, for example `.wt/<KEY>/.claude/`, keeps the folder: the merge is done, and OverSire tells you that the group stays. After a merge from the web UI, OverSire sets the item to Done. The daemon never pushes: the base branch shows under "Merged and not pushed".
 
 ### Merge from the CLI
 
