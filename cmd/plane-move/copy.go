@@ -130,7 +130,7 @@ func (c *Copy) Run(ctx context.Context) error {
 	}
 
 	for _, name := range copiedDatabases {
-		if err := c.database(ctx, filepath.Join(from.data, name), filepath.Join(data, name)); err != nil {
+		if err := snapshotDatabase(ctx, filepath.Join(from.data, name), filepath.Join(data, name)); err != nil {
 			return fmt.Errorf("copy %s: %w", name, err)
 		}
 	}
@@ -178,8 +178,8 @@ Do not start it without the sandbox: the daemon reads the paths of your reposito
 	return err
 }
 
-// database makes a consistent copy of a database that a daemon can write now.
-func (c *Copy) database(ctx context.Context, from, to string) (err error) {
+// snapshotDatabase makes a consistent copy of a database that a daemon can write now. No database gives no copy.
+func snapshotDatabase(ctx context.Context, from, to string) (err error) {
 	if _, err := os.Stat(from); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

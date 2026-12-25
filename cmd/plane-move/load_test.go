@@ -680,7 +680,20 @@ func TestRewriteReferences(t *testing.T) {
 	home := testHome(t)
 	writeReferences(t, home)
 	before := records(t, home)
-	report := fullPulls(t).mustLoad(home, "FRITZ")
+	f := fullPulls(t)
+	withStore(t, home, func(*ticketData) { // as a daemon that runs
+		var out strings.Builder
+		if err := (&Load{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home, Out: &out}).Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(out.String(), "No open order.") {
+			t.Errorf("check = %q", out.String())
+		}
+	})
+	if !reflect.DeepEqual(records(t, home), before) {
+		t.Errorf("the check changed the records")
+	}
+	report := f.mustLoad(home, "FRITZ")
 	after := records(t, home)
 
 	key, newKey := "acme/"+pidF, "home/"+pidF
@@ -881,14 +894,28 @@ func TestRefsUnknownPlace(t *testing.T) {
 			writeFile(t, filepath.Join(home, "settings.json"),
 				`{"v":1,"sections":{"linking":{"value":{"boards":["acme/`+pidF+`"]}}}}`)
 		}, "settings"},
+		"an open order": {func(t *testing.T, home string) {
+			order := obj{"state": "queued", "item": itemRefOf(fritz, fid(1), "FRITZ-1")}
+			withRecords(t, home, func(log *homestore.OpLog) {
+				_, err := log.Apply([]wire.StoreOp{{Schema: wire.StoreSchema, Collection: "work-orders", ID: "o1",
+					Op: wire.StorePut, Record: []byte(marshal(t, order)), HLC: "000000000000001-000000-mbp", Device: "mbp"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+		}, "the work order o1 is not done"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := testHome(t)
 			tc.place(t, home)
 			before := records(t, home)
-			_, err := fullPulls(t).load(home, "FRITZ")
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v", err)
+			f := fullPulls(t)
+			check := (&Load{Projects: []string{"FRITZ"}, Dir: f.dir, Home: home, Out: io.Discard}).Check(context.Background())
+			_, err := f.load(home, "FRITZ")
+			for _, got := range []error{check, err} {
+				if got == nil || !strings.Contains(got.Error(), tc.want) {
+					t.Fatalf("err = %v", got)
+				}
 			}
 			if items := rows(t, home, "items"); len(items) != 0 || !reflect.DeepEqual(records(t, home), before) {
 				t.Errorf("the load changed the home: %v", items)

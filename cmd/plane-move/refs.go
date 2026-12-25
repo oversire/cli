@@ -479,6 +479,15 @@ func (r *rewriter) holdsDocument(name string, data []byte) bool {
 	})
 }
 
+// unknown is the error for the places with the old account that the load does not rewrite.
+func (p plan) unknown(workspace string) error {
+	if len(p.left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d places name a moved project with the account %s, and the load does not know them:\n  %s",
+		len(p.left), workspace, strings.Join(p.left, "\n  "))
+}
+
 // apply writes the rewrite.
 func (p plan) apply(ctx context.Context) error {
 	for _, write := range p.writes {

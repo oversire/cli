@@ -28,6 +28,7 @@ const (
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
   plane-move copy --to HOME [--oversire PATH]
+  plane-move check --project P[,P…] --dir D --data HOME
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
   plane-move compare --project P[,P…] --dir D --data HOME [--json]
   plane-move refs --data HOME
@@ -61,8 +62,8 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 			return errors.New(usage)
 		}
 		return (&Copy{To: *to, Oversire: *oversire, Lookup: exec.LookPath, Out: out}).Run(ctx)
-	case "load":
-		return load(ctx, args[1:], in, out)
+	case "check", "load":
+		return load(ctx, args[0], args[1:], in, out)
 	case "compare":
 		return compare(ctx, args[1:], out)
 	case "refs":
@@ -117,12 +118,13 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 	return pull.Run(ctx)
 }
 
-func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+// load runs load, and check with the same flags.
+func load(ctx context.Context, command string, args []string, in io.Reader, out io.Writer) error {
 	l := &Load{In: in, Out: out}
 	if f, ok := in.(*os.File); ok {
 		l.Terminal = term.IsTerminal(int(f.Fd()))
 	}
-	flags := flag.NewFlagSet("plane-move load", flag.ContinueOnError)
+	flags := flag.NewFlagSet("plane-move "+command, flag.ContinueOnError)
 	projectsVar(flags, &l.Projects)
 	flags.StringVar(&l.Dir, "dir", "", "the folder of the pulls")
 	flags.StringVar(&l.Home, "data", "", "the folder of the daemon home")
@@ -133,6 +135,9 @@ func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error
 	}
 	if flags.NArg() > 0 || len(l.Projects) == 0 || l.Dir == "" || l.Home == "" {
 		return errors.New(usage)
+	}
+	if command == "check" {
+		return l.Check(ctx)
 	}
 	report, err := l.Run(ctx)
 	if err != nil {

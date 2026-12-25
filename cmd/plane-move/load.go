@@ -366,9 +366,8 @@ func (l *Load) Run(ctx context.Context) (report Report, err error) {
 	if err != nil {
 		return report, err
 	}
-	if len(places.left) > 0 {
-		return report, fmt.Errorf("%d places name a moved project with the account %s, and the load does not know them:\n  %s",
-			len(places.left), workspace, strings.Join(places.left, "\n  "))
+	if err := places.unknown(workspace); err != nil {
+		return report, err
 	}
 
 	if err := c.convert(); err != nil {
@@ -392,6 +391,60 @@ func (l *Load) Run(ctx context.Context) (report Report, err error) {
 		report.Projects = append(report.Projects, countProject(all, p))
 	}
 	return report, nil
+}
+
+// Check gives an error for what would stop the load: an open order, or a place with the old account that the load
+// does not know. It writes nothing and reads a copy of the records, so the daemon can run.
+func (l *Load) Check(ctx context.Context) (err error) {
+	home, err := openHome(l.Home)
+	if err != nil {
+		return err
+	}
+	raw, workspace, err := l.read()
+	if err != nil {
+		return err
+	}
+	moved := movedItems{workspace: workspace, web: home.web(), keys: map[string]string{}, ids: map[string]string{}}
+	var ids []string
+	for _, p := range raw {
+		ids = append(ids, p.id)
+		for id, item := range p.items {
+			moved.add(id, p.identifier+"-"+strconv.Itoa(item.Sequence))
+		}
+	}
+	dir, err := os.MkdirTemp("", "plane-move-check-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	var records *homestore.OpLog
+	snapshot := filepath.Join(dir, "store.db")
+	if err := snapshotDatabase(ctx, filepath.Join(home.data, "store.db"), snapshot); err != nil {
+		return err
+	}
+	if _, err := os.Stat(snapshot); err == nil {
+		if records, err = homestore.Open(snapshot, time.Now); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, records.Close()) }()
+	}
+	rewrite := newRewriter(moved, ids)
+	if err := openOrders(records, rewrite); err != nil {
+		return err
+	}
+	others, err := l.otherProjects(ids)
+	if err != nil {
+		return err
+	}
+	places, err := references{home: home, records: records, drop: true}.plan(rewrite, others)
+	if err != nil {
+		return err
+	}
+	if err := places.unknown(workspace); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(l.Out, "No open order. The load knows each of the %d places that it rewrites.\n", len(places.places))
+	return err
 }
 
 // read reads the pulls of the projects. All must be complete and of one workspace.
