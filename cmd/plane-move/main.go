@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/term"
 
@@ -30,6 +31,7 @@ const (
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
   plane-move compare --project P[,P…] --dir D --data HOME [--json]
   plane-move refs --data HOME
+  plane-move changes --project P --since T --data HOME
 HOME is the folder of a daemon home. The Plane token of pull comes from PLANE_API_TOKEN.`
 )
 
@@ -73,6 +75,8 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 			return errors.New(usage)
 		}
 		return (&Refs{Home: *data, Out: out}).Run(ctx)
+	case "changes":
+		return changes(ctx, args[1:], out)
 	case "pull":
 	default:
 		return errors.New(usage)
@@ -135,6 +139,28 @@ func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error
 		return err
 	}
 	return report.print(out)
+}
+
+func changes(ctx context.Context, args []string, out io.Writer) error {
+	c := &Changes{Out: out}
+	flags := flag.NewFlagSet("plane-move changes", flag.ContinueOnError)
+	flags.StringVar(&c.Project, "project", "", "the identifier of the project")
+	flags.Func("since", "the time of the cut over, for example 2026-01-02T15:04:05Z or 2026-01-02", func(v string) error {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			t, err = time.ParseInLocation(time.DateOnly, v, time.Local)
+		}
+		c.Since = t
+		return err
+	})
+	flags.StringVar(&c.Home, "data", "", "the folder of the daemon home")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 || !idRE.MatchString(c.Project) || c.Since.IsZero() || c.Home == "" {
+		return errors.New(usage)
+	}
+	return c.Run(ctx)
 }
 
 // projectsVar is the --project flag of load and compare.
