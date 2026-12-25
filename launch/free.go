@@ -57,7 +57,7 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 		return none, err
 	}
 	key, set := p.Summary.Identifier, d.o.Settings.Now()
-	folder := savedRoot(set, p.ProjectSnapshot)
+	folder := SavedRoot(set, p.ProjectSnapshot)
 	if folder == "" {
 		return none, action.NotAllowed("Set the folder of %s in the project settings.", key)
 	}

@@ -80,8 +80,13 @@ Frames are hints. The daemon drops a frame when a client is slow. Read the data 
 | `artifact` | artifact changed | artifacts |
 | `group`, `lease` | machines or lease changed | machines |
 | `joinRequest`, `joinResult` | pairing (loopback clients only) | join requests |
+| `notice`, `noticeRemoved` | a notice for this client, or its end | `shell/notices.ts` shows it |
+| `openRoute` | a link for this client | `shell/notices.ts` moves the page |
+| `statusLight` | the status light changed | no page uses it |
 
-`appCall`, `memberCall`, `openRoute` and `ci` go to apps and daemons. A page does not use them.
+`appCall`, `memberCall` and `ci` go to apps and daemons. A page does not use them.
+
+`live.send` sends the `client` message. The daemon sends `notice` and `openRoute` to one client that sent it.
 
 `src/api/resource.ts` [1192]: the only model for data that stays live.
 
@@ -203,6 +208,8 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `ask(o)` | `{title, body, yes, risk?}` gives `Promise<boolean>` |
 | `toast(o)` | `{title, body?, state?, actions?: {label, run}[]}`; 3 at most |
 | `announce(text)` | polite live region |
+
+`OpenIn` [1203]: `target: {key | session | artifact | logs, file?}`. It shows "Show in Finder" and "Open in Terminal" when `session.local` is true.
 
 [1194] parts:
 

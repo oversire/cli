@@ -636,7 +636,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire review submit <KEY> --verdict approve\|changes [--kind code\|plan] [--body-file F\|-] [--post-to-tracker] [--machine M]` | Send the pending comments as one round (`changes`), or approve. `--body-file` is the summary of the round. A daemon of the group refuses it: only an app or the home changes a review. After the round, the home writes the comment of `--post-to-tracker` to the item, and sets an approved plan to todo. |
 | `oversire review fix <KEY> [--machine M]` | Send the merge conflicts of a code review to its session, as the Fix button does. |
 | `oversire review unapprove <KEY> [--machine M]` | Withdraw the approval of a code review. The round stays. Exit 1: no approval, or the review is merged. |
-| `oversire open <KEY\|route> [--on <machine>] [--json] [--harness H --session ID]` | Open a page in the OverSire app where the user is: the Mac with the latest input, or the app of `--on`. The argument is a key, a route (`item/KEY/changes#SUB-KEY`), an `oversire://` link or a `/go/` link. See "Links". |
+| `oversire open <KEY\|route> [--on <machine>] [--json] [--harness H --session ID]` | Open a page where the user is (a shim, an app or a page with the latest input), on the machine of `--on`, or else in the browser of this machine. The argument is a key, a route (`item/KEY/changes#SUB-KEY`), an `oversire://` link or a `/go/` link. See "Links". |
 | `oversire worker start <KEY> (--harness H \| --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]` | Start the worker session of an item on the `oversire` runtime, in place in the folder `--dir` (default `<workspace root>/.wt/<key>`), with the start key `work:<KEY>`. The prompt is the plan file and the worker contract. `--agent` is an agent of the daemon: it gives the CLI, the model, the effort and the account. `--session` is the session id of the overseer (default `$CLAUDE_CODE_SESSION_ID`, else `$CODEX_THREAD_ID`, else `$OPENCODE_SESSION_ID`). A second start for a live worker only sets the new overseer. With `--run`, the item is a ticket of a conductor run in the state `starting`: the folder defaults to the group of the run, the plan to `<Files>/prompts/<KEY>.md` and the agent to the agent of the run; the run then learns the session. With `--machine M` for another machine of the group, the worker runs there (see "Workers on another machine"): `--root PATH` names the workspace root on M, the default is the root of the run, and `--dir` is a usage error. Exit 1: the run does not list the machine. Exit 4: the pace of the account holds the start; the output says until when. See "Workers". |
 | `oversire worker send <id or KEY> "<text>"` | Give a text to the worker. The turn has the origin `overseer`. |
 | `oversire worker answer <id or KEY> --permission P --allow\|--deny` or `--question Q "<text>"` | Answer the open permission or question of the worker. The text goes in the first item of the question as free text. |
@@ -666,6 +666,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session refresh KEY... \| --all` | Read the sessions again with AI and write their status (`status.refresh`), also while a session works. The daemon also does this at each turn end, after your decision, and after `agents.quietMinutes` with the same screen (`aiJobs.agentChecks`). |
 | `oversire needs ls [--json]` | List what waits for you: questions, gates, sessions, results, failed runs, reviews and mentions, one row for each item, the most urgent first (`GET /v1/needs`). The home daemon runs it. |
 | `oversire needs snooze ID [--hours N]` | Hide one row of `needs ls` for one day, or for N hours. A new event shows again (`POST /v1/needs/snooze`). |
+| `oversire notice ls\|press ID BUTTON [--text T]\|test` | The open notices of the home, a press of one button (a person only), and a test notice. See "Notices". |
+| `oversire light [--json]` | The status light of the menu bar (`GET /v1/status-light`). |
+| `oversire popover [--tab now\|runs\|work\|limits] [--json]` | The rows of the menu bar popover (`GET /v1/popover`). `notice press ROW BUTTON` presses the button of a row. |
+| `oversire open-in finder\|terminal (KEY\|--session ID\|--artifact ID\|--logs) [--file F]` | Show a folder of this machine in the file manager or a terminal (`POST /v1/open-in`, loopback only). |
 | `oversire item catch-up KEY [--recap] [--json]` | Show where the item and its sub-items stand, from the event rows: the Now line, the sub-items, the pending points, what is new since your last look, your last words and decisions, and the status of the session (`GET /v1/items/{key}/catch-up`). `--recap` asks the AI for a short text of the new rows first (`POST /v1/items/{key}/catch-up/recap`). |
 | `oversire item confirm KEY ID` | Confirm one choice that an agent made alone (`POST /v1/items/{key}/catch-up/confirm`). Only a person runs it. |
 | `oversire item seen KEY` | Set your last look at the item, and write the row `item.viewed` (`POST /v1/items/{key}/seen`). Only a person runs it. |
@@ -1826,15 +1830,28 @@ A project has the review mode `local` or `pr` (OVERSIRE-615). In PR mode the tea
 
 ### Links
 
-A link opens a page of the app on the Mac of the click (OVERSIRE-593). Terminals such as Orca make links only of `http` and `https` text, so the daemon serves a web link for each app route. The bodies are in `contract/schema/link.json`. The feature is `links` in `GET /v1/whoami`, and `listen.web` is the base of the web links: the tailnet DNS name of the daemon, else its host name, else `127.0.0.1`.
+A web link opens a page of the web app in the browser of the click (OVERSIRE-593, OVERSIRE-1323). Terminals such as Orca make links only of `http` and `https` text, so the daemon serves a web link for each app route. The bodies are in `contract/schema/link.json`. The feature is `links` in `GET /v1/whoami`, and `listen.web` is the base of the web links: the tailnet DNS name of the daemon, else its host name, else `127.0.0.1`.
 
 | Route | Access | What it does |
 | --- | --- | --- |
-| `GET /go/{route}[?focus=KEY]` | public | Finds the app and sends it the frame `openRoute` on its WebSocket. Gives a small HTML page. The route must start with a route head of the contract. A tailnet click goes to the app of the Mac of the click (by address, else by tailnet peer name). A click on loopback, from this machine or from an unknown address goes to the app with the latest input. A reload in 3 s gives the same page with no second push. The daemon sends at most 30 pushes each minute. `HEAD` and a prefetch give the page with no push. |
+| `GET /go/{route}[?focus=KEY]` | public | Answers 302 to `/ui/{route}`. A member redirects to the home. A browser on the home itself goes to `http://127.0.0.1:<port>/ui/...`, where it needs no pairing. The route must start with a route head of the contract. `HEAD` and a prefetch write no row, and the daemon writes at most 30 rows each minute. |
 | `POST /v1/presence` | app | Body `AppPresence` `{idle}`: the seconds since the last user input on the Mac of the app. The daemon keeps it in memory. A daemon credential gets 403. |
-| `POST /v1/open` | loopback | Body `OpenRequest` `{path, focus?, on?, agent?}`. Answers `OpenResult` `{id, machine, how, idle?, group?}`. An unknown `on` gives 404, an app that sends no presence 409, no app 503. |
+| `POST /v1/open` | loopback | Body `OpenRequest` `{path, focus?, on?, agent?}`. Sends the frame `openRoute` to one client that opens links: a shim or an app before a page, then the latest input. `on` takes a client of that machine. Answers `OpenResult` `{id, machine, how, idle?, group?}`. An unknown `on` gives 404, an app that sends no presence 409, no client 503. |
 
-Each open writes the row `link.opened`. `oversire open`, `oversire review ready` and `oversire item create` print the links: in a terminal, an OSC 8 link "Open in OverSire", else `App link: oversire://…`. Then `Web link: <listen.web>/go/<route>` when the daemon has the feature.
+Each open writes the row `link.opened`. When no client takes the page and there is no `--on`, `oversire open` opens the browser of its own machine. `oversire open`, `oversire review ready` and `oversire item create` print the links: in a terminal, an OSC 8 link "Open in OverSire", else `App link: oversire://…`. Then `Web link: <listen.web>/go/<route>` when the daemon has the feature.
+
+### Notices
+
+The home daemon makes each notice from the rows of `needs` and from the events (OVERSIRE-1323). The bodies are in `contract/schema/notice.json`, `status-light.json` and `popover.json`. A client of `/v1/connect` sends `{"type":"client","notices":true,"links":true,"idle":<seconds>}` at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the latest input. A new client gets the notices that are younger than 10 minutes and that no client got. The frames are `notice`, `noticeRemoved` and `statusLight`. Only the daemon makes the buttons: the text of an agent or a vendor gives no label, method or path. The settings are `oversire settings show|set notices`.
+
+| Route | Access | What it does |
+| --- | --- | --- |
+| `GET /v1/notices` | member | The open notices, with the buttons for this caller. |
+| `POST /v1/notices/{id}/press` | member | Body `{button, text?}`. Runs one button as a person. It refuses an agent (403). A closed notice gives 409. |
+| `POST /v1/notices/test` | member | Makes a test notice. |
+| `GET /v1/status-light` | member | The status light. |
+| `GET /v1/popover` | member | The tabs and rows of the menu bar popover. |
+| `POST /v1/handoff`, `GET /v1/handoff/{id}` | member | Internal. Holds a text for 10 minutes, for one read. No log and no event has the text. |
 
 ### Session stream
 

@@ -15,7 +15,7 @@ const settingsUsage = `  oversire settings show [SECTION] [--json]
   oversire settings patch SECTION --file F|- [--json]    replace one section
 `
 
-const settingsHelp = `The sections: repos, ci, projects, linking, agents, aiJobs, sessions, engine.
+const settingsHelp = `The sections: repos, ci, projects, linking, agents, aiJobs, sessions, engine, notices.
 A KEY is a path in the section, for example ci.approve. A VALUE is JSON when it parses as JSON, else text. null removes the key.
 patch reads the section first, then replaces it. It refuses when the section changed in between.`
 

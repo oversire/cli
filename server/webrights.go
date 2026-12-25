@@ -23,10 +23,12 @@ var (
 		"POST /v1/questions/{id}/answer", "POST /v1/questions/{id}/hold",
 		"POST /v1/runner-sessions/{id}/answer", "POST /v1/runner-sessions/{id}/permission",
 		"question.answer",
+		// press checks that the button answers a question.
+		"POST /v1/notices/{id}/press",
 	}
 	// The reads that need full access: they start an AI job, run a program with the secrets of an account,
-	// or read the vendors again.
-	webFullReads = []string{"ci.explain", "run.explain", "account.check", "ci.refresh", "app.refresh"}
+	// read the vendors again, or give the clipboard of the user.
+	webFullReads = []string{"ci.explain", "run.explain", "account.check", "ci.refresh", "app.refresh", "GET /v1/handoff/{id}"}
 	// The host-only routes that a paired browser with full access calls. A browser on loopback calls them all.
 	webHostRoutes = []string{"POST /v1/vendor-data/refresh", "DELETE /v1/group/devices/{id}", "PUT /v1/web/devices/{id}"}
 )

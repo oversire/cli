@@ -94,6 +94,9 @@ type Server struct {
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
 
+	lastClient uint64 // the id of the newest client
+	onScreen   []func(Screen)
+
 	held       map[*websocket.Conn]Caller // the sockets of Hold
 	drops      uint64                     // Drop and DropBrowsers calls
 	dropped    map[string]uint64          // device id: the drops value of its last Drop
@@ -526,12 +529,17 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			WriteError(w, http.StatusForbidden, "host not allowed")
 		case writes(r.Method) && !takesBody(r, images) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
-		case browserFetch(r.Header.Get("Sec-Fetch-Site")):
+		case browserFetch(r.Header.Get("Sec-Fetch-Site")) && !opensLink(r):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		default:
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// opensLink tells that a person opens a /go/ link: the only page of another site that the daemon takes.
+func opensLink(r *http.Request) bool {
+	return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/go/") && r.Header.Get("Sec-Fetch-Mode") == "navigate"
 }
 
 // takesImages tells if the route of a pattern takes a picture as its body.
@@ -557,7 +565,9 @@ func writes(method string) bool {
 func (s *Server) onLoopback(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		c := Caller{Loopback: true}
-		if isAPI(req) && fromBrowser(req, false) {
+		if person, ok := req.Context().Value(personKey{}).(Caller); ok {
+			c = person
+		} else if isAPI(req) && fromBrowser(req, false) {
 			c.Kind, c.Access = string(wire.DeviceWeb), wire.WebFull
 			if !webAllows(w, req, c, route) {
 				return
@@ -767,6 +777,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(CloseRevoked, "device revoked")
 		return
 	}
+	s.lastClient++
+	c.id = s.lastClient
 	s.clients[c] = struct{}{}
 	close(s.joined)
 	s.joined = make(chan struct{})
@@ -785,8 +797,12 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		if typ == websocket.MessageText && string(data) == "ping" {
+		switch {
+		case typ != websocket.MessageText:
+		case string(data) == "ping":
 			c.send([]byte("pong"))
+		default:
+			s.clientState(c, data)
 		}
 	}
 }
@@ -796,6 +812,8 @@ type client struct {
 	conn   *websocket.Conn
 	caller Caller
 	out    chan []byte
+	id     uint64
+	screen *Screen // nil until the client sends its state
 }
 
 // send drops the frame when the buffer is full: a poke in the buffer already tells the client to read.

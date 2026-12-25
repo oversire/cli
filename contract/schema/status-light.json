@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/status-light.json",
+  "title": "OverSire status light",
+  "description": "The light of the menu bar: GET /v1/status-light and the frame statusLight (OVERSIRE-1323).",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "StatusLight": {
+      "type": "object",
+      "properties": {
+        "state": { "enum": ["none", "running", "failed", "passing"] },
+        "badge": { "enum": ["none", "hourglass", "cross", "check"] },
+        "pulse": { "type": "boolean" },
+        "dot": { "description": "Something waits for the user.", "type": "boolean" },
+        "problem": { "type": "boolean" },
+        "verifyWait": { "description": "A test run waits more than 2 minutes.", "type": "boolean" },
+        "limit": { "enum": ["", "high", "reached"] },
+        "shots": { "description": "The pictures of the snap basket. 0 shows nothing.", "type": "integer", "minimum": 0 },
+        "label": { "description": "The tooltip after \"OverSire, \".", "type": "string" }
+      },
+      "required": ["state", "badge", "pulse", "dot", "problem", "verifyWait", "limit", "shots", "label"],
+      "additionalProperties": false
+    },
+    "StatusLightFrame": {
+      "type": "object",
+      "properties": { "type": { "const": "statusLight" }, "light": { "$ref": "#/$defs/StatusLight" } },
+      "required": ["type", "light"],
+      "additionalProperties": false
+    }
+  }
+}

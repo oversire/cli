@@ -1,14 +1,13 @@
 package link
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +20,7 @@ import (
 type fakeSockets struct {
 	mu      sync.Mutex
 	callers []server.Caller
+	screens []server.Screen
 	own     []netip.Addr
 	sent    []sentFrame
 }
@@ -43,6 +43,20 @@ func (f *fakeSockets) DeliverTo(match func(server.Caller) bool, msg any) int {
 	return n
 }
 
+func (f *fakeSockets) Screens() []server.Screen { return f.screens }
+
+func (f *fakeSockets) SendScreen(id uint64, msg any) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.screens {
+		if s.ID == id {
+			f.sent = append(f.sent, sentFrame{s.Caller, msg.(wire.OpenRouteFrame)})
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeSockets) HasCaller(match func(server.Caller) bool) bool {
 	for _, c := range f.callers {
 		if match(c) {
@@ -56,16 +70,6 @@ func (f *fakeSockets) IsOwnAddr(a netip.Addr) bool {
 	return a.IsLoopback() || len(f.own) > 0 && f.own[0] == a
 }
 
-type fakePeers struct {
-	peers []server.Peer
-	calls int
-}
-
-func (f *fakePeers) Peers(context.Context) ([]server.Peer, error) {
-	f.calls++
-	return f.peers, nil
-}
-
 type fakeGroup struct{ g wire.Group }
 
 func (f fakeGroup) Snapshot() (wire.Group, bool) { return f.g, true }
@@ -77,8 +81,7 @@ func (f *fakeEvents) AddFor(_ wire.DaemonSession, d wire.EventDraft) { f.rows = 
 
 var (
 	mbaV4  = netip.MustParseAddr("100.70.1.2")
-	mbaV6  = netip.MustParseAddr("fd7a:115c:a1e0::2")
-	miniV4 = netip.MustParseAddr("100.70.1.9")
+	ownV4  = netip.MustParseAddr("100.97.81.23")
 	mbaApp = server.Caller{DeviceID: "D-mba", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba", Addr: mbaV4}
 	mbpApp = server.Caller{Loopback: true}
 )
@@ -88,7 +91,6 @@ type rig struct {
 	s      *fakeSockets
 	book   *Book
 	events *fakeEvents
-	peers  *fakePeers
 	now    time.Time
 }
 
@@ -96,19 +98,15 @@ type rig struct {
 func newRig(callers ...server.Caller) *rig {
 	r := &rig{now: time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return r.now }
-	r.s = &fakeSockets{callers: callers, own: []netip.Addr{netip.MustParseAddr("100.97.81.23")}}
+	r.s = &fakeSockets{callers: callers, own: []netip.Addr{ownV4}}
 	r.book = NewBook(clock)
 	r.events = &fakeEvents{}
-	r.peers = &fakePeers{peers: []server.Peer{
-		{Name: "mba", Addrs: []netip.Addr{mbaV4, mbaV6}},
-		{Name: "mini", Addrs: []netip.Addr{miniV4}},
-	}}
 	g := wire.Group{Name: "My machines", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mini"}},
 		Devices: []wire.GroupDevice{
 			{DeviceID: "D-mba", Kind: wire.DeviceApp, Machine: "mba"},
 			{DeviceID: "D-mini", Kind: wire.DeviceApp, Machine: "mini"},
 		}}
-	r.o = NewOpener(r.s, r.book, r.peers, fakeGroup{g}, r.events, clock)
+	r.o = NewOpener(r.s, r.book, fakeGroup{g}, r.events, clock)
 	r.o.Log = discard
 	return r
 }
@@ -117,12 +115,6 @@ func newRig(callers ...server.Caller) *rig {
 func (r *rig) both() {
 	r.book.Report(mbpApp, "mbp", 5*time.Second)
 	r.book.Report(mbaApp, "mbp", 300*time.Second)
-}
-
-func (r *rig) open(t *testing.T, click netip.Addr, on string) (wire.OpenResult, error) {
-	t.Helper()
-	p, _ := ParsePath("item/OVERSIRE-400", "")
-	return r.o.Open(context.Background(), p, click, on, wire.OpenWeb, "")
 }
 
 func TestBookReport(t *testing.T) {
@@ -151,113 +143,72 @@ func TestBookReport(t *testing.T) {
 	}
 }
 
-func TestOpenGoesToTheMacOfTheClick(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	res, err := r.open(t, mbaV4, "")
-	if err != nil || res.Machine != "mba" || res.How != wire.OpenByClick || *res.Idle != 300 || res.Group != "My machines" {
-		t.Fatalf("got %+v, %v", res, err)
-	}
-	if len(r.s.sent) != 1 || r.s.sent[0].to.DeviceID != "D-mba" {
-		t.Fatalf("sent %+v", r.s.sent)
-	}
-	f := r.s.sent[0].frame
-	if f.Type != "openRoute" || f.Open.Path != "item/OVERSIRE-400" || f.Open.Source != wire.OpenWeb || f.Open.Daemon != "mbp" || f.Open.ID != res.ID {
-		t.Fatalf("frame %+v", f)
-	}
-	if len(r.events.rows) != 1 {
-		t.Fatalf("rows %+v", r.events.rows)
-	}
-	row := r.events.rows[0]
-	var pl map[string]string
-	_ = json.Unmarshal(row.Payload, &pl)
-	if row.ID != "link:"+res.ID || row.Kind != wire.KindLinkOpened || row.Item != "OVERSIRE-400" || row.Machine != "mba" ||
-		row.ActorType != wire.ActorHuman || row.Via != "web" || row.Summary != "Opened item/OVERSIRE-400 on mba" ||
-		pl["route"] != "item/OVERSIRE-400" || pl["opened"] != "mba" || pl["how"] != "click" || pl["source"] != "web" {
-		t.Fatalf("row %+v %s", row, row.Payload)
-	}
+// screen is a client that told that it opens links, idle seconds after its last input.
+func (r *rig) screen(id uint64, c server.Caller, idle time.Duration) server.Screen {
+	return server.Screen{ID: id, Caller: c, Links: true, InputAt: r.now.Add(-idle * time.Second)}
 }
 
-func TestOpenMatchesTheOtherAddressOfThePeer(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	res, err := r.open(t, mbaV6, "")
-	if err != nil || res.Machine != "mba" || res.How != wire.OpenByClick {
-		t.Fatalf("got %+v, %v", res, err)
-	}
-	// The app reached the daemon on another address: the match is by the name of the peer.
-	app := mbaApp
-	app.Addr = netip.MustParseAddr("100.70.200.1")
-	r = newRig(mbpApp, app)
-	r.book.Report(mbpApp, "mbp", 5*time.Second)
-	r.book.Report(app, "mbp", 300*time.Second)
-	if res, err := r.open(t, mbaV4, ""); err != nil || res.Machine != "mba" || res.How != wire.OpenByClick {
-		t.Fatalf("by name: %+v, %v", res, err)
-	}
-	if _, _ = r.open(t, mbaV4, ""); r.peers.calls != 1 {
-		t.Fatalf("the peers are not kept: %d calls", r.peers.calls)
-	}
-}
-
-func TestOpenFromLoopbackOrAnUnknownAddressGoesToTheLatestInput(t *testing.T) {
-	for _, click := range []netip.Addr{{}, netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("100.97.81.23"), netip.MustParseAddr("100.70.77.7")} {
-		r := newRig(mbpApp, mbaApp)
-		r.both()
-		res, err := r.open(t, click, "")
-		if err != nil || res.Machine != "mbp" || res.How != wire.OpenByInput || *res.Idle != 5 {
-			t.Fatalf("%v: got %+v, %v", click, res, err)
-		}
-		if r.events.rows[0].Machine != "" {
-			t.Fatalf("%v: an input open sets the machine of the row", click)
-		}
-	}
-}
-
-func TestOpenSkipsAPresenceWithNoSocket(t *testing.T) {
-	r := newRig(mbaApp)
-	r.both()
-	if res, err := r.open(t, netip.Addr{}, ""); err != nil || res.Machine != "mba" {
-		t.Fatalf("got %+v, %v", res, err)
-	}
-	r = newRig()
-	r.both()
-	if _, err := r.open(t, netip.Addr{}, ""); !errors.Is(err, ErrNoApp) {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestOpenOnAMacWithNoAppGivesNotRunning(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	var nr *NotRunningError
-	if _, err := r.open(t, miniV4, ""); !errors.As(err, &nr) || nr.Machine != "mini" {
-		t.Fatalf("got %v", err)
-	}
-	if len(r.s.sent) != 0 {
-		t.Fatal("a frame went to another Mac")
-	}
-	if _, err := r.open(t, netip.Addr{}, "mini"); !errors.As(err, &nr) || nr.Machine != "mini" {
-		t.Fatalf("on: got %v", err)
-	}
-}
-
-func TestOpenOn(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	res, err := r.open(t, netip.Addr{}, "MBA")
-	if err != nil || res.Machine != "mba" || res.How != wire.OpenOn {
-		t.Fatalf("got %+v, %v", res, err)
-	}
-	if _, err := r.open(t, netip.Addr{}, "nowhere"); !errors.Is(err, ErrUnknownMachine) {
-		t.Fatalf("unknown: %v", err)
-	}
-	// An app that is connected but sends no presence is too old.
+func TestOpen(t *testing.T) {
+	phone := server.Caller{DeviceID: "D-phone", Name: "Phone", Kind: string(wire.DeviceWeb)}
+	shim := server.Caller{Loopback: true, Machine: ""}
 	old := server.Caller{DeviceID: "D-mini", Kind: string(wire.DeviceApp), Machine: "mini"}
-	r = newRig(mbpApp, old)
-	r.both()
-	var nu *NeedsUpdateError
-	if _, err := r.open(t, netip.Addr{}, "mini"); !errors.As(err, &nu) {
-		t.Fatalf("old app: %v", err)
+	for _, tc := range []struct {
+		name    string
+		apps    []server.Caller // connected apps that send their presence: mbp (idle 5 s) and mba (idle 300 s)
+		screens func(r *rig) []server.Screen
+		on      string
+		machine string
+		how     wire.OpenHow
+		idle    int
+		err     error
+	}{
+		{name: "latest input", apps: []server.Caller{mbpApp, mbaApp}, machine: "mbp", how: wire.OpenByInput, idle: 5},
+		{name: "no socket", apps: []server.Caller{mbaApp}, machine: "mba", how: wire.OpenByInput, idle: 300},
+		{name: "on", apps: []server.Caller{mbpApp, mbaApp}, on: "MBA", machine: "mba", how: wire.OpenOn, idle: 300},
+		{name: "a shim before a page", screens: func(r *rig) []server.Screen {
+			return []server.Screen{r.screen(1, phone, 1), r.screen(2, shim, 90)}
+		}, machine: "mbp", how: wire.OpenByInput, idle: 90},
+		{name: "a page", screens: func(r *rig) []server.Screen { return []server.Screen{r.screen(1, phone, 1)} },
+			machine: "Phone", how: wire.OpenByInput, idle: 1},
+		{name: "a page that does not open links", screens: func(*rig) []server.Screen {
+			return []server.Screen{{ID: 1, Caller: phone}}
+		}, err: ErrNoApp},
+		{name: "no receiver", err: ErrNoApp},
+		{name: "on a Mac with no app", apps: []server.Caller{mbpApp}, on: "mini", err: &NotRunningError{"mini"}},
+		{name: "on an unknown machine", apps: []server.Caller{mbpApp}, on: "nowhere", err: ErrUnknownMachine},
+		{name: "on an app with no presence", apps: []server.Caller{mbpApp, old}, on: "mini", err: &NeedsUpdateError{"mini"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(tc.apps...)
+			r.both()
+			if tc.screens != nil {
+				r.s.screens = tc.screens(r)
+			}
+			if tc.apps == nil {
+				r.book = NewBook(time.Now)
+			}
+			p, _ := ParsePath("item/OVERSIRE-400", "")
+			res, err := r.o.Open(p, tc.on, wire.OpenCLI, "")
+			if tc.err != nil {
+				if err == nil || err.Error() != tc.err.Error() || len(r.s.sent) != 0 || len(r.events.rows) != 0 {
+					t.Fatalf("got %+v, %v", res, err)
+				}
+				return
+			}
+			if err != nil || res.Machine != tc.machine || res.How != tc.how || *res.Idle != tc.idle || res.Group != "My machines" {
+				t.Fatalf("got %+v, %v", res, err)
+			}
+			if len(r.s.sent) != 1 || r.s.sent[0].frame.Open.ID != res.ID || r.s.sent[0].frame.Open.Daemon != "mbp" || r.s.sent[0].frame.Type != "openRoute" {
+				t.Fatalf("sent %+v", r.s.sent)
+			}
+			row := r.events.rows[0]
+			var pl map[string]string
+			_ = json.Unmarshal(row.Payload, &pl)
+			if row.ID != "link:"+res.ID || row.Kind != wire.KindLinkOpened || row.Item != "OVERSIRE-400" || row.ActorType != wire.ActorHuman ||
+				row.Summary != "Opened item/OVERSIRE-400 on "+tc.machine || pl["opened"] != tc.machine || pl["how"] != string(tc.how) {
+				t.Fatalf("row %+v %s", row, row.Payload)
+			}
+		})
 	}
 }
 
@@ -265,7 +216,7 @@ func TestOpenWithAnAgentWritesAnAgentRow(t *testing.T) {
 	r := newRig(mbpApp)
 	r.both()
 	p, _ := ParsePath("item/OVERSIRE-400/changes", "OVERSIRE-402")
-	if _, err := r.o.Open(context.Background(), p, netip.Addr{}, "", wire.OpenCLI, "claude s-1"); err != nil {
+	if _, err := r.o.Open(p, "", wire.OpenCLI, "claude s-1"); err != nil {
 		t.Fatal(err)
 	}
 	row := r.events.rows[0]
@@ -328,77 +279,70 @@ func send(t *testing.T, method, url, body string, header ...string) (int, http.H
 	return resp.StatusCode, resp.Header, string(b)
 }
 
-func TestGoPage(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	_, tn := serve(t, r.o, mbaV4)
-	code, h, body := send(t, "GET", tn+"/go/item/OVERSIRE-400/changes?focus=OVERSIRE-402", "")
-	if code != 200 || !strings.Contains(body, "Opened OVERSIRE-400 in OverSire on mba.") || !strings.Contains(body, "You can close this tab.") ||
-		strings.Contains(body, "refresh") || !strings.Contains(body, `href="oversire://item/OVERSIRE-400/changes#OVERSIRE-402"`) {
-		t.Fatalf("%d %s", code, body)
+func TestGoRedirect(t *testing.T) {
+	const to = "/ui/item/OVERSIRE-400/changes?focus=OVERSIRE-402"
+	for _, tc := range []struct {
+		name   string
+		member bool
+		from   netip.Addr
+		want   func(port string) string
+	}{
+		{"a browser of the tailnet", false, mbaV4, func(string) string { return to }},
+		{"a browser of the home itself", false, ownV4, func(port string) string { return "http://127.0.0.1:" + port + to }},
+		{"a member", true, mbaV4, func(string) string { return "http://home:7690" + to }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig()
+			if tc.member {
+				r.o.Home = func() (string, bool) { return "http://home:7690", false }
+			}
+			_, tn := serve(t, r.o, tc.from)
+			u, _ := url.Parse(tn)
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := client.Get(tn + "/go/item/OVERSIRE-400/changes?focus=OVERSIRE-402")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != tc.want(u.Port()) || resp.Header.Get("Cache-Control") != "no-store" {
+				t.Fatalf("%d %s", resp.StatusCode, resp.Header.Get("Location"))
+			}
+			if len(r.s.sent) != 0 || len(r.events.rows) != 1 || r.events.rows[0].Via != "web" ||
+				r.events.rows[0].Summary != "Opened item/OVERSIRE-400/changes in a browser" {
+				t.Fatalf("sent %+v, rows %+v", r.s.sent, r.events.rows)
+			}
+		})
 	}
-	if h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "default-src 'none'") ||
-		h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("Referrer-Policy") != "no-referrer" {
-		t.Fatalf("headers %v", h)
-	}
-	if f := r.s.sent[0].frame.Open; f.Focus != "OVERSIRE-402" || f.Source != wire.OpenWeb {
-		t.Fatalf("frame %+v", f)
-	}
-	// A reload in 3 s gives the same page and no second push.
-	if code, _, body2 := send(t, "GET", tn+"/go/item/OVERSIRE-400/changes?focus=OVERSIRE-402", ""); code != 200 || body2 != body || len(r.s.sent) != 1 {
-		t.Fatalf("reload: %d, %d pushes", code, len(r.s.sent))
-	}
-	r.now = r.now.Add(4 * time.Second)
-	send(t, "GET", tn+"/go/item/OVERSIRE-400/changes?focus=OVERSIRE-402", "")
-	if len(r.s.sent) != 2 {
-		t.Fatalf("after the wait: %d pushes", len(r.s.sent))
-	}
-}
 
-func TestGoPageStates(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	loop, tn := serve(t, r.o, miniV4)
-	code, _, body := send(t, "GET", loop+"/go/item/OVERSIRE-400", "")
-	if code != 200 || !strings.Contains(body, "on mbp, the Mac with the latest input.") ||
-		!strings.Contains(body, `<meta http-equiv="refresh" content="0;url=oversire://item/OVERSIRE-400">`) {
-		t.Fatalf("input: %d %s", code, body)
-	}
-	code, _, body = send(t, "GET", tn+"/go/item/OVERSIRE-400", "")
-	if code != 503 || !strings.Contains(body, "OverSire on mini is not running.") || !strings.Contains(body, "refresh") {
-		t.Fatalf("not running: %d %s", code, body)
-	}
-	code, _, body = send(t, "GET", loop+"/go/javascript:alert(1)", "")
-	if code != 400 || !strings.Contains(body, "This is not an OverSire link.") || strings.Contains(body, "oversire://") {
+	// A bad route goes nowhere. A HEAD and a prefetch write no row, and the rows have a limit.
+	r := newRig()
+	loop, _ := serve(t, r.o, mbaV4)
+	if code, h, body := send(t, "GET", loop+"/go/javascript:alert(1)", ""); code != 400 || h.Get("Location") != "" ||
+		!strings.Contains(body, "This is not an OverSire link.") {
 		t.Fatalf("bad route: %d %s", code, body)
 	}
-	r = newRig()
-	loop, _ = serve(t, r.o, miniV4)
-	if code, _, body = send(t, "GET", loop+"/go/home", ""); code != 503 || !strings.Contains(body, "No OverSire app is open.") {
-		t.Fatalf("no app: %d %s", code, body)
-	}
-}
-
-func TestGoNoPush(t *testing.T) {
-	r := newRig(mbpApp, mbaApp)
-	r.both()
-	loop, _ := serve(t, r.o, miniV4)
-	for _, h := range [][]string{{"Sec-Purpose", "prefetch"}, {"Purpose", "prefetch"}} {
-		if code, _, body := send(t, "GET", loop+"/go/item/OVERSIRE-400", "", h...); code != 200 || !strings.Contains(body, "Open OVERSIRE-400 in OverSire") {
-			t.Fatalf("%v: %d %s", h, code, body)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(method string, header ...string) {
+		req, _ := http.NewRequest(method, loop+"/go/home", nil)
+		if len(header) == 2 {
+			req.Header.Set(header[0], header[1])
 		}
-	}
-	if code, _, _ := send(t, "HEAD", loop+"/go/item/OVERSIRE-400", ""); code != 200 {
-		t.Fatalf("head: %d", code)
-	}
-	if len(r.s.sent) != 0 {
-		t.Fatalf("pushes: %d", len(r.s.sent))
-	}
-	for i := range pushLimit + 1 {
-		code, _, _ := send(t, "GET", loop+"/go/item/A-"+string(rune('0'+i%10))+string(rune('a'+i/10)), "")
-		if i < pushLimit && code != 200 || i == pushLimit && code != 429 {
-			t.Fatalf("push %d: %d", i, code)
+		resp, err := client.Do(req)
+		if err != nil || resp.StatusCode != http.StatusFound {
+			t.Fatalf("%s: %v %v", method, resp, err)
 		}
+		resp.Body.Close()
+	}
+	get("HEAD")
+	get("GET", "Sec-Purpose", "prefetch")
+	if len(r.events.rows) != 0 {
+		t.Fatalf("rows %+v", r.events.rows)
+	}
+	for range goRows + 1 {
+		get("GET")
+	}
+	if len(r.events.rows) != goRows {
+		t.Fatalf("%d rows", len(r.events.rows))
 	}
 }
 

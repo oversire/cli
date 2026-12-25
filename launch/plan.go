@@ -59,7 +59,7 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 		return Started{}, action.NotAllowed("%s has no Plan runbook. Set Plan with in the project settings.", id)
 	}
 	set := d.o.Settings.Now()
-	root := savedRoot(set, snap)
+	root := SavedRoot(set, snap)
 	if root == "" {
 		return Started{}, action.NotAllowed("Choose an Orca workspace folder for %s first.", id)
 	}

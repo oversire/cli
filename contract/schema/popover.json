@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/popover.json",
+  "title": "OverSire popover",
+  "description": "The rows of the menu bar popover: GET /v1/popover (OVERSIRE-1323). The buttons of a row are the buttons of a notice, and POST /v1/notices/{id}/press runs them.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "PopoverTone": { "enum": ["run", "ok", "fail", "warn", "wait", "idle"] },
+    "PopoverBar": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "percent": { "type": "number", "minimum": 0 },
+        "mark": { "description": "The pace line, in percent.", "type": "number", "minimum": 0 },
+        "level": { "enum": ["ok", "warn", "high", "reached"] },
+        "text": { "type": "string" }
+      },
+      "required": ["label", "percent", "level", "text"],
+      "additionalProperties": false
+    },
+    "PopoverRow": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tone": { "$ref": "#/$defs/PopoverTone" },
+        "title": { "type": "string" },
+        "detail": { "type": "string" },
+        "note": { "type": "string" },
+        "chip": { "type": "string" },
+        "route": { "$ref": "link.json#/$defs/RoutePath" },
+        "since": { "description": "The start of an active run. The client draws the clock.", "type": "string", "format": "date-time" },
+        "expected": { "description": "The expected seconds of an active run.", "type": "integer", "minimum": 0 },
+        "bars": { "type": "array", "items": { "$ref": "#/$defs/PopoverBar" } },
+        "buttons": { "type": "array", "items": { "$ref": "notice.json#/$defs/NoticeButton" } }
+      },
+      "required": ["id", "tone", "title", "route"],
+      "additionalProperties": false
+    },
+    "PopoverLink": {
+      "type": "object",
+      "properties": { "label": { "type": "string" }, "route": { "$ref": "link.json#/$defs/RoutePath" } },
+      "required": ["label", "route"],
+      "additionalProperties": false
+    },
+    "PopoverSection": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "count": { "description": "All entries, also the ones that have no row.", "type": "integer", "minimum": 0 },
+        "empty": { "description": "The text of a section with no row.", "type": "string" },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/PopoverRow" } },
+        "more": { "$ref": "#/$defs/PopoverLink" }
+      },
+      "required": ["title", "count", "empty", "rows"],
+      "additionalProperties": false
+    },
+    "PopoverTab": {
+      "type": "object",
+      "properties": {
+        "id": { "enum": ["now", "runs", "work", "limits"] },
+        "title": { "type": "string" },
+        "sections": { "type": "array", "items": { "$ref": "#/$defs/PopoverSection" } }
+      },
+      "required": ["id", "title", "sections"],
+      "additionalProperties": false
+    },
+    "Popover": {
+      "type": "object",
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "tabs": { "type": "array", "items": { "$ref": "#/$defs/PopoverTab" } }
+      },
+      "required": ["at", "tabs"],
+      "additionalProperties": false
+    }
+  }
+}

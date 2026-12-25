@@ -42,22 +42,14 @@ type needsServe struct {
 }
 
 func (d needsServe) book() *needs.Book {
-	ignored := homestore.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device)
 	return needs.NewBook(needs.Sources{Machine: d.machine,
 		Questions: d.questions,
 		Runbooks:  func(ctx context.Context) []wire.RunbookRun { return d.runs.All(ctx).Runs },
-		Sessions: func(ctx context.Context) (out []wire.DaemonSession) {
-			for _, m := range d.starts.All(ctx) {
-				out = append(out, m.Sessions...)
-			}
-			return out
-		},
-		KeyOf: func(s wire.DaemonSession) string {
-			return cmp.Or(d.keyOf(s), d.places.Item(events.Hint{Branch: s.Branch}))
-		},
-		Statuses: d.status.Records,
-		Decided:  d.status.Decided,
-		AIReads:  d.status.Active,
+		Sessions:  d.sessions,
+		KeyOf:     d.sessionKey,
+		Statuses:  d.status.Records,
+		Decided:   d.status.Decided,
+		AIReads:   d.status.Active,
 		Item: func(key string) (needs.Item, bool) {
 			it, err := d.board.Item(key)
 			if err != nil {
@@ -67,13 +59,7 @@ func (d needsServe) book() *needs.Book {
 		},
 		Parents: d.parents,
 		Repos:   d.repos,
-		Ignored: func() map[string]wire.IgnoredFailure {
-			all, err := ignored.All()
-			if err != nil {
-				d.log.Warn("needs: read the ignored runs", "err", err)
-			}
-			return all
-		},
+		Ignored: d.ignored,
 		User: func() string {
 			c, _ := d.feed.Catalog()
 			return c.Repos.User
@@ -83,17 +69,30 @@ func (d needsServe) book() *needs.Book {
 	}, time.Now)
 }
 
-// questions gives the open questions of all machines, as question.list does.
-func (d needsServe) questions(ctx context.Context) (out []needs.Question) {
-	var list struct {
-		Questions []struct {
-			ID      string
-			Key     string
-			Via     wire.QuestionVia
-			AskedAt time.Time
-			Items   []struct{ Text string }
-		}
+// sessions gives the sessions of all machines.
+func (d needsServe) sessions(ctx context.Context) (out []wire.DaemonSession) {
+	for _, m := range d.starts.All(ctx) {
+		out = append(out, m.Sessions...)
 	}
+	return out
+}
+
+func (d needsServe) sessionKey(s wire.DaemonSession) string {
+	return cmp.Or(d.keyOf(s), d.places.Item(events.Hint{Branch: s.Branch}))
+}
+
+// ignored gives the failed runs that the user ignores.
+func (d needsServe) ignored() map[string]wire.IgnoredFailure {
+	all, err := homestore.NewCollection[wire.IgnoredFailure](d.oplog, wire.CollectionIgnored, d.device).All()
+	if err != nil {
+		d.log.Warn("needs: read the ignored runs", "err", err)
+	}
+	return all
+}
+
+// questionRows gives the open questions of all machines, as question.list does.
+func (d needsServe) questionRows(ctx context.Context) []wire.QuestionRow {
+	var list struct{ Questions []wire.QuestionRow }
 	a, err := d.acts.Run(ctx, "question.list", action.Call{Door: action.DoorCLI})
 	if err == nil {
 		var raw []byte
@@ -104,8 +103,15 @@ func (d needsServe) questions(ctx context.Context) (out []needs.Question) {
 	if err != nil {
 		d.log.Warn("needs: read the questions", "err", err)
 	}
-	for _, q := range list.Questions {
-		n := needs.Question{ID: q.ID, Key: q.Key, Permission: q.Via == wire.ViaPermission, At: q.AskedAt}
+	return list.Questions
+}
+
+func (d needsServe) questions(ctx context.Context) (out []needs.Question) {
+	for _, q := range d.questionRows(ctx) {
+		n := needs.Question{ID: q.ID, Permission: q.Via == wire.ViaPermission, At: q.AskedAt}
+		if q.Key != nil {
+			n.Key = *q.Key
+		}
 		if len(q.Items) > 0 {
 			n.Text = q.Items[0].Text
 		}

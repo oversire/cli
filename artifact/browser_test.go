@@ -42,7 +42,7 @@ func TestNoAgentPageReachesV1(t *testing.T) {
 	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: new(bool)}, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil,
 		eventlog.New(1), e.book, nil)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/artifact-snapshots/", "/bridge", "/bridge/confirm"}, e.svc.Web())
-	srv.Handle(link.NewOpener(srv, link.NewBook(time.Now), nil, nil, nil, time.Now).Routes()...)
+	srv.Handle(link.NewOpener(srv, link.NewBook(time.Now), nil, nil, time.Now).Routes()...)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()

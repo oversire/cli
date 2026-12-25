@@ -235,5 +235,32 @@
     "repoColors": {},
     "repos": []
   },
+  "notices": {
+    "ci": {
+      "cancelled": true,
+      "failed": true,
+      "other": true,
+      "problems": false,
+      "started": true,
+      "succeeded": true
+    },
+    "items": {
+      "added": { "any": true, "mine": true },
+      "agentDone": true,
+      "agentWaiting": true,
+      "assigned": true,
+      "closed": { "any": false, "mine": true },
+      "comment": { "any": false, "mine": true },
+      "intake": true,
+      "mention": true,
+      "otherFields": { "any": false, "mine": false },
+      "status": { "any": false, "mine": true }
+    },
+    "mutedMachines": [],
+    "quiet": { "from": "", "to": "" },
+    "sessionDone": true,
+    "sound": { "asks": false, "fails": false, "ready": false },
+    "unreadDot": true
+  },
   "sessions": {}
 }

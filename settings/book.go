@@ -39,15 +39,20 @@ const (
 	AIJobs   Section = "aiJobs"
 	Sessions Section = "sessions"
 	Engine   Section = "engine"
+	Notices  Section = "notices"
 )
 
-var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine}
+var sections = []Section{Repos, CI, Projects, Linking, Agents, AIJobs, Sessions, Engine, Notices}
 
 var titles = map[Section]string{Repos: "Repos", CI: "CI", Projects: "Projects", Linking: "Linking",
-	Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine"}
+	Agents: "Agents", AIJobs: "AI jobs", Sessions: "Sessions", Engine: "AI engine",
+	Notices: "Notification"}
 
 // Title is the name of the section in the texts.
 func (s Section) Title() string { return titles[s] }
+
+// ofDaemon tells that only the daemon has the section: it is not in the settings doc of the app.
+func (s Section) ofDaemon() bool { return s == Engine || s == Notices }
 
 // flat tells that the doc holds the keys of the section at its top level.
 func (s Section) flat() bool { return s == Repos || s == CI || s == Sessions }
@@ -137,7 +142,7 @@ func Open(o Options) (*Book, error) {
 	return b, nil
 }
 
-// Usable tells that the book has a good file with shared settings. The engine alone does not count.
+// Usable tells that the book has a good file with shared settings. The sections of the daemon alone do not count.
 func (b *Book) Usable() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -153,8 +158,7 @@ func (b *Book) Unset() bool {
 
 // shared tells if the book has a section that the machines share. The caller holds mu.
 func (b *Book) shared() bool {
-	_, engine := b.file.Sections[Engine]
-	return len(b.file.Sections) > 1 || len(b.file.Sections) == 1 && !engine
+	return slices.ContainsFunc(slices.Collect(maps.Keys(b.file.Sections)), func(s Section) bool { return !s.ofDaemon() })
 }
 
 // Watch adds a function that runs after a change of values is in the file.
@@ -192,6 +196,8 @@ func (s *Settings) field(name Section) any {
 		return &s.AIJobs
 	case Sessions:
 		return &s.Sessions
+	case Notices:
+		return &s.Notices
 	}
 	return &s.Engine
 }
@@ -447,7 +453,7 @@ func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
 	for _, s := range sections {
 		var v map[string]any
 		switch {
-		case s == Engine || hashed && given[string(s)] == nil:
+		case s.ofDaemon() || hashed && given[string(s)] == nil:
 			continue
 		case s.flat():
 			v = map[string]any{}
@@ -490,7 +496,7 @@ func (b *Book) take(in map[string]any) ([]Section, []func([]Section), error) {
 	return changed, slices.Clone(b.watch), errors.Join(errs...)
 }
 
-// Doc gives the body of the settings doc (HomeSettings v1). The engine is not in it.
+// Doc gives the body of the settings doc (HomeSettings v1). The sections of the daemon are not in it.
 // A section with no value in the file has no hash: the app of the home then sends its own. A bad file gives no doc.
 func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
 	b.mu.Lock()
@@ -504,7 +510,7 @@ func (b *Book) Doc(accounts []AccountSummary) json.RawMessage {
 	hashes := map[string]string{}
 	doc := map[string]any{"v": 1, "accounts": accounts, "hashes": hashes}
 	for _, s := range sections {
-		if s == Engine {
+		if s.ofDaemon() {
 			continue
 		}
 		v := b.value(s)
