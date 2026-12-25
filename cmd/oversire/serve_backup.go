@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/oversire/cli/action"
@@ -117,4 +118,21 @@ func fromDaemon(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// buildBackup builds the backups.
+func (c *cli) buildBackup(ctx context.Context, p *parts) error {
+	cfg, data, dbs, isHome, prefs := p.cfg, p.data, p.dbs, p.isHome, p.prefs
+	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
+	prefs.book.Watch(func(changed []settings.Section) {
+		if slices.Contains(changed, settings.Backup) && isHome() {
+			go func() {
+				if err := backups.Daily(ctx); err != nil {
+					c.log.Warn("backup", "err", err)
+				}
+			}()
+		}
+	})
+	p.backups = backups
+	return nil
 }
