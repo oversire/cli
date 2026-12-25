@@ -69,18 +69,9 @@ func TestDecode(t *testing.T) {
 }
 
 func TestRefusalStatus(t *testing.T) {
-	for _, c := range []struct {
-		k      RefusalKind
-		status int
-		name   string
-	}{
-		{NotFound, 404, "notFound"}, {Conflict, 409, "conflict"}, {Invalid, 400, "invalid"}, {Unavailable, 503, "unavailable"}, {0, 500, "RefusalKind(0)"},
-	} {
-		if s := (&Refusal{Kind: c.k}).Status(); s != c.status {
-			t.Errorf("%s: status %d", c.name, s)
-		}
-		if c.k.String() != c.name {
-			t.Errorf("%s: %q", c.name, c.k)
+	for k, status := range map[RefusalKind]int{NotFound: 404, Conflict: 409, Invalid: 400, Unavailable: 503, 0: 500} {
+		if s := Status(k); s != status {
+			t.Errorf("%s: status %d", k, s)
 		}
 	}
 }
@@ -92,9 +83,6 @@ func TestRefusalUnavailable(t *testing.T) {
 	Fail(rec, err)
 	if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"An export is running. Try again in a minute."}` {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
-	}
-	if !Unavailable.Of(err) || Invalid.Of(err) {
-		t.Fatalf("the kind of %v", err)
 	}
 }
 

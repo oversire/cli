@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,5 +118,19 @@ func TestRun(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRefusal(t *testing.T) {
+	err := fmt.Errorf("x: %w", app.Refuse(app.Unavailable, "no %s", "way"))
+	for k, name := range map[app.Kind]string{
+		app.NotFound: "notFound", app.Conflict: "conflict", app.Invalid: "invalid", app.Unavailable: "unavailable", 0: "RefusalKind(0)",
+	} {
+		if k.String() != name || k.Of(err) != (k == app.Unavailable) {
+			t.Errorf("%s: %q, of %v", name, k, k.Of(err))
+		}
+	}
+	if err.Error() != "x: no way" {
+		t.Errorf("text %q", err)
 	}
 }

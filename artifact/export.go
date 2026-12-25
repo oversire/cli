@@ -426,7 +426,7 @@ func writeWebExportError(w http.ResponseWriter, err error) {
 	kind, status := "internal", http.StatusInternalServerError
 	var refusal *server.Refusal
 	if errors.As(err, &refusal) {
-		kind, status = refusal.Kind.String(), refusal.Status()
+		kind, status = refusal.Kind.String(), server.Status(refusal.Kind)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	server.WriteJSON(w, status, map[string]string{"error": kind, "message": err.Error()})

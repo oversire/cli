@@ -3,11 +3,11 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/oversire/cli/internal/core/app"
 	"github.com/oversire/cli/wire"
 )
 
@@ -47,49 +47,24 @@ func Decode(w http.ResponseWriter, r *http.Request, limit int64, prefix string, 
 	return true
 }
 
-// RefusalKind sets the HTTP status of a Refusal.
-type RefusalKind int
-
-const (
-	NotFound RefusalKind = iota + 1
-	Conflict
-	Invalid
-	// Unavailable says that the daemon cannot do the call now: a part is missing on the
-	// machine, or it is busy. The status is 503.
-	Unavailable
+// The refusals are in internal/core/app.
+type (
+	Refusal     = app.Refusal
+	RefusalKind = app.Kind
 )
 
-func (k RefusalKind) String() string {
+const (
+	NotFound    = app.NotFound
+	Conflict    = app.Conflict
+	Invalid     = app.Invalid
+	Unavailable = app.Unavailable
+)
+
+var Refuse = app.Refuse
+
+// Status gives the HTTP status of a refusal of kind k.
+func Status(k app.Kind) int {
 	switch k {
-	case NotFound:
-		return "notFound"
-	case Conflict:
-		return "conflict"
-	case Invalid:
-		return "invalid"
-	case Unavailable:
-		return "unavailable"
-	}
-	return fmt.Sprintf("RefusalKind(%d)", int(k))
-}
-
-// Of tells if err is a Refusal of kind k.
-func (k RefusalKind) Of(err error) bool {
-	var r *Refusal
-	return errors.As(err, &r) && r.Kind == k
-}
-
-// Refusal is an engine error that the caller can fix. Fail maps it to a status.
-type Refusal struct {
-	Kind RefusalKind
-	Text string
-}
-
-func (e *Refusal) Error() string { return e.Text }
-
-// Status gives the HTTP status of the kind.
-func (e *Refusal) Status() int {
-	switch e.Kind {
 	case NotFound:
 		return http.StatusNotFound
 	case Conflict:
@@ -102,16 +77,11 @@ func (e *Refusal) Status() int {
 	return http.StatusInternalServerError
 }
 
-// Refuse makes a Refusal with a formatted text.
-func Refuse(k RefusalKind, format string, a ...any) *Refusal {
-	return &Refusal{Kind: k, Text: fmt.Sprintf(format, a...)}
-}
-
 // Fail writes err as a reply: a Refusal gets its status, any other error gets 500.
 func Fail(w http.ResponseWriter, err error) {
 	var e *Refusal
 	if errors.As(err, &e) {
-		WriteError(w, e.Status(), e.Text)
+		WriteError(w, Status(e.Kind), e.Text)
 		return
 	}
 	WriteError(w, http.StatusInternalServerError, err.Error())
