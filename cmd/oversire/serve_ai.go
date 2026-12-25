@@ -68,7 +68,7 @@ type aiServe struct {
 
 // serveAI adds the AI engine, its actions and its route. It gives the cause job of a failed run, and what the
 // other jobs of the daemon need.
-func (c *cli) serveAI(d aiServe) (ci.Causer, aijobs.Options) {
+func (c *cli) serveAI(d aiServe) (*ai.Client, ci.Causer, aijobs.Options) {
 	client := ai.New(ai.Options{
 		Path: filepath.Join(d.data, "ai.json"), Settings: d.settings,
 		Vault: agentsecret.NewKeychain(proc.Local{}, d.goos, aiService, filepath.Join(d.data, "ai-secrets"), exec.LookPath),
@@ -96,7 +96,7 @@ func (c *cli) serveAI(d aiServe) (ci.Causer, aijobs.Options) {
 	d.acts.Add(client.Actions()...)
 	d.srv.Handle(client.Routes()...)
 	out := ai.NewOutputs(homestore.NewCollection[wire.AIOutput](d.oplog, "ai-outputs", d.device), time.Now)
-	return ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
+	return client, ownedCause{aijobs.NewCause(client, out, d.jobs, d.logs, commitFiles{d.poller}), d.keeper},
 		aijobs.Options{AI: client, Out: out, Settings: d.settings, Owns: d.keeper.Owns, Now: time.Now, Log: c.log}
 }
 

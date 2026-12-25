@@ -56,6 +56,8 @@ func (c *cli) testmap(ctx context.Context, args []string) error {
 		return c.testmapRestore(ctx, args[1:])
 	case "propose":
 		return c.testmapPropose(ctx, args[1:])
+	case "ask":
+		return c.testmapAsk(ctx, args[1:])
 	case "decide":
 		return c.testmapDecide(ctx, args[1:])
 	case "help", "--help", "-h":
@@ -498,6 +500,27 @@ func (c *cli) testmapPropose(ctx context.Context, args []string) error {
 	return c.testmapSend(ctx, w, http.MethodPost, "/v1/test-maps/proposal", q, p)
 }
 
+func (c *cli) testmapAsk(ctx context.Context, args []string) error {
+	var mode *string
+	repo, asJSON, rest, err := c.testmapFlags("ask", args, func(fs *flag.FlagSet) { mode = fs.String("mode", "draft", "") })
+	if err != nil || len(rest) > 1 || *mode != "draft" && *mode != "check" {
+		return testmapUsageErr()
+	}
+	if len(rest) == 1 {
+		repo = &rest[0]
+	}
+	w := &testmapWrite{asJSON: asJSON}
+	if w.reponame, err = c.ciRepo(ctx, *repo); err != nil {
+		return err
+	}
+	d, err := c.daemonClient()
+	if err != nil {
+		return err
+	}
+	w.d = d.slow() // the AI engine answers after more than the usual limit
+	return c.testmapSend(ctx, w, http.MethodPost, "/v1/test-maps/ask", url.Values{"mode": {*mode}}, nil)
+}
+
 func (c *cli) testmapDecide(ctx context.Context, args []string) error {
 	w, err := c.testmapWriteSetup(ctx, "decide", args, nil)
 	if err != nil {
@@ -532,6 +555,7 @@ const testmapHelp = `  oversire testmap show [--repo OWNER/NAME] [--json]   show
   oversire testmap restore N [--base N] [--project P]  write an old revision as a new revision
   oversire testmap propose --file F --mode draft|check [--base N] [--engine E]  put a change of the map up for approval
   oversire testmap decide accept|reject [--file F] [--base N]  accept or reject the proposal (--file: the edited suites)
+  oversire testmap ask [OWNER/NAME] [--mode draft|check]  ask the AI engine for a proposal
 `
 
 func init() {

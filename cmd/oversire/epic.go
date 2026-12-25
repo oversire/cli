@@ -51,6 +51,9 @@ const projectUsage = `usage:
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default] [--json]
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off] [--json]
+  oversire project icon P --out FILE|--set FILE|--clear
+  oversire project memory P [--add TEXT|--edit ID TEXT|--rm ID] [--json]
   oversire project artifacts [P] [--to mac|claude:<name>|none] [--json]
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
@@ -65,6 +68,10 @@ settings changes the project in its tracker. A missing flag keeps the value. The
 artifacts with no --to shows where the new artifacts of the project go. --to sets the target: This Mac or a defined account of Claude (claude:<name>); none goes back to This Mac.
 The old artifacts stay: run oversire artifact move --project P --to T to move them.
 runbooks with no change flag shows the Plan and Ship runbooks of the project. A change flag sets that value; default sends an empty value.
+settings with no change flag shows the settings in the tracker, and the fields that OverSire can change.
+look with no change flag shows the mark of each project. --icon is auto, upload, tracker, letter, repo:owner/name or org:name.
+icon writes the image of a project to a file, uploads a PNG or a JPEG, or removes the uploaded image.
+memory lists the facts that OverSire keeps about a project. --add, --edit and --rm change them.
 The project is a positional argument or --project. The app on this Mac runs the command.`
 
 // appCallTimeout is longer than the open of the app (appopen.Wait) plus the wait of the daemon (appcall.Wait),
@@ -362,6 +369,14 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	}
 	if sub == "settings" {
 		return c.projectSettings(ctx, args[1:])
+	}
+	switch sub {
+	case "look":
+		return c.projectLook(ctx, args[1:])
+	case "icon":
+		return c.projectIcon(ctx, args[1:])
+	case "memory":
+		return c.projectMemory(ctx, args[1:])
 	}
 	if sub == "artifacts" {
 		return c.projectArtifacts(ctx, args[1:])
@@ -993,7 +1008,13 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default]
                                                        show or set where the sessions of a project open, and with which agent and model
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-]
-                                                       change the name, description, lead or default assignee of the project
+                                                       show or change the name, description, lead or default assignee of the project
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off]
+                                                       show or set how a project shows
+  oversire project icon P --out FILE|--set FILE|--clear
+                                                       read, upload or remove the image of a project
+  oversire project memory P [--add T|--edit ID T|--rm ID]
+                                                       list or change the facts about a project
   oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]

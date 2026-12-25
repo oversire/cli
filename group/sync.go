@@ -358,6 +358,12 @@ func (s *Syncer) Home() bool {
 	return home == "" || home == s.store.Self().Machine
 }
 
+// HintUpdate asks one other member to check for an update now.
+func (s *Syncer) HintUpdate(ctx context.Context, machine string) (known, sent bool) {
+	m, ok := s.member(machine)
+	return ok, ok && s.send(ctx, http.MethodPost, "/v1/update?hint=1", map[string]string{}, []wire.GroupMember{m})
+}
+
 // HintUpdates asks each other member to check for an update now. A member that does not answer follows at its next pull.
 func (s *Syncer) HintUpdates(ctx context.Context) {
 	s.send(ctx, http.MethodPost, "/v1/update?hint=1", map[string]string{}, s.others())

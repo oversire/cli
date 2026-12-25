@@ -111,7 +111,7 @@ func (c *Calls) cliOf(vendor string) (provider.Descriptor, bool) {
 // vendor finds a vendor with a CLI, with no case difference. why is the refusal.
 func (c *Calls) vendor(name string) (d provider.Descriptor, why string) {
 	var known []string
-	for _, l := range []provider.Layer{provider.LayerTracker, provider.LayerCodeHost, provider.LayerCI} {
+	for _, l := range layers {
 		for _, d := range c.o.Providers.Descriptors(l) {
 			if d.CLI == nil {
 				continue

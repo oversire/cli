@@ -36,6 +36,7 @@ const groupUsage = `Usage:
   oversire group rotate                      make a new group secret
   oversire group peers [--json]              list the daemons that answer on the tailnet
   oversire group ask <host>                  ask the member at host to add this machine
+  oversire group update [machine|--all]      tell the members to check for an update now
 `
 
 func (c *cli) group(ctx context.Context, args []string) error {
@@ -156,6 +157,8 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	case "take-state":
 		return c.groupTakeState(ctx, d, rest)
+	case "update":
+		return c.groupUpdate(ctx, d, rest)
 	case "rotate":
 		if err := need(0, "rotate"); err != nil {
 			return err
@@ -167,6 +170,44 @@ func (c *cli) group(ctx context.Context, args []string) error {
 		return nil
 	}
 	return &exitError{2, fmt.Errorf("unknown group command %q\n\n%s", sub, groupUsage)}
+}
+
+// groupUpdate asks one member, or each member that is not the home, to check for an update.
+func (c *cli) groupUpdate(ctx context.Context, d daemonClient, args []string) error {
+	fs := flag.NewFlagSet("group update", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	all := fs.Bool("all", false, "")
+	machines, err := workerParse(fs, args)
+	if err != nil || len(machines) > 1 || *all && len(machines) > 0 {
+		return &exitError{2, errors.New("usage: oversire group update [machine|--all]")}
+	}
+	if len(machines) == 0 {
+		var g wire.Group
+		if err := d.call(ctx, http.MethodGet, "/v1/group", nil, &g); err != nil {
+			return err
+		}
+		for _, m := range g.Members {
+			if m.Machine != g.Home {
+				machines = append(machines, m.Machine)
+			}
+		}
+		if len(machines) == 0 {
+			fmt.Fprintln(c.out, "The group has no other machine. Run: oversire update")
+			return nil
+		}
+	}
+	var failed []error
+	for _, m := range machines {
+		if err := d.call(ctx, http.MethodPost, "/v1/update?"+url.Values{"machine": {m}}.Encode(), struct{}{}, nil); err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		fmt.Fprintf(c.out, "%s checks for an update now.\n", m)
+	}
+	if len(failed) > 0 {
+		return &exitError{1, errors.Join(failed...)}
+	}
+	return nil
 }
 
 // printNoTokens names the accounts that the new home has no token for, because a token does not move.

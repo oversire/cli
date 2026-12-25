@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -310,6 +311,35 @@ func TestGroupNoDaemon(t *testing.T) {
 }
 
 // A fake daemon for recover-home: mini is a WORKER, mbp is the lost home. A 409 from the route is an exit of 1.
+func TestGroupUpdateCommand(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var asked []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/group", func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.Group{Home: "mbp", Members: []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}, {Machine: "mini"}}})
+	})
+	mux.HandleFunc("POST /v1/update", func(w http.ResponseWriter, r *http.Request) {
+		m := r.URL.Query().Get("machine")
+		asked = append(asked, m)
+		if m == "mini" {
+			server.WriteError(w, http.StatusBadGateway, "mini does not answer.")
+			return
+		}
+		server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+	})
+	fakeDaemon(t, c, mux)
+	err := c.group(context.Background(), []string{"update", "--all"})
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "mini does not answer.") || out.String() != "mba checks for an update now.\n" {
+		t.Fatal(err, out)
+	}
+	if err := c.group(context.Background(), []string{"update", "mba"}); err != nil || !slices.Equal(asked, []string{"mba", "mini", "mba"}) {
+		t.Fatal(err, asked)
+	}
+	if err := c.group(context.Background(), []string{"update", "mba", "--all"}); exitCode(err) != 2 {
+		t.Fatal(err)
+	}
+}
+
 func TestGroupRecoverHomeCommand(t *testing.T) {
 	seen := time.Now().Add(-3*time.Hour - 4*time.Minute)
 	home, epoch, calls, refuse, daemonOS := "mbp", 1, 0, "", "linux"

@@ -99,6 +99,15 @@ func TestProjectActions(t *testing.T) {
 		{"project.setArtifacts", `{"project":"ACME","to":"claude:other"}`, "Claude · Other (no account)", "artifacts"},
 		{"project.setArtifacts", `{"project":"ACME","to":"none"}`, "New artifacts of ACME go to This Mac.", "artifacts"},
 		{"project.artifacts", `{"project":"ACME"}`, `"target":null,"label":"This Mac"`, ""},
+
+		{"project.setLook", `{"project":"nope","icon":"auto"}`, "OverSire has no loaded project nope.", ""},
+		{"project.setLook", `{"project":"ACME"}`, "Give a change.", ""},
+		{"project.setLook", `{"project":"ACME","icon":"repo:acme"}`, "The icon is auto, upload, tracker, letter, repo:owner/name or org:name.", ""},
+		{"project.setLook", `{"project":"ACME","icon":"org:a/b"}`, "The icon is auto", ""},
+		{"project.setLook", `{"project":"ACME","color":"red"}`, "The color is #RRGGBB or none.", ""},
+		{"project.setLook", `{"project":"ACME","icon":"repo:acme/app","color":"#0072B2","hidden":true,"muted":true}`, `"fields":["icon","color","hidden","muted"]`, "icon,color,hidden,muted"},
+		{"project.setLook", `{"project":"ACME","icon":"repo:acme/app","hidden":true}`, "ACME", ""},
+		{"project.setLook", `{"project":"ACME","icon":"auto","color":"none","hidden":false,"muted":false}`, "ACME", "icon,color,hidden,muted"},
 	} {
 		before := len(r.rows)
 		a, err := r.run(person, tc.id, tc.args)
