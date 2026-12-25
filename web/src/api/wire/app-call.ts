@@ -219,7 +219,7 @@ export type VendorAccountRow = {
   live?: string
   projects: string[]
   provider: string
-  secret: "set" | "missing" | "gh"
+  secret: "set" | "missing" | "gh" | "none"
   state: "ok" | "failed" | "checking" | "notChecked"
   user?: string
   values: Record<string, string>

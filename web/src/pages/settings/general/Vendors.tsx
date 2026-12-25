@@ -27,6 +27,7 @@ const SECRETS: Record<VendorAccountRow['secret'], string> = {
   set: 'Set',
   missing: 'Not set',
   gh: 'From the gh login',
+  none: 'Not needed',
 }
 
 type Editing = { row?: VendorAccountRow }
@@ -129,8 +130,11 @@ export function Vendors() {
   const catalog = useAction<VendorCatalog>('vendor.catalog')
   const list = useAction<VendorAccountRow[]>('vendorAccount.list')
   const [editing, setEditing] = useState<Editing>()
-  // The daemon takes a new account of a tracker only. The GitHub accounts follow the repository picker.
-  const kinds = (catalog.data.value?.vendors ?? []).filter((v) => v.layer === 'tracker')
+  // The daemon takes a new account of a tracker only. The GitHub accounts follow the repository picker, and
+  // the account of a built-in vendor always exists.
+  const kinds = (catalog.data.value?.vendors ?? []).filter(
+    (v) => v.layer === 'tracker' && !v.auth.includes('builtin'),
+  )
   const off = !canWrite.value
 
   const remove = async (row: VendorAccountRow) => {
@@ -181,7 +185,7 @@ export function Vendors() {
                   >
                     Check
                   </Button>
-                  {row.layer === 'tracker' && (
+                  {row.layer === 'tracker' && row.secret !== 'none' && (
                     <HomeOnly>
                       <Button
                         small

@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
 	"github.com/oversire/cli/provider/github"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/wire"
 )
@@ -146,9 +147,10 @@ func (w *world) newCalls(install *Installer) {
 		install = NewInstaller(InstallerOptions{Run: w.run, Root: w.root, GOOS: "linux", GOARCH: "amd64"})
 	}
 	calls := NewCalls(CallsOptions{
-		Accounts:  w.a,
-		Providers: provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor()),
-		Run:       w.run, Install: install, Rows: w.rows, Machine: "mba",
+		Accounts: w.a,
+		Providers: provider.NewRegistry(plane.Descriptor(), bigtimer.Descriptor(), github.Descriptor(), actions.Descriptor(),
+			oversire.Descriptor(nil, nil)),
+		Run: w.run, Install: install, Rows: w.rows, Machine: "mba",
 		Environ: func(k string) string { return w.environ[k] },
 		Paths:   []string{w.paths}, Now: time.Now,
 	})
@@ -513,6 +515,24 @@ func TestList(t *testing.T) {
 	wantJSON, _ := json.Marshal(want)
 	if res.Status != wire.AppCallOK || res.Summary != "2 vendor CLIs." || string(res.Data) != string(wantJSON) {
 		t.Fatalf("%s %s", res.Summary, res.Data)
+	}
+}
+
+func TestVendorRunBuiltin(t *testing.T) {
+	w := newWorld(t, defaultRows(), &[]wire.VendorProjectLink{link("ENG", "oversire:home")})
+	w.builtin = []wire.AccountID{{Provider: "oversire", ID: "home"}}
+	w.open()
+	w.newCalls(nil)
+	const want = "OverSire keeps these items itself and has no vendor CLI. Use the oversire item commands."
+	for _, args := range []wire.VendorRunArgs{{Project: "ENG"}, {Account: "oversire:home"}} {
+		args.Args = []string{"wi", "list"}
+		if res := w.take(vendorCall("vendor.run", args)); res.Status != wire.AppCallNotAllowed || res.Summary != want {
+			t.Errorf("%+v: %s %q", args, res.Status, res.Summary)
+		}
+	}
+	rows := data[[]wire.VendorCLIRow](t, w.take(vendorCall("vendor.list", nil)))
+	if slices.ContainsFunc(rows, func(r wire.VendorCLIRow) bool { return r.Vendor == "OverSire" }) {
+		t.Errorf("%+v", rows)
 	}
 }
 

@@ -102,6 +102,7 @@ type Comment struct {
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url"`
 	Body      string    `json:"body,omitempty"`
+	Agent     string    `json:"agent,omitempty"` // the agent that wrote it
 }
 
 // The keys of Item.Fields.
@@ -134,6 +135,9 @@ type Item struct {
 	EpicID         string            `json:"epicId,omitempty"`
 	OtherEpicIDs   []string          `json:"otherEpicIds,omitempty"`
 	CreatedAt      time.Time         `json:"createdAt,omitzero"`
+	// Revision guards a write of the title or the body. 0: the tracker has none.
+	Revision int64  `json:"revision,omitempty"`
+	Agent    string `json:"agent,omitempty"` // the agent of the last change
 }
 
 // Mine tells that me made the item or has it.
@@ -155,6 +159,9 @@ type ItemStub struct {
 	EpicID     string    `json:"epicId,omitempty"`
 	Key        string    `json:"key,omitempty"`
 }
+
+// ProjectDraft is a new project. The key is the prefix of the item keys.
+type ProjectDraft struct{ Key, Name, Description string }
 
 type ItemDraft struct {
 	Title, BodyMarkdown, Status, Priority string
@@ -351,11 +358,15 @@ type Epic struct {
 	LinkedAt    map[string]time.Time `json:"linkedAt,omitempty"`
 	Health      EpicHealth           `json:"health,omitempty"`
 	Counts      *EpicCounts          `json:"counts,omitempty"`
+	EventID     string               `json:"eventKey,omitempty"` // the event key that the tracker keeps
 }
 
 // EventKey is the item of the event rows of the epic, as Epic.eventKey of the app. It matches the Key pattern and has
 // at most 60 characters.
 func (e Epic) EventKey() string {
+	if e.EventID != "" {
+		return e.EventID
+	}
 	if e.Key != "" {
 		return strings.ToUpper(e.Key)
 	}

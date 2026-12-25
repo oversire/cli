@@ -16,6 +16,13 @@ const (
 	LayerCI       Layer = "ci"
 )
 
+const (
+	// AuthBuiltin is the auth of a vendor that is a part of the daemon: it has no token and no form.
+	AuthBuiltin = "builtin"
+	// BuiltinAccount is the id of the one account of such a vendor. It always exists.
+	BuiltinAccount = "home"
+)
+
 type FieldKind string
 
 const (
@@ -57,7 +64,14 @@ type Descriptor struct {
 	Auth   []string                                   // as wire.VendorAccountRow.Auth
 	CLI    *VendorCLI                                 // nil: none
 	Make   func(a Account, env Env) (Provider, error) // no I/O
+	Emits  []string                                   // the event kinds that the vendor writes itself
 }
+
+// Emitted tells that the vendor writes the rows of the kind itself, so the poller writes none.
+func (d Descriptor) Emitted(kind string) bool { return slices.Contains(d.Emits, kind) }
+
+// Builtin tells that the vendor is a part of the daemon.
+func (d Descriptor) Builtin() bool { return slices.Contains(d.Auth, AuthBuiltin) }
 
 // VendorCLI is the data of the command line tool of a vendor.
 type VendorCLI struct {
@@ -101,6 +115,17 @@ func (r *Registry) Descriptor(id string) (Descriptor, bool) {
 		return Descriptor{}, false
 	}
 	return r.ds[i], true
+}
+
+// Builtin gives the accounts that always exist: one for each vendor that is a part of the daemon.
+func (r *Registry) Builtin() []wire.AccountID {
+	var out []wire.AccountID
+	for _, d := range r.ds {
+		if d.Builtin() {
+			out = append(out, wire.AccountID{Provider: d.ID, ID: BuiltinAccount})
+		}
+	}
+	return out
 }
 
 // Descriptors gives the vendors of l in the order of NewRegistry.

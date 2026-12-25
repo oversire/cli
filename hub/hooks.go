@@ -626,7 +626,8 @@ func (k *Hooks) view(ctx context.Context, plan HookPlan, c hookCloud) []HookRow 
 	targets := k.targets(plan)
 	// A tracker with no webhooks polls. The plan does not name its workspaces.
 	for _, id := range k.o.Vendors.Accounts() {
-		if id.Provider != "plane" && k.o.Vendors.Layer(id) == provider.LayerTracker {
+		// The store of the daemon has no webhook and does not poll.
+		if id.Provider != "plane" && id.Provider != "oversire" && k.o.Vendors.Layer(id) == provider.LayerTracker {
 			targets = append(targets, hookTarget{id.ID, id.Provider})
 		}
 	}

@@ -514,9 +514,15 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
+	tickets, runTickets, err := openTickets(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	registry := providers(tickets, web.Get)
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
-		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:  filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
+		Builtin: registry.Builtin(),
+		Vault:   agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
+		Path:    filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -546,7 +552,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	vendorInstaller := vendors.NewInstaller(vendors.InstallerOptions{HTTP: &http.Client{}, Run: proc.Local{}, Root: vendorRoot,
 		GOOS: goos, GOARCH: goruntime.GOARCH, UserAgent: "OverSire/" + version, CatalogKey: catalogKey})
 	// Not proc.Logged: the args of a vendor command do not go to the log.
-	registry := providers()
 	// One Env for all adapters: all calls of one login share one gate. A redirect can take the token of a header
 	// to another host.
 	providerEnv := provider.Env{
@@ -1187,7 +1192,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		func(ctx context.Context) error { return wrapperSync.Run(ctx, gitRows.GitDirs, verifyHome.RepoSettings) },
 		outbox.Run, retier.Run, alertReporter.Run, cloudHints.Run, hints.Run, capt.Run, gitRows.Run, web.Run, func(ctx context.Context) error { return rows.RunRetention(ctx, c.log) },
 		approve.NewFollower(store, apStore, nil, c.log).Run, accBook.Run, accOutbox.Run, linker.Run, func(ctx context.Context) error { return accSecrets.Run(ctx, store, accLedger) },
-		paceBook.Run, handover.Run, keeper.Run, queued.Run}
+		paceBook.Run, handover.Run, keeper.Run, queued.Run, runTickets}
 	if serveCfg.UseTailscale() {
 		tasks = append(tasks, https.Run)
 	}

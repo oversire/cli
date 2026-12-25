@@ -122,7 +122,7 @@
       "additionalProperties": false
     },
     "VendorAccountRow": {
-      "description": "One row of the data of vendorAccount.list (an array) and the data of vendorAccount.check and vendorAccount.add. id is <provider>:<id>. values holds the fields that are not secret. secret is set, missing or gh (the gh login). state is ok, failed, checking or notChecked. No field holds a token.",
+      "description": "One row of the data of vendorAccount.list (an array) and the data of vendorAccount.check and vendorAccount.add. id is <provider>:<id>. values holds the fields that are not secret. secret is set, missing, gh (the gh login) or none (a vendor that is a part of the daemon). state is ok, failed, checking or notChecked. No field holds a token.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
@@ -130,8 +130,8 @@
         "displayName": { "type": "string", "minLength": 1 },
         "layer": { "description": "tracker, codeHost or ci. Empty when the provider is not registered.", "type": "string" },
         "values": { "type": "object", "additionalProperties": { "type": "string" } },
-        "auth": { "description": "token, cli:<name>, localApp or cloudApp.", "type": "array", "items": { "type": "string" } },
-        "secret": { "type": "string", "enum": ["set", "missing", "gh"] },
+        "auth": { "description": "token, cli:<name>, localApp, cloudApp or builtin.", "type": "array", "items": { "type": "string" } },
+        "secret": { "type": "string", "enum": ["set", "missing", "gh", "none"] },
         "state": { "type": "string", "enum": ["ok", "failed", "checking", "notChecked"] },
         "user": { "description": "The person that the last check found.", "type": "string" },
         "error": { "description": "The reason of a failed check.", "type": "string" },

@@ -358,3 +358,15 @@ func (IntakeDuplicated) Kind() string    { return "intake.duplicated" }
 func (IntakeDeleted) Kind() string       { return "intake.deleted" }
 func (ProjectCreated) Kind() string      { return "project.created" }
 func (ProjectArchived) Kind() string     { return "project.archived" }
+
+// Kinds are the kinds of each event row that the store writes.
+func Kinds() []string {
+	var out []string
+	for _, k := range []event.Kind{ItemCreated{}, ItemStateChanged{}, ItemUpdated{}, ItemLinkAdded{}, ItemAttachmentAdded{},
+		ItemArchived{}, ItemDeleted{}, ItemRestored{}, CommentCreated{}, CommentUpdated{}, CommentDeleted{}, EpicCreated{},
+		EpicUpdated{}, EpicClosed{}, EpicItemAdded{}, EpicItemRemoved{}, IntakeCreated{}, IntakeUpdated{}, IntakeAccepted{},
+		IntakeDeclined{}, IntakeSnoozed{}, IntakeDuplicated{}, IntakeDeleted{}, ProjectCreated{}, ProjectArchived{}} {
+		out = append(out, k.Kind())
+	}
+	return out
+}

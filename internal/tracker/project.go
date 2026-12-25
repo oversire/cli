@@ -116,7 +116,7 @@ func (s *Store) People(ctx context.Context) ([]Person, error) {
 	return out, err
 }
 
-// EnsureUser gives the user of the store, and makes it with this name when there is none.
+// EnsureUser gives the user of the store, and makes it with this name when there is none. "" takes the name of the OS.
 func (s *Store) EnsureUser(ctx context.Context, name string) (p Person, err error) {
 	err = s.db.Tx(ctx, func(tx *store.Tx) error {
 		p, err = ensureUser(tx, name)

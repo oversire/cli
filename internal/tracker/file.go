@@ -38,7 +38,8 @@ type File struct {
 	CreatedAt            time.Time
 }
 
-func (s *Store) path(sha string) string { return filepath.Join(s.dir, sha[:2], sha) }
+// Path is the place of the bytes of a hash.
+func (s *Store) Path(sha string) string { return filepath.Join(s.dir, sha[:2], sha) }
 
 // PutBytes keeps the bytes under their hash. AddFile then names them. Bytes that no file names go after 24 hours.
 func (s *Store) PutBytes(ctx context.Context, r io.Reader) (sha string, size int64, err error) {
@@ -68,10 +69,10 @@ func (s *Store) PutBytes(ctx context.Context, r io.Reader) (sha string, size int
 	// The rename also over the same bytes gives them a new time, so the clean does not take them before AddFile.
 	err = errors.Join(tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = os.MkdirAll(filepath.Dir(s.path(sha)), 0o700)
+		err = os.MkdirAll(filepath.Dir(s.Path(sha)), 0o700)
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), s.path(sha))
+		err = os.Rename(tmp.Name(), s.Path(sha))
 	}
 	if err != nil {
 		return "", 0, fmt.Errorf("tracker: keep a file: %w", err)
@@ -109,7 +110,7 @@ func (s *Store) OpenFile(ctx context.Context, id string) (io.ReadCloser, File, e
 	if f.ID == "" {
 		return nil, File{}, fmt.Errorf("%w: file %s", ErrNotFound, id)
 	}
-	b, err := os.Open(s.path(f.SHA256))
+	b, err := os.Open(s.Path(f.SHA256))
 	if err != nil {
 		return nil, File{}, fmt.Errorf("tracker: file %s: %w", id, err)
 	}
@@ -131,7 +132,7 @@ func (op AddFile) apply(r *run) (Result, error) {
 	if name == "" || !hashPattern.MatchString(op.SHA256) {
 		return Result{}, fmt.Errorf("%w: a file needs a name and a hash", ErrInvalid)
 	}
-	info, err := os.Stat(r.s.path(op.SHA256))
+	info, err := os.Stat(r.s.Path(op.SHA256))
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: the bytes of %s: %w", ErrNotFound, name, err)
 	}

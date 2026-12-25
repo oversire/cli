@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/provider/actions"
 	"github.com/oversire/cli/provider/bigtimer"
 	"github.com/oversire/cli/provider/github"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/plane"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
@@ -74,8 +75,9 @@ func newDesk(t *testing.T) *deskWorld {
 		w.steps = append(w.steps, fmt.Sprintf("%s %s %v", name, account, token))
 	}
 	w.desk = NewDesk(DeskOptions{
-		Accounts:  w.a,
-		Providers: provider.NewRegistry(fake(plane.Descriptor()), fake(bigtimer.Descriptor()), github.Descriptor(), actions.Descriptor()),
+		Accounts: w.a,
+		Providers: provider.NewRegistry(fake(plane.Descriptor()), fake(bigtimer.Descriptor()), github.Descriptor(), actions.Descriptor(),
+			fake(oversire.Descriptor(nil, nil))),
 		Env: provider.Env{HTTP: http.DefaultClient, Runner: providertest.GH(w.gh), Gates: provider.NewGates(provider.GatesOptions{}),
 			Now: time.Now, Log: log},
 		Rows: w.rows, Machine: "mba", Now: func() time.Time { return deskTime }, Log: log,
@@ -439,6 +441,32 @@ func TestDeskRemove(t *testing.T) {
 	w.ok(oneCall("remove", "bt.example.com"))
 	if want := []string{"dropped bigtimer:bt.example.com false"}; !slices.Equal(w.steps, want) {
 		t.Errorf("%q", w.steps)
+	}
+}
+
+// The account of the built-in tracker exists with no saved account and no token.
+func TestDeskBuiltinNoToken(t *testing.T) {
+	w := newDesk(t)
+	w.builtin = w.desk.o.Providers.Builtin()
+	w.open()
+	w.desk.o.Accounts = w.a
+	id := wire.AccountID{Provider: "oversire", ID: "home"}
+	if _, err := w.desk.Provider(context.Background(), id); err != nil || !slices.Contains(w.desk.Accounts(), id) {
+		t.Fatal(err, w.desk.Accounts())
+	}
+	rows := data[[]wire.VendorAccountRow](t, w.ok(deskCall("list", nil)))
+	if len(rows) != 1 || rows[0].Secret != "none" || !slices.Equal(rows[0].Auth, []string{"builtin"}) {
+		t.Fatalf("%+v", rows)
+	}
+	const refusal = "OverSire is a part of the daemon. Its account always exists, with no token."
+	for _, c := range []vcall{addCall("oversire", "t", nil, false), oneCall("remove", "oversire:home")} {
+		if res := w.take(c); res.Status != wire.AppCallNotAllowed || res.Summary != refusal {
+			t.Error(c.action, res.Status, res.Summary)
+		}
+	}
+	// A new home has its own one: the move does not copy it.
+	if len(w.a.stored()) != 0 || len(w.vault.values) != 0 {
+		t.Error(w.a.stored(), len(w.vault.values))
 	}
 }
 

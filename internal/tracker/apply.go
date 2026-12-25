@@ -154,12 +154,8 @@ func (r *run) me() (Person, error) {
 	if r.user.ID != "" {
 		return r.user, nil
 	}
-	name := "me"
-	if u, err := user.Current(); err == nil {
-		name = u.Username
-	}
 	var err error
-	r.user, err = ensureUser(r.tx, name)
+	r.user, err = ensureUser(r.tx, "")
 	return r.user, err
 }
 
@@ -172,7 +168,14 @@ func (r *run) by() (string, error) {
 	return me.Name, err
 }
 
+// ensureUser makes the user with name when there is none. "" takes the name of the OS.
 func ensureUser(tx *store.Tx, name string) (Person, error) {
+	if name == "" {
+		name = "me"
+		if u, err := user.Current(); err == nil {
+			name = u.Username
+		}
+	}
 	p := Person{User: true}
 	err := tx.QueryRowContext(tx.Context(), "SELECT id, name FROM people WHERE user = 1").Scan(&p.ID, &p.Name)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/oversire/cli/wire"
@@ -142,4 +143,67 @@ type LiveFeeder interface {
 	LiveFeedTimeout() time.Duration // the longest silence of a stream that is up
 	// LiveFeed blocks until the stream ends. A stream that ends gives an error.
 	LiveFeed(ctx context.Context, lastID string, got func(LiveSignal)) error
+}
+
+// AttachmentRemover takes a file off an item.
+type AttachmentRemover interface {
+	RemoveAttachment(ctx context.Context, i wire.ItemRef, id string) error
+}
+
+// FileOpener gives the bytes of a file of an item. The caller closes them.
+type FileOpener interface {
+	OpenFile(ctx context.Context, i wire.ItemRef, id string) (io.ReadCloser, Attachment, error)
+}
+
+type CommentEditor interface {
+	EditComment(ctx context.Context, i wire.ItemRef, id, markdown string) error
+	DeleteComment(ctx context.Context, i wire.ItemRef, id string) error
+}
+
+type LinkRemover interface {
+	RemoveLink(ctx context.Context, i wire.ItemRef, url string) error
+}
+
+// ItemRemover hides an item. A deleted item can come back for a limited time.
+type ItemRemover interface {
+	ArchiveItem(ctx context.Context, i wire.ItemRef, on bool) error
+	DeleteItem(ctx context.Context, i wire.ItemRef) error
+	RestoreItem(ctx context.Context, i wire.ItemRef) error
+}
+
+// RelationLister gives the relations of all items of a project with one call, by item key.
+type RelationLister interface {
+	ProjectRelations(ctx context.Context, p wire.ProjectRef) (map[string][]wire.ItemRelation, error)
+}
+
+type ProjectMaker interface {
+	CreateProject(ctx context.Context, d ProjectDraft) (Project, error)
+	ArchiveProject(ctx context.Context, p wire.ProjectRef, on bool) error
+	AddStatus(ctx context.Context, p wire.ProjectRef, name, group string) error
+}
+
+// Cause tells why a status changes with no command for it. It goes into the row of the item.
+type Cause struct{ Reason, Text string }
+
+type causeKey struct{}
+
+func WithCause(ctx context.Context, c Cause) context.Context {
+	return context.WithValue(ctx, causeKey{}, c)
+}
+
+func CauseOf(ctx context.Context) Cause {
+	c, _ := ctx.Value(causeKey{}).(Cause)
+	return c
+}
+
+type agentKey struct{}
+
+// WithAgent names the agent that writes below ctx. "" is a person.
+func WithAgent(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, agentKey{}, name)
+}
+
+func AgentOf(ctx context.Context) string {
+	name, _ := ctx.Value(agentKey{}).(string)
+	return name
 }

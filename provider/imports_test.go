@@ -42,7 +42,9 @@ func TestImports(t *testing.T) {
 			local, ok := strings.CutPrefix(i.path, module)
 			a := adapterOf(i.dir)
 			return a != "" && !i.test && ok && local != "provider" && local != "wire" && i.path != obsPkg &&
-				!(a == "provider/actions" && local == "provider/github")
+				!(a == "provider/actions" && local == "provider/github") &&
+				// The adapter of the ticket store of the daemon.
+				!(a == "provider/oversire" && (local == "internal/tracker" || strings.HasPrefix(local, "internal/core/")))
 		},
 		"no adapter imports os/exec": func(i goImport) bool {
 			return adapterOf(i.dir) != "" && i.path == "os/exec"

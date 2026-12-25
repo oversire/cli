@@ -18,6 +18,7 @@ var (
 	ErrTransport    = errors.New("No answer from the vendor")
 	ErrDecoding     = errors.New("Bad answer")
 	ErrVendor       = errors.New("The vendor refused the call")
+	ErrStale        = errors.New("The item changed after you read it")
 )
 
 const (

@@ -280,7 +280,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
-	book.Add(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(),
+	book.Add(vendors.NewDesk(vendors.DeskOptions{Accounts: accounts, Providers: providers(nil, nil),
 		Env:  provider.Env{HTTP: answers, Gates: provider.NewGates(provider.GatesOptions{}), Now: time.Now, Log: c.log},
 		Rows: capture.NewWriter(nil, nil, nil, "mbp", "", c.log), Machine: "mbp", Now: time.Now, Log: c.log,
 		Forget:  func(context.Context, string) error { return nil },

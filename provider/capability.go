@@ -53,6 +53,13 @@ const (
 	CapLogs                Capability = "logs"
 	CapOwners              Capability = "owners"
 	CapRepoWebhooks        Capability = "repoWebhooks"
+	CapAttachmentRemove    Capability = "attachmentRemove"
+	CapFileOpen            Capability = "fileOpen"
+	CapCommentEdit         Capability = "commentEdit"
+	CapLinkRemove          Capability = "linkRemove"
+	CapItemRemove          Capability = "itemRemove"
+	CapRelationList        Capability = "relationList"
+	CapProjectCreate       Capability = "projectCreate"
 )
 
 var interfaces = map[Capability]func(Provider) bool{
@@ -87,6 +94,13 @@ var interfaces = map[Capability]func(Provider) bool{
 	CapLogs:                is[LogReader],
 	CapOwners:              is[OwnerLister],
 	CapRepoWebhooks:        is[RepoWebhookManager],
+	CapAttachmentRemove:    is[AttachmentRemover],
+	CapFileOpen:            is[FileOpener],
+	CapCommentEdit:         is[CommentEditor],
+	CapLinkRemove:          is[LinkRemover],
+	CapItemRemove:          is[ItemRemover],
+	CapRelationList:        is[RelationLister],
+	CapProjectCreate:       is[ProjectMaker],
 }
 
 func is[T any](p Provider) bool {

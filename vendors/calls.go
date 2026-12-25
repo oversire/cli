@@ -231,6 +231,9 @@ func (c *Calls) resolve(a wire.VendorRunArgs) (t target, why string) {
 	records := c.o.Accounts.List()
 	noCLI := func(vendor string) string {
 		if d, ok := c.o.Providers.Descriptor(vendor); ok {
+			if d.Builtin() {
+				return d.Name + " keeps these items itself and has no vendor CLI. Use the oversire item commands."
+			}
 			vendor = d.Name
 		}
 		return vendor + " has no vendor CLI in OverSire."

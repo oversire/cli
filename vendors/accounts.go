@@ -48,14 +48,16 @@ func (r Record) Name() string { return r.Account.Provider + ":" + r.Account.ID }
 
 var ErrNoToken = errors.New("The account has no token.")
 
-// Options are the parts that Accounts uses. All are necessary.
+// Options are the parts that Accounts uses. All but Builtin and OnChange are necessary.
 type Options struct {
 	Vault agentsecret.Vault
 	Path  string      // the index file
 	Home  func() bool // this machine is home
 	Plan  func() Plan
 	Log   *slog.Logger
-	// OnChange gets the accounts whose record or token changed, after each good Save, Remove and TakeHome. It can be nil.
+	// Builtin are the accounts that always exist. They have no record in the index and no token.
+	Builtin []wire.AccountID
+	// OnChange gets the accounts whose record or token changed, after each good Save, Remove and TakeHome.
 	OnChange func(changed []wire.AccountID)
 }
 
@@ -248,6 +250,9 @@ func (a *Accounts) readLocked(ctx context.Context, name string) (string, error) 
 // account for each owner of the plan.
 func (a *Accounts) List() []Record {
 	out := a.stored()
+	for _, id := range a.o.Builtin {
+		out = append(out, Record{Account: id, Values: map[string]string{}, Origin: FromDaemon})
+	}
 	for owner, repos := range a.o.Plan().Owners {
 		for _, vendor := range []string{"github", "github-actions"} {
 			out = append(out, Record{Account: wire.AccountID{Provider: vendor, ID: owner},

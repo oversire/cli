@@ -61,7 +61,8 @@ func (r *report) events(p provider.Provider, events []wire.ProviderEvent, seen m
 }
 
 // Provider checks the base interface. Each suite gives all problems in one error, nil when the adapter passes.
-// mk makes a code host or CI account with one repo in Values["repos"].
+// mk makes a code host or CI account with one repo in Values["repos"]. For Unauthorized it gives nil when the vendor
+// has no token.
 func Provider(ctx context.Context, mk func(Scenario) (provider.Provider, error)) error {
 	r := &report{}
 	p, err := mk(Normal)
@@ -88,7 +89,7 @@ func Provider(ctx context.Context, mk func(Scenario) (provider.Provider, error))
 	}
 
 	bad, err := mk(Unauthorized)
-	if !r.step("make(unauthorized)", err) {
+	if !r.step("make(unauthorized)", err) || bad == nil {
 		return r.err()
 	}
 	_, err = bad.Probe(ctx)

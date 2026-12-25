@@ -53,13 +53,14 @@ func (v *fakeVault) Delete(_ context.Context, account string) {
 
 // env is one home daemon.
 type env struct {
-	t     *testing.T
-	path  string
-	vault *fakeVault
-	home  bool
-	plan  Plan
-	log   bytes.Buffer
-	a     *Accounts
+	t       *testing.T
+	path    string
+	vault   *fakeVault
+	home    bool
+	plan    Plan
+	log     bytes.Buffer
+	a       *Accounts
+	builtin []wire.AccountID
 }
 
 func newEnv(t *testing.T) *env {
@@ -74,7 +75,7 @@ func (e *env) open() {
 	e.t.Helper()
 	a, err := NewAccounts(Options{
 		Vault: e.vault, Path: e.path, Log: slog.New(slog.NewTextHandler(&e.log, nil)),
-		Home: func() bool { return e.home }, Plan: func() Plan { return e.plan },
+		Home: func() bool { return e.home }, Plan: func() Plan { return e.plan }, Builtin: e.builtin,
 	})
 	if err != nil {
 		e.t.Fatal(err)

@@ -120,7 +120,7 @@ func (d *Desk) Provider(ctx context.Context, id wire.AccountID) (provider.Provid
 		return nil, fmt.Errorf("OverSire has no account %s.", Record{Account: id}.Name())
 	}
 	token, err := d.o.Accounts.Token(ctx, id)
-	if err != nil && !gh {
+	if err != nil && !gh && !desc.Builtin() {
 		return nil, err
 	}
 	d.mu.Lock()
@@ -224,6 +224,8 @@ func (d *Desk) row(r Record) wire.VendorAccountRow {
 	gh := slices.Contains(desc.Auth, "cli:gh")
 	secret := "set"
 	switch {
+	case desc.Builtin():
+		secret = "none"
 	case gh && !r.HasToken:
 		secret = "gh"
 	case hasSecret && !r.HasToken:
@@ -299,11 +301,17 @@ func (d *Desk) check(ctx context.Context, c action.Call) (action.Answer, error) 
 	return action.Answer{Summary: "Account " + r.Name() + " is ok" + connected(who.Person.Name) + ".", Data: d.row(r)}, nil
 }
 
+func builtinRefusal(name string) string {
+	return name + " is a part of the daemon. Its account always exists, with no token."
+}
+
 // trackers gives the vendors that add takes.
 func (d *Desk) trackers() string {
 	var ids []string
 	for _, desc := range d.o.Providers.Descriptors(provider.LayerTracker) {
-		ids = append(ids, desc.ID)
+		if !desc.Builtin() {
+			ids = append(ids, desc.ID)
+		}
 	}
 	if n := len(ids); n > 1 {
 		return strings.Join(ids[:n-1], ", ") + " or " + ids[n-1]
@@ -333,6 +341,8 @@ func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
 	switch {
 	case ok && repoVendor(desc.ID):
 		return none, action.NotAllowed("%s", repoRefusal(desc.Name))
+	case desc.Builtin():
+		return none, action.NotAllowed("%s", builtinRefusal(desc.Name))
 	case !ok || desc.Layer != provider.LayerTracker:
 		return none, action.NotAllowed("OverSire has no provider %s. Give %s.", vendor, d.trackers())
 	}
@@ -480,6 +490,9 @@ func (d *Desk) remove(ctx context.Context, c action.Call) (action.Answer, error)
 	row := d.row(r)
 	if repoVendor(r.Account.Provider) {
 		return none, action.NotAllowed("%s", repoRefusal(row.DisplayName))
+	}
+	if desc, _ := d.o.Providers.Descriptor(r.Account.Provider); desc.Builtin() {
+		return none, action.NotAllowed("%s", builtinRefusal(desc.Name))
 	}
 	if err := d.drop(context.WithoutCancel(ctx), c.Who, d.o.Now(), "", r); err != nil {
 		return none, err
