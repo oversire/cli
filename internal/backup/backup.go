@@ -131,7 +131,7 @@ type Status struct {
 	Items    int       `json:"items"` // of the last good copy
 	Files    int       `json:"files"` // of the last good copy
 	Fault    string    `json:"fault,omitempty"`
-	FaultAt  time.Time `json:"faultAt,omitzero"` // the last run that failed
+	FaultAt  time.Time `json:"faultAt,omitzero"`   // the last run that failed
 	SameDisk bool      `json:"sameDisk,omitempty"` // the folder is on the disk of the data
 	Lost     int       `json:"lost,omitempty"`     // files of the last good copy with no bytes
 }
