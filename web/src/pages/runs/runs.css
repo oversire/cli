@@ -1,0 +1,129 @@
+.run-filters {
+  flex-wrap: wrap;
+  padding: 14px 0 8px;
+}
+.run-filters .ctl .grow {
+  font-size: 12px;
+}
+.run-time {
+  position: relative;
+  min-width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.run-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  gap: 28px;
+  margin-top: 18px;
+}
+.run-main,
+.run-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.run-counts {
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 12px 0;
+  list-style: none;
+  font-size: 12px;
+}
+.run-counts li {
+  gap: 6px;
+}
+.run-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+}
+.run-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 8px 0;
+}
+/* Each state has a shape or a border, not only a color. */
+.run-cells i {
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.run-cells .passed {
+  border-color: var(--grn);
+  background: var(--grn);
+}
+.run-cells .cached {
+  border: 2px solid var(--grn);
+}
+.run-cells .running {
+  border-color: var(--sky);
+  border-radius: 6px;
+  background: var(--sky);
+}
+.run-cells .failed {
+  border: 0;
+  background: var(--ver);
+  clip-path: polygon(0 0, 30% 0, 50% 30%, 70% 0, 100% 0, 100% 100%, 0 100%);
+}
+.run-cells .skipped {
+  border-style: dashed;
+}
+.run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+.run-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.run-name,
+.run-pick {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-pick {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.run-peek {
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.run-cmd {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.run-stall {
+  color: var(--org);
+}
+.run-jobs {
+  align-items: flex-start;
+  margin: 14px 0;
+}
+.run-foot {
+  flex-wrap: wrap;
+}
+.log .l.at {
+  background: var(--sel);
+}
+@media (max-width: 760px) {
+  .run-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-pick {
+    min-height: 44px;
+  }
+}
