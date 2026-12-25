@@ -129,11 +129,8 @@ func (s *Store) ItemByRef(ctx context.Context, ref string) (Item, error) {
 	ref = strings.TrimSpace(ref)
 	q := s.reads(ctx)
 	where, args := "i.id = ?", []any{ref}
-	if m := keyRefPattern.FindStringSubmatch(ref); m != nil {
-		n, _ := strconv.Atoi(m[2]) // the pattern has only digits
-		key := strings.ToUpper(m[1])
-		where = "i.number = ? AND (p.key = ? OR EXISTS(SELECT 1 FROM json_each(p.old_keys) WHERE value = ?))"
-		args = []any{n, key, key}
+	if byKey, keys := keyWhere(ref); byKey != "" {
+		where, args = byKey, keys
 	}
 	it, err := s.one(ctx, q, ref, where, args...)
 	if !errors.Is(err, ErrNotFound) {
@@ -145,6 +142,33 @@ func (s *Store) ItemByRef(ctx context.Context, ref string) (Item, error) {
 	}
 	return s.one(ctx, q, ref, `i.id IN (SELECT item_id FROM origins WHERE kind = 'item'
 		AND (old_id = ? OR old_key = ? OR url IN (?, ?)))`, ref, ref, url, url+"/")
+}
+
+// keyWhere selects the item of a key or an old key. It gives "" when ref is not a key.
+func keyWhere(ref string) (string, []any) {
+	m := keyRefPattern.FindStringSubmatch(ref)
+	if m == nil {
+		return "", nil
+	}
+	n, _ := strconv.Atoi(m[2]) // the pattern has only digits
+	key := strings.ToUpper(m[1])
+	return "i.number = ? AND (p.key = ? OR EXISTS(SELECT 1 FROM json_each(p.old_keys) WHERE value = ?))", []any{n, key, key}
+}
+
+// DeletedItem gives the deleted item of a key, for a restore.
+func (s *Store) DeletedItem(ctx context.Context, key string) (Item, error) {
+	where, args := keyWhere(key)
+	if where == "" {
+		return Item{}, fmt.Errorf("%w: item %s", ErrNotFound, key)
+	}
+	items, err := s.queryItems(ctx, s.reads(ctx), false, "i.deleted_at != 0 AND "+where, args...)
+	if err != nil {
+		return Item{}, err
+	}
+	if len(items) == 0 {
+		return Item{}, fmt.Errorf("%w: no deleted item %s", ErrNotFound, key)
+	}
+	return items[0], nil
 }
 
 // one gives the first item of where that is not deleted, with all its data.

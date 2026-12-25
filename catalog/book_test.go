@@ -314,6 +314,52 @@ func TestTrackBuiltin(t *testing.T) {
 	}
 }
 
+func TestCreateProject(t *testing.T) {
+	b, _, _, _ := oversiretest.Open(t, "APP")
+	v := newVendors()
+	v.add(oversiretest.Account, b)
+	set := newSettings(t, settings.Repos, nil)
+	book := catalog.New(catalog.Options{Path: filepath.Join(t.TempDir(), "catalog.json"), Vendors: v, Settings: set,
+		Put: func(context.Context, json.RawMessage) error { return nil }})
+	if err := book.Refresh(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	acts := action.NewBook(action.Options{Machine: "mbp"})
+	acts.Add(book.Actions()...)
+	for _, c := range []struct {
+		id, args, want, listed string
+		refused                bool
+	}{
+		{id: "project.create", args: `{"key":"new","name":"New one"}`, want: "NEW", listed: `"key":"NEW","name":"New one","tracked":true`},
+		{id: "project.create", args: `{"key":"app","name":"Again"}`, refused: true},
+		{id: "project.archive", args: `{"project":"NEW"}`, want: "archived", listed: `[{"key":"APP"`},
+		{id: "project.archive", args: `{"project":"NEW","on":false}`, want: "back", listed: `"key":"NEW"`},
+		{id: "project.archive", args: `{"project":"NONE"}`, refused: true},
+	} {
+		a, err := acts.Run(t.Context(), c.id, action.Call{Who: who, Args: json.RawMessage(c.args)})
+		if c.refused {
+			if err == nil {
+				t.Errorf("%s %s passed: %s", c.id, c.args, a.Summary)
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(a.Summary, c.want) {
+			t.Fatalf("%s %s = %q, %v; want %q", c.id, c.args, a.Summary, err, c.want)
+		}
+		a, err = acts.Run(t.Context(), "project.available", action.Call{Who: who, Args: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := json.Marshal(a.Data)
+		if err != nil || !strings.Contains(string(list), c.listed) {
+			t.Errorf("after %s %s: %s %v", c.id, c.args, list, err)
+		}
+		if strings.HasPrefix(c.listed, "[") && strings.Contains(string(list), `"key":"NEW"`) {
+			t.Errorf("an archived project stays in the list: %s", list)
+		}
+	}
+}
+
 // The fixture is a catalog doc that the app wrote, with fake data.
 func TestDocMatchesApp(t *testing.T) {
 	recorded, err := os.ReadFile("testdata/app_catalog_doc.json")

@@ -49,6 +49,9 @@ const projectUsage = `usage:
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
+  oversire project create KEY --name N [--json]
+  oversire project archive KEY [--undo] [--json]
+  oversire project statuses [P] --add NAME --group backlog|unstarted|started|completed|cancelled
   oversire project plan [P] [--project P] [--json]
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off] [--json]
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
@@ -372,6 +375,9 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	if sub == "settings" {
 		return c.projectSettings(ctx, args[1:])
 	}
+	if sub == "create" || sub == "archive" {
+		return c.projectStore(ctx, sub, args[1:])
+	}
 	switch sub {
 	case "look":
 		return c.projectLook(ctx, args[1:])
@@ -400,13 +406,16 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		return &exitError{2, fmt.Errorf("unknown project command %q\n%s", sub, projectUsage)}
 	}
 	f := c.newAppFlags("project " + sub)
-	var set, addLabel, color string
+	var set, add, color, group string
 	switch sub {
 	case "north-star":
 		f.fs.StringVar(&set, "set", "", "the new north star")
 	case "labels":
-		f.fs.StringVar(&addLabel, "add", "", "the name of a new label")
+		f.fs.StringVar(&add, "add", "", "the name of a new label")
 		f.fs.StringVar(&color, "color", "", "the color of the new label, for example #3B82F6")
+	case "statuses":
+		f.fs.StringVar(&add, "add", "", "the name of a new status")
+		f.fs.StringVar(&group, "group", "", "the group of the new status")
 	}
 	pos, err := f.parse(args[1:])
 	if err != nil {
@@ -432,7 +441,7 @@ func (c *cli) project(ctx context.Context, args []string) error {
 			return f.usage(projectUsage, errors.New("--color goes with --add"))
 		}
 		if given["add"] {
-			name := strings.TrimSpace(addLabel)
+			name := strings.TrimSpace(add)
 			if name == "" {
 				return f.usage(projectUsage, errors.New("give a label name"))
 			}
@@ -445,6 +454,13 @@ func (c *cli) project(ctx context.Context, args []string) error {
 			return c.runAction(ctx, f, "project.addLabel", map[string]any{"project": p, "name": name, "color": color}, c.printID)
 		}
 	}
+	if sub == "statuses" && (given["add"] || given["group"]) {
+		name := strings.TrimSpace(add)
+		if name == "" || group == "" {
+			return f.usage(projectUsage, errors.New("give --add and --group"))
+		}
+		return c.runAction(ctx, f, "project.addStatus", map[string]any{"project": p, "name": name, "group": group}, nil)
+	}
 	if sub == "refresh" {
 		return c.runAction(ctx, f, "project.refresh", map[string]any{"project": p}, nil)
 	}
@@ -455,6 +471,27 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		return c.runAction(ctx, f, "project.setNorthStar", map[string]any{"project": p, "text": set}, nil)
 	}
 	return c.runAction(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
+}
+
+// projectStore makes or archives a project of the ticket store of OverSire.
+func (c *cli) projectStore(ctx context.Context, sub string, args []string) error {
+	f := c.newAppFlags("project " + sub)
+	var name string
+	var undo bool
+	if sub == "create" {
+		f.fs.StringVar(&name, "name", "", "the project name")
+	} else {
+		f.fs.BoolVar(&undo, "undo", false, "bring the project back")
+	}
+	pos, err := f.parse(args)
+	if err != nil || len(pos) != 1 || sub == "create" && strings.TrimSpace(name) == "" {
+		return f.usage(projectUsage, err)
+	}
+	a := map[string]any{"key": pos[0], "name": name}
+	if sub == "archive" {
+		a = map[string]any{"project": pos[0], "on": !undo}
+	}
+	return c.runAction(ctx, f, "project."+sub, a, nil)
 }
 
 // callAction runs the action through the daemon and gives the result.
@@ -961,6 +998,9 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project create KEY --name N                 make a project in the tickets of OverSire
+  oversire project archive KEY [--undo]                take such a project out of the lists, or bring it back
+  oversire project statuses [P] --add NAME --group G   make a status
   oversire project plan [P] [--json]                   the plan of a project: dates, slack, links and relation reads
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code

@@ -45,6 +45,14 @@ const itemUsage = `usage:
   oversire item parent <KEY> <PARENT|none>
   oversire item link <KEY> <URL> [--title T]
   oversire item attach <KEY> <FILE> [--name N]
+  oversire item edit <KEY> --revision N (--title T | --body-file F|-)
+  oversire item attachment ls KEY... | get KEY ID --out FILE | rm KEY ID
+  oversire item comments KEY...
+  oversire item comment edit KEY ID --body-file F|- | rm KEY ID
+  oversire item links KEY...
+  oversire item unlink KEY URL
+  oversire item archive KEY... [--undo]
+  oversire item delete|restore KEY...
   oversire item context <KEY>
   oversire item catch-up <KEY> [--recap]
   oversire item confirm <KEY> ID
@@ -64,6 +72,7 @@ The status is an id, a name, or one of todo, progress, review, blocked, done. A 
 An area has at most 32 lower-case letters, digits or hyphens. An item has at most 6 areas.
 A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value. The estimate uses the units of the tracker, for example S, M, L or XL.
 --created-since lists only the loaded items. It leaves out an item with no creation time.
+item show and item context also take the old address of a moved ticket. item show gives the revision.
 --updated-since takes a DATE or an RFC 3339 time. --full implies --json and adds the parts of the item page.
 draft writes nothing to the tracker. image takes --intake INTAKE --project P for a picture of an intake item.
 --worktree sets the fixed worktree folder of the item: a path, a template with {key} (default .wt/{key}), or here for the
@@ -107,6 +116,7 @@ type itemFlags struct {
 	worktree                                        string
 	shareParentGroup, makeGroup                     bool
 	off                                             bool
+	revision                                        int64
 	only                                            stringsFlag
 	// The relate flags by relation kind.
 	relate map[string]*string
@@ -142,6 +152,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 	case "edit":
 		fs.StringVar(&it.title, "title", "", "the new title")
 		fs.StringVar(&it.bodyFile, "body-file", "", "the new Markdown description: a file, or - for stdin")
+		fs.Int64Var(&it.revision, "revision", 0, "the revision that you read")
 		it.registerSchedule(fs)
 	case "comment":
 		fs.StringVar(&it.bodyFile, "body-file", "", "the Markdown comment: a file, or - for stdin")
@@ -245,7 +256,12 @@ func (c *cli) item(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(itemUsage)}
 	}
+	if args[0] == "comment" && len(args) > 1 && (args[1] == "edit" || args[1] == "rm") {
+		return c.itemParts(ctx, args[0], args[1:])
+	}
 	switch args[0] {
+	case "attachment", "comments", "links", "unlink", "archive", "delete", "restore":
+		return c.itemParts(ctx, args[0], args[1:])
 	case "show":
 		return c.itemShow(ctx, args[1:])
 	case "usage":
@@ -273,6 +289,9 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	}
 	if len(pos) != 1 {
 		return f.usage(itemUsage, nil)
+	}
+	if pos[0], err = c.keyOfAddress(ctx, f, pos[0]); err != nil {
+		return err
 	}
 	key, err := itemKey(pos[0], *f.project)
 	if err != nil {
@@ -464,6 +483,9 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			if it.title != "" {
 				a["title"] = it.title
 			}
+		}
+		if it.revision > 0 {
+			a["revision"] = it.revision
 		}
 	case "status":
 		if err := want(2, 2); err != nil {
@@ -673,6 +695,9 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 		action = "item.attach"
 	case "context":
 		if err := want(1, 1); err != nil {
+			return err
+		}
+		if pos[0], err = c.keyOfAddress(ctx, f, pos[0]); err != nil {
 			return err
 		}
 		if err := first(); err != nil {
@@ -982,6 +1007,16 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item parent <KEY> <PARENT|none>             set or remove the parent
   oversire item link <KEY> <URL> [--title T]           add a web link
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
+  oversire item edit <KEY> --revision N ...            fail when the title or the description changed after revision N
+  oversire item attachment ls KEY... | get KEY ID --out FILE | rm KEY ID
+                                                       list, save or remove the files of an item
+  oversire item comments KEY...                        list the comments with their ids
+  oversire item comment edit KEY ID --body-file F|- | rm KEY ID
+                                                       change or remove a comment
+  oversire item links KEY...                           list the web links
+  oversire item unlink KEY URL                         remove a web link
+  oversire item archive KEY... [--undo]                hide items from the lists, or bring them back
+  oversire item delete|restore KEY...                  delete an item, or bring it back in 30 days
   oversire item context <KEY>                          show all that OverSire knows about the item
   oversire item catch-up <KEY> [--recap]               show where the item stands; --recap adds AI text
   oversire item confirm <KEY> ID                       confirm one agent choice of the recap

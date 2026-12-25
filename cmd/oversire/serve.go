@@ -785,8 +785,12 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}})
 	acts.Add(autopilot.Actions()...)
 	acts.Add(works.Actions()...)
-	acts.Add(itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
-		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store).Actions()...)
+	itemCtx := itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
+		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
+	parts := work.NewItemParts(board, itemCtx)
+	acts.Add(itemCtx.Actions()...)
+	acts.Add(parts.Actions()...)
+	srv.Handle(parts.Routes(ciFwd.Wrap)...)
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)

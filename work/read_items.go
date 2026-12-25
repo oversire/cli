@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -209,6 +210,9 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 func (s Snap) markdown(i provider.Item, comments []provider.Comment) string {
 	o, _ := s.option(i.StatusOptionID)
 	lines := []string{"Project: " + s.Summary.Ref.Account.ID + "/" + s.Summary.Title, "Work item: " + i.Key, "Status: " + cmp.Or(o.Name, "None")}
+	if i.Revision > 0 { // for item edit --revision
+		lines = append(lines, "Revision: "+strconv.FormatInt(i.Revision, 10))
+	}
 	var names []string
 	for name := range i.Fields {
 		if name != "Status" && name != "Title" {

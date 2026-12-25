@@ -394,7 +394,15 @@ func (a *adapter) DeleteItem(ctx context.Context, i wire.ItemRef) error {
 	return err
 }
 
+// RestoreItem takes a ref with no ID too: no other read gives the id of a deleted item.
 func (a *adapter) RestoreItem(ctx context.Context, i wire.ItemRef) error {
+	if i.ID == "" {
+		it, err := a.s.DeletedItem(ctx, i.Key)
+		if err != nil {
+			return failure(err)
+		}
+		i.ID = it.ID
+	}
 	_, err := a.apply(ctx, tracker.RestoreItem{Item: i.ID})
 	return err
 }
@@ -674,22 +682,26 @@ func (a *adapter) OpenFile(ctx context.Context, i wire.ItemRef, fileID string) (
 	return r, attachment(f), err
 }
 
-// fileURL is the address of the bytes on this disk.
-func (a *adapter) fileURL(ctx context.Context, itemID, fileID string) (string, error) {
-	r, f, err := a.open(ctx, itemID, fileID)
+// fileURL is the address of the route of the daemon that sends the bytes.
+func (a *adapter) fileURL(itemKey, fileID string) string {
+	return a.web() + "/v1/item-files/" + url.PathEscape(fileID) + "?key=" + url.QueryEscape(itemKey)
+}
+
+func (a *adapter) AttachmentURL(_ context.Context, i wire.ItemRef, f provider.Attachment) (string, error) {
+	return a.fileURL(i.Key, f.ID), nil
+}
+
+func (a *adapter) AssetURL(ctx context.Context, fileID string) (string, error) {
+	r, f, err := a.open(ctx, "", fileID)
 	if err != nil {
 		return "", err
 	}
 	r.Close()
-	return (&url.URL{Scheme: "file", Path: a.s.Path(f.SHA256)}).String(), nil
-}
-
-func (a *adapter) AttachmentURL(ctx context.Context, i wire.ItemRef, f provider.Attachment) (string, error) {
-	return a.fileURL(ctx, i.ID, f.ID)
-}
-
-func (a *adapter) AssetURL(ctx context.Context, fileID string) (string, error) {
-	return a.fileURL(ctx, "", fileID)
+	it, err := a.s.Item(ctx, f.Item)
+	if err != nil {
+		return "", failure(err)
+	}
+	return a.fileURL(it.Key, fileID), nil
 }
 
 func (a *adapter) AssetIDs(markdown string) []string {
