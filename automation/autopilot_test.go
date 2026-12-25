@@ -300,7 +300,7 @@ func (r *pilotRig) turnOn(s queue.Scope) {
 
 func (r *pilotRig) act(id, args string) {
 	r.t.Helper()
-	_, err := r.acts.Run(r.t.Context(), id, action.Call{Who: person, Door: action.DoorCLI, Args: json.RawMessage(args)})
+	_, err := r.acts.Run(r.t.Context(), id, action.Call{Who: person, Args: json.RawMessage(args)})
 	r.must(err)
 }
 

@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/app-call.json",
   "title": "OverSire actions",
-  "description": "The actions of the daemon (OVERSIRE-1252). POST /v1/actions/{id} runs one entry of the table of actions with an ActionRequest and answers with an AppCallResult. GET /v1/actions gives an ActionsPage. A machine that is not home sends the action of its own CLI to POST /v1/actions/{id} on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). A member call (OVERSIRE-528) is an action of a client app: the client sends MemberCallRequest to POST /v1/member-calls on the home daemon, and the home daemon answers with an AppCallResult. The daemon advertises the features actions and member-calls.",
-  "x-oversire-schema": 3,
+  "description": "The actions of the daemon (OVERSIRE-1252). POST /v1/actions/{id} runs one entry of the table of actions with an ActionRequest and answers with an AppCallResult. GET /v1/actions gives an ActionsPage. A machine that is not home sends the action of its own CLI to POST /v1/actions/{id} on the home daemon, with its daemon credential and the headers X-OverSire-Forwarded and X-OverSire-Via cli@<machine> (OVERSIRE-1027). The daemon advertises the feature actions.",
+  "x-oversire-schema": 4,
   "$defs": {
     "AppCallStatus": {
       "description": "ok: the action ran. failed: the action ran and did not work. notAllowed: the action did not run (no such action, a bad arg, an unknown project or epic).",
@@ -19,47 +19,6 @@
         "data": { "description": "Any JSON value." }
       },
       "required": ["id", "status", "summary"],
-      "additionalProperties": false
-    },
-    "MemberCaller": {
-      "description": "The app that sent a member call. The daemon fills it from the credential of the request, not from the body.",
-      "type": "object",
-      "properties": {
-        "machine": { "description": "The machine of the sender, for example mba.", "type": "string", "minLength": 1 },
-        "name": { "description": "The name of the credential, for example OverSire on mba.", "type": "string" },
-        "device": { "description": "The device id of the credential. Absent on loopback.", "type": "string", "minLength": 1 }
-      },
-      "required": ["machine", "name"],
-      "additionalProperties": false
-    },
-    "MemberCallRequest": {
-      "description": "The body of POST /v1/member-calls. action is an id of the table of actions. args holds the args of the action.",
-      "type": "object",
-      "properties": {
-        "action": { "type": "string", "minLength": 1 },
-        "args": { "type": "object" }
-      },
-      "required": ["action", "args"],
-      "additionalProperties": false
-    },
-    "MemberCall": {
-      "description": "One action of a client app. The home daemon makes it from a MemberCallRequest and runs it. The result is AppCallResult. A refused call gives notAllowed. A settings conflict gives failed with data {\"conflict\": true}.",
-      "type": "object",
-      "properties": {
-        "id": { "description": "The id of the call. The daemon makes it.", "type": "string", "minLength": 1 },
-        "action": { "type": "string", "minLength": 1 },
-        "args": { "type": "object" },
-        "from": { "$ref": "#/$defs/MemberCaller" },
-        "cli": {
-          "description": "Set when an oversire command sends the call through a daemon. The daemon names the agent as the actor, via cli@<machine>. Absent: a click of a client app.",
-          "type": "object",
-          "properties": {
-            "agent": { "description": "<harness> <session>. Absent: a human ran the command.", "type": "string", "minLength": 1 }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": ["id", "action", "args", "from"],
       "additionalProperties": false
     },
     "ActionKind": { "description": "read: changes nothing. change: changes data. outward: other people see the change. settings: changes a setting.", "enum": ["read", "change", "outward", "settings"] },

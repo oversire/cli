@@ -150,7 +150,7 @@ func TestContext(t *testing.T) {
 				c.setup(r)
 			}
 			jobs := addContext(r, c.facts)
-			res, got := r.call("work.context", `{"key":"`+c.key+`"}`, false)
+			res, got := r.call("work.context", `{"key":"`+c.key+`"}`)
 			if c.refused != "" {
 				if res.Status != wire.AppCallNotAllowed || res.Summary != c.refused {
 					t.Fatalf("%s %q", res.Status, res.Summary)
@@ -223,7 +223,7 @@ func TestContextOfTheApp(t *testing.T) {
 	}
 	addContext(r, contextFacts{sessions: map[string][]work.SessionFact{"SLING-1": slices.Clone(app.Sessions)},
 		questions: map[string][]work.QuestionFact{"SLING-1": slices.Clone(app.Questions)}})
-	res, got := r.call("work.context", `{"key":"SLING-1"}`, false)
+	res, got := r.call("work.context", `{"key":"SLING-1"}`)
 	if res.Summary != "SLING-1 Todo · 2 PRs · CI failed · 2 sessions · 1 question" || !reflect.DeepEqual(any(want), got) {
 		text, _ := json.MarshalIndent(got, "", "  ")
 		t.Errorf("%s %q\n%s", res.Status, res.Summary, text)

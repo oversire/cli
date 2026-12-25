@@ -28,6 +28,7 @@ type Sources struct {
 	Limits  func() wire.AgentAccountsPage
 	Problem func() int
 	Unread  func() int // nil or a zero when the unread dot is off
+	Shots   func() int // the screenshots that wait in the snap baskets
 }
 
 // Server is the part of server.Server that the light uses.
@@ -129,6 +130,7 @@ func (l *Light) Read(ctx context.Context, list wire.NeedsList) wire.StatusLight 
 		words = append(words, string(worst.Harness)+" "+string(level))
 	}
 	out.Label = strings.Join(words, " · ")
+	out.Shots = l.s.Shots()
 	return out
 }
 

@@ -31,7 +31,7 @@ const testmapUsage = `Usage:
   A map file is JSON: {"state": "active", "suites": [...]}. "state" is only for set; the default is the state of the map.
   A proposal file holds "suites" and optional "notes". The file of decide holds the edited "suites" of the proposal.
   --base is the revision that you edit. The default is the revision now. A newer revision gives a conflict. A file name - reads stdin.
-  Edit a map in the app: Settings › Projects › <project> › Tests.`
+  Edit a map in the web UI: the settings of the project, section Tests.`
 
 func testmapUsageErr() error { return &exitError{2, errors.New(testmapUsage)} }
 

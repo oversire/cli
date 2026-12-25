@@ -4,31 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
-	"time"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/verify"
 )
 
 const appUsage = `usage:
   oversire app run <action> ['<args as a JSON object>'] [--json]
-  oversire app open [--json]
-  oversire app login-item
+  oversire app open [<KEY|route>] [--on <machine>] [--json]
+  oversire app login-item [on|off|status]
   oversire app auto-open`
 
 // appHelp is the part of the main usage text for app.
 const appHelp = `  oversire app run <action> ['<json args>']            run an action of the daemon
                                                        epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
-  oversire app open                                    open the OverSire app on this Mac and wait until it connects (30 s at most)
-  oversire app login-item [on|off]                     change it in OverSire, Settings, General
+  oversire app open [<KEY|route>]                      the same as oversire open; with no page, open the start page
+  oversire app login-item [on|off|status]              open OverSire at login (app 2.0 or later)
   oversire app auto-open [on|off]                      no command opens the app now
 `
 
-const (
-	appOpenWait     = 40 * time.Second // the daemon waits 30 s
-	msgAppOldDaemon = "The daemon does not open the app. Update it: oversire update"
-)
+// bundleRunner runs the binary of OverSire.app (proc.Local).
+type bundleRunner interface {
+	Run(ctx context.Context, exe string, args []string, stdin []byte) ([]byte, []byte, error)
+}
 
 // app runs `oversire app <run|open|login-item|auto-open>`.
 func (c *cli) app(ctx context.Context, args []string) error {
@@ -39,9 +41,9 @@ func (c *cli) app(ctx context.Context, args []string) error {
 	case "run":
 		return c.appRun(ctx, args[1:])
 	case "open":
-		return c.appOpen(ctx, args[1:])
+		return c.openPage(ctx, "app open", "home", args[1:])
 	case "login-item":
-		return &exitError{1, errors.New("Change Open OverSire at login in OverSire, Settings, General.")}
+		return c.appLoginItem(ctx, args[1:])
 	case "auto-open":
 		return &exitError{1, errors.New("No command opens the app now.")}
 	}
@@ -67,36 +69,43 @@ func (c *cli) appRun(ctx context.Context, args []string) error {
 	return c.runAction(ctx, f, pos[0], a, c.printData)
 }
 
-// appOpen runs `oversire app open`. The daemon opens the app and waits until it connects.
-func (c *cli) appOpen(ctx context.Context, args []string) error {
-	f := c.newAppFlags("app open")
-	pos, err := f.parse(args)
-	if err != nil || len(pos) > 0 {
-		return f.usage(appUsage, err)
+// appLoginItem runs `oversire app login-item`: the flag of OverSire.app, which owns the login item.
+func (c *cli) appLoginItem(ctx context.Context, args []string) error {
+	verb := "status"
+	if len(args) > 0 {
+		verb = args[0]
 	}
-	d, err := c.daemonClient()
-	if err != nil {
+	if _, ok := parseOnOff(verb); len(args) > 1 || !ok && verb != "status" {
+		return &exitError{2, errors.New(appUsage)}
+	}
+	apps := c.apps
+	if apps == nil {
+		apps = []string{"/Applications/OverSire.app", filepath.Join(c.home, "Applications", "OverSire.app")}
+	}
+	for _, app := range apps {
+		plist, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
+		if err != nil {
+			continue
+		}
+		// A version before 2.0 does not know the flag and would start its window.
+		major, _, _ := strings.Cut(verify.BundleVersion(plist), ".")
+		if n, _ := strconv.Atoi(major); n < 2 {
+			return &exitError{1, errors.New("This OverSire.app is older than 2.0. Update it, then try again.")}
+		}
+		var run bundleRunner = proc.Local{}
+		if c.bundle != nil {
+			run = c.bundle
+		}
+		out, _, err := run.Run(ctx, filepath.Join(app, "Contents", "MacOS", "oversire"), []string{"--login-item", verb}, nil)
+		if text := strings.TrimSpace(string(out)); err != nil && text != "" {
+			return &exitError{1, errors.New(text)}
+		} else if err != nil {
+			return err
+		}
+		_, err = c.out.Write(out)
 		return err
 	}
-	// An old daemon has no GET /v1/app. Then the POST answers.
-	if s, err := d.appState(ctx); err == nil && s.Connected {
-		return c.printAppOpen(f, s, "The OverSire app was open already.")
-	}
-	d.http = &http.Client{Timeout: appOpenWait}
-	var s wire.AppOpenState
-	err = d.call(ctx, http.MethodPost, "/v1/app/open", wire.AppOpenRequest{Command: f.fs.Name(), Agent: f.agent()}, &s)
-	if err != nil {
-		return appDaemonError(err)
-	}
-	return c.printAppOpen(f, s, "The OverSire app is open.")
-}
-
-func (c *cli) printAppOpen(f *appFlags, s wire.AppOpenState, text string) error {
-	if *f.json {
-		return c.printJSON(s)
-	}
-	fmt.Fprintln(c.out, text)
-	return nil
+	return &exitError{3, errors.New("The OverSire app is not on this Mac. Install it, then try again.")}
 }
 
 func parseOnOff(s string) (on, ok bool) {
@@ -107,26 +116,6 @@ func parseOnOff(s string) (on, ok bool) {
 		return false, true
 	}
 	return false, false
-}
-
-// appDaemonError gives exit code 3 for no daemon, no app and a daemon that has no app routes.
-func appDaemonError(err error) error {
-	if de, ok := errors.AsType[*daemonError](err); ok {
-		switch de.Status {
-		case 0, http.StatusServiceUnavailable:
-			return &exitError{3, err}
-		case http.StatusNotFound:
-			return &exitError{3, errors.New(msgAppOldDaemon)}
-		}
-	}
-	return err
-}
-
-// appState reads GET /v1/app.
-func (d daemonClient) appState(ctx context.Context) (wire.AppOpenState, error) {
-	var s wire.AppOpenState
-	err := d.call(ctx, http.MethodGet, "/v1/app", nil, &s)
-	return s, err
 }
 
 func init() {

@@ -477,10 +477,10 @@ func pairingCode(s string) (string, bool) {
 	return code, len(code) == 8 && strings.Trim(code, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") == ""
 }
 
-// Routes gives the hand-over of the app.
+// Routes gives the hand-over of a sign-in.
 func (a *Account) Routes() []server.Route {
 	return []server.Route{{Pattern: "PUT /v1/cloud/account", Access: server.HostOnly,
-		Handle: server.HumanOnly("Only the OverSire app gives its sign-in. Run oversire cloud login.", a.put)}}
+		Handle: server.HumanOnly("Only a person gives a sign-in. Run oversire cloud login.", a.put)}}
 }
 
 func (a *Account) put(w http.ResponseWriter, r *http.Request) {

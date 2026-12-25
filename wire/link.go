@@ -26,11 +26,6 @@ type OpenRouteFrame struct {
 	Open OpenRoute `json:"open"`
 }
 
-// AppPresence is the body of POST /v1/presence: seconds since the last user input on the Mac of the app.
-type AppPresence struct {
-	Idle int `json:"idle"`
-}
-
 // OpenRequest is the body of POST /v1/open.
 type OpenRequest struct {
 	Path  string `json:"path"`

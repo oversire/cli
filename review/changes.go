@@ -77,6 +77,8 @@ type LandResult struct {
 }
 
 const (
+	// rowLimit is the byte limit of a read of pull requests. MCP cuts each answer itself.
+	rowLimit  = 256_000
 	badMethod = "The method is squash, merge or rebase."
 	openNeeds = "Give the key, the remote, the branch, the title, the body and the head commit."
 )
@@ -185,7 +187,7 @@ func (c *Changes) list(_ context.Context, call action.Call) (action.Answer, erro
 	if len(all) == 1 {
 		summary = "1 PR."
 	}
-	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"prs": rows, "total": len(all)}, rowLimit(call))}, nil
+	return action.Answer{Summary: summary, Data: action.Clip(map[string]any{"prs": rows, "total": len(all)}, rowLimit)}, nil
 }
 
 // loaded gives a loaded pull request and the name of its tracked repo.
@@ -224,15 +226,7 @@ func (c *Changes) get(ctx context.Context, call action.Call) (action.Answer, err
 		row.Labels = append(row.Labels, l.Name)
 	}
 	return action.Answer{Summary: fmt.Sprintf("%s#%d %s (%s).", repo, p.Number, p.Title, strings.ToLower(p.State)),
-		Data: action.Clip(row, rowLimit(call))}, nil
-}
-
-// rowLimit is the byte limit of a read of pull requests. A command and a web page get more than an AI tool.
-func rowLimit(call action.Call) int {
-	if call.Door == action.DoorCLI {
-		return 256_000
-	}
-	return action.ReadLimit
+		Data: action.Clip(row, rowLimit)}, nil
 }
 
 // runs gives the latest run of each workflow on branch, as run.list gives them. A repo with no CI gives none.
@@ -242,7 +236,7 @@ func (c *Changes) runs(ctx context.Context, repo, branch string) []map[string]an
 		Runs []map[string]any `json:"runs"`
 	}
 	args, _ := json.Marshal(map[string]any{"repo": repo, "branch": branch, "limit": 200})
-	a, err := c.o.Acts.Run(ctx, "run.list", action.Call{Door: action.DoorCLI, Args: args})
+	a, err := c.o.Acts.Run(ctx, "run.list", action.Call{Args: args})
 	if err != nil {
 		c.o.Log.Warn("pr.get: no runs", "repo", repo, "err", err)
 		return latest
@@ -528,7 +522,7 @@ func openChange(ctx context.Context, opener provider.ChangeOpener, branches prov
 // itemWrite runs a write of the item of a pull request. A failure does not undo the pull request.
 func (c *Changes) itemWrite(ctx context.Context, who server.Who, id string, args map[string]any) {
 	raw, _ := json.Marshal(args)
-	if _, err := c.o.Acts.Run(ctx, id, action.Call{Who: who, Door: action.DoorCLI, Args: raw}); err != nil {
+	if _, err := c.o.Acts.Run(ctx, id, action.Call{Who: who, Args: raw}); err != nil {
 		c.o.Log.Warn("review: no item write", "action", id, "key", args["key"], "err", err)
 	}
 }

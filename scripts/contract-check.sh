@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Compare each copy of the contract with contract/ of this checkout. It does not write.
+# With no copy folder, it also compares the fixtures of the shim.
 # Usage: contract-check.sh [<copy folder>...]
 set -euo pipefail
 
@@ -8,21 +9,30 @@ src="$root/contract"
 
 copies=("$@")
 if [ $# -eq 0 ]; then
-  for copy in "$root/../oversire/Contract" "$root/../cloud/src/contract"; do
-    if [ -d "$copy" ]; then
-      copies+=("$copy")
-    else
-      echo "contract-check: skip $copy: no folder."
-    fi
-  done
-  if [ ${#copies[@]} -eq 0 ]; then
+  copy="$root/../cloud/src/contract"
+  if [ -d "$copy" ]; then
+    copies+=("$copy")
+  else
+    echo "contract-check: skip $copy: no folder."
+  fi
+  shim="$root/../oversire/Tests/OverSireShimTests/fixtures"
+  [ -d "$shim" ] || echo "contract-check: skip $shim: no folder."
+  if [ ${#copies[@]} -eq 0 ] && [ ! -d "$shim" ]; then
     echo "contract-check: no copy to compare." >&2
     exit 2
   fi
 fi
 
 status=0
-for copy in "${copies[@]}"; do
+if [ -d "${shim:-}" ]; then
+  for name in notice status-light popover; do
+    if ! diff -r "$src/fixtures/$name" "$shim/$name"; then
+      status=1
+      echo "contract-check: copy $src/fixtures/$name to $shim/$name again." >&2
+    fi
+  done
+fi
+for copy in ${copies[@]+"${copies[@]}"}; do
   if [ ! -d "$copy" ]; then
     echo "contract-check: no folder $copy." >&2
     exit 2

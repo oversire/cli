@@ -57,7 +57,8 @@ func TestNoticeCommands(t *testing.T) {
 	light := statuslight.NewLight(statuslight.Sources{Needs: needs, Runs: empty, Ignored: func() map[string]wire.IgnoredFailure { return nil },
 		Tests:   func(context.Context) []wire.VerifyRun { return nil },
 		Limits:  func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} },
-		Problem: func() int { return 0 }, Unread: func() int { return 0 }}, srv, now)
+		Problem: func() int { return 0 }, Unread: func() int { return 0 },
+		Shots: func() int { return 0 }}, srv, now)
 	pop := popover.New(popover.Sources{Needs: needs, Runs: empty, Sessions: func(context.Context) []wire.DaemonSession { return nil },
 		Projects: func() []work.Snap { return nil }, Lanes: func() []wire.QueueLane { return nil }, Plans: func() int { return 0 },
 		Accounts: func() wire.AgentAccountsPage { return wire.AgentAccountsPage{} }, Pace: func() wire.PacePage { return wire.PacePage{} },

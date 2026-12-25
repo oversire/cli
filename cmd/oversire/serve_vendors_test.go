@@ -41,10 +41,9 @@ func (r *vendorRows) AddFor(_ wire.DaemonSession, d wire.EventDraft) { r.rows = 
 func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	no := func() bool { return false }
 	id := wire.AccountID{Provider: "plane", ID: "ocral"}
 	accounts, err := vendors.NewAccounts(vendors.Options{Vault: &memSecrets{m: map[string]string{}},
-		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true }, Owns: func() bool { return true },
+		Path: filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: func() bool { return true },
 		Plan: func() vendors.Plan {
 			return vendors.Plan{Links: []wire.VendorProjectLink{{Identifier: "OVERSIRE", Account: id}}}
 		}, Log: log})
@@ -63,7 +62,7 @@ func vendorBook(t *testing.T) (book *action.Book, rows *vendorRows, bin string) 
 	calls := vendors.NewCalls(vendors.CallsOptions{Accounts: accounts, Providers: provider.NewRegistry(plane.Descriptor(), github.Descriptor()),
 		Run: vendorRunner{}, Install: vendors.NewInstaller(vendors.InstallerOptions{Run: vendorRunner{}, Root: t.TempDir()}),
 		Rows: rows, Machine: "mbp", Environ: func(string) string { return "" }, Paths: []string{dir}, Now: time.Now})
-	book = action.NewBook(action.Options{Machine: "mbp", AppHere: no, Log: log})
+	book = action.NewBook(action.Options{Machine: "mbp", Log: log})
 	book.Add(calls.Actions()...)
 	return book, rows, bin
 }

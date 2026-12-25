@@ -48,6 +48,7 @@ type Sources struct {
 	Problems  func() []wire.Problem
 	Joins     func() []group.Pending
 	Runs      func(ctx context.Context) []wire.VerifyRun // queued and running
+	State     func() wire.StateOwner                     // who has the state of the automatic work
 	Flaky     func(repo, run string) bool                // the daemon runs the failed run again
 }
 
@@ -62,7 +63,7 @@ const (
 type notice struct {
 	wire.Notice
 	buttons []Button
-	source  string // the state that keeps it open: need, problem, join, stall or queue. Empty: an event.
+	source  string // the state that keeps it open: need, problem, join, stall, queue or state. Empty: an event.
 	row     string // the needs row
 	sent    uint64 // the screen that got it, or 0
 	hold    bool   // a state that only keeps an open notice, and opens none

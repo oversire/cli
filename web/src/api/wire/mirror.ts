@@ -53,21 +53,6 @@ export type MirrorPage = {
   reset: boolean
 }
 
-export type MirrorPut = {
-  appVersion: string
-  docs: MirrorDoc[]
-  epoch: string
-  ready?: boolean
-  source: string
-  sourceName: string
-}
-
-export type MirrorPutResult = {
-  applied: number
-  head: MirrorHead
-  same: number
-}
-
 export type MirrorReader = {
   device?: string
   head: number

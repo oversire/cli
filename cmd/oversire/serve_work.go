@@ -112,13 +112,13 @@ func followBindings(x *binding.Index, changed func()) func([]wire.StoreOp) {
 }
 
 // ticketLink adds the link of an artifact with item.link. The book runs it at home.
-func ticketLink(acts *action.Book) func(ctx context.Context, agent, key, url, title string) error {
+func ticketLink(acts *action.Book, machine string) func(ctx context.Context, agent, key, url, title string) error {
 	return func(ctx context.Context, agent, key, url, title string) error {
 		args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": title})
 		if err != nil {
 			return err
 		}
-		res, err := acts.Command(ctx, "item.link", wire.ActionRequest{Args: args, Agent: agent})
+		res, err := acts.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: machine}, "item.link", wire.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
@@ -140,7 +140,7 @@ func findingFixer(o finding.FixOptions, acts *action.Book, creates *work.Creates
 		if err != nil {
 			return ""
 		}
-		a, err := acts.Run(ctx, "project.review", action.Call{Who: who, Door: action.DoorCLI, Args: args})
+		a, err := acts.Run(ctx, "project.review", action.Call{Who: who, Args: args})
 		if err != nil {
 			return ""
 		}

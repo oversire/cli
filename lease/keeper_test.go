@@ -2,6 +2,7 @@ package lease
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -121,9 +123,23 @@ func TestKeeper(t *testing.T) {
 			r.appTakes(t)
 			r.appQuits(t)
 			synctest.Wait()
-			if r.k.Owns() || r.started.Load() != 0 || r.k.State() != (wire.StateOwner{Owner: wire.OwnerNone, Text: "Automations: wait for the OverSire app on mbp."}) ||
+			if r.k.Owns() || r.started.Load() != 0 || r.k.State() != (wire.StateOwner{Owner: wire.OwnerNone, Text: "Automations: run oversire group take-state on mbp."}) ||
 				!strings.Contains(r.k.Hint(), "oversire group take-state") {
 				t.Fatal(r.k.State(), r.started.Load())
+			}
+		}},
+		{"no state: an action has its answer at once, also with a shim connected", func(t *testing.T, r *keeperRig) {
+			r.used = true
+			r.boot()
+			r.run(t)
+			acts := action.NewBook(action.Options{Keeper: r.k, Machine: "mbp", Log: slog.New(slog.DiscardHandler)})
+			acts.Add(action.Spec{ID: "t.do", Title: "Do", Help: "Does it.", Kind: action.Change, Command: "do",
+				Run: func(context.Context, action.Call) (action.Answer, error) { return action.Answer{}, nil }})
+			start := time.Now()
+			_, err := acts.Command(t.Context(), server.Who{Type: wire.ActorHuman, Machine: "mbp"}, "t.do", wire.ActionRequest{})
+			call, ok := errors.AsType[*action.CallError](err)
+			if !ok || call.Status != http.StatusServiceUnavailable || !strings.Contains(call.Text, "oversire group take-state") || time.Since(start) != 0 {
+				t.Fatal(err, time.Since(start))
 			}
 		}},
 		{"the hand-over, then it owns, also after a restart", func(t *testing.T, r *keeperRig) {
@@ -183,8 +199,8 @@ func TestKeeper(t *testing.T) {
 				text   string
 			}{
 				{loopback, "claude s1", 403, "An agent cannot run group take-state."},
-				{appMini, "", 403, "Only the app or the CLI on mbp"},
-				{daemonMBP, "", 403, "Only the app or the CLI on mbp"},
+				{appMini, "", 403, "Only the CLI on mbp"},
+				{daemonMBP, "", 403, "Only the CLI on mbp"},
 			} {
 				if code, body := r.post(tc.caller, tc.agent); code != tc.code || !strings.Contains(body, tc.text) {
 					t.Fatal(tc.caller.Name, code, body)
@@ -242,7 +258,7 @@ func TestKeeperTakeHome(t *testing.T) {
 	}{
 		{name: "with the mark", base: old(t, false)},
 		{name: "without the mark", base: old(t, true),
-			err: "mbp does not have the state of its app yet. Open OverSire there one time, then move the home."},
+			err: "mbp does not have the state yet. Run oversire group take-state there, then move the home."},
 		{name: "an old home with no route", base: noRoute.URL, err: "Update OverSire on mbp first."},
 		{name: "a recovery: the old home does not answer", base: down.URL, offline: true},
 	} {

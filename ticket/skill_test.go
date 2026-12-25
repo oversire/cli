@@ -60,7 +60,7 @@ func TestBodyRendersEachVerb(t *testing.T) {
 		t.Error("new has no epic step")
 	}
 	ab, _ := s.Body("autopilot", c)
-	for _, want := range []string{"oversire autopilot on --dry-run", "oversire autopilot pause", "Click Turn on"} {
+	for _, want := range []string{"oversire autopilot on --dry-run", "oversire autopilot pause", "Answer Yes"} {
 		if !strings.Contains(ab, want) {
 			t.Errorf("autopilot body has no %q", want)
 		}

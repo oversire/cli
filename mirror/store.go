@@ -1,5 +1,5 @@
-// Package mirror keeps the mirror feed of the home daemon (OVERSIRE-525). The app that holds the automations lease
-// (the source) or the daemon puts the provider data in it. Each client app reads it with a cursor.
+// Package mirror keeps the mirror feed of the home daemon (OVERSIRE-525). The daemon puts the provider data in it.
+// Each client app reads it with a cursor.
 package mirror
 
 import (
@@ -27,7 +27,7 @@ import (
 const (
 	// PageLimit is the most docs in one page.
 	PageLimit = 500
-	// MaxDocs, MaxDocBytes and MaxBatchBytes are the limits of one put.
+	// MaxDocs, MaxDocBytes and MaxBatchBytes are the limits of one write.
 	MaxDocs       = 500
 	MaxDocBytes   = 1 << 20
 	MaxBatchBytes = 8 << 20
@@ -40,14 +40,12 @@ const (
 )
 
 var (
-	ErrEpoch    = errors.New("the epoch is not the epoch of the mirror")
 	ErrTooLarge = errors.New("the batch is too large")
 	ErrBadDoc   = errors.New("the doc is not valid")
 	ErrAppReads = errors.New("An app reads for itself.")
 )
 
-// Source is the sender of the last accepted put. App is put.Source, the app device that holds the lease.
-// Device, Name and Machine come from the caller of the request. A loopback caller has no device.
+// Source is the app that put the docs of an older version. A home that has one had an app.
 type Source struct {
 	App, Device, Name, Machine string
 	Loopback                   bool
@@ -149,12 +147,12 @@ func (s *Store) fail(what string, err error) {
 }
 
 // check applies the limits and the rules of the contract. It reads no state.
-func check(p wire.MirrorPut) error {
-	if len(p.Docs) > MaxDocs {
+func check(docs []wire.MirrorDoc) error {
+	if len(docs) > MaxDocs {
 		return fmt.Errorf("%w: more than %d docs", ErrTooLarge, MaxDocs)
 	}
 	total := 0
-	for i, d := range p.Docs {
+	for i, d := range docs {
 		if len(d.Body) > MaxDocBytes {
 			return fmt.Errorf("%w: docs[%d] is over %d bytes", ErrTooLarge, i, MaxDocBytes)
 		}
@@ -162,7 +160,7 @@ func check(p wire.MirrorPut) error {
 			return fmt.Errorf("%w: more than %d bytes", ErrTooLarge, MaxBatchBytes)
 		}
 	}
-	for i, d := range p.Docs {
+	for i, d := range docs {
 		switch {
 		case !d.Kind.Valid():
 			return fmt.Errorf("%w: docs[%d].kind %q", ErrBadDoc, i, d.Kind)
@@ -184,77 +182,45 @@ func isObject(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &m) == nil && m != nil
 }
 
-// Put writes the docs that changed, in one transaction. The daemon sets hash and seq. A doc with the same hash and v is a no-op.
-// The source is recorded for each accepted put, also when no doc changed.
-func (s *Store) Put(p wire.MirrorPut, src Source) (wire.MirrorPutResult, error) {
-	if err := check(p); err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	defer tx.Rollback()
-	m, err := readMeta(tx)
-	if err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	if p.Epoch != m.epoch {
-		return wire.MirrorPutResult{}, ErrEpoch
-	}
-	now := s.clock().UnixMilli()
-	applied, err := apply(tx, &m, p.Docs, now)
-	if err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	// A new source has to send all its docs and say so.
-	m.ready = p.Ready || m.ready && m.source == p.Source
-	if _, err := tx.Exec(`UPDATE meta SET head = ?, ready = ?, source = ?, source_name = ?, source_device = ?, source_caller = ?,
-		source_machine = ?, source_loopback = ?, app_version = ?, published_at = ? WHERE id = 1`,
-		m.head, m.ready, p.Source, p.SourceName, src.Device, src.Name, src.Machine, src.Loopback, p.AppVersion, now); err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return wire.MirrorPutResult{}, err
-	}
-	return wire.MirrorPutResult{Head: s.Head(), Applied: applied, Same: len(p.Docs) - applied}, nil
+// PutResult is the result of a write. Applied is the number of docs that changed, Same the number with the same hash.
+type PutResult struct {
+	Head          wire.MirrorHead
+	Applied, Same int
 }
 
-// PutDaemon writes docs of the daemon in one transaction. It keeps the source and takes the present epoch.
-// ready can only go from false to true. When may is false, nothing is written and the error is ErrAppReads.
-func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool, may func() bool) (wire.MirrorPutResult, error) {
-	if err := check(wire.MirrorPut{Docs: docs}); err != nil {
-		return wire.MirrorPutResult{}, err
+// PutDaemon writes the docs that changed, in one transaction. It sets hash and seq: a doc with the same hash and v
+// is a no-op. ready can only go from false to true. When may is false, nothing is written and the error is ErrAppReads.
+func (s *Store) PutDaemon(docs []wire.MirrorDoc, ready bool, may func() bool) (PutResult, error) {
+	if err := check(docs); err != nil {
+		return PutResult{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return wire.MirrorPutResult{}, err
+		return PutResult{}, err
 	}
 	defer tx.Rollback()
 	// Inside the transaction: the store has one connection, so a reader of the index waits for this write.
 	if !may() {
-		return wire.MirrorPutResult{}, ErrAppReads
+		return PutResult{}, ErrAppReads
 	}
 	m, err := readMeta(tx)
 	if err != nil {
-		return wire.MirrorPutResult{}, err
+		return PutResult{}, err
 	}
 	now := s.clock().UnixMilli()
 	applied, err := apply(tx, &m, docs, now)
 	if err != nil {
-		return wire.MirrorPutResult{}, err
+		return PutResult{}, err
 	}
 	if _, err := tx.Exec("UPDATE meta SET head = ?, ready = ?, published_at = ? WHERE id = 1", m.head, m.ready || ready, now); err != nil {
-		return wire.MirrorPutResult{}, err
+		return PutResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return wire.MirrorPutResult{}, err
+		return PutResult{}, err
 	}
-	return wire.MirrorPutResult{Head: s.Head(), Applied: applied, Same: len(docs) - applied}, nil
+	return PutResult{Head: s.Head(), Applied: applied, Same: len(docs) - applied}, nil
 }
 
 // apply writes the docs that changed and moves m.head. It gives the number of them.
@@ -291,11 +257,6 @@ func apply(tx *sql.Tx, m *meta, docs []wire.MirrorDoc, now int64) (applied int, 
 		applied++
 	}
 	return applied, nil
-}
-
-// DaemonKind tells if the daemon writes the docs of this kind while it polls.
-func DaemonKind(k wire.MirrorKind) bool {
-	return k.Valid() && k != wire.MirrorSettings && k != wire.MirrorCatalog
 }
 
 const docColumns = "kind, id, v, hash, seq, at, deleted, body"

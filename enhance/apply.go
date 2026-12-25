@@ -132,7 +132,7 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 		if err != nil {
 			return err
 		}
-		_, err = e.o.Actions.Run(ctx, id, action.Call{Who: who, Door: action.DoorCLI, Args: raw})
+		_, err = e.o.Actions.Run(ctx, id, action.Call{Who: who, Args: raw})
 		return err
 	}
 	if t.view.Intake == "" {

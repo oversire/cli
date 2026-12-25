@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	ErrNoCIData  = errors.New("the source app sends no CI data")
+	ErrNoCIData  = errors.New("there is no CI data")
 	ErrUntracked = errors.New("the repo is not tracked")
 	ErrNoJobs    = errors.New("the jobs of the run are not in the index")
 )
@@ -95,7 +95,7 @@ type Index struct {
 	changed chan struct{}
 }
 
-// NewIndex makes the index. online tells if the source app is connected.
+// NewIndex makes the index. online tells if the daemon reads the CI data.
 func NewIndex(feed Feed, book *Book, online func() bool, now func() time.Time) *Index {
 	if online == nil {
 		online = func() bool { return false }
@@ -277,11 +277,7 @@ func (x *Index) Repo(repo string) (wire.CIRepoState, error) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	if x.state == nil {
-		text := "The OverSire app on " + x.SourceMachine() + " sends no CI data. Update the app."
-		if x.daemonReads() {
-			text = "The daemon has no CI data yet. Run oversire data status."
-		}
-		return wire.CIRepoState{}, textError{ErrNoCIData, text}
+		return wire.CIRepoState{}, textError{ErrNoCIData, "The daemon has no CI data yet. Run oversire data status."}
 	}
 	for _, s := range x.state.Repos {
 		if strings.EqualFold(s.Repo, repo) {

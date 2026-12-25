@@ -54,22 +54,6 @@ type MirrorDoc struct {
 	Body    json.RawMessage `json:"body,omitempty"`
 }
 
-// MirrorPut is the body of PUT /v1/mirror/docs. Source is the app device that holds the automations lease.
-type MirrorPut struct {
-	Epoch      string      `json:"epoch"`
-	Source     string      `json:"source"`
-	SourceName string      `json:"sourceName"`
-	AppVersion string      `json:"appVersion"`
-	Ready      bool        `json:"ready,omitempty"`
-	Docs       []MirrorDoc `json:"docs"`
-}
-
-type MirrorPutResult struct {
-	Head    MirrorHead `json:"head"`
-	Applied int        `json:"applied"`
-	Same    int        `json:"same"`
-}
-
 type MirrorHead struct {
 	Epoch         string         `json:"epoch"`
 	Head          int64          `json:"head"`

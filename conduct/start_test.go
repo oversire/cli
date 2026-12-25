@@ -157,7 +157,7 @@ func TestStartActions(t *testing.T) {
 					}
 					return root, []string{"oversire/cli", "oversire"}
 				}})...)
-			a, err := book.Run(context.Background(), tc.id, action.Call{Door: action.DoorCLI, Args: json.RawMessage(tc.args)})
+			a, err := book.Run(context.Background(), tc.id, action.Call{Args: json.RawMessage(tc.args)})
 			if tc.refused != "" {
 				if !action.Refused(err) || err.Error() != tc.refused || r.sessions.launch != nil || r.peers.path != "" {
 					t.Fatalf("%v", err)

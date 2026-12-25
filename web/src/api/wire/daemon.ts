@@ -48,32 +48,6 @@ export type AgentSecretValues = {
   env: Record<string, string>
 }
 
-export type AppOpenRecord = {
-  agent?: string
-  at: Date
-  command?: string
-  result: "ok" | "timeout" | "failed"
-  waitMs?: number
-}
-
-export type AppOpenRequest = {
-  agent?: string
-  command?: string
-}
-
-export type AppOpenSettings = {
-  autoOpen: boolean
-  via?: string
-}
-
-export type AppOpenState = {
-  autoOpen: boolean
-  canOpen: boolean
-  connected: boolean
-  last?: AppOpenRecord
-  opening: boolean
-}
-
 export type CleanupLine = {
   detail: string
   folder?: string
@@ -574,27 +548,6 @@ export type UpdateStatus = {
   fix?: string
   installed?: string
   latest?: string
-}
-
-export type VendorAccountRefusal = {
-  account: refs.AccountID
-  reason: "needsToken" | "noTokenAllowed"
-}
-
-export type VendorAccountSecret = {
-  account: refs.AccountID
-  token?: string
-  values: Record<string, string>
-}
-
-export type VendorAccountsSync = {
-  accounts: VendorAccountSecret[]
-  projects?: VendorProjectLink[]
-}
-
-export type VendorAccountsSyncResult = {
-  accounts: number
-  refused: VendorAccountRefusal[]
 }
 
 export type VendorProjectLink = {

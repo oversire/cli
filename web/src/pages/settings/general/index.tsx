@@ -12,10 +12,7 @@ export const general: Parts<'general' | 'projects' | 'repos' | 'vendors' | 'aler
     rows: [
       'Theme',
       'First page',
-      'One row per workflow',
       'Items per project',
-      'Hide done items',
-      'List sub-items as rows',
       'Reopen a done parent with open sub-items',
       'Check trackers every',
       'New item from any app',

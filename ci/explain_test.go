@@ -119,7 +119,7 @@ func (x *explainEnv) errText(id string, req wire.CIExplainRequest, want int) str
 	return e.Error
 }
 
-func aiReply(cause string) func(wire.MemberCall) (wire.AppCallResult, error) {
+func aiReply(cause string) func(ran) (wire.AppCallResult, error) {
 	return okData(wire.CIExplanation{Repo: "o/r", Run: "9002", Attempt: 1, Cause: cause, Fix: "Fix it.", Confidence: "medium", At: t0, Source: "ai"})
 }
 
@@ -152,7 +152,7 @@ func TestExplainMissCallsApp(t *testing.T) {
 	c := x.calls.calls[0]
 	var args map[string]any
 	_ = json.Unmarshal(c.Args, &args)
-	if c.Action != "ci.explain" || c.CLI == nil || c.CLI.Agent != "claude" || args["repo"] != "o/r" || args["runId"] != "9002" || args["attempt"] != float64(1) ||
+	if c.Action != "ci.explain" || c.Agent != "claude" || args["repo"] != "o/r" || args["runId"] != "9002" || args["attempt"] != float64(1) ||
 		args["job"] != "build" || args["force"] != nil {
 		t.Fatalf("%+v %v", c, args)
 	}
@@ -161,7 +161,7 @@ func TestExplainMissCallsApp(t *testing.T) {
 func TestExplainSingleFlight(t *testing.T) {
 	x := explainAPI(t)
 	started, release := make(chan struct{}, 4), make(chan struct{})
-	x.calls.reply = func(c wire.MemberCall) (wire.AppCallResult, error) {
+	x.calls.reply = func(c ran) (wire.AppCallResult, error) {
 		started <- struct{}{}
 		<-release
 		return aiReply("Once.")(c)
@@ -212,8 +212,8 @@ func TestExplainForceLimit(t *testing.T) {
 
 func TestExplainForceFailureFreesWindow(t *testing.T) {
 	x := explainAPI(t)
-	x.calls.reply = func(c wire.MemberCall) (wire.AppCallResult, error) {
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallFailed, Summary: "The AI failed."}, nil
+	x.calls.reply = func(c ran) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "The AI failed."}, nil
 	}
 	if e := x.errText("9002", wire.CIExplainRequest{Repo: "o/r", Force: true}, 502); e != "The AI failed." {
 		t.Fatal(e)
@@ -238,7 +238,7 @@ func TestExplainNotFailed(t *testing.T) {
 
 func TestExplainTimeout(t *testing.T) {
 	x := explainAPI(t)
-	x.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
+	x.calls.reply = func(ran) (wire.AppCallResult, error) {
 		return wire.AppCallResult{}, context.DeadlineExceeded
 	}
 	if e := x.errText("9002", wire.CIExplainRequest{Repo: "o/r"}, 504); !strings.Contains(e, "Ask again in a minute") {
@@ -248,8 +248,8 @@ func TestExplainTimeout(t *testing.T) {
 
 func TestExplainAppNotAllowed(t *testing.T) {
 	x := explainAPI(t)
-	x.calls.reply = func(c wire.MemberCall) (wire.AppCallResult, error) {
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallNotAllowed, Summary: "Set an AI engine in Settings › AI."}, nil
+	x.calls.reply = func(c ran) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Set an AI engine in Settings › AI."}, nil
 	}
 	if e := x.errText("9002", wire.CIExplainRequest{Repo: "o/r"}, 422); e != "Set an AI engine in Settings › AI." {
 		t.Fatal(e)
@@ -321,20 +321,12 @@ func TestExplainAuto(t *testing.T) {
 	}
 }
 
-func TestExplainActions(t *testing.T) {
+func TestExplainAction(t *testing.T) {
 	x := explainAPI(t)
 	x.cause.owns = true
-	var answers []string
-	for _, spec := range x.e.Actions() {
-		res, err := spec.Run(context.Background(), action.Call{Args: json.RawMessage(`{"repo":"o/r","runId":"9002"}`)})
-		if err != nil {
-			t.Fatalf("%s: %v", spec.ID, err)
-		}
-		answers = append(answers, spec.ID+": "+res.Summary)
-	}
-	want := "Cause: Daemon cause.\nFix: Fix it.\nConfidence: low"
-	if !slices.Equal(answers, []string{"ci.explain: " + want, "run.explain: " + want}) {
-		t.Fatal(answers)
+	res, err := x.e.Actions()[0].Run(context.Background(), action.Call{Args: json.RawMessage(`{"repo":"o/r","runId":"9002"}`)})
+	if err != nil || res.Summary != "Cause: Daemon cause.\nFix: Fix it.\nConfidence: low" {
+		t.Fatal(res.Summary, err)
 	}
 }
 

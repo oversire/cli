@@ -3,10 +3,7 @@ package mirror
 import (
 	"compress/gzip"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -16,14 +13,6 @@ import (
 
 // LeaseAutomations is the lease that the source of the mirror holds.
 const LeaseAutomations = "automations"
-
-// maxBody is the most bytes of a put request: MaxBatchBytes and the room for the JSON around the bodies.
-const maxBody = MaxBatchBytes + 2<<20
-
-// Holder gives the holder of a lease. It is false for a lease that is free or expired (lease.Book).
-type Holder interface {
-	Get(name string) (wire.Lease, bool)
-}
 
 // Group gives the roster of this machine (group.Store). It is the same as lease.Group.
 type Group interface {
@@ -35,26 +24,19 @@ type Group interface {
 type Routes struct {
 	store  *Store
 	group  Group
-	holder Holder
 	self   func() wire.GroupMember
 	online func(Source) bool
-	// appReads is false while the daemon writes the docs of DaemonKind.
-	appReads func() bool
-	// owns is true while the daemon runs the actions of the source app.
-	owns   func() bool
-	notify func(msg any)
+	// owns is true while the daemon runs the actions.
+	owns func() bool
 }
 
 // NewRoutes makes the mirror routes. self gives this machine, for a loopback caller. online tells if a WebSocket client
-// of the source is connected. notify sends a frame to the WebSocket clients (server.Server.Notify).
-func NewRoutes(s *Store, g Group, h Holder, self func() wire.GroupMember, online func(Source) bool, appReads, owns func() bool, notify func(msg any)) *Routes {
+// of the source is connected.
+func NewRoutes(s *Store, g Group, self func() wire.GroupMember, online func(Source) bool, owns func() bool) *Routes {
 	if online == nil {
 		online = func(Source) bool { return false }
 	}
-	if notify == nil {
-		notify = func(any) {}
-	}
-	return &Routes{store: s, group: g, holder: h, self: self, online: online, appReads: appReads, owns: owns, notify: notify}
+	return &Routes{store: s, group: g, self: self, online: online, owns: owns}
 }
 
 type notHome struct {
@@ -71,7 +53,6 @@ func (r *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/mirror", Access: server.Member, Handle: r.home(r.head)},
 		{Pattern: "GET /v1/mirror/docs", Access: server.Member, Handle: r.home(r.page)},
 		{Pattern: "GET /v1/mirror/index", Access: server.Member, Handle: r.home(r.apps(r.index))},
-		{Pattern: "PUT /v1/mirror/docs", Access: server.Member, Handle: r.home(r.apps(r.put))},
 	}
 }
 
@@ -89,11 +70,11 @@ func (r *Routes) home(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// apps refuses a daemon credential: only an app writes the mirror and reads its index.
+// apps refuses a daemon credential: only an app reads the index.
 func (r *Routes) apps(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if c, ok := server.CallerFrom(req.Context()); ok && c.Kind == string(wire.DeviceDaemon) {
-			writeJSON(w, http.StatusForbidden, errorBody{Error: "only an app writes the mirror"})
+			writeJSON(w, http.StatusForbidden, errorBody{Error: "only an app reads the index"})
 			return
 		}
 		next(w, req)
@@ -173,56 +154,6 @@ func (r *Routes) page(w http.ResponseWriter, req *http.Request) {
 
 func (r *Routes) index(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, r.store.Index(req.URL.Query().Get("with") == "ci"))
-}
-
-func (r *Routes) put(w http.ResponseWriter, req *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
-	switch {
-	case err != nil:
-		writeJSON(w, http.StatusBadRequest, errorBody{Error: "bad json"})
-		return
-	case len(body) > maxBody:
-		writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{Error: "The batch is too large."})
-		return
-	}
-	var p wire.MirrorPut
-	if err := wire.Decode(body, &p); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorBody{Error: "bad json: " + err.Error()})
-		return
-	}
-	if l, ok := r.holder.Get(LeaseAutomations); !ok || l.Holder != p.Source {
-		writeJSON(w, http.StatusForbidden, errorBody{Error: p.SourceName + " does not hold the automations lease."})
-		return
-	}
-	was := r.store.Head().Ready
-	dropped := 0
-	// A late batch of the app must not undo the docs of the daemon, and only the daemon says that they are complete.
-	if !r.appReads() {
-		n := len(p.Docs)
-		p.Docs = slices.DeleteFunc(p.Docs, func(d wire.MirrorDoc) bool { return DaemonKind(d.Kind) })
-		dropped, p.Ready = n-len(p.Docs), was
-	}
-	res, err := r.store.Put(p, r.caller(req))
-	switch {
-	case errors.Is(err, ErrEpoch):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "The mirror changed. Send all again.", "epoch": r.store.Head().Epoch})
-		return
-	case errors.Is(err, ErrTooLarge):
-		writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{Error: "The batch is too large."})
-		return
-	case errors.Is(err, ErrBadDoc):
-		writeJSON(w, http.StatusBadRequest, errorBody{Error: err.Error()})
-		return
-	case err != nil:
-		writeJSON(w, http.StatusInternalServerError, errorBody{Error: err.Error()})
-		return
-	}
-	res.Same += dropped
-	if res.Applied > 0 || res.Head.Ready && !was {
-		r.notify(wire.MirrorFrame{Type: wire.FrameMirror, Head: res.Head.Head, Epoch: res.Head.Epoch})
-	}
-	res.Head = r.withOnline(res.Head)
-	writeJSON(w, http.StatusOK, res)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

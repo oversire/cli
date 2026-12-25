@@ -676,10 +676,6 @@ func (k *Hooks) show(ctx context.Context, _ action.Call) (action.Answer, error) 
 }
 
 func (k *Hooks) repair(ctx context.Context, call action.Call) (action.Answer, error) {
-	_, home := k.o.Account.o.Home()
-	if err := call.AtHome(home); err != nil {
-		return action.Answer{}, err
-	}
 	var in struct{ Targets []string }
 	if err := call.Decode(&in); err != nil {
 		return action.Answer{}, err

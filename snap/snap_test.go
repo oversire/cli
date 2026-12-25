@@ -298,12 +298,17 @@ func TestSnapRoutes(t *testing.T) {
 	}
 
 	// The window names the project. With no window, the last used one takes the screenshot.
+	changes := 0
+	r.book.OnChange(func() { changes++ })
 	first := r.add(400, 300, url.Values{"title": {"Board of the fake project"}, "app": {"Safari"}, "kind": {"window"}})
 	second := r.add(40, 30, url.Values{})
 	k := r.basket(first.Basket)
 	if second.Basket != first.Basket || k.Project != "FAKE" || k.Why != wire.SnapFromWindow || len(k.Shots) != 2 ||
 		k.Shots[0].Guess != "FAKE" || k.Shots[0].Kind != wire.SnapWindow || k.Shots[1].Kind != wire.SnapPaste {
 		t.Fatalf("basket: %+v", k)
+	}
+	if n, err := r.book.Waiting(); n != 3 || err != nil || changes != 2 {
+		t.Errorf("%d screenshots wait after %d changes: %v", n, changes, err)
 	}
 	var list wire.SnapList
 	if r.call("GET", "/v1/snaps", nil, &list); len(list.Baskets) != 2 || list.Baskets[1].Project != "WEB" || list.Baskets[0].Text != "" {

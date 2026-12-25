@@ -178,6 +178,18 @@ func (f Facts) summary() string {
 	return strings.Join(parts, " · ")
 }
 
+// Repos gives the adapters of the repos that the daemon reads.
+type Repos interface {
+	CI(repo string) (provider.CIProvider, bool)
+	Host(repo string) (provider.CodeHost, bool)
+}
+
+// untracked refuses a repo that the daemon does not read.
+func untracked(repo string) error { return action.NotAllowed("%s is not a repo of OverSire.", repo) }
+
+// nonNil keeps an empty list a list on the wire.
+func nonNil[T any](s []T) []T { return append([]T{}, s...) }
+
 // ContextOptions are the parts of a Context. Queue, Sessions and Questions come from the daemon: their packages
 // import work.
 type ContextOptions struct {

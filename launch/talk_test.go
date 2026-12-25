@@ -1,6 +1,7 @@
 package launch_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -289,11 +290,8 @@ func TestReveal(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			call := wire.MemberCall{ID: "c-1", Action: "session.reveal", Args: json.RawMessage(tc.args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}}
-			if tc.from != "" {
-				call.From.Machine = tc.from
-			}
-			res, err := r.acts.Do(t.Context(), call)
+			who := server.Who{Type: wire.ActorHuman, Via: "cli", Machine: cmp.Or(tc.from, "mbp")}
+			res, err := r.acts.Command(t.Context(), who, "session.reveal", wire.ActionRequest{Args: json.RawMessage(tc.args)})
 			if err != nil || res.Summary != tc.summary || !slices.Equal(r.self.calls, tc.calls) {
 				t.Errorf("%v %s %q %q", err, res.Status, res.Summary, r.self.calls)
 			}

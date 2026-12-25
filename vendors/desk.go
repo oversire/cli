@@ -321,9 +321,6 @@ func repoRefusal(name string) string {
 // no token keeps the stored one. A change that gives the account another id removes the old account.
 func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
 	none := action.Answer{}
-	if err := c.AtHome(d.o.Machine); err != nil {
-		return none, err
-	}
 	var args wire.VendorAccountAddArgs
 	if err := c.Decode(&args); err != nil {
 		return none, err
@@ -476,9 +473,6 @@ func (d *Desk) add(ctx context.Context, c action.Call) (action.Answer, error) {
 
 func (d *Desk) remove(ctx context.Context, c action.Call) (action.Answer, error) {
 	none := action.Answer{}
-	if err := c.AtHome(d.o.Machine); err != nil {
-		return none, err
-	}
 	r, why := d.one(accountArg(c))
 	if why != "" {
 		return none, action.NotAllowed("%s", why)

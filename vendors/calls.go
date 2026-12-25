@@ -69,24 +69,15 @@ type actionRun = func(context.Context, action.Call) (action.Answer, error)
 
 // Actions gives the vendor entries of the action table.
 func (c *Calls) Actions() []action.Spec {
-	// A member app runs none of them: only the CLI reaches a token.
-	cliOnly := func(run actionRun) actionRun {
-		return func(ctx context.Context, call action.Call) (action.Answer, error) {
-			if call.Door != action.DoorCLI {
-				return action.Answer{}, action.NotAllowed("A vendor command runs only from the CLI.")
-			}
-			return run(ctx, call)
-		}
-	}
 	change := func(remove bool) actionRun {
-		return cliOnly(func(ctx context.Context, call action.Call) (action.Answer, error) { return c.change(ctx, call, remove) })
+		return func(ctx context.Context, call action.Call) (action.Answer, error) { return c.change(ctx, call, remove) }
 	}
 	vendor := []action.Arg{{Name: "vendor", Type: action.String, Required: true, Help: "The PROVIDER of vendor ls: plane, bigtimer or github."}}
 	return []action.Spec{
 		{ID: "vendor.install", Title: "Install a vendor CLI", Kind: action.Change, Command: "vendor install", Args: vendor, HostOnly: true,
 			Help: "Installs the newest checked vendor CLI in the OverSire folder of the home machine. Install gh with Homebrew.", Run: change(false)},
 		{ID: "vendor.list", Title: "List the vendor CLIs", Kind: action.Read, Command: "vendor ls",
-			Help: "Lists the vendor CLIs with the version, the state, the accounts and the projects.", Run: cliOnly(c.list)},
+			Help: "Lists the vendor CLIs with the version, the state, the accounts and the projects.", Run: c.list},
 		{ID: "vendor.remove", Title: "Remove a vendor CLI", Kind: action.Change, Command: "vendor remove", Args: vendor, HostOnly: true,
 			Help: "Deletes the OverSire copy of a vendor CLI. The PATH copy stays.", Run: change(true)},
 		{ID: "vendor.run", Title: "Run a vendor CLI", Kind: action.Change, Command: "vendor run",
@@ -96,9 +87,9 @@ func (c *Calls) Actions() []action.Spec {
 				{Name: "account", Type: action.String, Help: "<provider>:<id> or <id>."},
 				{Name: "args", Type: action.Strings, Required: true, Help: "The command of the vendor CLI, then its flags."},
 				{Name: "cwd", Type: action.String, Help: "The working folder, on the home machine."},
-			}, Run: cliOnly(c.run)},
+			}, Run: c.run},
 		{ID: "vendor.skill", Title: "Show how to use a vendor CLI", Kind: action.Read, Command: "vendor skill", Args: vendor,
-			Help: "Gives the text that tells how to use a vendor CLI through OverSire.", Run: cliOnly(c.skill)},
+			Help: "Gives the text that tells how to use a vendor CLI through OverSire.", Run: c.skill},
 	}
 }
 

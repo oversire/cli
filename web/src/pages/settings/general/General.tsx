@@ -14,7 +14,7 @@ import { options } from '../agents/model'
 import { PickRow, PromptRow, SwitchRow } from '../agents/parts'
 import { SettingRow } from '../frame/SettingRow'
 import { SettingsBody, useSettings } from '../frame/useSettings'
-import { read, type Workflow, workflowOf, workflowValues } from './model'
+import { read } from './model'
 
 const FIRST_PAGES = [
   { value: '', label: 'Home' },
@@ -28,13 +28,6 @@ const FIRST_PAGES = [
 ]
 
 const count = (n: number) => ({ value: String(n), label: n ? String(n) : 'All' })
-const DONE = [
-  { value: '-1', label: 'Always' },
-  { value: '1', label: 'Older than 1 day' },
-  { value: '7', label: 'Older than 7 days' },
-  { value: '30', label: 'Older than 30 days' },
-  { value: '0', label: 'Never' },
-]
 const minutes = (n: number) => ({ value: String(n), label: `${n} min` })
 const megabytes = (n: number) => ({ value: String(n * 1024 * 1024), label: `${n} MB` })
 
@@ -74,25 +67,8 @@ function Browser() {
 
 function Items() {
   const projects = useSettings('projects')
-  const ci = useSettings('ci')
   return (
-    <Section title="Items and runs">
-      <SettingsBody of={ci.book} page="general">
-        {({ value }) => (
-          <div class="fm">
-            <PickRow
-              label="One row per workflow"
-              value={workflowOf(value)}
-              options={[
-                { value: 'off', label: 'Off' },
-                { value: 'branch', label: 'For each branch' },
-                { value: 'repo', label: 'For each repository' },
-              ]}
-              onPick={(v) => void ci.set(workflowValues(v as Workflow))}
-            />
-          </div>
-        )}
-      </SettingsBody>
+    <Section title="Items">
       <SettingsBody of={projects.book} page="general">
         {({ value }) => {
           const n = (path: string) => String(read(value, path) ?? 0)
@@ -105,17 +81,6 @@ function Items() {
                 value={n('itemsPerProject')}
                 options={options([count(10), count(25), count(0)], n('itemsPerProject'))}
                 onPick={pick('itemsPerProject')}
-              />
-              <PickRow
-                label="Hide done items"
-                value={n('hideDoneAfterDays')}
-                options={options(DONE, n('hideDoneAfterDays'))}
-                onPick={pick('hideDoneAfterDays')}
-              />
-              <SwitchRow
-                label="List sub-items as rows"
-                checked={!!read(value, 'showSubItems')}
-                onChange={flag('showSubItems')}
               />
               <SwitchRow
                 label="Reopen a done parent with open sub-items"

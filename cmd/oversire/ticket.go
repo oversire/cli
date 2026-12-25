@@ -320,25 +320,25 @@ func (c *cli) ticketBind(ctx context.Context, role string, keys []string, harnes
 	return nil
 }
 
-// claimSession gives the start key to the Orca or OverSire session of this terminal, so that Work in the app reuses it.
+// claimSession gives the start key to the Orca or OverSire session of this terminal, so that Work in OverSire reuses it.
 // It never fails the bind: it prints one line.
 func (c *cli) claimSession(ctx context.Context, item, startKey, role, session string) {
 	pane, visor := c.orcaEnv("ORCA_PANE_KEY"), c.env("OVERSIRE_SESSION")
 	if h := c.agentSession().harness; visor == "" && (h == (hooks.OpenCode{}).Name() || h == (hooks.OpenCode{Agent: "opencode2"}).Name()) {
-		fmt.Fprintf(c.out, "%s: OpenCode does not give its Orca pane, so Work in the app starts a new session.\n", item)
+		fmt.Fprintf(c.out, "%s: OpenCode does not give its Orca pane, so Work in OverSire starts a new session.\n", item)
 		return
 	}
 	if pane == "" && visor == "" {
-		fmt.Fprintf(c.out, "%s: this terminal is not an Orca or OverSire session, so Work in the app starts a new session.\n", item)
+		fmt.Fprintf(c.out, "%s: this terminal is not an Orca or OverSire session, so Work in OverSire starts a new session.\n", item)
 		return
 	}
 	if env := c.agentSession().id; env != "" && session != "" && env != session {
-		fmt.Fprintf(c.out, "%s: the session id is not the id of this terminal, so the app does not link it.\n", item)
+		fmt.Fprintf(c.out, "%s: the session id is not the id of this terminal, so OverSire does not link it.\n", item)
 		return
 	}
 	d, err := c.daemonClient()
 	if err != nil {
-		fmt.Fprintf(c.out, "%s: the app does not link this session: %v\n", item, err)
+		fmt.Fprintf(c.out, "%s: OverSire does not link this session: %v\n", item, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -347,22 +347,22 @@ func (c *cli) claimSession(ctx context.Context, item, startKey, role, session st
 	var de *daemonError
 	switch {
 	case err == nil:
-		fmt.Fprintf(c.out, "%s: Work in the app uses this session (key %s).", item, startKey)
+		fmt.Fprintf(c.out, "%s: Work in OverSire uses this session (key %s).", item, startKey)
 		if len(claim.Freed) > 0 {
 			fmt.Fprintf(c.out, " The key moved from %s.", strings.Join(claim.Freed, ", "))
 		}
 		fmt.Fprintln(c.out)
 	case !errors.As(err, &de):
-		fmt.Fprintf(c.out, "%s: the app does not link this session: %v\n", item, err)
+		fmt.Fprintf(c.out, "%s: OverSire does not link this session: %v\n", item, err)
 	case de.Status == 0:
-		fmt.Fprintf(c.out, "%s: no daemon answers, so the app does not link this session.\n", item)
+		fmt.Fprintf(c.out, "%s: no daemon answers, so OverSire does not link this session.\n", item)
 	// An old daemon has GET /v1/sessions/{id} only, so this POST gets 405.
 	case de.Status == http.StatusMethodNotAllowed, de.Status == http.StatusNotFound && de.Plain:
 		fmt.Fprintf(c.out, "%s: the daemon is too old to link this session. Run: oversire update\n", item)
 	case de.Status == http.StatusNotFound:
-		fmt.Fprintf(c.out, "%s: the daemon does not know this session yet, so the app does not link it.\n", item)
+		fmt.Fprintf(c.out, "%s: the daemon does not know this session yet, so OverSire does not link it.\n", item)
 	default:
-		fmt.Fprintf(c.out, "%s: the app does not link this session: %s\n", item, de.Msg)
+		fmt.Fprintf(c.out, "%s: OverSire does not link this session: %s\n", item, de.Msg)
 	}
 }
 

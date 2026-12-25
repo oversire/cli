@@ -25,7 +25,6 @@ func TestCIFixtures(t *testing.T) {
 	roundTrip[CIExplanation](t, "ci-explanation")
 	roundTrip[CIWatchRequest](t, "ci-watch-request")
 	roundTrip[CIWatchAnswer](t, "ci-watch-answer")
-	roundTrip[CIFrame](t, "ci-frame")
 	roundTrip[CIHistoryDoc](t, "ci-history-doc")
 }
 

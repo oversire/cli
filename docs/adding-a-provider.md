@@ -1,6 +1,6 @@
 # Add a provider
 
-A provider is an adapter for one vendor in one layer of the daemon. A new vendor needs one package and one line in the registry. The guide of the frozen Swift app is `oversire/docs/adding-a-provider.md`.
+A provider is an adapter for one vendor in one layer of the daemon. A new vendor needs one package and one line in the registry.
 
 | Layer | Interface | Fake | Suite |
 |---|---|---|---|
@@ -102,7 +102,7 @@ env := provider.Env{HTTP: r, Gates: provider.NewGates(provider.GatesOptions{}), 
 
 - The name of a fixture comes from the method, the URL and the body, or from the command, its arguments and stdin.
 - The nth equal call plays `<name>.<n>.json` when it is there, else the last one.
-- The format is that of the Swift recorder. A fixture with no body or stdin keeps its Swift name. The Swift app does not sort the JSON keys of a body or of stdin. Rename such a copy to the name in `Missing`.
+- The format is that of the old recorder of the app. A fixture from there with no body or stdin keeps its name. Its JSON keys of a body or of stdin are not sorted: rename such a copy to the name in `Missing`.
 - For a refused token, use a second folder. The token is not in the name.
 
 For a small test, `providertest.NewAnswers` gives answers that you write in the test.

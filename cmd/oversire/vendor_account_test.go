@@ -275,7 +275,7 @@ func TestVendorAccountDaemonAnswers(t *testing.T) {
 	yes := func() bool { return true }
 	accounts, err := vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, "linux", vendors.Service, t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound }),
-		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Owns: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
+		Path:  filepath.Join(t.TempDir(), "vendor-accounts.json"), Home: yes, Plan: func() vendors.Plan { return vendors.Plan{} }, Log: c.log})
 	if err != nil {
 		t.Fatal(err)
 	}

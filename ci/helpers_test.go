@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/mirror"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -88,8 +89,7 @@ func mdoc(kind wire.MirrorKind, id string, body any) wire.MirrorDoc {
 // put writes docs to the feed and reads them into the index.
 func (e *env) put(docs ...wire.MirrorDoc) {
 	e.t.Helper()
-	src := mirror.Source{Machine: "mba", Loopback: true}
-	if _, err := e.feed.Put(wire.MirrorPut{Epoch: e.feed.Head().Epoch, Source: "app-1", SourceName: "mbp", Docs: docs}, src); err != nil {
+	if _, err := e.feed.PutDaemon(docs, false, func() bool { return true }); err != nil {
 		e.t.Fatal(err)
 	}
 	e.x.sync()
@@ -120,20 +120,29 @@ func jobsDoc(repo, runID string, attempt int, final bool, jobs ...wire.CIJob) wi
 		Status: "completed", HeadSha: sha1, HeadBranch: "main", Event: "push", URL: "u", Jobs: jobs, Failures: []wire.CIFailureView{}, Final: final, FetchedAt: t0})
 }
 
-// fakeCaller answers the member calls of a test. It records them.
-type fakeCaller struct {
-	mu    sync.Mutex
-	calls []wire.MemberCall
-	reply func(c wire.MemberCall) (wire.AppCallResult, error)
+// ran is one action call of the CI routes.
+type ran struct {
+	Who    server.Who
+	Action string
+	Args   json.RawMessage
+	Agent  string
 }
 
-func (f *fakeCaller) Do(_ context.Context, c wire.MemberCall) (wire.AppCallResult, error) {
+// fakeCaller answers the action calls of a test. It records them.
+type fakeCaller struct {
+	mu    sync.Mutex
+	calls []ran
+	reply func(c ran) (wire.AppCallResult, error)
+}
+
+func (f *fakeCaller) Command(_ context.Context, who server.Who, id string, in wire.ActionRequest) (wire.AppCallResult, error) {
+	c := ran{who, id, in.Args, in.Agent}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
 	reply := f.reply
 	f.mu.Unlock()
 	if reply == nil {
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK}, nil
+		return wire.AppCallResult{Status: wire.AppCallOK}, nil
 	}
 	return reply(c)
 }
@@ -148,10 +157,10 @@ func (f *fakeCaller) actions() []string {
 	return out
 }
 
-func okData(v any) func(wire.MemberCall) (wire.AppCallResult, error) {
-	return func(c wire.MemberCall) (wire.AppCallResult, error) {
+func okData(v any) func(ran) (wire.AppCallResult, error) {
+	return func(ran) (wire.AppCallResult, error) {
 		b, _ := json.Marshal(v)
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Data: b}, nil
+		return wire.AppCallResult{Status: wire.AppCallOK, Data: b}, nil
 	}
 }
 

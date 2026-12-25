@@ -11,8 +11,6 @@ import {
   pickOf,
   pickValues,
   saveAccount,
-  workflowOf,
-  workflowValues,
 } from './model'
 
 describe('the three events of Alerts', () => {
@@ -30,10 +28,6 @@ describe('the three events of Alerts', () => {
     expect(pickOf(notices, 'ready')).toBe('notice')
     expect(pickOf({ ...notices, sessionDone: false }, 'ready')).toBe('off')
   })
-})
-
-it('one row per workflow is two keys', () => {
-  for (const v of ['off', 'branch', 'repo'] as const) expect(workflowOf(workflowValues(v))).toBe(v)
 })
 
 describe('the account form', () => {

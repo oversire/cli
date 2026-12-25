@@ -1,10 +1,6 @@
 // Generated from contract/schema/link.json by "go test ./web -run TestWireTypes -update". Do not edit.
 import type * as daemon from './daemon'
 
-export type AppPresence = {
-  idle: number
-}
-
 export type Focus = string
 
 export type OpenRequest = {

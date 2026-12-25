@@ -29,7 +29,6 @@ import (
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/alerts"
-	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/approve"
 	"github.com/oversire/cli/arbor"
 	"github.com/oversire/cli/artifact"
@@ -395,13 +394,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	var ciRead *poll.Reader
-	ciIndex := ci.NewIndex(mirrors, ciBook, func() bool {
-		if ciRead != nil && ciRead.Active() {
-			return true
-		}
-		src, ok := mirrors.Source()
-		return ok && srv.HasCaller(src.Match)
-	}, time.Now)
+	ciIndex := ci.NewIndex(mirrors, ciBook, func() bool { return ciRead != nil && ciRead.Active() }, time.Now)
 	ciIndex.Log = c.log
 	outbox := events.NewOutbox(rows, store, nil, c.log)
 	retier := events.NewRetier(rows, outbox.Member, filepath.Join(data, "retie.json"), c.log).
@@ -436,7 +429,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		d := wire.DaemonInfo{Machine: cfg.Machine(), Version: version, Contract: wire.DaemonContract, Roles: cfg.Roles, Runtimes: reg.IDs(), Harnesses: installer.Status(), OS: goruntime.GOOS}
 		d.Group, d.Home = store.Info()
 		d.Update = updates.Status()
-		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMemberCalls, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureAppOpen, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorAccounts, wire.FeatureVendorData, wire.FeatureActions}
+		d.Features = []string{wire.FeatureLaunchEnv, wire.FeatureLaunchTabs, wire.FeatureAgentSecrets, wire.FeatureMirror, wire.FeatureMirrorCI, wire.FeatureCI, wire.FeatureCIRedirect, wire.FeatureCIActions, wire.FeatureLinks, wire.FeatureVerify, wire.FeatureCIHistory, wire.FeatureVerifyFindings, wire.FeatureVerifyFindingsAI, wire.FeatureTestMaps, wire.FeatureVerifyAttest, wire.FeatureCIStats, wire.FeatureVerifyPlacement, wire.FeatureCloudAlerts, wire.FeatureAgentAccounts, wire.FeatureApprovals, wire.FeatureKeepGoing, wire.FeatureUsageLimit, wire.FeatureUsage, wire.FeatureAgentDefs, wire.FeaturePrices, wire.FeatureAgentTime, wire.FeatureAgentTimeTie, wire.FeatureCLIClients, wire.FeatureArtifacts, wire.FeatureArbor, wire.FeatureVendorData, wire.FeatureActions}
 		alertState := alertReporter.Status()
 		d.Alerts = &alertState
 		if arborKeeper != nil {
@@ -490,21 +483,17 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
 	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
-	appOpener := appopen.New(appopen.Options{GOOS: goos, Run: proc.Local{}, Rows: capt, Machine: cfg.Machine(), Wait: appopen.Wait, Now: time.Now,
-		Connected:     func() bool { return srv.HasClient(true) },
-		WaitConnected: func(ctx context.Context) bool { return srv.WaitClient(ctx, true) }})
 	// The actions of a member go to home. Home must answer "offline" in about 5 s, so the dial is short. The client
 	// has no Timeout: the forward sets the end of each call.
 	homeTransport := http.DefaultTransport.(*http.Transport).Clone()
 	homeTransport.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	// The table of actions. Each family adds its actions here: acts.Add(x.Actions()...), sorted.
 	acts := action.NewBook(action.Options{Keeper: keeper, Home: action.NewForward(store, &http.Client{Transport: homeTransport}),
-		AppHere: func() bool { return srv.HasClient(true) }, NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log})
+		NoHome: noHome, Machine: cfg.Machine(), Version: version, Log: c.log})
 	addAgentActions(acts, selfMachine, agentCatalog, accDefs, accRoutes, importRoutes, pricesBook, eventRoutes)
 	acts.Add(prefs.book.Actions()...)
 	srv.Handle(acts.Routes()...)
 	srv.Handle(prefs.book.Routes()...)
-	srv.Handle(appOpener.Routes()...)
 	// The poll of the vendors (OVERSIRE-1176). The hand-over starts it when the daemon is the reader.
 	var feed *docs.Book
 	var keepers *docs.CI
@@ -527,7 +516,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
-		Path:  filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome, Owns: keeper.Owns,
+		Path:  filepath.Join(data, "vendor-accounts.json"), Log: c.log, Home: isHome,
 		Plan: func() vendors.Plan {
 			lists, _ := feed.Catalog()
 			return accountPlan(prefs.book.Now(), lists)
@@ -596,8 +585,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			return b, nil
 		}}, oplog, device)
 	acts.Add(starts.Actions()...)
-	srv.Handle(snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: board, Settings: prefs.book,
-		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now}).Routes(ciFwd.Wrap)...)
+	snaps := snap.NewBook(snap.Options{Dir: filepath.Join(data, "snaps"), Machine: cfg.Machine(), Board: board, Settings: prefs.book,
+		Acts: acts, Desk: starts, Session: book.Get, Rows: capt.Add, Vendor: desk.Name, Now: time.Now})
+	srv.Handle(snaps.Routes(ciFwd.Wrap)...)
 	// A runbook session key names its run, not its item.
 	keyOf := func(s wire.DaemonSession) string {
 		return cmp.Or(places.Item(events.Hint{SessionKey: s.Key}), starts.KeyOf(s))
@@ -793,14 +783,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciRead = poll.NewReader(poller, handover, keepers)
 	ciIndex.DaemonReads = ciRead.Active
 	srv.Handle(poll.NewRoutes(poller, handover, ciFwd).Routes()...)
-	srv.Handle(mirror.NewRoutes(mirrors, store, leases, store.Self, func(src mirror.Source) bool {
+	srv.Handle(mirror.NewRoutes(mirrors, store, store.Self, func(src mirror.Source) bool {
 		return srv.HasCaller(src.Match)
-	}, handover.AppReads, keeper.Owns, func(m any) {
-		feedChanged(m)
-		// Only the app with the lease puts docs. A new catalog doc changes the plan.
-		prefs.importDoc()
-		planMoved()
-	}).Routes()...)
+	}, keeper.Owns).Routes()...)
 	acts.Add(desk.Actions()...)
 	acts.Add(vendors.NewCalls(vendors.CallsOptions{Accounts: vendorAccounts, Providers: registry, Run: proc.Local{},
 		Install: vendorInstaller, Rows: capt, Machine: cfg.Machine(), Environ: os.Getenv,
@@ -850,7 +835,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home:     func() string { _, home := store.Info(); return home },
 		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
-		Web:      web.Get, Link: ticketLink(acts), Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
+		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Notify: func(m any) { srv.Notify(false, m) }, Clock: time.Now, Shares: shares,
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return nil, err
@@ -862,7 +847,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(accounts.Routes()...)
 	srv.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/artifact-snapshots/", "/share/", "/bridge", "/bridge/confirm"}, artifactSvc.Web())
 	srv.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(webui.Dist(), srv.PageOrigin))
-	opener := link.NewOpener(srv, link.NewBook(time.Now), store, capt, time.Now)
+	opener := link.NewOpener(srv, store, capt, time.Now)
 	opener.Log = c.log
 	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }
 	srv.Handle(opener.Routes()...)
@@ -874,7 +859,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		return nil, err
 	}
 	ciLogs := ci.NewLogs(ciBook, ciIndex, acts, ciRead, ciLimit, store.Self)
-	acts.Add(work.NewLive(board, relations, poller, ciLogs, grooms.Changed).Actions()...)
 	acts.Add(work.NewPeople(board, poller, store.Members).Actions()...)
 	acts.Add(work.NewSearch(board, poller, book, 0).Actions()...)
 	acts.Add(work.NewInsights(board, poller, rows, book).Actions()...)
@@ -977,7 +961,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(memory)
 	// A failure that gets a re-run has no AI reason yet.
 	watched = func(repo string, run wire.CIRun) bool { return flaky.Takes(repo, run) || jobsRead.watched(repo, run) }
-	ciWatches := ci.NewWatches(ciIndex, srv.DeliverTo, mirrors, time.Now)
+	ciWatches := ci.NewWatches(ciIndex, time.Now)
 	ciWatches.Self = func() string { return store.Self().Machine }
 	ciWatches.Reader = ciRead
 	srv.Handle(ciWatches.Routes(ciFwd)...)
@@ -1223,8 +1207,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})
 	tasks = append(tasks, prefTasks...)
 	tasks = append(tasks, noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
-		settings: prefs.book.Now, problems: problemSet, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,
-		accounts: accLedger, pace: paceBook, bindings: bindings, artifacts: artifactsDir, data: data, run: c.cmds,
+		settings: prefs.book.Now, problems: problemSet, state: keeper.State, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,
+		accounts: accLedger, pace: paceBook, bindings: bindings, snaps: snaps, artifacts: artifactsDir, data: data, run: c.cmds,
 		wrap: ciFwd.Wrap}.serveNotices())
 	return tasks, nil
 }

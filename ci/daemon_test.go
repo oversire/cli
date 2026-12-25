@@ -76,18 +76,6 @@ func TestCIReadsTheDaemon(t *testing.T) {
 			t.Fatal(cached.Lines, err)
 		}
 	})
-	for _, active := range []bool{true, false} {
-		t.Run("watches", func(t *testing.T) {
-			a, w, f := newWatches(t)
-			a.read.active, w.Reader = active, a.read
-			if _, err := w.Add(wire.CIWatchRequest{Repo: "o/r", Ref: "#212"}, "mba"); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Contains(a.read.calls, "ci.watches") || (f.count() == 0) != active {
-				t.Fatal(a.read.calls, f.count())
-			}
-		})
-	}
 	t.Run("a rerun goes to the app", func(t *testing.T) {
 		w := writesAPI(t)
 		w.read.active = true

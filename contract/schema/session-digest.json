@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/session-digest.json",
   "title": "OverSire session digest",
-  "description": "A short record of the history of one coding agent session. The Status job reads it. Readers: AgentBinder TranscriptReader (Swift), oversire-runner digest (Go) and oversire/scripts/digest.py. All three give the same digest for the cases in fixtures/session-digest (input in fixtures/session-digest/<harness>/<case>.jsonl). Lengths count Unicode code points.",
+  "description": "A short record of the history of one coding agent session. The Status job reads it. `oversire digest` makes it. The cases are in fixtures/session-digest (input in fixtures/session-digest/<harness>/<case>.jsonl). Lengths count Unicode code points.",
   "x-oversire-schema": 1,
   "$defs": {
     "HistoryBudget": {

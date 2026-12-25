@@ -63,7 +63,7 @@ func (e AIFailed) Error() string { return string(e) }
 // Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
 // job. When it does not own the automatic work, the ci.explain call tells what to do.
 type Explainer struct {
-	app
+	actions
 	runs    RunFinder
 	outputs OutputReader
 	cause   Causer
@@ -75,7 +75,7 @@ type Explainer struct {
 
 // NewExplainer makes an Explainer. lim holds the window of `force`.
 func NewExplainer(runs RunFinder, outputs OutputReader, calls Caller, cause Causer, lim *Limiter, self func() wire.GroupMember) *Explainer {
-	return &Explainer{app: app{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
+	return &Explainer{actions: actions{calls: calls, self: self}, runs: runs, outputs: outputs, cause: cause, lim: lim,
 		flights: map[string]*explainFlight{}}
 }
 
@@ -260,7 +260,7 @@ func (e *Explainer) askApp(ctx context.Context, runID string, req wire.CIExplain
 	}
 	var res wire.CIExplanation
 	if err := json.Unmarshal(data, &res); err != nil || res.Cause == "" {
-		return wire.CIExplanation{}, &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no explanation for run " + runID + "."}
+		return wire.CIExplanation{}, &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no explanation for run " + runID + "."}
 	}
 	if res.Source == "" {
 		res.Source = "ai"
@@ -268,9 +268,9 @@ func (e *Explainer) askApp(ctx context.Context, runID string, req wire.CIExplain
 	return res, nil
 }
 
-// Actions gives the explain operations for the table of the daemon. run.explain is the old id of ci.explain.
+// Actions gives the explain operation for the table of the daemon.
 func (e *Explainer) Actions() []action.Spec {
-	spec := action.Spec{ID: "ci.explain", Title: "Explain failure", Kind: action.Change, Command: "ci explain", Run: e.explainAction,
+	return []action.Spec{{ID: "ci.explain", Title: "Explain failure", Kind: action.Change, Command: "ci explain", Run: e.explainAction,
 		Help: "Explains a failed run: cause, fix and confidence. It uses the AI engine of the user.",
 		Args: []action.Arg{
 			{Name: "repo", Type: action.String, Required: true, Help: "owner/name."},
@@ -278,10 +278,7 @@ func (e *Explainer) Actions() []action.Spec {
 			{Name: "attempt", Type: action.Int, Help: "The attempt. Default the newest."},
 			{Name: "job", Type: action.String, Help: "A job id. Default the first failed job."},
 			{Name: "force", Type: action.Bool, Help: "Ask the AI engine again."},
-		}}
-	old := spec
-	old.ID, old.Command, old.AppOnly = "run.explain", "", "copy of `ci explain`"
-	return []action.Spec{spec, old}
+		}}}
 }
 
 func (e *Explainer) explainAction(ctx context.Context, call action.Call) (action.Answer, error) {

@@ -102,20 +102,6 @@ func (k *Keeper) AppHolds() bool {
 	return ok && l.Holder != HolderDaemon
 }
 
-// Wait ends when the daemon owns or an app holds the lease.
-func (k *Keeper) Wait(ctx context.Context) error {
-	t := time.NewTicker(100 * time.Millisecond)
-	defer t.Stop()
-	for !k.Owns() && !k.AppHolds() {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-		}
-	}
-	return nil
-}
-
 // HandOver takes the lease and sets the mark. A second call changes nothing.
 func (k *Keeper) HandOver(who server.Who) error {
 	if k.o.NoHome != "" {
@@ -273,7 +259,7 @@ func (k *Keeper) unmarkLocked() {
 }
 
 func (k *Keeper) waiting() string {
-	return "Automations: wait for the OverSire app on " + k.o.Self + "."
+	return "Automations: run oversire group take-state on " + k.o.Self + "."
 }
 
 // Hint tells why this home runs no action, or "".
@@ -281,8 +267,7 @@ func (k *Keeper) Hint() string {
 	if !k.o.IsHome() || k.State().Owner == wire.OwnerDaemon {
 		return ""
 	}
-	return "The daemon does not have the state of the app yet. Update OverSire on " + k.o.Self +
-		" and open it one time. To go on without it, run oversire group take-state."
+	return "The daemon on " + k.o.Self + " does not have the state of the automatic work yet. Run oversire group take-state."
 }
 
 // State tells who has the state of the automatic work. A machine that cannot be the home keeps its mark, so the
@@ -328,7 +313,7 @@ func (k *Keeper) TakeHome(ctx context.Context, base, token string) (int, bool, e
 		case err != nil || json.Unmarshal(data, &s) != nil:
 			return 0, false, fmt.Errorf("the answer of %s is not valid", old)
 		case s.Owner != wire.OwnerDaemon:
-			return 0, false, fmt.Errorf("%s does not have the state of its app yet. Open OverSire there one time, then move the home.", old)
+			return 0, false, fmt.Errorf("%s does not have the state yet. Run oversire group take-state there, then move the home.", old)
 		}
 	}
 	k.mu.Lock()
@@ -357,7 +342,7 @@ func (k *Keeper) serveHandOver(w http.ResponseWriter, req *http.Request) {
 	who := server.WhoCalls(req, k.o.Self)
 	switch {
 	case !mayHold(c, ok, k.o.Self):
-		server.WriteError(w, http.StatusForbidden, "Only the app or the CLI on "+k.o.Self+" gives the state to the daemon.")
+		server.WriteError(w, http.StatusForbidden, "Only the CLI on "+k.o.Self+" gives the state to the daemon.")
 	case who.Type == wire.ActorAgent:
 		server.WriteError(w, http.StatusForbidden, "An agent cannot run group take-state. Ask the user to run it.")
 	default:
