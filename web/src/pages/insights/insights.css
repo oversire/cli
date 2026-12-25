@@ -141,6 +141,15 @@
   gap: 24px;
   min-width: 0;
 }
+/* A repository under its organization. */
+.ins td .sub {
+  padding-left: 14px;
+}
+.ins .spark {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
 @media (max-width: 760px) {
   .ins .two-c {
     grid-template-columns: minmax(0, 1fr);

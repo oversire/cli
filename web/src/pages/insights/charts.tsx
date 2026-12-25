@@ -338,3 +338,19 @@ export function HBars({ label, rows }: { label: string; rows: HBar[] }) {
     </ul>
   )
 }
+
+// A small line of one value of each day, for a number that stands next to it. A day with no value has no point.
+export function Spark({ values, label }: { values: (number | null)[]; label: string }) {
+  const known = values.flatMap((v, n) => (v === null ? [] : [{ v, n }]))
+  if (known.length < 2) return null
+  const min = Math.min(...known.map((p) => p.v))
+  const spread = Math.max(...known.map((p) => p.v)) - min || 1
+  const points = known
+    .map((p) => `${(p.n / (values.length - 1)) * 68 + 2},${18 - ((p.v - min) / spread) * 16}`)
+    .join(' ')
+  return (
+    <svg class="spark" width="72" height="20" role="img" aria-label={label}>
+      <polyline points={points} />
+    </svg>
+  )
+}

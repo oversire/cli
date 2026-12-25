@@ -1,0 +1,39 @@
+import { computed } from '@preact/signals'
+import type { PageArea } from '../../shell/registry'
+import { navigate } from '../../shell/router'
+import { CI } from './ci'
+import { findingCounts } from './frame'
+import { Overview } from './overview'
+
+const VIEWS = [
+  { path: 'insights', title: 'Insights', view: Overview },
+  { path: 'insights/ci', title: 'Insights: CI', view: CI },
+]
+
+// The badge counts the new findings. The read starts when the sidebar first shows it.
+const counts = findingCounts('')
+let used = false
+const badge = computed(() => {
+  if (!used) {
+    used = true
+    queueMicrotask(() => counts.use())
+  }
+  const n = counts.data.value?.counts?.new
+  return n ? { count: n, label: `${n} new findings` } : undefined
+})
+
+export const area: PageArea = {
+  routes: [
+    ...VIEWS.map((v) => ({ path: v.path, view: v.view, nav: 'insights' })),
+    { path: 'insights/ci/:org/:repo', view: CI, nav: 'insights' },
+  ],
+  nav: [
+    { id: 'insights', to: 'insights', label: 'Insights', icon: 'stats', section: 'main', order: 80, badge },
+  ],
+  commands: VIEWS.map((v) => ({
+    id: v.path,
+    title: `Go to ${v.title}`,
+    icon: 'stats',
+    run: () => navigate(v.path),
+  })),
+}
