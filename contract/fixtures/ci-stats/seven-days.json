@@ -44,5 +44,6 @@
   ],
   "runnerWait": {"medianSeconds": 66, "p90Seconds": 240, "topRepo": "trebi-ai/trebi", "topRepoSeconds": 306},
   "rerunTop": {"repo": "trebi-ai/trebi", "reruns": 13},
-  "releaseShare": 0.74
+  "releaseShare": 0.74,
+  "report": "# OverSire CI report\n"
 }

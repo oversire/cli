@@ -213,6 +213,10 @@
         "aiModel": {
           "description": "The model of the AI write.",
           "type": "string"
+        },
+        "prompt": {
+          "description": "The text of Copy prompt. Only GET /v1/verify/findings/{id} gives it.",
+          "type": "string"
         }
       },
       "required": [

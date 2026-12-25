@@ -1,0 +1,116 @@
+package ci
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/oversire/cli/wire"
+)
+
+// report gives the stats as Markdown for an agent: the text of "Copy report for AI".
+func report(s wire.CIStats) string {
+	cur, prev := s.Current, s.Previous
+	before := s.PreviousDays > 0
+	var b strings.Builder
+	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+	// cell is "—" when the period has no runs to compute it from.
+	cell := func(ok bool, format string, a ...any) string {
+		if !ok {
+			return "—"
+		}
+		return fmt.Sprintf(format, a...)
+	}
+	judged := func(t wire.CITotals) bool { return t.PassRate+t.FailedRate > 0 }
+
+	line("# OverSire CI report\n\nWindow: last %d days against the %d days before.", s.Days, s.Days)
+	if s.Org != "" {
+		line("Organization: %s.", s.Org)
+	}
+	if s.PreviousDays < s.Days {
+		line("The period before has %d of %d days.", s.PreviousDays, s.Days)
+	}
+	line("\n## Summary\n\n| Metric | This period | Period before |\n|---|---|---|")
+	row := func(name string, f func(wire.CITotals) string) {
+		old := "—"
+		if before {
+			old = f(prev)
+		}
+		line("| %s | %s | %s |", name, f(cur), old)
+	}
+	row("Runs", func(t wire.CITotals) string { return fmt.Sprint(t.Runs) })
+	row("Run-minutes", func(t wire.CITotals) string { return fmt.Sprintf("%.0f", t.Minutes) })
+	row("Pass rate", func(t wire.CITotals) string { return cell(judged(t), "%.0f%%", t.PassRate*100) })
+	row("Median run", func(t wire.CITotals) string { return cell(t.Runs > 0, "%.1f min", t.MedianMinutes) })
+	row("p90 run", func(t wire.CITotals) string { return cell(t.Runs > 0, "%.1f min", t.P90Minutes) })
+	row("Reruns", func(t wire.CITotals) string { return fmt.Sprint(t.Reruns) })
+	row("Hung runs", func(t wire.CITotals) string { return fmt.Sprint(t.Hung) })
+	if cur.Runs == 0 {
+		line("\nNo finished runs in this period.")
+		return b.String()
+	}
+
+	line("\n## Workflows by run-minutes\n\n| Repository | Workflow | Runs | Failures | Fail %% | Minutes | Avg minutes |\n|---|---|---|---|---|---|---|")
+	for _, w := range s.Workflows {
+		line("| %s | %s | %d | %d | %.0f%% | %.0f | %.1f |", w.Repo, w.Workflow, w.Runs, w.Failed, failShare(w)*100, w.Minutes, w.AvgMinutes)
+	}
+
+	line("\n## Insights\n")
+	if judged(cur) {
+		text := fmt.Sprintf("Pass rate %.0f%%", cur.PassRate*100)
+		if d := (cur.PassRate - prev.PassRate) * 100; before && judged(prev) && math.Abs(d) >= 1 {
+			text += fmt.Sprintf(", %s %.0f points against the period before", upDown(d), math.Abs(d))
+		}
+		line("- %s.", text)
+	}
+	failing := slices.DeleteFunc(slices.Clone(s.Workflows), func(w wire.CIWorkflowStats) bool { return w.Runs < 3 || failShare(w) < 0.2 })
+	if len(failing) > 0 {
+		w := slices.MaxFunc(failing, func(a, b wire.CIWorkflowStats) int { return int(math.Copysign(1, failShare(a)-failShare(b))) })
+		line("- %s of %s failed %.0f%% of %d runs. It is the top source of failures. Look for flaky steps.", w.Workflow, w.Repo, failShare(w)*100, w.Runs)
+	}
+	if len(s.Workflows) > 0 {
+		w := slices.MaxFunc(s.Workflows, func(a, b wire.CIWorkflowStats) int { return int(math.Copysign(1, a.AvgMinutes-b.AvgMinutes)) })
+		if w.AvgMinutes > 5 {
+			line("- %s of %s is the slowest at %.1f min on average. Think about a cache or smaller jobs.", w.Workflow, w.Repo, w.AvgMinutes)
+		}
+	}
+	if before {
+		line("- %d runs in this period (%+d against the period before).", cur.Runs, cur.Runs-prev.Runs)
+		if d := cur.MedianMinutes - prev.MedianMinutes; prev.Runs > 0 && math.Abs(d)*60 >= 5 {
+			line("- Median run time %.1f min (%s %.1f min against the period before).", cur.MedianMinutes, upDown(d), math.Abs(d))
+		}
+	} else {
+		line("- %d runs in this period. There is no history of the period before.", cur.Runs)
+	}
+
+	if len(s.FailThenPass) > 0 {
+		line("\n## Fail, then pass on the same commit\n")
+		for _, f := range s.FailThenPass {
+			line("- %s · %s on `%.8s`: failed run %s, passed run %s, %.0f min lost", f.Repo, f.Workflow, f.SHA, f.FailedRun, f.PassedRun, f.Minutes)
+		}
+	}
+	if len(s.Longest) > 0 {
+		line("\n## Longest runs\n")
+		for _, r := range s.Longest {
+			line("- %s · %s #%d: %.0f min, %s, %s", r.Repo, r.Workflow, r.Number, r.Minutes, r.Conclusion, r.URL)
+		}
+	}
+	line("\n---\nTask for the agent: analyze the data above and propose concrete changes to the CI config, the tooling or the code " +
+		"that cut failures and make runs faster. Give them in the order of priority. Prefer fixes with a large effect and a small effort.")
+	return b.String()
+}
+
+func failShare(w wire.CIWorkflowStats) float64 {
+	if w.Runs == 0 {
+		return 0
+	}
+	return float64(w.Failed) / float64(w.Runs)
+}
+
+func upDown(d float64) string {
+	if d < 0 {
+		return "down"
+	}
+	return "up"
+}

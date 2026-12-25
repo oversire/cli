@@ -58,7 +58,7 @@ func init() {
 	coverRoutes("verify again", "POST /v1/verify/runs/{id}/again")
 	coverRoutes("verify push-check", "GET /v1/verify/push-check")
 	coverRoutes("verify statuses", "GET /v1/verify/statuses")
-	coverRoutes("verify findings", "GET /v1/verify/findings", "POST /v1/verify/findings/run")
+	coverRoutes("verify findings", "GET /v1/verify/findings", "GET /v1/verify/note", "POST /v1/verify/findings/run")
 	coverRoutes("verify findings show", "GET /v1/verify/findings/{id}")
 	coverRoutes("verify findings state", "POST /v1/verify/findings/{id}/state")
 	coverRoutes("worker start", "POST /v1/workers")
@@ -106,7 +106,7 @@ func init() {
 	internalRoutesFor("the protocol of the Verify broker, the ledger and the remote runs", "DELETE /v1/verify/runs/{id}/waiters/{waiter}", "POST /v1/verify/statuses",
 		"GET /v1/verify/git/{path...}", "POST /v1/verify/git/{path...}", "POST /v1/verify/remote", "PUT /v1/verify/remote/{id}/files", "POST /v1/verify/remote/{id}/cancel",
 		"POST /v1/verify/ledger/claim", "PUT /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs/{id}", "GET /v1/verify/ledger/runs",
-		"POST /v1/verify/unit-passes", "POST /v1/verify/unit-passes/query", "POST /v1/verify/findings/ai", "GET /v1/verify/note")
+		"POST /v1/verify/unit-passes", "POST /v1/verify/unit-passes/query", "POST /v1/verify/findings/ai")
 
 	// The commands that run the allowed app actions. The id is a string literal in cmd/oversire or ci (or it is in builtIDs).
 }

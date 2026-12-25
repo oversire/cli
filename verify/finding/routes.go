@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -24,6 +25,8 @@ type Routes struct {
 	fwd    *ci.Forward
 	events Events
 	notify func(wire.VerifyFinding)
+	// prompts gives the "Copy prompt" text of a finding. NewFixer sets it.
+	prompts func(context.Context, server.Who, wire.VerifyFinding) string
 }
 
 func NewRoutes(st *Store, run *Runner, fwd *ci.Forward, events Events, notify func(wire.VerifyFinding)) *Routes {
@@ -81,6 +84,9 @@ func (r *Routes) get(w http.ResponseWriter, req *http.Request) {
 	case !ok:
 		server.Fail(w, server.Refuse(server.NotFound, "No finding has this id."))
 	default:
+		if r.prompts != nil {
+			f.Prompt = r.prompts(req.Context(), server.WhoCalls(req, ""), f)
+		}
 		server.WriteJSON(w, http.StatusOK, f)
 	}
 }

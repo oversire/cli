@@ -113,6 +113,8 @@ type CIStats struct {
 	RunnerWait   CIRunnerWait      `json:"runnerWait"`
 	RerunTop     *CIRerunTop       `json:"rerunTop,omitempty"`
 	ReleaseShare float64           `json:"releaseShare"`
+	// Report is the Markdown report for an agent, only with ?report=1.
+	Report string `json:"report,omitempty"`
 }
 
 // VerifyCounts is the request counts of one period.

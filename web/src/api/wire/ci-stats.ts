@@ -57,6 +57,7 @@ export type CIStats = {
   previous: CITotals
   previousDays?: number
   releaseShare: number
+  report?: string
   repos: CIRepoStats[]
   rerunTop?: CIRerunTop
   runnerWait: CIRunnerWait
