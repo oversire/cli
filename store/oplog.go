@@ -146,7 +146,7 @@ type OpLog struct {
 	db      *sql.DB
 	clock   func() time.Time
 	mu      sync.Mutex // one write at a time, so that a batch is atomic and seq grows
-	onApply func(accepted []wire.StoreOp, head int)
+	onApply []func(accepted []wire.StoreOp, head int)
 }
 
 // Open opens or makes the op log at path (<data>/store.db).
@@ -180,10 +180,11 @@ func Open(path string, clock func() time.Time) (*OpLog, error) {
 // Close closes the database.
 func (l *OpLog) Close() error { return l.db.Close() }
 
-// OnApply calls fn with the accepted ops and the head after each Apply that accepts an op, outside the lock of the log.
+// OnApply adds fn. After each Apply that accepts an op, the log calls each fn with the accepted ops and the head, in
+// the order of the OnApply calls and outside the lock of the log.
 func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp, head int)) {
 	l.mu.Lock()
-	l.onApply = fn
+	l.onApply = append(l.onApply, fn)
 	l.mu.Unlock()
 }
 
@@ -192,10 +193,12 @@ func (l *OpLog) OnApply(fn func(accepted []wire.StoreOp, head int)) {
 func (l *OpLog) Apply(ops []wire.StoreOp) (wire.StoreApplyResult, error) {
 	res, err := l.apply(ops)
 	l.mu.Lock()
-	fn := l.onApply
+	fns := l.onApply
 	l.mu.Unlock()
-	if err == nil && fn != nil && len(res.Accepted) > 0 {
-		fn(res.Accepted, res.Head)
+	if err == nil && len(res.Accepted) > 0 {
+		for _, fn := range fns {
+			fn(res.Accepted, res.Head)
+		}
 	}
 	return res, err
 }

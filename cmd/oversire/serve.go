@@ -227,22 +227,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var poller *poll.Poller
 	var keeper *lease.Keeper
 	var auto *automation.Runner
-	var browsers *websession.Sessions
-	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now, func() {
-		if handover != nil {
-			handover.Wake() // the home can change
-		}
-		if keeper != nil {
-			keeper.Wake()
-		}
-		if browsers != nil {
-			browsers.GroupChanged() // a session of a browser works only on the home
-		}
-		if srv != nil {
-			srv.NotifyShim(map[string]string{"type": "group"})
-		}
-		pageSignals.Changed(webstream.SignalGroup)
-	})
+	store := group.NewStore(filepath.Join(c.paths.Dir, "group.json"), groupSecrets, time.Now,
+		func() { pageSignals.Changed(webstream.SignalGroup) })
 	store.Log = c.log
 	// A Windows machine cannot be the home (OVERSIRE-1191). Alone, it is the home of its own group and runs nothing.
 	noHome := ""
@@ -347,8 +333,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		c.log.Warn("worktree bindings", "err", err)
 	}
 	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
-	var stateSync *homestore.CloudSync
-	// OnApply keeps one callback.
 	oplog.OnApply(func(ops []wire.StoreOp, _ int) {
 		pageSignals.Changed(webstream.SignalStore)
 		secretHome.Forget(ops)
@@ -356,10 +340,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		if _, _, self := store.HomeEndpoint(); self {
 			pricesBook.Forget(ops)
 		}
-		if stateSync != nil {
-			stateSync.Kick()
-		}
-		auto.Wake()
 	})
 	secretEnv := agentsecret.NewEnv(store, secretHome, nil)
 	secretEnv.Log = c.log
@@ -383,17 +363,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	keeper = lease.NewKeeper(lease.KeeperOptions{Book: leases, IsHome: inHome, NoHome: noHome,
 		Home: func() string { _, home := store.Info(); return home },
 		Self: cfg.Machine(), Path: filepath.Join(data, "owner.json"),
-		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log,
-		Run: []func(context.Context) error{func(ctx context.Context) error { return cat.Run(ctx) },
-			func(ctx context.Context) error { return stateSync.Run(ctx) },
-			func(ctx context.Context) error { return jobs.Run(ctx) },
-			func(ctx context.Context) error { return status.Run(ctx) },
-			func(ctx context.Context) error { return signals.Run(ctx) },
-			func(ctx context.Context) error { return landing.Run(ctx) },
-			func(ctx context.Context) error { return enhancer.Run(ctx) },
-			func(ctx context.Context) error { return enhancer.Follow(ctx) },
-			func(ctx context.Context) error { return auto.Run(ctx) },
-			func(ctx context.Context) error { return groomRuns.Run(ctx) }}})
+		Fresh: func() bool { _, ok := mirrors.Source(); return !ok }, Log: c.log})
 	// The keeper is first: an old home without the state stops a move.
 	takers := []named[group.HomeTaker]{{"keeper", keeper}}
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
@@ -484,7 +454,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(joins.Routes()...)
 	srv.Handle(syncer.Routes()...)
-	browsers = websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
+	browsers := websession.New(filepath.Join(c.paths.Dir, "web-sessions.json"), struct {
 		*group.Store
 		*group.Joins
 		*group.Syncer
@@ -674,7 +644,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		return docs.PlanOf(prefs.book.Now(), lists, nil, func(string) bool { return false }), true
 	}
-	stateSync, webhooks, err = c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
+	stateSync, webhooks, err := c.serveCloud(cloudServe{data: data, goos: goos, machine: cfg.Machine(), human: capt.Human(), rows: rows,
 		home: func() (bool, string) {
 			if inHome() {
 				return true, store.Self().Machine
@@ -688,6 +658,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err != nil {
 		return nil, err
 	}
+	oplog.OnApply(func([]wire.StoreOp, int) { stateSync.Kick() })
 	// The news of the home for the Planner (OVERSIRE-1289).
 	signals = planner.NewSignals(planner.Options{Sessions: book, Board: board, Settings: prefs.book, Bindings: bindings,
 		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
@@ -1000,6 +971,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 					}
 				}},
 		})
+	oplog.OnApply(func([]wire.StoreOp, int) { auto.Wake() })
 	srv.Handle(memory.Routes()...)
 	takers = append(takers, named[group.HomeTaker]{"automation memory", memory})
 	// A failure that gets a re-run has no AI reason yet.
@@ -1310,6 +1282,13 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		wrap: ciFwd.Wrap}.serveNotices()
 	tasks = append(tasks, task{"notices", noticeTask})
 
+	// A change of the group runs these in this order, then the page signal of NewStore.
+	store.OnChange(handover.Wake) // the home can change
+	store.OnChange(keeper.Wake)
+	store.OnChange(browsers.GroupChanged) // a session of a browser works only on the home
+	store.OnChange(func() { srv.NotifyShim(map[string]string{"type": "group"}) })
+	keeper.WithRun(cat.Run, stateSync.Run, jobs.Run, status.Run, signals.Run, landing.Run, enhancer.Run, enhancer.Follow,
+		auto.Run, groomRuns.Run)
 	for _, t := range takers {
 		syncer.WithHomeTaker(t.part)
 	}

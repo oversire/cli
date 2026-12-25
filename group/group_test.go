@@ -456,12 +456,19 @@ func TestSetHomeRaisesTheEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := s.Snapshot()
+	var called []string
+	s.notify = func() { called = append(called, "notify") } // the notify of NewStore
+	s.OnChange(func() { called = append(called, "first") })
+	s.OnChange(func() { called = append(called, "second") })
 	if err := s.SetHome("mini"); err != nil {
 		t.Fatal(err)
 	}
 	g, _ := s.Snapshot()
 	if g.Home != "mini" || g.HomeEpoch != before.HomeEpoch+1 {
 		t.Fatalf("%+v", g)
+	}
+	if !slices.Equal(called, []string{"first", "second", "notify"}) {
+		t.Fatalf("a change ran %v", called)
 	}
 	// A call for the current home changes nothing.
 	if err := s.SetHome("mini"); err != nil {
