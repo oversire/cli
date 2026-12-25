@@ -42,6 +42,8 @@ const STATES: Record<string, { state: StatusKind; word: string }> = {
 
 const TRACKERS: Record<string, string> = { plane: 'Plane', bigtimer: 'Big Timer' }
 
+const WORDS: Record<string, string> = { 'review.submitted': 'review', 'comment.created': 'comment' }
+
 const ask = (key: string, text: string) => run('session.send', { key, text })
 
 function NowLine({ item, now }: { item: ItemView; now: CatchNow }) {
@@ -307,7 +309,11 @@ function Body({ item, catchUp, changed }: { item: ItemView; catchUp: CatchUp; ch
       <Since catchUp={catchUp} />
       {catchUp.lastWords && (
         <p class="s">
-          <b>{catchUp.lastWords.kind}</b> {catchUp.lastWords.text}
+          <b>Your last words</b> “{catchUp.lastWords.text}”{' '}
+          <span class="m">
+            {WORDS[catchUp.lastWords.kind] ?? 'prompt'} on {catchUp.lastWords.key},{' '}
+            {dayTime(catchUp.lastWords.at)}
+          </span>
         </p>
       )}
       {decided.length > 0 && <p class="s m">You decided: {decided.map((d) => d.text).join('; ')}</p>}

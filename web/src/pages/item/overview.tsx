@@ -16,7 +16,6 @@ import { compact } from './model'
 import { Side } from './side'
 import { Stand } from './stand'
 import { Comments, Description } from './text'
-import './item.css'
 
 type Props = { item: ItemView; changed(): void }
 

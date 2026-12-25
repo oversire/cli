@@ -3,7 +3,7 @@ import type { AgentSpan, AgentTimePage, AgentTimeSplit } from '../../api/wire/ag
 import type { DaemonSession } from '../../api/wire/daemon'
 import type { Event } from '../../api/wire/event'
 import type { ReviewSummary } from '../../api/wire/review'
-import type { RunState, StepState } from '../../api/wire/runbook'
+import type { RunbookRun, RunState, StepRun, StepState } from '../../api/wire/runbook'
 import type { TokenCounts } from '../../api/wire/token-usage'
 import type { ItemView, NeedsRow, SubItemRow } from '../../api/wire/work'
 import type { StatusKind } from '../../ui/StatusGlyph'
@@ -278,6 +278,13 @@ const AGAIN = new Set<StepState>(['blocked', 'ended', 'failed', 'gaps'])
 const OVER = new Set<StepState>(['pass', 'done', 'skipped'])
 
 // The actions of one step. A review step has two verdicts. The daemon refuses what the run cannot take.
+// A run holds only the steps that started. Each other step of its runbook waits.
+export const stepRows = ({ runbook, steps }: Pick<RunbookRun, 'runbook' | 'steps'>): StepRun[] =>
+  runbook.steps.flatMap((s) => {
+    const rounds = steps.filter((r) => r.step === s.id)
+    return rounds.length ? rounds : [{ step: s.id, round: 1, state: 'waits' as const }]
+  })
+
 export function stepActs(state: StepState, review: boolean): StepAct[] {
   const verdicts: StepAct[] = review ? ['pass', 'gaps'] : ['done']
   return [

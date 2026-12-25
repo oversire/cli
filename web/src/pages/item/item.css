@@ -17,6 +17,7 @@
 }
 .it-side .facts dd {
   min-width: 0;
+  padding-block: 2px;
 }
 .it-side .inp,
 .it-side .sel {
@@ -46,12 +47,21 @@
   gap: 8px;
   list-style: none;
 }
-.it-list a,
-.it-path {
+.it-list a {
   overflow-wrap: anywhere;
 }
-.it-path {
+.it-side .k {
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The tabs scroll on a narrow screen. They do not shrink into each other. */
+.it-page .tab {
+  flex: none;
+}
+.it-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .it-legend {
   list-style: none;
@@ -119,6 +129,10 @@ button.it-event:hover {
   }
   .it-event {
     min-height: 48px;
+  }
+  .it-event > .grow {
+    flex-basis: 100%;
+    order: 1;
   }
   .it-lane > a,
   .it-place a {

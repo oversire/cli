@@ -264,7 +264,7 @@ function Worktree({ item, changed }: Props) {
       <Box>
         {binding ? (
           <>
-            <p class="k it-path">{folder(binding)}</p>
+            <p class="k">{folder(binding)}</p>
             <p class="s m">
               On {binding.machine}, branch {binding.branch}
               {binding.parent ? `, the group of ${binding.parent}` : ''}

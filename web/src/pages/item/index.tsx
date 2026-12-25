@@ -11,6 +11,7 @@ import { SubItemsTab } from './subitems'
 import { TimeTab } from './time'
 import { TimelineTab } from './timeline'
 import { UsageTab } from './usage'
+import './item.css'
 
 function ItemPage({ params, query }: RouteProps) {
   const key = (params.key ?? '').toUpperCase()
@@ -19,8 +20,10 @@ function ItemPage({ params, query }: RouteProps) {
   const tabs = slotTabs('item')
   const Tab = (tabs.find((t) => t.id === params.tab) ?? tabs[0])?.view
   return (
-    <>
-      <Head itemKey={key} {...(item ? { item } : {})} changed={() => void read.reload()} />
+    <div class="pg it-page">
+      <div class="it-head">
+        <Head itemKey={key} {...(item ? { item } : {})} changed={() => void read.reload()} />
+      </div>
       <NavTabs
         label="Parts of the item"
         tabs={tabs.map((t) => ({
@@ -30,7 +33,7 @@ function ItemPage({ params, query }: RouteProps) {
         }))}
       />
       <Loaded of={read}>{() => (Tab ? <Tab params={{ ...params, key }} query={query} /> : <p />)}</Loaded>
-    </>
+    </div>
   )
 }
 

@@ -15,7 +15,7 @@ import { Status } from '../../ui/Status'
 import type { StatusKind } from '../../ui/StatusGlyph'
 import { TextArea } from '../../ui/TextArea'
 import { post, run, useRuns } from './data'
-import { dayTime, duration, runActs, STEP_LOOK, type StepAct, sessionPage, stepActs } from './model'
+import { dayTime, duration, runActs, STEP_LOOK, type StepAct, sessionPage, stepActs, stepRows } from './model'
 
 const RUN_LOOK: Record<RunState, { state: StatusKind; word: string }> = {
   running: { state: 'run', word: 'Runs' },
@@ -180,8 +180,8 @@ function Run({ run: of, changed }: { run: RunbookRun; changed(): void }) {
         {of.reason && <span class="s">{of.reason}</span>}
       </p>
       <ol class="it-list" aria-label={`Steps of ${of.runbook.name}`}>
-        {of.steps.map((s) => (
-          <Step key={s.step} run={of} step={s} changed={changed} />
+        {stepRows(of).map((s) => (
+          <Step key={`${s.step}:${s.round}`} run={of} step={s} changed={changed} />
         ))}
       </ol>
     </Section>

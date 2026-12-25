@@ -15,6 +15,7 @@ import {
   sourceOf,
   stepActs,
   stepper,
+  stepRows,
   timeParts,
   turnsOf,
   usageSince,
@@ -213,6 +214,22 @@ it.each([
   ['done', false, []],
 ] as const)('stepActs of a %s step', (state, review, want) => {
   expect(stepActs(state, review)).toEqual(want)
+})
+
+it('lists a waiting step of the runbook with the steps that ran', () => {
+  const runbook = {
+    id: 'ship',
+    name: 'Ship',
+    steps: ['build', 'review'].map((id) => ({ id, name: id, agent: 'claude', prompt: id })),
+  }
+  const steps = [
+    { step: 'review', round: 1, state: 'gaps' },
+    { step: 'review', round: 2, state: 'working' },
+  ] as const
+  expect(stepRows({ runbook, steps: [...steps] })).toEqual([
+    { step: 'build', round: 1, state: 'waits' },
+    ...steps,
+  ])
 })
 
 it.each([
