@@ -10,7 +10,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
+
+	"golang.org/x/term"
 
 	"github.com/oversire/cli/config"
 )
@@ -20,12 +23,13 @@ const (
 	usage     = `usage:
   plane-move pull --project P --dir D [--per-minute 20] [--changed] [--events FILE] [--workspace ocral]
   plane-move pull --probe --project P --dir D
-The Plane token comes from PLANE_API_TOKEN.`
+  plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
+HOME is the folder of a daemon home. The Plane token of pull comes from PLANE_API_TOKEN.`
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Getenv("PLANE_API_TOKEN"), os.Stdout)
+	err := run(ctx, os.Args[1:], os.Getenv("PLANE_API_TOKEN"), os.Stdin, os.Stdout)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "plane-move:", err)
@@ -33,8 +37,15 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, token string, out io.Writer) error {
-	if len(args) == 0 || args[0] != "pull" {
+func run(ctx context.Context, args []string, token string, in io.Reader, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	switch args[0] {
+	case "load":
+		return load(ctx, args[1:], in, out)
+	case "pull":
+	default:
 		return errors.New(usage)
 	}
 	flags := flag.NewFlagSet("plane-move pull", flag.ContinueOnError)
@@ -71,4 +82,36 @@ func run(ctx context.Context, args []string, token string, out io.Writer) error 
 		pull.events = filepath.Join(data, "core.db")
 	}
 	return pull.Run(ctx)
+}
+
+func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	l := &Load{In: in, Out: out}
+	if f, ok := in.(*os.File); ok {
+		l.Terminal = term.IsTerminal(int(f.Fd()))
+	}
+	flags := flag.NewFlagSet("plane-move load", flag.ContinueOnError)
+	flags.Func("project", "the identifiers of the projects, for example FRITZ", func(v string) error {
+		for name := range strings.SplitSeq(v, ",") {
+			if !idRE.MatchString(name) {
+				return fmt.Errorf("%q is not a project identifier", name)
+			}
+			l.Projects = append(l.Projects, name)
+		}
+		return nil
+	})
+	flags.StringVar(&l.Dir, "dir", "", "the folder of the pulls")
+	flags.StringVar(&l.Home, "data", "", "the folder of the daemon home")
+	flags.StringVar(&l.User, "user", "", "the member that is the user of the store (default: the one person)")
+	flags.BoolVar(&l.Real, "real", false, "load into the data of the installed daemon")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 || len(l.Projects) == 0 || l.Dir == "" || l.Home == "" {
+		return errors.New(usage)
+	}
+	report, err := l.Run(ctx)
+	if err != nil {
+		return err
+	}
+	return report.print(out)
 }

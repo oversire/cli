@@ -40,7 +40,7 @@ func (b *Backup) Restore(ctx context.Context, name, data string) (Report, error)
 		return m.Report, err
 	}
 	db := filepath.Join(data, dbName)
-	if err := unused(ctx, db); err != nil {
+	if err := Unused(ctx, db); err != nil {
 		return m.Report, err
 	}
 	next := db + ".restore"
@@ -72,9 +72,9 @@ func (b *Backup) known(ctx context.Context, path string) error {
 	return nil
 }
 
-// unused gives ErrInUse when another connection holds the database: an exclusive lock then fails. A database that is
+// Unused gives ErrInUse when another connection holds the database: an exclusive lock then fails. A database that is
 // not there or does not open has no user.
-func unused(ctx context.Context, path string) error {
+func Unused(ctx context.Context, path string) error {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
