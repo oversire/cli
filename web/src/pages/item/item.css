@@ -89,6 +89,10 @@
   gap: 12px;
   min-height: 24px;
 }
+/* A short turn on a long time range stays visible. */
+.it-lane .lane i {
+  min-width: 2px;
+}
 .it-step {
   display: flex;
   flex-direction: column;
