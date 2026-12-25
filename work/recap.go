@@ -101,8 +101,8 @@ func (c *CatchUps) Recap(ctx context.Context, key string) error {
 }
 
 // Confirm marks one choice of the agent as confirmed.
-func (c *CatchUps) Confirm(key, id string) error {
-	it, err := c.item(key)
+func (c *CatchUps) Confirm(ctx context.Context, key, id string) error {
+	it, err := c.item(ctx, key)
 	if err != nil {
 		return err
 	}

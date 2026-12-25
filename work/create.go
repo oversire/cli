@@ -268,7 +268,7 @@ func (c *Creates) bindWorktree(ctx context.Context, call action.Call) (action.An
 		Key string `json:"key"`
 		bindArgs
 	}
-	it, _, err := c.b.open(call, &in, &in.Key)
+	it, _, err := c.b.open(ctx, call, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}

@@ -309,6 +309,16 @@ func (a *adapter) Index(ctx context.Context, p wire.ProjectRef) ([]provider.Item
 	return out, nil
 }
 
+// ItemsByID gives the items of the ids that are not deleted and not in triage, in one read. The board uses it for the
+// items that it did not load.
+func (a *adapter) ItemsByID(ctx context.Context, ids []string) ([]provider.Item, error) {
+	list, err := a.s.Items(ctx, tracker.ItemFilter{IDs: ids, Archived: true})
+	if err != nil {
+		return nil, failure(err)
+	}
+	return a.listed(list), nil
+}
+
 func (a *adapter) Item(ctx context.Context, i wire.ItemRef) (provider.Item, error) {
 	it, err := a.s.Item(ctx, i.ID)
 	if err != nil {
@@ -581,14 +591,14 @@ func (a *adapter) ProjectRelations(ctx context.Context, p wire.ProjectRef) (map[
 		return nil, failure(err)
 	}
 	ids, keys := make([]string, len(items)), map[string]string{}
+	out := map[string][]wire.ItemRelation{} // each item has an entry, also with no relation
 	for n, i := range items {
-		ids[n], keys[i.ID] = i.ID, i.Key
+		ids[n], keys[i.ID], out[i.Key] = i.ID, i.Key, nil
 	}
 	list, err := a.s.Relations(ctx, ids)
 	if err != nil {
 		return nil, failure(err)
 	}
-	out := map[string][]wire.ItemRelation{}
 	for itemID, relations := range list {
 		for _, r := range relations {
 			out[keys[itemID]] = append(out[keys[itemID]], a.related(r))

@@ -63,6 +63,27 @@ func (s Snap) Children(id string) []provider.Item {
 	return s.sorted(out)
 }
 
+// progress counts the direct sub-items, also those that only the index has. below is OpenBelow.
+func (s Snap) progress(id string, below map[string]bool) (done, total int) {
+	states := map[string]string{}
+	for _, i := range s.Index {
+		if i.ParentID == id {
+			states[i.ID] = i.StateID
+		}
+	}
+	for _, i := range s.Items {
+		if i.ParentID == id {
+			states[i.ID] = i.StatusOptionID
+		}
+	}
+	for kid, status := range states {
+		if s.Closed(status) && !below[kid] {
+			done++
+		}
+	}
+	return done, len(states)
+}
+
 // OpenBelow gives the ids of the items with an open sub-item at some level, also one that is only in the index.
 func (s Snap) OpenBelow() map[string]bool {
 	parent, open := map[string]string{}, []string{}

@@ -4,6 +4,7 @@ package work
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -68,6 +69,8 @@ type Board struct {
 	numbers map[string]map[string]int       // intake numbers by store key, then by work item id: a number never changes
 	unread  map[string][]unread             // by store key, the writes that the docs do not have yet
 	flights map[string]*flight              // by the once of Finish
+
+	asking sync.Mutex // one read at a time of a linked item that a call asks for
 }
 
 func NewBoard(o Options) *Board {
@@ -247,7 +250,8 @@ func (b *Board) items() (map[string]Item, error) {
 	return out, nil
 }
 
-// Item finds a loaded item by its key.
+// Item finds an item by its key: a loaded one, else one of the built-in tracker, which comes from the ticket store.
+// The parent, the siblings and the sub-items of a built-in item come with it. It makes no call to a vendor.
 func (b *Board) Item(key string) (Item, error) {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	if key == "" {
@@ -272,10 +276,179 @@ func (b *Board) Item(key string) (Item, error) {
 			continue
 		}
 		if n := slices.IndexFunc(s.Items, func(i provider.Item) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
-			return Item{Project: s, Item: s.Items[n]}, nil
+			return b.withFamily(s, s.Items[n]), nil
+		}
+	}
+	if slices.ContainsFunc(refs, func(r wire.ProjectRef) bool { return builtin(r.Account) }) {
+		if it, ok := b.stored(key); ok {
+			return it, nil
 		}
 	}
 	return Item{}, action.NotAllowed("OverSire has no loaded item %s.", key)
+}
+
+// ticketStore is the built-in adapter, with the read that only it has.
+type ticketStore interface {
+	provider.ItemKeyResolver
+	// ItemsByID gives the items that are not deleted and not in triage, in one read.
+	ItemsByID(ctx context.Context, ids []string) ([]provider.Item, error)
+}
+
+func (b *Board) ticketStore() (ticketStore, error) {
+	if b.base != nil { // the adapter of a draft only records writes
+		b = b.base
+	}
+	return adapter[ticketStore](b.o.Base, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+}
+
+// stored finds a built-in item that the board did not load: an old closed one, an archived one, or one by an old key.
+func (b *Board) stored(key string) (Item, bool) {
+	t, err := b.ticketStore()
+	var ref wire.ItemRef
+	if err == nil {
+		ref, err = t.ItemByKey(b.o.Base, key)
+	}
+	if err != nil {
+		if !errors.Is(err, provider.ErrNotFound) {
+			b.o.Log.Warn("work: no read of an item", "item", key, "err", err)
+		}
+		return Item{}, false
+	}
+	s, ok := b.snapshot(ref.Project.StoreKey())
+	if !ok {
+		return Item{}, false
+	}
+	s = b.filled(s, []string{ref.ID})
+	item, ok := Snap{ProjectSnapshot: s}.item(ref.ID)
+	if !ok {
+		return Item{}, false
+	}
+	return b.withFamily(s, item), true
+}
+
+// withFamily gives the item with its project, which has the parent, the siblings and the sub-items of a built-in item.
+func (b *Board) withFamily(s docs.ProjectSnapshot, item provider.Item) Item {
+	ids := []string{item.ParentID}
+	if builtin(s.Summary.Ref.Account) {
+		for _, i := range s.Index {
+			if i.ParentID == item.ID || item.ParentID != "" && i.ParentID == item.ParentID {
+				ids = append(ids, i.ID)
+			}
+		}
+	}
+	return Item{Project: b.filled(s, ids), Item: item}
+}
+
+// filled adds to a built-in project the items of the ids that it did not load, in one read of the ticket store. A
+// linked project stays as it is: each item would cost a call.
+func (b *Board) filled(s docs.ProjectSnapshot, ids []string) docs.ProjectSnapshot {
+	if !builtin(s.Summary.Ref.Account) {
+		return s
+	}
+	have := map[string]bool{"": true}
+	for _, i := range s.Items {
+		have[i.ID] = true
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return have[id] })
+	if len(ids) == 0 {
+		return s
+	}
+	t, err := b.ticketStore()
+	var items []provider.Item
+	if err == nil {
+		items, err = t.ItemsByID(b.o.Base, ids)
+	}
+	if err != nil {
+		b.o.Log.Warn("work: no read of items", "project", s.Summary.Identifier, "err", err)
+		return s
+	}
+	s.Items = append(slices.Clip(s.Items), items...)
+	if b.base != nil { // a later write of the batch changes them in the draft
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.cache[s.Summary.Ref.StoreKey()] = s
+	}
+	return s
+}
+
+// ask is Item for a call of a person or an agent with one key: it also reads an item of a linked tracker that is not
+// loaded, and keeps it in view until the next read of its project.
+func (b *Board) ask(ctx context.Context, key string) (Item, error) {
+	it, missed := b.Item(key)
+	if missed == nil || b.base != nil || !action.Refused(missed) {
+		return it, missed
+	}
+	found, ok, err := b.find(ctx, key)
+	if err != nil {
+		return Item{}, err
+	}
+	if ok {
+		if it, err := b.Item(found.Item.Key); err == nil {
+			return it, nil
+		}
+	}
+	return Item{}, missed
+}
+
+// find is ask for a call that needs only the ref. With ok false the tracker has no item of the key, and it holds only
+// the project and the key.
+func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err error) {
+	it, missed := b.Item(key)
+	if missed == nil {
+		return it, true, nil
+	}
+	key = strings.ToUpper(strings.TrimSpace(key))
+	prefix, _, _ := strings.Cut(key, "-")
+	s, err := b.Project(prefix)
+	if err != nil {
+		return Item{}, false, missed
+	}
+	project := s.Summary.Ref
+	t, err := b.Tracker(ctx, project.Account)
+	if err != nil {
+		return Item{}, false, err
+	}
+	resolver, can := t.(provider.ItemKeyResolver)
+	if !can {
+		return Item{}, false, missed
+	}
+	linked := !builtin(project.Account)
+	var ref wire.ItemRef
+	if linked {
+		b.asking.Lock() // the calls of one page do one read
+		defer b.asking.Unlock()
+		if it, err := b.Item(key); err == nil {
+			return it, true, nil
+		}
+		// The index has the id with no call.
+		if n := slices.IndexFunc(s.Index, func(i provider.ItemStub) bool { return strings.EqualFold(i.Key, key) }); n >= 0 {
+			ref = wire.ItemRef{Project: project, ID: s.Index[n].ID, Key: s.Index[n].Key}
+		}
+	}
+	it = Item{Project: s.ProjectSnapshot, Item: provider.Item{Key: key}}
+	if ref.ID == "" {
+		ref, err = resolver.ItemByKey(ctx, key)
+		if errors.Is(err, provider.ErrNotFound) {
+			return it, false, nil
+		}
+		if err != nil {
+			return it, false, err
+		}
+	}
+	it.Item.ID, it.Item.Key, it.Item.URL = ref.ID, ref.Key, ref.URL
+	if !linked {
+		return it, true, nil
+	}
+	full, err := t.Item(provider.WithUser(ctx), ref)
+	if errors.Is(err, provider.ErrNotFound) {
+		return it, false, nil
+	}
+	if err != nil {
+		return it, false, err
+	}
+	b.showAsked(project, full)
+	it.Item = full
+	return it, true, nil
 }
 
 // repos gives the tracked repos by name, with no case.
@@ -303,11 +476,11 @@ func adapter[T any](ctx context.Context, b *Board, account wire.AccountID) (T, e
 }
 
 // open decodes the args into in and finds the item of the key.
-func (b *Board) open(c action.Call, in any, key *string) (Item, Snap, error) {
+func (b *Board) open(ctx context.Context, c action.Call, in any, key *string) (Item, Snap, error) {
 	if err := c.Decode(in); err != nil {
 		return Item{}, Snap{}, err
 	}
-	it, err := b.Item(*key)
+	it, err := b.ask(ctx, *key)
 	if err != nil {
 		return Item{}, Snap{}, err
 	}

@@ -169,7 +169,7 @@ func (b *Board) write(ctx context.Context, who server.Who, it Item) (*write, err
 
 // target decodes the args into in and gives the write of the item of the key.
 func (w *ItemWrites) target(ctx context.Context, c action.Call, in any, key *string) (*write, error) {
-	it, _, err := w.b.open(c, in, key)
+	it, _, err := w.b.open(ctx, c, in, key)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func (w *ItemWrites) setStatus(ctx context.Context, c action.Call) (action.Answe
 		Force    bool   `json:"force"`
 		SubItems bool   `json:"subItems"`
 	}
-	it, s, err := w.b.open(c, &in, &in.Key)
+	it, s, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -859,7 +859,7 @@ func (w *ItemWrites) reopen(ctx context.Context, c action.Call) (action.Answer, 
 	var in struct {
 		Key string `json:"key"`
 	}
-	it, s, err := w.b.open(c, &in, &in.Key)
+	it, s, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -1176,7 +1176,7 @@ func (w *ItemWrites) setAreas(ctx context.Context, c action.Call) (action.Answer
 		Key   string   `json:"key"`
 		Areas []string `json:"areas"`
 	}
-	it, s, err := w.b.open(c, &in, &in.Key)
+	it, s, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -1208,7 +1208,7 @@ func (w *ItemWrites) favorite(ctx context.Context, c action.Call) (action.Answer
 		Key string `json:"key"`
 		On  *bool  `json:"on"`
 	}
-	it, s, err := w.b.open(c, &in, &in.Key)
+	it, s, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -1240,11 +1240,11 @@ func (w *ItemWrites) favorite(ctx context.Context, c action.Call) (action.Answer
 	return action.Answer{Summary: it.Item.Key + " is not in Favorites."}, nil
 }
 
-func (w *ItemWrites) markRead(_ context.Context, c action.Call) (action.Answer, error) {
+func (w *ItemWrites) markRead(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct {
 		Key string `json:"key"`
 	}
-	it, _, err := w.b.open(c, &in, &in.Key)
+	it, _, err := w.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}

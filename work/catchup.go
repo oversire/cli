@@ -86,8 +86,8 @@ func (c *CatchUps) marks() store.Collection[wire.ReadMark] {
 	return store.NewCollection[wire.ReadMark](c.b.o.Store, wire.CollectionReadMarks, c.b.o.Machine)
 }
 
-func (c *CatchUps) item(key string) (Item, error) {
-	it, err := c.b.Item(key)
+func (c *CatchUps) item(ctx context.Context, key string) (Item, error) {
+	it, err := c.b.ask(ctx, key)
 	if action.Refused(err) {
 		err = server.Refuse(server.NotFound, "%s", err)
 	}
@@ -95,7 +95,7 @@ func (c *CatchUps) item(key string) (Item, error) {
 }
 
 func (c *CatchUps) tree(ctx context.Context, key string) (*tree, error) {
-	it, err := c.item(key)
+	it, err := c.item(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func (c *CatchUps) CatchUp(ctx context.Context, key string) (wire.CatchUp, error
 
 // Seen sets the last look of the user at the item.
 func (c *CatchUps) Seen(ctx context.Context, key string, who server.Who) error {
-	it, err := c.item(key)
+	it, err := c.item(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -461,7 +461,7 @@ func (c *CatchUps) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server
 			if _, ok := person(w, r); !ok || !server.Decode(w, r, 4<<10, "The body is not valid JSON: ", &req) {
 				return
 			}
-			answer(w, r, c.Confirm(r.PathValue("key"), req.ID))
+			answer(w, r, c.Confirm(r.Context(), r.PathValue("key"), req.ID))
 		}),
 		route("POST /v1/items/{key}/seen", func(w http.ResponseWriter, r *http.Request) {
 			if who, ok := person(w, r); ok {

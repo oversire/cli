@@ -85,15 +85,17 @@ func (r *Reads) Actions() []action.Spec {
 			"The timeline of an item: status changes, field changes and comments, oldest first.", r.history,
 			key, arg("limit", action.Int, "At most this many entries, the newest.")),
 		read("item.list", "Items", "item list",
-			"Lists the loaded items, active first. Filters: `project`, `group` (a list of todo, progress, review, blocked, done), "+
-				"`assignee` (a name, or me), `label`, `text`, `createdSince` (a day as YYYY-MM-DD), `updatedSince`. It lists loaded items only. "+
-				"Returns {items, total}.",
+			"Lists items, active first. Filters: `project`, `group` (a list of todo, progress, review, blocked, done), "+
+				"`assignee` (a name, or me), `label`, `text`, `createdSince` (a day as YYYY-MM-DD), `updatedSince`. It lists the loaded "+
+				"items: each open item and the newest closed ones. With the `project` of an OverSire project, or with `updatedSince`, "+
+				"it also reads all closed items of OverSire projects, the newest first. `offset` gives the next page. Returns {items, total}.",
 			r.list, project, arg("group", action.String, "One or more of todo, progress, review, blocked, done. Separate with commas."),
 			arg("assignee", action.String, "An assignee name or id, or me."), arg("label", action.String, "A label name."),
 			arg("text", action.String, "Words in the key, title or body."),
 			arg("createdSince", action.String, "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
 			arg("updatedSince", action.String, "Only items that changed on this day or later (YYYY-MM-DD), or at this time (RFC 3339) or later."),
-			arg("limit", action.Int, "At most this many items. Default 50, at most 1000.")),
+			arg("limit", action.Int, "At most this many items. Default 50, at most 1000."),
+			arg("offset", action.Int, "Leave out this many items from the start, for the next page.")),
 		read("item.markdown", "Item as Markdown", "item show",
 			"Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.", r.markdown, one, keys),
 		read("project.list", "Projects", "project ls",
@@ -216,8 +218,8 @@ func (x *reading) load(ctx context.Context, full, links bool) {
 	x.pictures = pictureIDs(t, x.it.Item.Body, x.comments)
 }
 
-// find gives the items of the keys of a call. A call with one key fails for an item that is not loaded.
-func (r *Reads) find(in itemRead) (list []*reading, missing []string, err error) {
+// find gives the items of the keys of a call. A call with one key fails for an item that no tracker has.
+func (r *Reads) find(ctx context.Context, in itemRead) (list []*reading, missing []string, err error) {
 	keys := in.Keys
 	switch {
 	case len(keys) == 0:
@@ -236,7 +238,12 @@ func (r *Reads) find(in itemRead) (list []*reading, missing []string, err error)
 			continue
 		}
 		seen[k] = true
-		it, err := r.b.Item(k)
+		var it Item
+		if len(in.Keys) == 0 {
+			it, err = r.b.ask(ctx, k)
+		} else {
+			it, err = r.b.Item(k)
+		}
 		switch {
 		case err == nil:
 			list = append(list, &reading{key: k, it: it, s: withCategories(it.Project, set)})
@@ -339,7 +346,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	list, missing, err := r.find(in)
+	list, missing, err := r.find(ctx, in)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -387,7 +394,7 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
 	}
-	list, missing, err := r.find(in)
+	list, missing, err := r.find(ctx, in)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -470,7 +477,7 @@ func (r *Reads) history(ctx context.Context, c action.Call) (action.Answer, erro
 		Key   string `json:"key"`
 		Limit *int   `json:"limit"`
 	}
-	it, s, err := r.b.open(c, &in, &in.Key)
+	it, s, err := r.b.open(ctx, c, &in, &in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -536,7 +543,7 @@ func (w *words) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
+func (r *Reads) list(ctx context.Context, c action.Call) (action.Answer, error) {
 	var in struct {
 		Project      string `json:"project"`
 		Group        words  `json:"group"`
@@ -546,6 +553,7 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 		CreatedSince string `json:"createdSince"`
 		UpdatedSince string `json:"updatedSince"`
 		Limit        *int   `json:"limit"`
+		Offset       int    `json:"offset"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return action.Answer{}, err
@@ -602,14 +610,24 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 	if err != nil {
 		return action.Answer{}, err
 	}
+	// The board has a part of the closed items only. A named project, or a time, reads them from the ticket store.
+	fromStore := (len(groups) == 0 || groups[string(provider.StatusDone)]) && (in.Project != "" || !updated.IsZero())
 	rows, total := []wire.ItemRow{}, 0
 	for _, s := range projects {
+		var list []provider.Item
+		if fromStore && builtin(s.Summary.Ref.Account) {
+			if s, list, err = r.every(ctx, s, updated); err != nil {
+				return action.Answer{}, err
+			}
+		} else {
+			list = s.Sorted()
+		}
 		below := s.OpenBelow()
-		for _, i := range s.Sorted() {
+		for _, i := range list {
 			if !matches(s, i) {
 				continue
 			}
-			if total++; len(rows) < limit {
+			if total++; total > in.Offset && len(rows) < limit {
 				rows = append(rows, extra.row(s, i, below))
 			}
 		}
@@ -619,6 +637,30 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 		summary = "1 item."
 	}
 	return action.Answer{Summary: summary, Data: action.Clip(wire.ItemList{Items: rows, Total: total}, cliLimit)}, nil
+}
+
+// every gives a built-in project with each open item and each closed one with activity from since on, in one read of
+// the ticket store. The list is in page order, but the closed items have the newest activity first.
+func (r *Reads) every(ctx context.Context, s Snap, since time.Time) (Snap, []provider.Item, error) {
+	t, err := r.b.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return s, nil, err
+	}
+	if s.Items, err = t.Items(ctx, s.Summary.Ref, since, 0); err != nil {
+		return s, nil, err
+	}
+	list := s.Sorted()
+	done := slices.IndexFunc(list, func(i provider.Item) bool { return s.group(i.StatusOptionID) == provider.StatusDone })
+	if done >= 0 { // the done items are last
+		slices.SortStableFunc(list[done:], func(a, b provider.Item) int { return b.ActivityAt.Compare(a.ActivityAt) })
+	}
+	// The parent of a row can be older than since.
+	parents := make([]string, len(list))
+	for n, i := range list {
+		parents[n] = i.ParentID
+	}
+	s.ProjectSnapshot = r.b.filled(s.ProjectSnapshot, parents)
+	return s, list, nil
 }
 
 // projects gives the named project, or all loaded projects for no name.
