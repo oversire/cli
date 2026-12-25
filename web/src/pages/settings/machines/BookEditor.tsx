@@ -113,6 +113,11 @@ export function BookEditor({ id }: { id: string }) {
   const fix = async (step: string, pick: number) => {
     if (await act('runbook.fix', { id, step, pick })) await load()
   }
+  const duplicate = async () => {
+    const answer = await act('runbook.create', { runbook: { ...draft, id: '', name: `${draft.name} copy` } })
+    const made = answer?.data as Runbook | undefined
+    if (made) navigate(`settings/runbooks?book=${encodeURIComponent(made.id)}`)
+  }
   const remove = async () => {
     const yes = await ask({
       title: `Delete the runbook ${draft.name}?`,
@@ -197,9 +202,12 @@ export function BookEditor({ id }: { id: string }) {
         )}
         <span class="grow" />
         {!off && !isNew && (
-          <Button kind="risk" onClick={() => void remove()}>
-            Delete
-          </Button>
+          <>
+            <Button onClick={() => void duplicate()}>Duplicate</Button>
+            <Button kind="risk" onClick={() => void remove()}>
+              Delete
+            </Button>
+          </>
         )}
       </div>
       {!isNew && <ShipsWith id={id} off={off} />}
