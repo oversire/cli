@@ -2,12 +2,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -25,6 +28,7 @@ const (
   plane-move pull --probe --project P --dir D
   plane-move copy --to HOME
   plane-move load --project P[,P…] --dir D --data HOME [--user NAME] [--real]
+  plane-move compare --project P[,P…] --dir D --data HOME [--json]
   plane-move refs --data HOME
 HOME is the folder of a daemon home. The Plane token of pull comes from PLANE_API_TOKEN.`
 )
@@ -56,6 +60,8 @@ func run(ctx context.Context, args []string, token string, in io.Reader, out io.
 		return (&Copy{To: *to, Out: out}).Run(ctx)
 	case "load":
 		return load(ctx, args[1:], in, out)
+	case "compare":
+		return compare(ctx, args[1:], out)
 	case "refs":
 		flags := flag.NewFlagSet("plane-move refs", flag.ContinueOnError)
 		data := flags.String("data", "", "the folder of the daemon home")
@@ -112,15 +118,7 @@ func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error
 		l.Terminal = term.IsTerminal(int(f.Fd()))
 	}
 	flags := flag.NewFlagSet("plane-move load", flag.ContinueOnError)
-	flags.Func("project", "the identifiers of the projects, for example FRITZ", func(v string) error {
-		for name := range strings.SplitSeq(v, ",") {
-			if !idRE.MatchString(name) {
-				return fmt.Errorf("%q is not a project identifier", name)
-			}
-			l.Projects = append(l.Projects, name)
-		}
-		return nil
-	})
+	projectsVar(flags, &l.Projects)
 	flags.StringVar(&l.Dir, "dir", "", "the folder of the pulls")
 	flags.StringVar(&l.Home, "data", "", "the folder of the daemon home")
 	flags.StringVar(&l.User, "user", "", "the member that is the user of the store (default: the one person)")
@@ -136,4 +134,56 @@ func load(ctx context.Context, args []string, in io.Reader, out io.Writer) error
 		return err
 	}
 	return report.print(out)
+}
+
+// projectsVar is the --project flag of load and compare.
+func projectsVar(flags *flag.FlagSet, into *[]string) {
+	flags.Func("project", "the identifiers of the projects, for example FRITZ", func(v string) error {
+		for name := range strings.SplitSeq(v, ",") {
+			if !idRE.MatchString(name) {
+				return fmt.Errorf("%q is not a project identifier", name)
+			}
+			*into = append(*into, name)
+		}
+		return nil
+	})
+}
+
+func compare(ctx context.Context, args []string, out io.Writer) error {
+	c := &Compare{}
+	flags := flag.NewFlagSet("plane-move compare", flag.ContinueOnError)
+	projectsVar(flags, &c.Projects)
+	flags.StringVar(&c.Dir, "dir", "", "the folder of the pulls")
+	flags.StringVar(&c.Home, "data", "", "the folder of the daemon home")
+	asJSON := flags.Bool("json", false, "give the report as JSON")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 || len(c.Projects) == 0 || c.Dir == "" || c.Home == "" {
+		return errors.New(usage)
+	}
+	c.Show = func(ctx context.Context, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "oversire", args...)
+		cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+c.Home)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		data, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return data, nil
+	}
+	report, err := c.Run(ctx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		err = json.NewEncoder(out).Encode(report)
+	} else {
+		err = report.print(out)
+	}
+	if n := report.Differences(); err == nil && n > 0 {
+		err = fmt.Errorf("%d differences", n)
+	}
+	return err
 }
