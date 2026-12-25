@@ -1,0 +1,12 @@
+{
+  "t": "event",
+  "seq": 219312,
+  "kind": "ci.completed",
+  "item": "OVERSIRE-1290",
+  "parent": "OVERSIRE-1281",
+  "project": "OVERSIRE",
+  "repo": "oversire/cli",
+  "session": "work:OVERSIRE-1290",
+  "machine": "mini",
+  "trace": "7c1e0b9a4f3d4c2b8a1e5d6f7a8b9c0d"
+}

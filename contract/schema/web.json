@@ -20,7 +20,8 @@
         "access": { "$ref": "#/$defs/WebAccess" },
         "deviceId": { "description": "Absent for a local browser.", "type": "string" },
         "name": { "description": "Absent for a local browser.", "type": "string" },
-        "https": { "description": "The HTTPS address of the web app on this machine. Absent: HTTPS is off.", "type": "string" }
+        "https": { "description": "The HTTPS address of the web app on this machine. Absent: HTTPS is off.", "type": "string" },
+        "stream": { "description": "Where the live stream is now. Only GET /v1/web/session gives it.", "$ref": "stream.json#/$defs/FeedHead" }
       },
       "required": ["machine", "home", "local", "access"],
       "additionalProperties": false
