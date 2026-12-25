@@ -14,23 +14,20 @@ import (
 const appUsage = `usage:
   oversire app run <action> ['<args as a JSON object>'] [--json]
   oversire app open [--json]
-  oversire app login-item [on|off] [--json]
-  oversire app auto-open [on|off] [--json]`
+  oversire app login-item
+  oversire app auto-open`
 
 // appHelp is the part of the main usage text for app.
-const appHelp = `  oversire app run <action> ['<json args>']            run an action of the allowed list of the app on this Mac
+const appHelp = `  oversire app run <action> ['<json args>']            run an action of the daemon
                                                        epic, project, item, intake, people, activity, app and vendor take --json, --harness H and --session ID
   oversire app open                                    open the OverSire app on this Mac and wait until it connects (30 s at most)
-  oversire app login-item [on|off]                     show or set Open OverSire at login (the app runs it)
-  oversire app auto-open [on|off]                      show or set Open OverSire for agent calls (a daemon setting)
+  oversire app login-item [on|off]                     change it in OverSire, Settings, General
+  oversire app auto-open [on|off]                      no command opens the app now
 `
 
 const (
-	appOpenWait      = 40 * time.Second // the daemon waits 30 s
-	appStateWait     = 2 * time.Second
-	msgOpeningApp    = "The OverSire app is closed. Opening it… (up to 30 s)"
-	msgAppOldDaemon  = "The daemon does not open the app. Update it: oversire update"
-	msgAgentAutoOpen = "An agent cannot change this setting. Ask the user to run it."
+	appOpenWait     = 40 * time.Second // the daemon waits 30 s
+	msgAppOldDaemon = "The daemon does not open the app. Update it: oversire update"
 )
 
 // app runs `oversire app <run|open|login-item|auto-open>`.
@@ -44,14 +41,14 @@ func (c *cli) app(ctx context.Context, args []string) error {
 	case "open":
 		return c.appOpen(ctx, args[1:])
 	case "login-item":
-		return c.appLoginItem(ctx, args[1:])
+		return &exitError{1, errors.New("Change Open OverSire at login in OverSire, Settings, General.")}
 	case "auto-open":
-		return c.appAutoOpen(ctx, args[1:])
+		return &exitError{1, errors.New("No command opens the app now.")}
 	}
 	return &exitError{2, errors.New(appUsage)}
 }
 
-// appRun runs `oversire app run <action> [json]`: any action of the allowed list of the app.
+// appRun runs `oversire app run <action> [json]`: any action of the daemon.
 func (c *cli) appRun(ctx context.Context, args []string) error {
 	f := c.newAppFlags("app run")
 	pos, err := f.parse(args)
@@ -67,7 +64,7 @@ func (c *cli) appRun(ctx context.Context, args []string) error {
 			return f.usage(appUsage, errors.New("the args must be a JSON object"))
 		}
 	}
-	return c.runApp(ctx, f, pos[0], a, c.printData)
+	return c.runAction(ctx, f, pos[0], a, c.printData)
 }
 
 // appOpen runs `oversire app open`. The daemon opens the app and waits until it connects.
@@ -102,80 +99,6 @@ func (c *cli) printAppOpen(f *appFlags, s wire.AppOpenState, text string) error 
 	return nil
 }
 
-// appLoginItem runs `oversire app login-item [on|off]`. The app owns the login item.
-func (c *cli) appLoginItem(ctx context.Context, args []string) error {
-	f := c.newAppFlags("app login-item")
-	pos, err := f.parse(args)
-	if err != nil || len(pos) > 1 {
-		return f.usage(appUsage, err)
-	}
-	if len(pos) == 0 {
-		return c.runApp(ctx, f, "app.loginItem", map[string]any{}, nil)
-	}
-	on, ok := parseOnOff(pos[0])
-	if !ok {
-		return f.usage(appUsage, errors.New("give on or off"))
-	}
-	return c.runApp(ctx, f, "app.setLoginItem", map[string]any{"on": on}, nil)
-}
-
-// appAutoOpen runs `oversire app auto-open [on|off]`. The daemon owns this setting.
-func (c *cli) appAutoOpen(ctx context.Context, args []string) error {
-	f := c.newAppFlags("app auto-open")
-	pos, err := f.parse(args)
-	if err != nil || len(pos) > 1 {
-		return f.usage(appUsage, err)
-	}
-	var on bool
-	if len(pos) == 1 {
-		var ok bool
-		if on, ok = parseOnOff(pos[0]); !ok {
-			return f.usage(appUsage, errors.New("give on or off"))
-		}
-		if f.agent() != "" {
-			return &exitError{1, errors.New(msgAgentAutoOpen)}
-		}
-	}
-	d, err := c.daemonClient()
-	if err != nil {
-		return err
-	}
-	var s wire.AppOpenState
-	if len(pos) == 0 {
-		s, err = d.appState(ctx)
-	} else {
-		err = d.call(ctx, http.MethodPut, "/v1/app/settings", wire.AppOpenSettings{AutoOpen: on, Via: "cli"}, &s)
-	}
-	if err != nil {
-		return appDaemonError(err)
-	}
-	if *f.json {
-		return c.printJSON(s)
-	}
-	fmt.Fprintf(c.out, "Open OverSire for agent calls: %s.\n", onOff(s.AutoOpen))
-	if l := s.Last; l != nil {
-		fmt.Fprintln(c.out, lastOpenLine(*l))
-	}
-	return nil
-}
-
-func lastOpenLine(l wire.AppOpenRecord) string {
-	s := "Last time: " + l.At.Local().Format("15:04")
-	if l.Command != "" {
-		s += ", for oversire " + l.Command
-	}
-	s += "."
-	switch l.Result {
-	case wire.AppOpenOK:
-		s += fmt.Sprintf(" The app was ready in %d s.", max(1, (l.WaitMs+500)/1000))
-	case wire.AppOpenTimeout:
-		s += " The app did not connect."
-	default:
-		s += " The app did not open."
-	}
-	return s
-}
-
 func parseOnOff(s string) (on, ok bool) {
 	switch s {
 	case "on":
@@ -197,17 +120,6 @@ func appDaemonError(err error) error {
 		}
 	}
 	return err
-}
-
-// noteAppOpen tells on stderr that the daemon opens the app for this call. An error or an old daemon prints nothing.
-func (c *cli) noteAppOpen(ctx context.Context, d daemonClient) {
-	ctx, cancel := context.WithTimeout(ctx, appStateWait)
-	defer cancel()
-	s, err := d.appState(ctx)
-	if err != nil || s.Connected || !s.AutoOpen || !s.CanOpen {
-		return
-	}
-	fmt.Fprintln(c.stderr(), msgOpeningApp)
 }
 
 // appState reads GET /v1/app.

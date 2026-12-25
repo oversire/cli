@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,27 +11,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/oversire/cli/appcall"
 )
 
-// The CLI parity rule (OVERSIRE-652, "CLI parity" in the root AGENTS.md): each daemon route and each
-// app action has an `oversire` command, or a reason. The tables below hold the decisions.
+// The CLI parity rule (OVERSIRE-652, "CLI parity" in the root AGENTS.md): each daemon route has an `oversire`
+// command, or a reason. The tables below hold the decisions.
 // A family file `<family>_test.go` fills the tables from init(), with the helpers.
 
 var (
 	routeCovers      = map[string]string{} // "GET /v1/x" -> command
 	internalRoutes   = map[string]string{} // "GET /v1/x" -> reason
 	internalCommands = map[string]string{} // "arbor worker" -> reason
-	appCovers        = map[string]string{} // action id -> command
 )
-
-// builtIDs are the action ids that the CLI builds from parts, so no string literal holds them.
-var builtIDs = map[string]string{}
 
 func put[V any](t map[string]V, table, key string, v V) {
 	if _, ok := t[key]; ok {
@@ -64,57 +56,46 @@ func internalRoutesFor(reason string, patterns ...string) {
 	}
 }
 
-// coverAction says that the command runs the app action.
-func coverAction(id, cmd string) { put(appCovers, "appCovers", id, cmd) }
-
 var routeRE = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE) /v1/\S*$`)
 
 // moduleRoot is the root of the Go module, from cmd/oversire.
 const moduleRoot = "../.."
 
-// goLiterals gives the string literals of the non-test files of the dirs below the module root. It skips contract/
-// and server/webrights.go, whose lists name routes but define none.
-// Each of dirs is a path relative to the module root. An empty list takes the whole module.
-func goLiterals(t *testing.T, dirs ...string) map[string]bool {
+// goLiterals gives the string literals of the non-test files of the module. It skips contract/ and
+// server/webrights.go, whose lists name routes but define none.
+func goLiterals(t *testing.T) map[string]bool {
 	t.Helper()
 	lits := map[string]bool{}
-	roots := dirs
-	if len(roots) == 0 {
-		roots = []string{"."}
-	}
-	for _, d := range roots {
-		root := filepath.Join(moduleRoot, d)
-		err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			rel, _ := filepath.Rel(moduleRoot, p)
-			if e.IsDir() {
-				if rel == "contract" || (rel != "." && strings.HasPrefix(e.Name(), ".")) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || rel == filepath.Join("server", "webrights.go") {
-				return nil
-			}
-			f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				if b, ok := n.(*ast.BasicLit); ok && b.Kind == token.STRING {
-					if s, err := strconv.Unquote(b.Value); err == nil {
-						lits[s] = true
-					}
-				}
-				return true
-			})
-			return nil
-		})
+	err := filepath.WalkDir(moduleRoot, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		rel, _ := filepath.Rel(moduleRoot, p)
+		if e.IsDir() {
+			if rel == "contract" || (rel != "." && strings.HasPrefix(e.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || rel == filepath.Join("server", "webrights.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if b, ok := n.(*ast.BasicLit); ok && b.Kind == token.STRING {
+				if s, err := strconv.Unquote(b.Value); err == nil {
+					lits[s] = true
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return lits
 }
@@ -199,96 +180,6 @@ func TestInternalCommands(t *testing.T) {
 	}
 }
 
-// cliAccess is contract/schema/cli-access.json.
-type cliAccess struct {
-	Actions []struct {
-		ID      string `json:"id"`
-		Kind    string `json:"kind"`
-		CLI     string `json:"cli"`
-		Reason  string `json:"reason"`
-		ThisMac bool   `json:"thisMac"`
-	} `json:"actions"`
-}
-
-func readCLIAccess(t *testing.T) cliAccess {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(moduleRoot, "contract/schema/cli-access.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var acc cliAccess
-	if err := json.Unmarshal(raw, &acc); err != nil {
-		t.Fatal(err)
-	}
-	return acc
-}
-
-// TestThisMacActionsMatchTheCatalog: appcall.ThisMac holds the actions that the catalog marks with thisMac. A daemon
-// with no app keeps these actions on its Mac.
-func TestThisMacActionsMatchTheCatalog(t *testing.T) {
-	var want []string
-	for _, a := range readCLIAccess(t).Actions {
-		if a.ThisMac {
-			want = append(want, a.ID)
-		}
-	}
-	got := make([]string, 0, len(appcall.ThisMac))
-	for id := range appcall.ThisMac {
-		got = append(got, id)
-	}
-	sort.Strings(want)
-	sort.Strings(got)
-	if len(want) == 0 || !slices.Equal(got, want) {
-		t.Fatalf("appcall.ThisMac %v, catalog %v", got, want)
-	}
-}
-
-func TestAppActionParity(t *testing.T) {
-	acc := readCLIAccess(t)
-	if len(acc.Actions) == 0 {
-		t.Fatal("no actions in cli-access.json")
-	}
-	lits := goLiterals(t, "cmd/oversire", "ci")
-	have := map[string]string{}
-	for _, a := range acc.Actions {
-		have[a.ID] = a.CLI
-		switch a.CLI {
-		case "allowed", "humanOnly":
-			cmd, covered := appCovers[a.ID]
-			switch {
-			case !covered:
-				t.Errorf("%s runs from the CLI, but has no command. Add the command and coverAction.", a.ID)
-			default:
-				if !usageCovers(cmd) {
-					t.Errorf("appCovers: %s -> %q is not in the usage text", a.ID, cmd)
-				}
-				if _, built := builtIDs[a.ID]; !lits[a.ID] && !built {
-					t.Errorf("%s is in appCovers, but no string literal in cmd/oversire or ci holds it (add it to builtIDs when the CLI builds it)", a.ID)
-				}
-			}
-		case "excluded":
-			if _, covered := appCovers[a.ID]; covered {
-				t.Errorf("%s is excluded, but it is in appCovers", a.ID)
-			}
-			if strings.HasPrefix(a.Reason, "gap:") || strings.TrimSpace(a.Reason) == "" {
-				t.Errorf("%s is excluded with the reason %q. Give it a command, or a real reason.", a.ID, a.Reason)
-			}
-		default:
-			t.Errorf("%s has the cli value %q", a.ID, a.CLI)
-		}
-	}
-	for id := range appCovers {
-		if c := have[id]; c != "allowed" && c != "humanOnly" {
-			t.Errorf("appCovers names %s, which is not allowed or humanOnly in cli-access.json", id)
-		}
-	}
-	for id := range builtIDs {
-		if _, ok := appCovers[id]; !ok {
-			t.Errorf("builtIDs names %s, which is not in appCovers", id)
-		}
-	}
-}
-
 // TestUsageKeepsGolden checks that each line of testdata/usage.golden is still in the usage text, in the same order.
 // A family sub-item adds lines freely. A changed line needs a change of the golden file in the same commit.
 func TestUsageKeepsGolden(t *testing.T) {
@@ -339,7 +230,7 @@ func TestFamilyDispatch(t *testing.T) {
 			nilRun = append(nilRun, name)
 		}
 	}
-	sort.Strings(nilRun)
+	slices.Sort(nilRun)
 	if want := []string{"digest", "ticket", "visor"}; !slices.Equal(nilRun, want) {
 		t.Errorf("families with no run: %v, want %v (main() runs these before dispatch)", nilRun, want)
 	}

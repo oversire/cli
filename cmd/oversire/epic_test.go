@@ -16,8 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/server"
@@ -25,14 +24,35 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// fakeApp answers the appCall frames of the daemon as the app does: it posts the result to the result route.
-type fakeApp struct {
-	mu     sync.Mutex
-	calls  []wire.AppCall
-	answer func(wire.AppCall) wire.AppCallResult
+// appCall is one action that a command posted to the fake daemon.
+type appCall struct {
+	ID, Action     string
+	Args           json.RawMessage
+	Agent, Command string
 }
 
-func (a *fakeApp) last(t *testing.T) wire.AppCall {
+// fakeApp answers the actions of the fake daemon.
+type fakeApp struct {
+	mu     sync.Mutex
+	calls  []appCall
+	answer func(appCall) wire.AppCallResult
+}
+
+func (a *fakeApp) serve(w http.ResponseWriter, r *http.Request) {
+	var in wire.ActionRequest
+	if err := server.ReadJSON(r, action.MaxCallBody, &in); err != nil {
+		server.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	call := appCall{ID: "a-1", Action: r.PathValue("id"), Args: in.Args, Agent: in.Agent, Command: in.Command}
+	a.mu.Lock()
+	a.calls = append(a.calls, call)
+	res := a.answer(call)
+	a.mu.Unlock()
+	server.WriteJSON(w, http.StatusOK, res)
+}
+
+func (a *fakeApp) last(t *testing.T) appCall {
 	t.Helper()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -60,11 +80,8 @@ func (a *fakeApp) args(t *testing.T) map[string]any {
 // appBook is the session book of the server of the last appDaemon call. A test adds the sessions that it needs.
 var appBook *sessions.Book
 
-// appRelay is the relay of the server of the last appDaemon call.
-var appRelay *appcall.Relay
-
-// appDaemon runs a real server with the app-call relay on a free loopback port, points the config of c at it,
-// and connects a fake app on /v1/connect.
+// appDaemon runs a real server on a free loopback port and points the config of c at it. The fake app answers
+// the actions, unless extra has the routes of a table of actions.
 func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -85,74 +102,35 @@ func appDaemon(t *testing.T, c *cli, extra ...server.Route) *fakeApp {
 	appBook = sessions.NewBook("mbp", "", events, nil)
 	srv := server.NewServer(cfg, info, nil, events, appBook, nil)
 	srv.Log = c.log
-	relay := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, 2*time.Second)
-	relay.Log = c.log
-	appRelay = relay
-	// The book answers an app call of an older CLI. This fake daemon answers it with the fake app.
-	extra = slices.DeleteFunc(extra, func(r server.Route) bool { return r.Pattern == "POST /v1/app-calls" })
-	srv.Handle(append(relay.Routes(), extra...)...)
+	app := &fakeApp{answer: func(c appCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "ok."}
+	}}
+	const run = "POST /v1/actions/{id}"
+	if !slices.ContainsFunc(extra, func(r server.Route) bool { return r.Pattern == run }) {
+		extra = append(extra, server.Route{Pattern: run, Access: server.LoopbackOnly, Handle: app.serve})
+	}
+	srv.Handle(extra...)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	base := "http://127.0.0.1:" + strconv.Itoa(port)
-
-	var conn *websocket.Conn
 	for i := 0; ; i++ {
-		dctx, dcancel := context.WithTimeout(ctx, time.Second)
-		conn, _, err = websocket.Dial(dctx, "ws://127.0.0.1:"+strconv.Itoa(port)+"/v1/connect", nil)
-		dcancel()
+		conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
 		if err == nil {
-			break
+			conn.Close()
+			return app
 		}
-		if i == 50 {
-			t.Fatal(err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Cleanup(func() { conn.CloseNow() })
-	for i := 0; !srv.HasClient(true); i++ {
 		if i == 100 {
-			t.Fatal("the daemon has no app")
+			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	app := &fakeApp{answer: func(c wire.AppCall) wire.AppCallResult {
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallOK, Summary: "ok."}
-	}}
-	go func() {
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				return
-			}
-			var f wire.AppCallFrame
-			if wire.Decode(data, &f) != nil || f.Type != wire.FrameAppCall {
-				continue
-			}
-			app.mu.Lock()
-			app.calls = append(app.calls, f.Call)
-			res := app.answer(f.Call)
-			app.mu.Unlock()
-			b, _ := json.Marshal(res)
-			resp, err := http.Post(base+"/v1/app-calls/"+f.Call.ID+"/result", "application/json", bytes.NewReader(b))
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusNoContent {
-				t.Errorf("result: %d", resp.StatusCode)
-			}
-		}
-	}()
-	return app
 }
 
 func TestEpicListText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "2 epics.", Data: json.RawMessage(`[
 			{"project":"OVERSIRE","id":"e1","shortId":"bec97f","title":"Project Plan tab","state":"active","progress":"6 of 9 done","next":["OVERSIRE-484"],"lateDays":2},
 			{"project":"OVERSIRE","id":"e2","shortId":"ACME-142","title":"Review desk","state":"active","progress":"3 of 3 done","next":[],"readyToClose":true}]`)}
@@ -176,7 +154,7 @@ OVERSIRE  ACME-142  Review desk       active, ready to close  3 of 3 done  -    
 func TestEpicListOldAppShowsDash(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
 			`[{"project":"OVERSIRE","id":"e1","title":"Plan","state":"active","progress":"1 of 2 done","next":[]}]`)}
 	}
@@ -214,7 +192,7 @@ func TestEpicShowWithoutProject(t *testing.T) {
 func TestEpicShowPrintsShortID(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
 			`{"shortId":"bec97f","title":"Plan","state":"active","progress":{"done":1,"total":2,"open":1,"started":0},"forecast":{"start":"2026-11-19"}}`)}
 	}
@@ -225,7 +203,7 @@ func TestEpicShowPrintsShortID(t *testing.T) {
 		t.Fatalf("got\n%s", out)
 	}
 	out.Reset()
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"state":"active","forecast":{"start":"2026-11-19"}}`)}
 	}
 	if err := c.dispatch(context.Background(), []string{"epic", "show", "Plan"}); err != nil {
@@ -239,7 +217,7 @@ func TestEpicShowPrintsShortID(t *testing.T) {
 func TestEpicPlanPrintsShortID(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(
 			`{"epics":[{"shortId":"bec97f","title":"Plan","state":"active","forecast":{"start":"2026-11-19"}},{"title":"Old","state":"active","forecast":{"start":"2026-11-19"}}]}`)}
 	}
@@ -268,7 +246,7 @@ func TestEpicPlanWithoutEpicNeedsProject(t *testing.T) {
 func TestEpicCreatePrintsShortID(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"id":"4dc93800-c1e5-4c38-9cb2-49b367bec97f","shortId":"bec97f"}`)}
 	}
 	if err := c.dispatch(context.Background(), []string{"epic", "create", "--project", "OVERSIRE", "--title", "Plan"}); err != nil {
@@ -278,7 +256,7 @@ func TestEpicCreatePrintsShortID(t *testing.T) {
 		t.Fatalf("got\n%s", out)
 	}
 	out.Reset()
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "S.", Data: json.RawMessage(`{"id":"e9"}`)}
 	}
 	if err := c.dispatch(context.Background(), []string{"epic", "create", "--project", "OVERSIRE", "--title", "Plan"}); err != nil {
@@ -295,7 +273,7 @@ func TestEpicPlanJSON(t *testing.T) {
 	data := `{"project":"OVERSIRE","end":"2026-12-04","relations":{"loaded":2,"total":5,"failed":0},"critical":["OVERSIRE-485"],` +
 		`"epics":[{"id":"e1","title":"Plan","state":"active","forecast":{"start":"2026-11-19","end":"2026-12-04","lateBy":3},` +
 		`"steps":[{"key":"OVERSIRE-485","title":"Relay","state":"ready","start":"2026-11-19","end":"2026-11-20","slack":0,"critical":true}]}]}`
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Plan: 1 open step.", Data: json.RawMessage(data)}
 	}
 	err := c.dispatch(context.Background(), []string{"epic", "plan", "Plan", "--project", "OVERSIRE", "--json", "--harness", "codex", "--session", "s9"})
@@ -490,7 +468,7 @@ func TestEpicAddTakesTheProjectOfTheKeys(t *testing.T) {
 func TestEpicRefusalExit1(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "2 items are open."}
 	}
 	err := c.dispatch(context.Background(), []string{"epic", "close", "Plan", "--project", "OVERSIRE"})
@@ -512,7 +490,7 @@ func TestProjectNorthStarSet(t *testing.T) {
 	if a := app.args(t); app.last(t).Action != "project.setNorthStar" || a["text"] != "x" || a["project"] != "OVERSIRE" {
 		t.Fatal(app.last(t))
 	}
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Ship the plan.", Data: json.RawMessage(`{"text":"Ship the plan."}`)}
 	}
 	out.Reset()
@@ -551,36 +529,27 @@ func TestNoDaemonExit3(t *testing.T) {
 	}
 }
 
-func TestNoAppExit3(t *testing.T) {
-	c, _, _ := testCLI(t, "")
-	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	off := false
-	cfg := config.ServeConfig{Port: port, Tailscale: &off}
-	c.paths.SaveConfig(config.Config{Roles: []string{config.RoleServe}, Serve: &cfg})
-	events := eventlog.New(10)
-	srv := server.NewServer(cfg, func() wire.DaemonInfo { return wire.DaemonInfo{} }, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
-	srv.Log = c.log
-	srv.Handle(appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, time.Second).Routes()...)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { srv.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-	var err error
-	for i := 0; i < 50; i++ {
-		err = c.dispatch(context.Background(), []string{"epic", "list"})
-		if !strings.Contains(err.Error(), "does not answer") {
-			break
+func TestNotReadyExit3(t *testing.T) {
+	for _, tc := range []struct {
+		code       int
+		body, want string
+	}{
+		{http.StatusServiceUnavailable, `{"error":"Update OverSire on mbp."}`, "Update OverSire on mbp."},
+		{http.StatusNotFound, "404 page not found", "This daemon is older than the command. Run: oversire update"},
+	} {
+		c, _, _ := testCLI(t, "")
+		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.code)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		err := c.dispatch(context.Background(), []string{"epic", "list"})
+		if e, ok := errors.AsType[*exitError](err); !ok || e.code != 3 || err.Error() != tc.want {
+			t.Errorf("%d: %v", tc.code, err)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if e, ok := errors.AsType[*exitError](err); !ok || e.code != 3 || err.Error() != "Open the OverSire app." {
-		t.Fatal(err)
 	}
 }
 
-// TestHomeUnreachableExit3: a daemon with no app that cannot reach the home answers 502. That is "no app" for the CLI.
+// TestHomeUnreachableExit3: a daemon that cannot reach the home answers 502.
 func TestHomeUnreachableExit3(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -596,7 +565,7 @@ func TestHomeUnreachableExit3(t *testing.T) {
 func TestEpicShowText(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Plan: 1 of 3 done. Next: Relay.", Data: json.RawMessage(`{
 			"project":"OVERSIRE","id":"e1","title":"Plan","state":"active","url":"https://plane/e1","goal":"Ship it.\nDone when: CI passes.",
 			"targetDate":"2026-12-01","forecast":{"start":"2026-11-19","end":"2026-12-04","lateBy":3},"relations":{"loaded":5,"total":5,"failed":0},
@@ -626,7 +595,7 @@ Done: OVERSIRE-480
 func TestEpicCreate(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Epic Plan is made.", Data: json.RawMessage(`{"id":"e7"}`)}
 	}
 	if err := c.dispatch(context.Background(), []string{"epic", "create", "--project", "OVERSIRE", "--title", "Plan", "--target", "2026-12-01"}); err != nil {
@@ -646,7 +615,7 @@ func TestProjectStatusesLabelsPeople(t *testing.T) {
 		"project.people":   `[{"id":"u1","name":"Ann","me":true},{"id":"u2","name":"Bo","me":false}]`,
 		"project.plan":     `{}`,
 	}
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(data[call.Action])}
 	}
 	for _, sub := range []string{"statuses", "labels", "people", "plan"} {
@@ -783,7 +752,7 @@ func TestEpicUpdateHealthOnlyCounts(t *testing.T) {
 func TestEpicUpdateHealthRefusalExit1(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "Plane has no epic health."}
 	}
 	err := c.dispatch(context.Background(), []string{"epic", "update", "Plan", "--project", "OVERSIRE", "--health", "at_risk"})
@@ -795,7 +764,7 @@ func TestEpicUpdateHealthRefusalExit1(t *testing.T) {
 func TestEpicShowAndListHealth(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		data := `[{"project":"ACME","id":"e1","title":"Invoicing v2","state":"active","health":"at_risk","progress":"1 of 2 done","next":[]}]`
 		if call.Action == "epic.show" {
 			data = `{"title":"Invoicing v2","state":"active","health":"off_track","forecast":{"start":"2026-11-19"},"progress":{"done":1,"total":2,"open":1,"started":0}}`
@@ -817,7 +786,7 @@ func TestEpicShowAndListHealth(t *testing.T) {
 	}
 }
 
-func reviewAnswer(call wire.AppCall) wire.AppCallResult {
+func reviewAnswer(call appCall) wire.AppCallResult {
 	b, _ := json.Marshal(wire.ProjectReview{Project: "BIG", Mode: "auto", Effective: "pr", Detected: "The workspace folder is one git repo.",
 		Root: "/w", Merge: "squash", ShipMerges: true, Cleanup: false,
 		Repos: []wire.ProjectReviewRepo{{Folder: "big-timer", Repo: "o/big-timer", Base: "dev", GithubDefault: "main"}, {Folder: "lib", GithubDefault: "main"}, {Folder: "x"}},

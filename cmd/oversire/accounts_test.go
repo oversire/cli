@@ -45,7 +45,7 @@ func accountsApp(t *testing.T) (*cli, *bytes.Buffer, *bytes.Buffer, *fakeApp) {
 	errOut := &bytes.Buffer{}
 	c.errOut = errOut
 	app := appDaemon(t, c, agentAccountsRoute())
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		res := wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok."}
 		switch call.Action {
 		case "vendorAccount.list":
@@ -84,7 +84,7 @@ func TestAccountsMergesKinds(t *testing.T) {
 func TestAccountsLoggedOutCloud(t *testing.T) {
 	c, out, _, app := accountsApp(t)
 	inner := app.answer
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		if call.Action == "cloud.status" {
 			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(`{"enabled":false,"connected":false,"state":"off"}`)}
 		}
@@ -100,7 +100,7 @@ func TestAccountsLoggedOutCloud(t *testing.T) {
 
 func TestAccountsAppMissing(t *testing.T) {
 	c, out, errOut, app := accountsApp(t)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallFailed, Summary: "The app did not answer."}
 	}
 	err := c.dispatch(context.Background(), []string{"accounts"})

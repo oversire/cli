@@ -69,7 +69,7 @@ func (c *cli) projectLook(ctx context.Context, args []string) error {
 			return f.usage(projectUsage, errors.New("give --project"))
 		}
 		change["project"] = p
-		return c.runApp(ctx, f, "project.setLook", change, nil)
+		return c.runAction(ctx, f, "project.setLook", change, nil)
 	}
 	d, err := c.daemonClient()
 	if err != nil {
@@ -189,17 +189,17 @@ func (c *cli) projectMemory(ctx context.Context, args []string) error {
 	switch {
 	case given["add"] && !given["edit"] && !given["rm"]:
 		call["text"] = *add
-		return c.runApp(ctx, f, "project.setMemory", call, c.printID)
+		return c.runAction(ctx, f, "project.setMemory", call, c.printID)
 	case given["edit"] && !given["add"] && !given["rm"]:
 		call["id"], call["text"] = *edit, text
-		return c.runApp(ctx, f, "project.setMemory", call, nil)
+		return c.runAction(ctx, f, "project.setMemory", call, nil)
 	case given["rm"] && !given["add"] && !given["edit"]:
 		call["id"] = *remove
-		return c.runApp(ctx, f, "project.removeMemory", call, nil)
+		return c.runAction(ctx, f, "project.removeMemory", call, nil)
 	case given["add"] || given["edit"] || given["rm"]:
 		return f.usage(projectUsage, errors.New("give one of --add, --edit and --rm"))
 	}
-	return c.runApp(ctx, f, "project.memory", call, func(data json.RawMessage) error {
+	return c.runAction(ctx, f, "project.memory", call, func(data json.RawMessage) error {
 		var m wire.ProjectMemory
 		if err := json.Unmarshal(data, &m); err != nil {
 			return fmt.Errorf("The answer is not valid: %w", err)

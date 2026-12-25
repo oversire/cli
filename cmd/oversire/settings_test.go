@@ -55,7 +55,7 @@ func TestSettingsCommand(t *testing.T) {
 		}
 	}
 	// A client reads a conflict from the data of the failed call.
-	res, err := c.callApp(context.Background(), c.newAppFlags("settings"), "settings.patch",
+	res, err := c.callAction(context.Background(), c.newAppFlags("settings"), "settings.patch",
 		map[string]any{"section": "ci", "value": map[string]any{}, "baseHash": "old"})
 	if err != nil || res.Status != wire.AppCallFailed || string(res.Data) != `{"conflict":true}` {
 		t.Errorf("stale hash: %+v %v", res, err)

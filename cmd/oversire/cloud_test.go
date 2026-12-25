@@ -78,7 +78,7 @@ func TestCloudLoginJSONHasNoCode(t *testing.T) {
 
 func TestCloudLoginURLFromStatus(t *testing.T) {
 	c, _, _, app := cloudCLI(t, "ABCD-EFGH\n")
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		data := `{}`
 		if call.Action == "cloud.status" {
 			data = `{"url":"https://hub.example.com/"}`

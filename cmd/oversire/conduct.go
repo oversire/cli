@@ -39,7 +39,7 @@ const conductUsage = `usage:
   oversire conduct status [RUN] [--json]
   oversire conduct pause|resume|stop [RUN]
 RUN is a run id, for example r-4a44bd. Without RUN: the open run of the session that runs the command, else the only open run.
-Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or no app, 4 merge conflict, 5 a gate failed.`
+Exit codes: 0 ok, 1 refused or failed, 2 usage, 3 no daemon or the daemon is not ready, 4 merge conflict, 5 a gate failed.`
 
 var errNoOpenRun = errors.New("No run is open.")
 
@@ -267,7 +267,7 @@ func conductErr(err error) error {
 // conductScope reads the scope of a run from the tracker (epic.scope): an epic, or the key of a parent item.
 func (c *cli) conductScope(ctx context.Context, f *appFlags, ref string) (conduct.Scope, error) {
 	var scope conduct.Scope
-	res, err := c.callApp(ctx, f, "epic.scope", scopeArgs(ref))
+	res, err := c.callAction(ctx, f, "epic.scope", scopeArgs(ref))
 	if err != nil {
 		return scope, err
 	}
@@ -275,7 +275,7 @@ func (c *cli) conductScope(ctx context.Context, f *appFlags, ref string) (conduc
 		return scope, &exitError{1, errors.New(res.Summary)}
 	}
 	if err := json.Unmarshal(res.Data, &scope); err != nil {
-		return scope, fmt.Errorf("The app answer is not valid: %w", err)
+		return scope, fmt.Errorf("The answer is not valid: %w", err)
 	}
 	return scope, nil
 }
@@ -293,7 +293,7 @@ func scopeRef(s wire.ConductScope) string { return cmp.Or(s.ShortID, s.Epic, s.K
 
 // itemMarkdown reads the Markdown of a ticket from the tracker (item.markdown).
 func (c *cli) itemMarkdown(ctx context.Context, f *appFlags, key string) (string, error) {
-	res, err := c.callApp(ctx, f, "item.markdown", map[string]any{"key": key})
+	res, err := c.callAction(ctx, f, "item.markdown", map[string]any{"key": key})
 	if err != nil {
 		return "", err
 	}
@@ -360,7 +360,7 @@ func (c *cli) conductStart(ctx context.Context, args []string) error {
 			action = "conduct.preview"
 		}
 		*f.json = *asJSON
-		return c.runApp(ctx, f, action, a, nil)
+		return c.runAction(ctx, f, action, a, nil)
 	}
 	if err := c.refuseFolder(); err != nil {
 		return err
@@ -588,7 +588,7 @@ func (c *cli) conductStartItem(ctx context.Context, kit *conduct.Kit, d daemonCl
 		return release(err)
 	}
 	// The tracker is a note: the start goes on when it fails.
-	res, err := c.callApp(ctx, f, "item.start", map[string]any{"key": item.Key})
+	res, err := c.callAction(ctx, f, "item.start", map[string]any{"key": item.Key})
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.stderr(), "The tracker did not mark %s started: %v\n", item.Key, err)
@@ -1028,7 +1028,7 @@ func (c *cli) conductMerge(ctx context.Context, args []string) error {
 	// The tracker is a note: the merge goes on when a call fails, and the command exits with 1 at the end.
 	f, failed := c.newAppFlags("conduct merge"), []string{}
 	app := func(action string, a map[string]any, done string) string {
-		res, err := c.callApp(ctx, f, action, a)
+		res, err := c.callAction(ctx, f, action, a)
 		if err == nil && res.Status != wire.AppCallOK {
 			err = errors.New(res.Summary)
 		}
@@ -1216,14 +1216,14 @@ func (c *cli) conductFinish(ctx context.Context, args []string) error {
 	if run.Scope.Kind != wire.ConductEpic {
 		action, a = "item.setStatus", map[string]any{"key": run.Scope.Key, "status": "done"}
 	}
-	res, err := c.callApp(ctx, f, action, a)
+	res, err := c.callAction(ctx, f, action, a)
 	if err == nil && res.Status == wire.AppCallOK {
 		return nil
 	}
 	// The app also refuses to close an epic that is done already.
 	if err == nil && action == "epic.close" {
 		var epic struct{ State string }
-		if got, e := c.callApp(ctx, f, "epic.show", a); e == nil && json.Unmarshal(got.Data, &epic) == nil && epic.State == "done" {
+		if got, e := c.callAction(ctx, f, "epic.show", a); e == nil && json.Unmarshal(got.Data, &epic) == nil && epic.State == "done" {
 			return nil
 		}
 	}

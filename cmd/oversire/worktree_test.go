@@ -74,7 +74,7 @@ func TestWorktreeBindings(t *testing.T) {
 func TestWorktreeRm(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Removed 2 things of OVERSIRE-1."}
 	}
 	if err := c.worktree(context.Background(), []string{"rm", "oversire-1"}); err != nil {
@@ -93,7 +93,7 @@ func TestWorktreeRm(t *testing.T) {
 	if got := app.args(t); got["force"] != true || len(got["lines"].([]any)) != 2 {
 		t.Fatalf("%v", got)
 	}
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "2 cleanup lines of OVERSIRE-1.",
 			Data: json.RawMessage(`{"items":{"OVERSIRE-1":[{"id":"card|c","kind":"card","title":"Orca card \"c\"","detail":"Folder workspace.","safe":true,"removable":true},` +
 				`{"id":"pr|a/b#3","kind":"pr","title":"PR #3 is still open","detail":"a/b","safe":false,"removable":false}]}}`)}
@@ -124,7 +124,7 @@ func TestWorktreeRm(t *testing.T) {
 func TestWorktreeRmForceHumanOnly(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run worktree.remove. Ask the user to run it."}
 	}
 	err := c.worktree(context.Background(), []string{"rm", "OVERSIRE-1", "--force", "--harness", "claude", "--session", "s1"})
@@ -146,7 +146,7 @@ func TestWorktreeListAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Worktrees: 1. Machines: 3.", Data: data}
 	}
 	if err := c.dispatch(t.Context(), []string{"worktree", "ls", "--all"}); err != nil {

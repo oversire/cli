@@ -31,7 +31,7 @@ const reviewUsage = `usage:
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
 In pull request mode, ready pushes the branches and opens or updates the PRs. --title and --body-file set the title and the body of the PR.
 In pull request mode, merge waits for CI on all PRs and then merges them. --ci-only stops after CI.
-Exit codes of merge: 0 merged, 1 refused or failed, 2 usage, 3 no daemon or no app, 4 merge stopped or refused by GitHub, 5 CI failed, 6 CI pending at the timeout.`
+Exit codes of merge: 0 merged, 1 refused or failed, 2 usage, 3 no daemon or the daemon is not ready, 4 merge stopped or refused by GitHub, 5 CI failed, 6 CI pending at the timeout.`
 
 // exitMergeStopped is the exit code of a merge that did not happen: a conflict, or a stop of the engine.
 const exitMergeStopped = 4

@@ -34,7 +34,7 @@ triage-all starts an Enhance session for each pending intake item of the project
 --status all means pending and snoozed. --until means 09:00 local time on that day.
 Each command takes --json, --harness H and --session ID.
 --body-file - and --comment-file - read the text from stdin. The text has at most 1 MB.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|apply|triage-all|delete>`.
 func (c *cli) intake(ctx context.Context, args []string) error {
@@ -72,7 +72,7 @@ func (c *cli) intakeTriageAll(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(intakeUsage, err)
 	}
-	return c.runApp(ctx, f, "intake.triageAll", map[string]any{"project": p}, nil)
+	return c.runAction(ctx, f, "intake.triageAll", map[string]any{"project": p}, nil)
 }
 
 func (c *cli) intakeCreate(ctx context.Context, args []string) error {
@@ -103,7 +103,7 @@ func (c *cli) intakeCreate(ctx context.Context, args []string) error {
 	if *priority != "" {
 		a["priority"] = *priority
 	}
-	return c.runApp(ctx, f, "intake.create", a, c.printKey)
+	return c.runAction(ctx, f, "intake.create", a, c.printKey)
 }
 
 // intakeFlags are the flags of the intake commands. A command registers only its own flags.
@@ -188,7 +188,7 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		if it.limit > 0 {
 			a["limit"] = it.limit
 		}
-		return c.runApp(ctx, f, "intake.list", a, c.printIntakeList)
+		return c.runAction(ctx, f, "intake.list", a, c.printIntakeList)
 	}
 	if len(pos) != 1 {
 		return bad(nil)
@@ -201,7 +201,7 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		}
 		a["target"] = target
 		if it.show {
-			return c.runApp(ctx, f, "enhance.show", a, c.printEnhance)
+			return c.runAction(ctx, f, "enhance.show", a, c.printEnhance)
 		}
 		if len(it.skip) > 0 {
 			a["skip"] = it.skip
@@ -212,7 +212,7 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 		if it.queue {
 			a["queue"] = true
 		}
-		return c.runApp(ctx, f, "enhance.apply", a, nil)
+		return c.runAction(ctx, f, "enhance.apply", a, nil)
 	}
 	project, id, err := intakeRef(pos[0], *f.project)
 	if err != nil {
@@ -267,7 +267,7 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 			return err
 		}
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // edit puts the flags of `intake edit` in the args.
@@ -429,7 +429,7 @@ func localDay(s string) string {
 func (c *cli) printIntakeList(data json.RawMessage) error {
 	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil
@@ -451,7 +451,7 @@ func (c *cli) printIntakeList(data json.RawMessage) error {
 func (c *cli) printIntake(data json.RawMessage) error {
 	var d wire.IntakeList
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil

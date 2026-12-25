@@ -54,11 +54,11 @@ func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []str
 	}
 	switch {
 	case sub == "ls" && family == "project" && !*available && !*all && name == "":
-		return c.runApp(ctx, f, "project.list", map[string]any{}, c.printProjects)
+		return c.runAction(ctx, f, "project.list", map[string]any{}, c.printProjects)
 	case sub == "ls" && *available && !*all:
-		return c.runApp(ctx, f, action, map[string]any{scope: name}, c.printAvailable)
+		return c.runAction(ctx, f, action, map[string]any{scope: name}, c.printAvailable)
 	case sub == "catalog-refresh" && !*available && !*all:
-		return c.runApp(ctx, f, action, map[string]any{scope: name}, nil)
+		return c.runAction(ctx, f, action, map[string]any{scope: name}, nil)
 	case (sub == "track" || sub == "untrack") && name != "" && !*available:
 		if *all {
 			if family == "project" {
@@ -66,9 +66,9 @@ func (c *cli) catalogCommand(ctx context.Context, family, sub string, args []str
 			} else {
 				one = "owner"
 			}
-			return c.runApp(ctx, f, action, map[string]any{one: name, "all": true}, nil)
+			return c.runAction(ctx, f, action, map[string]any{one: name, "all": true}, nil)
 		}
-		return c.runApp(ctx, f, action, map[string]any{one: name}, nil)
+		return c.runAction(ctx, f, action, map[string]any{one: name}, nil)
 	}
 	return f.usage(usage, nil)
 }

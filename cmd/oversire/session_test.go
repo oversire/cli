@@ -702,7 +702,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 func TestSessionStartAgentRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		if call.Agent != "" {
 			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run " + call.Action + ". Ask the user to run it."}
 		}
@@ -889,7 +889,7 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 func TestSessionStartIn(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
@@ -914,7 +914,7 @@ func TestSessionStartIn(t *testing.T) {
 func TestSessionStartModel(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
@@ -950,7 +950,7 @@ func TestSessionNewCommand(t *testing.T) {
 	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
 		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
 	}})
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session starts in repo."}
 	}
 	file := filepath.Join(t.TempDir(), "notes.txt")
@@ -983,7 +983,7 @@ func TestSessionNewCommand(t *testing.T) {
 func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
 	}
 	ctx := context.Background()
@@ -1004,7 +1004,7 @@ func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 		t.Fatal(string(app.last(t).Args))
 	}
 	// A refusal of the app is a failure of the command.
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
 	}
 	err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12", "OVERSIRE-13"})

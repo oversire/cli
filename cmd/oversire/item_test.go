@@ -16,7 +16,7 @@ import (
 )
 
 func answerWith(app *fakeApp, status wire.AppCallStatus, summary, data string) {
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: status, Summary: summary, Data: json.RawMessage(data)}
 	}
 }
@@ -140,16 +140,16 @@ func TestItemShowAgent(t *testing.T) {
 }
 
 // runItem runs an item command against the fake app and gives the last call.
-func runItem(t *testing.T, c *cli, app *fakeApp, args ...string) (wire.AppCall, map[string]any, error) {
+func runItem(t *testing.T, c *cli, app *fakeApp, args ...string) (appCall, map[string]any, error) {
 	t.Helper()
 	err := c.dispatch(context.Background(), args)
 	if err != nil {
-		return wire.AppCall{}, nil, err
+		return appCall{}, nil, err
 	}
 	return app.last(t), app.args(t), nil
 }
 
-func wantArgs(t *testing.T, action string, want map[string]any, call wire.AppCall, got map[string]any) {
+func wantArgs(t *testing.T, action string, want map[string]any, call appCall, got map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(want)
 	var w map[string]any

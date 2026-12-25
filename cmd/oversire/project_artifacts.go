@@ -57,9 +57,9 @@ func (c *cli) projectArtifacts(ctx context.Context, args []string) error {
 		if err := checkArtifactTarget(to); err != nil {
 			return f.usage(projectUsage, err)
 		}
-		return c.runApp(ctx, f, "project.setArtifacts", map[string]any{"project": project, "to": to}, c.printProjectArtifacts)
+		return c.runAction(ctx, f, "project.setArtifacts", map[string]any{"project": project, "to": to}, c.printProjectArtifacts)
 	}
-	return c.runApp(ctx, f, "project.artifacts", map[string]any{"project": project}, c.printProjectArtifacts)
+	return c.runAction(ctx, f, "project.artifacts", map[string]any{"project": project}, c.printProjectArtifacts)
 }
 
 // printProjectArtifacts prints where the new artifacts of a project go.

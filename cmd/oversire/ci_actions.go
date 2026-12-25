@@ -300,5 +300,5 @@ func (c *cli) ciIgnore(ctx context.Context, args []string) error {
 	if repo, err = c.ciRepo(ctx, repo); err != nil {
 		return err
 	}
-	return c.runApp(ctx, f.appFlags, "run.ignore", map[string]any{"repo": repo, "runId": a.Run, "on": !*off}, nil)
+	return c.runAction(ctx, f.appFlags, "run.ignore", map[string]any{"repo": repo, "runId": a.Run, "on": !*off}, nil)
 }

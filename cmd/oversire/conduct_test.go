@@ -116,7 +116,7 @@ const scopeJSON = `{"kind":"epic","project":"OVERSIRE","epic":"4a44bd3c-1e9f-4c2
 // parents, and item.start. starts keeps the keys that the CLI marked started.
 func scopeApp(app *fakeApp, loaded, total int) *[]string {
 	var starts []string
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		var args struct{ Key string }
 		json.Unmarshal(call.Args, &args)
 		switch call.Action {
@@ -491,7 +491,7 @@ func TestConductStartDryRunPrintsThePlan(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	// A problem of the start shows in the plan, and the command exits with 1.
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "none.", Data: json.RawMessage(`{"kind":"epic","project":"OVERSIRE","relations":{"loaded":0,"total":0,"failed":0},"leaves":[]}`)}
 	}
 	out.Reset()
@@ -763,7 +763,7 @@ func TestConductNextJSON(t *testing.T) {
 	scopeApp(app, 3, 3)
 	answer := app.answer
 	// The scope read says that a blocker outside the run opened on OVERSIRE-1071: that ticket waits now.
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		if call.Action == "epic.scope" {
 			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "1 leaf ticket, 1 with a blocker.", Data: json.RawMessage(
 				`{"kind":"epic","project":"OVERSIRE","relations":{"loaded":1,"total":1,"failed":0},"leaves":[{"key":"OVERSIRE-1071","title":"Queue map order",` +
@@ -1102,14 +1102,14 @@ func mergeRun(t *testing.T, c *cli, gates wire.ConductGates) wire.ConductRun {
 }
 
 // appCalls gives the calls that the app got.
-func appCalls(app *fakeApp) []wire.AppCall {
+func appCalls(app *fakeApp) []appCall {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	return slices.Clone(app.calls)
 }
 
 // appArgs gives the arguments of a call.
-func appArgs(t *testing.T, call wire.AppCall) map[string]any {
+func appArgs(t *testing.T, call appCall) map[string]any {
 	t.Helper()
 	var m map[string]any
 	if err := json.Unmarshal(call.Args, &m); err != nil {
@@ -1466,7 +1466,7 @@ func TestConductFinishNotesAFailedClose(t *testing.T) {
 			c.errOut = errOut
 			r := finishRun(t, c, wire.ConductGates{Merge: wire.MergeGateTouched, Finish: wire.FinishMerge, Extra: []string{}})
 			app, _ := gateDaemon(t, c, r)
-			app.answer = func(call wire.AppCall) wire.AppCallResult {
+			app.answer = func(call appCall) wire.AppCallResult {
 				if call.Action == "epic.show" {
 					return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "ok.", Data: json.RawMessage(fmt.Sprintf(`{"state":%q}`, tc.state))}
 				}
@@ -1693,7 +1693,7 @@ func TestConductLoopOnTwoTickets(t *testing.T) {
 	app, _ := gateDaemon(t, c)
 	// Both tickets change cli.
 	answer := app.answer
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		if call.Action == "item.markdown" && strings.Contains(string(call.Args), "OVERSIRE-1068") {
 			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "OVERSIRE-1068", Data: json.RawMessage(`{"markdown":"# OVERSIRE-1068\n\n#### cli/canvas.go\n- x\n"}`)}
 		}

@@ -31,7 +31,7 @@ undo puts back the items that the last Groom of the project changed. The Groom c
 Items that changed after Groom stay as they are.
 last shows the projects with a Groom to undo or with a review that waits. With a project, it also shows the items
 that changed after its Groom.
-The daemon runs the commands. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the commands. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 var groomActions = map[string]string{"show": "groom.show", "start": "groom.start", "apply": "groom.apply",
 	"ask-again": "groom.askAgain", "undo": "groom.undo", "last": "groom.last"}
@@ -120,7 +120,7 @@ func (c *cli) groom(ctx context.Context, args []string) error {
 	if label != "" {
 		in["label"] = label
 	}
-	return c.runApp(ctx, f, id, in, show)
+	return c.runAction(ctx, f, id, in, show)
 }
 
 // printGroomView prints the projects, or the scope and the lines of one project.
@@ -208,7 +208,7 @@ func (c *cli) printGroomUndo(data json.RawMessage) error {
 		Failed map[string]string
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Left) > 0 {
 		fmt.Fprintf(c.out, "Changed after Groom, so not put back: %s\n", strings.Join(d.Left, ", "))

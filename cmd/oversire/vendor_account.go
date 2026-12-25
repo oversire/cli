@@ -78,7 +78,7 @@ func (c *cli) vendorAccountList(ctx context.Context, args []string) error {
 	if len(pos) > 0 {
 		return f.usage(vendorAccountUsage, nil)
 	}
-	return c.runApp(ctx, f, "vendorAccount.list", map[string]any{}, c.printVendorAccounts)
+	return c.runAction(ctx, f, "vendorAccount.list", map[string]any{}, c.printVendorAccounts)
 }
 
 // vendorAccountAdd reads the token from stdin. The token never goes in the command line, a log or the output.
@@ -123,7 +123,7 @@ func (c *cli) vendorAccountAdd(ctx context.Context, args []string) error {
 		return err
 	}
 	call := wire.VendorAccountAddArgs{Provider: strings.ToLower(pos[0]), Values: fields, Token: tok, Replace: *replace}
-	return c.runApp(ctx, f, "vendorAccount.add", map[string]any{
+	return c.runAction(ctx, f, "vendorAccount.add", map[string]any{
 		"provider": call.Provider, "values": call.Values, "token": call.Token, "replace": call.Replace,
 	}, nil)
 }
@@ -149,7 +149,7 @@ func (c *cli) vendorAccountOne(ctx context.Context, word, action string, args []
 	if word == "rm" && f.agent() != "" {
 		return &exitError{1, errors.New(msgAgentVendorAccount(word))}
 	}
-	return c.runApp(ctx, f, action, map[string]any{"account": pos[0]}, nil)
+	return c.runAction(ctx, f, action, map[string]any{"account": pos[0]}, nil)
 }
 
 func msgAgentVendorAccount(word string) string {
@@ -159,7 +159,7 @@ func msgAgentVendorAccount(word string) string {
 func (c *cli) printVendorAccounts(data json.RawMessage) error {
 	var rows []wire.VendorAccountRow
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
