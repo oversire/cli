@@ -119,6 +119,7 @@ export type MergeRequest = {
   caller?: MergeCaller
   items?: Key[]
   removeGroup: boolean
+  setDone?: boolean
 }
 
 export type MergeResult = {
@@ -127,12 +128,14 @@ export type MergeResult = {
   notPushed: NotPushed[]
   removed: boolean
   repos: RepoMerge[]
+  trackerError?: string
 }
 
 export type NotPushed = {
   ahead: number
   base: string
   items?: Key[]
+  machine?: string
   repo: string
   root: string
 }
@@ -190,6 +193,12 @@ export type ReviewApproval = {
   staleBy?: "heads" | "worked"
 }
 
+export type ReviewChangesLink = {
+  part?: Key
+  title: string
+  url: string
+}
+
 export type ReviewComment = {
   anchor: Anchor
   answeredAt?: Date
@@ -240,10 +249,35 @@ export type ReviewFile = {
   viewedStale?: boolean
 }
 
+export type ReviewFileLink = {
+  item?: Key
+  path: string
+  repo: string
+  url: string
+}
+
 export type ReviewHead = {
   dirty: boolean
   repo: string
   sha: string
+}
+
+export type ReviewLandedLink = {
+  item?: Key
+  repo: string
+  url: string
+}
+
+export type ReviewLinks = {
+  changes: ReviewChangesLink[]
+  files: ReviewFileLink[]
+  landed: ReviewLandedLink[]
+  refusal?: string
+}
+
+export type ReviewMachine = {
+  error?: string
+  machine: string
 }
 
 export type ReviewMode = "local" | "pr"
@@ -310,6 +344,7 @@ export type ReviewRound = {
   session?: string
   submittedAt: Date
   summary?: string
+  trackerError?: string
   verdict: Verdict
 }
 
@@ -349,6 +384,7 @@ export type ReviewSummary = {
 }
 
 export type ReviewsPage = {
+  machines?: ReviewMachine[]
   notPushed: NotPushed[]
   reviews: ReviewSummary[]
 }
@@ -361,6 +397,7 @@ export type SubmitReview = {
   postToTracker: boolean
   summary?: string
   verdict: Verdict
+  writeTracker?: boolean
 }
 
 export type Verdict = "requestChanges" | "approve"

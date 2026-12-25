@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -275,5 +280,154 @@ func TestReviewFix(t *testing.T) {
 	}
 	if err := reviewRun(t, c, out, "fix", "APP-9"); err == nil {
 		t.Fatal("an unknown review is fixed")
+	}
+}
+
+// reviewWire is a fake daemon of the machine mbp in a group with the home home. It keeps each review call and
+// action call: the method and the address, and for a write also the agent header and the body.
+// item.setStatus fails.
+func reviewWire(t *testing.T, c *cli, home string) *[]string {
+	t.Helper()
+	calls := &[]string{}
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/whoami" {
+			json.NewEncoder(w).Encode(wire.DaemonInfo{Machine: "mbp", Home: home})
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/v1/reviews") && !strings.HasPrefix(r.URL.Path, "/v1/actions/") {
+			http.NotFound(w, r)
+			return
+		}
+		call := r.Method + " " + r.URL.RequestURI()
+		if r.Method != http.MethodGet {
+			body, _ := io.ReadAll(r.Body)
+			call += " [" + r.Header.Get(server.AgentHeader) + "] " + strings.TrimSpace(string(body))
+		}
+		*calls = append(*calls, call)
+		var out any = wire.ReviewDetail{
+			Summary: wire.ReviewSummary{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini", Repos: []wire.ReviewRepo{{Name: "app", Base: "main"}}},
+			Files:   []wire.ReviewFile{{Repo: "app", Path: "n.go"}},
+		}
+		switch path := r.URL.Path; {
+		case path == "/v1/reviews":
+			out = wire.ReviewsPage{
+				Reviews:   []wire.ReviewSummary{{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini", Title: "Adds N"}},
+				NotPushed: []wire.NotPushed{{Root: "r", Repo: "app", Base: "main", Ahead: 2, Machine: "mini"}},
+				Machines:  []wire.ReviewMachine{{Machine: "mbp"}, {Machine: "studio", Error: "studio does not answer."}},
+			}
+		case strings.HasSuffix(path, "/merge"):
+			out = wire.MergeResult{Merged: true, Repos: []wire.RepoMerge{{Name: "app", Result: wire.MergeMerged, Head: "abc1234"}}}
+		case strings.HasSuffix(path, "/item.setStatus"):
+			out = wire.AppCallResult{Status: "failed", Summary: "No right."}
+		case strings.HasPrefix(path, "/v1/actions/"):
+			out = wire.AppCallResult{Status: wire.AppCallOK}
+		case r.Method != http.MethodGet:
+			out = wire.ReviewRound{N: 1, Verdict: wire.VerdictApprove}
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	return calls
+}
+
+func TestReviewOnAMachine(t *testing.T) {
+	agent := func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return "h1"
+		}
+		return ""
+	}
+	for _, tc := range []struct {
+		args []string
+		want []string // parts of the calls, in order
+		not  string   // a text that no call has
+	}{
+		{args: []string{"show", "APP-1", "--machine", "mini"}, want: []string{"GET /v1/reviews/APP-1?machine=mini"}},
+		{args: []string{"diff", "APP-1", "--machine", "mini"}, want: []string{"GET /v1/reviews/APP-1?kind=code&machine=mini", "/diff?machine=mini&path=n.go&repo=app"}},
+		{args: []string{"comment", "APP-1", "--file", "n.go", "--line", "3", "--body-file", "-", "--machine", "mini"},
+			want: []string{"GET /v1/reviews/APP-1?kind=code&machine=mini", "POST /v1/reviews/APP-1/comments?machine=mini [claude h1]"}},
+		{args: []string{"comment", "edit", "APP-1", "c1", "--body-file", "-", "--machine", "mini"}, want: []string{"PATCH /v1/reviews/APP-1/comments/c1?machine=mini [claude h1]"}},
+		{args: []string{"comment", "rm", "APP-1", "c1", "--machine", "mini"}, want: []string{"DELETE /v1/reviews/APP-1/comments/c1?machine=mini [claude h1]"}},
+		{args: []string{"submit", "APP-1", "--verdict", "approve", "--machine", "mini"}, want: []string{"POST /v1/reviews/APP-1/submit?machine=mini [claude h1]"}},
+		{args: []string{"fix", "APP-1", "--machine", "mini"}, want: []string{"POST /v1/reviews/APP-1/fix?kind=code&machine=mini [claude h1]"}},
+		{args: []string{"unapprove", "APP-1", "--machine", "mini"}, want: []string{"DELETE /v1/reviews/APP-1/approval?machine=mini [claude h1]"}},
+		{args: []string{"merge", "APP-1", "--machine", "mini"}, want: []string{"POST /v1/reviews/APP-1/merge?machine=mini [claude h1]"}, not: "caller"},
+		// This machine by name is no forward: the caller goes with the merge.
+		{args: []string{"merge", "APP-1", "--machine", "mbp"}, want: []string{"GET /v1/reviews/APP-1?kind=code", `POST /v1/reviews/APP-1/merge [claude h1] {"removeGroup":false,"caller"`}, not: "machine="},
+	} {
+		t.Run(strings.Join(tc.args[:2], " "), func(t *testing.T) {
+			c, out, _ := testCLI(t, "Why?")
+			c.getenv = agent
+			calls := reviewWire(t, c, "mbp")
+			if err := reviewRun(t, c, out, tc.args...); err != nil {
+				t.Fatal(err)
+			}
+			got, rest := *calls, *calls
+			for _, want := range tc.want {
+				i := slices.IndexFunc(rest, func(call string) bool { return strings.Contains(call, want) })
+				if i < 0 {
+					t.Fatalf("no %q in order in %q", want, got)
+				}
+				rest = rest[i+1:]
+			}
+			if all := strings.Join(got, "\n"); tc.not != "" && strings.Contains(all, tc.not) {
+				t.Errorf("%q in %q", tc.not, all)
+			}
+		})
+	}
+
+	c, out, _ := testCLI(t, "")
+	calls := reviewWire(t, c, "mbp")
+	if err := reviewRun(t, c, out, "ls", "--all"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"MACHINE  KEY", "mini     APP-1", "has 2 commits on mini.", "No reviews of studio: studio does not answer."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if len(*calls) != 1 || (*calls)[0] != "GET /v1/reviews?all=1" {
+		t.Fatal(*calls)
+	}
+}
+
+// The home writes to the tracker for a submit and a merge. Away from home the command does it.
+func TestReviewTrackerWrites(t *testing.T) {
+	submit := []string{"submit", "APP-1", "--verdict", "approve", "--post-to-tracker"}
+	merge := []string{"merge", "APP-1", "--set-done"}
+	for _, tc := range []struct {
+		name, home string
+		args, want []string // want: parts of the calls
+		not        []string // texts that no call has
+		out        string
+	}{
+		{name: "submit at home", home: "mbp", args: submit, want: []string{`"writeTracker":true`}, not: []string{"/v1/actions/item."}},
+		{name: "submit with no group", args: submit, want: []string{`"writeTracker":true`}, not: []string{"/v1/actions/item."}},
+		{name: "submit away", home: "studio", args: submit, want: []string{"POST /v1/actions/item.comment", "Code review round 1"}, not: []string{"writeTracker"}},
+		{name: "merge at home", home: "mbp", args: merge, want: []string{`"setDone":true`}, not: []string{"/v1/actions/item."}},
+		{name: "merge away", home: "studio", args: merge, want: []string{"POST /v1/actions/item.comment", "**Merged locally** on mini", "POST /v1/actions/item.setStatus", `"status":"done"`},
+			not: []string{"setDone"}, out: "Tracker error: APP-1: No right."},
+		{name: "merge with no flag", home: "studio", args: []string{"merge", "APP-1"}, not: []string{"/v1/actions/item.", "setDone"}, out: "Set it with: oversire item done APP-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out, _ := testCLI(t, "")
+			calls := reviewWire(t, c, tc.home)
+			if err := reviewRun(t, c, out, tc.args...); err != nil {
+				t.Fatal(err)
+			}
+			all := strings.Join(*calls, "\n")
+			for _, want := range tc.want {
+				if !strings.Contains(all, want) {
+					t.Errorf("no %q in:\n%s", want, all)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(all, not) {
+					t.Errorf("%q in:\n%s", not, all)
+				}
+			}
+			if !strings.Contains(out.String(), tc.out) {
+				t.Errorf("no %q in:\n%s", tc.out, out)
+			}
+		})
 	}
 }

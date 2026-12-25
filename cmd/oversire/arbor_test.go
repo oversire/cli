@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -18,6 +20,7 @@ func init() {
 	coverRoute("GET /v1/arbor", "arbor status")
 	coverRoute("PUT /v1/arbor/settings", "arbor on")
 	coverRoute("POST /v1/arbor/sync", "arbor sync")
+	coverRoute("GET /v1/reviews/{key}/links", "arbor link")
 	internalCommand("arbor worker", "the Arbor hub of the daemon starts it as a child process for each workspace; no human or agent runs it")
 }
 
@@ -229,123 +232,74 @@ func TestArborNoDaemonExit3(t *testing.T) {
 }
 
 func TestArborLink(t *testing.T) {
-	detail := wire.ReviewDetail{Summary: wire.ReviewSummary{
-		Key: "APP-1", Kind: wire.ReviewCode, Machine: "mbp", State: wire.ReviewReadyState, Root: "/srv/ws", Group: ".wt/app-1",
-		Repos: []wire.ReviewRepo{{Name: "app", Path: "/srv/ws/.wt/app-1/app"}},
-		Parts: []wire.ReviewPart{
-			{Key: "APP-2", Root: "/srv/ws", Group: ".wt/app-2"},
-			{Key: "APP-3", Root: "/srv/ws", Group: ".wt/app-3"},
-			{Key: "APP-1", Root: "/srv/ws", Group: ".wt/app-1"},
-		},
-	}, Files: []wire.ReviewFile{{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified}}}
-	plain := wire.ReviewDetail{Summary: wire.ReviewSummary{
-		Key: "APP-1", Kind: wire.ReviewCode, Machine: "mbp", State: wire.ReviewReadyState, Root: "/srv/ws", Group: ".wt/app-1",
-		Repos: []wire.ReviewRepo{{Name: "app", Path: "/srv/ws/.wt/app-1/app"}},
-	}, Files: []wire.ReviewFile{{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified}}}
+	const ws = "http://127.0.0.1:7691/srv/ws"
+	detail := wire.ReviewDetail{Summary: wire.ReviewSummary{Key: "APP-1", Kind: wire.ReviewCode, Machine: "mini"}, Files: []wire.ReviewFile{
+		{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified, Item: "APP-1"}, {Repo: "app", Path: "old.go", Status: wire.FileDeleted, Item: "APP-1"},
+		{Repo: "app", Path: "cmd/run.go", Status: wire.FileModified, Item: "APP-2"}}}
+	links := wire.ReviewLinks{Changes: []wire.ReviewChangesLink{{Title: "ws", URL: ws + "/-/changes"}, {Title: "ws", URL: ws + "/-/changes?part=2", Part: "APP-2"}},
+		Files: []wire.ReviewFileLink{{Repo: "app", Path: "cmd/run.go", URL: ws + "/1/-/diff/cmd/run.go", Item: "APP-1"},
+			{Repo: "app", Path: "old.go", URL: ws + "/1/-/diff/old.go", Item: "APP-1"},
+			{Repo: "app", Path: "cmd/run.go", URL: ws + "/2/-/diff/cmd/run.go", Item: "APP-2"}}}
 	var calls []string
-	var current wire.ReviewDetail
-	arbor := wire.ArborState{State: wire.ArborRunning, Version: "0.3.0", Loopback: "http://127.0.0.1:7691/", Enabled: true, MinVersion: "0.3.0",
-		Workspaces: []string{}, Folders: []string{}}
+	var refusal string
 	c, out, _ := testCLI(t, "")
 	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
-		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/reviews/APP-1":
-			_ = json.NewEncoder(w).Encode(current)
-		case "/v1/arbor":
-			_ = json.NewEncoder(w).Encode(arbor)
+			server.WriteJSON(w, http.StatusOK, detail)
+		case "/v1/reviews/APP-1/links":
+			answer := links
+			answer.Refusal = refusal
+			server.WriteJSON(w, http.StatusOK, answer)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	// The local machine is mbp, as the daemon says.
-	cfg, _, err := c.paths.LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Name = "mbp"
-	if err := c.paths.SaveConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	run := func(args ...string) error {
+
+	for _, tc := range []struct {
+		args, want, fail string
+		code             int
+	}{
+		{args: "APP-1", want: ws + "/-/changes"},
+		{args: "APP-1 --item app-2", want: ws + "/-/changes?part=2"},
+		{args: "APP-1 --json", want: `[{"title":"ws","url":"` + ws + `/-/changes"}]`},
+		{args: "APP-1 app/cmd/run.go:12 --item APP-2", want: ws + "/2/-/diff/cmd/run.go#L12"},
+		{args: "APP-1 app/cmd/run.go:12 --item APP-1 --old", want: ws + "/1/-/diff/cmd/run.go#O12"},
+		{args: "APP-1 app/old.go:3", want: ws + "/1/-/diff/old.go#O3"},
+		{args: "APP-1 app/old.go --json", want: `{"title":"old.go on mini","url":"` + ws + `/1/-/diff/old.go"}`},
+		{args: "APP-1 app/cmd/run.go", fail: "Give --item SUB.", code: 1},
+		{args: "APP-1 app/nope.go", fail: "no Arbor link", code: 1},
+		{args: "", fail: "Give a review key", code: 2},
+		{args: "APP-1 nopath", fail: "REPO/PATH", code: 2},
+		{args: "APP-1 app/x.go:0", fail: "positive", code: 2},
+		{args: "APP-1 --old", fail: "needs a file", code: 2},
+	} {
 		out.Reset()
-		return c.dispatch(ctx, append([]string{"arbor", "link"}, args...))
-	}
-
-	// A folded review prints one URL with three part= values.
-	current = detail
-	if err := run("APP-1"); err != nil {
-		t.Fatal(err)
-	}
-	want := arborLinkURL("http://127.0.0.1:7691/srv/ws/-/changes?base=checkout&part=.wt%2Fapp-2&part=.wt%2Fapp-3&part=.wt%2Fapp-1")
-	if strings.TrimSpace(out.String()) != want {
-		t.Fatalf("output = %q, want %q", out.String(), want)
-	}
-	if !strings.Contains(strings.Join(calls, "\n"), "GET /v1/reviews/APP-1?kind=code&fold=1") {
-		t.Fatalf("calls = %v", calls)
-	}
-	out.Reset()
-	if err := run("APP-1", "--json"); err != nil {
-		t.Fatal(err)
-	}
-	var links []arborLink
-	if err := json.Unmarshal(out.Bytes(), &links); err != nil || len(links) != 1 || links[0].URL != want {
-		t.Fatalf("json = %s err %v", out.String(), err)
-	}
-
-	// REPO/PATH:12 prints the diff URL with #L12.
-	current = plain
-	if err := run("APP-1", "app/cmd/run.go:12"); err != nil {
-		t.Fatal(err)
-	}
-	want = arborLinkURL("http://127.0.0.1:7691/srv/ws/.wt/app-1/app/-/diff/cmd/run.go?base=checkout#L12")
-	if strings.TrimSpace(out.String()) != want {
-		t.Fatalf("file output = %q, want %q", out.String(), want)
-	}
-	if err := run("APP-1", "app/cmd/run.go:12", "--old"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(out.String()); got != arborLinkURL("http://127.0.0.1:7691/srv/ws/.wt/app-1/app/-/diff/cmd/run.go?base=checkout#O12") {
-		t.Fatalf("old output = %q", got)
-	}
-
-	// An unknown file gives exit 1.
-	err = run("APP-1", "app/nope.go")
-	if exitCode(err) != 1 {
-		t.Fatalf("unknown file: %v (code %d)", err, exitCode(err))
-	}
-
-	// A review of another machine gives exit 1 with the machine name.
-	current = detail
-	current.Summary.Machine = "mini"
-	err = run("APP-1")
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "APP-1 is on mini. Run oversire arbor link there.") {
-		t.Fatalf("other machine: %v (code %d)", err, exitCode(err))
-	}
-
-	// Arbor failed gives exit 1.
-	current = plain
-	arbor.State = wire.ArborFailed
-	err = run("APP-1")
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "Arbor does not run on mbp.") {
-		t.Fatalf("failed: %v (code %d)", err, exitCode(err))
-	}
-	arbor.State = wire.ArborRunning
-
-	// Usage errors give exit 2.
-	for _, args := range [][]string{{}, {"APP-1", "nopath"}, {"APP-1", "app/x.go:0"}, {"APP-1", "--old"}} {
-		err = run(args...)
-		if exitCode(err) != 2 {
-			t.Errorf("%v: %v (code %d)", args, err, exitCode(err))
+		err := c.dispatch(context.Background(), append([]string{"arbor", "link"}, strings.Fields(tc.args)...))
+		if tc.fail != "" {
+			if exitCode(err) != tc.code || !strings.Contains(err.Error(), tc.fail) {
+				t.Errorf("%q: %v (code %d)", tc.args, err, exitCode(err))
+			}
+			continue
+		}
+		got := out.String()
+		if strings.HasPrefix(tc.want, "[") || strings.HasPrefix(tc.want, "{") {
+			var compact bytes.Buffer
+			if err == nil {
+				err = json.Compact(&compact, out.Bytes())
+			}
+			got = compact.String()
+		}
+		if err != nil || strings.TrimSpace(got) != tc.want {
+			t.Errorf("%q: %q %v, want %q", tc.args, got, err, tc.want)
 		}
 	}
-}
 
-func arborLinkURL(s string) string { return s }
-
-type arborLink struct {
-	Title string `json:"title"`
-	URL   string `json:"url"`
+	// A review on a member: each call names the machine. A refusal of the daemon gives exit 1.
+	calls, refusal = nil, "Arbor on mini does not serve the tailnet."
+	err := c.dispatch(context.Background(), []string{"arbor", "link", "APP-1", "--machine", "mini"})
+	if exitCode(err) != 1 || err.Error() != refusal || !slices.Equal(calls, []string{"GET /v1/reviews/APP-1/links?fold=1&kind=code&machine=mini"}) {
+		t.Fatal(err, calls)
+	}
 }

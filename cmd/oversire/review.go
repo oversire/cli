@@ -26,9 +26,9 @@ import (
 const reviewUsage = `usage:
   oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
   oversire review reply [--key K] <comment id> "<text>"
-  oversire review ls [--kind code|plan] [--merged] [--json]
+  oversire review ls [--kind code|plan] [--merged] [--all] [--json]
   oversire review backfill [--key K] [--dry-run] [--json]
-  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
 In pull request mode, ready pushes the branches and opens or updates the PRs. --title and --body-file set the title and the body of the PR.
 In pull request mode, merge waits for CI on all PRs and then merges them. --ci-only stops after CI.
 Exit codes of merge: 0 merged, 1 refused or failed, 2 usage, 3 no daemon or no app, 4 merge stopped or refused by GitHub, 5 CI failed, 6 CI pending at the timeout.`
@@ -283,6 +283,7 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	fs.SetOutput(c.out)
 	kind := fs.String("kind", "", "code or plan; empty is both")
 	merged := fs.Bool("merged", false, "add the merged reviews")
+	all := fs.Bool("all", false, "add the reviews of the other machines of the group")
 	asJSON := fs.Bool("json", false, "print the page as JSON")
 	if err := fs.Parse(args); err != nil {
 		return &exitError{2, err}
@@ -301,6 +302,10 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 	if *merged {
 		query.Set("merged", "1")
 	}
+	if *all {
+		query.Set("all", "1")
+		d.maxBody = 8 << 20
+	}
 	path := "/v1/reviews"
 	if len(query) > 0 {
 		path += "?" + query.Encode()
@@ -318,14 +323,30 @@ func (c *cli) reviewList(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "No reviews.")
 	} else {
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "KEY\tKIND\tSTATE\tROUND\tPENDING\tOPEN\tTITLE")
+		// The machine has a column only with --all.
+		column := func(machine string) string {
+			if *all {
+				return machine + "\t"
+			}
+			return ""
+		}
+		fmt.Fprintln(tw, column("MACHINE")+"KEY\tKIND\tSTATE\tROUND\tPENDING\tOPEN\tTITLE")
 		for _, s := range page.Reviews {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%s\n", s.Key, s.Kind, s.State, s.Round, s.Pending, s.Unanswered, s.Title)
+			fmt.Fprintf(tw, "%s%s\t%s\t%s\t%d\t%d\t%d\t%s\n", column(s.Machine), s.Key, s.Kind, s.State, s.Round, s.Pending, s.Unanswered, s.Title)
 		}
 		tw.Flush()
 	}
 	for _, np := range page.NotPushed {
-		fmt.Fprintf(c.out, "Not pushed: %s/%s %s has %d commits.\n", np.Root, np.Repo, np.Base, np.Ahead)
+		on := ""
+		if np.Machine != "" {
+			on = " on " + np.Machine
+		}
+		fmt.Fprintf(c.out, "Not pushed: %s/%s %s has %d commits%s.\n", np.Root, np.Repo, np.Base, np.Ahead, on)
+	}
+	for _, m := range page.Machines {
+		if m.Error != "" {
+			fmt.Fprintf(c.out, "No reviews of %s: %s\n", m.Machine, m.Error)
+		}
 	}
 	return nil
 }
@@ -383,6 +404,8 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	ciOnly := fs.Bool("ci-only", false, "in pull request mode, stop after CI passes")
 	timeout := fs.Duration("timeout", defaultCITimeout, "in pull request mode, the longest wait for CI")
+	setDone := fs.Bool("set-done", false, "after a local merge, comment on each merged item and set it to done")
+	machine := machineFlag(fs)
 	if err := fs.Parse(interleave(args)); err != nil || fs.NArg() != 1 || *timeout <= 0 {
 		return &exitError{2, errors.New(reviewUsage)}
 	}
@@ -390,33 +413,57 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 	if err != nil {
 		return &exitError{2, err}
 	}
-	d, err := c.daemonClient()
+	d, err := c.reviewClient(*session)
 	if err != nil {
 		return err
 	}
-	if c.mergesPR(ctx, d, key) {
+	self, home := whoami(ctx, d)
+	if *machine == self {
+		*machine = ""
+	}
+	// A pull request merges from the machine of its group, thus --machine is for a local merge.
+	if *machine == "" && c.mergesPR(ctx, d, key) {
+		if *setDone {
+			return &exitError{2, errors.New("--set-done is for a local merge. This review is a pull request.")}
+		}
 		return c.reviewMergePR(ctx, d, key, mergeOpts{subItems: *subItems, removeGroup: *removeGroup, ciOnly: *ciOnly,
 			json: *asJSON, timeout: *timeout, session: *session})
 	}
 	if *ciOnly {
 		return &exitError{2, errors.New("--ci-only is for pull request mode. This review is local.")}
 	}
-	req := wire.MergeRequest{RemoveGroup: *removeGroup, Caller: c.mergeCaller(*session)}
-	if *subItems {
-		if req.Items, err = openParts(ctx, d, key); err != nil {
+	req := wire.MergeRequest{RemoveGroup: *removeGroup, SetDone: *setDone && home}
+	// A member takes no session from a different machine. Its daemon refuses an agent by the header.
+	if *machine == "" {
+		req.Caller = c.mergeCaller(*session)
+	}
+	// Away from home this command writes to the tracker. It needs the parts and the bases from before the merge.
+	writesHere := *setDone && !home
+	var before wire.ReviewDetail
+	if *subItems || writesHere {
+		if before, err = foldedReview(ctx, d, key, *machine); err != nil {
 			return err
 		}
 	}
+	if *subItems {
+		req.Items = openParts(before)
+	}
+	// A merge on a different machine can take 10 minutes, and the tracker writes follow it.
+	d.http = &http.Client{Timeout: 11 * time.Minute, Transport: d.http.Transport}
 	var res wire.MergeResult
 	start := time.Now()
-	err = d.call(ctx, "POST", "/v1/reviews/"+url.PathEscape(key)+"/merge", req, &res)
+	err = d.call(ctx, "POST", reviewPath(key, "/merge", reviewQuery("", *machine)), req, &res)
 	c.reportSpan(ctx, wire.SpanRemote, "review", "oversire review merge", "", start, time.Now())
 	if err != nil {
 		var de *daemonError
-		if errors.As(err, &de) && de.Status == http.StatusBadRequest && strings.Contains(de.Msg, `unknown field "caller"`) {
+		if errors.As(err, &de) && de.Status == http.StatusBadRequest &&
+			(strings.Contains(de.Msg, `unknown field "caller"`) || strings.Contains(de.Msg, `unknown field "setDone"`)) {
 			return errors.New("The daemon on this machine is older than this oversire. Run oversire update, then merge again.")
 		}
 		return err
+	}
+	if writesHere && res.Merged {
+		res.TrackerError = c.trackerWrites(ctx, "review merge", review.MergeWrites(before, res, req.Items, before.Summary.Machine))
 	}
 	if *asJSON {
 		enc := json.NewEncoder(c.out)
@@ -425,7 +472,7 @@ func (c *cli) reviewMerge(ctx context.Context, args []string) error {
 			return err
 		}
 	} else {
-		printMerge(c.out, key, res)
+		printMerge(c.out, key, res, *setDone)
 	}
 	if !res.Merged {
 		return &exitError{exitMergeStopped, errSilent}
@@ -443,23 +490,29 @@ func (c *cli) mergeCaller(session string) *wire.MergeCaller {
 	return &m
 }
 
-// openParts gives the keys of the parts of the review of key that are not merged, the sub-items first.
-// It gives nil when the review has no parts: the merge then takes the key only.
-func openParts(ctx context.Context, d daemonClient, key string) ([]string, error) {
-	var det wire.ReviewDetail
-	if err := d.call(ctx, "GET", "/v1/reviews/"+url.PathEscape(key)+"?kind=code&fold=1", nil, &det); err != nil {
-		return nil, err
+// foldedReview reads the code review of key with the parts of its sub-items. An empty machine is this one.
+func foldedReview(ctx context.Context, d daemonClient, key, machine string) (det wire.ReviewDetail, err error) {
+	q := url.Values{"kind": {"code"}, "fold": {"1"}}
+	if machine != "" {
+		q.Set("machine", machine)
 	}
+	err = d.call(ctx, "GET", reviewPath(key, "?", q.Encode()), nil, &det)
+	return det, err
+}
+
+// openParts gives the keys of the parts of det that are not merged, the sub-items first.
+// It gives nil when the review has no parts: the merge then takes the key only.
+func openParts(det wire.ReviewDetail) []string {
 	var keys []string
 	for _, p := range det.Summary.Parts {
 		if p.State != wire.ReviewMerged && p.MergedAt == nil {
 			keys = append(keys, p.Key)
 		}
 	}
-	return keys, nil
+	return keys
 }
 
-func printMerge(w io.Writer, key string, res wire.MergeResult) {
+func printMerge(w io.Writer, key string, res wire.MergeResult, setDone bool) {
 	if res.Merged {
 		fmt.Fprintf(w, "%s is merged. Nothing is pushed.\n", key)
 	} else {
@@ -485,7 +538,10 @@ func printMerge(w io.Writer, key string, res wire.MergeResult) {
 	for _, np := range res.NotPushed {
 		fmt.Fprintf(w, "Not pushed: %s/%s %s has %d commits.\n", np.Root, np.Repo, np.Base, np.Ahead)
 	}
-	if res.Merged {
+	switch {
+	case res.TrackerError != "":
+		fmt.Fprintf(w, "Tracker error: %s\n", res.TrackerError)
+	case res.Merged && !setDone:
 		fmt.Fprintf(w, "OverSire does not set %s to Done after this merge. Set it with: oversire item done %s\n", key, key)
 	}
 }
@@ -598,11 +654,11 @@ func parsePlan(key, root, text string) wire.PlanDoc {
 const reviewHelp = `  oversire review ready [--key K] [--kind code|plan] [--note <text>] [--plan <file.md>] [--title T] [--body-file F]
                                                        hand off a group or a plan for review; in PR mode it pushes and opens the PR (the agent runs it)
   oversire review reply [--key K] <comment id> "<text>"  answer a review comment (the agent runs it)
-  oversire review ls [--kind code|plan] [--merged] [--json]
-                                                       show the reviews of this machine; --merged adds the merged ones
+  oversire review ls [--kind code|plan] [--merged] [--all] [--json]
+                                                       show the reviews of this machine; --merged adds the merged ones, --all the other machines
   oversire review backfill [--key K] [--dry-run] [--json]
                                                        find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
-  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]
+  oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
 `
 

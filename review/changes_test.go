@@ -155,12 +155,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 
 	p := &pulls{t: t, tracker: providertest.NewFakeTracker(), host: &codeHost{FakeCodeHost: providertest.NewFakeCodeHost()}, rows: &written{}}
 	p.docs = docs.New(docs.Config{Store: m, Now: time.Now})
-	projects, err := p.tracker.Projects(ctx)
-	must(err)
-	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
-	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
-	index, _ := p.tracker.Index(ctx, projects[0].Ref)
-	must(p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil))
+	p.loadItems()
 	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
 	p.load()
 
@@ -196,6 +191,22 @@ func newPulls(t *testing.T, s setup) *pulls {
 		}})
 	p.book.Add(changes.Actions()...)
 	return p
+}
+
+// loadItems puts the items of the tracker into the docs, as a poll does.
+func (p *pulls) loadItems() {
+	p.t.Helper()
+	ctx := p.t.Context()
+	projects, err := p.tracker.Projects(ctx)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
+	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
+	index, _ := p.tracker.Index(ctx, projects[0].Ref)
+	if err := p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil); err != nil {
+		p.t.Fatal(err)
+	}
 }
 
 // load puts the open pull requests of the code host into the docs, as a poll does.

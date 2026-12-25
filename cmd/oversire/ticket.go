@@ -170,7 +170,7 @@ func interleave(args []string) []string {
 
 func takesValue(flag string) bool {
 	switch strings.TrimLeft(flag, "-") {
-	case "session", "harness", "out", "file", "project", "root", "stale", "timeout":
+	case "session", "harness", "out", "file", "project", "root", "stale", "timeout", "machine":
 		return true
 	}
 	return false
