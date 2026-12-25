@@ -266,6 +266,7 @@ func fullPulls(t *testing.T) folder {
 	))
 	f.put(one+"relations.json", obj{"blocking": []any{fid(2)}, "relates_to": []any{sid(1)}, "start_before": []any{fid(5)}})
 	f.put("FRITZ/item/"+fid(2)+"/relations.json", obj{"blocked_by": []any{fid(1)}})
+	f.put("FRITZ/item/"+fid(5)+"/relations.json", obj{"start_after": []any{fid(1)}})
 	f.put("FRITZ/files/"+asset1, "the notes")
 	f.put("FRITZ/files/"+asset4, png)
 	f.put("FRITZ/files/"+assetC, png+"c")
@@ -296,9 +297,11 @@ func TestLoadGolden(t *testing.T) {
 	if !reflect.DeepEqual(report.Projects, wantCounts) {
 		t.Errorf("counts = %+v", report.Projects)
 	}
-	for _, note := range []string{"the parent SLING-1 is of another project", "FRITZ-1 is in 2 epics"} {
-		if !slices.ContainsFunc(report.Notes, func(n string) bool { return strings.Contains(n, note) }) {
-			t.Errorf("no note %q in %q", note, report.Notes)
+	// Each of the two items of the start relation has it: one note.
+	for _, note := range []string{"the parent SLING-1 is of another project", "FRITZ-1 is in 2 epics",
+		"FRITZ-1 start_before FRITZ-5: the store has no relation"} {
+		if n := len(slices.DeleteFunc(slices.Clone(report.Notes), func(n string) bool { return !strings.Contains(n, note) })); n != 1 {
+			t.Errorf("%d notes %q in %q", n, note, report.Notes)
 		}
 	}
 	withStore(t, home, func(d *ticketData) {
@@ -326,7 +329,17 @@ func TestLoadTwice(t *testing.T) {
 
 func TestLoadBody(t *testing.T) {
 	home := testHome(t)
-	fullPulls(t).mustLoad(home, "FRITZ")
+	f := fullPulls(t)
+	const address = "https://app.plane.so/acme/browse/FRITZ-2/"
+	f.put("FRITZ/items/0002.json", v1List(v1Item(fid(8), 8, "FRITZ-backlog", "description_html",
+		"<pre><code>curl "+address+"</code></pre><p>Run <code>open "+address+"</code> or see "+address+"</p>")))
+	f.mustLoad(home, "FRITZ")
+	code, _ := find(t, rows(t, home, "items"), "number", "8")["body"].(string)
+	// An address in code stays.
+	want := "```\ncurl " + address + "\n```\n\nRun `open " + address + "` or see [FRITZ-2](http://127.0.0.1:7699/ui/item/FRITZ-2)"
+	if code != want {
+		t.Errorf("the body with code = %q, want %q", code, want)
+	}
 	body, _ := find(t, rows(t, home, "items"), "number", "1")["body"].(string)
 	for _, want := range []string{
 		"@Ada", "| A | B |", "| 1 | 2 |", "```go\nx := 1\n```", "- one\n- two", "![](" + asset4 + ")",
@@ -353,6 +366,7 @@ func TestLoadNextNumber(t *testing.T) {
 		{"the pull", "", "", "3"},
 		{"an event", "FRITZ-40", "FRITZ-7", "41"},
 		{"a read mark", "FRITZ-7", "FRITZ-50", "51"},
+		{"a deleted item", "", "", "61"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := testHome(t)
@@ -364,6 +378,9 @@ func TestLoadNextNumber(t *testing.T) {
 			}
 			f := newFolder(t)
 			f.project("FRITZ", pidF, v1Item(fid(2), 2, "FRITZ-backlog"))
+			if tc.name == "a deleted item" {
+				f.put("FRITZ/items/0002.json", v1List(v1Item(fid(3), 60, "FRITZ-backlog", "deleted_at", t1)))
+			}
 			f.mustLoad(home, "FRITZ")
 			find(t, rows(t, home, "projects"), "next_number", tc.want)
 		})

@@ -43,6 +43,8 @@ var (
 	// Plane names the language on <code>, and Markdown reads it from <pre>.
 	codeLanguageRE    = regexp.MustCompile(`<pre(?:\s[^>]*)?><code class="(language-[A-Za-z0-9_+#-]+)"[^>]*>`)
 	markdownPictureRE = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
+	// A code block or inline code of Markdown. Its text stays as it is.
+	codeRE = regexp.MustCompile("(?ms)^[> \t]*```.*?(?:^[> \t]*```[ \t]*$|\\z)|`[^`\\n]+`")
 	// The marker lines of the block that OverSire writes into a description.
 	blockMarkers = [][2]string{
 		{"OverSire block ▾", "OverSire block ▴"},
@@ -52,7 +54,9 @@ var (
 		"planned": provider.EpicPlanned, "in-progress": provider.EpicActive, "paused": provider.EpicPaused,
 		"completed": provider.EpicDone, "cancelled": provider.EpicCanceled,
 	}
-	// relationKinds are those that OverSire has. Plane also has start and finish kinds.
+	// lostKinds are kinds of Plane that the store does not have. The second name is the relation as the other item has it.
+	lostKinds = [][2]string{{"start_before", "start_after"}, {"finish_before", "finish_after"}, {"implements", "implemented_by"}}
+	// relationKinds are those that the store has.
 	relationKinds = []struct{ plane, kind string }{
 		{"blocked_by", tracker.BlockedBy}, {"blocking", tracker.Blocks},
 		{"duplicate", tracker.Duplicate}, {"relates_to", tracker.RelatesTo},
@@ -94,6 +98,11 @@ func (m movedItems) links(text string) string {
 	if !strings.Contains(text, planeWeb) {
 		return text
 	}
+	var code []string
+	text = codeRE.ReplaceAllStringFunc(text, func(found string) string {
+		code = append(code, "\x00"+strconv.Itoa(len(code))+"\x00", found)
+		return code[len(code)-2]
+	})
 	named := regexp.MustCompile(`\[([^\]]*)\]\(` + m.planeURL() + `\)`)
 	text = named.ReplaceAllStringFunc(text, func(found string) string {
 		part := named.FindStringSubmatch(found)
@@ -109,7 +118,7 @@ func (m movedItems) links(text string) string {
 	})
 	// An address in a link that stays has "](" before it.
 	bare := regexp.MustCompile(`(\]\()?` + m.planeURL())
-	return bare.ReplaceAllStringFunc(text, func(found string) string {
+	text = bare.ReplaceAllStringFunc(text, func(found string) string {
 		part := bare.FindStringSubmatch(found)
 		key := m.key(part[2], part[3])
 		if key == "" || part[1] != "" {
@@ -117,6 +126,7 @@ func (m movedItems) links(text string) string {
 		}
 		return "[" + key + "](" + m.link(key) + ")"
 	})
+	return strings.NewReplacer(code...).Replace(text)
 }
 
 // converter turns the pulled projects into rows.
@@ -234,10 +244,7 @@ func (c *converter) project(p *rawProject) error {
 	if description == "" {
 		description = plane.Markdown(info.DescriptionHTML, c.name)
 	}
-	next := c.used[p.identifier]
-	for _, i := range p.items {
-		next = max(next, i.Sequence)
-	}
+	next := max(c.used[p.identifier], p.highest)
 	c.add("projects", row{"id": p.id, "account": builtinAccount, "key": p.identifier, "old_keys": "[]",
 		"name": cmp.Or(info.Name, p.identifier), "description": description, "next_number": next + 1,
 		"lead": c.person(string(info.Lead)), "default_assignee": c.person(string(info.DefaultAssignee)), "logo": info.logo(),
@@ -555,11 +562,21 @@ func (c *converter) history(p *rawProject, id string) error {
 	return nil
 }
 
-// relations makes one row for each pair. An item that does not move stays a linked item.
+// relations makes one row for each pair. An item that does not move stays a linked item. A pair of a kind that the
+// store does not have gets a note.
 func (c *converter) relations() {
 	var all []relation
+	noted := map[relation]bool{}
+	name := func(id string) string { return cmp.Or(c.moved.keys[id], c.elsewhere[id].key, short(id)) }
 	for _, p := range c.projects {
 		all = append(all, p.relations...)
+		for _, r := range p.lost {
+			r.at = 0 // the two items of a pair have their own times
+			if !noted[r] {
+				c.note("%s %s %s: the store has no relation of this kind, so it does not move", name(r.item), r.kind, name(r.other))
+				noted[r] = true
+			}
+		}
 	}
 	for _, r := range all {
 		if c.moved.keys[r.other] != "" {
@@ -664,6 +681,8 @@ type rawProject struct {
 	modules             []moduleRow
 	intake              map[string]intakeRow // by item id
 	relations           []relation
+	lost                []relation // relations of a kind that the store does not have
+	highest             int        // the highest number of all rows, also of a deleted item
 }
 
 type relation struct {
@@ -952,16 +971,33 @@ func (p *rawProject) readRelations(id string, at int64) error {
 	if err := json.Unmarshal(data, &found); err != nil {
 		return fmt.Errorf("relations of %s: %w", id, err)
 	}
-	for _, k := range relationKinds {
+	for _, name := range slices.Sorted(maps.Keys(found)) {
 		var others []ident
-		if raw := found[k.plane]; raw != nil {
-			if err := json.Unmarshal(raw, &others); err != nil {
-				return fmt.Errorf("relations of %s: %w", id, err)
+		if err := json.Unmarshal(found[name], &others); err != nil {
+			return fmt.Errorf("relations of %s: %s: %w", id, name, err)
+		}
+		kind, lost, inverse := name, true, false
+		for _, k := range relationKinds {
+			if k.plane == name {
+				kind, lost = k.kind, false
+			}
+		}
+		for _, k := range lostKinds {
+			if k[1] == name {
+				kind, inverse = k[0], true
 			}
 		}
 		for _, other := range others {
-			if other != "" && string(other) != id {
-				p.relations = append(p.relations, relation{id, k.kind, string(other), at})
+			r := relation{id, kind, string(other), at}
+			if inverse {
+				r.item, r.other = r.other, r.item
+			}
+			switch {
+			case other == "" || string(other) == id:
+			case lost:
+				p.lost = append(p.lost, r)
+			default:
+				p.relations = append(p.relations, r)
 			}
 		}
 	}
@@ -1047,6 +1083,10 @@ func (p *rawProject) readItems() error {
 			p.items[id] = found
 		}
 		found.take(more)
+	}
+	// A number that Plane used is never used again.
+	for _, r := range append(rows, members...) {
+		p.highest = max(p.highest, r.Sequence)
 	}
 	// A row with no number is only a reference, and a deleted item does not move.
 	maps.DeleteFunc(p.items, func(_ string, i *itemRow) bool { return i.Sequence == 0 || i.DeletedAt != "" })

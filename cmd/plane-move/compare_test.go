@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -41,8 +43,13 @@ func TestCompareFindsEach(t *testing.T) {
 	}
 	clean := compare(t, home)
 	var kinds []string
+	unmoved := map[string]int{}
 	for _, l := range clean.Lines {
 		if l.Project != "FRITZ" {
+			continue
+		}
+		if name, ok := strings.CutSuffix(l.Kind, " (do not move)"); ok {
+			unmoved[name] = l.Plane
 			continue
 		}
 		kinds = append(kinds, l.Kind)
@@ -57,6 +64,10 @@ func TestCompareFindsEach(t *testing.T) {
 	}
 	if !slices.Equal(kinds, compareKinds) {
 		t.Fatalf("kinds = %q", kinds)
+	}
+	want := map[string]int{"relations start_before": 1, "relations finish_before": 0, "relations implements": 0}
+	if !maps.Equal(unmoved, want) {
+		t.Errorf("the kinds that do not move = %v", unmoved)
 	}
 
 	sqlDamage := func(statement string) func(*testing.T, string) {

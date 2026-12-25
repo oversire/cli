@@ -37,6 +37,9 @@ var compareKinds = []string{"items", "open items", "numbers", "titles", "bodies"
 	"old activities", "origins", "next number", "areas", "favorites", "read marks", "north stars", "suggestions",
 	"other references"}
 
+// notMoved are the relation kinds of Plane that the store does not have. Each gets a line of its own.
+var notMoved = []string{"start_before", "finish_before", "implements"}
+
 const samples = 20 // the items of each project that compare reads through oversire
 
 var (
@@ -108,6 +111,25 @@ func (c Comparison) print(out io.Writer) error {
 	fmt.Fprintf(&b, "%d differences\n", c.Differences())
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+// lost adds the lines of the relations that do not move. They are no difference: the report tells them.
+func (c *Comparison) lost(project string, plane facts) {
+	kinds := slices.Clone(notMoved)
+	for kind := range plane {
+		name, ok := strings.CutPrefix(kind, "relations ")
+		if ok && !slices.Contains(compareKinds, kind) && !slices.Contains(kinds, name) {
+			kinds = append(kinds, name)
+		}
+	}
+	slices.Sort(kinds[len(notMoved):])
+	for _, name := range kinds {
+		n := len(plane["relations "+name])
+		c.Lines = append(c.Lines, ComparedKind{Project: project, Kind: "relations " + name + " (do not move)", Plane: n})
+		if n > 0 {
+			c.Notes = append(c.Notes, fmt.Sprintf("%s: %d relations of the kind %s do not move", project, n, name))
+		}
+	}
 }
 
 // facts are the data of one side of one project: by kind, the value of each entity.
@@ -233,10 +255,11 @@ func (c *Compare) Run(ctx context.Context) (Comparison, error) {
 				p.relation(plane, r, others, inside)
 			}
 		}
-		plane.set("next number", p.key, strconv.Itoa(max(p.highest(), store.used[p.key])+1))
+		plane.set("next number", p.key, strconv.Itoa(max(p.highest, store.used[p.key])+1))
 		have := store.facts(p)
 		store.references(p, plane, have)
 		out.Lines = append(out.Lines, diff(p.key, plane, have)...)
+		out.lost(p.key, plane)
 	}
 
 	moved := movedItems{workspace: pulls[0].workspace, web: home.web(), keys: map[string]string{}, ids: map[string]string{}}
@@ -359,6 +382,7 @@ type planePull struct {
 	project                 map[string]any
 	items                   map[string]map[string]any // the fields of all rows of the item
 	states                  map[string]map[string]any
+	highest                 int    // the highest number of all rows, also of a deleted item
 	backlog                 string // the first backlog state
 	labels                  map[string]string
 	members                 map[string]map[string]any
@@ -533,6 +557,9 @@ func readPlane(dir string) (*planePull, error) {
 			}
 		}
 	}
+	for _, r := range rows {
+		p.highest = max(p.highest, int(number(r["sequence_id"])))
+	}
 	maps.DeleteFunc(p.items, func(_ string, i map[string]any) bool {
 		return number(i["sequence_id"]) == 0 || text(i["deleted_at"]) != ""
 	})
@@ -546,13 +573,6 @@ func number(v any) float64 {
 
 func (p *planePull) itemKey(item map[string]any) string {
 	return p.key + "-" + strconv.Itoa(int(number(item["sequence_id"])))
-}
-
-func (p *planePull) highest() (n int) {
-	for _, i := range p.items {
-		n = max(n, int(number(i["sequence_id"])))
-	}
-	return n
 }
 
 func title(item map[string]any) string {
@@ -625,9 +645,23 @@ func (p *planePull) relations(id string) ([][3]string, error) {
 	for _, other := range texts(rows[0]["blocking"]) {
 		out = append(out, [3]string{id, "blocks", other})
 	}
-	for name, kind := range map[string]string{"duplicate": "duplicate", "relates_to": "relatesTo"} {
-		for _, other := range texts(rows[0][name]) {
-			out = append(out, [3]string{min(id, other), kind, max(id, other)})
+	for name, value := range rows[0] {
+		for _, other := range texts(value) {
+			switch name {
+			case "blocked_by", "blocking":
+			case "duplicate":
+				out = append(out, [3]string{min(id, other), "duplicate", max(id, other)})
+			case "relates_to":
+				out = append(out, [3]string{min(id, other), "relatesTo", max(id, other)})
+			case "start_after":
+				out = append(out, [3]string{other, "start_before", id})
+			case "finish_after":
+				out = append(out, [3]string{other, "finish_before", id})
+			case "implemented_by":
+				out = append(out, [3]string{other, "implements", id})
+			default:
+				out = append(out, [3]string{id, name, other})
+			}
 		}
 	}
 	return slices.DeleteFunc(out, func(r [3]string) bool { return r[0] == r[2] }), nil
@@ -737,6 +771,7 @@ func (p *planePull) relation(f facts, r [3]string, others map[string]string, ins
 	entity := name(r[0]) + " " + r[1] + " " + name(r[2])
 	f.set("relations "+r[1], entity, "")
 	switch {
+	case r[1] != "blocks" && r[1] != "duplicate" && r[1] != "relatesTo":
 	case !inside[r[0]] || !inside[r[2]]:
 		f.set("relations to a linked item", entity, "")
 	case strings.Split(name(r[0]), "-")[0] != strings.Split(name(r[2]), "-")[0]:
