@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -65,11 +64,14 @@ type addrSource interface {
 	Addrs(ctx context.Context) ([]netip.Addr, error)
 }
 
-// Server serves the local-hub API on loopback (no credential) and on each tailnet address (group credential).
+// Server serves the local-hub API on loopback (no credential) and on each tailnet address (group credential,
+// or the session cookie of a paired browser).
 type Server struct {
-	Log    *slog.Logger
-	Health func() HealthSources // nil: each source is "off"
-	Web    func() string        // the base of the web links; nil gives none
+	Log      *slog.Logger
+	Health   func() HealthSources // nil: each source is "off"
+	Web      func() string        // the base of the web links; nil gives none
+	Browsers Browsers             // nil: no browser session is valid
+	Names    func() []string      // the tailnet names of this machine, for the Host list; nil gives none
 
 	cfg      config.ServeConfig
 	info     func() wire.DaemonInfo
@@ -92,6 +94,13 @@ type Server struct {
 	clients map[*client]struct{}
 	joined  chan struct{} // closed and replaced when a client connects
 
+	lastClient uint64 // the id of the newest client
+	onScreen   []func(Screen)
+
+	held       map[*websocket.Conn]Caller // the sockets of Hold
+	drops      uint64                     // Drop and DropBrowsers calls
+	dropped    map[string]uint64          // device id: the drops value of its last Drop
+	webDropped uint64                     // the drops value of the last DropBrowsers
 }
 
 // NewServer makes the server with the built-in routes. v is nil before the machine has a group:
@@ -102,29 +111,31 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
 		loopMux: http.NewServeMux(), netMux: http.NewServeMux(),
 		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{}, joined: make(chan struct{}),
+		held: map[*websocket.Conn]Caller{}, dropped: map[string]uint64{},
 	}
 	s.started = s.now()
 	s.Handle(
-		Route{"GET /v1/whoami", Public, s.whoami},
-		Route{"GET /v1/health", Member, s.health},
-		Route{"GET /v1/connect", Member, s.connect},
-		Route{"GET /v1/events", Member, s.eventsPage},
-		Route{"POST /v1/ack", Member, s.ack},
-		Route{"GET /v1/sessions", Member, s.sessionList},
-		Route{"GET /v1/sessions/{id}", Member, s.session},
-		Route{"POST /v1/hooks/{harness}", HostOnly, s.hook},
+		Route{Pattern: "GET /v1/whoami", Access: Public, Handle: s.whoami},
+		Route{Pattern: "GET /v1/health", Access: Member, Handle: s.health},
+		Route{Pattern: "GET /v1/connect", Access: Member, Handle: s.connect},
+		Route{Pattern: "GET /v1/events", Access: Member, Handle: s.eventsPage},
+		Route{Pattern: "POST /v1/ack", Access: Member, Handle: s.ack},
+		Route{Pattern: "GET /v1/sessions", Access: Member, Handle: s.sessionList},
+		Route{Pattern: "GET /v1/sessions/{id}", Access: Member, Handle: s.session},
+		Route{Pattern: "POST /v1/hooks/{harness}", Access: HostOnly, Handle: s.hook},
 	)
 	return s
 }
 
-// Handle adds routes. A HostOnly route is not on the Tailscale listener, so it gets 404 there.
+// Handle adds routes. A HostOnly route is not on the Tailscale listener, so it gets 404 there, unless a
+// browser with full access can call it.
 func (s *Server) Handle(routes ...Route) {
 	s.mu.Lock()
 	s.routes = append(s.routes, routes...)
 	s.mu.Unlock()
 	for _, r := range routes {
 		s.loopMux.Handle(r.Pattern, s.onLoopback(r))
-		if r.Access != HostOnly {
+		if r.Access != HostOnly || slices.Contains(webHostRoutes, r.Pattern) {
 			s.netMux.Handle(r.Pattern, s.onTailnet(r))
 		}
 	}
@@ -132,7 +143,7 @@ func (s *Server) Handle(routes ...Route) {
 
 // HandleWeb mounts h on both listeners for each pattern in prefixes, with no credential check.
 // The cap or the token of a request guards the page. The guard lets a browser request of the
-// same origin through on these prefixes. A second call with the same pattern panics, as
+// same origin through on these prefixes, with no CSRF header. A second call with the same pattern panics, as
 // http.ServeMux does.
 func (s *Server) HandleWeb(prefixes []string, h http.Handler) {
 	s.mu.Lock()
@@ -144,12 +155,13 @@ func (s *Server) HandleWeb(prefixes []string, h http.Handler) {
 	}
 }
 
-// isWeb tells if a path is under a prefix of HandleWeb.
+// isWeb tells if a path is under a prefix of HandleWeb. A pattern that ends with {$} matches only its exact path.
 func (s *Server) isWeb(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prefix := range s.web {
-		if strings.HasPrefix(path, prefix) {
+		exact, ok := strings.CutSuffix(prefix, "{$}")
+		if ok && path == exact || !ok && strings.HasPrefix(path, prefix) {
 			return true
 		}
 	}
@@ -161,7 +173,7 @@ func (s *Server) Notify(loopbackOnly bool, msg any) { s.Deliver(loopbackOnly, ms
 
 // Deliver is Notify, and gives the number of clients that took the frame. A client with a full buffer drops it.
 func (s *Server) Deliver(loopbackOnly bool, msg any) int {
-	return s.DeliverTo(func(c Caller) bool { return !loopbackOnly || c.Loopback }, msg)
+	return s.DeliverTo(func(c Caller) bool { return !loopbackOnly || c.isLocalApp() }, msg)
 }
 
 // DeliverTo sends msg to each WebSocket client whose caller matches. It gives the number of clients that took the frame.
@@ -182,24 +194,25 @@ func (s *Server) DeliverTo(match func(Caller) bool, msg any) int {
 	return n
 }
 
-// HasClient tells if a WebSocket client is connected. loopbackOnly counts only the clients on loopback (the app of this Mac).
+// HasClient tells if a WebSocket client is connected. loopbackOnly counts only the app of this Mac: a client on
+// loopback that is no browser.
 func (s *Server) HasClient(loopbackOnly bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for c := range s.clients {
-		if !loopbackOnly || c.caller.Loopback {
+		if !loopbackOnly || c.caller.isLocalApp() {
 			return true
 		}
 	}
 	return false
 }
 
-// WaitClient waits until a WebSocket client is connected, or ctx ends. loopbackOnly counts only the clients on loopback.
+// WaitClient waits until a WebSocket client is connected, or ctx ends. loopbackOnly counts as in HasClient.
 func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
 	for {
 		s.mu.Lock()
 		for c := range s.clients {
-			if !loopbackOnly || c.caller.Loopback {
+			if !loopbackOnly || c.caller.isLocalApp() {
 				s.mu.Unlock()
 				return true
 			}
@@ -274,7 +287,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	handler := s.accessLog("loopback", s.guard(port, s.loopMux))
+	handler := s.listener("loopback", s.guard(port, s.loopMux))
 	errc := make(chan error, len(lns))
 	var servers []*http.Server
 	var wg sync.WaitGroup
@@ -309,6 +322,11 @@ func (s *Server) Run(ctx context.Context) error {
 	wg.Wait()
 	s.rebind(nil)
 	return err
+}
+
+// listener is the handler of a listener.
+func (s *Server) listener(via string, next http.Handler) http.Handler {
+	return s.accessLog(via, apiHeaders(next))
 }
 
 func newHTTPServer(h http.Handler) *http.Server {
@@ -350,7 +368,7 @@ func (s *Server) rebind(addrs []netip.Addr) {
 			s.Log.Warn("tailnet listen", "addr", a, "err", err)
 			continue
 		}
-		srv := newHTTPServer(s.accessLog("tailnet", s.netMux))
+		srv := newHTTPServer(s.listener("tailnet", s.netMux))
 		s.nets[a] = srv
 		s.Log.Info("tailnet listen", "addr", ln.Addr().String())
 		go srv.Serve(ln)
@@ -390,15 +408,71 @@ func (s *Server) revokeLoop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			s.mu.Lock()
-			for c := range s.clients {
-				if !c.caller.Loopback && c.caller.DeviceID == id {
-					go c.conn.Close(CloseRevoked, "device revoked")
-				}
-			}
-			s.mu.Unlock()
+			s.Drop(id)
 		}
 	}
+}
+
+// Drop closes the sockets of the device id with CloseRevoked.
+func (s *Server) Drop(deviceID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drops++
+	s.dropped[deviceID] = s.drops
+	s.closeLocked(func(c Caller) bool { return !c.Loopback && c.DeviceID == deviceID })
+}
+
+// DropBrowsers closes the sockets of each paired browser with CloseRevoked, for example when the home moves.
+func (s *Server) DropBrowsers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drops++
+	s.webDropped = s.drops
+	s.closeLocked(func(c Caller) bool { return !c.Loopback && c.IsWeb() })
+}
+
+func (s *Server) closeLocked(match func(Caller) bool) {
+	for c := range s.clients {
+		if match(c.caller) {
+			go c.conn.Close(CloseRevoked, "device revoked")
+		}
+	}
+	for conn, c := range s.held {
+		if match(c) {
+			go conn.Close(CloseRevoked, "device revoked")
+		}
+	}
+}
+
+// Hold keeps the socket conn of the caller c, so that Drop closes it. Call release when the socket ends.
+func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
+	s.mu.Lock()
+	stale := s.staleLocked(c)
+	if !stale {
+		s.held[conn] = c
+	}
+	s.mu.Unlock()
+	if stale {
+		// Close before Hold returns, so that the handler reads no message of a revoked caller.
+		_ = conn.Close(CloseRevoked, "device revoked")
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, conn)
+	}
+}
+
+// staleLocked tells if Drop or DropBrowsers ran for c after the server checked its credential.
+func (s *Server) staleLocked(c Caller) bool {
+	return !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops || c.IsWeb() && s.webDropped > c.drops)
+}
+
+// dropCount gives the number of Drop and DropBrowsers calls until now. A request reads it before its credential check.
+func (s *Server) dropCount() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drops
 }
 
 func (s *Server) closeClients(code websocket.StatusCode, reason string) {
@@ -409,14 +483,18 @@ func (s *Server) closeClients(code websocket.StatusCode, reason string) {
 	}
 }
 
-// guard stops calls from web pages on loopback: an Origin, a Host of another name (DNS rebinding), or a write that is not JSON.
+// guard stops calls from web pages on loopback: an Origin, a Host of another name (DNS rebinding), a write that
+// is not JSON, or a proxy header. A browser on /v1 must pass browserRefusal.
 // A page path (a prefix of HandleWeb) takes a same-origin request with an Origin and a write with no JSON content type: the host page
-// posts a comment from the daemon origin. On /v1 and each other path, a browser fetch (Sec-Fetch-Site same-origin, same-site or
-// cross-site) gets 403 too. A DELETE on /v1/mcp has no body: an AI client ends its session with it and gets 405.
+// posts a comment from the daemon origin. On each other path, a browser fetch (Sec-Fetch-Site same-origin, same-site or
+// cross-site) gets 403. A DELETE on /v1/mcp has no body: an AI client ends its session with it and gets 405.
 func (s *Server) guard(port int, next http.Handler) http.Handler {
-	p := strconv.Itoa(port)
-	hosts := []string{"127.0.0.1:" + p, "[::1]:" + p, "localhost:" + p}
+	hosts := loopbackHosts(port)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if proxied(r.Header) {
+			WriteError(w, http.StatusForbidden, "proxy headers not allowed")
+			return
+		}
 		origin := r.Header.Get("Origin")
 		if s.isWeb(r.URL.Path) {
 			switch {
@@ -434,19 +512,41 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			}
 			return
 		}
+		_, pattern := s.loopMux.Handler(r)
+		images := s.takesImages(pattern)
+		if isAPI(r) && fromBrowser(r, false) {
+			if why := browserRefusal(r, "http", hosts, images); why != "" {
+				WriteError(w, http.StatusForbidden, why)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		switch {
 		case origin != "":
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
-		case writes(r.Method) && !isJSON(r.Header.Get("Content-Type")) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
+		case writes(r.Method) && !takesBody(r, images) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
-		case browserFetch(r.Header.Get("Sec-Fetch-Site")):
+		case browserFetch(r.Header.Get("Sec-Fetch-Site")) && !opensLink(r):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
 		default:
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// opensLink tells that a person opens a /go/ link: the only page of another site that the daemon takes.
+func opensLink(r *http.Request) bool {
+	return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/go/") && r.Header.Get("Sec-Fetch-Mode") == "navigate"
+}
+
+// takesImages tells if the route of a pattern takes a picture as its body.
+func (s *Server) takesImages(pattern string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.routes, func(r Route) bool { return r.Images && r.Pattern == pattern })
 }
 
 // nullOriginRead tells if a request with Origin: null is a read of the content of a page or of
@@ -458,44 +558,67 @@ func nullOriginRead(r *http.Request) bool {
 	return strings.HasPrefix(r.URL.Path, "/a/") || strings.HasPrefix(r.URL.Path, "/_t/")
 }
 
-// browserFetch tells if a header of Sec-Fetch-Site names a fetch from a browser page.
-func browserFetch(site string) bool {
-	return site == "same-origin" || site == "same-site" || site == "cross-site"
-}
-
 func writes(method string) bool {
 	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
 }
 
-func isJSON(contentType string) bool {
-	t, _, err := mime.ParseMediaType(contentType)
-	return err == nil && t == "application/json"
-}
-
-func (s *Server) onLoopback(r Route) http.Handler {
+func (s *Server) onLoopback(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		r.Handle(w, req.WithContext(WithCaller(req.Context(), Caller{Loopback: true})))
+		c := Caller{Loopback: true}
+		if person, ok := req.Context().Value(personKey{}).(Caller); ok {
+			c = person
+		} else if isAPI(req) && fromBrowser(req, false) {
+			c.Kind, c.Access = string(wire.DeviceWeb), wire.WebFull
+			if !webAllows(w, req, c, route) {
+				return
+			}
+			setCaller(req.Context(), "web")
+		}
+		route.Handle(w, req.WithContext(WithCaller(req.Context(), c)))
 	})
 }
 
-func (s *Server) onTailnet(r Route) http.Handler {
+func (s *Server) onTailnet(route Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		token := ""
+		if isAPI(req) {
+			token = s.SessionToken(req)
+			if fromBrowser(req, token != "") {
+				scheme, hosts := s.remote(req)
+				if why := browserRefusal(req, scheme, hosts, route.Images); why != "" {
+					WriteError(w, http.StatusForbidden, why)
+					return
+				}
+			}
+		}
+		drops := s.dropCount()
 		c, ok := s.verify(req)
-		if ok {
+		if token != "" {
+			c, ok = s.verifyBrowser(token)
+		}
+		c.drops = drops
+		if ok && s.verifier != nil {
 			s.verifier.DeviceSeen(c.DeviceID)
 		}
+		web := ok && c.IsWeb()
 		switch {
-		case r.Access == Member && !ok:
-			WriteError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		case r.Access == LoopbackOnly && !ok && req.Header.Get("Authorization") == "":
+		case route.Access == HostOnly && !web:
 			http.NotFound(w, req)
 			return
-		case r.Access == LoopbackOnly && !ok:
+		case route.Access == Member && !ok:
 			WriteError(w, http.StatusUnauthorized, "unauthorized")
 			return
-		case r.Access == LoopbackOnly && !c.IsCLI():
+		case route.Access == LoopbackOnly && !ok && req.Header.Get("Authorization") == "" && token == "":
 			http.NotFound(w, req)
+			return
+		case route.Access == LoopbackOnly && !ok:
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case route.Access == LoopbackOnly && !c.IsCLI() && !web:
+			http.NotFound(w, req)
+			return
+		}
+		if web && !webAllows(w, req, c, route) {
 			return
 		}
 		if ok {
@@ -505,7 +628,7 @@ func (s *Server) onTailnet(r Route) http.Handler {
 			setCaller(req.Context(), c.Name)
 			req = req.WithContext(WithCaller(req.Context(), c))
 		}
-		r.Handle(w, req)
+		route.Handle(w, req)
 	})
 }
 
@@ -649,6 +772,13 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	c := &client{conn: conn, caller: caller, out: make(chan []byte, 16)}
 	s.mu.Lock()
+	if s.staleLocked(caller) {
+		s.mu.Unlock()
+		_ = conn.Close(CloseRevoked, "device revoked")
+		return
+	}
+	s.lastClient++
+	c.id = s.lastClient
 	s.clients[c] = struct{}{}
 	close(s.joined)
 	s.joined = make(chan struct{})
@@ -667,8 +797,12 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		if typ == websocket.MessageText && string(data) == "ping" {
+		switch {
+		case typ != websocket.MessageText:
+		case string(data) == "ping":
 			c.send([]byte("pong"))
+		default:
+			s.clientState(c, data)
 		}
 	}
 }
@@ -678,6 +812,8 @@ type client struct {
 	conn   *websocket.Conn
 	caller Caller
 	out    chan []byte
+	id     uint64
+	screen *Screen // nil until the client sends its state
 }
 
 // send drops the frame when the buffer is full: a poke in the buffer already tells the client to read.

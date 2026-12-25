@@ -15,7 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/conduct"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
@@ -40,17 +41,22 @@ Without --project, the search covers all projects.
 The state is planned, active, paused, done or canceled. The value none removes a date or the lead.
 A health or a note file posts an epic update. --note-file takes a path, or - for stdin.
 auto-close with no value shows the setting. on closes an epic when all its items are done. off keeps it open.
-The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const projectUsage = `usage:
+  oversire project ls [--json]
   oversire project north-star --project P [--set TEXT] [--json]
   oversire project statuses|labels|people [P] [--project P] [--json]
   oversire project labels [P] --add NAME [--color #RRGGBB]
   oversire project refresh [P] [--project P]
+  oversire project plan [P] [--project P] [--json]
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off] [--json]
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none] [--json]
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default] [--json]
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-] [--json]
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off] [--json]
+  oversire project icon P --out FILE|--set FILE|--clear
+  oversire project memory P [--add TEXT|--edit ID TEXT|--rm ID] [--json]
   oversire project artifacts [P] [--to mac|claude:<name>|none] [--json]
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default] [--json]
 --add makes a label in the tracker project. The default color is #3B82F6. refresh loads the project from the tracker again.
@@ -65,13 +71,16 @@ settings changes the project in its tracker. A missing flag keeps the value. The
 artifacts with no --to shows where the new artifacts of the project go. --to sets the target: This Mac or a defined account of Claude (claude:<name>); none goes back to This Mac.
 The old artifacts stay: run oversire artifact move --project P --to T to move them.
 runbooks with no change flag shows the Plan and Ship runbooks of the project. A change flag sets that value; default sends an empty value.
-The project is a positional argument or --project. The app on this Mac runs the command.`
+settings with no change flag shows the settings in the tracker, and the fields that OverSire can change.
+look with no change flag shows the mark of each project. --icon is auto, upload, tracker, letter, repo:owner/name or org:name.
+icon writes the image of a project to a file, uploads a PNG or a JPEG, or removes the uploaded image.
+memory lists the facts that OverSire keeps about a project. --add, --edit and --rm change them.
+The project is a positional argument or --project. The daemon runs the command.`
 
-// appCallTimeout is longer than the open of the app (appopen.Wait) plus the wait of the daemon (appcall.Wait),
-// and than the wait for the home (appcall.HomeWait), so the daemon answers first.
-const appCallTimeout = 100 * time.Second
+// actionTimeout is longer than the wait of the daemon for the home (action.HomeWait), so the daemon answers first.
+const actionTimeout = 100 * time.Second
 
-// appFlags are the flags of each command that the app runs.
+// appFlags are the flags of each command that runs an action.
 type appFlags struct {
 	fs      *flag.FlagSet
 	project *string
@@ -310,7 +319,7 @@ func (c *cli) epic(ctx context.Context, args []string) error {
 	}
 	action := map[string]string{"list": "epic.list", "show": "epic.show", "create": "epic.create", "update": "epic.update",
 		"close": "epic.close", "add": "epic.addItems", "remove": "epic.removeItems", "plan": "epic.plan", "scope": "epic.scope"}[sub]
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // epicAutoClose runs `oversire epic auto-close [on|off]`: it shows or sets the Epic auto-close setting of a project.
@@ -335,7 +344,7 @@ func (c *cli) epicAutoClose(ctx context.Context, args []string) error {
 		}
 		a["on"] = on
 	}
-	return c.runApp(ctx, f, "epic.autoClose", a, nil)
+	return c.runAction(ctx, f, "epic.autoClose", a, nil)
 }
 
 // labelColor is a hex color of a new label.
@@ -363,6 +372,14 @@ func (c *cli) project(ctx context.Context, args []string) error {
 	if sub == "settings" {
 		return c.projectSettings(ctx, args[1:])
 	}
+	switch sub {
+	case "look":
+		return c.projectLook(ctx, args[1:])
+	case "icon":
+		return c.projectIcon(ctx, args[1:])
+	case "memory":
+		return c.projectMemory(ctx, args[1:])
+	}
 	if sub == "artifacts" {
 		return c.projectArtifacts(ctx, args[1:])
 	}
@@ -376,6 +393,7 @@ func (c *cli) project(ctx context.Context, args []string) error {
 		"statuses": {"project.statuses", c.printStatuses},
 		"labels":   {"project.labels", c.printLabels},
 		"people":   {"project.people", c.printPeople},
+		"plan":     {"project.plan", nil},
 	}
 	read, isRead := reads[sub]
 	if sub != "north-star" && sub != "refresh" && !isRead {
@@ -424,23 +442,23 @@ func (c *cli) project(ctx context.Context, args []string) error {
 			if !labelColor.MatchString(color) {
 				return f.usage(projectUsage, errors.New("the color must look like #3B82F6"))
 			}
-			return c.runApp(ctx, f, "project.addLabel", map[string]any{"project": p, "name": name, "color": color}, c.printID)
+			return c.runAction(ctx, f, "project.addLabel", map[string]any{"project": p, "name": name, "color": color}, c.printID)
 		}
 	}
 	if sub == "refresh" {
-		return c.runApp(ctx, f, "project.refresh", map[string]any{"project": p}, nil)
+		return c.runAction(ctx, f, "project.refresh", map[string]any{"project": p}, nil)
 	}
 	if isRead {
-		return c.runApp(ctx, f, read.action, map[string]any{"project": p}, read.show)
+		return c.runAction(ctx, f, read.action, map[string]any{"project": p}, read.show)
 	}
 	if given["set"] {
-		return c.runApp(ctx, f, "project.setNorthStar", map[string]any{"project": p, "text": set}, nil)
+		return c.runAction(ctx, f, "project.setNorthStar", map[string]any{"project": p, "text": set}, nil)
 	}
-	return c.runApp(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
+	return c.runAction(ctx, f, "project.northStar", map[string]any{"project": p}, nil)
 }
 
-// callApp sends the call through the daemon to the app and gives the result.
-func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[string]any) (wire.AppCallResult, error) {
+// callAction runs the action through the daemon and gives the result.
+func (c *cli) callAction(ctx context.Context, f *appFlags, id string, args map[string]any) (wire.AppCallResult, error) {
 	d, err := c.daemonClient()
 	if err != nil {
 		return wire.AppCallResult{}, err
@@ -449,33 +467,25 @@ func (c *cli) callApp(ctx context.Context, f *appFlags, action string, args map[
 	if err != nil {
 		return wire.AppCallResult{}, err
 	}
-	if strings.HasPrefix(action, "item.") || strings.HasPrefix(action, "epic.") || strings.HasPrefix(action, "intake.") {
+	if strings.HasPrefix(id, "item.") || strings.HasPrefix(id, "epic.") || strings.HasPrefix(id, "intake.") {
 		start := time.Now()
 		defer func() { c.reportSpan(ctx, wire.SpanRemote, "tracker", "oversire "+f.fs.Name(), "", start, time.Now()) }()
 	}
-	res, done, err := d.action(ctx, action, wire.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
-	if done {
-		return res, err
-	}
-	// The daemon can answer these calls with no app, and the CLI cannot know who answers.
-	if action != "vendorAccount.list" && action != "vendorAccount.check" {
-		c.noteAppOpen(ctx, d)
-	}
-	return d.appCall(ctx, wire.AppCall{Action: action, Args: b, Agent: f.agent(), Command: f.fs.Name()})
+	return d.action(ctx, id, wire.ActionRequest{Args: b, Agent: f.agent(), Command: f.fs.Name()})
 }
 
-// runApp sends the call through the daemon to the app and prints the result. show prints the data of an ok
+// runAction runs the action and prints the result. show prints the data of an ok
 // result after the summary; nil prints only the summary.
-func (c *cli) runApp(ctx context.Context, f *appFlags, action string, args map[string]any, show func(json.RawMessage) error) error {
-	res, err := c.callApp(ctx, f, action, args)
+func (c *cli) runAction(ctx context.Context, f *appFlags, action string, args map[string]any, show func(json.RawMessage) error) error {
+	res, err := c.callAction(ctx, f, action, args)
 	if err != nil {
 		return err
 	}
-	return c.showApp(f, res, show)
+	return c.showAction(f, res, show)
 }
 
-// showApp prints the answer of an app call: the JSON, or the summary and then show.
-func (c *cli) showApp(f *appFlags, res wire.AppCallResult, show func(json.RawMessage) error) error {
+// showAction prints the answer of an action: the JSON, or the summary and then show.
+func (c *cli) showAction(f *appFlags, res wire.AppCallResult, show func(json.RawMessage) error) error {
 	if *f.json {
 		enc := json.NewEncoder(c.out)
 		enc.SetIndent("", "  ")
@@ -497,38 +507,18 @@ func (c *cli) showApp(f *appFlags, res wire.AppCallResult, show func(json.RawMes
 	return show(res.Data)
 }
 
-// action posts to POST /v1/actions/{id}. done is false for HTTP 404: the daemon has no such action, or it does not
-// own the actions. The call then goes to the app. The exit codes are those of appCall.
-func (d daemonClient) action(ctx context.Context, id string, r wire.ActionRequest) (res wire.AppCallResult, done bool, err error) {
-	res, err = d.postCall(ctx, "/v1/actions/"+url.PathEscape(id), r)
-	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
-		return res, false, nil
-	}
-	return res, true, err
-}
-
-// appCall posts the call to POST /v1/app-calls. No daemon, no app, a home that cannot be reached, or a daemon
-// without app calls gives exit code 3.
-func (d daemonClient) appCall(ctx context.Context, call wire.AppCall) (wire.AppCallResult, error) {
-	res, err := d.postCall(ctx, "/v1/app-calls", call)
-	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound {
-		if d.target != "" {
-			return res, &exitError{3, err}
-		}
-		return res, &exitError{3, errors.New("The daemon does not run app calls. Update it: oversire update")}
-	}
-	return res, err
-}
-
-// postCall posts one call of an app or of the daemon. No answer of the daemon or of home gives exit code 3.
-func (d daemonClient) postCall(ctx context.Context, path string, body any) (res wire.AppCallResult, err error) {
-	d.http = &http.Client{Timeout: appCallTimeout}
-	d.maxBody = appcall.MaxResultBody
-	err = d.call(ctx, http.MethodPost, path, body, &res)
+// action posts to POST /v1/actions/{id}. No daemon, a daemon that is not ready, a home that cannot be reached, or
+// an older daemon gives exit code 3.
+func (d daemonClient) action(ctx context.Context, id string, r wire.ActionRequest) (res wire.AppCallResult, err error) {
+	d.http = &http.Client{Timeout: actionTimeout}
+	d.maxBody = action.MaxCallBody
+	err = d.call(ctx, http.MethodPost, "/v1/actions/"+url.PathEscape(id), r, &res)
 	if de, ok := errors.AsType[*daemonError](err); ok {
 		switch de.Status {
 		case 0, http.StatusServiceUnavailable, http.StatusBadGateway:
 			return res, &exitError{3, err}
+		case http.StatusNotFound:
+			return res, &exitError{3, errors.New("This daemon is older than the command. Run: oversire update")}
 		}
 	}
 	return res, err
@@ -567,7 +557,7 @@ type epicRow struct {
 func (c *cli) printEpicList(data json.RawMessage) error {
 	var rows []epicRow
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -646,7 +636,7 @@ func (c *cli) printEpic(data json.RawMessage) error {
 		Done []string
 	}
 	if err := json.Unmarshal(data, &e); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if e.ShortID != "" {
 		fmt.Fprintln(c.out, "Id: "+e.ShortID)
@@ -703,7 +693,7 @@ func (c *cli) printPlan(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	for _, e := range p.Epics {
 		title := e.Title
@@ -739,25 +729,10 @@ func days(n *int) string {
 	return fmt.Sprintf("%dd", *n)
 }
 
-// conductScopeData is the answer of epic.scope: the leaf tickets of a run of an epic or of a parent item.
-// conduct start reads it.
-type conductScopeData struct {
-	Kind, Project, Epic, ShortID, Key, Item, Title string
-	Relations                                      relations
-	Leaves                                         []scopeLeaf
-	Parents                                        []struct{ Key, Title string }
-}
-
-// scopeLeaf is one leaf ticket of a run scope. Blockers are open in the scope, External is open outside it.
-type scopeLeaf struct {
-	Key, Title, State, Status, Parent string
-	Blockers, External, Unknown       []string
-}
-
 func (c *cli) printScope(data json.RawMessage) error {
-	var s conductScopeData
+	var s conduct.Scope
 	if err := json.Unmarshal(data, &s); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(s.Leaves) > 0 {
 		tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
@@ -769,7 +744,7 @@ func (c *cli) printScope(data json.RawMessage) error {
 			return err
 		}
 	}
-	if n := s.Relations.note(); n != "" {
+	if n := relations(s.Relations).note(); n != "" {
 		fmt.Fprintln(c.out, n)
 	}
 	return nil
@@ -785,7 +760,7 @@ func dash(s string) string {
 func (c *cli) printStatuses(data json.RawMessage) error {
 	var rows []struct{ ID, Name, Group, Category string }
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -801,7 +776,7 @@ func (c *cli) printStatuses(data json.RawMessage) error {
 func (c *cli) printLabels(data json.RawMessage) error {
 	var rows []struct{ ID, Name string }
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -820,7 +795,7 @@ func (c *cli) printPeople(data json.RawMessage) error {
 		Me       bool
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -924,10 +899,10 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 		read["project"] = project
 	}
 	if len(set) == 0 {
-		return c.runApp(ctx, f, "project.review", read, c.printProjectReview)
+		return c.runAction(ctx, f, "project.review", read, c.printProjectReview)
 	}
 	if project == "" {
-		res, err := c.callApp(ctx, f, "project.review", read)
+		res, err := c.callAction(ctx, f, "project.review", read)
 		if err != nil {
 			return err
 		}
@@ -938,7 +913,7 @@ func (c *cli) projectReview(ctx context.Context, args []string) error {
 		project = cur.Project
 	}
 	set["project"] = project
-	return c.runApp(ctx, f, "project.setReview", set, c.printProjectReview)
+	return c.runAction(ctx, f, "project.setReview", set, c.printProjectReview)
 }
 
 // printProjectReview prints the review setting of a project: the line of the skill, then the values.
@@ -964,7 +939,7 @@ func (c *cli) printProjectReview(data json.RawMessage) error {
 }
 
 // epicHelp is the part of the main usage text for epic.
-const epicHelp = `  oversire epic list [--project P]                     list the epics (the app on this Mac runs each epic command)
+const epicHelp = `  oversire epic list [--project P]                     list the epics (the daemon runs each epic command)
   oversire epic show <epic> [--project P]              show an epic: progress, forecast and numbered steps
   oversire epic plan --project P                       show the plan of the open epics
   oversire epic plan <epic> [--project P]              show the plan of one epic
@@ -986,6 +961,7 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
                                                        list the statuses, labels or tracker members of a project
   oversire project labels [P] --add NAME [--color #RRGGBB]  make a label in the tracker project
   oversire project refresh [P] [--project P]           load the project from the tracker again
+  oversire project plan [P] [--json]                   the plan of a project: dates, slack, links and relation reads
   oversire project review [P] [--mode auto|local|pr] [--base REPO=BRANCH]... [--merge squash|merge|rebase] [--ship-merge on|off] [--cleanup on|off]
                                                        show or set how a project reviews code
   oversire project links [P] [--add X]... [--remove X]... [--set X,Y|--none] [--root DIR|none] [--branch T|none]
@@ -993,11 +969,18 @@ const projectHelp = `  oversire project north-star --project P [--set TEXT] show
   oversire project sessions [P] [--open-in tab|workspace] [--agent A|default] [--model M|default]
                                                        show or set where the sessions of a project open, and with which agent and model
   oversire project settings [P] [--name N] [--description-file F|-] [--lead ID|none] [--default-assignee ID|none] [--patch-file F|-]
-                                                       change the name, description, lead or default assignee of the project
+                                                       show or change the name, description, lead or default assignee of the project
+  oversire project look [P] [--icon V] [--color #RRGGBB|none] [--hidden on|off] [--muted on|off]
+                                                       show or set how a project shows
+  oversire project icon P --out FILE|--set FILE|--clear
+                                                       read, upload or remove the image of a project
+  oversire project memory P [--add T|--edit ID T|--rm ID]
+                                                       list or change the facts about a project
   oversire project artifacts [P] [--to mac|claude:<name>|none]
                                                        show or set where the new artifacts of a project go
   oversire project runbooks [P] [--plan ID|default] [--ship ID|default] [--no-spec plan|hold] [--agent A|default]
                                                        show or set the Plan runbook, the Ship runbook and the rule for an item with no spec
+  oversire project ls [--json]                         list the projects with their counts of open items
   oversire project ls --available [ACCOUNT] [--json]   list the projects of the tracker accounts, and which are tracked
   oversire project track|untrack ACCOUNT/KEY           track a project, or stop
   oversire project track|untrack ACCOUNT --all         track all projects of an account, also new ones, or stop

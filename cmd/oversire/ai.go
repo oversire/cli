@@ -24,7 +24,7 @@ clis lists the agent CLIs of the home machine. Only a CLI that runs with its too
 test sends a short call to an engine. A pass turns the engine on and tells the daemon to trust the address of the AI service.
 key set reads the API key from stdin, never from the command line. A terminal gets a prompt with no echo. key rm deletes it. Both act on this machine.
 Only a person runs test, key set and key rm. An agent cannot run them.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // ai runs `oversire ai status|clis|test|key`.
 func (c *cli) ai(ctx context.Context, args []string) error {
@@ -65,7 +65,7 @@ func (c *cli) aiAction(ctx context.Context, word string, args []string) error {
 	if engine != nil && *engine != "" {
 		call["engine"] = *engine
 	}
-	return c.runApp(ctx, f, "ai."+word, call, show)
+	return c.runAction(ctx, f, "ai."+word, call, show)
 }
 
 // aiKey sets or deletes the API key on the daemon of this machine. The key never goes in the command line, a

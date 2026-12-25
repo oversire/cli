@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/wire"
 )
 
@@ -237,14 +236,6 @@ func TestExplainNotFailed(t *testing.T) {
 	}
 }
 
-func TestExplainNoApp(t *testing.T) {
-	x := explainAPI(t)
-	x.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := x.errText("9002", wire.CIExplainRequest{Repo: "o/r"}, 503); !strings.Contains(e, "not open") {
-		t.Fatal(e)
-	}
-}
-
 func TestExplainTimeout(t *testing.T) {
 	x := explainAPI(t)
 	x.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
@@ -344,5 +335,31 @@ func TestExplainActions(t *testing.T) {
 	want := "Cause: Daemon cause.\nFix: Fix it.\nConfidence: low"
 	if !slices.Equal(answers, []string{"ci.explain: " + want, "run.explain: " + want}) {
 		t.Fatal(answers)
+	}
+}
+
+// The GET gives only a saved answer. It never starts the AI job.
+func TestExplainSaved(t *testing.T) {
+	x := explainAPI(t)
+	get := func(path string) (int, string) {
+		resp, err := http.Get(x.hs.URL + "/v1/ci/runs/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for _, path := range []string{"9002/explain?repo=o/r", "9003/explain?repo=o/r"} {
+		if code, b := get(path); code != 404 || !strings.Contains(b, "no saved explanation") {
+			t.Errorf("%s: %d %s", path, code, b)
+		}
+	}
+	x.outs.put("ci-explanation:"+runURL9+"#1", "Cached cause.")
+	if code, b := get("9002/explain?repo=o/r&attempt=1"); code != 200 || !strings.Contains(b, `"Cached cause."`) || !strings.Contains(b, `"cache"`) {
+		t.Errorf("saved: %d %s", code, b)
+	}
+	if len(x.cause.called()) != 0 || len(x.calls.actions()) != 0 {
+		t.Errorf("an AI job ran")
 	}
 }

@@ -120,6 +120,47 @@ func TestIntakeShowIdNeedsProject(t *testing.T) {
 	wantArgs(t, "intake.list", map[string]any{"project": "ACME", "id": "3a9f", "detail": true}, call, got)
 }
 
+func TestIntakeAcceptAndQueue(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Accept ACME-7: Add export.", `{}`)
+	call, got, err := runItem(t, c, app, "intake", "accept", "ACME-7", "--queue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs(t, "intake.accept", map[string]any{"project": "ACME", "id": "ACME-7", "queue": true}, call, got)
+}
+
+func TestIntakeEnhanceShowAndApply(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	answerWith(app, wire.AppCallOK, "Enhance of ACME-7: ready.", `{"target":"ACME-7","state":"ready","result":{"verdict":"clear","findings":["No test."]},`+
+		`"changes":[{"id":"description","kind":"description","value":"New."},{"id":"priority","kind":"priority","value":"high","old":"low"},`+
+		`{"id":"relation:ACME-1","kind":"relation","value":"ACME-1","relation":"blockedBy"}]}`)
+	call, got, err := runItem(t, c, app, "intake", "enhance", "acme-7", "--show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs(t, "enhance.show", map[string]any{"target": "ACME-7"}, call, got)
+	const want = "Enhance of ACME-7: ready.\nVerdict: clear\n- No test.\n\ndescription:\nNew.\npriority: low -> high\nrelation:ACME-1: blockedBy ACME-1\n"
+	if out.String() != want {
+		t.Errorf("got %q", out)
+	}
+	answerWith(app, wire.AppCallOK, "OverSire wrote the changes of ACME-7.", "")
+	call, got, err = runItem(t, c, app, "intake", "apply", "7", "--project", "acme", "--skip", "priority", "--skip", "label:bug", "--queue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs(t, "enhance.apply", map[string]any{"target": "ACME-7", "skip": []any{"priority", "label:bug"}, "queue": true}, call, got)
+	call, got, _ = runItem(t, c, app, "intake", "apply", "3a9f", "--accept")
+	wantArgs(t, "enhance.apply", map[string]any{"target": "3a9f", "accept": true}, call, got)
+	for _, args := range [][]string{{"intake", "apply"}, {"intake", "apply", "7"}, {"intake", "enhance", "7", "--show"}} {
+		if err := c.dispatch(context.Background(), args); exitCode(err) != 2 {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
 func TestIntakeAcceptWithComment(t *testing.T) {
 	c, out, _ := testCLI(t, "Looks good.\n")
 	app := appDaemon(t, c)

@@ -38,10 +38,12 @@ type Verifier interface {
 type Caller struct {
 	DeviceID, Name, Kind, Machine string
 	Loopback                      bool
-	Addr                          netip.Addr // the remote address of a tailnet request; zero on loopback
+	Access                        wire.WebAccess // the level of a browser; empty for other callers
+	Addr                          netip.Addr     // the remote address of a tailnet request; zero on loopback
+	drops                         uint64         // the Drop and DropBrowsers calls before the credential check
 }
 
-// Trusted is true for loopback, and for an app or a CLI of the group. These callers skip the allow list.
+// Trusted is true for loopback, and for an app, a CLI or a browser of the group. These callers skip the allow list.
 // A daemon credential and the zero Caller (no caller, for example a hub order) are not trusted.
 func (c Caller) Trusted() bool {
 	return c.Loopback || c.DeviceID != "" && !c.IsDaemon()
@@ -53,25 +55,40 @@ func (c Caller) IsDaemon() bool { return c.Kind == string(wire.DeviceDaemon) }
 // IsCLI is true for the credential of a paired oversire CLI with no daemon on its machine.
 func (c Caller) IsCLI() bool { return c.Kind == string(wire.DeviceCLI) }
 
-// Local is true when the caller has the rights of loopback: loopback, or a paired CLI.
-// Loopback alone tells that the request comes from this machine.
-func (c Caller) Local() bool { return c.Loopback || c.IsCLI() }
+// IsWeb is true for a browser: a page on loopback, or a paired browser.
+func (c Caller) IsWeb() bool { return c.Kind == string(wire.DeviceWeb) }
 
-// CLIVia gives "cli@<machine>" for a paired CLI, else "".
-func (c Caller) CLIVia() string {
-	if c.IsCLI() {
+// ReadOnly is true for a browser with no full access.
+func (c Caller) ReadOnly() bool { return c.IsWeb() && c.Access != wire.WebFull }
+
+// Local is true when the caller has the rights of loopback: loopback, a paired CLI, or a browser with full access.
+// Loopback alone tells that the request comes from this machine.
+func (c Caller) Local() bool { return c.Loopback || c.IsCLI() || c.IsWeb() && c.Access == wire.WebFull }
+
+// Via gives "cli@<machine>" for a paired CLI, "web" for a browser on loopback and "web@<name>" for a paired
+// browser. Else it gives "".
+func (c Caller) Via() string {
+	switch {
+	case c.IsCLI():
 		return "cli@" + c.Machine
+	case c.IsWeb() && c.Loopback:
+		return "web"
+	case c.IsWeb():
+		return "web@" + c.Name
 	}
 	return ""
 }
 
+// isLocalApp is true for a client on loopback that can be the app of this Mac.
+func (c Caller) isLocalApp() bool { return c.Loopback && !c.IsWeb() }
+
 type Access int
 
 const (
-	Member       Access = iota // a credential on Tailscale
+	Member       Access = iota // a credential or a browser session on Tailscale
 	Public                     // no credential: whoami and the join routes
-	LoopbackOnly               // loopback, or a cli credential on Tailscale; 404 for other callers on Tailscale
-	HostOnly                   // real loopback only: 404 on Tailscale
+	LoopbackOnly               // loopback, a cli credential or a full browser on Tailscale; 404 for other callers
+	HostOnly                   // loopback, and the full browser routes of webrights.go; 404 for other callers
 )
 
 // Route is one entry of the route table. Pattern uses the net/http ServeMux syntax, for example "GET /v1/sessions/{id}".
@@ -79,6 +96,7 @@ type Route struct {
 	Pattern string
 	Access  Access
 	Handle  http.HandlerFunc
+	Images  bool // a write also takes a body of image/png or image/jpeg
 }
 
 // Peer is one node of `tailscale status --json`.

@@ -1,0 +1,51 @@
+{
+  "ci": {
+    "started": true,
+    "succeeded": true,
+    "failed": true,
+    "cancelled": true,
+    "other": true,
+    "problems": false
+  },
+  "sessionDone": true,
+  "items": {
+    "mention": true,
+    "comment": {
+      "any": false,
+      "mine": true
+    },
+    "status": {
+      "any": false,
+      "mine": true
+    },
+    "added": {
+      "any": true,
+      "mine": true
+    },
+    "assigned": true,
+    "closed": {
+      "any": false,
+      "mine": true
+    },
+    "otherFields": {
+      "any": false,
+      "mine": false
+    },
+    "intake": true,
+    "agentWaiting": true,
+    "agentDone": true
+  },
+  "sound": {
+    "asks": false,
+    "fails": false,
+    "ready": false
+  },
+  "quiet": {
+    "from": "22:00",
+    "to": "07:00"
+  },
+  "unreadDot": true,
+  "mutedMachines": [
+    "mini"
+  ]
+}

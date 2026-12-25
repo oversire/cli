@@ -2,10 +2,13 @@ package ci
 
 import (
 	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/membercall"
+	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -87,13 +90,15 @@ func TestStatusFreshOnce(t *testing.T) {
 	a.getJSON("/v1/ci/status?repo=o/r&ref=main&fresh=1", 200, &roll)
 }
 
-func TestStatusFreshAppClosedFreesTheWindow(t *testing.T) {
+func TestStatusFreshFailureFreesTheWindow(t *testing.T) {
 	a := seeded(t)
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 503); e != "The OverSire app on mba is not open." {
+	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil
+	}
+	if e := a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 502); e != "GitHub said no." {
 		t.Fatal(e)
 	}
-	a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 503)
+	a.errText("/v1/ci/status?repo=o/r&ref=main&fresh=1", 502)
 }
 
 func TestRunsLimit(t *testing.T) {
@@ -170,14 +175,6 @@ func jobsBody(run string, attempt int, jobs ...wire.CIJob) wire.CIJobsDoc {
 		Jobs: jobs, Failures: []wire.CIFailureView{}, FetchedAt: t0}
 }
 
-func TestRunMissAppClosed(t *testing.T) {
-	a := seeded(t)
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := a.errText("/v1/ci/runs/9001?repo=o/r", 503); e != "The OverSire app on mba is not open." {
-		t.Fatal(e)
-	}
-}
-
 func TestAppResultErrors(t *testing.T) {
 	a := seeded(t)
 	for _, c := range []struct {
@@ -188,7 +185,6 @@ func TestAppResultErrors(t *testing.T) {
 	}{
 		{wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub said no."}, nil, 502, "GitHub said no."},
 		{wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Not tracked."}, nil, 422, "Not tracked."},
-		{wire.AppCallResult{}, membercall.ErrBusy, 429, "mba is busy. Try again."},
 		{wire.AppCallResult{Status: wire.AppCallOK, Data: []byte(`[1]`)}, nil, 502, "The OverSire app sent no jobs for run 9001."},
 	} {
 		c := c
@@ -269,4 +265,45 @@ func TestLimiterWindow(t *testing.T) {
 	if len(l.last) != 2 {
 		t.Fatalf("old keys: %v", l.last)
 	}
+}
+
+func TestRunsOfAllRepos(t *testing.T) {
+	a := newAPI(t)
+	old, late := run("1", "test", "completed", "failure", sha1, "main"), run("2", "lint", "completed", "success", sha1, "main")
+	late.UpdatedAt, late.DisplayTitle, late.Number = ts(time.Minute), "Fix the lint", 7
+	a.put(state("o/r", "o/s"), runsDoc("o/r", old), runsDoc("o/s", late), jobsDoc("o/r", "1", 1, true))
+	oplog, err := store.Open(filepath.Join(t.TempDir(), "store.db"), a.clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = oplog.Close() })
+	ignored := store.NewCollection[wire.IgnoredFailure](oplog, wire.CollectionIgnored, func() string { return "mbp" })
+	if err := ignored.Put(old.URL+"#1", wire.IgnoredFailure{ID: old.URL + "#1", At: t0}); err != nil {
+		t.Fatal(err)
+	}
+	outs := &fakeOutputs{}
+	outs.put("ci-flaky:o/r|test", "")
+	a.x.Mark = NewOps(OpsOptions{Index: a.x, Ignored: ignored, Outputs: outs,
+		ItemOf: func(_ string, r wire.CIRun) string { return "APP-" + r.ID }}).Mark
+
+	var page wire.CIRunsPage
+	a.getJSON("/v1/ci/runs", 200, &page)
+	var got []string
+	for _, v := range page.Runs {
+		got = append(got, fmt.Sprintf("%s %s %d %q %s %t %t", v.Repo, v.ID, v.Number, v.Title, v.Item, v.Ignored, v.Flaky))
+	}
+	want := []string{`o/s 2 7 "Fix the lint" APP-2 false false`, `o/r 1 1 "" APP-1 true true`}
+	if !slices.Equal(got, want) || page.Repo != "" || page.AsOf.IsZero() {
+		t.Fatalf("got %v, repo %q", got, page.Repo)
+	}
+	var one wire.CIRunAnswer
+	a.getJSON("/v1/ci/runs/1?repo=o/r", 200, &one)
+	if v := one.Run; v.Item != "APP-1" || !v.Ignored || !v.Flaky || v.Repo != "o/r" {
+		t.Fatalf("one %+v", v)
+	}
+	a.getJSON("/v1/ci/runs?limit=1", 200, &page)
+	if len(page.Runs) != 1 || page.Runs[0].ID != "2" {
+		t.Fatalf("limit %+v", page.Runs)
+	}
+	a.getJSON("/v1/ci/runs?pr=3", 400, nil)
 }

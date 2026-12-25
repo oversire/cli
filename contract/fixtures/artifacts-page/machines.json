@@ -1,0 +1,72 @@
+{
+  "artifacts": [
+    {
+      "name": "ui-preview",
+      "machine": "mbp",
+      "kind": "html",
+      "tier": "A",
+      "uses": [
+        "trebi.use"
+      ],
+      "latest": 3,
+      "target": "mac",
+      "copy": {
+        "target": "mac",
+        "state": "published",
+        "version": 3,
+        "url": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+        "at": "2026-12-17T12:00:00Z"
+      },
+      "local": "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+      "path": "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3",
+      "comments": 2,
+      "updatedAt": "2026-12-17T12:00:00Z",
+      "id": "ui-preview-7k2q",
+      "tickets": [
+        "ACME-142"
+      ],
+      "project": "ACME",
+      "title": "UI preview"
+    },
+    {
+      "name": "flow",
+      "machine": "mini",
+      "kind": "react",
+      "tier": "C",
+      "uses": [
+        "claude.use"
+      ],
+      "latest": 1,
+      "target": "claude:btd",
+      "copy": {
+        "target": "claude:btd",
+        "state": "waiting",
+        "version": 1,
+        "reason": "The account answers when it is back.",
+        "at": "2026-12-17T12:05:00Z"
+      },
+      "local": "http://mini.tail1234.ts.net:7690/artifacts/89abcdef0123456789abcdef01234567",
+      "path": "/Users/fritz/.local/share/oversire/artifacts/store/flow-9x3m/1",
+      "comments": 0,
+      "updatedAt": "2026-12-17T12:05:00Z",
+      "id": "flow-9x3m",
+      "tickets": [
+        "ACME-142"
+      ],
+      "project": "ACME",
+      "title": "Flow"
+    }
+  ],
+  "machines": [
+    {
+      "machine": "mbp"
+    },
+    {
+      "machine": "mini"
+    },
+    {
+      "machine": "top",
+      "error": "top does not answer."
+    }
+  ]
+}

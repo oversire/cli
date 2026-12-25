@@ -27,15 +27,20 @@ import (
 // fakeApp takes the ticket links of the service in a test. fail is the number of calls that fail.
 type fakeApp struct {
 	mu    sync.Mutex
-	calls []wire.AppCall
+	calls []ticketCall
 	fail  int
+}
+
+type ticketCall struct {
+	Args  json.RawMessage
+	Agent string
 }
 
 func (a *fakeApp) link(_ context.Context, agent, key, url, title string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	args, err := json.Marshal(map[string]string{"key": key, "url": url, "title": title})
-	a.calls = append(a.calls, wire.AppCall{Action: "item.link", Args: args, Agent: agent})
+	a.calls = append(a.calls, ticketCall{Args: args, Agent: agent})
 	if a.fail > 0 {
 		a.fail--
 		return errors.New("the tracker does not answer")
@@ -43,16 +48,10 @@ func (a *fakeApp) link(_ context.Context, agent, key, url, title string) error {
 	return err
 }
 
-func (a *fakeApp) links() []wire.AppCall {
+func (a *fakeApp) links() []ticketCall {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var out []wire.AppCall
-	for _, c := range a.calls {
-		if c.Action == "item.link" {
-			out = append(out, c)
-		}
-	}
-	return out
+	return slices.Clone(a.calls)
 }
 
 // fakeEvents is the event writer of the daemon in a test.

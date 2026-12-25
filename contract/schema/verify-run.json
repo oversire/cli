@@ -73,6 +73,36 @@
       ],
       "additionalProperties": false
     },
+    "VerifySpan": {
+      "description": "One part of a run that its output names: a package, a file or a suite. The daemon makes it from the lines of the log.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "passed",
+            "cached",
+            "failed",
+            "skipped"
+          ]
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Date"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "additionalProperties": false
+    },
     "VerifyRun": {
       "description": "One run of a test command on a machine, a record of the ledger on the group home. command is on home and loopback answers only. An answer to another member drops it. The event rows carry no command line and no output.",
       "type": "object",
@@ -217,6 +247,23 @@
         "stall": {
           "description": "Only while state is running. A reader ignores it for another state.",
           "$ref": "#/$defs/VerifyStall"
+        },
+        "spans": {
+          "description": "The parts of the run. Only an answer for one run has them: lists and frames do not.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifySpan"
+          },
+          "maxItems": 500
+        },
+        "usualMs": {
+          "description": "The median of the last passes of the same command, when it has 3 or more.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "fromDir": {
+          "description": "The folder of the request, when the run ran on another machine.",
+          "type": "string"
         }
       },
       "required": [
@@ -334,6 +381,13 @@
         },
         "done": {
           "type": "boolean"
+        },
+        "spans": {
+          "description": "The parts that changed after the offset of the request. A read from 0 or from the end has all.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifySpan"
+          }
         }
       },
       "required": [
@@ -836,6 +890,55 @@
         "type",
         "run"
       ],
+      "additionalProperties": false
+    },
+    "VerifyMachines": {
+      "description": "The answer of GET /v1/verify/machines: this machine and each member of the group.",
+      "type": "object",
+      "properties": {
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerifyMachine"
+          }
+        }
+      },
+      "required": [
+        "machines"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyMachine": {
+      "description": "One machine and its load. A machine that does not answer is offline and has no load.",
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "load": {
+          "$ref": "#/$defs/VerifyLoad"
+        }
+      },
+      "required": [
+        "machine",
+        "online"
+      ],
+      "additionalProperties": false
+    },
+    "VerifyAgain": {
+      "description": "The body of POST /v1/verify/runs/{id}/again. It gives no command and no folder: the daemon takes them from its record.",
+      "type": "object",
+      "properties": {
+        "fresh": {
+          "type": "boolean"
+        },
+        "full": {
+          "type": "boolean"
+        }
+      },
       "additionalProperties": false
     },
     "UnitState": {

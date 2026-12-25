@@ -1,0 +1,82 @@
+{
+  "at": "2026-12-24T10:00:00Z",
+  "tabs": [
+    {
+      "id": "runs",
+      "title": "Runs",
+      "sections": [
+        {
+          "title": "Stuck",
+          "count": 1,
+          "empty": "",
+          "rows": [
+            {
+              "id": "stuck:123",
+              "tone": "warn",
+              "title": "ci #41",
+              "detail": "oversire/cli · main · queued 22 min",
+              "chip": "Stuck",
+              "route": "run/oversire/cli/123",
+              "buttons": [
+                {
+                  "id": "cancel",
+                  "label": "Cancel run",
+                  "call": {
+                    "method": "POST",
+                    "path": "/v1/notices/stuck:123/press",
+                    "body": {
+                      "button": "cancel"
+                    }
+                  },
+                  "destructive": true
+                }
+              ]
+            },
+            {
+              "id": "run:124",
+              "tone": "run",
+              "title": "ci #42",
+              "route": "run/oversire/cli/124",
+              "since": "2026-12-24T09:59:00Z",
+              "expected": 300,
+              "note": "A note."
+            }
+          ],
+          "more": {
+            "label": "All runs",
+            "route": "runs"
+          }
+        }
+      ]
+    },
+    {
+      "id": "limits",
+      "title": "Limits ◆",
+      "sections": [
+        {
+          "title": "",
+          "count": 1,
+          "empty": "No agent account yet.",
+          "rows": [
+            {
+              "id": "limit:claude:main",
+              "tone": "warn",
+              "title": "Claude main",
+              "detail": "mbp",
+              "route": "settings/accounts",
+              "bars": [
+                {
+                  "label": "5 h",
+                  "percent": 82,
+                  "mark": 60,
+                  "level": "warn",
+                  "text": "resets 14:00"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

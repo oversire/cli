@@ -1,0 +1,25 @@
+{
+  "id": "daemon:mbp:wait:s-4f1c:1792661600000",
+  "machine": "mbp",
+  "session": "s-4f1c",
+  "harness": "claude",
+  "key": null,
+  "state": "open",
+  "via": "permission",
+  "answerable": true,
+  "askedAt": "2026-10-22T09:33:20Z",
+  "expiresAt": "2026-10-22T09:43:20Z",
+  "keepGoing": { "state": "held" },
+  "items": [
+    {
+      "id": "allow",
+      "text": "rm -rf dist",
+      "kind": "approve",
+      "options": ["Allow", "Deny"],
+      "allowsOther": false,
+      "header": "Bash",
+      "why": "The command deletes files.",
+      "details": ["Run the command.", ""]
+    }
+  ]
+}

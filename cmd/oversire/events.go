@@ -18,7 +18,9 @@ import (
 
 const eventsUsage = `usage:
   oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
+  oversire events ls --newest [--before N] [--kinds a,b] [--project P] [--since T] [--limit N] [--json]
 The list has the rows of the events table, oldest first. Without --item it has the rows of all items.
+--newest gives the newest rows first. --before N keeps the rows older than the row N, for the next page.
 --tree adds the rows of the sub-items of KEY. --kinds is a comma list; git.* takes a domain.
 --project P keeps the rows of one project, with no regard to case. --since T keeps the rows from the RFC 3339 time T.
 The two need the list of all items: they do not go with --item.
@@ -29,6 +31,7 @@ Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon.
 func init() {
 	addFamily(family{name: "events", order: 315, run: (*cli).events, usage: `  oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]
                                                        list the rows of the events table
+  oversire events ls --newest [--before N]             list the newest rows first
 `})
 }
 
@@ -56,6 +59,8 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	since := fs.String("since", "", "the rows from an RFC 3339 time")
 	after := fs.Int64("after", 0, "seq of the last row that you have")
 	limit := fs.Int("limit", 0, "most rows")
+	newest := fs.Bool("newest", false, "newest rows first")
+	before := fs.Int64("before", 0, "seq of the oldest row that you have, with --newest")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := workerParse(fs, args[1:])
 	if err != nil {
@@ -69,8 +74,10 @@ func (c *cli) events(ctx context.Context, args []string) error {
 		return eventsUsageErr(errors.New("--tree needs --item"))
 	case (*project != "" || *since != "") && *item != "":
 		return eventsUsageErr(errors.New("--project and --since do not go with --item"))
-	case *after < 0:
-		return eventsUsageErr(errors.New("--after must be 0 or more"))
+	case *after < 0 || *before < 0:
+		return eventsUsageErr(errors.New("--after and --before must be 0 or more"))
+	case *newest && (*item != "" || *after > 0), !*newest && *before > 0:
+		return eventsUsageErr(errors.New("--newest does not go with --item or --after, and --before needs --newest"))
 	case *limit < 0 || *limit > 1000:
 		return eventsUsageErr(errors.New("--limit must be 1 to 1000"))
 	}
@@ -101,6 +108,12 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	if *after > 0 {
 		q.Set("after", strconv.FormatInt(*after, 10))
 	}
+	if *newest {
+		q.Set("newest", "1")
+	}
+	if *before > 0 {
+		q.Set("before", strconv.FormatInt(*before, 10))
+	}
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
 	}
@@ -121,11 +134,11 @@ func (c *cli) events(ctx context.Context, args []string) error {
 	if *asJSON {
 		return c.ciJSON(page)
 	}
-	c.printEvents(page)
+	c.printEvents(page, *newest)
 	return nil
 }
 
-func (c *cli) printEvents(p wire.EventPage) {
+func (c *cli) printEvents(p wire.EventPage, newest bool) {
 	fmt.Fprintf(c.out, "%d rows, head %d\n", len(p.Events), p.Head)
 	if len(p.Events) > 0 {
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
@@ -140,6 +153,10 @@ func (c *cli) printEvents(p wire.EventPage) {
 		tw.Flush()
 	}
 	if p.More {
-		fmt.Fprintf(c.out, "More rows exist. Use --after %d.\n", p.Next)
+		next := "--after"
+		if newest {
+			next = "--before"
+		}
+		fmt.Fprintf(c.out, "More rows exist. Use %s %d.\n", next, p.Next)
 	}
 }

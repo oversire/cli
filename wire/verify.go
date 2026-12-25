@@ -110,6 +110,44 @@ type VerifyRun struct {
 	Selection   *VerifySelection  `json:"selection,omitempty"`
 	EnvFault    string            `json:"envFault,omitempty"` // set by the machine that gave a placed run back to its requester
 	Stall       *VerifyStall      `json:"stall,omitempty"`    // only while the state is running
+	Spans       []VerifySpan      `json:"spans,omitempty"`    // not in lists and frames
+	UsualMs     int64             `json:"usualMs,omitempty"`  // the median of the last passes of the same command
+	FromDir     string            `json:"fromDir,omitempty"`  // the folder of the request, when another machine ran it
+}
+
+// VerifySpan is one part of a run that its output names: a package, a file or a suite.
+type VerifySpan struct {
+	Name       string     `json:"name"`
+	State      string     `json:"state"` // SpanRunning, SpanPassed, SpanCached, SpanFailed or SpanSkipped
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	DurationMs int64      `json:"durationMs,omitempty"`
+}
+
+// The states of a VerifySpan.
+const (
+	SpanRunning = "running"
+	SpanPassed  = "passed"
+	SpanCached  = "cached"
+	SpanFailed  = "failed"
+	SpanSkipped = "skipped"
+)
+
+// VerifyMachines is the answer of GET /v1/verify/machines.
+type VerifyMachines struct {
+	Machines []VerifyMachine `json:"machines"`
+}
+
+// VerifyMachine is one machine and its load. A machine that does not answer has no load.
+type VerifyMachine struct {
+	Machine string      `json:"machine"`
+	Online  bool        `json:"online"`
+	Load    *VerifyLoad `json:"load,omitempty"`
+}
+
+// VerifyAgain is the body of POST /v1/verify/runs/{id}/again.
+type VerifyAgain struct {
+	Fresh bool `json:"fresh,omitempty"`
+	Full  bool `json:"full,omitempty"`
 }
 
 // VerifyStall marks a running run with no output and no CPU time for a time. The machine that runs the command sets it.
@@ -170,10 +208,11 @@ type VerifyRunsPage struct {
 
 // VerifyLog is the log of a run from a byte offset.
 type VerifyLog struct {
-	Run  string `json:"run"`
-	Data string `json:"data"`
-	Next int64  `json:"next"`
-	Done bool   `json:"done"`
+	Run   string       `json:"run"`
+	Data  string       `json:"data"`
+	Next  int64        `json:"next"`
+	Done  bool         `json:"done"`
+	Spans []VerifySpan `json:"spans,omitempty"` // the parts that changed after the offset of the request
 }
 
 type VerifyLoad struct {

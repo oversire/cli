@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/appcall"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -61,7 +61,7 @@ func (e NoEngine) Error() string { return string(e) }
 func (e AIFailed) Error() string { return string(e) }
 
 // Explainer gives the cause of a failed run. It reads the shared cache first. On a miss, the daemon runs the AI
-// job, or it asks the source app when the app has the automatic work.
+// job. When it does not own the automatic work, the ci.explain call tells what to do.
 type Explainer struct {
 	app
 	runs    RunFinder
@@ -79,9 +79,37 @@ func NewExplainer(runs RunFinder, outputs OutputReader, calls Caller, cause Caus
 		flights: map[string]*explainFlight{}}
 }
 
-// Routes gives POST /v1/ci/runs/{id}/explain. A member daemon sends the request to home.
+// Routes gives the explain routes. A member daemon sends each request to home.
 func (e *Explainer) Routes(fwd *Forward) []server.Route {
-	return []server.Route{{Pattern: "POST /v1/ci/runs/{id}/explain", Access: server.Member, Handle: fwd.Wrap(e.handle)}}
+	return []server.Route{
+		{Pattern: "GET /v1/ci/runs/{id}/explain", Access: server.Member, Handle: fwd.Wrap(e.saved)},
+		{Pattern: "POST /v1/ci/runs/{id}/explain", Access: server.Member, Handle: fwd.Wrap(e.handle)},
+	}
+}
+
+// saved gives the explanation that the home store has. It starts no AI job.
+func (e *Explainer) saved(w http.ResponseWriter, r *http.Request) {
+	q := query{r.URL.Query()}
+	att, err := q.intIn("attempt", 0, 1, math.MaxInt32)
+	if err != nil {
+		e.fail(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	run, req, err := e.failedRun(id, wire.CIExplainRequest{Repo: q.Get("repo"), Attempt: att, Job: q.Get("job")})
+	var res wire.CIExplanation
+	var ok bool
+	if err == nil {
+		res, ok, err = savedExplanation(e.outputs, run.URL, run.ID, req)
+	}
+	switch {
+	case errors.Is(err, ErrNotFailed), err == nil && !ok:
+		server.WriteError(w, http.StatusNotFound, "Run "+id+" has no saved explanation.")
+	case err != nil:
+		e.fail(w, err)
+	default:
+		server.WriteJSON(w, http.StatusOK, res)
+	}
 }
 
 func (e *Explainer) handle(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +117,7 @@ func (e *Explainer) handle(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, explainBody, "", &req) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), appcall.Wait)
+	ctx, cancel := context.WithTimeout(r.Context(), action.Wait)
 	defer cancel()
 	res, err := e.Explain(ctx, r.PathValue("id"), req)
 	if err != nil {
@@ -117,30 +145,41 @@ func (e *Explainer) fail(w http.ResponseWriter, err error) {
 
 // Explain gives the explanation of a run attempt. Without `force`, a saved explanation is enough.
 func (e *Explainer) Explain(ctx context.Context, runID string, req wire.CIExplainRequest) (wire.CIExplanation, error) {
-	repo, err := checkRepo(req.Repo)
+	run, req, err := e.failedRun(runID, req)
 	if err != nil {
 		return wire.CIExplanation{}, err
+	}
+	return e.once(ctx, run, req, false)
+}
+
+// failedRun finds the failed attempt of the request. It gives the run of the attempt, and the request with the repo
+// name and the attempt number.
+func (e *Explainer) failedRun(runID string, req wire.CIExplainRequest) (wire.CIRun, wire.CIExplainRequest, error) {
+	none := wire.CIRun{}
+	repo, err := checkRepo(req.Repo)
+	if err != nil {
+		return none, req, err
 	}
 	st, err := e.runs.Repo(repo)
 	if err != nil {
-		return wire.CIExplanation{}, err
+		return none, req, err
 	}
 	ans, err := e.runs.RunAnswer(st.Repo, runID, req.Attempt)
 	if err != nil {
-		return wire.CIExplanation{}, err
+		return none, req, err
 	}
 	a := ans.Run
 	if a.Status != "completed" || a.Conclusion != "failure" {
-		return wire.CIExplanation{}, textError{ErrNotFailed, "Run " + runID + " did not fail."}
+		return none, req, textError{ErrNotFailed, "Run " + runID + " did not fail."}
 	}
 	run, _, err := e.runs.Stored(st.Repo, runID)
 	if err != nil {
-		return wire.CIExplanation{}, err
+		return none, req, err
 	}
 	// The stored run is the newest attempt. The request can name an older one.
 	run.ID, run.Attempt, run.Status, run.Conclusion, run.URL = runID, a.Attempt, a.Status, a.Conclusion, a.URL
 	req.Repo, req.Attempt = st.Repo, a.Attempt
-	return e.once(ctx, run, req, false)
+	return run, req, nil
 }
 
 // Auto explains a failed run that no person asked about. It shares the call and the cache with the requests.
@@ -231,7 +270,7 @@ func (e *Explainer) askApp(ctx context.Context, runID string, req wire.CIExplain
 
 // Actions gives the explain operations for the table of the daemon. run.explain is the old id of ci.explain.
 func (e *Explainer) Actions() []action.Spec {
-	spec := action.Spec{ID: "ci.explain", Title: "Explain failure", Kind: action.Read, Command: "ci explain", Run: e.explainAction,
+	spec := action.Spec{ID: "ci.explain", Title: "Explain failure", Kind: action.Change, Command: "ci explain", Run: e.explainAction,
 		Help: "Explains a failed run: cause, fix and confidence. It uses the AI engine of the user.",
 		Args: []action.Arg{
 			{Name: "repo", Type: action.String, Required: true, Help: "owner/name."},

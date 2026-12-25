@@ -332,7 +332,7 @@ func TestIgnoredFilesLogLine(t *testing.T) {
 	r := newTargetRig(t)
 	r.sendWith(t, "vr_il", ignoredTar(t, map[string]string{"go.work": "use .\n"}), "true")
 	r.finish(t, "vr_il")
-	lg, err := r.n.b.ReadLog(context.Background(), "vr_il", 0, time.Second)
+	lg, err := r.n.b.ReadLog(context.Background(), "vr_il", 0, 0, time.Second)
 	if err != nil || !strings.Contains(lg.Data, "oversire: the ignored files go.work came with the run.\n") {
 		t.Fatalf("%v %q", err, lg.Data)
 	}
@@ -361,14 +361,14 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 	if h.Run.Machine != "mbp" {
 		t.Fatalf("placed on %q: %s", h.Run.Machine, h.Run.Reason)
 	}
-	r, err := member.b.Wait(ctx, h.Run.ID, 30*time.Second)
+	r, err := waitEnd(ctx, member.b, h.Run.ID, 30*time.Second)
 	if err != nil || r.State != wire.VerifyPassed || r.Machine != "mbp" {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if !strings.HasSuffix(filepath.ToSlash(r.Dir), "slots/o/app/w1/app") {
 		t.Fatalf("dir %s", r.Dir)
 	}
-	log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 5*time.Second)
+	log, err := member.b.ReadLog(ctx, h.Run.ID, 0, 0, 5*time.Second)
 	if err != nil || !strings.Contains(log.Data, "ignored-ok") || !strings.Contains(log.Data, "the ignored files go.work came with the run.") {
 		t.Fatalf("%v %+v", err, log)
 	}
@@ -378,7 +378,7 @@ func TestEndToEndIgnoredGoWork(t *testing.T) {
 	if h2.Run.ID == h.Run.ID || h2.Run.Machine != "mbp" {
 		t.Fatalf("%+v", h2.Run)
 	}
-	r2, err := member.b.Wait(ctx, h2.Run.ID, 30*time.Second)
+	r2, err := waitEnd(ctx, member.b, h2.Run.ID, 30*time.Second)
 	if err != nil || r2.State != wire.VerifyPassed || !strings.HasSuffix(filepath.ToSlash(r2.Dir), "slots/o/app/1") {
 		t.Fatalf("%v %+v", err, r2)
 	}

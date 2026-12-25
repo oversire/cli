@@ -5,14 +5,13 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/wire"
 )
 
-const fence = "oversire-result"
-
 // parseResult reads the last oversire-result block of a message, else the last JSON object with proposals.
 func parseResult(text string) (wire.GroomResult, bool) {
-	if block, ok := lastBlock(text); ok {
+	if block, ok := enhance.ResultBlock(text); ok {
 		return decodeResult(block)
 	}
 	end := strings.LastIndex(text, `"proposals"`)
@@ -25,29 +24,6 @@ func parseResult(text string) (wire.GroomResult, bool) {
 		}
 	}
 	return wire.GroomResult{}, false
-}
-
-// lastBlock gives the body of the last closed oversire-result block.
-func lastBlock(text string) (last string, found bool) {
-	var ticks string
-	var body []string
-	ours := false
-	for _, l := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(l)
-		switch {
-		case ticks != "" && strings.HasPrefix(t, ticks) && strings.Trim(t, "`") == "":
-			if ours {
-				last, found = strings.Join(body, "\n"), true
-			}
-			ticks = ""
-		case ticks != "":
-			body = append(body, l)
-		case strings.HasPrefix(t, "```"):
-			rest := strings.TrimLeft(t, "`")
-			ticks, body, ours = t[:len(t)-len(rest)], nil, strings.TrimSpace(rest) == fence
-		}
-	}
-	return last, found
 }
 
 // decodeResult reads the object at the start of text. An agent can leave out a field: a line with no kind drops,

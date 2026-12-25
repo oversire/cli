@@ -1,0 +1,12 @@
+{
+  "ACME": {
+    "mark": "image",
+    "color": "#0072B2",
+    "hidden": true,
+    "muted": true,
+    "rev": "d7k2-1a4"
+  },
+  "SLING": {
+    "mark": "letter"
+  }
+}

@@ -3,6 +3,7 @@ package review_test
 import (
 	"context"
 	"encoding/base64"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,12 @@ type landRig struct {
 func serveReviews(t *testing.T, e *review.Engine, caller server.Caller, wrap func(http.Handler) http.Handler) (host string) {
 	t.Helper()
 	mux := http.NewServeMux()
-	for _, route := range review.NewRoutes(e, func() string { return "mbp" }).Routes() {
+	views := group.NewStore(filepath.Join(t.TempDir(), "group.json"), &secrets{}, time.Now, nil)
+	views.Log = slog.New(slog.DiscardHandler)
+	if err := views.EnsureCreated(wire.GroupMember{Machine: "mbp"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range review.NewRoutes(e, review.RouteDeps{Machines: views}).Routes() {
 		mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 			route.Handle(w, req.WithContext(server.WithCaller(req.Context(), caller)))
 		})

@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/snap.json",
+  "title": "OverSire screenshot baskets",
+  "description": "The screenshot baskets of the home daemon (OVERSIRE-1324). A client uploads a PNG or a JPEG with POST /v1/snaps/shots?basket=&project=&app=&title=&kind= (the body is the image; 413 too large, 415 wrong type, 507 the store is full) and gets SnapAdded. GET /v1/snaps gives SnapList, GET /v1/snaps/{id} gives SnapBasket with the ticket text, GET /v1/snaps/{id}/shots/{shot}/image[?rendered=1] gives the PNG, PUT /v1/snaps/{id} takes SnapSet (409 for an old revision), DELETE removes the basket, and POST /v1/snaps/{id}/send takes SnapSend and gives SnapSendResult. Images never leave the home, except by a send.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "SnapKind": {
+      "description": "How a screenshot came in: a window, an area of the screen, or a pasted or chosen file.",
+      "enum": ["window", "area", "paste"]
+    },
+    "SnapState": {
+      "description": "A partial basket has an item and misses some of its files. A second send uploads them.",
+      "enum": ["open", "partial", "sent"]
+    },
+    "SnapTarget": {
+      "description": "intake makes an intake item, agent also starts a session on it, item adds to an item, session types into a session of the home.",
+      "enum": ["intake", "agent", "item", "session"]
+    },
+    "SnapReason": {
+      "description": "Why a basket has its project: the window named it, it was the last used one, or a person picked it.",
+      "enum": ["window", "last", "picked"]
+    },
+    "SnapRect": {
+      "description": "An area of a picture in pixels, from the top-left corner.",
+      "type": "object",
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "w": { "type": "integer", "minimum": 0 },
+        "h": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["x", "y", "w", "h"],
+      "additionalProperties": false
+    },
+    "SnapMark": {
+      "description": "A numbered box on a screenshot.",
+      "type": "object",
+      "properties": {
+        "rect": { "$ref": "#/$defs/SnapRect" },
+        "note": { "type": "string" }
+      },
+      "required": ["rect"],
+      "additionalProperties": false
+    },
+    "SnapShot": {
+      "description": "One screenshot. crop and the marks are in pixels of the whole picture. app and title are data of the window only. guess is the project that the window names.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/$defs/SnapKind" },
+        "app": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 200 },
+        "guess": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "crop": { "$ref": "#/$defs/SnapRect" },
+        "note": { "type": "string" },
+        "marks": { "type": "array", "items": { "$ref": "#/$defs/SnapMark" } },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "width", "height", "marks", "addedAt"],
+      "additionalProperties": false
+    },
+    "SnapBasket": {
+      "description": "The screenshots of one request. to, key, url and session tell where the basket went. missing are the files that did not upload. title and text are the ticket of the basket, in the answer of one basket only.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "project": { "type": "string" },
+        "why": { "$ref": "#/$defs/SnapReason" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "state": { "$ref": "#/$defs/SnapState" },
+        "to": { "$ref": "#/$defs/SnapTarget" },
+        "key": { "type": "string" },
+        "url": { "type": "string" },
+        "session": { "type": "string" },
+        "missing": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "sentAt": { "type": "string", "format": "date-time" },
+        "shots": { "type": "array", "items": { "$ref": "#/$defs/SnapShot" } },
+        "title": { "type": "string" },
+        "text": { "type": "string" }
+      },
+      "required": ["id", "project", "revision", "state", "createdAt", "shots"],
+      "additionalProperties": false
+    },
+    "SnapList": {
+      "description": "The answer of GET /v1/snaps: the newest basket first.",
+      "type": "object",
+      "properties": {
+        "baskets": { "type": "array", "items": { "$ref": "#/$defs/SnapBasket" } }
+      },
+      "required": ["baskets"],
+      "additionalProperties": false
+    },
+    "SnapAdded": {
+      "description": "The answer of an upload (201). The client then opens the page snap/<basket>.",
+      "type": "object",
+      "properties": {
+        "basket": { "type": "string", "minLength": 1 },
+        "shot": { "type": "string", "minLength": 1 }
+      },
+      "required": ["basket", "shot"],
+      "additionalProperties": false
+    },
+    "SnapShotEdit": {
+      "description": "The editable part of a screenshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" },
+        "crop": { "$ref": "#/$defs/SnapRect" },
+        "marks": { "type": "array", "items": { "$ref": "#/$defs/SnapMark" } }
+      },
+      "required": ["id", "marks"],
+      "additionalProperties": false
+    },
+    "SnapSet": {
+      "description": "The body of PUT /v1/snaps/{id}. shots gives the order: a screenshot that is not in it is removed. A crop cuts the marks.",
+      "type": "object",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "project": { "type": "string" },
+        "shots": { "type": "array", "items": { "$ref": "#/$defs/SnapShotEdit" } }
+      },
+      "required": ["revision", "project", "shots"],
+      "additionalProperties": false
+    },
+    "SnapSend": {
+      "description": "The body of POST /v1/snaps/{id}/send. With no to, the daemon uses the send mode of the settings. key is for item, session is for session.",
+      "type": "object",
+      "properties": {
+        "to": { "$ref": "#/$defs/SnapTarget" },
+        "key": { "type": "string" },
+        "session": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "SnapSendResult": {
+      "description": "The answer of a send.",
+      "type": "object",
+      "properties": {
+        "summary": { "type": "string" },
+        "basket": { "$ref": "#/$defs/SnapBasket" }
+      },
+      "required": ["summary", "basket"],
+      "additionalProperties": false
+    }
+  }
+}

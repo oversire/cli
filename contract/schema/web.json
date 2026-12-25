@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/web.json",
+  "title": "OverSire browser access",
+  "description": "Paired browsers (OVERSIRE-1193). A browser pairs one time with a 6-digit code. The home keeps one session for each browser. The browser holds its token in an HttpOnly cookie. No type of this file holds a session token.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "WebAccess": {
+      "description": "answer: read all pages, answer questions and permission prompts. full: all, but not the setup of machines and tokens.",
+      "enum": ["answer", "full"]
+    },
+    "WebSession": {
+      "description": "What this browser is: the answer of GET /v1/web/session and of POST /v1/web/pair.",
+      "type": "object",
+      "properties": {
+        "machine": { "description": "The machine of the daemon that answers.", "$ref": "daemon.json#/$defs/MachineName" },
+        "home": { "$ref": "daemon.json#/$defs/MachineName" },
+        "homeUrl": { "description": "The address of the web app on the home. Absent: this machine is the home.", "type": "string" },
+        "local": { "description": "The browser is on the machine of the daemon. It needs no pairing.", "type": "boolean" },
+        "access": { "$ref": "#/$defs/WebAccess" },
+        "deviceId": { "description": "Absent for a local browser.", "type": "string" },
+        "name": { "description": "Absent for a local browser.", "type": "string" },
+        "https": { "description": "The HTTPS address of the web app on this machine. Absent: HTTPS is off.", "type": "string" }
+      },
+      "required": ["machine", "home", "local", "access"],
+      "additionalProperties": false
+    },
+    "WebPair": {
+      "description": "The body of POST /v1/web/pair.",
+      "type": "object",
+      "properties": {
+        "code": { "description": "The 6 digits.", "type": "string" },
+        "access": { "$ref": "#/$defs/WebAccess" }
+      },
+      "required": ["code", "access"],
+      "additionalProperties": false
+    },
+    "WebCode": {
+      "description": "A pairing code of POST /v1/web/codes. It works one time. A new code replaces it.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "url": { "description": "The page that takes the code.", "type": "string" },
+        "expiresAt": { "$ref": "daemon.json#/$defs/Date" }
+      },
+      "required": ["code", "url", "expiresAt"],
+      "additionalProperties": false
+    },
+    "WebDevice": {
+      "description": "One paired browser.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "access": { "description": "Absent: this machine has no session for the browser.", "$ref": "#/$defs/WebAccess" },
+        "pairedAt": { "$ref": "daemon.json#/$defs/Date" },
+        "lastSeen": { "$ref": "daemon.json#/$defs/Date" },
+        "active": { "description": "The session of the browser works on this machine now.", "type": "boolean" }
+      },
+      "required": ["deviceId", "name", "pairedAt", "active"],
+      "additionalProperties": false
+    },
+    "WebDevicesPage": {
+      "description": "The answer of GET /v1/web/devices.",
+      "type": "object",
+      "properties": {
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/WebDevice" } }
+      },
+      "required": ["devices"],
+      "additionalProperties": false
+    },
+    "WebDeviceAccess": {
+      "description": "The body of PUT /v1/web/devices/{id}.",
+      "type": "object",
+      "properties": {
+        "access": { "$ref": "#/$defs/WebAccess" }
+      },
+      "required": ["access"],
+      "additionalProperties": false
+    },
+    "WebHttpsSet": {
+      "description": "The body of PUT /v1/web/https.",
+      "type": "object",
+      "properties": {
+        "on": { "type": "boolean" }
+      },
+      "required": ["on"],
+      "additionalProperties": false
+    },
+    "WebHttps": {
+      "description": "HTTPS over Tailscale on this machine.",
+      "type": "object",
+      "properties": {
+        "on": { "type": "boolean" },
+        "url": { "type": "string" },
+        "error": { "description": "Why HTTPS does not work now.", "type": "string" }
+      },
+      "required": ["on"],
+      "additionalProperties": false
+    }
+  }
+}

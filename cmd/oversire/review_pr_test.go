@@ -21,18 +21,18 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// prDaemon is a fake daemon for the pull request mode: the app-call relay, the review routes and the CI wait.
+// prDaemon is a fake daemon for the pull request mode: the actions, the review routes and the CI wait.
 type prDaemon struct {
 	t       *testing.T
 	mu      sync.Mutex
-	app     func(wire.AppCall) wire.AppCallResult // nil: no app answers
-	actions map[string]wire.AppCallResult         // the actions that the daemon runs
+	app     func(appCall) wire.AppCallResult // nil: no app answers
+	actions map[string]wire.AppCallResult    // the actions that the daemon runs
 	details map[string]wire.ReviewDetail
 	folded  map[string]wire.ReviewDetail // the answer with fold=1
 	ci      func(repo, ref string) wire.CIRollup
 	noPR    map[string]bool                  // refs that the CI wait answers with "OverSire has no PR"
 	readyAt func(w http.ResponseWriter) bool // answers the ready route itself; true is done
-	calls   []wire.AppCall
+	calls   []appCall
 	events  []string
 	ready   []wire.ReviewReady
 	updates map[string]wire.PRUpdate
@@ -51,30 +51,26 @@ func newPRDaemon(t *testing.T, c *cli) *prDaemon {
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
-	mux.HandleFunc("POST /v1/app-calls", func(w http.ResponseWriter, r *http.Request) {
-		var call wire.AppCall
-		json.NewDecoder(r.Body).Decode(&call)
+	mux.HandleFunc("POST /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var in wire.ActionRequest
+		json.NewDecoder(r.Body).Decode(&in)
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		id := r.PathValue("id")
+		if res, ok := d.actions[id]; ok {
+			d.events = append(d.events, id)
+			json.NewEncoder(w).Encode(res)
+			return
+		}
 		if d.app == nil {
 			fail(w, http.StatusServiceUnavailable, "No app.")
 			return
 		}
+		call := appCall{ID: "a-1", Action: id, Args: in.Args, Agent: in.Agent, Command: in.Command}
 		d.calls = append(d.calls, call)
-		d.events = append(d.events, call.Action)
+		d.events = append(d.events, id)
 		res := d.app(call)
 		res.ID = call.ID
-		json.NewEncoder(w).Encode(res)
-	})
-	mux.HandleFunc("POST /v1/actions/{id}", func(w http.ResponseWriter, r *http.Request) {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		res, ok := d.actions[r.PathValue("id")]
-		if !ok {
-			fail(w, http.StatusNotFound, "no such action")
-			return
-		}
-		d.events = append(d.events, r.PathValue("id"))
 		json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("GET /v1/reviews/{key}", func(w http.ResponseWriter, r *http.Request) {
@@ -188,8 +184,8 @@ func prSetup(t *testing.T) (root, wt, origin string) {
 	return root, wt, origin
 }
 
-func modeAnswer(effective string) func(wire.AppCall) wire.AppCallResult {
-	return func(call wire.AppCall) wire.AppCallResult {
+func modeAnswer(effective string) func(appCall) wire.AppCallResult {
+	return func(call appCall) wire.AppCallResult {
 		switch call.Action {
 		case "project.review":
 			return appOK("line", wire.ProjectReview{Project: "APP", Mode: "auto", Effective: effective, Merge: "squash", ShipMerges: true, Cleanup: true,
@@ -231,7 +227,7 @@ func TestReadyPRSaysMergedAlready(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	d := newPRDaemon(t, c)
 	base := modeAnswer("pr")
-	d.app = func(call wire.AppCall) wire.AppCallResult {
+	d.app = func(call appCall) wire.AppCallResult {
 		if call.Action != "review.openPR" {
 			return base(call)
 		}
@@ -347,7 +343,7 @@ func TestReadyOpenFailsAndOldDaemon(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	d := newPRDaemon(t, c)
 	base := modeAnswer("pr")
-	d.app = func(call wire.AppCall) wire.AppCallResult {
+	d.app = func(call appCall) wire.AppCallResult {
 		if call.Action == "review.openPR" {
 			return wire.AppCallResult{Status: wire.AppCallNotAllowed, Summary: "Add o/app in Project settings › Links › GitHub, or run: oversire project links APP --add o/app"}
 		}
@@ -397,8 +393,8 @@ func mergeClient(t *testing.T) (*cli, *bytes.Buffer, *prDaemon) {
 	return c, out, d
 }
 
-func mergeApp(refuse string) func(wire.AppCall) wire.AppCallResult {
-	return func(call wire.AppCall) wire.AppCallResult {
+func mergeApp(refuse string) func(appCall) wire.AppCallResult {
+	return func(call appCall) wire.AppCallResult {
 		if call.Action == "review.mergePR" && refuse != "" {
 			return wire.AppCallResult{Status: wire.AppCallFailed, Summary: refuse}
 		}
@@ -415,7 +411,7 @@ func TestMergePRExitCodes(t *testing.T) {
 		prs     []wire.ReviewPR
 		state   wire.PRState
 		ci      wire.CIRollup
-		app     func(wire.AppCall) wire.AppCallResult
+		app     func(appCall) wire.AppCallResult
 		args    []string
 		code    int
 		want    string

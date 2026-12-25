@@ -16,6 +16,11 @@ import (
 
 // ProjectSettings is one entry of projects.settings: the keys that the daemon reads.
 type ProjectSettings struct {
+	Icon           string          `json:"icon"`  // auto (the default), upload, tracker, letter, repo:o/r or org:o
+	Color          string          `json:"color"` // #RRGGBB
+	Hidden         bool            `json:"hidden"`
+	Muted          bool            `json:"muted"`
+	Notifications  json.RawMessage `json:"notifications,omitempty"` // an override of notices.items
 	Categories     poll.Categories `json:"categories"`
 	GitHub         []string        `json:"github"` // each an org or owner/repo
 	OrcaRoot       string          `json:"orcaRoot"`
@@ -31,6 +36,8 @@ type ProjectSettings struct {
 	NoSpec         string          `json:"noSpec"`      // plan (the default) or hold
 	Queue          QueueRules      `json:"queue"`
 	CloseDoneEpics *bool           `json:"closeDoneEpics"`
+	// FoldSubitems shows the code reviews of the sub-items in the row of the parent. Absent: on.
+	FoldSubitems *bool `json:"foldSubitems,omitempty"`
 }
 
 // QueueRules are the queue rules of a project.

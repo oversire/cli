@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/problem.json",
+  "title": "OverSire problems",
+  "description": "What does not work now (GET /v1/problems). A problem closes when the state is good again.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "Problem": {
+      "description": "One problem.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "area": {
+          "description": "vendors, poll, cloud, alerts, update, hooks, ai or machines. Open set.",
+          "type": "string"
+        },
+        "host": {
+          "description": "The machine of the problem.",
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "route": {
+          "description": "The page of the web app that fixes it, for example settings/vendors.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "area",
+        "host",
+        "subject",
+        "message",
+        "since",
+        "route"
+      ],
+      "additionalProperties": false
+    },
+    "ProblemsPage": {
+      "description": "The answer of GET /v1/problems.",
+      "type": "object",
+      "properties": {
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Problem"
+          }
+        }
+      },
+      "required": [
+        "problems"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "projects": [
+    { "key": "FAKE", "name": "Fake", "intake": true, "state": "ready" },
+    { "key": "ACME", "name": "Acme", "intake": false }
+  ],
+  "project": "FAKE",
+  "review": {
+    "result": { "proposals": [{ "kind": "done", "keys": ["FAKE-2"], "reason": "A commit does it.", "confidence": "sure" }] },
+    "keys": ["FAKE-1", "FAKE-2"],
+    "intake": {},
+    "open": 2,
+    "scope": "all",
+    "skipped": ["FAKE-4"],
+    "rounds": 1,
+    "worked": 90,
+    "at": "2026-12-01T09:05:00Z"
+  },
+  "session": { "id": "s-1", "question": "q-1" },
+  "scope": { "intake": 1, "backlog": 1, "skipped": ["FAKE-4"], "max": 200 },
+  "labels": ["cli"],
+  "last": { "at": "2026-11-30T09:00:00Z", "changed": ["FAKE-5"] }
+}

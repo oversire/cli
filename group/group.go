@@ -478,7 +478,18 @@ func (s *Store) Issue(d wire.GroupDevice) (wire.DeviceCredential, error) {
 	return wire.DeviceCredential{DeviceID: dev.DeviceID, Token: s.tokenLocked(dev, s.key)}, nil
 }
 
-// Credential gives the current credential of an active device.
+// AddWeb adds the roster row of a paired browser. Each pair makes a new row: two browsers can have one name.
+func (s *Store) AddWeb(name string) (wire.GroupDevice, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g == nil {
+		return wire.GroupDevice{}, ErrNoGroup
+	}
+	d := s.newDeviceLocked(wire.GroupDevice{Name: name, Kind: wire.DeviceWeb, Machine: webMachine})
+	return d, s.commitLocked(true)
+}
+
+// Credential gives the current credential of an active device. A paired browser has none.
 func (s *Store) Credential(deviceID string) (wire.DeviceCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -486,7 +497,7 @@ func (s *Store) Credential(deviceID string) (wire.DeviceCredential, error) {
 		return wire.DeviceCredential{}, ErrNoGroup
 	}
 	for _, d := range s.g.Devices {
-		if d.DeviceID == deviceID {
+		if d.DeviceID == deviceID && d.Kind != wire.DeviceWeb {
 			return wire.DeviceCredential{DeviceID: d.DeviceID, Token: s.tokenLocked(d, s.key)}, nil
 		}
 	}
@@ -780,9 +791,16 @@ func (s *Store) Verify(token string) (server.Caller, bool) {
 			return server.Caller{}, false
 		}
 	}
+	// A paired browser has a session on the home, never a group credential.
+	if p.K == string(wire.DeviceWeb) {
+		return server.Caller{}, false
+	}
 	c := server.Caller{DeviceID: p.D, Kind: p.K, Machine: p.M}
 	for _, d := range s.g.Devices {
 		if d.DeviceID == p.D {
+			if d.Kind == wire.DeviceWeb {
+				return server.Caller{}, false
+			}
 			c.Name = d.Name
 		}
 	}
@@ -837,13 +855,18 @@ func (s *Store) addDeviceLocked(d wire.GroupDevice) (wire.GroupDevice, bool) {
 			return x, false
 		}
 	}
+	return s.newDeviceLocked(d), true
+}
+
+// newDeviceLocked adds d with a new id.
+func (s *Store) newDeviceLocked(d wire.GroupDevice) wire.GroupDevice {
 	id := make([]byte, 8)
 	rand.Read(id)
 	d.DeviceID = strings.ToUpper(hex.EncodeToString(id))
 	d.IssuedBy = s.self.Machine
 	d.IssuedAt = s.clock().UTC().Truncate(time.Second)
 	s.g.Devices = append(s.g.Devices, d)
-	return d, true
+	return d
 }
 
 func (s *Store) revokeLocked(id string) {
@@ -918,6 +941,9 @@ func decodeKeys(v string) (key, prev []byte, err error) {
 func daemonName(machine string) string { return "oversire on " + machine }
 func appName(machine string) string    { return "OverSire on " + machine }
 func cliName(machine string) string    { return "oversire CLI on " + machine }
+
+// webMachine is the machine of each paired browser.
+const webMachine = "browser"
 
 // knownKind is true for the device kinds that can join: daemon, app and cli.
 func knownKind(k wire.DeviceKind) bool {

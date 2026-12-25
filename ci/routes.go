@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -55,18 +54,18 @@ type appError struct {
 
 func (e *appError) Error() string { return e.summary }
 
-// Caller sends a member call to the source app (membercall.Relay).
+// Caller runs a member call (action.Book).
 type Caller interface {
 	Do(ctx context.Context, call wire.MemberCall) (wire.AppCallResult, error)
 }
 
-// app sends member calls to the source app.
+// app runs the member calls of the CI routes.
 type app struct {
 	calls Caller
 	self  func() wire.GroupMember
 }
 
-// call sends one member call to the source app and gives the data of an ok result.
+// call runs one member call and gives the data of an ok result.
 func (a app) call(ctx context.Context, action string, args any) (json.RawMessage, error) {
 	return a.callAs(ctx, action, args, "")
 }
@@ -89,7 +88,7 @@ func (a app) send(ctx context.Context, call wire.MemberCall) (json.RawMessage, e
 	if res.Status != wire.AppCallOK {
 		text := res.Summary
 		if text == "" {
-			text = "The OverSire app could not do " + call.Action + "."
+			text = "OverSire could not do " + call.Action + "."
 		}
 		return nil, &appError{status: res.Status, summary: text}
 	}
@@ -212,12 +211,8 @@ func failWith(w http.ResponseWriter, err error, source string) {
 	case errors.As(err, &soon):
 		w.Header().Set("Retry-After", strconv.Itoa(soon.wait()))
 		server.WriteError(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, membercall.ErrNoSource):
-		server.WriteError(w, http.StatusServiceUnavailable, "The OverSire app on "+source+" is not open.")
-	case errors.Is(err, membercall.ErrBusy):
-		server.WriteError(w, http.StatusTooManyRequests, source+" is busy. Try again.")
 	case errors.Is(err, context.DeadlineExceeded):
-		server.WriteError(w, http.StatusGatewayTimeout, "The OverSire app on "+source+" did not answer in time. Try again.")
+		server.WriteError(w, http.StatusGatewayTimeout, "The daemon on "+source+" did not answer in time. Try again.")
 	case errors.As(err, &app) && app.status == wire.AppCallNotAllowed:
 		server.WriteError(w, http.StatusUnprocessableEntity, app.summary)
 	case errors.As(err, &app):
@@ -321,14 +316,19 @@ func (r *Routes) status(w http.ResponseWriter, req *http.Request) {
 
 // runQuery reads the filters of a list of runs.
 func (q query) runQuery() (rq RunQuery, err error) {
-	if rq.Repo, err = q.repo(); err != nil {
-		return rq, err
+	if q.Get("repo") != "" { // no repo lists all tracked repos
+		if rq.Repo, err = q.repo(); err != nil {
+			return rq, err
+		}
 	}
 	if rq.Limit, err = q.intIn("limit", defaultRuns, 1, maxRuns); err != nil {
 		return rq, err
 	}
 	if rq.PR, err = q.intIn("pr", 0, 1, math.MaxInt32); err != nil {
 		return rq, err
+	}
+	if rq.PR != 0 && rq.Repo == "" {
+		return rq, invalid("Give the repo with pr.")
 	}
 	rq.Branch, rq.SHA, rq.Workflow = q.Get("branch"), q.Get("sha"), q.Get("workflow")
 	switch rq.State = wire.CIRollupState(q.Get("state")); rq.State {
@@ -599,6 +599,9 @@ func (r *Routes) stats(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		r.fail(w, err)
 		return
+	}
+	if q.flag("report") {
+		s.Report = report(s)
 	}
 	server.WriteJSON(w, http.StatusOK, s)
 }

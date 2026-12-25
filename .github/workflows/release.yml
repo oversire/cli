@@ -17,6 +17,11 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       # The app installs only a signed, notarized CLI. Stop before an unsigned release.
       - name: Check the signing secrets
         env:

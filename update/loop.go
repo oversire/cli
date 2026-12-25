@@ -40,6 +40,7 @@ type EventAdder interface {
 type Group interface {
 	Home() bool
 	HintUpdates(ctx context.Context)
+	HintUpdate(ctx context.Context, machine string) (known, sent bool)
 }
 
 // Loop checks for a newer CLI on a timer, on a hub hint and on a request. It keeps the result of the last check.
@@ -256,9 +257,29 @@ func (l *Loop) done(r Result) {
 }
 
 // Routes: POST /v1/update checks now and answers the UpdateStatus. With ?hint=1 it asks for a check and answers 202 at once.
+// With ?machine=NAME the home asks that member to check, and answers 202. home sends this form of a member to the home.
 // After an install, the daemon restarts.
-func (l *Loop) Routes() []server.Route {
+func (l *Loop) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
+	member := home(func(w http.ResponseWriter, r *http.Request) {
+		machine := r.URL.Query().Get("machine")
+		known, sent := false, false
+		if l.group != nil {
+			known, sent = l.group.HintUpdate(r.Context(), machine)
+		}
+		switch {
+		case !known:
+			server.WriteError(w, http.StatusNotFound, "The group has no other machine "+machine+".")
+		case !sent:
+			server.WriteError(w, http.StatusBadGateway, machine+" does not answer. It updates when it sees the home again.")
+		default:
+			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+		}
+	})
 	return []server.Route{{Pattern: "POST /v1/update", Access: server.Member, Handle: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("machine") {
+			member(w, r)
+			return
+		}
 		if r.URL.Query().Get("hint") == "1" {
 			l.Hint()
 			server.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})

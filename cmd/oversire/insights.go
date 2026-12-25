@@ -24,7 +24,7 @@ func (c *cli) insights(ctx context.Context, args []string) error {
 	if len(pos) > 0 {
 		return f.usage(insightsUsage, nil)
 	}
-	return c.runApp(ctx, f, "insights.summary", map[string]any{}, c.printInsights)
+	return c.runAction(ctx, f, "insights.summary", map[string]any{}, c.printInsights)
 }
 
 // printInsights prints the counters of insights.summary as a table.
@@ -49,7 +49,7 @@ func (c *cli) printInsights(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	pass, merged := "-", "-"
 	if d.Runs.PassRate7d != nil {

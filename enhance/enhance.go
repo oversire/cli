@@ -46,33 +46,36 @@ type Launcher interface {
 	Stop(ctx context.Context, rt string, o runtime.Order, s wire.SessionRef) error
 }
 
-// Picker gives the runtime of a launch (runtime.Registry).
-type Picker interface {
-	Pick(ctx context.Context, id string) (string, error)
-}
-
 // Options are the parts of Enhance. All fields are necessary.
 type Options struct {
-	Board    *work.Board
-	Settings *settings.Book
-	Launch   Launcher
-	Runtimes Picker
-	Agents   *agents.Catalog // the env of the agent
-	Sessions *sessions.Book
-	Owns     func() bool     // this daemon owns the automatic work
-	Polled   <-chan struct{} // a signal after each poll
-	Path     string          // the file of the automatic start
-	Now      func() time.Time
-	Log      *slog.Logger
+	Board     *work.Board
+	Settings  *settings.Book
+	Launch    Launcher
+	Runtimes  Runtimes
+	Agents    *agents.Catalog // the env of the agent
+	Sessions  *sessions.Book
+	Questions Questions
+	Relations *work.Relations
+	Actions   Runner // the writes of Apply
+	Reviews   *ai.Outputs
+	Owns      func() bool     // this daemon owns the automatic work
+	Polled    <-chan struct{} // a signal after each poll
+	Path      string          // the file of the automatic start
+	Now       func() time.Time
+	Log       *slog.Logger
 }
 
-// Enhance starts the sessions, on request and for each new vague intake item.
+// Enhance starts the sessions, on request and for each new vague intake item, keeps their results and writes them.
 type Enhance struct {
-	o  Options
-	mu sync.Mutex // one read and write of the file at a time
+	o        Options
+	turns    *Turns
+	mu       sync.Mutex // one read and write of the file at a time
+	applying sync.Mutex // one Apply at a time
 }
 
-func New(o Options) *Enhance { return &Enhance{o: o} }
+func New(o Options) *Enhance {
+	return &Enhance{o: o, turns: NewTurns(o.Sessions, o.Questions, o.Runtimes, o.Now, o.Log)}
+}
 
 // Session is a started session.
 type Session struct {
@@ -163,11 +166,12 @@ func (e *Enhance) Run(ctx context.Context) error {
 	}
 }
 
-// Actions gives enhance.start and intake.triageAll.
+// Actions gives enhance.start, enhance.show, enhance.apply and intake.triageAll.
 func (e *Enhance) Actions() []action.Spec {
 	project := action.Arg{Name: "project", Type: action.String, Help: "The project identifier, for example OVERSIRE."}
 	required := project
 	required.Required = true
+	target := action.Arg{Name: "target", Type: action.String, Required: true, Help: "An item key or an intake item id."}
 	return []action.Spec{
 		{ID: "enhance.start", Title: "Enhance", Kind: action.Change, Command: "intake enhance",
 			Help: "Starts an agent that writes a better description for an intake item or an item. The agent changes no file " +
@@ -175,6 +179,16 @@ func (e *Enhance) Actions() []action.Spec {
 			Args: []action.Arg{project, {Name: "item", Type: action.String, Required: true,
 				Help: "The id or the key of an intake item, or the key of an item. An id needs the project."}},
 			Run: e.runStart},
+		{ID: "enhance.show", Title: "Show Enhance", Kind: action.Read, Command: "intake enhance",
+			Help: "Gives the result of the Enhance of an item and the changes that enhance.apply can write.",
+			Args: []action.Arg{target}, Run: e.show},
+		{ID: "enhance.apply", Title: "Apply Enhance", Kind: action.Change, Command: "intake apply", HumanOnly: true,
+			Help: "Writes the result of an Enhance to the tracker. With nothing to write and no accept, it discards the result.",
+			Args: []action.Arg{target,
+				{Name: "skip", Type: action.Strings, Help: "The ids of the changes of enhance.show that stay out."},
+				{Name: "accept", Type: action.Bool, Help: "True also accepts an intake item."},
+				{Name: "queue", Type: action.Bool, Help: "True accepts an intake item and sets the start label."}},
+			Run: e.apply},
 		{ID: "intake.triageAll", Title: "Triage all with AI", Kind: action.Change, Command: "intake triage-all",
 			Help: "Starts an Enhance session for each pending intake item of a project.",
 			Args: []action.Arg{required}, Run: e.runAll},
@@ -275,9 +289,17 @@ func (e *Enhance) launch(ctx context.Context, p work.Snap, s subject) (Session, 
 	if err := e.o.Agents.Apply(&req, agent, s.key, s.title); err != nil {
 		return Session{}, err
 	}
+	rec := review{Subject: s.id, Project: p.Summary.Identifier, Title: s.title, State: stateRunning, Original: s.body, At: e.now()}
+	if s.intake != nil {
+		rec.Intake = s.intake.ID
+	}
+	// The record goes first: the turn starts after its time.
+	if err := e.put(rec); err != nil {
+		return Session{}, err
+	}
 	st, err := e.o.Launch.Launch(ctx, rt, e.order("start"), req)
 	if err != nil {
-		return Session{}, err
+		return Session{}, errors.Join(err, e.o.Reviews.Delete(reviewKind, s.id))
 	}
 	return Session{Key: key, Session: st.Session, PaneKey: st.PaneKey}, nil
 }

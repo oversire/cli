@@ -17,7 +17,8 @@ import (
 
 const openUsage = "usage: oversire open <KEY|route> [--on <machine>] [--json] [--harness H --session ID]"
 
-// open sends a page to the OverSire app on the Mac where the user is, or on the machine of --on.
+// open sends a page to the OverSire app, shim or page where the user is, or on the machine of --on. With no
+// receiver, it opens the browser of this machine.
 func (c *cli) open(ctx context.Context, args []string) error {
 	f := c.newAppFlags("open")
 	on := f.fs.String("on", "", "the machine of the app")
@@ -37,6 +38,9 @@ func (c *cli) open(ctx context.Context, args []string) error {
 	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusNotFound && de.Plain {
 		return &exitError{1, errors.New("Update the daemon: oversire update")}
 	}
+	if de, ok := errors.AsType[*daemonError](err); ok && de.Status == http.StatusServiceUnavailable && *on == "" {
+		return c.openHere(ctx, p.Web(d.base), *f.json)
+	}
 	if err != nil {
 		return &exitError{1, err}
 	}
@@ -52,6 +56,29 @@ func (c *cli) open(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Opened on %s\n", res.Machine)
 	}
 	c.printLinks(ctx, d, p)
+	return nil
+}
+
+// openHere opens the link of a page in the browser of this machine. It prints the link.
+func (c *cli) openHere(ctx context.Context, link string, asJSON bool) error {
+	browse := c.browse
+	if browse == nil {
+		browse = func(u string) error { return openBrowser(ctx, u) }
+	}
+	err := browse(link)
+	switch {
+	case asJSON:
+		if e := c.printJSON(map[string]string{"url": link}); e != nil {
+			return e
+		}
+	case err == nil:
+		fmt.Fprintf(c.out, "Opened in the browser: %s\n", link)
+	default:
+		fmt.Fprintf(c.out, "Open this link: %s\n", link)
+	}
+	if err != nil {
+		return &exitError{1, fmt.Errorf("No browser opened: %w", err)}
+	}
 	return nil
 }
 
@@ -85,7 +112,7 @@ func (c *cli) isTTY() bool {
 }
 
 // openHelp is the part of the main usage text for open.
-const openHelp = `  oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
+const openHelp = `  oversire open <KEY|route> [--on <machine>] [--json]  open a page where the user is, or on a machine, else in this browser
 `
 
 func init() {

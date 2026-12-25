@@ -1,0 +1,171 @@
+/* The project settings. The frame of the settings gives .stg, .snv, .setc, .fm and .fr. */
+.pset {
+  margin-top: 20px;
+}
+.pset-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 14px;
+}
+.pset-label {
+  padding: 4px 9px;
+  font-size: 11px;
+  color: var(--mute);
+}
+.pset .setc > h2 {
+  font-size: 16px;
+}
+.pset h3,
+.pset h4 {
+  font-weight: 600;
+}
+.pset .n {
+  font: 12px / 1.45 var(--mono);
+  overflow-wrap: anywhere;
+}
+.pset-wrap {
+  flex-wrap: wrap;
+}
+/* On a narrow page, a control goes below its text and does not make the text thin. */
+.pset li > .grow,
+.pset .fr > .grow,
+.pset .note > .grow {
+  flex: 1 1 210px;
+}
+.pset .fr > .ta {
+  flex: 1 1 320px;
+}
+.pset .fr .ctl {
+  display: flex;
+}
+.pset-plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pset-add {
+  margin: 8px 0;
+}
+.pset-links,
+.pset-list,
+.pset-units,
+.pset-rules,
+.pset-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.pset-links {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.pset-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
+}
+.pset-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.pset-colors label {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+  background: var(--h, transparent);
+  cursor: pointer;
+}
+.pset-colors label span[aria-hidden] {
+  visibility: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  color: #000;
+}
+.pset-colors label:not([style]) span[aria-hidden] {
+  visibility: visible;
+  color: inherit;
+  font-weight: 400;
+}
+.pset-colors label:has(:checked) {
+  border-color: var(--ink);
+  outline: 2px solid var(--ink);
+}
+.pset-colors label:has(:checked) span[aria-hidden] {
+  visibility: visible;
+}
+.pset-colors label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.pset-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+.pset-repo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pset-units li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.pset-diff li[data-sign="+"] {
+  border-left: 3px solid var(--sky);
+  padding-left: 8px;
+}
+.pset-diff li[data-sign="−"] {
+  border-left: 3px double var(--ver);
+  padding-left: 8px;
+}
+.pset-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pset-editor fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pset-row > .inp {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .pset-group {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    margin: 0 10px 0 0;
+  }
+  .pset-label {
+    white-space: nowrap;
+  }
+}

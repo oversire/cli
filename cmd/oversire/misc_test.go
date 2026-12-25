@@ -12,7 +12,7 @@ import (
 )
 
 // runMisc runs the command against a fake app that answers ok. It gives the last call, its args as JSON, the output and the error.
-func runMisc(t *testing.T, data string, args ...string) (call wire.AppCall, argJSON, out string, err error) {
+func runMisc(t *testing.T, data string, args ...string) (call appCall, argJSON, out string, err error) {
 	t.Helper()
 	c, o, _ := testCLI(t, "")
 	app := appDaemon(t, c)
@@ -161,10 +161,13 @@ func TestProjectSettingsPatch(t *testing.T) {
 	if err != nil || call.Action != "project.updateSettings" || !strings.Contains(args, `"project":"ACME"`) {
 		t.Fatal(err, args)
 	}
+	call, args, _, err = runMisc(t, ``, "project", "settings", "acme")
+	if err != nil || call.Action != "project.trackerSettings" || args != `{"project":"ACME"}` {
+		t.Fatal(err, call.Action, args)
+	}
 	bad := filepath.Join(dir, "bad.json")
 	os.WriteFile(bad, []byte(`[1]`), 0o644)
 	for _, argv := range [][]string{
-		{"project", "settings", "acme"},
 		{"project", "settings", "acme", "--name", " "},
 		{"project", "settings", "acme", "--lead", ""},
 		{"project", "settings", "acme", "--patch-file", bad},

@@ -59,7 +59,7 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 		return Started{}, action.NotAllowed("%s has no Plan runbook. Set Plan with in the project settings.", id)
 	}
 	set := d.o.Settings.Now()
-	root := savedRoot(set, snap)
+	root := SavedRoot(set, snap)
 	if root == "" {
 		return Started{}, action.NotAllowed("Choose an Orca workspace folder for %s first.", id)
 	}
@@ -86,7 +86,7 @@ func (d *Desk) Plan(ctx context.Context, who server.Who, keys []string, why stri
 	req := wire.LaunchRequest{Repo: root, Name: keys[0], Title: title, Key: startKey, Tab: tab,
 		Prompt: planPrompt(items, snap.Summary.Title, strings.TrimSpace(why))}
 	agent.Apply(&req)
-	s, err := d.open(ctx, keys[0], req)
+	s, err := d.open(ctx, d.Machine(), keys[0], req)
 	switch {
 	case err != nil:
 		return Started{}, action.NotAllowed("The session did not start: %s", err)

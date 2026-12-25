@@ -1902,3 +1902,61 @@ func TestArtifactCommentLsIn(t *testing.T) {
 		t.Errorf("a bad --in gave %v", err)
 	}
 }
+
+func TestArtifactOtherMachines(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		call  string
+		agent string
+		reply string // fixture folder and name
+		want  []string
+	}{
+		{
+			name: "ls --all", args: []string{"ls", "--all"}, call: "GET /v1/artifacts?all=1&limit=20", reply: "artifacts-page/machines",
+			want: []string{"MACHINE", "mini", "top: top does not answer."},
+		},
+		{name: "detail", args: []string{"ls", "a1", "--machine", "mini"}, call: "GET /v1/artifacts/a1?machine=mini", reply: "artifact-detail/three-versions"},
+		{name: "publish", args: []string{"publish", "a1", "--machine", "mini"}, call: "POST /v1/artifacts/a1/publish?machine=mini", reply: "artifact-answer/done"},
+		{
+			name: "move of an agent", args: []string{"move", "a1", "--to", "mac", "--machine", "mini", "--harness", "claude", "--session", "s1"},
+			call: "POST /v1/artifacts/move?machine=mini", agent: "claude s1",
+		},
+		{name: "share ls", args: []string{"share", "ls", "a1", "--machine", "my mini"}, call: "GET /v1/artifacts/a1/shares?machine=my+mini"},
+		{name: "usage: machine with no artifact", args: []string{"ls", "--machine", "mini"}},
+		{name: "usage: all with one artifact", args: []string{"ls", "a1", "--all"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, out, _ := testCLI(t, "")
+			errOut := &bytes.Buffer{}
+			c.errOut = errOut
+			var call, agent string
+			fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				call, agent = r.Method+" "+r.URL.RequestURI(), r.Header.Get("X-OverSire-Agent")
+				dir, name, _ := strings.Cut(tc.reply, "/")
+				if name == "" {
+					_, _ = io.WriteString(w, "{}")
+					return
+				}
+				_, _ = w.Write(artifactFixture(t, dir, name))
+			}))
+			err := c.artifact(context.Background(), tc.args)
+			if tc.call == "" {
+				var e *exitError
+				if !errors.As(err, &e) || e.code != 2 || call != "" {
+					t.Fatalf("err = %v, call %q", err, call)
+				}
+				return
+			}
+			if err != nil || call != tc.call || agent != tc.agent {
+				t.Fatalf("err = %v, call %q, agent %q", err, call, agent)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out.String()+errOut.String(), want) {
+					t.Errorf("no %q in:\n%s%s", want, out, errOut)
+				}
+			}
+		})
+	}
+}

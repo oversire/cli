@@ -1,0 +1,173 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font: 400 13px / 1.45 var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+}
+h1 {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+}
+h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+b,
+strong {
+  font-weight: 600;
+}
+a {
+  color: inherit;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+svg {
+  display: block;
+  flex: none;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+h1:focus {
+  outline: none;
+}
+
+.m {
+  color: var(--mute);
+}
+.s {
+  font-size: 12px;
+}
+.k {
+  font: 500 12px / 1.4 var(--mono);
+  color: var(--mute);
+  white-space: nowrap;
+}
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.f {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.f.end {
+  justify-content: flex-end;
+}
+.f.wrap {
+  flex-wrap: wrap;
+}
+/* Only for a screen reader. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.i {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A state: a shape, a color and a word. */
+.st {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.g {
+  width: 14px;
+  height: 14px;
+  color: var(--c, var(--mute));
+}
+.st > span {
+  color: var(--c, var(--mute));
+}
+.run {
+  --c: var(--sky);
+}
+.you,
+.warn {
+  --c: var(--org);
+}
+.pass {
+  --c: var(--grn);
+}
+.fail {
+  --c: var(--ver);
+}
+.plan {
+  --c: var(--pur);
+}
+.wait,
+.queue,
+.idle,
+.stop {
+  --c: var(--mute);
+}
+.g .spin {
+  transform-origin: 8px 8px;
+  animation: spin 1.6s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: it must win over each animation */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: it must win over each transition */
+    transition: none !important;
+  }
+}

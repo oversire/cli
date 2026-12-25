@@ -101,6 +101,8 @@ type VerifyFinding struct {
 	Steps    []string       `json:"steps,omitempty"`
 	AIAt     *time.Time     `json:"aiAt,omitempty"`
 	AIModel  string         `json:"aiModel,omitempty"`
+	// Prompt is the text of "Copy prompt". Only GET /v1/verify/findings/{id} sets it.
+	Prompt string `json:"prompt,omitempty"`
 }
 
 // FindingBy tells who made the last change of the state of a finding.

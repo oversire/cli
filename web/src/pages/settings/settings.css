@@ -1,0 +1,75 @@
+.pg.set {
+  max-width: 1000px;
+}
+.stg {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr);
+  align-items: start;
+  gap: 48px;
+}
+.snv {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: -9px;
+}
+.snv .nav {
+  flex: none;
+}
+.setc {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.fm {
+  display: flex;
+  flex-direction: column;
+}
+.fr {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 54px;
+  padding: 8px 0;
+}
+.fr label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.fr > .inp,
+.fr > .sel {
+  width: 250px;
+}
+
+.secret {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (max-width: 760px) {
+  .stg {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .snv {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-left: 0;
+  }
+  .snv .nav {
+    height: 40px;
+  }
+  .fr {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .fr > .inp,
+  .fr > .sel {
+    width: 100%;
+  }
+}

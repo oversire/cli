@@ -25,7 +25,7 @@ The call ends after 60 s, so --timeout takes 10 to 55 s (default 50).
 start starts an agent for the item KEY on M. PATH is the repo path on M. The default agent is the project default.
 answer is the same as question answer --machine M.
 The ask and start commands run only when a human calls them. The daemon runs each command, with no app.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 func machineUsageErr(err error) error {
 	if err == nil {
@@ -47,7 +47,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 			if len(pos) != 1 {
 				return machineUsageErr(nil)
 			}
-			return c.runApp(ctx, f, "machine.sessions", map[string]any{"machine": pos[0]}, c.printMachineSessions)
+			return c.runAction(ctx, f, "machine.sessions", map[string]any{"machine": pos[0]}, c.printMachineSessions)
 		}
 	case "read":
 		lines := f.fs.Int("lines", 0, "screen lines to show, 1 to 200")
@@ -59,14 +59,14 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 			if *lines > 0 {
 				a["lines"] = *lines
 			}
-			return c.runApp(ctx, f, "session.read", a, c.printMachineScreen)
+			return c.runAction(ctx, f, "session.read", a, c.printMachineScreen)
 		}
 	case "order":
 		run = func(pos []string) error {
 			if len(pos) != 2 {
 				return machineUsageErr(nil)
 			}
-			return c.runApp(ctx, f, "order.get", map[string]any{"machine": pos[0], "id": pos[1]}, c.printMachineOrder)
+			return c.runAction(ctx, f, "order.get", map[string]any{"machine": pos[0], "id": pos[1]}, c.printMachineOrder)
 		}
 	case "ask":
 		timeout := f.fs.Int("timeout", 50, "the longest wait for the reply, 10 to 55 s")
@@ -76,7 +76,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 				return machineUsageErr(nil)
 			}
 			a := map[string]any{"machine": pos[0], "session": pos[1], "text": pos[2], "timeoutSec": *timeout, "readOnly": !*write}
-			return c.runApp(ctx, f, "session.ask", a, nil)
+			return c.runAction(ctx, f, "session.ask", a, nil)
 		}
 	case "start":
 		repo := f.fs.String("repo", "", "the repo path on the machine")
@@ -89,7 +89,7 @@ func (c *cli) machineCmd(ctx context.Context, args []string) error {
 			if *agent != "" {
 				a["agent"] = *agent
 			}
-			return c.runApp(ctx, f, "order.start", a, nil)
+			return c.runAction(ctx, f, "order.start", a, nil)
 		}
 	case "answer":
 		if len(args) < 2 {
@@ -131,7 +131,7 @@ func (c *cli) printMachineScreen(data json.RawMessage) error {
 		Screen  []string
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if d.Session.Prompt != "" {
 		fmt.Fprintf(c.out, "Prompt: %s\n", oneLineText(d.Session.Prompt))
@@ -149,7 +149,7 @@ func (c *cli) printMachineOrder(data json.RawMessage) error {
 		Result *wire.WorkOrderResult
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if d.Result == nil {
 		return nil
@@ -172,7 +172,7 @@ func (c *cli) questionAnswerRemote(ctx context.Context, f *appFlags, machine, id
 	if note != "" {
 		a["note"] = note
 	}
-	return c.runApp(ctx, f, "question.answerRemote", a, nil)
+	return c.runAction(ctx, f, "question.answerRemote", a, nil)
 }
 
 // machineHelp is the part of the main usage text for machine.

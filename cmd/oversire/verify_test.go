@@ -344,10 +344,23 @@ func TestVerifyLsShowCancel(t *testing.T) {
 		c.State = wire.VerifyCancelled
 		_ = json.NewEncoder(w).Encode(c)
 	})
+	mux.HandleFunc("POST /v1/verify/runs/{id}/again", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyRunAnswer{Answer: wire.VerifyCached, Run: run})
+	})
+	mux.HandleFunc("GET /v1/verify/machines", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(wire.VerifyMachines{Machines: []wire.VerifyMachine{{Machine: "mbp", Online: true, Load: &wire.VerifyLoad{Slots: 2}}, {Machine: "mba"}}})
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	setDaemonPort(t, c, srv.Listener.Addr().(*net.TCPAddr).Port)
 	ctx := context.Background()
+	if err := c.verify(ctx, []string{"again", "vr_5"}); err != nil {
+		t.Fatalf("again %v", err)
+	}
+	if err := c.verify(ctx, []string{"slots", "--all"}); err != nil || !strings.Contains(out.String(), "mba      offline") {
+		t.Fatalf("slots %v %q", err, out)
+	}
+	out.Reset()
 	if err := c.verify(ctx, []string{"ls", "--repo", "o/r", "--limit", "5"}); err != nil || !strings.Contains(out.String(), "vr_5") || !strings.Contains(out.String(), "go test") {
 		t.Fatalf("ls %v %q", err, out)
 	}

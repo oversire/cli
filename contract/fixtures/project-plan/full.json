@@ -1,0 +1,98 @@
+{
+  "project": "FAKE",
+  "start": "2026-11-18",
+  "end": "2026-11-23",
+  "items": [
+    {
+      "key": "FAKE-1",
+      "title": "Schema",
+      "url": "https://example.com/FAKE-1",
+      "state": "working",
+      "epic": "e1",
+      "days": 2,
+      "start": "2026-11-18",
+      "end": "2026-11-19",
+      "slack": 0,
+      "critical": true,
+      "noSpec": false,
+      "started": true,
+      "planning": false,
+      "blockers": [],
+      "dependents": [
+        "FAKE-2",
+        "APP-3"
+      ],
+      "external": [
+        "APP-1"
+      ]
+    },
+    {
+      "key": "FAKE-2",
+      "title": "Page",
+      "state": "waits",
+      "epic": "e1",
+      "days": 4,
+      "start": "2026-11-20",
+      "end": "2026-11-23",
+      "slack": 0,
+      "critical": true,
+      "noSpec": false,
+      "started": false,
+      "planning": true,
+      "blockers": [
+        "FAKE-1"
+      ],
+      "dependents": [],
+      "external": []
+    },
+    {
+      "key": "FAKE-3",
+      "title": "Spike",
+      "state": "done",
+      "epic": "",
+      "days": 2,
+      "critical": false,
+      "noSpec": false,
+      "started": false,
+      "planning": false,
+      "blockers": [],
+      "dependents": [],
+      "external": []
+    }
+  ],
+  "epics": [
+    {
+      "id": "e1",
+      "name": "Doors",
+      "done": 1,
+      "total": 3,
+      "due": "2026-11-20",
+      "late": 3
+    }
+  ],
+  "external": [
+    {
+      "key": "APP-1",
+      "title": "Login",
+      "project": "APP",
+      "state": "Todo"
+    },
+    {
+      "key": "APP-3",
+      "title": "",
+      "project": "APP",
+      "state": ""
+    }
+  ],
+  "edges": [
+    {
+      "from": "FAKE-1",
+      "to": "FAKE-2"
+    }
+  ],
+  "relations": {
+    "loaded": 2,
+    "total": 2,
+    "failed": 0
+  }
+}

@@ -110,8 +110,12 @@ func (r *Routes) caller(req *http.Request) Source {
 	return src
 }
 
-// seen records the reader of a request. head < 0 keeps the head that the store has.
+// seen records the reader of a request. head < 0 keeps the head that the store has. A browser is no reader:
+// its reads change nothing.
 func (r *Routes) seen(req *http.Request, head int64) {
+	if c, _ := server.CallerFrom(req.Context()); c.IsWeb() {
+		return
+	}
 	c := r.caller(req)
 	r.store.Seen(wire.MirrorReader{Machine: c.Machine, Name: c.Name, Device: c.Device, Head: head})
 }

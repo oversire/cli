@@ -39,7 +39,7 @@
       "additionalProperties": false
     },
     "CloudLoginResult": {
-      "description": "What a login of this Mac to OverSire Cloud gives (app call cloud.login). It holds no token. The role is absent when an old relay has no whoami.",
+      "description": "What a login of this Mac to OverSire Cloud gives (the action cloud.login). It holds no token. The role is absent when an old relay has no whoami.",
       "type": "object",
       "properties": {
         "url": { "type": "string", "minLength": 1 },

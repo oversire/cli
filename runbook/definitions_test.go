@@ -127,11 +127,11 @@ func (r *defRig) edit(change func(runtime map[string]any)) {
 // take gives the summary of the action, or the text of its refusal.
 func (r *defRig) take(who server.Who, id, args string) string {
 	r.t.Helper()
-	call := wire.AppCall{ID: "c-" + wire.RandomHex(4), Action: id, Args: json.RawMessage(args)}
+	call := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}}
 	if who.Type == wire.ActorAgent {
-		call.Agent = who.Name
+		call.CLI.Agent = who.Name
 	}
-	res, _, err := r.acts.Take(r.t.Context(), call)
+	res, err := r.acts.Do(r.t.Context(), call)
 	if err != nil {
 		r.t.Fatal(err)
 	}

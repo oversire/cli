@@ -28,6 +28,9 @@ type Ledger struct {
 	changed chan struct{} // closed and replaced at each write
 	// Client reads the old home in TakeHome. nil is a client with a time limit.
 	Client *http.Client
+	// OnChange runs after a write that changes the state, the stall mark or the machine of a run. Set it before the
+	// first write. It can run with a lock of the broker, so it must not call the broker.
+	OnChange func(wire.VerifyRun)
 }
 
 // ListQuery picks runs. Empty fields match all. After is the id of the last run of the page before.
@@ -151,6 +154,7 @@ func (l *Ledger) Add(ctx context.Context, r wire.VerifyRun) error {
 		r.ID, r.Key, r.Repo, string(r.State), r.QueuedAt.UnixMilli(), ms(r.EndedAt), string(body), l.beat(r), r.Requester)
 	if err == nil {
 		l.poke()
+		l.report(ctx, "", r)
 	}
 	return err
 }
@@ -158,6 +162,10 @@ func (l *Ledger) Add(ctx context.Context, r wire.VerifyRun) error {
 // Update stores the new state of a run of this machine. It waits to go to the home.
 func (l *Ledger) Update(ctx context.Context, r wire.VerifyRun) error {
 	body, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	old, err := l.body(ctx, r.ID)
 	if err != nil {
 		return err
 	}
@@ -170,7 +178,38 @@ func (l *Ledger) Update(ctx context.Context, r wire.VerifyRun) error {
 		return ErrNotFound
 	}
 	l.poke()
+	l.report(ctx, old, r)
 	return nil
+}
+
+// body gives the stored record of a run, or "" for no run. It reads only for OnChange.
+func (l *Ledger) body(ctx context.Context, id string) (string, error) {
+	if l.OnChange == nil {
+		return "", nil
+	}
+	var body string
+	err := l.db.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return body, err
+}
+
+// report calls OnChange when the new record of a run differs from the old one in the state, the stall mark or the
+// machine. old "" is a new run.
+func (l *Ledger) report(ctx context.Context, old string, r wire.VerifyRun) {
+	if l.OnChange == nil {
+		return
+	}
+	var was wire.VerifyRun
+	if old != "" && json.Unmarshal([]byte(old), &was) == nil && was.State == r.State && was.Machine == r.Machine && was.Stall.Equal(r.Stall) {
+		return
+	}
+	if stored, err := l.Get(ctx, r.ID); err == nil {
+		r = stored // with the answer counts
+	}
+	r.Spans = nil
+	l.OnChange(r)
 }
 
 // Pass gives the newest passed run of key. A run in another state is never a pass.

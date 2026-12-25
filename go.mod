@@ -4,8 +4,12 @@ go 1.26.0
 
 toolchain go1.26.5
 
+// npm packages can hold Go files.
+ignore ./web/node_modules
+
 require (
 	github.com/coder/websocket v1.8.14
+	github.com/google/uuid v1.6.0
 	github.com/oversire/arbor v0.3.0
 	github.com/trebi-ai/agent-visor v0.15.0
 	github.com/trebi-ai/agent-wire v0.25.0
@@ -24,7 +28,6 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect

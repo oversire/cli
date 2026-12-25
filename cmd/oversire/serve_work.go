@@ -42,8 +42,22 @@ func openWork(o work.Options, data string, signals func() work.Signals, bindings
 			b.Wrote(ctx, who, "worktree", &row, wire.VendorRefresh{})
 			return nil
 		}})
-	return b, rel, binder, slices.Concat(work.NewReads(b).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
+	return b, rel, binder, slices.Concat(work.NewReads(b, rel).Actions(), work.NewEpicReads(b, rel, signals).Actions(), work.NewItemWrites(b, rel).Actions(),
 		work.NewCreates(b, binder).Actions(), work.NewEpicWrites(b).Actions(), work.NewProjectWrites(b).Actions(), work.NewIntakeWrites(b, binder).Actions())
+}
+
+// planningRuns gives the items with an open run of the Plan runbook of the project: the map marks them.
+func planningRuns(runs *runbook.Runs, books *runbook.Definitions) func(context.Context, string) map[string]bool {
+	return func(ctx context.Context, project string) map[string]bool {
+		out := map[string]bool{}
+		plan, ok := books.Plan(project)
+		for _, r := range runs.All(ctx).Runs {
+			if ok && r.State.Open() && r.Runbook.ID == plan.ID {
+				out[r.Item.Key] = true
+			}
+		}
+		return out
+	}
 }
 
 // itemContext makes work.context. The sessions and the questions of an item come from all machines.
@@ -104,12 +118,10 @@ func ticketLink(acts *action.Book) func(ctx context.Context, agent, key, url, ti
 		if err != nil {
 			return err
 		}
-		res, handled, err := acts.Take(ctx, wire.AppCall{ID: "a-" + wire.RandomHex(8), Action: "item.link", Args: args, Agent: agent})
+		res, err := acts.Command(ctx, "item.link", wire.ActionRequest{Args: args, Agent: agent})
 		switch {
 		case err != nil:
 			return err
-		case !handled:
-			return errors.New("the daemon does not run the actions yet")
 		case res.Status != wire.AppCallOK:
 			return errors.New(res.Summary)
 		}

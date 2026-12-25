@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/membercall"
 	"github.com/oversire/cli/wire"
 )
 
@@ -106,14 +105,6 @@ func TestLogLines(t *testing.T) {
 	}
 	a.errText("/v1/ci/jobs/70001/log?repo=o/r&lines=2001", 400)
 	a.errText("/v1/ci/jobs/70001/log?repo=o/r&lines=0", 400)
-}
-
-func TestLogMissAppClosed(t *testing.T) {
-	a := logAPI(t, "completed")
-	a.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) { return wire.AppCallResult{}, membercall.ErrNoSource }
-	if e := a.errText("/v1/ci/jobs/70001/log?repo=o/r", 503); e != "The OverSire app on mba is not open." {
-		t.Fatal(e)
-	}
 }
 
 func TestLogNoCapability(t *testing.T) {

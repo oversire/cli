@@ -1,0 +1,40 @@
+/* A new row at the top must not move the rows that show. */
+.act-list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-anchor: none;
+}
+/* Two classes: the kit styles of .row load after this file. */
+.row.act-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-block: 7px;
+}
+.row.act-row .lk {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* On a phone, the text has its own line. */
+@media (max-width: 760px) {
+  .row.act-row > :nth-child(2) {
+    flex-basis: 100%;
+  }
+  .row.act-row .grow {
+    display: none;
+  }
+  .row.act-row .act {
+    margin-left: auto;
+  }
+}
+.act-row .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.act-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

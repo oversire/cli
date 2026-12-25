@@ -1,0 +1,13 @@
+{
+  "run": "vr_3d4e5f6071829304",
+  "data": "ok  \tgithub.com/oversire/cli/ci\t1.23s\n",
+  "next": 5120,
+  "done": false,
+  "spans": [
+    {
+      "name": "github.com/oversire/cli/ci",
+      "state": "passed",
+      "durationMs": 1230
+    }
+  ]
+}

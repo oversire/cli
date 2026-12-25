@@ -216,6 +216,49 @@ type DaemonSessionsPage struct {
 	Sessions []DaemonSession `json:"sessions"`
 }
 
+// SessionRow is one row of session.list.
+type SessionRow struct {
+	Machine   string        `json:"machine"`
+	ID        string        `json:"id"`
+	Key       string        `json:"key,omitempty"`   // the item
+	Kind      string        `json:"kind,omitempty"`  // the start of the session key, for example enhance
+	Title     string        `json:"title,omitempty"` // the item title, else the first line of the prompt
+	Local     bool          `json:"local"`           // on the machine of the caller
+	Agent     string        `json:"agent"`
+	Runtime   string        `json:"runtime"`
+	Account   string        `json:"account,omitempty"`
+	View      SessionView   `json:"view,omitempty"`
+	State     string        `json:"state"` // a SessionPhase, or needsInput
+	Since     time.Time     `json:"since"`
+	Repo      string        `json:"repo,omitempty"`
+	Branch    string        `json:"branch,omitempty"`
+	Workspace string        `json:"workspace,omitempty"`
+	Message   string        `json:"message,omitempty"`
+	Auto      *SessionAuto  `json:"auto,omitempty"`
+	Limit     *SessionLimit `json:"limit,omitempty"`
+}
+
+// SessionSummary is the AI summary of a session, as the machine of the session keeps it.
+type SessionSummary struct {
+	Done      []string  `json:"done"`
+	Files     []string  `json:"files"`
+	Decisions []string  `json:"decisions"`
+	Questions []string  `json:"questions"`
+	At        time.Time `json:"at"`
+}
+
+// OfflineMachine is a machine of the group that did not answer.
+type OfflineMachine struct {
+	Machine  string     `json:"machine"`
+	LastSeen *time.Time `json:"lastSeen,omitempty"`
+}
+
+// MachineSessions is the data of session.list.
+type MachineSessions struct {
+	Sessions []SessionRow     `json:"sessions"`
+	Offline  []OfflineMachine `json:"offline,omitempty"`
+}
+
 // HookEnv is the environment of the agent process. The oversire hook command sends it with each hook call.
 type HookEnv struct {
 	PaneKey         string `json:"paneKey,omitempty"`
@@ -335,7 +378,6 @@ const NoWindowsHome = "A Windows machine cannot be the home. The home is a macOS
 const (
 	FeatureLaunchEnv        = "launch-env"         // LaunchRequest.Env reaches the agent process
 	FeatureAgentSecrets     = "agent-secrets"      // the /v1/agent-secrets routes and LaunchRequest.EnvSecrets
-	FeatureAppCalls         = "app-calls"          // the /v1/app-calls routes: the oversire commands that the app runs
 	FeatureMirror           = "mirror"             // the /v1/mirror routes: the mirror feed for the client apps
 	FeatureMemberCalls      = "member-calls"       // the /v1/member-calls routes: the clicks of a client app
 	FeatureMirrorCI         = "mirror-ci"          // the mirror kinds ciJobs, ciChecks and ciState, and the query with=ci
@@ -350,7 +392,7 @@ const (
 	FeatureLinks            = "links"              // the routes /go/, /v1/presence and /v1/open, and the frame openRoute
 	FeatureTestMaps         = "test-maps"          // the /v1/test-maps routes, /v1/verify/settings, /v1/verify/unit-passes and the frame testMap
 	FeatureVerifyPlacement  = "verify-placement"   // GET|PUT /v1/verify/placement, VerifyClaimAnswer.Placement and the frame verifyPlacement
-	FeatureAppOpen          = "app-open"           // GET /v1/app, PUT /v1/app/settings and POST /v1/app/open (loopback only)
+	FeatureAppOpen          = "app-open"           // GET /v1/app and POST /v1/app/open (loopback only)
 	FeatureVerifyAttest     = "verify-attest"      // CI attestation: /v1/verify/covered, /v1/verify/statuses and the pre-push hook
 	FeatureCloudAlerts      = "cloud-alerts"       // POST /v1/alerts/link and DaemonInfo.Alerts
 	FeatureAgentAccounts    = "agent-accounts"     // the /v1/agent-accounts routes and oversire limits
@@ -451,13 +493,14 @@ type DaemonListen struct {
 }
 
 // DeviceKind: DeviceDaemon is a machine of the group, DeviceApp an app on a machine without a daemon,
-// DeviceCLI an oversire CLI with no daemon on its machine.
+// DeviceCLI an oversire CLI with no daemon on its machine, DeviceWeb a paired browser.
 type DeviceKind string
 
 const (
 	DeviceDaemon DeviceKind = "daemon"
 	DeviceApp    DeviceKind = "app"
 	DeviceCLI    DeviceKind = "cli"
+	DeviceWeb    DeviceKind = "web"
 )
 
 // GroupMember is one machine (daemon) of the group.
@@ -616,6 +659,34 @@ type QuestionView struct {
 	DaemonQuestion
 	State     string `json:"state"`
 	Dismissed bool   `json:"dismissed"`
+}
+
+// QuestionRowItem is an item of a QuestionRow.
+type QuestionRowItem struct {
+	ID          string       `json:"id"`
+	Text        string       `json:"text"`
+	Kind        QuestionKind `json:"kind"`
+	Options     []string     `json:"options"`
+	AllowsOther bool         `json:"allowsOther"`
+	Header      string       `json:"header,omitempty"`
+	Why         string       `json:"why,omitempty"`
+	Details     []string     `json:"details,omitempty"` // one for each option
+}
+
+// QuestionRow is one row of question.list.
+type QuestionRow struct {
+	ID         string            `json:"id"` // daemon:<machine>:<id on the machine>
+	Machine    string            `json:"machine"`
+	Session    string            `json:"session"`
+	Harness    string            `json:"harness"`
+	Key        *string           `json:"key"`
+	State      string            `json:"state"`
+	Via        QuestionVia       `json:"via"`
+	Answerable bool              `json:"answerable"`
+	AskedAt    time.Time         `json:"askedAt"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
+	KeepGoing  *KeepGoingPlan    `json:"keepGoing,omitempty"`
+	Items      []QuestionRowItem `json:"items"`
 }
 
 // AnswerOutcome is the result of an answer.

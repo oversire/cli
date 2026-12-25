@@ -37,6 +37,8 @@ type Options struct {
 	Rows     *capture.Writer
 	Machine  func() string
 	Home     func() bool // nil: this machine is home
+	// Sessions gives the sessions that intake.list reads. Nil: none.
+	Sessions func() []wire.DaemonSession
 	// Base is the context of a write that goes on when its caller leaves. Nil is the background context.
 	Base context.Context
 	Now  func() time.Time

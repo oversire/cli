@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/oversire/cli/appcall"
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -19,7 +19,7 @@ const (
 	actionApprove  = "ci.approve"
 )
 
-// writes gives the POST routes. Each one sends a member call to the source app. A daemon credential is let in:
+// writes gives the POST routes. Each one makes a member call. A daemon credential is let in:
 // a member daemon forwards the request of its CLI with it.
 func (r *Routes) writes() []server.Route {
 	run := func(in *wire.CIActionRequest, id string) error { in.Run = id; return nil }
@@ -44,10 +44,10 @@ func (r *Routes) writes() []server.Route {
 }
 
 // write is the handler of one write route. fill sets the {id} of the path, which wins over the body, and checks the body.
-func (r *Routes) write(action string, fill func(in *wire.CIActionRequest, id string) error) http.HandlerFunc {
+func (r *Routes) write(name string, fill func(in *wire.CIActionRequest, id string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		var in wire.CIActionRequest
-		if !server.Decode(w, req, appcall.MaxCallBody, "", &in) {
+		if !server.Decode(w, req, action.MaxCallBody, "", &in) {
 			return
 		}
 		repo, err := checkRepo(in.Repo)
@@ -64,12 +64,12 @@ func (r *Routes) write(action string, fill func(in *wire.CIActionRequest, id str
 			return
 		}
 		in.Repo = st.Repo
-		res, err := r.act(req.Context(), action, in, r.from(req))
+		res, err := r.act(req.Context(), name, in, r.from(req))
 		if err != nil {
 			r.fail(w, err)
 			return
 		}
-		if (action == actionRerun || action == actionRerunJob) && !res.Noop && res.Run != nil {
+		if (name == actionRerun || name == actionRerunJob) && !res.Noop && res.Run != nil {
 			r.x.ExpectAttempt(st.Repo, in.Run, res.Run.Attempt+1)
 		}
 		server.WriteJSON(w, http.StatusOK, res)
@@ -86,7 +86,7 @@ func (r *Routes) from(req *http.Request) wire.MemberCaller {
 	return wire.MemberCaller{Machine: c.Machine, Name: c.Name, Device: c.DeviceID}
 }
 
-// act sends one ci.* write to the source app and gives its data. The agent goes in the cli field, not in the args.
+// act runs one ci.* write and gives its data. The agent goes in the cli field, not in the args.
 func (r *Routes) act(ctx context.Context, action string, in wire.CIActionRequest, from wire.MemberCaller) (wire.CIActionResult, error) {
 	agent := in.Agent
 	in.Agent = ""
@@ -100,7 +100,7 @@ func (r *Routes) act(ctx context.Context, action string, in wire.CIActionRequest
 	}
 	var res wire.CIActionResult
 	if err := json.Unmarshal(data, &res); err != nil {
-		return wire.CIActionResult{}, &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no result for " + action + "."}
+		return wire.CIActionResult{}, &appError{status: wire.AppCallFailed, summary: "OverSire sent no result for " + action + "."}
 	}
 	return res, nil
 }

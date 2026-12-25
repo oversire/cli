@@ -48,7 +48,7 @@ func (c *cli) reviewMode(ctx context.Context, f *appFlags, key, wd string) wire.
 		args["key"] = key
 	}
 	unknown := wire.ProjectReview{Effective: "unknown"}
-	res, err := c.callApp(ctx, f, "project.review", args)
+	res, err := c.callAction(ctx, f, "project.review", args)
 	if err != nil || res.Status != wire.AppCallOK {
 		return unknown
 	}
@@ -131,7 +131,7 @@ func (h prHandoff) one(ctx context.Context, folder, title string) (wire.ReviewPR
 	if base != "" {
 		args["base"] = base
 	}
-	res, err := h.c.callApp(ctx, h.f, "review.openPR", args)
+	res, err := h.c.callAction(ctx, h.f, "review.openPR", args)
 	if err != nil {
 		return wire.ReviewPR{}, err
 	}
@@ -194,7 +194,7 @@ func (h prHandoff) bodyOf(ctx context.Context, folder, base string) string {
 
 // itemTitle gives the title of the item from the app. A failure gives the key.
 func (h prHandoff) itemTitle(ctx context.Context) string {
-	res, err := h.c.callApp(ctx, h.f, "item.get", map[string]any{"key": h.key})
+	res, err := h.c.callAction(ctx, h.f, "item.get", map[string]any{"key": h.key})
 	if err != nil || res.Status != wire.AppCallOK {
 		return h.key
 	}
@@ -291,11 +291,11 @@ func (c *cli) reviewMergePR(ctx context.Context, d daemonClient, key string, o m
 	*f.session = o.session
 	keys := []string{key}
 	if o.subItems {
-		parts, err := openParts(ctx, d, key)
+		det, err := foldedReview(ctx, d, key, "")
 		if err != nil {
 			return err
 		}
-		if len(parts) > 0 {
+		if parts := openParts(det); len(parts) > 0 {
 			keys = parts
 		}
 	}
@@ -460,7 +460,7 @@ func (c *cli) mergeOnePR(ctx context.Context, f *appFlags, j prJob, o mergeOpts)
 	if caller := c.mergeCaller(o.session); caller != nil {
 		args["caller"] = caller
 	}
-	res, err := c.callApp(ctx, f, "review.mergePR", args)
+	res, err := c.callAction(ctx, f, "review.mergePR", args)
 	if err != nil {
 		return err
 	}

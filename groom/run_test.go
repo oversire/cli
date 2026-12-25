@@ -93,7 +93,7 @@ func newRunRig(t *testing.T) *runRig {
 
 // daemon makes the runs of a daemon that starts now.
 func (r *runRig) daemon() {
-	r.runs = groom.NewRuns(groom.RunOptions{Board: r.board, Settings: r.settings, Launch: r.m, Runtimes: r.m,
+	r.runs = groom.NewRuns(groom.RunOptions{Writes: r.g, Board: r.board, Settings: r.settings, Launch: r.m, Runtimes: r.m,
 		Agents: agents.NewCatalog(r.oplog, nil, nil, device, nil), Sessions: r.book, Questions: &r.questions, Reviews: r.reviews,
 		Files: filepath.Join(r.t.TempDir(), "files"), Owns: func() bool { return r.owns }, Now: func() time.Time { return r.clock },
 		Busy: func(_ context.Context, key string) bool { return slices.Contains(r.busy, key) }, Log: slog.New(slog.DiscardHandler)})

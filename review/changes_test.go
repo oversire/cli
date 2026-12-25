@@ -155,12 +155,7 @@ func newPulls(t *testing.T, s setup) *pulls {
 
 	p := &pulls{t: t, tracker: providertest.NewFakeTracker(), host: &codeHost{FakeCodeHost: providertest.NewFakeCodeHost()}, rows: &written{}}
 	p.docs = docs.New(docs.Config{Store: m, Now: time.Now})
-	projects, err := p.tracker.Projects(ctx)
-	must(err)
-	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
-	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
-	index, _ := p.tracker.Index(ctx, projects[0].Ref)
-	must(p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil))
+	p.loadItems()
 	must(p.docs.PutCatalog(ctx, json.RawMessage(`{"repos":{"user":"me","owners":[]}}`)))
 	p.load()
 
@@ -198,6 +193,22 @@ func newPulls(t *testing.T, s setup) *pulls {
 	return p
 }
 
+// loadItems puts the items of the tracker into the docs, as a poll does.
+func (p *pulls) loadItems() {
+	p.t.Helper()
+	ctx := p.t.Context()
+	projects, err := p.tracker.Projects(ctx)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	statuses, _ := p.tracker.Statuses(ctx, projects[0].Ref)
+	items, _ := p.tracker.Items(ctx, projects[0].Ref, time.Time{}, 100)
+	index, _ := p.tracker.Index(ctx, projects[0].Ref)
+	if err := p.docs.PutProject(ctx, poll.TrackerRead{Summary: projects[0], StatusOptions: statuses, Items: items, Index: index, FetchedAt: time.Now()}, nil); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 // load puts the open pull requests of the code host into the docs, as a poll does.
 func (p *pulls) load() {
 	p.t.Helper()
@@ -230,8 +241,7 @@ func (p *pulls) written() []string {
 }
 
 func (p *pulls) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	res, _, err := p.book.Take(ctx, wire.AppCall{ID: "c1", Action: id, Args: json.RawMessage(args), Agent: agent})
-	return res, err
+	return p.book.Do(ctx, wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 }
 
 const (
@@ -273,7 +283,8 @@ func TestChanges(t *testing.T) {
 		sent, rows            []string
 		reads                 int
 	}{
-		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: ok, summary: "1 PR.", data: `"key":"FAKE-1"`},
+		{name: "list", id: "pr.list", args: `{"mine":true,"state":"open"}`, status: ok, summary: "1 PR.",
+			data: `"head":"FAKE-1","base":"main","draft":false,"author":"me","mine":true,"updatedAt":"2026-10-01T10:00:01Z","headSha":"abc1234","item":"FAKE-1","additions":3,"deletions":1}`},
 		{name: "list of the others", id: "pr.list", args: `{"mine":false}`, status: ok, summary: "0 PRs.", data: `{"prs":[],"total":0}`},
 		{name: "get", id: "pr.get", args: pr1, status: ok, summary: "fake/app#1 Add the fake (open).",
 			data: `"runs":[{"id":"3","workflow":"test"},{"id":"1","workflow":"lint"}]`},

@@ -29,10 +29,11 @@ type clientFrame struct {
 
 // viewer is one WebSocket on the stream of one session.
 type viewer struct {
-	conn    *websocket.Conn
-	session string
-	leases  *Leases
-	now     func() time.Time
+	conn     *websocket.Conn
+	session  string
+	leases   *Leases
+	now      func() time.Time
+	readOnly bool // a browser that can only read: no input, no size, no send, no interrupt
 
 	sent    uint64 // binary bytes sent; only the main loop writes it
 	acked   atomic.Uint64
@@ -129,7 +130,8 @@ func (v *viewer) readLoop(ctx context.Context) {
 	}
 }
 
-func (v *viewer) pinger(ctx context.Context, cancel func()) {
+// pinger ends a socket that does not answer.
+func pinger(ctx context.Context, conn *websocket.Conn, cancel func()) {
 	t := time.NewTicker(pingEvery)
 	defer t.Stop()
 	for {
@@ -138,7 +140,7 @@ func (v *viewer) pinger(ctx context.Context, cancel func()) {
 			return
 		case <-t.C:
 			pctx, done := context.WithTimeout(ctx, writeTimeout)
-			err := v.conn.Ping(pctx)
+			err := conn.Ping(pctx)
 			done()
 			if err != nil {
 				cancel()
@@ -150,9 +152,14 @@ func (v *viewer) pinger(ctx context.Context, cancel func()) {
 
 func (v *viewer) inFlight() uint64 { return v.sent - min(v.acked.Load(), v.sent) }
 
+const readOnlyReason = "This browser can only read and answer."
+
 // terminal serves a terminal view until the terminal ends or the client goes.
 func (v *viewer) terminal(ctx context.Context, src Source, size Viewport) error {
 	caps := src.Caps()
+	if v.readOnly {
+		caps.Writable, caps.Resizable, caps.Reason = false, false, readOnlyReason
+	}
 	attach := func() (Snapshot, <-chan Chunk, context.CancelFunc, error) {
 		actx, cancel := context.WithCancel(ctx)
 		snap, chunks, err := src.Attach(actx, size)
@@ -318,7 +325,11 @@ func (v *viewer) chat(ctx context.Context, src TurnSource, after int) error {
 		v.fail(ctx, "sourceFailed", err.Error())
 		return err
 	}
-	if err := v.send(ctx, wire.StreamAttached{Source: wire.SourceWire, Writable: true}); err != nil {
+	attached := wire.StreamAttached{Source: wire.SourceWire, Writable: !v.readOnly}
+	if v.readOnly {
+		attached.Reason = readOnlyReason
+	}
+	if err := v.send(ctx, attached); err != nil {
 		return err
 	}
 	for _, f := range TurnFrames(history) {
@@ -335,6 +346,10 @@ func (v *viewer) chat(ctx context.Context, src TurnSource, after int) error {
 		case cf := <-v.frames:
 			if cf.msg == nil {
 				v.fail(ctx, "notWritable", "The chat view takes text in a send frame.")
+				continue
+			}
+			if v.readOnly {
+				v.fail(ctx, "notWritable", readOnlyReason)
 				continue
 			}
 			var err error

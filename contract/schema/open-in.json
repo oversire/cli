@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/open-in.json",
+  "title": "OverSire open in a program",
+  "description": "The body of POST /v1/open-in (OVERSIRE-1323): show a folder of the daemon in the file manager or in a terminal of this machine. Only a caller on loopback. Exactly one of key, session, artifact and logs names the folder.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "OpenInRequest": {
+      "type": "object",
+      "properties": {
+        "in": { "enum": ["finder", "terminal"] },
+        "key": { "description": "An item key: its worktree.", "type": "string" },
+        "session": { "description": "A session id: its folder.", "type": "string" },
+        "artifact": { "description": "An artifact id: its draft folder.", "type": "string" },
+        "logs": { "description": "The log folder of the daemon.", "type": "boolean" },
+        "file": { "description": "A relative path in the folder.", "type": "string" }
+      },
+      "required": ["in"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,60 @@
+.start-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.start-list {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+}
+.start-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+.start-path {
+  overflow-wrap: anywhere;
+}
+.start-files,
+.start-buttons,
+.start-bar {
+  flex-wrap: wrap;
+}
+.start-trees {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.start-trees .row {
+  padding-block: 6px;
+}
+.start-trees .row .two > div {
+  overflow-wrap: anywhere;
+}
+.start-name {
+  flex-wrap: wrap;
+}
+.start-name button.lk {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+/* A phone has no width for the link buttons next to the text. They go below it, menu at the right. */
+@media (max-width: 760px) {
+  .start-trees .row:has(.btn:not(.ic)) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .start-trees .row:has(.btn:not(.ic)) :is(.two, .act) {
+    flex-basis: 100%;
+  }
+  .start-trees .row .act {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .start-trees .row .act .ic {
+    margin-left: auto;
+  }
+}

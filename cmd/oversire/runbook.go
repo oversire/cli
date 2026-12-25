@@ -38,7 +38,7 @@ fix takes --step STEP, with --pick N for the second fix, or --all for the first 
 retry and skip take the current step when you give no --step. - reads the file from stdin.
 The daemon runs the runbook commands, with no app. stop also stops the session of the live step.
 The daemon keeps 20 changes for undo, and a restart drops them. Only a human runs rm, start and stop.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 // runbookActions maps a command to its action.
 var runbookActions = map[string]string{
@@ -194,7 +194,7 @@ func (c *cli) runbook(ctx context.Context, args []string) error {
 	if sub == "check" {
 		return c.runbookCheck(ctx, f, a)
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // readJSON reads a JSON value of the kind that open names ({ or [) from a file or stdin.
@@ -222,7 +222,7 @@ func (c *cli) printRunbookList(data json.RawMessage) error {
 		DefaultOf []string `json:"defaultOf"`
 	}
 	if err := json.Unmarshal(data, &rows); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -241,7 +241,7 @@ func (c *cli) printRunbook(data json.RawMessage) error {
 		Agents []string `json:"agents"`
 	}
 	if err := json.Unmarshal(data, &b); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "STEP\tNAME\tAGENT\tGATE\tREVIEW")
@@ -279,7 +279,7 @@ func runbookValid(data json.RawMessage) error {
 // runbookCheck runs `oversire runbook check`. The summary of the app lists the problems, so the lines of the problems
 // and of their fixes take their place. With no problem, the summary prints.
 func (c *cli) runbookCheck(ctx context.Context, f *appFlags, args map[string]any) error {
-	res, err := c.callApp(ctx, f, "runbook.validate", args)
+	res, err := c.callAction(ctx, f, "runbook.validate", args)
 	if err != nil {
 		return err
 	}
@@ -299,7 +299,7 @@ func (c *cli) runbookCheck(ctx context.Context, f *appFlags, args map[string]any
 		Problems []checkProblem `json:"problems"`
 	}
 	if err := json.Unmarshal(res.Data, &r); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(r.Problems) == 0 {
 		fmt.Fprintln(c.out, res.Summary)
@@ -324,7 +324,7 @@ func (c *cli) printRunbookCheck(data json.RawMessage, id any) error {
 		Problems []checkProblem `json:"problems"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	mark := map[string]string{"warning": "▲"}
 	for _, p := range r.Problems {
@@ -365,7 +365,7 @@ func (c *cli) printRunbookStatus(data json.RawMessage) error {
 		} `json:"steps"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(r.Steps) == 0 {
 		return nil

@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oversire.dev/contract/notice.json",
+  "title": "OverSire notices",
+  "description": "The notices of the home daemon (OVERSIRE-1323). A client of GET /v1/connect sends ClientState at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the smallest idle time. Only daemon code gives a label, a method or a path of a button. The shim posts only a path that starts with /v1/ on the home daemon.",
+  "x-oversire-schema": 1,
+  "$defs": {
+    "NoticeCall": {
+      "description": "The call of a button. The path is always the press route of the notice. The daemon keeps what the button does.",
+      "type": "object",
+      "properties": {
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/v1/notices/[A-Za-z0-9._:-]+/press$" },
+        "body": { "$ref": "#/$defs/NoticePress" }
+      },
+      "required": ["method", "path", "body"],
+      "additionalProperties": false
+    },
+    "NoticeInput": {
+      "description": "The button asks for a text. The client adds it to the body of the call in field.",
+      "type": "object",
+      "properties": {
+        "field": { "const": "text" },
+        "placeholder": { "type": "string" }
+      },
+      "required": ["field", "placeholder"],
+      "additionalProperties": false
+    },
+    "NoticeButton": {
+      "description": "One button. It has a route (the client opens the page) or a call (the client posts it).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "route": { "$ref": "link.json#/$defs/RoutePath" },
+        "call": { "$ref": "#/$defs/NoticeCall" },
+        "input": { "$ref": "#/$defs/NoticeInput" },
+        "destructive": { "type": "boolean" }
+      },
+      "required": ["id", "label"],
+      "additionalProperties": false
+    },
+    "NoticeLevel": { "enum": ["passive", "active", "timeSensitive"] },
+    "Notice": {
+      "description": "One open notice. A new notice with the same id replaces the old one. A click on the notice opens route.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]+$" },
+        "at": { "type": "string", "format": "date-time" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "body": { "type": "string" },
+        "thread": { "description": "The notices of one thread stay together.", "type": "string" },
+        "level": { "$ref": "#/$defs/NoticeLevel" },
+        "sound": { "type": "boolean" },
+        "route": { "$ref": "link.json#/$defs/RoutePath" },
+        "buttons": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/NoticeButton" } }
+      },
+      "required": ["id", "at", "title", "subtitle", "body", "thread", "level", "sound", "route", "buttons"],
+      "additionalProperties": false
+    },
+    "NoticesPage": {
+      "description": "The answer of GET /v1/notices: all open notices, the newest first.",
+      "type": "object",
+      "properties": { "notices": { "type": "array", "items": { "$ref": "#/$defs/Notice" } } },
+      "required": ["notices"],
+      "additionalProperties": false
+    },
+    "NoticeFrame": {
+      "type": "object",
+      "properties": { "type": { "const": "notice" }, "notice": { "$ref": "#/$defs/Notice" } },
+      "required": ["type", "notice"],
+      "additionalProperties": false
+    },
+    "NoticeRemovedFrame": {
+      "type": "object",
+      "properties": { "type": { "const": "noticeRemoved" }, "ids": { "type": "array", "items": { "type": "string" } } },
+      "required": ["type", "ids"],
+      "additionalProperties": false
+    },
+    "ClientState": {
+      "description": "The message of a client on GET /v1/connect. notices: the client can show a notice now. links: the client takes openRoute. idle: the seconds since the last input of the user.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "client" },
+        "notices": { "type": "boolean" },
+        "links": { "type": "boolean" },
+        "idle": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["type", "notices", "links", "idle"],
+      "additionalProperties": false
+    },
+    "NoticePress": {
+      "description": "The body of POST /v1/notices/{id}/press.",
+      "type": "object",
+      "properties": {
+        "button": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" }
+      },
+      "required": ["button"],
+      "additionalProperties": false
+    },
+    "Handoff": {
+      "description": "The body of POST /v1/handoff and the answer of GET /v1/handoff/{id}: a text that the shim gives to a page. The daemon keeps it in memory for one read or 10 minutes.",
+      "type": "object",
+      "properties": { "text": { "type": "string", "maxLength": 65536 } },
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "HandoffRef": {
+      "type": "object",
+      "properties": { "id": { "type": "string", "minLength": 1 } },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "NoticeSettings": {
+      "description": "The settings section notices of the home daemon. quiet: times HH:MM, empty is off.",
+      "type": "object",
+      "properties": {
+        "ci": {
+          "type": "object",
+          "properties": {
+            "started": { "type": "boolean" }, "succeeded": { "type": "boolean" }, "failed": { "type": "boolean" },
+            "cancelled": { "type": "boolean" }, "other": { "type": "boolean" }, "problems": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "sessionDone": { "type": "boolean" },
+        "items": { "$ref": "#/$defs/ItemNotices" },
+        "sound": {
+          "type": "object",
+          "properties": { "asks": { "type": "boolean" }, "fails": { "type": "boolean" }, "ready": { "type": "boolean" } },
+          "additionalProperties": false
+        },
+        "quiet": {
+          "type": "object",
+          "properties": { "from": { "type": "string" }, "to": { "type": "string" } },
+          "additionalProperties": false
+        },
+        "unreadDot": { "type": "boolean" },
+        "mutedMachines": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "NotifyScope": {
+      "description": "any: each item. mine: an item that the user made or has.",
+      "type": "object",
+      "properties": { "any": { "type": "boolean" }, "mine": { "type": "boolean" } },
+      "additionalProperties": false
+    },
+    "ItemNotices": {
+      "description": "The item notices of all projects. projects.settings[P].notifications replaces it for one project.",
+      "type": "object",
+      "properties": {
+        "mention": { "type": "boolean" }, "comment": { "$ref": "#/$defs/NotifyScope" }, "status": { "$ref": "#/$defs/NotifyScope" },
+        "added": { "$ref": "#/$defs/NotifyScope" }, "assigned": { "type": "boolean" }, "closed": { "$ref": "#/$defs/NotifyScope" },
+        "otherFields": { "$ref": "#/$defs/NotifyScope" }, "intake": { "type": "boolean" },
+        "agentWaiting": { "type": "boolean" }, "agentDone": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

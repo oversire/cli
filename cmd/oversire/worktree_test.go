@@ -74,7 +74,7 @@ func TestWorktreeBindings(t *testing.T) {
 func TestWorktreeRm(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Removed 2 things of OVERSIRE-1."}
 	}
 	if err := c.worktree(context.Background(), []string{"rm", "oversire-1"}); err != nil {
@@ -93,7 +93,7 @@ func TestWorktreeRm(t *testing.T) {
 	if got := app.args(t); got["force"] != true || len(got["lines"].([]any)) != 2 {
 		t.Fatalf("%v", got)
 	}
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "2 cleanup lines of OVERSIRE-1.",
 			Data: json.RawMessage(`{"items":{"OVERSIRE-1":[{"id":"card|c","kind":"card","title":"Orca card \"c\"","detail":"Folder workspace.","safe":true,"removable":true},` +
 				`{"id":"pr|a/b#3","kind":"pr","title":"PR #3 is still open","detail":"a/b","safe":false,"removable":false}]}}`)}
@@ -124,7 +124,7 @@ func TestWorktreeRm(t *testing.T) {
 func TestWorktreeRmForceHumanOnly(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run worktree.remove. Ask the user to run it."}
 	}
 	err := c.worktree(context.Background(), []string{"rm", "OVERSIRE-1", "--force", "--harness", "claude", "--session", "s1"})
@@ -133,5 +133,31 @@ func TestWorktreeRmForceHumanOnly(t *testing.T) {
 	}
 	if got := app.last(t); got.Agent != "claude s1" {
 		t.Fatalf("agent %q", got.Agent)
+	}
+}
+
+// OVERSIRE-1313: worktree ls --all runs worktree.list and names each machine that gives no worktrees.
+func TestWorktreeListAll(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	data, err := json.Marshal(wire.GroupWorktrees{Machines: []wire.MachineWorktrees{
+		{Machine: "mbp", Worktrees: []wire.WorktreeInfo{{Path: "/code/fake/.wt/fake-1", Repo: "fake", Branch: "fake-1", Ahead: 2}}},
+		{Machine: "mini", Offline: true}, {Machine: "mba", TooOld: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.answer = func(call appCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Worktrees: 1. Machines: 3.", Data: data}
+	}
+	if err := c.dispatch(t.Context(), []string{"worktree", "ls", "--all"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "worktree.list" {
+		t.Fatal(call.Action)
+	}
+	for _, want := range []string{"mbp ", "/code/fake/.wt/fake-1", "mini is offline.", "The daemon on mba is too old."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %s", want, out)
+		}
 	}
 }

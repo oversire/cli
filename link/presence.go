@@ -21,7 +21,7 @@ type Presence struct {
 // Match finds the WebSocket of the app of this presence.
 func (p Presence) Match(c server.Caller) bool {
 	if p.Loopback {
-		return c.Loopback
+		return c.Loopback && !c.IsWeb()
 	}
 	return c.DeviceID == p.Device && !c.IsDaemon()
 }

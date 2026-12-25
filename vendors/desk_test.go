@@ -94,48 +94,53 @@ func newDesk(t *testing.T) *deskWorld {
 	return w
 }
 
-func deskCall(action string, args any) wire.AppCall {
+func deskCall(action string, args any) wire.MemberCall {
 	b, _ := json.Marshal(args)
-	return wire.AppCall{ID: "c-1", Action: "vendorAccount." + action, Args: b}
+	return humanCall("vendorAccount."+action, b)
 }
 
-func addCall(vendor, token string, values map[string]string, replace bool) wire.AppCall {
+// humanCall is the call of a person at the CLI of mba.
+func humanCall(action string, args json.RawMessage) wire.MemberCall {
+	return wire.MemberCall{ID: "c-1", Action: action, Args: args, From: wire.MemberCaller{Machine: "mba"}, CLI: &wire.MemberCLI{}}
+}
+
+func addCall(vendor, token string, values map[string]string, replace bool) wire.MemberCall {
 	return deskCall("add", wire.VendorAccountAddArgs{Provider: vendor, Values: values, Token: token, Replace: replace})
 }
 
 // editCall is the save of the account form: it names the account that it changes.
-func editCall(replacing, token string, values map[string]string) wire.AppCall {
+func editCall(replacing, token string, values map[string]string) wire.MemberCall {
 	return deskCall("add", wire.VendorAccountAddArgs{Provider: "plane", Values: values, Token: token, Replacing: replacing})
 }
 
-func oneCall(action, account string) wire.AppCall {
+func oneCall(action, account string) wire.MemberCall {
 	return deskCall(action, map[string]string{"account": account})
 }
 
 var acme = map[string]string{"workspace": "acme"}
 
 // take wants an answer of the daemon.
-func (w *deskWorld) take(c wire.AppCall) wire.AppCallResult {
+func (w *deskWorld) take(c wire.MemberCall) wire.AppCallResult {
 	w.t.Helper()
-	res, handled, err := w.book.Take(context.Background(), c)
-	if !handled || err != nil || res.ID != c.ID {
-		w.t.Fatal(handled, err, res)
+	res, err := w.book.Do(context.Background(), c)
+	if err != nil || res.ID != c.ID {
+		w.t.Fatal(err, res)
 	}
 	return res
 }
 
 // click is a click in the app of a Mac.
-func (w *deskWorld) click(machine string, c wire.AppCall) wire.AppCallResult {
+func (w *deskWorld) click(machine string, c wire.MemberCall) wire.AppCallResult {
 	w.t.Helper()
-	res, handled, err := w.book.TakeMember(context.Background(),
-		wire.MemberCall{ID: c.ID, Action: c.Action, Args: c.Args, From: wire.MemberCaller{Machine: machine}})
-	if !handled || err != nil {
-		w.t.Fatal(handled, err, res)
+	c.From, c.CLI = wire.MemberCaller{Machine: machine}, nil
+	res, err := w.book.Do(context.Background(), c)
+	if err != nil {
+		w.t.Fatal(err, res)
 	}
 	return res
 }
 
-func (w *deskWorld) ok(c wire.AppCall) wire.AppCallResult {
+func (w *deskWorld) ok(c wire.MemberCall) wire.AppCallResult {
 	w.t.Helper()
 	res := w.take(c)
 	if res.Status != wire.AppCallOK {
@@ -145,12 +150,12 @@ func (w *deskWorld) ok(c wire.AppCall) wire.AppCallResult {
 }
 
 func TestDeskAccess(t *testing.T) {
-	remote := func(c wire.AppCall) wire.AppCall { c.Client = &wire.MemberCaller{Machine: "mbp"}; return c }
-	agent := func(c wire.AppCall) wire.AppCall { c.Agent = "claude s1"; return c }
+	remote := func(c wire.MemberCall) wire.MemberCall { c.From.Machine = "mbp"; return c }
+	agent := func(c wire.MemberCall) wire.MemberCall { c.CLI = &wire.MemberCLI{Agent: "claude s1"}; return c }
 	const client = "This Mac is a client. Run it on the home Mac mba."
 	for _, tc := range []struct {
 		name    string
-		call    wire.AppCall
+		call    wire.MemberCall
 		click   string // the Mac of a click in the app
 		refusal string // of a notAllowed answer
 	}{
@@ -194,7 +199,7 @@ func TestAdd(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		setup   func(*deskWorld)
-		call    wire.AppCall
+		call    wire.MemberCall
 		probe   error
 		status  wire.AppCallStatus
 		summary string
@@ -305,17 +310,17 @@ func TestAddHidesTheToken(t *testing.T) {
 	const marker = "marker-7f3a9c"
 	for _, tc := range []struct {
 		name  string
-		call  wire.AppCall
+		call  wire.MemberCall
 		setup func(*deskWorld)
 	}{
 		{name: "good", call: addCall("plane", marker, acme, false)},
 		{name: "a failed probe", call: addCall("plane", marker, acme, false), setup: func(w *deskWorld) { w.probe = provider.ErrForbidden }},
 		{name: "the vault fails", call: addCall("plane", marker, acme, false),
 			setup: func(w *deskWorld) { w.vault.fail = provider.Vendor("x", marker) }},
-		{name: "a bad value", call: wire.AppCall{ID: "c-1", Action: "vendorAccount.add",
-			Args: json.RawMessage(`{"provider":"plane","values":{"workspace":["` + marker + `"]},"token":"` + marker + `"}`)}},
-		{name: "a bad token type", call: wire.AppCall{ID: "c-1", Action: "vendorAccount.add",
-			Args: json.RawMessage(`{"provider":"plane","token":["` + marker + `"]}`)}},
+		{name: "a bad value", call: humanCall("vendorAccount.add",
+			json.RawMessage(`{"provider":"plane","values":{"workspace":["`+marker+`"]},"token":"`+marker+`"}`))},
+		{name: "a bad token type", call: humanCall("vendorAccount.add",
+			json.RawMessage(`{"provider":"plane","token":["`+marker+`"]}`))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newDesk(t)

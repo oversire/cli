@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -41,9 +43,10 @@ func init() {
 	coverRoute("POST /v1/questions/{id}/dismiss", "question dismiss")
 	coverRoute("PUT /v1/sessions/{id}/keep-going", "session keep-going")
 	coverRoute("POST /v1/sessions/{id}/resume", "session resume")
+	coverRoutes("session summary", "GET /v1/sessions/{id}/summary", "POST /v1/sessions/{id}/summary")
+	coverRoute("POST /v1/sessions/{id}/about", "session about")
 	coverRoute("PUT /v1/session-accounts/{session}", "session account")
 	coverRoute("GET /v1/session-accounts/{session}", "session account")
-
 }
 
 // sesDaemon is a fake daemon for the session and question routes. It records each request as "METHOD path?query body".
@@ -154,6 +157,84 @@ func TestSessionLsMachineAsksTheApp(t *testing.T) {
 	}
 	if app.last(t).Action != "session.list" {
 		t.Fatal(app.last(t))
+	}
+}
+
+// OVERSIRE-1312: --machine passes a call to another machine of the group. session.list gives its sessions.
+func TestSessionCommandsOfAnotherMachine(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	list := wire.MachineSessions{Sessions: []wire.SessionRow{
+		{Machine: "mbp", ID: "a", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "working"},
+		{Machine: "mini", ID: "old", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOrca, State: "done"},
+		{Machine: "mini", ID: "b", Key: "OVERSIRE-12", Agent: "claude", Runtime: wire.RuntimeOversire, State: "working"},
+	}}
+	data, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(v any) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(v) }
+	}
+	d := &sesDaemon{routes: map[string]func(http.ResponseWriter, *http.Request){
+		"GET /v1/actions/session.list":  answer(wire.AppCallResult{Status: wire.AppCallOK, Data: data}),
+		"GET /v1/sessions/b/turns":      answer(wire.SessionTurnsPage{Turns: []wire.SessionTurn{}}),
+		"POST /v1/sessions/b/handover":  answer(struct{}{}),
+		"PUT /v1/sessions/b/keep-going": answer(wire.SessionAuto{KeepGoing: true}),
+		"POST /v1/sessions/b/resume":    answer(wire.DaemonSession{ID: "b"}),
+		"GET /v1/questions/q1/given":    answer(map[string]any{}),
+		"POST /v1/questions/q1/hold":    answer(wire.KeepGoingPlan{State: wire.KeepGoingHeld}),
+		"GET /v1/sessions/b/stream": func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			_, _, _ = conn.Read(r.Context())
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		},
+	}}
+	fakeDaemon(t, c, d)
+	for _, tc := range []struct{ args, want string }{
+		{"session turns OVERSIRE-12 --machine mini", "GET /v1/sessions/b/turns?after=0&machine=mini "},
+		{"session watch b --machine mini", "GET /v1/sessions/b/stream?machine=mini "},
+		{"session handover b --view chat --machine Mini", `POST /v1/sessions/b/handover?machine=mini {"view":"chat"}`},
+		{"session keep-going b on --machine mini", `PUT /v1/sessions/b/keep-going?machine=mini {"on":true}`},
+		{"session resume b --machine mini", "POST /v1/sessions/b/resume?machine=mini {}"},
+		{"question show q1 --machine mini", "GET /v1/questions/q1/given?machine=mini "},
+		{"question hold q1 --machine mini", "POST /v1/questions/q1/hold?machine=mini {}"},
+	} {
+		if err := c.dispatch(context.Background(), strings.Fields(tc.args)); err != nil || d.last() != tc.want {
+			t.Errorf("%s: %v, sent %q", tc.args, err, d.last())
+		}
+	}
+	// The commands that run an action of the daemon.
+	var ran []string
+	for _, id := range []string{"session.stop", "session.summary", "session.summarize", "session.about"} {
+		d.routes["POST /v1/actions/"+id] = func(w http.ResponseWriter, r *http.Request) {
+			ran = append(ran, d.last())
+			json.NewEncoder(w).Encode(wire.AppCallResult{Status: wire.AppCallOK, Summary: "Done it.",
+				Data: json.RawMessage(`{"done":["a fix"],"files":[],"decisions":[],"questions":["why?"],"at":"2026-10-22T09:33:20Z"}`)})
+		}
+	}
+	var out strings.Builder
+	c.out = &out
+	for _, tc := range []struct{ args, action, body string }{
+		{"session stop b --machine mini", "session.stop", `{"id":"b","machine":"mini"}`},
+		{"session summary OVERSIRE-12 --machine mini", "session.summary", `{"id":"b","machine":"mini"}`},
+		{"session summary b --new --machine mini", "session.summarize", `{"id":"b","machine":"mini"}`},
+		{"session about b why --machine mini", "session.about", `{"id":"b","machine":"mini","question":"why"}`},
+	} {
+		ran, out = nil, strings.Builder{}
+		err := c.dispatch(context.Background(), strings.Fields(tc.args))
+		if err != nil || len(ran) != 1 || !strings.HasPrefix(ran[0], "POST /v1/actions/"+tc.action+" ") || !strings.Contains(ran[0], `"args":`+tc.body) {
+			t.Errorf("%s: %v, sent %q", tc.args, err, ran)
+		}
+		if strings.HasPrefix(tc.args, "session summary") && !strings.Contains(out.String(), "Open questions:\n- why?") {
+			t.Errorf("%s printed %q", tc.args, out.String())
+		}
+	}
+	if err := c.dispatch(context.Background(), strings.Fields("session turns zz --machine mini")); err == nil ||
+		!strings.Contains(err.Error(), "There is no session zz on mini.") {
+		t.Error(err)
 	}
 }
 
@@ -621,7 +702,7 @@ func TestSessionsOfAMachineOfTheDaemon(t *testing.T) {
 func TestSessionStartAgentRefused(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		if call.Agent != "" {
 			return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "An agent cannot run " + call.Action + ". Ask the user to run it."}
 		}
@@ -808,7 +889,7 @@ func TestSessionAccountRecordAndShow(t *testing.T) {
 func TestSessionStartIn(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
@@ -833,7 +914,7 @@ func TestSessionStartIn(t *testing.T) {
 func TestSessionStartModel(t *testing.T) {
 	c, _, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session for OVERSIRE-12 starts in repo."}
 	}
 	ctx := context.Background()
@@ -863,11 +944,46 @@ func TestSessionStartModel(t *testing.T) {
 	}
 }
 
+// OVERSIRE-1313: session new uploads its files first, then sends their paths.
+func TestSessionNewCommand(t *testing.T) {
+	c, _, _ := testCLI(t, "")
+	app := appDaemon(t, c, server.Route{Pattern: "POST /v1/files", Access: server.Member, Handle: func(w http.ResponseWriter, _ *http.Request) {
+		server.WriteJSON(w, http.StatusOK, wire.WorkspaceFilesResult{Paths: []string{"/up/1a/notes.txt"}})
+	}})
+	app.answer = func(call appCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "A session starts in repo."}
+	}
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		args         []string
+		action, want string
+	}{
+		{[]string{"new", "--project", "oversire", "Fix the door"}, "session.new",
+			`{"agent":"","intake":false,"machine":"","project":"OVERSIRE","prompt":"Fix the door","title":""}`},
+		{[]string{"new", "--project", "OVERSIRE", "--intake", "--title", "Door", "--agent", "codex", "--machine", "mini", "--file", file}, "session.new",
+			`{"agent":"codex","files":["/up/1a/notes.txt"],"intake":true,"machine":"mini","project":"OVERSIRE","title":"Door"}`},
+		{[]string{"options"}, "session.options", `{}`},
+	} {
+		if err := c.dispatch(t.Context(), append([]string{"session"}, x.args...)); err != nil {
+			t.Fatal(err)
+		}
+		if call := app.last(t); call.Action != x.action || string(call.Args) != x.want {
+			t.Fatal(call.Action, string(call.Args))
+		}
+	}
+	if err := c.dispatch(t.Context(), []string{"session", "new", "Fix the door"}); err == nil || app.count() != 3 {
+		t.Fatal("a session with no project started", err)
+	}
+}
+
 // OVERSIRE-1088: session plan sends the keys in the given order, in upper case, with the reason line.
 func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "One Plan session for OVERSIRE-12 and OVERSIRE-13 starts in repo."}
 	}
 	ctx := context.Background()
@@ -888,7 +1004,7 @@ func TestSessionPlanSendsKeysInOrder(t *testing.T) {
 		t.Fatal(string(app.last(t).Args))
 	}
 	// A refusal of the app is a failure of the command.
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallNotAllowed, Summary: "OVERSIRE-13 is not an item of the same project."}
 	}
 	err := c.dispatch(ctx, []string{"session", "plan", "OVERSIRE-12", "OVERSIRE-13"})

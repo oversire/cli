@@ -122,26 +122,32 @@ type activityFact struct {
 	Actor string `json:"actor,omitempty"`
 }
 
+// itemFact is the item with its description.
+type itemFact struct {
+	wire.ItemRow
+	Body string `json:"body,omitempty"`
+}
+
 // Facts is all that the daemon knows about one work item. The JSON names are those of WorkFacts in the app.
 type Facts struct {
-	Key        string         `json:"key"`
-	Item       *facts         `json:"item,omitempty"`
-	SubItems   []subItem      `json:"subItems"`
-	Progress   *progressFact  `json:"progress,omitempty"`
-	Relations  []relationFact `json:"relations,omitzero"` // nil: the tracker has none, or they are not read
-	Blockers   []string       `json:"blockers"`
-	Areas      []string       `json:"areas"`
-	Branch     string         `json:"branch,omitempty"`
-	BranchFrom string         `json:"branchFrom,omitempty"` // checkout, pr or template
-	PRs        []prFact       `json:"prs"`
-	Runs       []runFact      `json:"runs"`
-	CI         string         `json:"ci,omitempty"` // ok, running or failed
-	Sessions   []SessionFact  `json:"sessions"`
-	Questions  []QuestionFact `json:"questions"`
-	Queue      *QueueFact     `json:"queue,omitempty"`
-	Orders     []orderFact    `json:"orders"`
-	Activity   []activityFact `json:"activity"` // the newest first
-	Notes      []string       `json:"notes"`    // the facts that are not known, and why
+	Key        string            `json:"key"`
+	Item       *itemFact         `json:"item,omitempty"`
+	SubItems   []wire.SubItemRow `json:"subItems"`
+	Progress   *progressFact     `json:"progress,omitempty"`
+	Relations  []relationFact    `json:"relations,omitzero"` // nil: the tracker has none, or they are not read
+	Blockers   []string          `json:"blockers"`
+	Areas      []string          `json:"areas"`
+	Branch     string            `json:"branch,omitempty"`
+	BranchFrom string            `json:"branchFrom,omitempty"` // checkout, pr or template
+	PRs        []prFact          `json:"prs"`
+	Runs       []runFact         `json:"runs"`
+	CI         string            `json:"ci,omitempty"` // ok, running or failed
+	Sessions   []SessionFact     `json:"sessions"`
+	Questions  []QuestionFact    `json:"questions"`
+	Queue      *QueueFact        `json:"queue,omitempty"`
+	Orders     []orderFact       `json:"orders"`
+	Activity   []activityFact    `json:"activity"` // the newest first
+	Notes      []string          `json:"notes"`    // the facts that are not known, and why
 }
 
 // summary is one line, as the app wrote it.
@@ -208,7 +214,7 @@ func (x *Context) read(ctx context.Context, c action.Call) (action.Answer, error
 	if key == "" {
 		return action.Answer{}, action.NotAllowed("Give the key of an item, for example OVERSIRE-12.")
 	}
-	f := Facts{Key: key, SubItems: []subItem{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
+	f := Facts{Key: key, SubItems: []wire.SubItemRow{}, Blockers: []string{}, Areas: []string{}, PRs: []prFact{}, Runs: []runFact{},
 		Sessions: append([]SessionFact{}, x.o.Sessions(key)...), Questions: append([]QuestionFact{}, x.o.Questions(key)...),
 		Orders: []orderFact{}, Activity: []activityFact{}, Notes: []string{}}
 	for n := range f.Sessions {
@@ -331,14 +337,14 @@ func newestFirst(runs []wire.CIRun) {
 
 func (x *Context) item(ctx context.Context, f *Facts, s Snap, it Item, items map[string]Item) {
 	b := x.o.Board
-	row := s.facts(it.Item)
-	row.Body = shorten(it.Item.Body, factsBody)
-	f.Item = &row
+	row := s.row(it.Item)
+	row.StatusID = "" // WorkFacts has no status id
+	f.Item = &itemFact{row, shorten(it.Item.Body, factsBody)}
 	below := s.OpenBelow()
 	kids := s.Children(it.Item.ID)
-	for _, k := range kids {
-		o, _ := s.option(k.StatusOptionID)
-		f.SubItems = append(f.SubItems, subItem{Key: k.Key, Title: k.Title, Status: o.Name, Done: s.finished(k, below)})
+	f.SubItems = s.subRows(kids)
+	for n := range f.SubItems {
+		f.SubItems[n].StatusID = ""
 	}
 	// The index counts also the sub-items that are not loaded.
 	states := map[string]string{}

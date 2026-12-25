@@ -1,0 +1,91 @@
+.ag-wrap {
+  flex-wrap: wrap;
+}
+/* Two classes: the rules of .row must not win. */
+.row.ag-row {
+  flex-wrap: wrap;
+  padding-block: 6px;
+}
+.row.ag-row > .two {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.ag-row .act {
+  flex-wrap: wrap;
+}
+.ag-row > .two + .act {
+  margin-left: auto;
+}
+
+.ag-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ag-form .f.end,
+.ag-bar {
+  flex-wrap: wrap;
+}
+.ag-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.ag-env {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ag-env legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 500;
+}
+.ag-var {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ag-var .ag-key {
+  width: 190px;
+}
+.ag-var .inp.grow,
+.ag-var .ag-secret {
+  min-width: 140px;
+}
+
+.ag-prompt {
+  padding-block: 8px;
+}
+.ag-prompt .ta {
+  width: 100%;
+  resize: vertical;
+}
+
+.ag-limit {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) minmax(60px, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+.ag-limit > .when {
+  grid-column: 2 / -1;
+}
+
+.ag-pre {
+  margin: 0;
+  font: 12px / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ag-file:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

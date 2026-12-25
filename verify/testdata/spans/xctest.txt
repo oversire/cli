@@ -1,0 +1,18 @@
+Test Suite 'Selected tests' started at 2026-12-24 20:39:41.016.
+Test Suite 'OverSirePackageTests.xctest' started at 2026-12-24 20:39:41.017.
+Test Suite 'ContractTests' started at 2026-12-24 20:39:41.017.
+Test Case '-[ContractTests.ContractTests testAgentLimitLevelOrder]' started.
+Test Case '-[ContractTests.ContractTests testAgentLimitLevelOrder]' passed (0.004 seconds).
+Test Suite 'ContractTests' passed at 2026-12-24 20:39:44.109.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 3.087 (3.091) seconds
+Test Suite 'MirrorBodyFixtureTests' started at 2026-12-24 20:39:44.109.
+Test Suite 'MirrorBodyFixtureTests' passed at 2026-12-24 20:39:44.174.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.065 (0.065) seconds
+Test Suite 'OverSirePackageTests.xctest' passed at 2026-12-24 20:39:44.174.
+	 Executed 33 tests, with 0 failures (0 unexpected) in 3.152 (3.156) seconds
+Test Suite 'Selected tests' passed at 2026-12-24 20:39:44.174.
+	 Executed 33 tests, with 0 failures (0 unexpected) in 3.152 (3.158) seconds
+◇ Test run started.
+↳ Testing Library Version: 1085
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

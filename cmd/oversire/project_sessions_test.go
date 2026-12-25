@@ -9,8 +9,8 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func sessionsAnswer(openIn string, root any) func(wire.AppCall) wire.AppCallResult {
-	return func(call wire.AppCall) wire.AppCallResult {
+func sessionsAnswer(openIn string, root any) func(appCall) wire.AppCallResult {
+	return func(call appCall) wire.AppCallResult {
 		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": openIn, "root": root, "group": ".wt/{key}"})
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "line", Data: b}
 	}
@@ -112,7 +112,7 @@ func TestProjectSessionsAgentModel(t *testing.T) {
 	c, out, _ := testCLI(t, "")
 	c.wd = "/w/sub"
 	app := appDaemon(t, c)
-	app.answer = func(call wire.AppCall) wire.AppCallResult {
+	app.answer = func(call appCall) wire.AppCallResult {
 		b, _ := json.Marshal(map[string]any{"project": "CAR", "openIn": "tab", "root": "/w/car", "group": ".wt/{key}",
 			"agent": "orca:opencode", "model": "opencode-go/deepseek-v4.1-flash"})
 		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "line", Data: b}

@@ -245,7 +245,7 @@ func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answe
 		if atWarn(a.Level) {
 			alerting++
 		}
-		if level := openLevel(a, data.Acks); level != "" {
+		if level := OpenLevel(a, data.Acks); level != "" {
 			open++
 			if level.Rank() > data.WorstOpen.Rank() {
 				data.WorstOpen = level
@@ -263,8 +263,8 @@ func (r *Routes) showAction(ctx context.Context, call action.Call) (action.Answe
 		n, plural(n), alerting, isAre(alerting), open, isAre(open))}, nil
 }
 
-// openLevel gives the worst level of a window at Warn or higher that no acknowledge holds, or "".
-func openLevel(a wire.AgentAccount, acks []wire.AgentAccountAck) wire.AgentLimitLevel {
+// OpenLevel gives the worst level of a window at Warn or higher that no acknowledge holds, or "".
+func OpenLevel(a wire.AgentAccount, acks []wire.AgentAccountAck) wire.AgentLimitLevel {
 	var windows []wire.AgentLimitWindow
 	if a.Limits != nil {
 		windows = a.Limits.Windows

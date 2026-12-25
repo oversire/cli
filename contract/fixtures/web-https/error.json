@@ -1,0 +1,4 @@
+{
+  "on": false,
+  "error": "Port 7443 of tailscale serve has a different target."
+}

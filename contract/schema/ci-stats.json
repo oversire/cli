@@ -457,6 +457,10 @@
           "minimum": 0,
           "maximum": 1,
           "description": "The share of the minutes in release, deploy and publish workflows, and in dispatch events."
+        },
+        "report": {
+          "type": "string",
+          "description": "The Markdown report of the stats for an agent. Only with ?report=1."
         }
       },
       "required": [

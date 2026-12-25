@@ -307,7 +307,12 @@ func (r *EpicReads) list(_ context.Context, c action.Call) (action.Answer, error
 		for _, e := range s.Epics {
 			p := s.rollup(e, today)
 			row := map[string]any{"project": s.Summary.Identifier, "id": e.ID, "shortId": ids[epicSlot(e)], "title": e.Title,
-				"state": e.State, "progress": fmt.Sprintf("%d of %d done", p.done, p.total), "next": s.nextReady(e.ID, blocked)}
+				"state": e.State, "progress": fmt.Sprintf("%d of %d done", p.done, p.total), "next": s.nextReady(e.ID, blocked),
+				"started": p.started, "total": p.total, "done": p.done}
+			s.owner(e, row)
+			if !e.TargetDate.IsZero() {
+				row["targetDate"] = stamp(e.TargetDate)
+			}
 			if p.lateDays > 0 {
 				row["lateDays"] = p.lateDays
 			}
@@ -344,7 +349,22 @@ func (r *EpicReads) show(ctx context.Context, c action.Call) (action.Answer, err
 	if err != nil {
 		return action.Answer{}, err
 	}
-	return action.Answer{Summary: p.EpicText(), Data: p.EpicJSON(hit.ShortID)}, nil
+	data := p.EpicJSON(hit.ShortID)
+	hit.Project.owner(hit.Epic, data)
+	return action.Answer{Summary: p.EpicText(), Data: data}, nil
+}
+
+// owner adds the event key, the lead and mine of an epic. An epic is yours when you lead it or one of its items is yours.
+func (s Snap) owner(e provider.Epic, row map[string]any) {
+	row["eventKey"] = e.EventKey()
+	if e.Lead != "" {
+		row["lead"] = e.Lead
+	}
+	if s.mine(e.Lead) || slices.ContainsFunc(s.Items, func(i provider.Item) bool {
+		return i.EpicID == e.ID && (s.mine(i.Author) || slices.ContainsFunc(i.Assignees, s.mine))
+	}) {
+		row["mine"] = true
+	}
 }
 
 func (r *EpicReads) plan(ctx context.Context, c action.Call) (action.Answer, error) {

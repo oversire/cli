@@ -13,7 +13,7 @@ import (
 )
 
 const vendorUsage = `usage:
-  oversire vendor ls [--json]
+  oversire vendor ls [--available] [--json]
   oversire vendor run [--project P | --account A] [--json] -- <command of the vendor CLI> [its flags]
   oversire vendor skill <vendor> [--json]
   oversire vendor install <vendor> [--json]
@@ -25,6 +25,7 @@ const vendorUsage = `usage:
 The daemon of the home machine runs the vendor CLI of the account (plane-cli, big-timer-cli or gh) with its token.
 --project picks the tracker account of the project. --account is <provider>:<id> or <id>, for example github:oversire.
 vendor ls shows the version, the source (oversire or path) and the state (ok, old, missing) of each vendor CLI.
+vendor ls --available lists each vendor that OverSire has, with the fields of its account.
 vendor run refuses a missing vendor CLI, or one that is older than the version that OverSire needs.
 Put the vendor command first, or give help or --help first. OverSire refuses the host and token flags, the login and
 config commands, and the stream commands. The output has at most 1 MB. The vendor CLI has 45 s.
@@ -59,6 +60,7 @@ func (c *cli) vendor(ctx context.Context, args []string) error {
 
 func (c *cli) vendorList(ctx context.Context, args []string) error {
 	f := c.newAppFlags("vendor ls")
+	available := f.fs.Bool("available", false, "list the vendors that an account can use")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(vendorUsage, err)
@@ -66,7 +68,27 @@ func (c *cli) vendorList(ctx context.Context, args []string) error {
 	if len(pos) > 0 {
 		return f.usage(vendorUsage, nil)
 	}
-	return c.runApp(ctx, f, "vendor.list", map[string]any{}, c.printVendors)
+	if *available {
+		return c.runAction(ctx, f, "vendor.catalog", map[string]any{}, c.printVendorCatalog)
+	}
+	return c.runAction(ctx, f, "vendor.list", map[string]any{}, c.printVendors)
+}
+
+func (c *cli) printVendorCatalog(data json.RawMessage) error {
+	var out wire.VendorCatalog
+	if err := json.Unmarshal(data, &out); err != nil {
+		return fmt.Errorf("The answer is not valid: %w", err)
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "PROVIDER\tLAYER\tNAME\tFIELDS")
+	for _, v := range out.Vendors {
+		fields := make([]string, len(v.Fields))
+		for i, field := range v.Fields {
+			fields[i] = field.Key
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.Provider, v.Layer, v.Name, dash(strings.Join(fields, " ")))
+	}
+	return tw.Flush()
 }
 
 func (c *cli) vendorSkill(ctx context.Context, args []string) error {
@@ -78,7 +100,7 @@ func (c *cli) vendorSkill(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return f.usage(vendorUsage, nil)
 	}
-	return c.runApp(ctx, f, "vendor.skill", map[string]any{"vendor": pos[0]}, c.printVendorSkill)
+	return c.runAction(ctx, f, "vendor.skill", map[string]any{"vendor": pos[0]}, c.printVendorSkill)
 }
 
 func (c *cli) printVendorSkill(data json.RawMessage) error {
@@ -100,7 +122,7 @@ func (c *cli) vendorChange(ctx context.Context, action string, args []string) er
 	if len(pos) != 1 || pos[0] == "" {
 		return f.usage(vendorUsage, errors.New("give one vendor, for example plane"))
 	}
-	return c.runApp(ctx, f, action, map[string]any{"vendor": strings.ToLower(pos[0])}, nil)
+	return c.runAction(ctx, f, action, map[string]any{"vendor": strings.ToLower(pos[0])}, nil)
 }
 
 // vendorRun writes the stdout and the stderr of the vendor CLI as they are. A vendor exit that is not 0 gives exit 1.
@@ -142,7 +164,7 @@ func (c *cli) vendorRun(ctx context.Context, args []string) error {
 		call["cwd"] = wd
 	}
 
-	res, err := c.callApp(ctx, f, "vendor.run", call)
+	res, err := c.callAction(ctx, f, "vendor.run", call)
 	if err != nil {
 		return err
 	}

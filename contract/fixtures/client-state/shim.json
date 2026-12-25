@@ -1,0 +1,6 @@
+{
+  "type": "client",
+  "notices": true,
+  "links": true,
+  "idle": 12
+}

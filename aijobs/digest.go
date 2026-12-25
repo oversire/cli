@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/oversire/cli/ci"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/ticket"
 	"github.com/oversire/cli/wire"
 )
@@ -38,15 +40,18 @@ type Digest struct {
 
 func NewDigest(o Options, facts Facts) *Digest { return &Digest{o: o, facts: facts} }
 
-type digestBody struct {
-	Day     string   `json:"day"`
-	Facts   []string `json:"facts"`
-	Summary string   `json:"summary,omitempty"`
+// DigestRoutes serves the last digest record. home sends a call to the machine that writes it.
+func (o Options) DigestRoutes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
+	return []server.Route{{Pattern: "GET /v1/ci/digest", Access: server.Member, Handle: home(func(w http.ResponseWriter, _ *http.Request) {
+		rec := wire.CIDigest{Facts: []string{}}
+		o.Out.Body(digestKind, digestSubject, &rec)
+		server.WriteJSON(w, http.StatusOK, rec)
+	})}}
 }
 
 // saved gives the record of the day.
-func (d *Digest) saved(day string) (digestBody, bool) {
-	var rec digestBody
+func (d *Digest) saved(day string) (wire.CIDigest, bool) {
+	var rec wire.CIDigest
 	_, ok := d.o.Out.Body(digestKind, digestSubject, &rec)
 	return rec, ok && rec.Day == day
 }
@@ -67,7 +72,7 @@ func (d *Digest) Make(ctx context.Context, now time.Time) error {
 	day := now.Format(time.DateOnly)
 	rec, ok := d.saved(day)
 	if !ok {
-		rec = digestBody{Day: day, Facts: d.lines(now)}
+		rec = wire.CIDigest{Day: day, Facts: d.lines(now)}
 		if err := d.put(ctx, rec); err != nil {
 			return err
 		}
@@ -87,7 +92,7 @@ func (d *Digest) Make(ctx context.Context, now time.Time) error {
 }
 
 // put writes nothing after the daemon lost the automatic work.
-func (d *Digest) put(ctx context.Context, rec digestBody) error {
+func (d *Digest) put(ctx context.Context, rec wire.CIDigest) error {
 	if ctx.Err() != nil || !d.o.Owns() {
 		return ctx.Err()
 	}

@@ -61,19 +61,20 @@ type rig struct {
 	store    *store.OpLog
 	settings *settings.Book
 
-	f      *providertest.FakeTracker
-	board  *work.Board
-	docs   *docs.Book
-	writer *capture.Writer
-	rows   *rows
-	at     time.Time // the clock of the board
-	onNow  func()
-	mu     sync.Mutex
-	log    []string // the marks and reads that the board asks for
-	onRead func() error
-	reads  []wire.VendorRefresh // the same reads, as values
-	failed []wire.VendorFailure // the failed places of each read
-	onHLC  func()               // runs one time, while the store gives a write its clock
+	f        *providertest.FakeTracker
+	board    *work.Board
+	docs     *docs.Book
+	writer   *capture.Writer
+	rows     *rows
+	at       time.Time // the clock of the board
+	onNow    func()
+	mu       sync.Mutex
+	log      []string // the marks and reads that the board asks for
+	onRead   func() error
+	reads    []wire.VendorRefresh // the same reads, as values
+	failed   []wire.VendorFailure // the failed places of each read
+	onHLC    func()               // runs one time, while the store gives a write its clock
+	sessions []wire.DaemonSession // the sessions of the board
 }
 
 // newRig loads the fake project: FAKE-1 done with a long body, FAKE-2 with the sub-item FAKE-3, the pending intake item
@@ -160,7 +161,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 	r.docs = d
 	r.writer = capture.NewWriter(r.rows, nil, nil, "mbp", "fritz@example.com", nil)
 	r.board = work.NewBoard(work.Options{Docs: d, Vendors: vendors{adapter}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
-		Refresh: r.refresh, Now: func() time.Time {
+		Refresh: r.refresh, Sessions: func() []wire.DaemonSession { return r.sessions }, Now: func() time.Time {
 			if r.onNow != nil {
 				r.onNow()
 			}
@@ -176,7 +177,7 @@ func newRig(t *testing.T, wrap func(*providertest.FakeTracker) provider.Provider
 		}})
 	r.book = action.NewBook(action.Options{Machine: "mbp"})
 	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
-	r.book.Add(work.NewReads(r.board).Actions()...)
+	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, filepath.Join(dir, "read-relations.json"))).Actions()...)
 	r.book.Add(work.NewEpicWrites(r.board).Actions()...)
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
 	r.book.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
@@ -201,17 +202,13 @@ func (r *rig) track(repo string) {
 // call runs the action as a CLI does, or as a click in the app.
 func (r *rig) call(id, args string, app bool) (wire.AppCallResult, any) {
 	r.t.Helper()
-	var res wire.AppCallResult
-	var handled bool
-	var err error
-	raw := json.RawMessage(args)
-	if app {
-		res, handled, err = r.book.TakeMember(r.t.Context(), wire.MemberCall{ID: "c1", Action: id, Args: raw, From: wire.MemberCaller{Machine: "mba"}})
-	} else {
-		res, handled, err = r.book.Take(r.t.Context(), wire.AppCall{ID: "c1", Action: id, Args: raw})
+	c := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mba"}}
+	if !app {
+		c.From.Machine, c.CLI = "mbp", &wire.MemberCLI{}
 	}
-	if err != nil || !handled {
-		r.t.Fatalf("%s: handled %v: %v", id, handled, err)
+	res, err := r.book.Do(r.t.Context(), c)
+	if err != nil {
+		r.t.Fatalf("%s: %v", id, err)
 	}
 	var data any
 	if res.Data != nil {
@@ -264,6 +261,19 @@ func TestReads(t *testing.T) {
 		}
 	}
 	tracked := func(r *rig) { r.track("fake/app") }
+	// FAKE-5 has a file, an Enhance result and two sessions.
+	worked := func(r *rig) {
+		if _, err := r.f.Attach(r.t.Context(), wire.ItemRef{ID: "w5"}, provider.Upload{Name: "log.txt", Data: []byte("x")}); err != nil {
+			r.t.Fatal(err)
+		}
+		err := store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device).Put("enhance-review:FAKE-5",
+			wire.AIOutput{ID: "enhance-review:FAKE-5", Kind: "enhance-review", Subject: "FAKE-5", Body: json.RawMessage(`{"state":"ready"}`), At: now})
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.sessions = []wire.DaemonSession{{ID: "e1", Key: "enhance:FAKE-5", State: wire.PhaseWorking},
+			{ID: "s1", Key: "plan:FAKE-5", State: wire.PhaseWorking}}
+	}
 	const (
 		no     = wire.AppCallNotAllowed
 		noItem = "Give the key of an item, for example OVERSIRE-12."
@@ -339,6 +349,9 @@ func TestReads(t *testing.T) {
 			summary: "No intake item FAKE-99 in FAKE."},
 		{name: "intake detail", id: "intake.list", args: `{"detail":true}`, summary: "1 intake item.",
 			data: `{"items":[{"body":"The window sticks.","labels":["bug"]}]}`},
+		{name: "one intake item", id: "intake.list", args: `{"id":"FAKE-5","project":"FAKE","detail":true}`, setup: worked,
+			summary: "1 intake item.", data: `{"items":[{"tracker":"Fake","enhance":"ready","session":"s1",
+				"attachments":[{"name":"log.txt","size":1}]}]}`},
 		{name: "intake detail of two", id: "intake.list", args: `{"detail":true,"status":"all"}`, summary: "2 intake items.",
 			data: `{"items":[{"body":"The window sticks.","labels":["bug"]},{"body":"","labels":[]}]}`},
 		{name: "bad intake status", id: "intake.list", args: `{"status":"done"}`, status: no,

@@ -10,6 +10,8 @@ import (
 
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,6 +40,9 @@ func (d desk) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeIt
 	if a.Kind != "update" {
 		*d.got = append(*d.got, line)
 		return d.FakeTracker.Triage(ctx, p, i, a)
+	}
+	for _, l := range a.Patch.Labels {
+		line += " +" + l
 	}
 	for _, f := range []*string{a.Patch.BodyMarkdown, a.Patch.Priority, a.Patch.Parent} {
 		if f != nil {
@@ -111,6 +116,17 @@ func TestIntakeWrites(t *testing.T) {
 		return actionCall{id: id, args: args, status: no, summary: summary}
 	}
 	withRoot := func(r *rig) { ready(r, "/w") }
+	startLabel := func(name string) func(*rig) {
+		return func(r *rig) {
+			_, err := r.settings.Edit(r.t.Context(), server.Who{Type: wire.ActorHuman}, settings.Agents, func(v map[string]any) error {
+				v["startLabel"] = name
+				return nil
+			})
+			if err != nil {
+				r.t.Fatal(err)
+			}
+		}
+	}
 	runWrites(t, []writeCase{
 		{name: "accept with a comment makes a binding", wrap: noted(nil, nil), setup: withRoot,
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `,"comment":" Go. "}`, agent: agent, summary: "Accept FAKE-5: Intake one."}},
@@ -120,12 +136,30 @@ func TestIntakeWrites(t *testing.T) {
 				reached(gone, "comment w5 Go.", "accept in6")(t, r)
 				payload(t, r, `{"commented":true,"intake":"in6","title":"Intake one"}`)
 			}},
+		// Two writes of one item get two event ids: the clock moves.
+		{name: "accept and queue", wrap: noted(nil, nil), setup: func(r *rig) {
+			startLabel("go")(r)
+			r.onNow = func() { r.at = r.at.Add(time.Millisecond) }
+		},
+			calls: []actionCall{{id: "intake.accept", args: `{` + one + `,"queue":true,"comment":"Go."}`, summary: "Accept FAKE-5: Intake one."}},
+			check: func(t *testing.T, r *rig) {
+				all, _ := r.f.Labels(t.Context(), r.project().Ref)
+				n := slices.IndexFunc(all, func(o provider.StatusOption) bool { return o.Name == "go" })
+				if n < 0 {
+					t.Fatalf("no label go: %+v", all)
+				}
+				reached(gone, "comment w5 Go.", "update in6 +"+all[0].ID+" +"+all[n].ID, "accept in6")(t, r)
+			}},
+		{name: "queue with no start label", wrap: noted(nil, nil), setup: startLabel(""), rows: []string{}, log: []string{}, check: reached(all),
+			calls: []actionCall{refuse("intake.accept", `{`+one+`,"queue":true}`, "No start label is set.")}},
 		{name: "accept in a project with no root", wrap: noted(nil, nil),
 			calls: []actionCall{{id: "intake.accept", args: `{` + one + `}`, summary: "Accept FAKE-5: Intake one."}},
 			rows:  []string{"intake.accepted FAKE-5 " + user + ": Intake one"}, check: reached(gone, "accept in6")},
-		{name: "decline the snoozed item by its key", wrap: noted(nil, nil),
-			calls: []actionCall{{id: "intake.decline", args: `{"project":"fake","id":"fake-7"}`, summary: "Decline FAKE-7: Intake two."}},
-			rows:  []string{"intake.declined FAKE-7 " + user + ": Intake two"}, check: reached(all, "decline in8")},
+		{name: "decline the snoozed item by its key, then the other", wrap: noted(nil, nil),
+			calls: []actionCall{{id: "intake.decline", args: `{"project":"fake","id":"fake-7"}`, summary: "Decline FAKE-7: Intake two."},
+				{id: "intake.decline", args: `{` + one + `}`, summary: "Decline FAKE-5: Intake one."}},
+			rows:  []string{"intake.declined FAKE-7 " + user + ": Intake two", "intake.declined FAKE-5 " + user + ": Intake one"},
+			check: reached(gone, "decline in8", "decline in6")},
 		{name: "snooze for days", wrap: noted(nil, nil),
 			calls: []actionCall{{id: "intake.snooze", args: `{"project":"FAKE","id":"w5","days":3}`, summary: "Snooze FAKE-5: Intake one."}},
 			rows:  []string{"intake.snoozed FAKE-5 " + user + ": Intake one"},
@@ -152,7 +186,7 @@ func TestIntakeWrites(t *testing.T) {
 				"parent":"FAKE-2","kind":"blocks","other":"FAKE-3"}`, summary: "Edit FAKE-5: Intake one."}},
 			rows: []string{"intake.updated FAKE-5 " + user + ": Intake one"},
 			check: func(t *testing.T, r *rig) {
-				reached(all, "update in6 New. high i2 blocks:i3")(t, r)
+				reached(all, "update in6 +l9 New. high i2 blocks:i3")(t, r)
 				payload(t, r, `{"fields":["body","priority","labels","parent","relations"],"intake":"in6","title":"Intake one"}`)
 			}},
 		{name: "refusals", wrap: noted(nil, nil), calls: []actionCall{

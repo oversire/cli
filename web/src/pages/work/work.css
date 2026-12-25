@@ -1,0 +1,56 @@
+.work-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.work-bar .inp {
+  width: 260px;
+  max-width: 100%;
+}
+.work-bar .ctl {
+  width: auto;
+  gap: 8px;
+}
+.work-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+/* The facts of an item do not fit a phone row: they wrap. */
+@media (max-width: 760px) {
+  .work-groups .row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 8px;
+  }
+  /* The title has its own line, and the buttons start below it. */
+  .work-groups .row .lk {
+    flex-basis: calc(100% - 28px);
+    white-space: normal;
+  }
+  .work-groups .row .grow {
+    display: none;
+  }
+  .work-groups .row .act {
+    margin-left: 28px;
+  }
+}
+.work-epics .row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-block: 8px;
+}
+.work-epics .row .two {
+  flex-basis: 260px;
+}
+.work-epic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.work-epic .bar {
+  width: 220px;
+  max-width: 100%;
+}

@@ -19,6 +19,8 @@ type Settings struct {
 	AIJobs   AIJobsSettings
 	Sessions SessionsSettings
 	Engine   EngineSettings
+	Snap     SnapSettings
+	Notices  wire.NoticeSettings
 }
 
 type ReposSettings struct {
@@ -38,6 +40,7 @@ type ProjectsSettings struct {
 	AllOf           []string                   `json:"allOf"`    // tracker accounts with all their projects
 	Orca            OrcaSettings               `json:"orca"`
 	Runtime         RuntimeSettings            `json:"runtime"`
+	Capture         CaptureSettings            `json:"capture"`
 
 	ReopenOpenParents bool `json:"reopenOpenParents"` // the parent guard
 }
@@ -45,6 +48,14 @@ type ProjectsSettings struct {
 // OrcaSettings holds the workspace folders by provider:account/project id. A folder here wins over orcaRoot.
 type OrcaSettings struct {
 	Roots map[string]string `json:"roots"`
+}
+
+// CaptureSettings holds the choices of the New session dialog. The hotkeys of the app are not read.
+type CaptureSettings struct {
+	Session struct {
+		Intake   bool `json:"intake"`   // the default of the intake choice
+		MaxBytes int  `json:"maxBytes"` // the limit of the files of a session with no intake item
+	} `json:"session"`
 }
 
 // RuntimeSettings holds the agents and the runbooks of the runtime settings that the daemon reads.
@@ -56,6 +67,17 @@ type RuntimeSettings struct {
 	// Runbooks is nil when the settings have no list yet.
 	Runbooks        []wire.Runbook `json:"runbooks"`
 	FixRunbookAdded bool           `json:"fixRunbookAdded"`
+	// The first message of a new session with an intake item, and of one with files and no item.
+	SessionIntakePrompt string `json:"sessionIntakePrompt"`
+	SessionFilesPrompt  string `json:"sessionFilesPrompt"`
+	// The first message of a session on the screenshots of a snap basket.
+	SnapPrompt string `json:"snapPrompt"`
+}
+
+// SnapSettings is the Snap basket.
+type SnapSettings struct {
+	KeepDays int             `json:"keepDays"` // days that a sent basket stays: 7, 30 or 90
+	SendMode wire.SnapTarget `json:"sendMode"` // the target of a send with none: intake or agent
 }
 
 type AgentsSettings struct {
@@ -151,6 +173,15 @@ func DefaultRunbooks() []wire.Runbook {
 // Project gives the settings of one project by its identifier.
 func (s Settings) Project(identifier string) ProjectSettings {
 	return s.Projects.Settings[strings.ToUpper(identifier)]
+}
+
+// ItemNotices gives the item notices of a project: the ones of all projects, with the override of the project.
+func (s Settings) ItemNotices(identifier string) wire.ItemNotices {
+	out := s.Notices.Items
+	if raw := s.Project(identifier).Notifications; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out) // a switch that does not decode keeps the value of all projects
+	}
+	return out
 }
 
 // ProjectsOfRepo gives the identifiers of the projects with a GitHub link to repo or to its owner, with no case.

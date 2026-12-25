@@ -17,11 +17,11 @@ import (
 
 const questionUsage = `usage:
   oversire question ls [--all] [--json]
-  oversire question show <id> [--json]
+  oversire question show <id> [--machine M] [--json]
   oversire question answer <id> ("<text>" | --choice LABEL...) [--item I] [--note N] [--app] [--json]
   oversire question answer <id> ("<text>" | --choice LABEL...) --machine M --item I [--note N] [--json]
   oversire question dismiss <id>
-  oversire question hold <id> [--json]
+  oversire question hold <id> [--machine M] [--json]
 ls shows the open questions of the daemon on this machine. --all asks all machines of the group and adds the
 answered questions.
 show prints the answer that the user gave to a question in the terminal.
@@ -31,7 +31,7 @@ question, so it also answers a question of another machine. --machine M answers 
 dismiss hides an open question in OverSire. The agent still waits.
 hold stops Keep going for this one question. The question waits for you.
 The dismiss command and the --all and --app flags need the home daemon, not the app.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 func questionUsageErr(err error) error {
 	if err == nil {
@@ -60,6 +60,14 @@ func (c *cli) question(ctx context.Context, args []string) error {
 	return &exitError{2, fmt.Errorf("unknown question command %q\n%s", args[0], questionUsage)}
 }
 
+// machineQuery passes a call to another machine of the group. The daemon takes its own name as no machine.
+func machineQuery(machine string) string {
+	if machine == "" {
+		return ""
+	}
+	return "?" + url.Values{"machine": {machine}}.Encode()
+}
+
 // questionText is the first line of the first item of a question.
 func questionText(q wire.DaemonQuestion) string {
 	if len(q.Items) == 0 {
@@ -79,7 +87,7 @@ func (c *cli) questionLs(ctx context.Context, args []string) error {
 		return questionUsageErr(nil)
 	}
 	if *all {
-		return c.runApp(ctx, f, "question.list", map[string]any{"all": true}, c.printQuestionRows)
+		return c.runAction(ctx, f, "question.list", map[string]any{"all": true}, c.printQuestionRows)
 	}
 	s, err := c.sessionClient()
 	if err != nil {
@@ -115,7 +123,7 @@ func (c *cli) printQuestionRows(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Questions) == 0 {
 		return nil
@@ -135,6 +143,7 @@ func (c *cli) printQuestionRows(data json.RawMessage) error {
 func (c *cli) questionShow(ctx context.Context, args []string) error {
 	fs := sessionFlags("show")
 	asJSON := fs.Bool("json", false, "print the raw answer as JSON")
+	machine := fs.String("machine", "", "the machine of the question; the default is this machine")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return questionUsageErr(err)
@@ -149,7 +158,7 @@ func (c *cli) questionShow(ctx context.Context, args []string) error {
 	var got struct {
 		Answer *wire.QuestionAnswer `json:"answer"`
 	}
-	if err := s.call(ctx, http.MethodGet, "/v1/questions/"+url.PathEscape(pos[0])+"/given", nil, &got); err != nil {
+	if err := s.call(ctx, http.MethodGet, "/v1/questions/"+url.PathEscape(pos[0])+"/given"+machineQuery(*machine), nil, &got); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -209,7 +218,7 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 		if *note != "" {
 			a["note"] = *note
 		}
-		return c.runApp(ctx, f, "question.answer", a, nil)
+		return c.runAction(ctx, f, "question.answer", a, nil)
 	}
 	s, err := c.sessionClient()
 	if err != nil {
@@ -275,13 +284,14 @@ func (c *cli) questionDismiss(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return questionUsageErr(nil)
 	}
-	return c.runApp(ctx, f, "question.dismiss", map[string]any{"id": pos[0]}, nil)
+	return c.runAction(ctx, f, "question.dismiss", map[string]any{"id": pos[0]}, nil)
 }
 
-// questionHold stops Keep going for one question of this machine.
+// questionHold stops Keep going for one question.
 func (c *cli) questionHold(ctx context.Context, args []string) error {
 	fs := sessionFlags("hold")
 	asJSON := fs.Bool("json", false, "print the raw plan as JSON")
+	machine := fs.String("machine", "", "the machine of the question; the default is this machine")
 	pos, err := workerParse(fs, args)
 	if err != nil {
 		return questionUsageErr(err)
@@ -294,7 +304,7 @@ func (c *cli) questionHold(ctx context.Context, args []string) error {
 		return err
 	}
 	var plan wire.KeepGoingPlan
-	if err := s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(pos[0])+"/hold", struct{}{}, &plan); err != nil {
+	if err := s.call(ctx, http.MethodPost, "/v1/questions/"+url.PathEscape(pos[0])+"/hold"+machineQuery(*machine), struct{}{}, &plan); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -306,13 +316,13 @@ func (c *cli) questionHold(ctx context.Context, args []string) error {
 
 // questionHelp is the part of the main usage text for question.
 const questionHelp = `  oversire question ls [--all] [--json]                list the open agent questions (--all: all machines, also the answered ones)
-  oversire question show <id> [--json]                 show the answer that was given to a question
+  oversire question show <id> [--machine M] [--json]   show the answer that was given to a question
   oversire question answer <id> ("<text>" | --choice LABEL...) [--item I] [--note N] [--app] [--json]
                                                        answer an open question of an agent
   oversire question answer <id> ("<text>" | --choice LABEL...) --machine M --item I [--note N]
                                                        answer a question on another machine of the group
   oversire question dismiss <id>                       hide an open question in OverSire (the agent still waits)
-  oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
+  oversire question hold <id> [--machine M] [--json]   stop Keep going for one question (it waits for you)
 `
 
 func init() {

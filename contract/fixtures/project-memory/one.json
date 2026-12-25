@@ -1,0 +1,24 @@
+{
+  "project": "ACME",
+  "facts": [
+    {
+      "id": "fact-1",
+      "scope": "project",
+      "scopeRef": {
+        "kind": "project",
+        "ref": {
+          "account": {
+            "provider": "plane",
+            "id": "acme"
+          },
+          "id": "p1",
+          "key": "ACME"
+        }
+      },
+      "text": "Tests use fakes.",
+      "kind": "fact",
+      "source": "user",
+      "updatedAt": "2026-12-24T09:00:00Z"
+    }
+  ]
+}

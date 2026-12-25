@@ -184,15 +184,20 @@ func (e *Engine) List(ctx context.Context, kind wire.ReviewKind, f Fold) (wire.R
 			page.Reviews = append(page.Reviews, e.planSummary(r.Key))
 		}
 	}
-	sort.Slice(page.Reviews, func(i, j int) bool {
-		a, b := page.Reviews[i], page.Reviews[j]
+	sortReviews(page.Reviews)
+	page.NotPushed = e.cache.NotPushed(ctx, roots)
+	return page, nil
+}
+
+// sortReviews puts the newest first.
+func sortReviews(rows []wire.ReviewSummary) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
 		}
 		return a.Key+string(a.Kind) < b.Key+string(b.Kind)
 	})
-	page.NotPushed = e.cache.NotPushed(ctx, roots)
-	return page, nil
 }
 
 // listed is true for a code review with a repo that has commits or changes, which is not merged.

@@ -79,7 +79,7 @@ func (s *snapshots) route(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'none'; style-src %s %s/_t/ 'unsafe-inline'; img-src %s data:; font-src %s %s/_t/ data:",
+	h.Set("Content-Security-Policy", fmt.Sprintf("sandbox; default-src 'none'; script-src 'none'; style-src %s %s/_t/ 'unsafe-inline'; img-src %s data:; font-src %s %s/_t/ data:",
 		e.base, origin, e.base, e.base, origin))
 	_, _ = w.Write(withBase([]byte(snap.HTML), []byte(e.base)))
 }

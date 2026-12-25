@@ -40,6 +40,8 @@ type Options struct {
 	Links    store.Collection[wire.AgentLink]
 	PlanBook func(project string) (wire.Runbook, error) // the Plan runbook of a project; nil: none
 	Now      func() time.Time
+	Acts     *action.Book // the writes of the intake item of a new session
+	Files    string       // the folder of the files of POST /v1/files
 }
 
 // Desk starts sessions on the sessions machine.
@@ -47,8 +49,9 @@ type Desk struct{ o Options }
 
 func NewDesk(o Options) *Desk { return &Desk{o} }
 
-// Ask is what a caller of Start chooses. An empty field takes the setting. In is tab or workspace.
-type Ask struct{ Agent, Model, Root, In string }
+// Ask is what a caller of Start chooses. An empty field takes the setting. In is tab or workspace. Note goes
+// after the prompt.
+type Ask struct{ Agent, Model, Root, In, Note string }
 
 // Vars are the values of the placeholders of an agent command and env.
 type Vars struct{ Name, Key, Title string }
@@ -62,6 +65,7 @@ type Place struct {
 // Started is a session that a start gave.
 type Started struct {
 	Session wire.SessionRef `json:"session"`
+	Pane    string          `json:"pane,omitempty"` // the id of the session in the session list
 	Machine string          `json:"machine"`
 	Folder  string          `json:"folder"` // the workspace root
 	Place   string          `json:"place"`  // tab or workspace
@@ -122,11 +126,14 @@ func (d *Desk) Start(ctx context.Context, who server.Who, key string, a Ask) (St
 	}
 	req := wire.LaunchRequest{Repo: place.Root, Name: key, Note: it.Item.URL, Branch: place.Branch, Key: "work:" + key,
 		Prompt: workPrompt(cmp.Or(project.Prompt, set.Projects.Runtime.Prompt), it.Item, place.Group), Tab: place.Tab, WorkDir: place.WorkDir}
+	if note := strings.TrimSpace(a.Note); note != "" {
+		req.Prompt += "\n\n" + note
+	}
 	agent.Apply(&req)
 	if place.Tab != nil {
 		req.Title = key + " · " + strings.TrimPrefix(agent.Profile, "orca:")
 	}
-	s, err := d.open(ctx, key, req)
+	s, err := d.open(ctx, d.Machine(), key, req)
 	if err != nil || !s.Reused {
 		return s, err
 	}
@@ -143,9 +150,8 @@ func (d *Desk) Live(key string) error {
 		"Stop it to start a new one.", key, where)
 }
 
-// open gives req to the sessions machine, and keeps the link of the item key to the session.
-func (d *Desk) open(ctx context.Context, key string, req wire.LaunchRequest) (Started, error) {
-	machine := d.Machine()
+// open gives req to machine. With an item key, it keeps the link of the item to the session.
+func (d *Desk) open(ctx context.Context, machine, key string, req wire.LaunchRequest) (Started, error) {
 	res, err := d.Order(ctx, machine, req, startWait)
 	if err != nil {
 		return Started{}, err
@@ -157,12 +163,14 @@ func (d *Desk) open(ctx context.Context, key string, req wire.LaunchRequest) (St
 	if req.Tab != nil {
 		place = inTab
 	}
-	link := wire.AgentLink{Key: key, Pane: res.PaneKey, At: d.o.Now().UTC().Truncate(time.Second), // the app reads no fraction of a second
-		Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: res.Session.Workspace.ID}}
-	if err := d.o.Links.Put(key, link); err != nil {
-		slog.Warn("launch: the link of the session is not kept", "key", key, "err", err)
+	if key != "" {
+		link := wire.AgentLink{Key: key, Pane: res.PaneKey, At: d.o.Now().UTC().Truncate(time.Second), // the app reads no fraction of a second
+			Workspace: wire.WorkspaceRef{Account: wire.AccountID{Provider: "daemon", ID: machine}, ID: res.Session.Workspace.ID}}
+		if err := d.o.Links.Put(key, link); err != nil {
+			slog.Warn("launch: the link of the session is not kept", "key", key, "err", err)
+		}
 	}
-	return Started{Session: *res.Session, Machine: machine, Folder: req.Repo, Place: place, Note: res.Note, Reused: res.Reused}, nil
+	return Started{Session: *res.Session, Pane: res.PaneKey, Machine: machine, Folder: req.Repo, Place: place, Note: res.Note, Reused: res.Reused}, nil
 }
 
 // Agent gives the launch of the agent name in the project p: the command, the env and the account.
@@ -223,14 +231,14 @@ func (d *Desk) def(name string) (wire.AgentDef, error) {
 	return wire.AgentDef{}, action.NotAllowed("There is no agent %s.", name)
 }
 
-// savedRoot gives the workspace folder of the project, else "".
-func savedRoot(set settings.Settings, p docs.ProjectSnapshot) string {
+// SavedRoot gives the workspace folder of the project, else "".
+func SavedRoot(set settings.Settings, p docs.ProjectSnapshot) string {
 	return cmp.Or(set.Projects.Orca.Roots[p.Summary.Ref.StoreKey()], set.Project(p.Summary.Identifier).OrcaRoot)
 }
 
 // KeepRoot saves root as the workspace folder of the project, only when the project has none.
 func (d *Desk) KeepRoot(ctx context.Context, who server.Who, p docs.ProjectSnapshot, root string) error {
-	if root == "" || savedRoot(d.o.Settings.Now(), p) != "" {
+	if root == "" || SavedRoot(d.o.Settings.Now(), p) != "" {
 		return nil
 	}
 	_, err := d.o.Settings.Edit(ctx, who, settings.Projects, func(v map[string]any) error {
@@ -255,7 +263,7 @@ func (d *Desk) KeepRoot(ctx context.Context, who server.Who, p docs.ProjectSnaps
 func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in string) (Place, error) {
 	set := d.o.Settings.Now()
 	id := it.Project.Summary.Identifier
-	root = cmp.Or(root, savedRoot(set, it.Project))
+	root = cmp.Or(root, SavedRoot(set, it.Project))
 	if root == "" {
 		return Place{}, action.NotAllowed("%s has no saved Orca workspace. Give `root`.", id)
 	}

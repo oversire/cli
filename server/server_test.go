@@ -15,12 +15,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	webui "github.com/oversire/cli/web"
 	"github.com/oversire/cli/wire"
 )
 
@@ -100,8 +102,8 @@ func newFixture(t *testing.T, withVerifier bool) *fixture {
 	f.loop = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { guarded.ServeHTTP(w, r) }))
 	port := f.loop.Listener.Addr().(*net.TCPAddr).Port
 	f.s.port = port
-	guarded = f.s.accessLog("loopback", f.s.guard(port, f.s.loopMux))
-	f.net = httptest.NewServer(f.s.accessLog("tailnet", f.s.netMux))
+	guarded = f.s.listener("loopback", f.s.guard(port, f.s.loopMux))
+	f.net = httptest.NewServer(f.s.listener("tailnet", f.s.netMux))
 	t.Cleanup(func() {
 		f.s.closeClients(websocket.StatusGoingAway, "end")
 		f.loop.Close()
@@ -111,6 +113,14 @@ func newFixture(t *testing.T, withVerifier bool) *fixture {
 }
 
 func call(t *testing.T, method, url string, body string, header ...string) (int, []byte) {
+	t.Helper()
+	resp := send(t, method, url, body, header...)
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+// send does a request with the header pairs and gives the answer. It follows no redirect.
+func send(t *testing.T, method, url string, body string, header ...string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	if err != nil {
@@ -123,13 +133,13 @@ func call(t *testing.T, method, url string, body string, header ...string) (int,
 			req.Header.Set(header[i], header[i+1])
 		}
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, b
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
 }
 
 const jsonCT = "application/json"
@@ -163,8 +173,8 @@ func TestRouteTable(t *testing.T) {
 		}
 	}
 	// Routes of other packages follow the same table.
-	f.s.Handle(Route{"GET /v1/questions", Member, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }},
-		Route{"POST /v1/group/approve", HostOnly, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
+	f.s.Handle(Route{Pattern: "GET /v1/questions", Access: Member, Handle: func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }},
+		Route{Pattern: "POST /v1/group/approve", Access: HostOnly, Handle: func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
 	if code, _ := call(t, "GET", f.net.URL+"/v1/questions", "", "Authorization", "Bearer good"); code != 200 {
 		t.Fatal(code)
 	}
@@ -181,7 +191,7 @@ func TestRouteTable(t *testing.T) {
 
 // loopbackRoute adds a LoopbackOnly route that answers with its caller.
 func (f *fixture) loopbackRoute() {
-	f.s.Handle(Route{"POST /v1/local", LoopbackOnly, func(w http.ResponseWriter, r *http.Request) {
+	f.s.Handle(Route{Pattern: "POST /v1/local", Access: LoopbackOnly, Handle: func(w http.ResponseWriter, r *http.Request) {
 		c, _ := CallerFrom(r.Context())
 		WriteJSON(w, 200, map[string]any{"device": c.DeviceID, "loopback": c.Loopback, "local": c.Local()})
 	}})
@@ -204,7 +214,7 @@ func TestCLICredentialUsesLoopbackOnlyRoutes(t *testing.T) {
 
 func TestHostOnlyRoutesAre404OnTailnet(t *testing.T) {
 	f := newFixture(t, true)
-	f.s.Handle(Route{"POST /v1/host", HostOnly, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
+	f.s.Handle(Route{Pattern: "POST /v1/host", Access: HostOnly, Handle: func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, 200, struct{}{}) }})
 	for _, h := range [][]string{nil, {"Authorization", "Bearer cli"}, {"Authorization", "Bearer good"}, {"Authorization", "Bearer wrong"}} {
 		h = append(h, "Content-Type", jsonCT)
 		if code, _ := call(t, "POST", f.net.URL+"/v1/host", "{}", h...); code != 404 {
@@ -340,7 +350,7 @@ func TestGuardRefusesOriginOnV1(t *testing.T) {
 	f := newFixture(t, true)
 	port := strconv.Itoa(f.s.port)
 	f.s.HandleWeb([]string{"/a/"}, http.HandlerFunc(webHit))
-	f.s.Handle(Route{"POST /v1/artifacts/put", HostOnly, webHit})
+	f.s.Handle(Route{Pattern: "POST /v1/artifacts/put", Access: HostOnly, Handle: webHit})
 	if code, _ := call(t, "POST", f.loop.URL+"/v1/artifacts/put", "{}", "Origin", "http://127.0.0.1:"+port, "Content-Type", jsonCT); code != 403 {
 		t.Fatal("a same-origin Origin reached /v1:", code)
 	}
@@ -349,7 +359,7 @@ func TestGuardRefusesOriginOnV1(t *testing.T) {
 func TestGuardRefusesBrowserFetchOnV1(t *testing.T) {
 	f := newFixture(t, true)
 	f.s.HandleWeb([]string{"/a/"}, http.HandlerFunc(webHit))
-	f.s.Handle(Route{"GET /v1/artifacts", Member, webHit})
+	f.s.Handle(Route{Pattern: "GET /v1/artifacts", Access: Member, Handle: webHit})
 	for _, site := range []string{"same-origin", "same-site", "cross-site"} {
 		if code, _ := call(t, "GET", f.loop.URL+"/v1/artifacts", "", "Sec-Fetch-Site", site); code != 403 {
 			t.Errorf("Sec-Fetch-Site %s: %d", site, code)
@@ -366,7 +376,7 @@ func TestHandleWebIsPublicOnTailnet(t *testing.T) {
 	f := newFixture(t, true)
 	hit := http.HandlerFunc(webHit)
 	f.s.HandleWeb([]string{"/a/", "/_t/", "/h/", "/artifacts/", "/share/", "/bridge", "/bridge/confirm"}, hit)
-	f.s.Handle(Route{"GET /v1/artifacts", Member, hit})
+	f.s.Handle(Route{Pattern: "GET /v1/artifacts", Access: Member, Handle: hit})
 	for _, path := range []string{"/a/abc/x.html", "/_t/t.css", "/h/abc/", "/artifacts/0123456789abcdef0123456789abcdef", "/share/abcdefghijklmnopqrstuvwxyz", "/share/abcdefghijklmnopqrstuvwxyz/export", "/bridge", "/bridge/confirm"} {
 		if code, b := call(t, "GET", f.net.URL+path, ""); code != 200 {
 			t.Errorf("%s with no credential: %d %s", path, code, b)
@@ -861,5 +871,50 @@ func TestSessionListLowersLimitedForOldReaders(t *testing.T) {
 	}
 	if code, _ := call(t, "GET", f.loop.URL+"/v1/sessions/s1?schema=9", ""); code != 400 {
 		t.Fatalf("single schema 9: %d", code)
+	}
+}
+
+func TestWebMount(t *testing.T) {
+	f := newFixture(t, true)
+	port := strconv.Itoa(f.s.port)
+	f.s.HandleWeb([]string{"/ui/", "/{$}"}, webui.NewHandler(fstest.MapFS{"index.html": {Data: []byte("app")}}, f.s.PageOrigin))
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(url string, header ...string) int {
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i+1 < len(header); i += 2 {
+			if header[i] == "Host" {
+				req.Host = header[i+1]
+			} else {
+				req.Header.Set(header[i], header[i+1])
+			}
+		}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, c := range []struct {
+		name, url string
+		header    []string
+		want      int
+	}{
+		{"root on loopback, no credential", f.loop.URL + "/", nil, 302},
+		{"app on loopback", f.loop.URL + "/ui/", nil, 200},
+		{"root on the tailnet, no credential", f.net.URL + "/", nil, 302},
+		{"app on the tailnet", f.net.URL + "/ui/work", nil, 200},
+		{"a link from another site", f.loop.URL + "/", []string{"Sec-Fetch-Site", "cross-site"}, 302},
+		{"/v1 from the app page", f.loop.URL + "/v1/health", []string{"Sec-Fetch-Site", "same-origin"}, 403},
+		{"/{$} relaxes no other path", f.loop.URL + "/v1/health", []string{"Origin", "http://127.0.0.1:" + port}, 403},
+		{"/v1 on the tailnet", f.net.URL + "/v1/health", nil, 401},
+		{"a foreign host", f.loop.URL + "/ui/", []string{"Host", "evil.example:" + port}, 403},
+	} {
+		if got := get(c.url, c.header...); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }

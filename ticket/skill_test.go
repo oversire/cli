@@ -561,7 +561,7 @@ func TestSkillLocalUnchanged(t *testing.T) {
 			"- Go to the workspace root. Run `oversire review merge <KEY> --remove-group`.\n- Read the exit code:\n  - Exit 0: the merge is done. Go on.\n  - Exit 4: stop S3.\n",
 			"- OverSire does not set Done after `oversire review merge`. This step sets it.",
 			"- Give the URL, the merged head of each repo, and the \"Not pushed\" lines.\n",
-			"- S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.\n",
+			"- S6. An `oversire item` command exits with 3 (the daemon does not answer or is not ready). Show the error text.\n",
 		},
 		"work":     {"Else hand off as the rules of the repository tell.\n"},
 		"delegate": {"- Tell the user the result in a few lines. Do not merge. The user merges. Then `oversire ticket skill done` stops the worker"},
@@ -586,7 +586,7 @@ func TestSkillLocalUnchanged(t *testing.T) {
 		}
 		// The ship body ends as before: with the S6 line and one newline.
 		b, _ := s.Body("ship", reviewCtx(mode))
-		if !strings.HasSuffix(b, "Tell the user to open the OverSire app.\n") {
+		if !strings.HasSuffix(b, "Show the error text.\n") {
 			t.Errorf("%s: the ship body ends with %q", mode, b[len(b)-40:])
 		}
 	}
@@ -616,7 +616,7 @@ func TestWorkBodyRunsSubagentsInParallel(t *testing.T) {
 		"A blocker is Done only after its merge into the parent branch.",
 		ImpactedTests,
 		"with no `--full`",
-		"cli-access.json",
+		"PromptFiles.swift",
 		"Tests use fakes for the services of this machine",
 		"port 7690",
 		"Run its tests yourself only when the report shows no pass",

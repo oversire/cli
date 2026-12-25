@@ -119,6 +119,26 @@ func TestServeFeatures(t *testing.T) {
 			t.Errorf("features %v have no %q", info.Features, f)
 		}
 	}
+	// OVERSIRE-1312: these routes take ?machine=<member> to another machine of the group.
+	for _, route := range []string{"GET /v1/sessions/s1/turns", "POST /v1/sessions/s1/handover", "POST /v1/sessions/s1/resume",
+		"PUT /v1/sessions/s1/keep-going", "GET /v1/sessions/s1/summary",
+		"POST /v1/sessions/s1/summary", "POST /v1/sessions/s1/about", "POST /v1/questions/q1/hold", "GET /v1/questions/q1/given", "POST /v1/runtimes/orca/retry"} {
+		method, path, _ := strings.Cut(route, " ")
+		req, err := http.NewRequest(method, base+path+"?machine=nope", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(string(body), "No machine nope in the group.") {
+			t.Errorf("%s: %d %s", route, resp.StatusCode, body)
+		}
+	}
 	// Each action of the table has its command: the parity check of the ids that left the app.
 	ar, err := http.Get(base + "/v1/actions")
 	if err != nil {
@@ -139,7 +159,9 @@ func TestServeFeatures(t *testing.T) {
 	}
 	// A family that serve does not add is not in the table.
 	for _, id := range []string{"alerts.show", "insights.summary", "people.list", "search.all", "runbook.list", "runbook.create",
-		"runbook.start", "runbook.approve", "project.runbooks"} {
+		"runbook.start", "runbook.approve", "project.runbooks",
+		"project.setLook", "project.trackerSettings", "project.memory", "project.setMemory", "project.removeMemory", "vendor.catalog",
+		"conduct.preview", "conduct.start", "session.new", "session.options", "worktree.list"} {
 		if _, ok := secret[id]; !ok {
 			t.Errorf("the table has no %s", id)
 		}
@@ -180,9 +202,21 @@ func TestServeFeatures(t *testing.T) {
 	if info.Listen.Web != base {
 		t.Errorf("listen.web %q", info.Listen.Web)
 	}
-	if resp, err := http.Get(base + "/go/item/OVERSIRE-1"); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if resp, err := noFollow.Get(base + "/go/item/OVERSIRE-1"); err != nil || resp.Header.Get("Location") != "/ui/item/OVERSIRE-1" {
 		t.Errorf("go: %v %v", resp, err)
 	} else {
+		resp.Body.Close()
+	}
+	// The notices, the light and the popover read the stores of the daemon.
+	for _, path := range []string{"/v1/notices", "/v1/status-light", "/v1/popover"} {
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
 		resp.Body.Close()
 	}
 	resp, err := http.Get(base + "/v1/ci/status?repo=o/r&ref=main")

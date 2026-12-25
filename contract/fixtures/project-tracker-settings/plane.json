@@ -1,0 +1,52 @@
+{
+  "project": "ACME",
+  "editable": [
+    "name",
+    "description",
+    "lead"
+  ],
+  "name": "Acme",
+  "key": "ACME",
+  "description": "The app.",
+  "logo": {
+    "kind": "emoji",
+    "value": "🚀"
+  },
+  "lead": {
+    "id": "u1",
+    "name": "Ann"
+  },
+  "visibility": "private",
+  "statuses": [
+    {
+      "id": "s1",
+      "name": "Todo",
+      "color": "#999999",
+      "group": "unstarted"
+    }
+  ],
+  "labels": [
+    {
+      "id": "l1",
+      "name": "bug",
+      "color": "#D55E00"
+    }
+  ],
+  "priorities": [
+    "urgent",
+    "high"
+  ],
+  "members": [
+    {
+      "person": {
+        "id": "u1",
+        "name": "Ann"
+      },
+      "role": "admin"
+    }
+  ],
+  "features": {
+    "intake": true
+  },
+  "readOnlyFeatures": []
+}

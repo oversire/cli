@@ -1034,13 +1034,8 @@ func (w *ItemWrites) favorite(ctx context.Context, c action.Call) (action.Answer
 	if err != nil {
 		return action.Answer{}, err
 	}
-	type pin struct {
-		ID      string          `json:"id"`
-		Subject wire.SubjectRef `json:"subject"`
-		At      time.Time       `json:"at"`
-	}
-	pins := store.NewCollection[pin](w.b.o.Store, "pins", w.b.o.Machine)
-	id := "item:" + strings.ToUpper(it.Item.Key)
+	pins := w.b.pins()
+	id := pinID(it.Item.Key)
 	_, had, err := pins.Get(id)
 	if err != nil && !had {
 		return action.Answer{}, err

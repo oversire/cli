@@ -43,7 +43,7 @@ func (c *cli) area(ctx context.Context, args []string) error {
 		}
 		in["project"] = p
 	}
-	return c.runApp(ctx, f, "area.scan", in, nil)
+	return c.runAction(ctx, f, "area.scan", in, nil)
 }
 
 const areaHelp = `  oversire area scan [PROJECT] [--json]                propose code areas to the Planner from the imports

@@ -276,9 +276,9 @@ func (k *Keeper) waiting() string {
 	return "Automations: wait for the OverSire app on " + k.o.Self + "."
 }
 
-// Hint tells why no app can run a command of this home, or "".
+// Hint tells why this home runs no action, or "".
 func (k *Keeper) Hint() string {
-	if !k.o.IsHome() || k.State().Owner != wire.OwnerNone {
+	if !k.o.IsHome() || k.State().Owner == wire.OwnerDaemon {
 		return ""
 	}
 	return "The daemon does not have the state of the app yet. Update OverSire on " + k.o.Self +

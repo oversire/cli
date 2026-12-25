@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// VendorRunArgs is the args of the app call vendor.run (app-call.json VendorRunArgs). Set Project or Account.
+// VendorRunArgs is the args of the action vendor.run (app-call.json VendorRunArgs). Set Project or Account.
 type VendorRunArgs struct {
 	Project string   `json:"project,omitempty"`
 	Account string   `json:"account,omitempty"`
@@ -42,6 +42,31 @@ type VendorCLIRow struct {
 	Job        string   `json:"job,omitempty"`
 }
 
+// VendorCatalog is the data of the action vendor.catalog (app-call.json VendorCatalog): each vendor that OverSire
+// has, also with no account.
+type VendorCatalog struct {
+	Vendors []VendorKind `json:"vendors"`
+}
+
+// VendorKind is one vendor. A page draws the account form from its fields.
+type VendorKind struct {
+	Provider string        `json:"provider"`
+	Layer    string        `json:"layer"`
+	Name     string        `json:"name"`
+	Fields   []VendorField `json:"fields"`
+	Auth     []string      `json:"auth"` // as VendorAccountRow.Auth
+}
+
+// VendorField is one value of an account form. A field of the kind secret goes in the arg token.
+type VendorField struct {
+	Key      string   `json:"key"`
+	Label    string   `json:"label"`
+	Kind     string   `json:"kind"` // text, secret, url or choice
+	Choices  []string `json:"choices,omitempty"`
+	Optional bool     `json:"optional,omitempty"`
+	Help     string   `json:"help,omitempty"`
+}
+
 // VendorAccountRow is one row of the data of vendorAccount.list (app-call.json VendorAccountRow).
 // It holds no token.
 type VendorAccountRow struct {
@@ -59,7 +84,7 @@ type VendorAccountRow struct {
 	Live        string            `json:"live,omitempty"`
 }
 
-// VendorAccountAddArgs is the args of the app call vendorAccount.add (app-call.json VendorAccountAddArgs).
+// VendorAccountAddArgs is the args of the action vendorAccount.add (app-call.json VendorAccountAddArgs).
 // Token is a secret: it goes on stdin of the command and never in a log.
 type VendorAccountAddArgs struct {
 	Provider  string            `json:"provider"`
@@ -69,7 +94,7 @@ type VendorAccountAddArgs struct {
 	Replacing string            `json:"replacing,omitempty"`
 }
 
-// VendorActionArgs is the args of the app calls vendor.install and vendor.remove (app-call.json VendorActionArgs).
+// VendorActionArgs is the args of the actions vendor.install and vendor.remove (app-call.json VendorActionArgs).
 type VendorActionArgs struct {
 	Vendor string `json:"vendor"`
 }
@@ -104,7 +129,7 @@ func (r VendorCLIRow) Problem() string {
 	return ""
 }
 
-// VendorSkillArgs is the args of the app call vendor.skill (app-call.json VendorSkillArgs).
+// VendorSkillArgs is the args of the action vendor.skill (app-call.json VendorSkillArgs).
 type VendorSkillArgs struct {
 	Vendor string `json:"vendor"`
 }

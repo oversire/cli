@@ -74,7 +74,83 @@ The daemon keeps the shared Arbor hub of the machine and gives its addresses to 
 | `PUT /v1/arbor/settings` | loopback | Body `ArborSettings` `{enabled, via?}`. Writes `arbor.enabled` to `config.json` and answers `ArborState`. A change writes a `settings.changed` row (section `arbor`) and kicks the keeper. |
 | `POST /v1/arbor/sync` | loopback | Runs one keeper pass now: starts the hub when none runs and adds the review folders. Answers `ArborState`. 502 with the error text when the pass fails. |
 
-`oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--json]` prints the Arbor address of the changes of a review, or of one file at a line. Each command has `--json`, and the commands act on the local machine in client mode.
+`oversire arbor status` prints the state, owner, version, addresses and folders. `oversire arbor on` and `off` change the setting; an agent cannot run them. `oversire arbor sync` runs a pass now. `oversire arbor link KEY [REPO/PATH[:LINE]] [--item SUB] [--old] [--machine M] [--json]` prints the Arbor address of the changes of a review, or of one file at a line. `--machine` names the machine of the group that has the review. Each command has `--json`, and the other commands act on the local machine in client mode.
+
+## Web app
+
+The daemon serves the web app under `/ui/`, and `/` goes there. On this machine the address is `http://127.0.0.1:7690/ui/`.
+
+- A browser on another machine pairs one time over Tailscale. See "Browser access".
+- The source is in `web/`. To put the app in a local binary, run `cd web && npm ci && npm run build` before `go build`. Without a build, `/ui/` tells how to make one. `go build` and `go test` need no Node.
+- To work on the app, start a test daemon (`OVERSIRE_DAEMON_HOME`, its own port). Then run `cd web && OVERSIRE_DEV_DAEMON=http://127.0.0.1:<port> npm run dev` and open `http://localhost:5173/ui/`. The development proxy gives the origin of the daemon to the calls of the dev page. Thus the daemon treats them as calls of its own page. Do not use the installed service.
+- Node is pinned in `mise.toml`. `web/AGENTS.md` is the contract for the pages.
+
+## Browser access
+
+A browser on the home machine (loopback) needs no sign-in and has all rights. A browser on another machine reaches the home over Tailscale. It pairs one time, and then it has its own session.
+
+### Pair a browser
+
+1. On the home machine, run `oversire web pair`. It shows 6 digits, an address and the end time.
+2. Open the address in the browser. Type the 6 digits.
+3. Choose "Full access" or "Read and answer".
+
+One code is open at a time, and a new code replaces it. A code works one time, for 5 minutes. 5 wrong codes end it. One address can try 5 codes each minute.
+
+| Command | What it does |
+|---|---|
+| `oversire web pair [--json]` | Make a pairing code. It runs only on the home. |
+| `oversire web ls [--json]` | List the paired browsers, their access and their last use. |
+| `oversire web access ID full\|answer` | Change the access of a browser. |
+| `oversire web https [on\|off] [--json]` | Show or change the HTTPS address. |
+| `oversire group remove ID` | Remove a browser. Its session ends and its sockets close at once. |
+
+Only a person makes a code, changes an access or changes the HTTPS address. An agent gets a refusal.
+
+A session works only on the home. It ends after 90 days with no use. When the home moves, the old home answers with a link to the new home, and the browser pairs again there. `group rotate` does not end a browser session.
+
+### The two levels
+
+| | Full access | Read and answer |
+|---|---|---|
+| Read the pages | Yes | Yes. Not the reads that start an AI job, run a program with a secret, or read the vendors again. |
+| Answer the questions and permissions of agents | Yes | Yes |
+| Each other write | Yes | No: 403 |
+| Session stream | Read and type | Read only |
+| Host-only routes | Read the vendors again, remove a browser, change the access of a browser | None: 404 |
+
+The daemon checks the rights on each route and on each socket. No browser calls the protocol routes of the apps, the daemons and the hub, or `POST /v1/agent-secrets/resolve`: they give 404, also on loopback. The lists are in `server/webrights.go`.
+
+### Rules of a browser request
+
+A `/v1` request is a browser request when it has `Origin`, when `Sec-Fetch-Site` names a page, or when it has the session cookie. It must pass all these rules, else it gets 403:
+
+1. `Host` is a name of the listener. On loopback: `127.0.0.1`, `[::1]` or `localhost` with the port. On Tailscale: a tailnet address, the MagicDNS name or the short name, with the port.
+2. `Origin` is absent, or it is the origin of the `Host`. A WebSocket must have it.
+3. `Sec-Fetch-Site` is absent or `same-origin`.
+4. Each request that is not a WebSocket has the header `X-OverSire-CSRF: 1`. The daemon sends no CORS header, so a page of another origin cannot send it.
+5. A write has `Content-Type: application/json`. A route for images also takes `image/png` and `image/jpeg`.
+
+The loopback listener refuses a request with a header of a proxy (`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`, `Tailscale-User-Login`).
+
+### The session
+
+The session token is not a group credential. It is in a cookie with `HttpOnly`, `SameSite=Strict` and `Path=/v1`: `oversire_<port>`, and `__Secure-oversire_<port>` with `Secure` over HTTPS. A request with `Authorization` ignores the cookie. The home keeps the SHA-256 of each token and its access in `web-sessions.json` (mode 0600). The roster of the group has each browser as a device of kind `web`.
+
+### HTTPS
+
+`oversire web https on` gives `https://<MagicDNS name>:7443/ui/` through `tailscale serve`. **The name of the machine becomes public**: a certificate goes into the public certificate logs. The tailnet must have MagicDNS and HTTPS certificates.
+
+`tailscale serve` sends the requests to a loopback port of the daemon (its port + 2). That port has the rules of the Tailscale listener, not of loopback. It refuses a client address that is not in the tailnet, so Tailscale Funnel gives no access. `on` fails when another program uses port 7443 in `tailscale serve`. `off` closes the port first, closes the browser sockets and then removes the `tailscale serve` entry of the daemon. The HTTP address still works.
+
+### Accepted risks
+
+- A local process has all rights. An agent that drives a browser on the home machine acts as a person.
+- A cookie is not bound to a port. A server on another port of the home host gets it. Such a process has the rights of loopback already. A container is the exception.
+- An artifact link is a right by itself. A "Read and answer" browser can read links, so it can use the writes under `/artifacts/{token}`: share, comment and send comments to a session.
+- On plain HTTP, WireGuard of Tailscale is the only encryption.
+- The home trusts each member daemon fully.
+- Some `GET` routes start a program with a fixed command, for example the model list of an agent CLI. "Read and answer" can start them. They change nothing.
 
 ## Pair with the hub
 
@@ -236,23 +312,23 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire hooks ci-redirect [on\|off]` | Show or set the refusal of `gh` and `glab` CI polls in the hooks. |
 | `oversire hooks verify-redirect [on\|off]` | Show or set the refusal of test and build commands in the hooks. |
 | `oversire ci status [REF] [--repo R] [--fresh] [--json]` | Show the CI state of a commit, a branch, a PR or a run. The default REF is `HEAD`. The default repo is the origin of the git folder. |
-| `oversire ci ls [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]` | List the CI runs of the repo. |
+| `oversire ci ls [--all] [--branch B] [--sha S] [--pr N] [--workflow W] [--state S] [--limit N] [--json]` | List the CI runs of the repo. With `--all`, list the runs of all tracked repos. `--all` does not go with `--repo`, and `--pr` needs a repo. |
 | `oversire ci show RUN [--jobs] [--attempt N] [--fresh] [--json]` | Show a run, with its jobs and failures. |
 | `oversire ci why RUN [--json]` | Show why a run failed: job, step, messages and the end of the log. |
-| `oversire ci explain RUN [--attempt N] [--job J] [--force] [--json]` | Explain a failed run: cause, fix and confidence. It reads the saved explanation first. Else the daemon runs an AI task with the engine of the user (see `oversire ai`). While the app has the automatic work, the app runs it. With the AI job setting `ciExplain` on, the daemon that owns the work also explains each new failed run that no session watches. It also writes the digest of the day (setting `digest`, after `digestHour`). `--force` asks the engine again, once in 10 min for each run attempt. Exit 4: the AI did not answer in 60 s; ask again later. Free with your own AI engine. |
+| `oversire ci explain RUN [--attempt N] [--job J] [--force \| --cached] [--json]` | Explain a failed run: cause, fix and confidence. `--cached` shows only a saved explanation and starts no AI task. It reads the saved explanation first. Else the daemon runs an AI task with the engine of the user (see `oversire ai`). While the daemon does not own the automatic work, the command fails and shows what to do. With the AI job setting `ciExplain` on, the daemon that owns the work also explains each new failed run that no session watches. It also writes the digest of the day (setting `digest`, after `digestHour`). `--force` asks the engine again, once in 10 min for each run attempt. Exit 4: the AI did not answer in 60 s; ask again later. Free with your own AI engine. |
 | `oversire ci logs RUN\|JOB [--failed] [--lines N] [--fresh] [--json]` | Print the end of a job log. With `--failed`, the argument is a run. |
 | `oversire ci workflows [--fresh] [--json]` | List the workflows of the repo. |
-| `oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--json]` | List the rows of the events table: time, kind, item, actor and summary. `--item` shows one item, `--tree` adds its sub-items. Without `--item` the list has all rows. `--project` keeps the rows of one project, with no regard to case. `--since` keeps the rows from the RFC 3339 time T. The two do not go with `--item`. When more rows exist, the output gives the `--after` value for the next page. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon. |
-| `oversire ci wait [REF] [--timeout 30m] [--until job\|run\|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json\|--events]` | Block until the CI ends, or until the first failed job (`--until job`, the default). `--until run` ends at the first failed run. `--until all` waits for all runs and checks. A cancelled job does not end the wait. GitHub reruns failed jobs only after the run ends. The text output prints one line for each change of a run or a job: the local time, a symbol and a word (`·` queued, `▶` started, `✓` success, `✗` failure, `–` other end), and the workflow and job name. The time is the GitHub time of the change, when known. Then a progress line with the count of jobs and the open jobs. `--events` lines have `at` (RFC 3339). Exit 0: success. 1: failed or cancelled. 2: usage. 3: no daemon, or no app answers. 4: timeout. 5: no run started. |
-| `oversire ci wait [REF] --notify [--until job\|run\|all] [--timeout 30m] [--harness H] [--session S] [--json]` | End at once. OverSire types the result into this agent session when the runs end. Needs `OVERSIRE_SESSION` or `ORCA_PANE_KEY`. The harness session comes from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OPENCODE_SESSION_ID` (harness `opencode`). In OpenCode, OverSire does not use `$ORCA_PANE_KEY`. Exit 0: queued. If the runs have ended already, it works as `wait` (exit 0, 1 or 5). 2: usage, or the session cannot take text (a `cli` session). 3: no daemon, or no app answers. `--timeout` is the time to live of the job (1 m to 2 h). |
+| `oversire events ls [--item KEY [--tree]] [--kinds a,b] [--project P] [--since T] [--after N] [--limit N] [--newest [--before N]] [--json]` | List the rows of the events table: time, kind, item, actor and summary. `--item` shows one item, `--tree` adds its sub-items. Without `--item` the list has all rows. `--project` keeps the rows of one project, with no regard to case. `--since` keeps the rows from the RFC 3339 time T. The two do not go with `--item`. When more rows exist, the output gives the `--after` value for the next page. `--newest` gives the newest rows first; `--before N` gives the rows older than the row N. Exit codes: 0 ok, 1 failed, 2 usage, 3 no daemon. |
+| `oversire ci wait [REF] [--timeout 30m] [--until job\|run\|all] [--settle 60s] [--workflow W]... [--log-lines 40] [--json\|--events]` | Block until the CI ends, or until the first failed job (`--until job`, the default). `--until run` ends at the first failed run. `--until all` waits for all runs and checks. A cancelled job does not end the wait. GitHub reruns failed jobs only after the run ends. The text output prints one line for each change of a run or a job: the local time, a symbol and a word (`·` queued, `▶` started, `✓` success, `✗` failure, `–` other end), and the workflow and job name. The time is the GitHub time of the change, when known. Then a progress line with the count of jobs and the open jobs. `--events` lines have `at` (RFC 3339). Exit 0: success. 1: failed or cancelled. 2: usage. 3: no daemon, or the daemon cannot answer. 4: timeout. 5: no run started. |
+| `oversire ci wait [REF] --notify [--until job\|run\|all] [--timeout 30m] [--harness H] [--session S] [--json]` | End at once. OverSire types the result into this agent session when the runs end. Needs `OVERSIRE_SESSION` or `ORCA_PANE_KEY`. The harness session comes from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OPENCODE_SESSION_ID` (harness `opencode`). In OpenCode, OverSire does not use `$ORCA_PANE_KEY`. Exit 0: queued. If the runs have ended already, it works as `wait` (exit 0, 1 or 5). 2: usage, or the session cannot take text (a `cli` session). 3: no daemon, or the daemon cannot answer. `--timeout` is the time to live of the job (1 m to 2 h). |
 | `oversire ci watches [--json]` | List the watches of the group and the notify jobs of this machine. |
 | `oversire ci rerun RUN [--failed \| --job JOB] [--wait] [--timeout 30m] [--json]` | Run a CI run again: all jobs, only the failed jobs, or one job. A job URL as RUN reruns that job. See "CI writes". |
 | `oversire ci cancel RUN [--json]` | Cancel a CI run. |
 | `oversire ci dispatch WORKFLOW [--ref REF] [-f key=value]... [--wait] [--timeout 30m] [--json]` | Start a workflow on a ref. WORKFLOW is its id, name or file name. The default ref is the branch of the git folder when it has an upstream, else the default branch. The output shows the ref. |
 | `oversire ci approve RUN [--env NAME]... [--comment TEXT] [--json]` | Approve the deployments that wait for a review on a run. The default is all environments that wait. |
 | `oversire ci ignore RUN [--repo R] [--off] [--json]` | Hide a failed or stuck run from the status light. `--off` shows it again. The daemon keeps the mark (`run.ignore`). RUN is an id or a run URL. |
-| `oversire ci stats [--repo R] [--days 7\|30] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. |
-| `oversire pr ls [--repo R] [--state S] [--mine] [--limit N] [--json]` | List the pull requests that OverSire loaded, with the item key of each. Without `--repo` it uses the origin of the git folder, or all repos. The app does it (`pr.list`). |
+| `oversire ci stats [--repo R] [--days 7\|30] [--report] [--json]` | Show the CI use of the repos on home: runs, minutes, pass rate, median and p90 time, reruns, hung runs, and a table of repos and workflows. `--repo` limits the stats to its owner and the tables to the repo. `GET /v1/ci/stats`. `--report` prints a Markdown report for an agent (`?report=1`). |
+| `oversire pr ls [--repo R] [--state S] [--mine] [--limit N] [--json]` | List the pull requests that OverSire loaded, with the item key of each. Without `--repo` it uses the origin of the git folder, or all repos. The daemon does it (`pr.list`). |
 | `oversire pr show N [--repo R] [--json]` | Show a pull request: branches, review, size, labels, latest runs and body (`pr.get`). |
 | `oversire pr approve\|request-changes\|comment N [--repo R] [--body-file F\|-]` | Approve, ask for changes or comment. `request-changes` and `comment` need `--body-file`. `-` reads stdin. |
 | `oversire pr merge N [--repo R] [--method squash\|merge\|rebase]` | Merge a pull request. The default method is squash. |
@@ -260,9 +336,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | (note on `pr`) | An agent needs a right in Settings › Agents › Pull requests for each write: comment (on), review (off), merge (off), close (off), delete branch (on). An agent merge also needs Ship merges in the project. A person has no limit. |
 | `oversire verify [--full] [--fresh] [--json] -- CMD` | Run a test or build command through the Verify broker of this machine. The output and the exit code are those of the command. 124: timeout. 130: stopped. A cached pass prints one line and exits 0. A new stall mark prints one line on stderr: `Verify: stalled on <machine>. <hint>`. `--fresh` runs again. `--json` prints the final answer only. With no daemon, or with `OVERSIRE_VERIFY=off`, the command runs directly. |
 | `oversire verify ls [--repo R] [--state S] [--limit N] [--json]` | List the runs of the ledger, the newest first. A stalled run shows `running, stalled`. |
-| `oversire verify show RUN [--log] [--json]` | Show a run, or print its log. A stalled run has the line `stalled since <time> (<idle>) on <machine>: <hint>`. |
-| `oversire verify cancel RUN` | Cancel a run. |
-| `oversire verify slots [N] [--take-remote on\|off]` | Show or set the slots of this machine, and if other machines can send runs here. A run that goes to another machine prints `Verify: runs on <machine>.`. |
+| `oversire verify show RUN [--log [--tail BYTES]] [--json]` | Show a run, or print its log. `--tail` prints only the last BYTES of the log. A stalled run has the line `stalled since <time> (<idle>) on <machine>: <hint>`. |
+| `oversire verify cancel RUN` | Cancel a run. A run of another machine is cancelled there. |
+| `oversire verify again RUN [--fresh] [--full]` | Run the command of a run that is over one more time, in the folder of its request. |
+| `oversire verify slots [N] [--take-remote on\|off] [--all]` | Show or set the slots of this machine, and if other machines can send runs here. `--all` shows each machine of the group. A run that goes to another machine prints `Verify: runs on <machine>.`. |
 | `oversire verify order [MACHINE...] [--clear] [--json]` | Show or set the machine order of the group for Verify runs. `--clear` gives the old rule. The setting is for the whole group. |
 | `oversire verify place [heavy\|all\|none] [--json]` | Show or set which runs go to other machines: `heavy` (the default), `all` or `none`. |
 | `oversire verify repo [--repo R] [--push-check warn\|block\|off] [--cover JOB=[DIR:]CMD]... [--uncover JOB] [--env NAME]... [--link OWNER/NAME\|../DIR\|none]... [--prepare CMD\|none] [--pin TOOL@VERSION\|none]... [--unpin TOOL]... [--wrap PATH\|none]... [--unwrap PATH]... [--os any\|mac\|linux\|windows[,...]\|none] [--json]` | Show the Verify settings of a repo, or change them. The default repo is the origin of the folder. `--cover` adds a command to a CI job, `--uncover` removes the job. `--env` and `--link` replace their lists, and `--link none` clears the links. `--prepare` sets the prepare command that a member runs after the installs (see Transfer), and `--prepare none` clears it. `--pin TOOL@VERSION` sets the pin of a tool (see Pins), `--unpin TOOL` removes it, and `--pin none` clears the pins. `--wrap PATH` adds a test script of the repo, `--unwrap PATH` removes it, and `--wrap none` clears the list (see Test scripts). `--os LIST` sets the systems on which a pass of a test counts for all of them, and `--os none` clears the list (see Systems). |
@@ -291,7 +368,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runtime agents [<runtime>] [--json]` | List the agent kinds that a runtime detects and can start, for example opencode or omp in Orca. The default runtime is orca. An empty list shows its reason. |
 | `oversire workspace ls [--json]` | List the workspaces of the runtimes. A runtime that fails shows as an error line. |
 | `oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]` | Remove a worktree workspace. This deletes its worktree folder from the disk and closes its terminals and sessions. A folder workspace closes, and its folder stays. The main checkout stays. A worktree with changes stays, unless `--force` deletes the changes. |
-| `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
+| `oversire worktree ls [--all] [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. `--all` lists those of each machine of the group (`worktree.list`). |
 | `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
 | `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item, its Orca cards and panes, and its merged branches. The daemon on home does it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. A worktree group goes only when `--line` names it, and only when it is safe, also with `--force`. |
 | `oversire worktree rm KEY --dry-run` | Show each cleanup line with its id, if it is safe, and why. It removes nothing. An agent can run it. |
@@ -333,6 +410,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire conduct status [RUN] [--json]` | Show a conductor run: its scope, branch, workers, gates, tickets and the last 10 log lines. With no RUN: the open run of this session, else the only open run. With many open runs, it lists them. See "Conductor runs". |
 | `oversire conduct pause\|resume\|stop [RUN]` | Hold the new starts of a run, let it start again, or end the run (`POST /v1/runs/{id}/pause`, `resume`, `stop`). The workers that run go on. |
 | `oversire conduct start <epic\|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent\|session] [--agent A] [--worker-machines M,...] [--repos R,...] [--gate-merge touched\|each\|off] [--finish merge\|stop] [--finish-check REPO:CMD]... [--session ID] [--dry-run] [--json]` | Start a run: read the scope from the tracker, make the run branch from main in each repo, and post the run (`POST /v1/runs`). `--worker-machines` names the other machines of the group where the run lets session workers start (see "Workers on another machine"). `--dry-run` shows the plan, the allowed starts and the forecast, and makes nothing. The caller is the conductor. |
+| `oversire conduct start <epic\|KEY> --launch [the flags above]` | Start a new conductor session for the run, on `--machine` (else Settings › Machines › Run sessions on). This session does not become the conductor. It runs the action `conduct.start` of home; `--dry-run` runs `conduct.preview`. Only a person runs it. The web page uses the same actions. |
 | `oversire conduct next [--run R] [--json]` | Give the tickets that can start now, with their worktree groups and prompt files, and the held starts (`POST /v1/runs/{id}/next`). The command makes each group and writes each prompt, then marks the tickets started. |
 | `oversire conduct bind <KEY> [--run R] [--session ID] [--subagent ID] [--state working\|parked\|open] [--until TIME] [--note TEXT]` | Tell the run which session or subagent works on a ticket, and move its state (`PATCH /v1/runs/{id}/workers/{key}`). |
 | `oversire conduct merge <KEY> [--run R]` | Merge a ticket into the run branch: a merge commit with no fast forward in each repo of the ticket (`Kit.Merge`), then gate 2 (the suites of the test map whose root holds a file that the merge changed, through Verify), a comment on the ticket with the commits, gate 1, gate 2, the differences and the open points, the UI shots of `$RUN/shots/<KEY>`, the ticket Done, the parent Done after its last ticket of the run, and the removal of the worker group (`POST /v1/runs/{id}/workers/{key}/merge`). The command is safe to run again: a repo whose branch the run branch holds is skipped. Exit 4: a conflict (fix the run worktree, merge again). Exit 5: gate 2 failed (the merge stays and the run pauses; a fixed `conduct merge` passes and resumes the run). |
@@ -387,12 +465,19 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire intake list [--project P] [--status pending\|snoozed\|all] [--detail] [--limit N]` | List the intake items with their keys. `--status all` means pending and snoozed. `--detail` adds the body and the labels to the JSON. |
 | `oversire intake show <KEY> [--project P]` | Show one intake item with its body. `<KEY>` is the key of the work item, a number with `--project`, or an intake id with `--project`. |
 | `oversire intake accept\|decline <KEY> [--comment-file F\|-]` | Accept or decline the item. A comment goes on the work item first. A failed comment stops the triage. The row `intake.accepted` or `intake.declined` names the agent. |
+| `oversire intake accept <KEY> --queue` | Set the start label of the settings on the item, then accept it. The work queue takes it. With no start label, the command refuses. |
 | `oversire intake snooze <KEY> --until YYYY-MM-DD \| --days N [--comment-file F\|-]` | Snooze the item. `--until` means 09:00 local time on that day. A past or bad date is a usage error. |
 | `oversire intake duplicate <KEY> --of KEEP [--comment-file F\|-]` | Close the item as a duplicate of `KEEP`. |
 | `oversire intake edit <KEY> [--title T] [--body-file F\|-] [--priority X] [--parent KEY\|none] [--blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER] [--comment-file F\|-]` | Change the item and keep it in the intake. |
 | `oversire intake enhance <ID\|KEY> [--project P]` | Start the Enhance agent for one intake item or item. An agent can run it. `ID` needs `--project`. |
+| `oversire intake enhance <ID\|KEY> --show` | Show the result of the last Enhance run and the changes that `intake apply` can write. |
+| `oversire intake apply <ID\|KEY> [--skip F]... [--accept] [--queue]` | Write the result: the description with the original text, the priority, the labels and the relations. F is an id of `--show`. `--accept` also accepts an intake item; `--queue` also sets the start label. With nothing to write and no accept, it discards the result. An agent cannot run it. |
 | `oversire intake triage-all <PROJECT>` | Start an Enhance session for each pending intake item of the project. |
 | `oversire intake delete <KEY>` | Delete the intake item and its work item. A person or an agent runs it. |
+| `oversire snap add FILE\|- [--basket ID] [--project P]` | Put a PNG or a JPEG into the open basket of the project on the home. Snap basket keeps screenshots there until you send them. The web page `/ui/snap` shows and edits them. |
+| `oversire snap ls`, `snap show ID`, `snap export ID DIR` | List the baskets, print one with the text of its ticket, or write its pictures with their crops and boxes. |
+| `oversire snap set ID --file F\|-`, `snap rm ID` | Replace the project, the notes, the crops and the boxes of a basket, or remove it. |
+| `oversire snap send ID [--to intake\|agent\|item\|session] [--key K] [--session S]` | Make an intake item, make one and start an agent, add the basket to an item, or type it into a session. With no `--to`, the send mode of the settings (`snap.sendMode`). Only a person sends to an agent or a session. A sent basket stays for `snap.keepDays` days. |
 | `oversire people list [--project P] [--json]` | List the people: NAME, LOGIN, SOURCES, MACHINES and ID. Without `--project` the list has all projects, the code host collaborators and the owners of the machines. The email is only in `--json`. |
 | `oversire people show <ID> [--json]` | Show one person from the id of `people list`, with the email. |
 | `oversire insights [--json]` | Show the counters of Home and Insights: runs, CI pass rate of 7 days, PRs, reviews, your items and the session hours of the week. |
@@ -415,7 +500,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire artifact system install <system> <id\|name> [--json]` | Install the latest version of the design system `<system>` into the draft of the page or the canvas `<id\|name>`: the daemon copies `README.md`, `tokens.json` and `tokens.css` into `ds/<name>/` of the draft, and adds the system to `designSystems` of a canvas. A draft holds 8 systems at most (400 for a 9th). 409: the system has no saved version, or the artifact is not a page or a canvas. Prints `Installed <system> into <name>.` `--json` prints the row. The install writes into a draft on the machine of the daemon: a paired CLI cannot run it. An agent may run it. |
 | `oversire artifact put [<id\|name>] <dir> [--name N] [--title T] [--ticket KEY]... [--project P] [--to mac\|claude\|claude:<name>] [--json]` | Store the folder `dir` of this machine as a new version of the artifact that `<id\|name>` names, else a new artifact, then publish it. With no `<dir>`, `<id\|name>` names an artifact that has a draft: the draft folder becomes the new version. An artifact has its own id (`login-flow-7k2q`) and a name that is unique on the daemon. `--name` defaults to the name of the folder, in lower case with hyphens; a taken name gets `-2`, `-3`, ... `--ticket` links the artifact to zero or more tickets; a ticket is optional. `--to` picks the target; without it the daemon takes the target of the existing copy, the project setting that the app pushed, or This Mac. A put with no change makes no version: the answer has `unchanged: true` and `version` is the newest version, and the command prints `No change: <name> stays at v<n>.`. The session of the agent comes only from `--session` or `$CLAUDE_CODE_SESSION_ID`. From a Claude Code or OpenCode session, the command also links the artifact to that session when the artifact has no link, or its link is broken. It then prints `Linked to this session.` on stderr. A live or queued link to another session stays. The command prints `Linked to another session: <harness> “<title>” (<state>). To take it, run: oversire artifact session <id> --here`. The command prints one line on stderr (`Saved ui-preview v3 of ACME-142. Target: Claude · btd.`) and the `next` object on stdout; `--json` prints the whole answer. The check of the bundle can give warnings. The command prints each one on stderr as `Warning: <text>`. The warnings do not stop the save. To This Mac, `next.link` is the stable link of the artifact, so it does not expire. To a Claude account, `next` is the MCP call that the agent makes (`publish_with_mcp`, with the files and the `then` command), or `waiting` when no Claude session runs the put. Exit 0: published (`done`) or ready for the MCP publish. Exit 4: saved but not published (`refused`, `waiting` or `wrong_account`; the reason is on stderr). Exit 2: usage. Exit 3: no daemon. A paired CLI cannot run it: the daemon reads the folder. An agent may run it. The old form stays: `put <KEY> <dir>` means `put <dir> --ticket KEY --name <the base of dir>`. |
 | `oversire artifact snapshot <id\|name> [--json]` | Save the newest state of the draft as a version with the label `snapshot`. Comment mode in the browser uses the same route to freeze a view. The author is the agent, or `you` for a person. The daemon publishes nothing: the copies stay on their versions. Prints `Saved ui-preview v5 (snapshot).`, or `No change: ui-preview stays at v4.` when the draft is the newest version (then no version is made and no event is written). `--json` prints `ArtifactAnswer`. 400: the artifact has no draft, the draft waits for its first edit, or the draft is not a bundle. Exit 2 for a refusal; exit 3 when no daemon answers. An agent may run it. |
-| `oversire artifact ls [<id\|name>] [--ticket KEY]... [--project P] [--state S] [--limit N] [--json]` | List the artifacts, newest first, as a table: `ID`, `NAME`, `TICKETS`, `TARGET`, `STATE`, `VERSION`, `UPDATED`. With no filter the daemon gives the 20 newest; `--limit` caps the list (1 to 500). With an id or a name, the versions too: `VERSION`, `AT`, `BY`, `FILES`, `BYTES`, `TIER`, `LABEL`, `LOCAL` (`LABEL` is `snapshot` for a version that a snapshot made, else `-`), a `DRAFT` line with the files, the bytes and the last change of the draft, and a `SESSION` line with the state of the link to an agent session, its session and the reason, when the artifact has a link. `--json` prints the page or the detail. Exit 3 when no daemon answers. The old form stays: `ls <KEY> [<name>]` means `ls --ticket KEY`, or `ls <name>`. |
+| `oversire artifact ls [<id\|name>] [--ticket KEY]... [--project P] [--state S] [--limit N] [--all] [--machine M] [--json]` | List the artifacts, newest first, as a table: `ID`, `NAME`, `TICKETS`, `TARGET`, `STATE`, `VERSION`, `UPDATED`. With no filter the daemon gives the 20 newest; `--limit` caps the list (1 to 500). With an id or a name, the versions too: `VERSION`, `AT`, `BY`, `FILES`, `BYTES`, `TIER`, `LABEL`, `LOCAL` (`LABEL` is `snapshot` for a version that a snapshot made, else `-`), a `DRAFT` line with the files, the bytes and the last change of the draft, and a `SESSION` line with the state of the link to an agent session, its session and the reason, when the artifact has a link. `--json` prints the page or the detail. Exit 3 when no daemon answers. The old form stays: `ls <KEY> [<name>]` means `ls --ticket KEY`, or `ls <name>`. `--all` adds the artifacts of the other machines of the group and a `MACHINE` column (`GET /v1/artifacts?all=1`, only the home does it; a member has 5 s, and one that does not answer gets a line on stderr). `--machine M` reads one artifact of the machine `M`. `publish`, `move`, `shared`, `session` and `share` take `--machine M` too: the home passes the call to that daemon (`?machine=`), and it answers 403 to a write of an agent. |
 | `oversire artifact open <id\|name> [--local\|--live]` | Open the published copy in the browser: for This Mac that is the stable link of the artifact. `--local` opens the stable This Mac link, which shows the newest state; `--live` is an alias of `--local`. Exit 1 when the artifact has no link. |
 | `oversire artifact publish <id\|name> [--json]` | Publish the latest version again to its target. The same output and exit codes as `put`. To a Claude account it makes a new offer with no session: the copy waits, and the next Claude session gets it from `pending`. |
 | `oversire artifact move --project P [--json] --to T` or `oversire artifact move <id\|name> --to T` | Move each artifact of a project, or one artifact, to another target: the daemon publishes the latest version again there (This Mac at once, `claude:<name>` as an offer that waits for the next Claude session), writes the link of the new target on the ticket, and keeps the old copies. A page that the new target cannot serve stays on its old target: the line says `kept` with the reason. Prints one line for each artifact (`moved` or `kept: <reason>`) then a count. Exit 0 when each artifact moved; exit 4 when at least one is kept; exit 2 for a bad target or a bare `claude` (a move has no session to name the account). |
@@ -491,7 +576,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire pace on\|off [--account A]` | Turn pacing on or off for all accounts, or for one account. `on` for an account removes its own setting: it follows the settings again. |
 | `oversire pace gate [--account ID] [--json]` | Ask the pace at a safe point (OVERSIRE-1147). A worker that OverSire started runs it after a commit and before a test run. The answer is `go`, `go, slow` (start no test or build run and no subagent) or `park`. Exit 0: go. Exit 4: park: end the turn with the result PARKED. `--account ID` names the account when the daemon cannot know it. `--json` prints the answer. When no daemon answers, or the daemon has no gate, the answer is go. Exit 2 for a bad use. |
 | `oversire pace wait [--session ID] [--timeout 8m] [--json]` | Block until the pace says go to the conductor of parked subagents (OVERSIRE-1148). A subagent that got `park` ends its turn with the result PARKED; the conductor runs this command, then continues each subagent of the list by its id with the prompt of the line. `--session ID` is the session id of the conductor (default: the session id of the env; with no id, each parked subagent counts). The answer is `go` with a `continue` line for each subagent to continue and a `needs you` line for a subagent that did no work after the continues of the pace, or `wait` with the wake time. Exit 0: go. Exit 3: the timeout, after the wait line. `--json` prints the answer. Exit 2 for a bad use, 3 when no daemon answers. |
-| `oversire groom start <PROJECT> [--intake-only] [--label L] [--stale-days N \| --no-stale] [--json]` | Start a Groom: an agent reads the pending intake items and the todo items, and proposes a cleanup. It changes nothing. The daemon saves the review, and the user selects the lines on the Groom page of the app. |
+| `oversire groom show [PROJECT] [--json]` | Show the projects. With a project, show the review, what a run reads, the session and the Groom to undo. |
+| `oversire groom start <PROJECT> --dry-run` | Show what a run reads. Start no run. |
+| `oversire groom apply <PROJECT> --lines F\|- [--json]` | Write lines of a review. F holds a JSON array of lines: `.review.result.proposals` of `groom show --json`. An agent cannot run it. |
+| `oversire groom start <PROJECT> [--intake-only] [--label L] [--stale-days N \| --no-stale] [--json]` | Start a Groom: an agent reads the pending intake items and the todo items, and proposes a cleanup. It changes nothing. The daemon saves the review, and the user selects the lines on the Groom page. |
 | `oversire groom ask-again <PROJECT> [--json]` | The agent of the last review checks its lines again. |
 | `oversire groom undo <PROJECT> [--json]` | Put back the items that the last Groom of the project changed. The Groom comments stay. It names the items that changed after Groom and stay as they are. |
 | `oversire groom last [PROJECT] [--json]` | Show the projects with a Groom to undo or with a review that waits. With a project, show the items that changed after its Groom. The daemon keeps the old values in `<data>/groom`. |
@@ -524,10 +612,10 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire item read <KEY>` | Clear the unread mark of the item. A human runs it. |
 | `oversire item epic <KEY> <EPIC\|none>` | Put the item in an epic (the short ID, id, key or title), or take it out with `none`. |
 | `oversire item close-sub-items <KEY> [--only KEY]...` | Set the open sub-items to done, each with a comment. The parent stays open. `item done --sub-items` also closes the parent. A human runs it. |
-| `oversire app run <action> ['<json args>']` | Run one action of the allowed list of the app, with its args as a JSON object. |
+| `oversire app run <action> ['<json args>']` | Run one action of the daemon (`POST /v1/actions/{id}`), with its args as a JSON object. |
 | `oversire app open [--json]` | Open the OverSire app on this Mac, and wait until it connects (30 s at most). It opens only an app in `/Applications` or `~/Applications`. The app shows no window and takes no focus. Exit 3: the app did not connect, or it is not on this Mac. |
-| `oversire app login-item [on\|off] [--json]` | Show or set "Open OverSire at login". The app runs it (`app.loginItem`, `app.setLoginItem`). An agent can read it, and cannot change it. |
-| `oversire app auto-open [on\|off] [--json]` | Show or set "Open OverSire for agent calls". This is a daemon setting. An agent can read it, and cannot change it (exit 1). With no argument it shows the last open. |
+| `oversire app login-item [on\|off]` | No command changes "Open OverSire at login". It exits with 1. Change it in OverSire, Settings, General. |
+| `oversire app auto-open [on\|off]` | No command opens the app now. It exits with 1. |
 | `oversire vendor ls [--json]` | List the vendor CLIs that OverSire can run (`plane-cli`, `big-timer-cli`, `gh`), with the columns `PROVIDER`, `BINARY`, `VERSION`, `SOURCE` (`oversire` or `path`), `STATE` (`ok`, `old` or `missing`), `PATH`, `ACCOUNTS` and `PROJECTS`. A line after the table tells how to fix each `old` or `missing` row. `STATE` shows a running job, for example `missing (installing)`. `SOURCE` `path (oversire 0.2.1 old)` tells that the PATH copy wins over an old OverSire copy. See "Vendor commands". |
 | `oversire vendor run [--project P \| --account A] [--json] -- <command> [flags]` | Run the vendor CLI of an account with its token on the home machine. `--project` picks the tracker account of the project. `--account` is `<provider>:<id>` or `<id>`. Give exactly one. The command and its flags follow `--`. Help (`help`, `--help` or `-h`) can come first. On Plane OverSire refuses `-w` and `--workspace`, and with `--project` also `-p` and `--project`. Exit code 1 also covers a vendor exit that is not 0. |
 | `oversire vendor skill <vendor> [--json]` | Print how to use the vendor CLI through OverSire: a header with the run forms, the env that OverSire sets, the refused flags and commands, the accounts, the projects and the binary, then the skill text of the vendor CLI. `<vendor>` is the `PROVIDER` of `vendor ls`: `plane`, `bigtimer` or `github`. Run it before the first `vendor run` for a vendor. |
@@ -541,18 +629,18 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire data refresh [--project KEY] [--repo org/name] [--wait SECONDS] [--json]` | Let the daemon read again now: each project and repo, or only the named ones. `--wait` is 0 to 60 (default 30). Run it on the home machine. Exit 1 when the daemon does not poll or a read failed. |
 | `oversire review ready [--key K] [--kind code\|plan] [--note <text>] [--plan <file.md>] [--title <text>] [--body-file <file.md>]` | Hand off a worktree group or a plan for review. In PR mode, it pushes each branch and opens a pull request. The agent runs it. See "Reviews". |
 | `oversire review reply [--key K] <comment id> "<text>"` | Answer a review comment. The agent runs it. |
-| `oversire review ls [--kind code\|plan] [--merged] [--json]` | Show the reviews of this machine. `--merged` adds the merged reviews. |
+| `oversire review ls [--kind code\|plan] [--merged] [--all] [--json]` | Show the reviews of this machine. `--merged` adds the merged reviews. `--all` adds the reviews of the other machines of the group, and names each machine that does not answer. |
 | `oversire review backfill [--key K] [--dry-run] [--json]` | Find the landed range of old merges on this machine. The daemon runs it at start. `--key` checks one review again. `--dry-run` writes nothing. Exit 3: no daemon. |
-| `oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--json]` | Local mode: merge the group locally through the daemon, as the app does. PR mode: wait for the CI, then ask the app to merge each pull request. The `ship` agent runs it. Exit 4: conflict, or a refusal. 5: the CI failed. 6: the CI is pending at the timeout. See "Reviews". |
-| `oversire review show <KEY> [--kind code\|plan] [--json]` | Show the summary, the repos, the files, the comments and the rounds of a review. |
-| `oversire review diff <KEY> [--repo R] [--path P] [--full] [--json]` | Show the diff of the changed files of a code review. `--full` shows the whole file. |
-| `oversire review comment <KEY> --file F --line N --body-file F\|- [--repo R] [--from N] [--side old\|new]` | Add a pending comment to a code review. With one repo in the review, `--repo` is optional. For a plan, use `--kind plan --block B` in place of `--file` and `--line`. |
-| `oversire review comment edit <KEY> <comment id> --body-file F\|-` | Change the text of a comment. |
-| `oversire review comment rm <KEY> <comment id> [--kind code\|plan]` | Delete a comment. |
-| `oversire review submit <KEY> --verdict approve\|changes [--kind code\|plan] [--body-file F\|-] [--post-to-tracker]` | Send the pending comments as one round (`changes`), or approve. `--body-file` is the summary of the round. A daemon of the group refuses it: only an app changes a review. |
-| `oversire review fix <KEY>` | Send the merge conflicts of a code review to its session, as the Fix button does. |
-| `oversire review unapprove <KEY>` | Withdraw the approval of a code review. The round stays. Exit 1: no approval, or the review is merged. |
-| `oversire open <KEY\|route> [--on <machine>] [--json] [--harness H --session ID]` | Open a page in the OverSire app where the user is: the Mac with the latest input, or the app of `--on`. The argument is a key, a route (`item/KEY/changes#SUB-KEY`), an `oversire://` link or a `/go/` link. See "Links". |
+| `oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]` | Local mode: merge the group locally through the daemon, as the app does. PR mode: wait for the CI, then merge each pull request (`review.mergePR`). The `ship` agent runs it. Exit 4: conflict, or a refusal. 5: the CI failed. 6: the CI is pending at the timeout. `--set-done` comments on each merged item of a local merge and sets it to done. See "Reviews". |
+| `oversire review show <KEY> [--kind code\|plan] [--json] [--machine M]` | Show the summary, the repos, the files, the comments and the rounds of a review. |
+| `oversire review diff <KEY> [--repo R] [--path P] [--full] [--json] [--machine M]` | Show the diff of the changed files of a code review. `--full` shows the whole file. |
+| `oversire review comment <KEY> --file F --line N --body-file F\|- [--repo R] [--from N] [--side old\|new] [--machine M]` | Add a pending comment to a code review. With one repo in the review, `--repo` is optional. For a plan, use `--kind plan --block B` in place of `--file` and `--line`. |
+| `oversire review comment edit <KEY> <comment id> --body-file F\|- [--machine M]` | Change the text of a comment. |
+| `oversire review comment rm <KEY> <comment id> [--kind code\|plan] [--machine M]` | Delete a comment. |
+| `oversire review submit <KEY> --verdict approve\|changes [--kind code\|plan] [--body-file F\|-] [--post-to-tracker] [--machine M]` | Send the pending comments as one round (`changes`), or approve. `--body-file` is the summary of the round. A daemon of the group refuses it: only an app or the home changes a review. After the round, the home writes the comment of `--post-to-tracker` to the item, and sets an approved plan to todo. |
+| `oversire review fix <KEY> [--machine M]` | Send the merge conflicts of a code review to its session, as the Fix button does. |
+| `oversire review unapprove <KEY> [--machine M]` | Withdraw the approval of a code review. The round stays. Exit 1: no approval, or the review is merged. |
+| `oversire open <KEY\|route> [--on <machine>] [--json] [--harness H --session ID]` | Open a page where the user is (a shim, an app or a page with the latest input), on the machine of `--on`, or else in the browser of this machine. The argument is a key, a route (`item/KEY/changes#SUB-KEY`), an `oversire://` link or a `/go/` link. See "Links". |
 | `oversire worker start <KEY> (--harness H \| --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]` | Start the worker session of an item on the `oversire` runtime, in place in the folder `--dir` (default `<workspace root>/.wt/<key>`), with the start key `work:<KEY>`. The prompt is the plan file and the worker contract. `--agent` is an agent of the daemon: it gives the CLI, the model, the effort and the account. `--session` is the session id of the overseer (default `$CLAUDE_CODE_SESSION_ID`, else `$CODEX_THREAD_ID`, else `$OPENCODE_SESSION_ID`). A second start for a live worker only sets the new overseer. With `--run`, the item is a ticket of a conductor run in the state `starting`: the folder defaults to the group of the run, the plan to `<Files>/prompts/<KEY>.md` and the agent to the agent of the run; the run then learns the session. With `--machine M` for another machine of the group, the worker runs there (see "Workers on another machine"): `--root PATH` names the workspace root on M, the default is the root of the run, and `--dir` is a usage error. Exit 1: the run does not list the machine. Exit 4: the pace of the account holds the start; the output says until when. See "Workers". |
 | `oversire worker send <id or KEY> "<text>"` | Give a text to the worker. The turn has the origin `overseer`. |
 | `oversire worker answer <id or KEY> --permission P --allow\|--deny` or `--question Q "<text>"` | Answer the open permission or question of the worker. The text goes in the first item of the question as free text. |
@@ -570,14 +658,31 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire session watch <id\|KEY> [--view chat\|terminal] [--after N]` | Print the live stream of a session (`GET /v1/sessions/{id}/stream`, WebSocket) until Ctrl-C or the end of the session. |
 | `oversire session handover <id\|KEY> --view chat\|terminal` | Move a session to the chat or the terminal view (`POST /v1/sessions/{id}/handover`). |
 | `oversire session answer <id> --permission P --allow\|--deny` or `--question Q --item I ("<text>" \| --choice LABEL...) [--note N]` | Answer the open permission or question of a session of a direct order (`POST /v1/runner-sessions/{id}/permission` and `/answer`). |
-| `oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab\|workspace]` | The daemon starts the session (`session.start`), also when the app is closed. `--agent` is an agent name, or `orca:<id>` for an agent kind of Orca; `--model` is the model of that start. A second start gets the live session of the item. It runs only when a human runs the command. |
+| `oversire session start KEY [--root DIR] [--agent A] [--model M] [--in tab\|workspace] [--note TEXT]` | The daemon starts the session (`session.start`), also when the app is closed. `--note` goes after the prompt. `--agent` is an agent name, or `orca:<id>` for an agent kind of Orca; `--model` is the model of that start. A second start gets the live session of the item. It runs only when a human runs the command. |
 | `oversire session send KEY "<text>"` | The daemon types the text into the session of the item, on the machine where it runs (`session.send`). It runs only when a human runs the command. |
+| `oversire session options [--json]` | The projects, agents and machines that a new session can have, and the defaults (`session.options`). |
+| `oversire session new --project P [--title T] [--agent A] [--machine M] [--intake] [--file PATH]... ["<prompt>"]` | The daemon starts a session with no item in the folder of the project (`session.new`). With `--intake`, it first makes an intake item with the prompt and the files. Without it, the files go to the machine of the session, and their size has a limit. It runs only when a human runs the command. |
 | `oversire session plan KEY [KEY...] [--why TEXT]` | The daemon starts one Plan session (`session.plan`, OVERSIRE-1088) for many items of one project, in the given order (1 to 20 keys). The agent of step 1 of the Plan runbook of the project plans each item, and each plan comes to Work › Review. `--why` is one sentence in the prompt. It runs only when a human runs the command. |
 | `oversire session reveal KEY`, `session history KEY [--json]`, `session tail KEY [--lines N]` | The daemon runs `session.reveal`, `session.history` and `session.tail`. `reveal` shows the terminal in Orca, only on the machine of the session. |
 | `oversire session keep-going <id\|KEY> [on\|off] [--json]` | Turn Keep going on or off for one session (`PUT /v1/sessions/{id}/keep-going`). With no `on` or `off`, print the state and the counts (`GET /v1/sessions/{id}`). |
 | `oversire session resume <id\|KEY> [--at <HH:MM\|RFC 3339>] [--json]` | Resume a limited session now, or plan a resume at a time (`POST /v1/sessions/{id}/resume`). |
 | `oversire session result approve\|ask\|hold\|blocked\|snooze KEY` | Act on the end-of-turn result of a session (`status.approve`, `ask`, `hold`, `markBlocked`, `snooze`). The home daemon runs them. |
 | `oversire session refresh KEY... \| --all` | Read the sessions again with AI and write their status (`status.refresh`), also while a session works. The daemon also does this at each turn end, after your decision, and after `agents.quietMinutes` with the same screen (`aiJobs.agentChecks`). |
+| `oversire needs ls [--json]` | List what waits for you: questions, gates, sessions, results, failed runs, reviews and mentions, one row for each item, the most urgent first (`GET /v1/needs`). The home daemon runs it. |
+| `oversire needs snooze ID [--hours N]` | Hide one row of `needs ls` for one day, or for N hours. A new event shows again (`POST /v1/needs/snooze`). |
+| `oversire notice ls\|press ID BUTTON [--text T]\|test` | The open notices of the home, a press of one button (a person only), and a test notice. See "Notices". |
+| `oversire light [--json]` | The status light of the menu bar (`GET /v1/status-light`). |
+| `oversire popover [--tab now\|runs\|work\|limits] [--json]` | The rows of the menu bar popover (`GET /v1/popover`). `notice press ROW BUTTON` presses the button of a row. |
+| `oversire open-in finder\|terminal (KEY\|--session ID\|--artifact ID\|--logs) [--file F]` | Show a folder of this machine in the file manager or a terminal (`POST /v1/open-in`, loopback only). |
+| `oversire item catch-up KEY [--recap] [--json]` | Show where the item and its sub-items stand, from the event rows: the Now line, the sub-items, the pending points, what is new since your last look, your last words and decisions, and the status of the session (`GET /v1/items/{key}/catch-up`). `--recap` asks the AI for a short text of the new rows first (`POST /v1/items/{key}/catch-up/recap`). |
+| `oversire item confirm KEY ID` | Confirm one choice that an agent made alone (`POST /v1/items/{key}/catch-up/confirm`). Only a person runs it. |
+| `oversire item seen KEY` | Set your last look at the item, and write the row `item.viewed` (`POST /v1/items/{key}/seen`). Only a person runs it. |
+| `oversire item draft [--title T] [--body-file F\|-] [--tidy] [--key KEY] [--project P]` | With AI, draft a title, fields and project of a new item, or tidy a description. It writes nothing. |
+| `oversire item image KEY ID --out FILE` | Save a picture of an item. `--intake INTAKE --project P` in place of KEY reads a picture of an intake item. |
+| `oversire item list --updated-since D` | List the items that changed from D, a day or an RFC 3339 time. |
+| `oversire item show KEY --full --json` | Print all parts of the item page: sub-items, comments, links, attachments, relations and picture paths. |
+| `oversire project ls` | List the projects with their counts of open, in progress and blocked items. |
+| `oversire ci digest [--json]` | Show the digest of the morning. |
 | `oversire question ls [--all] [--json]` | List the open questions of the daemon (`GET /v1/questions`). `--all` asks all machines of the group (`question.list`), and adds the answered ones. |
 | `oversire question show <id> [--json]` | Show the answer that the user gave to a question (`GET /v1/questions/{id}/given`). |
 | `oversire question answer <id> ("<text>" \| --choice LABEL...) [--item I] [--note N] [--app] [--json]` | Answer an open question (`POST /v1/questions/{id}/answer`). A text that is an option label picks that option. `--app` runs `question.answer`. |
@@ -637,8 +742,8 @@ With the role `serve`, `daemon run` serves the API `/v1` of the local hub. The p
 
 | Listener | Address | Auth |
 |---|---|---|
-| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with an `Origin` header, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). |
-| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, except `GET /v1/whoami` and the join routes. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
+| Loopback | `127.0.0.1` and `[::1]` | None. The daemon gives 403 to a request with a header of a proxy, a `Host` that is not `127.0.0.1`, `[::1]` or `localhost` with the port, or a POST, PUT or DELETE that is not `application/json` (a `DELETE` of `/v1/mcp` needs none). A request of a web page also has the rules of "Browser access". |
+| Tailscale | Each tailnet address (`tailscale ip`, else the interface addresses in `100.64.0.0/10` and `fd7a:115c:a1e0::/48`) | `Authorization: Bearer <group credential>`, or the session cookie of a paired browser, except `GET /v1/whoami`, the join routes and `/v1/web/session` and `/v1/web/pair`. A bad or revoked credential gets 401. Loopback-only routes take only a `cli` credential (see below). Host-only routes get 404. |
 
 Each route has one of four access modes:
 
@@ -653,10 +758,9 @@ A paired CLI is an `oversire` CLI on another machine with no daemon of its own (
 
 - the hook ingest `POST /v1/hooks/{harness}`;
 - the vendor accounts `PUT /v1/vendor-accounts` (only an app of release 1 sends them) and `GET /v1/vendor-accounts` (a new home copies them);
-- the result of an app call `POST /v1/app-calls/{id}/result` (only the app of this Mac posts it);
 - the group admin routes: `POST /v1/group/devices`, `DELETE /v1/group/members/{machine}`, `DELETE /v1/group/devices/{id}`, `POST /v1/group/home`, `POST /v1/group/rotate`, `GET /v1/group/peers`, `POST /v1/group/invites`, `POST /v1/group/offers`, `GET /v1/group/requests`, `POST /v1/group/requests/{id}/approve` and `/deny`, `POST /v1/group/enter`, `POST /v1/group/ask` and `POST /v1/group/admit`.
 
-A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. Its app calls carry `client` (see "App calls"). A member daemon that forwards the call of its CLI to home also gets `client` in an app call (see "On a machine with no app"). `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
+A handler sees a paired CLI as a caller that is not on loopback. The rows of its calls have the via `cli@<machine>`. `POST /v1/presence` refuses it with 403. Each call with a valid credential sets the `lastSeen` of the device in the roster. The time moves in steps of 1 min, and the daemon writes `group.json` for it at most each 5 min, with no new roster version.
 
 `GET /v1/sessions` and `GET /v1/sessions/{id}` take `?schema=3`. No schema or `2` gives a `limited` session as `done` with `error` and keeps `limit`. `3` gives the state `limited`. Any other value gets 400.
 
@@ -711,7 +815,7 @@ The machines of one user form a group. Each member keeps the roster and the grou
 
 Each member writes its CLI version into its own roster entry (`version`). The app compares the versions of the members.
 
-The roster has the devices of kind `daemon`, `app` and `cli`. A join request with another kind gets 400. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
+The roster has the devices of kind `daemon`, `app`, `cli` and `web` (a paired browser, see "Browser access"). A join request gets 400 for `web` and for each unknown kind. `GET /v1/group` hides the `cli` devices from an app or a CLI, because an old app cannot read that kind. `GET /v1/group?devices=all` gives all devices. A daemon caller always gets all devices. A merge of two rosters keeps the later `lastSeen` of a device, and a different `lastSeen` alone is no change of the roster.
 
 Each machine of the group has one role. The home is the machine that `home` of the roster names. A worker is another member: a machine with a daemon. A client is a machine with an app or a CLI and no daemon. `oversire group show` prints the role of each machine.
 
@@ -724,7 +828,7 @@ A merge of two rosters takes `name` and `cloud` from the side with the higher `v
 | `POST /v1/group/recover-home` | Host only | Body `{from, force}`. A WORKER (a member that is not the home) makes itself the home in place of `from`, the home that is lost. The guards, in order: this daemon is a member and is not the home; the group has no cloud (409 `A group with a cloud recovers through the hub.`); `from` is the home; no address of the old home answers `GET /v1/whoami` in 5 s (409 `<from> answers. Use Make home on <from>.`); the `lastSeen` of the old home in the roster of this daemon is 15 min ago or more, or `force` is true (409 with the time that is left). Each 409 changes nothing and has `error` and `home`. Then the takers run with a limit of 20 s. The old home does not answer, so each taker gives `offline` and the apps push their stores. Then `homeEpoch` goes up. The answer is `{ok, records, silentSeconds}`. `records` is 0. The move writes one `group.home_recovered` row (id `group:<groupId>:recovered:<ms>`) with `from`, `to`, `silentSeconds`, `forced` and `records`. |
 | `POST /v1/group/take-home` | Member | Internal: only the home daemon calls it, before it moves the home. The caller must be a daemon, and its machine must be the home. Each other caller gets 403. The caller copies the store, the events, the ledgers and the test maps of the old home, and answers `{ok, records, offline}`. It does not set the home: the home daemon sets it, so the roster has one writer. |
 
-The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`.
+The admitting daemon writes `device.paired` (id `device:<deviceId>:paired`) when a device joins: with `by: "code"` and the actor system for a code, with `by: "approval"` and the person for an approved request. `DELETE /v1/group/devices/{id}` writes `device.revoked` (id `device:<deviceId>:revoked`) with `by: "remove"`. A paired browser writes `device.paired` with the kind `web` and its access. A change of its access writes `device.access_changed`.
 
 ### Updates
 
@@ -758,7 +862,7 @@ A `sessionStart` order (a `LaunchRequest`) can carry the env of the agent (OVERS
 
 An env key matches `^[A-Za-z_][A-Za-z0-9_]*$` and has at most 200 characters. The keys `OVERSIRE_*`, `AGENT_VISOR_*` and `ORCA_PANE_KEY` are reserved. An order has at most 64 keys, and a value has at most 8192 characters. A key cannot be in `env` and in `envSecrets`. `POST /v1/orders` answers 400 to a bad key.
 
-`GET /v1/whoami` has `features: ["launch-env","agent-secrets","app-calls","mirror","member-calls"]`. The app sends `env` and `envSecrets` only to a daemon with the first two features.
+`GET /v1/whoami` has `features: ["launch-env","agent-secrets","mirror","member-calls"]`. The app sends `env` and `envSecrets` only to a daemon with the first two features.
 
 The home daemon keeps the secret values in the Keychain (service `oversire.agent-env`, account `<scope>/<agent>/<KEY>`). The value goes to `security -i` on stdin, as base64, so quotes and new lines are safe. On Linux the store is the Secret Service, else a 0600 file for each account in `<data>/agent-secrets/`. `<data>/agent-secrets.json` is the index: the keys and their `setAt`, no value. The index also keeps the agent account id of a login token (agent-wire `TokenAccount`), never the value.
 
@@ -793,15 +897,28 @@ The session book keeps the env keys (not the values) and the defined account of 
 
 ### Actions
 
-The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The items of epic d1397b move the actions from the app to the table. It has the `vendor.*` actions (see "Vendor commands") the reads of items, activity, intake, projects, epics and plans (see "Work reads"), the writes of one item (see "Item writes"), the writes of epics and project facts (see "Epic and project writes"), and the writes of the intake (see "Intake writes").
+The daemon has one table of actions (OVERSIRE-1252, package `action`). Each entry has an id, a kind, the command words, its args and a method. The bodies are in `contract/schema/app-call.json`. The feature is `actions` in `GET /v1/whoami`. The table has the `vendor.*` actions (see "Vendor commands") the reads of items, activity, intake, projects, epics and plans (see "Work reads"), the writes of one item (see "Item writes"), the writes of epics and project facts (see "Epic and project writes"), and the writes of the intake (see "Intake writes").
 
 | Route | Access | What it does |
 |---|---|---|
 | `GET /v1/actions` | member | The `ActionsPage` of the table, sorted by id. |
-| `POST /v1/actions/{id}` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `ActionRequest` `{args, agent?, command?}`, at most 16 MiB. Answers 200 with the `AppCallResult`. 404: the table has no such id, or the daemon does not own the actions. 504: the action did not end in 60 s. |
+| `POST /v1/actions/{id}` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `ActionRequest` `{args, agent?, command?}`, at most 16 MiB. Answers 200 with the `AppCallResult`. 404: the table has no such id. 409: this machine is not the home, and the call came from another machine or the action runs only on home. 503: the daemon does not own the actions, and the text tells what to do. 502, 503 and 504 can also be the answers of the home. 504: the action did not end in 60 s. |
 | `PUT /v1/cloud/account` | loopback, a person only | Body `CloudHandover` `{hub, device, token, on}`: the sign-in of the app of the home. 200 with `CloudHandoverAnswer` `{taken, signedOut}`. 409: this machine is not the home. 400: not an https URL. |
 
-A command posts `/v1/actions/{id}` first. After each 404 it sends an app call. App calls and member calls ask the table before they go to an app.
+A command posts `/v1/actions/{id}`. No command opens the app. The body limit is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
+
+A daemon that is not the home sends the call of its machine to `POST /v1/actions/{id}` on the home, with the group credential and the headers `X-OverSire-Forwarded: 1`, `X-OverSire-Via: cli@<machine>` and `X-OverSire-Agent`. A forwarded call and the call of a paired CLI do not go on (no second hop). An action that runs only on home does not leave the machine, because its args can hold a secret. The daemon waits 95 s for the home, and the CLI waits 100 s. There is no retry, because a change must not run two times.
+
+| Status | When | Text |
+|---|---|---|
+| 503 | The home does not take the connection. | `<home> (home) is offline.` |
+| 503 | The home runs an old `oversire` with no such route or action. | `Update oversire on <home>.` |
+| 502 | This machine has no route to the home, the name of the home does not resolve, or the home refuses the credential. | `<self> cannot reach <home> (home).` |
+| 502 | The home sent an answer that is not a valid `AppCallResult`. | `<home> (home) sent an answer that is not valid.` |
+| The status of the home | The home refuses the call. | `<home> (home): <text of the home>` |
+| 504 | The request left and the home gave no answer in 95 s. | `<home> (home) did not answer in time.` For a read action, then "Try again.". For a change action, the text says that the change can be made already, and gives a command to check it before a retry. |
+
+The routes of an older `oversire`, `POST /v1/app-calls` and `PUT /v1/app/settings` (loopback only), answer 503 `This oversire is older than the daemon. Run: oversire update`.
 
 `oversire help <command>` shows the usage lines of a command and each operation of the table for it, with the args. For example `oversire help item` or `oversire help item status`. `--json` gives the `ActionsPage` of these operations.
 
@@ -867,6 +984,31 @@ The daemon holds the accounts (see "Vendor accounts"). The projects of an accoun
 | `GET /v1/state-owner` | member, on the home | `StateOwner` `{owner, text?}`. `owner` is `daemon`, `app` or `none`. `oversire status` shows `text`. |
 | `POST /v1/state-owner` | the caller that can hold the lease, no agent | Gives the state to the daemon. 409 while an app holds the lease. |
 
+The review commands in PR mode use four actions: `project.review` (a read), `project.setReview`, `review.openPR` and `review.mergePR`. `project.review` takes `{dirs, key?, project?}` and gives `ProjectReview`. `project.setReview` takes `{project, mode?, bases?, merge?, shipMerges?, cleanup?}`. `review.openPR` takes `{key, remote, folder, branch, title, body, headSha, base?}` and gives a `ReviewPR`. `review.mergePR` takes `{key, repo, number, headSha, caller?}`. It sends no merge method: the daemon uses the setting of the project.
+
+The `vendor account` commands run the actions `vendorAccount.list` and `vendorAccount.check` (reads, so an agent may run them) and `vendorAccount.add` and `vendorAccount.remove` (settings, a person only) of the daemon (see Actions). The home daemon holds the accounts, so each works with the app closed. The account form of Settings › Accounts and sync runs the same actions. The data of `list`, `check` and `add` is `VendorAccountRow` (no token). The args of `add` are `VendorAccountAddArgs`. With `replace` or `replacing` and no token, `add` uses the stored token. `replacing` names the account that a form changes: when the new values give another id, `add` saves the new account and then removes the old one. `remove` deletes the Plane webhook, then the account and its token, then the picked projects of the account. The token is in the args of the call, and the daemon logs no args. `add` and `remove` run only on the home machine: an agent gets `notAllowed`, a paired CLI gets "runs only from a CLI on <home>" and a click on a client Mac gets "This Mac is a client". Each change writes one `account.changed` or `account.removed` event row with `scope: vendor`. A row holds no token. `check` and `ls` write no row.
+
+The `cloud` commands run the actions `cloud.status`, `cloud.login`, `cloud.logout` and `cloud.setEnabled` of the daemon (see Actions). `oversire hub pair --account` runs `cloud.runnerCode`, and the app answers a runner in the cloud with `cloud.answer`. The home daemon holds the sign-in: `<data>/cloud.json` (the URL, the device id, on or off) and the token in the secret store (service `oversire.cloud`). The sign-in is a device of the role `client`, apart from the runner or reporter pairing of `hub pair`. `cloud login`, `logout`, `on` and `off` run only on the home machine: a click on a client Mac gets "This Mac is a client", and a paired CLI gets "runs only from a CLI on <home>". `cloud login` and `cloud logout` write one `account.changed` or `account.removed` event row with `scope: cloud`. `cloud on` and `cloud off` write one `settings.changed` row with `section: cloud` when the value changes. A row holds no pairing code and no device token. `oversire accounts` runs no new action: it reads `vendorAccount.list`, `cloud.status` and `GET /v1/agent-accounts`.
+
+The home daemon keeps the webhooks (`cloud.hooks`, `cloud.repairHooks`, `cloud.setRetention`, `hub/hooks.go`). While it owns the automatic work and the live updates are on, it makes a webhook for each repo or Plane workspace that you follow after a change, and it removes the webhook of one that you left, when no other machine follows it. A change waits 5 s. It does nothing while the list is not complete: a settings file that is bad or missing, or an organization or tracker account with no list in the catalog. `<data>/cloud.json` keeps the list of the last run as `hooked`. A login to another account makes no webhook for what you follow already: `cloud login` and `cloud status` then give the number with no webhook (`missingHooks`), and `cloud hooks repair` makes them. The automatic work writes no event row. It goes to the daemon log.
+
+At its first start with an earlier sign-in, the app of the home gives it to the daemon with `PUT /v1/cloud/account` (internal, loopback only, person only; `CloudHandover` and `CloudHandoverAnswer` of `account.json`). The daemon does not take it when it has a sign-in, or when a person signed that device out or replaced it here (`signedOut`: the app then turns its live updates off). The first connect checks the token.
+
+The `autopilot` commands run eleven actions of the daemon. The reads are `autopilot.get` (args `project`, or `dirs`), `autopilot.preview` and `autopilot.list`. The changes are `autopilot.set` (`on`, with `slots`, `epic`, `keys` and `plans`), `autopilot.pause` and `autopilot.pauseAll` (`for`), `autopilot.resume`, `autopilot.resumeAll`, `autopilot.skip` (`key`), `autopilot.answer` (`answer`) and `autopilot.agents` (`on`). `project` and `dirs` are as for `project.review`, with no `key`: with no `--project`, the command sends the working folder and its main checkout. The data of `get`, `set`, `pause` and `resume` is `AutopilotStatus`; of `preview` it is `AutopilotPreview`; of `list`, `pauseAll` and `resumeAll` it is `AutopilotOverview`. When an agent calls `autopilot.set`, the switch stays and the record gets the field `ask`, unless the project lets agents do it. The status shows the ask, the app shows a dialog, and a person answers with `autopilot.answer`. `oversire autopilot on` polls `autopilot.get` for at most 10 min. A person turns autopilot on at once. `autopilot.preview` changes nothing. `autopilot.pauseAll` and `autopilot.resumeAll` need no confirm. Each change writes an `autopilot.*` event row. `oversire autopilot log` reads `GET /v1/events/rows?kinds=autopilot.*` and keeps the rows of the project and the rows of the global pause.
+
+`agent` is `<harness> <session>`. The commands take it from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OPENCODE_SESSION_ID` (harness `opencode`), else from `$OVERSIRE_SESSION` (harness `agent`). When both harness vars are set, Claude wins. With none of these, the agent is absent: a human ran the command.
+
+The text output is the summary of the result, then a table for `epic list`, `epic show`, `epic plan` and `epic scope`. `item show` prints the Markdown after the summary. `--json` prints the whole `AppCallResult`, with `data` as the daemon sent it. `item show --json` prints only `data` of `item.get`, the item object. The exit code is 0 for `ok`, 1 for `failed` or `notAllowed` (and for a timeout), 2 for bad usage, and 3 when no daemon answers, the daemon is not ready (503), this machine cannot reach the home (502 and 503), or the daemon is older than the command.
+
+### App open
+
+The feature is `app-open` in `GET /v1/whoami`. The routes stay until OVERSIRE-1206 deletes the app.
+
+| Route | Access | What it does |
+| --- | --- | --- |
+| `GET /v1/app` | loopback | `AppOpenState`: `connected`, `canOpen`, `autoOpen` (always false), `opening` and `last` (the last open, kept in memory). |
+| `POST /v1/app/open` | loopback | Body `AppOpenRequest` `{command?, agent?}`, or no body. Runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`, and waits 30 s for the app. Calls during the wait share one open. Each open writes one `app.opened` row. Answers `AppOpenState`. 503 with the error text when the app does not connect, did not open, or is not on this Mac. |
+
 ### Shared settings
 
 The daemon of the home keeps the settings that all clients share, in `settings.json` (OVERSIRE-1253, package `settings`). The sections: `repos`, `ci`, `projects`, `linking`, `agents`, `aiJobs`, `sessions` and `engine`. A new file takes the values of the app on this Mac. While the daemon owns the actions, it writes the mirror doc `settings/home` with all sections except `engine`. A section with no value in the file has no hash in the doc. The app of the home then sends its own value.
@@ -894,74 +1036,6 @@ The daemon of the home reads the projects of each tracker account and the repos 
 | `oversire repo track\|untrack OWNER/NAME` | Track a repo, or stop. `OWNER --all` tracks all repos of an owner, also new ones. |
 | `oversire repo catalog-refresh [OWNER]` | Read the owners and their repos again. |
 
-### App calls
-
-The `oversire epic`, `oversire project`, `oversire item`, `oversire intake`, `oversire people`, `oversire activity` and `oversire app` commands ask the OverSire app on this Mac to run an action of its action catalog (OVERSIRE-485). The bodies are in `contract/schema/app-call.json`. The feature is `app-calls` in `GET /v1/whoami`.
-
-| Route | Access | What it does |
-|---|---|---|
-| `POST /v1/app-calls` | loopback, a paired CLI, or a member daemon that forwards the call of its CLI | Body `{action, args, agent?, command?}`. For a paired CLI, and for a member daemon that forwards the call of its CLI, the daemon sets `client` `{machine, name, device}` from the credential. It always drops a `client` of the body. The daemon gives the call an id and sends the frame `{"type":"appCall","call":{id, action, args, agent?}}` to the loopback clients of `GET /v1/connect`. When no app is connected, it opens the app first (see below). It holds the request until the app posts the result, at most 60 s after the open. Answers 200 with the `AppCallResult` `{id, status, summary, data?}`. 400: a bad body, or `args` is not an object. 413: the body has more than 16 MiB ("The call is too large."). 503: no app is connected ("Open the OverSire app."), or the app did not take the frame, or the open failed ("The OverSire app did not connect in 30 s. Open it, then try again.", "The OverSire app did not open. Open it, then try again." and "The OverSire app is not on this Mac. Install it, then try again."). 504: the app did not answer in time. For a read action the text is "Try again.". For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry. On a machine with no app, 502, 503 and 504 can also be the answers of the home (see "On a machine with no app"). |
-| `POST /v1/app-calls/{id}/result` | host only | Body `AppCallResult`. The app posts it. Answers 204. 400: the id of the body is not the id of the path. 404: no call waits with this id (also after the 60 s). 409: the call has a result already. |
-
-The app runs only the actions of its allowed list: `epic.list`, `epic.show`, `epic.plan`, `search.all`, `people.list` and the CI writes `ci.rerun`, `ci.rerunJob`, `ci.cancel`, `ci.dispatch` and `ci.approve`. The CI writes change the CI provider. The app checks the agent rights first (Settings › Agents › CI). The list holds no other action that leaves the Mac. The daemon runs the other writes of an item, and the writes of epics, projects and the intake (see "Item writes", "Epic and project writes" and "Intake writes"). Another action gives `notAllowed`. A change needs no confirm. The app names the agent as the actor of the rows of its writes.
-
-When no app is connected, the daemon opens the app for a call that comes from this Mac or from a paired CLI, if `app.autoOpen` in `config.json` is on (absent means on). It runs `open -g <path> --args --background` with `/Applications/OverSire.app`, else `~/Applications/OverSire.app`. When neither path has the app, the daemon does not try to open it and writes no row. The daemon answers 503 `The OverSire app is not on this Mac. Install it, then try again.` at once, also when `app.autoOpen` is off. It waits 30 s for the app. Calls during the wait share one open. A test daemon (`OVERSIRE_DAEMON_HOME`) and a system that is not macOS never open the app. Each open writes one `app.opened` row. The summary names the command, never its args. For a call of a paired CLI, or of a member daemon that forwards the call of its CLI, the payload has `client`: the machine of the CLI, or of that daemon. The CLI prints "The OverSire app is closed. Opening it… (up to 30 s)" on stderr first. The setting is read at each call, so a change needs no restart. The feature `app-open` in `GET /v1/whoami` tells that the routes below exist.
-
-| Route | Access | What it does |
-| --- | --- | --- |
-| `GET /v1/app` | loopback | `AppOpenState`: `connected`, `canOpen`, `autoOpen`, `opening` and `last` (the last open, kept in memory). |
-| `PUT /v1/app/settings` | loopback | Body `AppOpenSettings` `{autoOpen, via?}`. Writes `app.autoOpen` to `config.json` and answers `AppOpenState`. A change writes a `settings.changed` row (section `startup`). |
-| `POST /v1/app/open` | loopback | Body `AppOpenRequest` `{command?, agent?}`, or no body. Opens the app also when `autoOpen` is off, and waits. Answers `AppOpenState`. 503 with the error text when the app does not connect, did not open, or is not on this Mac. |
-
-#### On a machine with no app
-
-A worker is a machine with a daemon and no OverSire app. When no app on this Mac can run the call, the daemon sends the call to the daemon on the home (OVERSIRE-1030). The app on the home runs it with its tokens and its rules.
-
-The order is:
-
-1. An app on this Mac comes first. It is connected, or the daemon opens it.
-2. The call goes to the home only when the open says that no app is here: `app.autoOpen` is off, the system is not macOS, or no app is at a known path. An open timeout stays on this Mac.
-
-The daemon sends the call to the home only when all of these are true:
-
-- No app is connected here, and the open answers "no app" or "not on this Mac".
-- The action is not about this Mac. These actions stay here (`thisMac` in `contract/schema/cli-access.json`): `app.loginItem` and `app.setLoginItem`.
-- The call has no client. A forwarded call never goes on (no second hop), so a stale roster cannot make a loop. A call of a paired CLI also has a client, so it does not go to the home.
-- This machine is not the home and has a route to it.
-
-The daemon posts the call to `POST /v1/app-calls` on the home with the group credential and the headers `X-OverSire-Forwarded: 1`, `X-OverSire-Via: cli@<machine>` and `X-OverSire-Agent`. The call has no id and no client. The home gives the id and sets `client` from the credential. On the home, the daemon opens the app of the home when `app.autoOpen` is on there. The worker writes no row. The change rows on the home name the agent and the worker.
-
-The worker waits 95 s for the home: 30 s for an open of the app on the home, 60 s for the app and 5 s for the network. The CLI waits 100 s. There is no retry, because a change must not run two times.
-
-| Status | When | Text |
-|---|---|---|
-| 503 | The home does not take the connection. | `<home> (home) is offline.` |
-| 502 | This machine has no route to the home, the name of the home does not resolve, or the home refuses the credential. | `<self> cannot reach <home> (home).` |
-| 503 | The home runs an old `oversire` that takes no app calls from other machines. | `The daemon on <home> (home) does not take the app calls of other machines. Update it there: oversire update` |
-| The status of the home | The home refuses the call, for example when its app is closed. | `<home> (home): <text of the home>`, for example `mbp (home): Open the OverSire app.` |
-| 504 | The request left and the home gave no answer in 95 s. | `<home> (home) did not answer in time.` Then the text of a timeout, as above. |
-| 502 | The home sent an answer that is not a valid `AppCallResult`. | `<home> (home) sent an answer that is not valid.` |
-
-The CLI gives exit code 3 for 502 and 503: "cannot reach the home" has the same meaning as "no app". It gives exit code 1 for 504.
-
-The body limit of `POST /v1/app-calls` is 16 MiB. An attachment goes in `args` as base64 text, so the limit of a file is 10 MB. A tracker that lacks a feature answers `notAllowed` with "<Tracker> has no X." (for example Big Timer has no links, attachments, labels, priority or intake).
-
-The review commands in PR mode use four more actions: `project.review` (a read), `project.setReview`, `review.openPR` and `review.mergePR`. `project.review` takes `{dirs, key?, project?}` and gives `ProjectReview`. `project.setReview` takes `{project, mode?, bases?, merge?, shipMerges?, cleanup?}`. `review.openPR` takes `{key, remote, folder, branch, title, body, headSha, base?}` and gives a `ReviewPR`. `review.mergePR` takes `{key, repo, number, headSha, caller?}`. It sends no merge method: the app uses its setting. An older app that does not know an action answers `notAllowed`.
-
-The `vendor account` commands run the actions `vendorAccount.list` and `vendorAccount.check` (reads, so an agent may run them) and `vendorAccount.add` and `vendorAccount.remove` (settings, a person only) of the daemon (see Actions). The home daemon holds the accounts, so each works with the app closed. The account form of Settings › Accounts and sync runs the same actions. The data of `list`, `check` and `add` is `VendorAccountRow` (no token). The args of `add` are `VendorAccountAddArgs`. With `replace` or `replacing` and no token, `add` uses the stored token. `replacing` names the account that a form changes: when the new values give another id, `add` saves the new account and then removes the old one. `remove` deletes the Plane webhook, then the account and its token, then the picked projects of the account. The token is in the args of the call, and the daemon logs no args. `add` and `remove` run only on the home machine: an agent gets `notAllowed`, a paired CLI gets "runs only from a CLI on <home>" and a click on a client Mac gets "This Mac is a client". Each change writes one `account.changed` or `account.removed` event row with `scope: vendor`. A row holds no token. `check` and `ls` write no row.
-
-The `cloud` commands run the actions `cloud.status`, `cloud.login`, `cloud.logout` and `cloud.setEnabled` of the daemon (see Actions). `oversire hub pair --account` runs `cloud.runnerCode`, and the app answers a runner in the cloud with `cloud.answer`. The home daemon holds the sign-in: `<data>/cloud.json` (the URL, the device id, on or off) and the token in the secret store (service `oversire.cloud`). The sign-in is a device of the role `client`, apart from the runner or reporter pairing of `hub pair`. `cloud login`, `logout`, `on` and `off` run only on the home machine: a click on a client Mac gets "This Mac is a client", and a paired CLI gets "runs only from a CLI on <home>". `cloud login` and `cloud logout` write one `account.changed` or `account.removed` event row with `scope: cloud`. `cloud on` and `cloud off` write one `settings.changed` row with `section: cloud` when the value changes. A row holds no pairing code and no device token. `oversire accounts` runs no new action: it reads `vendorAccount.list`, `cloud.status` and `GET /v1/agent-accounts`.
-
-The home daemon keeps the webhooks (`cloud.hooks`, `cloud.repairHooks`, `cloud.setRetention`, `hub/hooks.go`). While it owns the automatic work and the live updates are on, it makes a webhook for each repo or Plane workspace that you follow after a change, and it removes the webhook of one that you left, when no other machine follows it. A change waits 5 s. It does nothing while the list is not complete: a settings file that is bad or missing, or an organization or tracker account with no list in the catalog. `<data>/cloud.json` keeps the list of the last run as `hooked`. A login to another account makes no webhook for what you follow already: `cloud login` and `cloud status` then give the number with no webhook (`missingHooks`), and `cloud hooks repair` makes them. The automatic work writes no event row. It goes to the daemon log.
-
-At its first start with an earlier sign-in, the app of the home gives it to the daemon with `PUT /v1/cloud/account` (internal, loopback only, person only; `CloudHandover` and `CloudHandoverAnswer` of `account.json`). The daemon does not take it when it has a sign-in, or when a person signed that device out or replaced it here (`signedOut`: the app then turns its live updates off). The first connect checks the token.
-
-The `autopilot` commands run eleven actions of the daemon. The reads are `autopilot.get` (args `project`, or `dirs`), `autopilot.preview` and `autopilot.list`. The changes are `autopilot.set` (`on`, with `slots`, `epic`, `keys` and `plans`), `autopilot.pause` and `autopilot.pauseAll` (`for`), `autopilot.resume`, `autopilot.resumeAll`, `autopilot.skip` (`key`), `autopilot.answer` (`answer`) and `autopilot.agents` (`on`). `project` and `dirs` are as for `project.review`, with no `key`: with no `--project`, the command sends the working folder and its main checkout. The data of `get`, `set`, `pause` and `resume` is `AutopilotStatus`; of `preview` it is `AutopilotPreview`; of `list`, `pauseAll` and `resumeAll` it is `AutopilotOverview`. When an agent calls `autopilot.set`, the switch stays and the record gets the field `ask`, unless the project lets agents do it. The status shows the ask, the app shows a dialog, and a person answers with `autopilot.answer`. `oversire autopilot on` polls `autopilot.get` for at most 10 min. A person turns autopilot on at once. `autopilot.preview` changes nothing. `autopilot.pauseAll` and `autopilot.resumeAll` need no confirm. Each change writes an `autopilot.*` event row. `oversire autopilot log` reads `GET /v1/events/rows?kinds=autopilot.*` and keeps the rows of the project and the rows of the global pause.
-
-`agent` is `<harness> <session>`. The commands take it from `--harness` and `--session`, else from `$CLAUDE_CODE_SESSION_ID` (harness `claude`), else from `$CODEX_THREAD_ID` (harness `codex`), else from `$OPENCODE_SESSION_ID` (harness `opencode`), else from `$OVERSIRE_SESSION` (harness `agent`). When both harness vars are set, Claude wins. With none of these, the agent is absent: a human ran the command.
-
-The text output is the summary of the app, then a table for `epic list`, `epic show`, `epic plan` and `epic scope`. `item show` prints the Markdown after the summary. `--json` prints the whole `AppCallResult`, with `data` as the app sent it. `item show --json` prints only `data` of `item.get`, the item object. The exit code is 0 for `ok`, 1 for `failed` or `notAllowed` (and for a timeout), 2 for bad usage, and 3 when no daemon answers, no app is connected, the daemon cannot reach the home (see "On a machine with no app"), or the daemon has no app calls.
-
 ### Vendor accounts
 
 The home daemon owns the tracker accounts and their tokens. Each tracker account comes from `vendorAccount.add`. GitHub and GitHub Actions have one account for each owner of a picked repo or organization, and `gh` keeps the login.
@@ -981,7 +1055,7 @@ The daemon keeps the events table in `<data>/events.db` (SQLite, OVERSIRE-377). 
 | `POST /v1/events` | member | Body `EventAppend` (at most 500 drafts). The answer is `{accepted, head}`. A repeat `id` is a no-op. A bad draft gets 400 and no row is written. |
 | `POST /v1/events/links` | member | Body `ItemLinks` (at most 2000). Sets the parent of each item and changes `parentItem` on the old rows. |
 | `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` | member | The rows of an item in seq order. `tree=1` adds the rows of its sub-items. `kinds` is a comma list, and `git.*` takes a domain. `limit` is 1 to 1000, default 500. |
-| `GET /v1/events/rows?after=&kinds=&limit=&project=&since=` | member | All rows in seq order, for a home move and `oversire events ls`. `kinds` is as for the item route. `project` keeps the rows of one project, with no regard to case. `since` is an RFC 3339 time: it keeps the rows from that time. A bad `since` gets 400. |
+| `GET /v1/events/rows?after=&kinds=&limit=&project=&since=&newest=&before=` | member | All rows in seq order, for a home move and `oversire events ls`. `newest=1` gives the newest rows first; then `before` is the seq of the oldest row that the caller has, and `next` is the value for the next page. `kinds` is as for the item route. `project` keeps the rows of one project, with no regard to case. `since` is an RFC 3339 time: it keeps the rows from that time. A bad `since` gets 400. |
 
 The daemon keeps the row and its summary. After 90 days it clears the payload and the text of a private row (`prompt.submitted`). When the daemon does not answer, `oversire ticket applied` puts the drafts in `<data>/events.spool` (JSONL). The daemon reads the spool at the start and each 10 s. `POST /v1/group/home` also copies the rows of the old home.
 
@@ -1249,20 +1323,7 @@ A put that changes docs, or sets `ready`, sends the frame `{"type":"mirror","hea
 
 ### Member calls
 
-An app in Client mode sends each click to the source app of the mirror through the home daemon (OVERSIRE-528). The daemon sends the call on the WebSocket of the source app only, not to the other clients. It holds the request until the source app posts the result. The call does not go through the cloud. The bodies are `MemberCallRequest`, `MemberCall`, `MemberCallFrame` and `AppCallResult` of `contract/schema/app-call.json`. The feature is `member-calls` in `GET /v1/whoami`. The source is the sender of the last accepted put of the mirror.
-
-| Route | What it does |
-| --- | --- |
-| `POST /v1/member-calls` | Body `{action, args}`. An action of the table that the daemon owns does not go to an app. The daemon makes the id and fills `from` (`machine`, `name`, `device`) from the credential, so a `from` in the body does nothing. On loopback, `from.machine` is this machine. It sends the frame `{"type":"memberCall","call":{id, action, args, from, cli?}}` to the source app and waits for the result, at most 60 s. Answers 200 with the `AppCallResult`. A body of more than 16 MiB gives 413. 400: a bad body. |
-| `POST /v1/member-calls/{id}/result` | Body `AppCallResult`. Only the source app can post it. Answers 204. 400: the id of the body is not the id of the path. 403: the caller is not the source (`{"error":"Only the source app answers."}`). 404: no call waits with this id. 409: the call has a result already. |
-
-The optional field `cli` `{agent?}` of a call tells that an `oversire` command sent it: the daemon itself sends the CI member calls (see CI) with it. The app then names the agent as the actor, and the event row says `via cli@<machine>` when the command ran on another machine. An empty `agent` is a human.
-
-The routes need member access, and only the home member serves them: another member answers 409 `{"error":"<machine> is home","home":"<machine>"}`. A daemon credential gets 403. Only the five `POST /v1/ci/*` write routes take a daemon credential, because a member daemon forwards the CI writes of its CLI to home. `POST /v1/member-calls` answers also:
-
-- 503 `{"error":"The OverSire app on <source> is not open."}`: the mirror has no source, or the source app has no WebSocket.
-- 429 `{"error":"<source> is busy. Try again."}`: 8 calls wait already.
-- 504 `{"error":"..."}`: the source app did not answer in time (60 s). For a read action the text is `"<source> did not answer in time. Try again."`. For a change action (and an unknown action) the text says that the change can be made already, and gives a command to check it before a retry.
+An app in Client mode sends each click to the home daemon with `POST /v1/member-calls` `{action, args}` (member). Only an app sends it, and only the home serves it: another member answers 409 `{"error":"<machine> is home","home":"<machine>"}`, and a daemon credential gets 403. The daemon runs the action of the table and answers 200 with the `AppCallResult`. The credential gives the actor and the via. 400: a bad body. 413: the body has more than 16 MiB.
 
 ### CI
 
@@ -1272,28 +1333,29 @@ The daemon at home answers CI questions from the mirror feed. The feature is `ci
 | --- | --- |
 | `GET /v1/ci/status?repo=&ref=[&fresh=1]` | Answers the `CIRollup` of the commit that `ref` names: `state` (`failure`, `running`, `pending`, `cancelled`, `success` or `none`), `done`, `rev`, the runs and the other checks. `ref` is a SHA, a branch, `#PR`, a PR URL, a run id or a run URL. `rev` is the first 12 hex digits of a SHA-256 of the state, the runs and the checks. It does not change with the clock. |
 | `GET /v1/ci/wait?repo=&ref=&since=&timeout=&settle=&started=&until=&workflow=` | Holds the request until `rev` differs from `since`, the state is final, or `timeout` (1 to 300 s, default 60) ends. `settle` (0 to 600 s, default 60) is how long a ref with no run can stay `none`. After that, `done` is true. A run or PR that the index does not have counts as `none` for the settle time. After that, the answer is 404. `started` (Unix seconds) keeps the settle time over many calls. `until` is `job` (the default: the first failed job ends the wait, and `done` is true, also while other jobs run), `run` (the first failed run) or `all`. Another value gives 400. `workflow` (repeatable) limits the runs. The server has no write timeout. |
-| `GET /v1/ci/runs?repo=&branch=&sha=&pr=&workflow=&state=&limit=` | Answers a `CIRunsPage`, newest first. `limit` is 1 to 200 (default 30). |
-| `GET /v1/ci/runs/{id}?repo=&attempt=&fresh=1` | Answers a `CIRunAnswer` with the jobs. When the daemon has no jobs, it asks the app (`ci.jobs`). |
+| `GET /v1/ci/runs?repo=&branch=&sha=&pr=&workflow=&state=&limit=` | Answers a `CIRunsPage`, newest first. `limit` is 1 to 200 (default 30). With no `repo`, it has the runs of all tracked repos, and `pr` gives 400. Each row has `repo`, `number`, `title`, `item`, `ignored` and `flaky`. |
+| `GET /v1/ci/runs/{id}?repo=&attempt=&fresh=1` | Answers a `CIRunAnswer` with the jobs. When the daemon has no jobs, it reads them (`ci.jobs`). |
 | `GET /v1/ci/runs/{id}/failures?repo=&attempt=` | Answers a `CIFailuresAnswer`: job, step, messages and log tail of each failed job. |
 | `GET /v1/ci/jobs/{id}/log?repo=&lines=&fresh=1` | Answers a `CILogView` with the last `lines` lines (1 to 2000, default 200). A complete log stays in the cache. An open log is good for 20 s. Many callers of one log share one fetch. |
 | `GET /v1/ci/workflows?repo=&fresh=1` | Answers the `CIWorkflows` of the repo. |
 | `GET /v1/ci/stats?days=7\|30&org=` | Answers the `CIStats` of the last 7 or 30 UTC days against the days before, from the CI history of the Book. Another `days` gives 400. `repos[].findings` counts the active findings. |
-| `POST /v1/ci/runs/{id}/explain` | Body: `CIExplainRequest` (`repo`, `attempt`, `job`, `force`, `agent`). Answers a `CIExplanation` of a failed run. The daemon reads the shared cache (store collection `ai-outputs`, id `ci-explanation:<run url>#<attempt>`) first, also when the app is closed: `source` is `cache`. On a miss, while the daemon owns the automatic work, it runs the AI task itself and saves the result to the cache: `source` is `ai`. Else it sends the member call `ci.explain` to the source app. The app runs the AI task with the engine of the user and saves the result to the cache: `source` is `ai`. Two requests for one run attempt share one call. `force` skips the cache and is allowed once in 10 min for each run attempt. |
+| `GET /v1/ci/runs/{id}/explain?repo=&attempt=&job=` | Answers the saved `CIExplanation`. It starts no AI task. A run that did not fail, or has no saved explanation, gives 404. |
+| `POST /v1/ci/runs/{id}/explain` | Body: `CIExplainRequest` (`repo`, `attempt`, `job`, `force`, `agent`). Answers a `CIExplanation` of a failed run. The daemon reads the shared cache (store collection `ai-outputs`, id `ci-explanation:<run url>#<attempt>`) first, also when the app is closed: `source` is `cache`. On a miss, while the daemon owns the automatic work, it runs the AI task itself and saves the result to the cache: `source` is `ai`. Else it answers 502 with the text of the daemon that tells what to do. Two requests for one run attempt share one call. `force` skips the cache and is allowed once in 10 min for each run attempt. |
 | `PUT /v1/ai/key` | only on the machine itself, a person only | Body `AIKeySet` `{key, format, baseURL}`: the API key of the AI service. An empty key deletes it. `format` and `baseURL` come together: the daemon then sends the key to that address. 204. |
 | `POST /v1/ci/watches` | Body `CIWatchRequest` (`repo`, `ref`, `ttl` 60 to 7200 s, default 1800). Adds or extends the watch of the commit that `ref` names. The source app polls a watched commit at the active interval. Answers `CIWatchAnswer`. If the rollup has ended, `done` is true and there is no watch. A run or PR that the index does not have gives a `none` rollup and no watch. The key is `repo@sha` (`repo@branch` before a sha is known), and the later end wins. At most 50 watches: the next one drops the watch that ends first. Home keeps the watches in memory. `wait` adds its watch again at most each 2 min. It ignores `until`. |
 | `GET /v1/ci/watches` | Answers the list of `CIWatch`. |
 | `POST /v1/ci/notify` | Loopback only. Body `CIWatchRequest` with `notify` (`session` from `OVERSIRE_SESSION`, or `paneKey` from `ORCA_PANE_KEY`). Adds the watch at home and queues a job on this daemon. The job waits for the end of the runs and types a one-line result into the session. A run or PR that home still does not know after 1 min ends the job with the text of the 404. It sends no event row. The optional `until` field (`job`, the default, `run` or `all`) tells when the job ends. A bad value gives 400. 422: the session is not known, or OverSire cannot send text into it. 429: 20 jobs run already. |
 | `GET /v1/ci/notify` | Loopback only. Answers the notify jobs of this daemon. |
 
-The daemon asks the source app for a log, for the jobs of a run or for the workflows with the member-call actions `ci.log`, `ci.jobs`, `ci.workflows`, `ci.refresh` and `ci.explain`. A `fresh=1` call reaches the app at most one time in 20 s for each repo, run, job or list. An earlier call gives 429 with `Retry-After`. The errors are:
+A log, the jobs of a run and the workflows are the actions `ci.log`, `ci.jobs` and `ci.workflows` of the daemon. A `fresh=1` call reads the provider at most one time in 20 s for each repo, run, job or list. An earlier call gives 429 with `Retry-After`. The errors are:
 
 - 400: a bad `repo`, `ref`, number or `state`.
 - 404: the repo is not tracked, or the run, PR or job is not known.
-- 422: the CI provider of the repo does not have the capability (for example `logs`), or the app does not allow the action. For `explain`: the run did not fail, or no AI engine is set.
-- 429: the `fresh` window is not over, or the app is busy.
-- 502: the app answered with a failure.
-- 503: no app is connected, or the app sends no CI data.
-- 504: the app did not answer in time. For `explain` the text is "The AI did not answer in 60 s. Ask again in a minute. The answer is then in the cache."
+- 422: the CI provider of the repo does not have the capability (for example `logs`), or the daemon does not allow the action, for example while it does not read the CI. For `explain`: the run did not fail, or no AI engine is set.
+- 429: the `fresh` window is not over.
+- 502: the action failed.
+- 503: the source app sends no CI data.
+- 504: the daemon did not answer in time. For `explain` the text is "The AI did not answer in 60 s. Ask again in a minute. The answer is then in the cache."
 
 Which sessions get the message: an `oversire` session takes it as a steer turn. An Orca session gets it as typed text, after the session is not `working` (at most 10 min). A plain `cli` session cannot take input. The jobs live in `<data>/ci/notify.json` and start again after a restart of the daemon. A job that ends in the time to live without an end of the runs sends a timeout message. The home daemon sends the watch list as the frame `{"type":"ci","event":"watches","watches":[...]}` on `GET /v1/connect` to the source app.
 
@@ -1315,7 +1377,7 @@ The feature is `ci-actions` in `GET /v1/whoami`. The home daemon does each write
 
 The agent rights are the `ci` keys of the `agents` settings (Settings › Agents › CI in the app). By default an agent can rerun, cancel and dispatch. It cannot approve a deployment. A human can do all of them.
 
-`oversire review merge` in PR mode waits on `GET /v1/ci/wait` for the ref `#N` of each pull request, before it asks the app to merge. See "Pull request mode".
+`oversire review merge` in PR mode waits on `GET /v1/ci/wait` for the ref `#N` of each pull request, before it runs `review.mergePR`. See "Pull request mode".
 
 `oversire ci rerun|cancel|dispatch|approve` call these routes. They take `--json`, `--harness H` and `--session ID` as `oversire item` does. The agent goes in `agent`. RUN is a run id, a run URL or a job URL. The repo comes from the URL, then `--repo`, then the origin of the git folder. The text output is the summary of the write, for example "Run 123 attempt 2 is already running. No new rerun.". `--json` prints the `CIActionResult`. `rerun --wait` and `dispatch --wait` then wait on the run of the result, as `oversire ci wait` does, and use its exit codes. They wait with `--until job`. With `--json` they print the result, then the last rollup. The exit codes are:
 
@@ -1324,7 +1386,7 @@ The agent rights are the `ci` keys of the `agents` settings (Settings › Agents
 | 0 | ok, also a `noop` |
 | 1 | refused or failed: 404 for a repo that is not tracked, 409, 422, 429, 502, 504 |
 | 2 | usage |
-| 3 | no daemon; 503 (no app, or home offline); a 404 with no JSON error (an old daemon: "Update it: oversire update") |
+| 3 | no daemon; 503 (the daemon is not ready, or home offline); a 404 with no JSON error (an old daemon: "Update it: oversire update") |
 | 4, 5 | only with `--wait`: timeout, or no run started |
 
 ### Verify
@@ -1405,10 +1467,12 @@ The daemon reads `verify.env`, `verify.timeoutMin`, `verify.background` and `ver
 |---|---|---|
 | `POST /v1/verify/runs` | loopback | Body `VerifyRequest` `{argv, dir, env?, full?, fresh?, session?}`. Answers `{answer, run, waiter}`. The env is for the run only. It is never stored or logged. |
 | `GET /v1/verify/runs` | member | List runs: `repo`, `state`, `after`, `limit` (at most 200). |
-| `GET /v1/verify/runs/{id}` | member | One run. `wait=<duration>` (at most 60 s) blocks until the run ends. |
-| `GET /v1/verify/runs/{id}/log` | member | The log from the byte `after`. `wait` (at most 30 s) blocks for new bytes. The answer is `{data, next, done}`. |
+| `GET /v1/verify/runs/{id}` | member | One run. `wait=<duration>` (at most 60 s) blocks until the run starts, stalls or ends. |
+| `GET /v1/verify/runs/{id}/log` | member | The log from the byte `after`, or the last `tail` bytes. `wait` (at most 30 s) blocks for new bytes. The answer is `{data, next, done, spans?}`. `spans` are the parts of the run (package, suite or file) with their state. |
 | `DELETE /v1/verify/runs/{id}/waiters/{waiter}` | loopback | A waiter leaves. |
-| `POST /v1/verify/runs/{id}/cancel` | loopback | Stop the run and wait up to 12 s for its end. |
+| `POST /v1/verify/runs/{id}/cancel` | member | Stop the run and wait up to 12 s for its end. The call goes to the machine that asked for the run. |
+| `POST /v1/verify/runs/{id}/again` | member | Body `VerifyAgain` `{fresh?, full?}`. Run the command of a run that is over one more time. The call goes to the machine that asked for the run. |
+| `GET /v1/verify/machines` | member | The load of this machine and of each member of the group (`VerifyMachines`). |
 | `GET /v1/verify/load` | member | `{machine, slots, running, queued, takeRemote, toolchains?, warm?, installs?}`. `toolchains` and `installs` are set only when `takeRemote` is on. `installs` lists the managers that can install a pinned toolchain here: `mise`, `go`. `warm` lists the repos that have a slot folder. |
 | `GET /v1/verify/stats?days=7\|30&org=` | member | The `VerifyStats` of the ledger of this machine: the requests, the hours, the waits, the repos and the slots. The `org` filter applies to the counts and the repos. Body in `contract/schema/verify-stats.json`. |
 | `GET /v1/verify/placement` | member | `{order, place, updatedAt?, updatedBy?}`. A member daemon forwards the call to home. |
@@ -1474,7 +1538,7 @@ While the daemon owns the automatic work, it asks the AI engine on Monday after 
 
 A new finding writes the event `verify.finding.opened`. A change of state writes `verify.finding.changed`. Both send the frame `{"type":"verifyFinding","finding":{...}}` on `GET /v1/connect`.
 
-`oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY] [--session ID]`, `findings run` and `findings rank` do the rest. `findings show` also prints the AI fields (the diff is marked "proposed, not checked") and the links: item, run, session and PR.
+`oversire verify findings [--state S]... [--repo R]... [--org O] [--limit N] [--json]` lists them. `findings show ID`, `findings ignore ID --reason R [--days N|--always]`, `findings state ID new|open|inProgress [--item KEY] [--session ID]`, `findings run` and `findings rank` do the rest. `findings show` also prints the AI fields (the diff is marked "proposed, not checked") and the links: item, run, session and PR. The list has the What changed note above it. `findings show ID --prompt` prints the text of "Copy prompt" (the field `prompt` of `GET /v1/verify/findings/{id}`).
 
 ### Test maps
 
@@ -1561,6 +1625,14 @@ The daemon owns the agent runtimes of this machine: `oversire`, and `orca` when 
 | `GET /v1/agents/{agent}/models` | An `AgentModels` `{agent, models, source, reason?}`: the models of one agent CLI on this machine, through agent-wire (`source` `wire`). The list stays in a cache for 10 minutes. A CLI that cannot list, or a probe that fails, gives an empty list, `source` `none` and the `reason`. 404: the daemon does not know the agent. The Agents card of the app reads it from the "Run sessions on" machine. |
 | `POST /v1/reveal` | Loopback only. Body: a `SessionRef`. Shows the terminal in the runtime UI, and answers 204. 404: no such runtime or session. 501: the runtime cannot show it. |
 | `POST /v1/sessions/{id}/resume` | Member access. Body `ResumeRequest` `{at?}`. Plans a resume of a limited session now or at a time, and answers the `DaemonSession`. 404: no such session. 409: the session is not limited. 400: the time is more than 7 days ahead. |
+| `GET /v1/needs` | Member access. A member passes the call to the home. A `NeedsList` `{rows, working, waiting}`: what waits for the user, one row for each item, the most urgent first. `waiting` counts the rows where an agent waits. Each row has the calls of its buttons. |
+| `POST /v1/needs/snooze` | Member access. Body `NeedsSnooze` `{id, hours?}`. Hides one row for `hours`, default 24. A new event of the row shows again. 400: not the id of a row. |
+| `GET /v1/items/{key}/catch-up` | Member access. A member passes the call to the home. A `CatchUp`. 404: no loaded item. |
+| `POST /v1/items/{key}/catch-up/recap` | Member access. The AI job `recap` reads the rows since the last look. Answers the `CatchUp`. A recap of the same rows stays. 409: nothing is new, or no AI engine. 503: the AI did not answer. |
+| `POST /v1/items/{key}/catch-up/confirm` | Member access, people only. Body `CatchConfirm` `{id}`. Answers the `CatchUp`. 404: no such choice. |
+| `POST /v1/items/{key}/seen` | Member access, people only. Sets the last look. Answers the `CatchUp`. |
+| `GET /v1/item-images/{id}?key=` or `?project=&intake=` | member | The bytes of a picture of an item or of an intake item: PNG, JPEG, GIF or WebP by content, at most 20 MB. An id that is not a picture of the item gets 404. |
+| `GET /v1/ci/digest` | member | The last digest of the morning: `day`, `facts` and `summary`. An empty `day` means that there is none. |
 | `POST /v1/sessions/{id}/handover` | Member access. Body `SessionHandover` `{view}`, with `chat` or `terminal`. Moves an `oversire` session between its chat (agent-wire) and the agent CLI in a terminal, and answers 202. A move to the terminal starts at the end of the turn. A move to chat waits until the user quits the agent CLI. The `view` of the session in `/v1/sessions` and in the `session` frames tells where it is. 400: a bad view. 404: no such session. 409: the session ended, starts, or moves now. 501: the agent CLI has no resume command (only claude and codex have one). The runtimes that can move a session have the capability `sessionHandover`. |
 
 ### Runbooks
@@ -1664,6 +1736,8 @@ A code review is a worktree group: `<root>/.wt/<name>`, and the key is the name 
 | `GET /v1/reviews?kind=code\|plan` | member | `ReviewsPage`: the reviews, newest first, and the bases that are not pushed. No `kind` gives both. The daemon keeps the git state of each group and base. A read computes live only the entries whose git files (HEAD, index, refs, logs) changed. The daemon computes a changed entry 1 min after its last change and sends `review.changed`, and each entry each 10 min. It also sends `review.changed` when the session of a review starts or stops to work. |
 | `GET /v1/reviews/{key}?kind=` | member | `ReviewDetail`: the summary, the changed files (from the merge base to the work tree, with untracked files), the comments, the rounds and the plan. A code summary has `approval` `{round, at, heads, stale, staleBy?}` after an approve. `stale` is true when the repo heads changed (`staleBy: heads`), or when the agent worked after `at` (`staleBy: worked`). The agent worked when the session is seen in the working phase after `at`, or a hand-off came after `at`. The state stays after the session ends. A later round ends the approval. A folded row has no `approval`: each part has its own. |
 | `GET /v1/reviews?fold=1&nofold=<P1,P2>`, `GET /v1/reviews/{key}?fold=1` | member | Fold (OVERSIRE-590). A sub-item whose worktree binding on this machine names a parent shows in the row of the parent. The row gets `parts` (the sub-items in key order, then the parent), and each repo gets `item`. The detail of the parent has the files and the rounds of each part, with `item`. `nofold` lists the projects (key prefixes) that do not fold. Only one level folds. Without `fold`, the answer does not change. |
+| `GET /v1/reviews?all=1` | member | The reviews and the bases that are not pushed of all machines of the group. It folds the sub-items, but not those of a project with `projects.settings[P].foldSubitems` off. `machines` names each machine, with `error` when it gave no list. Each `notPushed` entry has its `machine`. A member has 5 s. |
+| `GET /v1/reviews/{key}/links?kind=&fold=1` | member | `ReviewLinks`: the Arbor addresses of the changes, of each file and of each landed range. A page adds `#L<line>` or `#O<line>` to a file address. A loopback caller that is not a daemon gets the loopback address of Arbor. Else the address is the tailnet one. `refusal` tells why there is no link. |
 | `GET /v1/reviews/{key}/diff?repo=<repo>&path=<path>[&context=full]` | member | `FileDiff` of one file. A diff stops at 3000 lines with `truncated`. With `context=full` the daemon sends the whole file as one hunk with `full`. A file over 20000 lines gets the normal diff. Another `context` value gives 400. |
 | `POST /v1/reviews/{key}/comments` | app | Body `CommentDraft`. Answers 201 with the pending `ReviewComment`. |
 | `PATCH /v1/reviews/{key}/comments/{id}` | app | Body `CommentEdit`. 409: the comment is not pending. |
@@ -1678,7 +1752,11 @@ A code review is a worktree group: `<root>/.wt/<name>`, and the key is the name 
 | `PUT /v1/reviews/{key}/plan` | loopback | Body `PlanDoc`. Each new plan of a key has the next version. |
 | `PUT /v1/reviews/{key}/prs` | member (an app, or the daemon of home) | Body `PRUpdate`: `{prs, cleanup?, caller?}`. It stores the pull requests of the review. A pull request with `mergedAt` makes the review merged and writes `item.shipped` (actor system). With `cleanup` the daemon then removes the group. It keeps a group that a session works in, that has changes that are not committed, or whose branch is not at the pull request head. Answers `PRUpdateResult` `{key, merged, removed, kept}`. |
 
-"app" is a member route that refuses a daemon of the group (403). `PUT …/prs` admits the daemon of home. "loopback" routes are not on Tailscale. The key in the path can be in lower case. A refused call answers `{"error":"<text>"}` with 400, 404 or 409.
+"app" is a member route that refuses a daemon of the group (403), but not the daemon of home. "loopback" routes are not on Tailscale. The key in the path can be in lower case. A refused call answers `{"error":"<text>"}` with 400, 404 or 409.
+
+The other machines of the group: the detail, `links`, diff, comments, viewed, submit, approval, merge and fix routes take `?machine=<member>`. The daemon sends the request to that member and gives back its status and body. A name that is not a member is 404. A write with the agent header is 403. A merge has 10 min, the other calls 30 s. An old member gives 409 `Update oversire on <machine>.`. After a write on a member, the daemon sends the `review` frame itself.
+
+The tracker writes: `SubmitReview.writeTracker` posts the round as one comment (with `postToTracker`), and sets an approved plan and its sub-items to Todo. `MergeRequest.setDone` comments on each merged group and sets it to Done, the sub-items first. The parent gets Done only when all its groups are merged. The home does the writes, also for a review on a member. A failed write does not undo the submit or the merge: the answer has `trackerError`. Without these fields, the daemon writes nothing.
 
 Each change sends the frame `{"type":"review","event":"review.ready|review.changed|review.merged|review.conflict","key":"<KEY>","kind":"code|plan","machine":"<machine>"}` on `GET /v1/connect`. The frame is a hint: the app gets the data with `GET`.
 
@@ -1700,26 +1778,40 @@ The agent commands call the loopback API:
 
 A project has the review mode `local` or `pr` (OVERSIRE-615). In PR mode the team reviews the work on GitHub. The app tells the mode with the action `project.review`. The daemon stores the mode and the pull requests in the review record (`mode`, `prs` on `ReviewReady` and `ReviewSummary`).
 
-- `oversire review ready` asks the app for the mode of the folder. In PR mode, for each repo in the group, it runs `git push -u origin <branch>`, then calls `review.openPR`. The title is the title of the item, or `--title`. The body is the note, the commit subjects and the line `Item: <KEY>`, or the file of `--body-file`. It prints `PR #N is open: <url>`. When the mode is unknown (no app answers), it prints a note on stderr and runs the local flow.
-- `oversire review merge` uses the mode of the stored record, else the mode of the app. In PR mode it checks that each key has a pull request, sorts the pull requests with `review.order`, and waits for the CI of all of them. Then it calls `review.mergePR` for each one. `--ci-only` stops after the CI and merges nothing. `--timeout` is the total CI wait (default 30 m). If the daemon has no pull request yet ("OverSire has no PR #N"), the wait uses the head commit of the pull request. With `--remove-group` it then sends `PUT /v1/reviews/{key}/prs` with `cleanup`. When all pull requests are merged, it fetches each base and fast-forwards the local base: with `git fetch origin <base>:<base>` when no worktree has the base, else with `git merge --ff-only` in that worktree. It never stashes, resets, rebases or pulls. It prints one line for each base, and a skip does not change the exit code. `--json` has the result in `bases`. Exit 0: merged. 1: no pull request, a closed pull request, an untracked repo or a failed call. 2: bad usage. 3: no daemon, or no app answers. 4: GitHub refused the merge. 5: the CI failed or was cancelled. 6: the CI is pending at the timeout.
+- `oversire review ready` asks the daemon for the mode of the folder. In PR mode, for each repo in the group, it runs `git push -u origin <branch>`, then calls `review.openPR`. The title is the title of the item, or `--title`. The body is the note, the commit subjects and the line `Item: <KEY>`, or the file of `--body-file`. It prints `PR #N is open: <url>`. When the mode is unknown (the daemon does not answer), it prints a note on stderr and runs the local flow.
+- `oversire review merge` uses the mode of the stored record, else the mode of the daemon. In PR mode it checks that each key has a pull request, sorts the pull requests with `review.order`, and waits for the CI of all of them. Then it calls `review.mergePR` for each one. `--ci-only` stops after the CI and merges nothing. `--timeout` is the total CI wait (default 30 m). If the daemon has no pull request yet ("OverSire has no PR #N"), the wait uses the head commit of the pull request. With `--remove-group` it then sends `PUT /v1/reviews/{key}/prs` with `cleanup`. When all pull requests are merged, it fetches each base and fast-forwards the local base: with `git fetch origin <base>:<base>` when no worktree has the base, else with `git merge --ff-only` in that worktree. It never stashes, resets, rebases or pulls. It prints one line for each base, and a skip does not change the exit code. `--json` has the result in `bases`. Exit 0: merged. 1: no pull request, a closed pull request, an untracked repo or a failed call. 2: bad usage. 3: no daemon, or the daemon cannot answer. 4: GitHub refused the merge. 5: the CI failed or was cancelled. 6: the CI is pending at the timeout.
 - `POST /v1/reviews/{key}/merge` refuses a review with the mode `pr`: the merge is on GitHub.
 - A local merge is the same as before.
 
 - `oversire review reply [--key K] <comment id> "<text>"`. Without a key, the group of the working folder gives it, else the daemon finds the review that has the comment.
-- `oversire review ls [--kind code|plan] [--json]` shows the reviews of this machine.
-- `oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]` merges the group through the daemon, with the same engine as the app. It sends `caller` with the session of the agent: `--session` (default `$CLAUDE_CODE_SESSION_ID`, else `$CODEX_THREAD_ID`, else `$OPENCODE_SESSION_ID`), `$ORCA_PANE_KEY` and `$OVERSIRE_SESSION`. In OpenCode, OverSire does not use `$ORCA_PANE_KEY`. It sends `caller` when any of these is set, including `$ORCA_PANE_KEY` alone. A pane key that matches no daemon session is a human in an Orca terminal: the merge of the human. `--sub-items` merges the open parts of the review of the key, all or none. Exit 0: merged. Exit 4: not merged (a conflict or a stop of the engine). Exit 2: bad usage. Exit 1: the daemon refused (400, 403, 404, 409), or no daemon answers. It sets no Done: run `oversire item done <KEY>`. It pushes nothing.
+- `oversire review ls [--kind code|plan] [--all] [--json]` shows the reviews of this machine, or with `--all` of all machines.
+- `--machine M` on `review show`, `diff`, `comment`, `submit`, `fix`, `unapprove` and `merge` names the machine of the group that has the review. An agent cannot write on a different machine. A write from a member to a different machine gets 403: run it on the home.
+- `oversire review merge <KEY> [--sub-items] [--remove-group] [--session ID] [--json]` merges the group through the daemon, with the same engine as the app. It sends `caller` with the session of the agent: `--session` (default `$CLAUDE_CODE_SESSION_ID`, else `$CODEX_THREAD_ID`, else `$OPENCODE_SESSION_ID`), `$ORCA_PANE_KEY` and `$OVERSIRE_SESSION`. In OpenCode, OverSire does not use `$ORCA_PANE_KEY`. It sends `caller` when any of these is set, including `$ORCA_PANE_KEY` alone. A pane key that matches no daemon session is a human in an Orca terminal: the merge of the human. `--sub-items` merges the open parts of the review of the key, all or none. Exit 0: merged. Exit 4: not merged (a conflict or a stop of the engine). Exit 2: bad usage. Exit 1: the daemon refused (400, 403, 404, 409), or no daemon answers. It sets no Done: run `oversire item done <KEY>`, or add `--set-done`. With `--set-done` it comments on each merged item, sub-items first, and sets it to done. A parent gets done only when all its groups are merged. A tracker error does not undo the merge: the command prints it. With `--machine` of a different machine it sends no `caller`. It pushes nothing.
 
 ### Links
 
-A link opens a page of the app on the Mac of the click (OVERSIRE-593). Terminals such as Orca make links only of `http` and `https` text, so the daemon serves a web link for each app route. The bodies are in `contract/schema/link.json`. The feature is `links` in `GET /v1/whoami`, and `listen.web` is the base of the web links: the tailnet DNS name of the daemon, else its host name, else `127.0.0.1`.
+A web link opens a page of the web app in the browser of the click (OVERSIRE-593, OVERSIRE-1323). Terminals such as Orca make links only of `http` and `https` text, so the daemon serves a web link for each app route. The bodies are in `contract/schema/link.json`. The feature is `links` in `GET /v1/whoami`, and `listen.web` is the base of the web links: the tailnet DNS name of the daemon, else its host name, else `127.0.0.1`.
 
 | Route | Access | What it does |
 | --- | --- | --- |
-| `GET /go/{route}[?focus=KEY]` | public | Finds the app and sends it the frame `openRoute` on its WebSocket. Gives a small HTML page. The route must start with a route head of the contract. A tailnet click goes to the app of the Mac of the click (by address, else by tailnet peer name). A click on loopback, from this machine or from an unknown address goes to the app with the latest input. A reload in 3 s gives the same page with no second push. The daemon sends at most 30 pushes each minute. `HEAD` and a prefetch give the page with no push. |
+| `GET /go/{route}[?focus=KEY]` | public | Answers 302 to `/ui/{route}`. A member redirects to the home. A browser on the home itself goes to `http://127.0.0.1:<port>/ui/...`, where it needs no pairing. The route must start with a route head of the contract. `HEAD` and a prefetch write no row, and the daemon writes at most 30 rows each minute. |
 | `POST /v1/presence` | app | Body `AppPresence` `{idle}`: the seconds since the last user input on the Mac of the app. The daemon keeps it in memory. A daemon credential gets 403. |
-| `POST /v1/open` | loopback | Body `OpenRequest` `{path, focus?, on?, agent?}`. Answers `OpenResult` `{id, machine, how, idle?, group?}`. An unknown `on` gives 404, an app that sends no presence 409, no app 503. |
+| `POST /v1/open` | loopback | Body `OpenRequest` `{path, focus?, on?, agent?}`. Sends the frame `openRoute` to one client that opens links: a shim or an app before a page, then the latest input. `on` takes a client of that machine. Answers `OpenResult` `{id, machine, how, idle?, group?}`. An unknown `on` gives 404, an app that sends no presence 409, no client 503. |
 
-Each open writes the row `link.opened`. `oversire open`, `oversire review ready` and `oversire item create` print the links: in a terminal, an OSC 8 link "Open in OverSire", else `App link: oversire://…`. Then `Web link: <listen.web>/go/<route>` when the daemon has the feature.
+Each open writes the row `link.opened`. When no client takes the page and there is no `--on`, `oversire open` opens the browser of its own machine. `oversire open`, `oversire review ready` and `oversire item create` print the links: in a terminal, an OSC 8 link "Open in OverSire", else `App link: oversire://…`. Then `Web link: <listen.web>/go/<route>` when the daemon has the feature.
+
+### Notices
+
+The home daemon makes each notice from the rows of `needs` and from the events (OVERSIRE-1323). The bodies are in `contract/schema/notice.json`, `status-light.json` and `popover.json`. A client of `/v1/connect` sends `{"type":"client","notices":true,"links":true,"idle":<seconds>}` at the connect, on a change and each 30 s. The daemon sends each notice to one client: a shim before a page, then the latest input. A new client gets the notices that are younger than 10 minutes and that no client got. The frames are `notice`, `noticeRemoved` and `statusLight`. Only the daemon makes the buttons: the text of an agent or a vendor gives no label, method or path. The settings are `oversire settings show|set notices`.
+
+| Route | Access | What it does |
+| --- | --- | --- |
+| `GET /v1/notices` | member | The open notices, with the buttons for this caller. |
+| `POST /v1/notices/{id}/press` | member | Body `{button, text?}`. Runs one button as a person. It refuses an agent (403). A closed notice gives 409. |
+| `POST /v1/notices/test` | member | Makes a test notice. |
+| `GET /v1/status-light` | member | The status light. |
+| `GET /v1/popover` | member | The tabs and rows of the menu bar popover. |
+| `POST /v1/handoff`, `GET /v1/handoff/{id}` | member | Internal. Holds a text for 10 minutes, for one read. No log and no event has the text. |
 
 ### Session stream
 
@@ -1913,7 +2005,7 @@ The daemon writes its log to stderr. The service puts it in the log of the table
 - **Expiry.** Each order has an expiry time. The daemon never does an expired order.
 - **At most once.** The daemon keeps the last 500 finished orders in `orders.json`. An order that the hub or an app sends again does not run again. The daemon only sends its result again. A read-only order (`sessionRead`, `sessionHistory`) does not go into the file: the daemon keeps the last 50 in memory. It can run again with no effect.
 - **Orca calls.** At most 4 Orca CLI processes run at the same time (`terminal wait` does not count). A call waits for a free slot, and it stops when its request stops. Reads of the screen of one terminal within 1 s share one call.
-- **Paired CLI.** A `cli` credential has the rights of loopback over Tailscale, except the host-only routes (the hook ingest, the result of an app call and the group admin routes). Only a person on the machine of the daemon approves the pair. The device revokes itself with `POST /v1/group/leave`, or a person removes it with `DELETE /v1/group/devices/{id}`. See "Local API".
+- **Paired CLI.** A `cli` credential has the rights of loopback over Tailscale, except the host-only routes (the hook ingest and the group admin routes). Only a person on the machine of the daemon approves the pair. The device revokes itself with `POST /v1/group/leave`, or a person removes it with `DELETE /v1/group/devices/{id}`. See "Local API".
 - **Secrets on stdin.** The token goes to `security` and `secret-tool` on stdin, never in argv.
 - **Agent secrets.** Only home keeps the secret env of the agents. Only a daemon of the group gets a value, for its own machine, at a launch. It keeps the value in memory. See "Agent env and secrets".
 - **Verify transfers.** A daemon of the group can push to the hidden refs `refs/oversire/verify/*` of the mirror checkouts of a target, and can send a tar of files. Both need the group credential of a daemon, and the target must have `verify.takeRemote` on (the default is off). The push token is in the env of git, never in argv. The `update` hook refuses other refs. The tar paths are checked: no absolute path, no `..`, no `.git`, no link in a folder path. A daemon cannot change `verify.slots` or `verify.takeRemote`; only an app or loopback can.
@@ -1928,6 +2020,7 @@ go vet ./...
 go test ./...
 OVERSIRE_LIVE=1 go test -run TestLive ./runtime/oversire   # a real harness (OVERSIRE_LIVE_AGENT, default claude)
 scripts/contract-check.sh   # compare the copies in ../oversire and ../cloud with contract/
+(cd web && npm ci && npm run lint && npm test && npm run build)   # the web app
 ```
 
 `go.mod` has `toolchain go1.26.5`. Go 1.21 or later downloads this toolchain by itself.
@@ -2000,7 +2093,7 @@ The `oversire` agent skill (OVERSIRE-434) makes, plans, works and closes tracker
 
 ## Release
 
-Push a tag `v*` to make a release. GoReleaser builds darwin, linux and windows for amd64 and arm64.
+Push a tag `v*` to make a release. The release needs Node: GoReleaser builds the web app first. GoReleaser builds darwin, linux and windows for amd64 and arm64.
 Each archive is `oversire_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows) with the binary `oversire`, plus `checksums.txt` and Linux `.deb` and `.rpm` packages.
 The macOS binaries get a Developer ID signature and notarization through the secrets `MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_KEY`.
 Windows Authenticode signatures need a certificate. See the TODO in `.goreleaser.yaml`.

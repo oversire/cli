@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "key": "CAR-42",
+      "title": "Fix the login",
+      "url": "https://app.plane.so/acme/browse/CAR-42/",
+      "project": "CAR",
+      "status": "In Progress",
+      "statusId": "st-2",
+      "group": "progress",
+      "priority": "High",
+      "assignees": ["Ada"],
+      "labels": ["bug"],
+      "parent": "CAR-40",
+      "epic": "4a44bd",
+      "updatedAt": "2026-12-24T09:12:00Z",
+      "createdAt": "2026-12-01T08:00:00Z",
+      "startDate": "2026-12-20",
+      "dueDate": "2026-12-31",
+      "estimate": "M",
+      "favorite": true,
+      "unread": true,
+      "subDone": 1,
+      "subTotal": 3
+    }
+  ],
+  "total": 12,
+  "cut": "11 items"
+}

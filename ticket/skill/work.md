@@ -48,7 +48,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
   - The rules: write the code and the tests of the spec, run the tests, commit, do not push or merge, do not use the tracker. Report the commits, the test result and each change from the spec.
   - Run only the smallest test set that proves the sub-item, through `oversire verify -- CMD`: the tests of the spec and the tests that you changed, by name (for example `go test ./ticket/ -run 'TestA|TestB'` or `swift test --filter 'TestA|TestB'`), and a build of the changed Go packages (`go vet ./ticket/...`). Do not run a whole package, a whole test target or a full suite. The parent branch runs the wider tests. Keep pipes outside of Verify (`oversire verify -- go test ./ticket/ | tail`), because a pipe or `; echo $?` in `sh -c` hides a failure.
   - Work only in the group of the sub-item. Do not edit a file in a linked entry.
-  - Do not make a shared generated file again (for example `cli-access.json`). Report the command that makes it. Main runs it one time on the parent branch.
+  - Do not make a shared generated file again (for example `PromptFiles.swift`). Report the command that makes it. Main runs it one time on the parent branch.
   - Tests use fakes for the services of this machine. A test must not connect to a real local service, for example the OverSire daemon on port 7690.
 
 ### Merge a sub-item into the parent branch

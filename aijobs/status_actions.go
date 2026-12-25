@@ -2,7 +2,6 @@ package aijobs
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -88,15 +87,9 @@ func (j *Status) result(c action.Call) (Record, error) {
 		}
 	}
 	if in.ID != "" {
-		bodies, err := j.o.Out.Bodies(statusKind)
-		if err != nil {
-			return Record{}, err
-		}
-		for _, b := range bodies {
-			var r Record
-			if json.Unmarshal(b, &r) == nil && r.ID == in.ID {
-				return r, nil
-			}
+		all := j.Records()
+		if n := slices.IndexFunc(all, func(r Record) bool { return r.ID == in.ID }); n >= 0 {
+			return all[n], nil
 		}
 	}
 	if in.Key != "" {

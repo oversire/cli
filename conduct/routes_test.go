@@ -1,6 +1,7 @@
 package conduct
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,10 +23,10 @@ import (
 )
 
 // homeIs is a ci.HomeFinder. An empty base means that this machine is home.
-type homeIs struct{ base string }
+type homeIs struct{ base, home string }
 
 func (h homeIs) MirrorHome() (string, string, bool) { return h.base, "tok", h.base == "" }
-func (h homeIs) Info() (string, string)             { return "g", "mbp" }
+func (h homeIs) Info() (string, string)             { return "g", cmp.Or(h.home, "mbp") }
 func (h homeIs) Self() wire.GroupMember             { return wire.GroupMember{Machine: "mini"} }
 
 // serve puts the routes on a loopback mux and on a Tailscale mux, as the server does.
@@ -114,7 +115,7 @@ func launchBody(machine string) string {
 func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	e := homeEngine(t)
 	s := &fakeSessions{rt: "orca"}
-	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	loop, tailnet := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	code, body := send(t, "POST", loop+"/v1/runs", launchBody("mbp"))
 	var got wire.ConductLaunched
 	if code != 202 || json.Unmarshal([]byte(body), &got) != nil || got.Machine != "mbp" || got.Session != "pane-1" || got.Key != "conduct:r-4a44bd" || got.Scope.ShortID != "4a44bd" {
@@ -137,6 +138,14 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	if code, body := send(t, "POST", tailnet+"/v1/runs", launchBody("mbp"), "Authorization", "Bearer peer"); code != 403 || body != `{"error":"Only an app or the CLI changes a run."}` {
 		t.Fatal("a daemon", code, body)
 	}
+	// Home (here mini) sends the launch of a run whose conductor is on this machine, and no other write.
+	_, fromHome := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{home: "mini"}).Routes())
+	if code, body := send(t, "POST", fromHome+"/v1/runs", launchBody("mbp"), "Authorization", "Bearer peer"); code != 202 {
+		t.Fatal("home", code, body)
+	}
+	if code, body := send(t, "POST", fromHome+"/v1/runs", strings.Replace(launchBody("mbp"), `,"launch":true`, "", 1), "Authorization", "Bearer peer"); code != 403 {
+		t.Fatal("a start of home", code, body)
+	}
 	// A launch that cannot start is a 502 with the text of the runtime. A daemon with no launcher answers 503.
 	s.launchErr = errors.New("No agent runtime runs on this machine.")
 	if code, body := send(t, "POST", loop+"/v1/runs", launchBody("mbp")); code != 502 || !strings.Contains(body, "No agent runtime") {
@@ -150,6 +159,17 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 	if code, body := send(t, "POST", plain+"/v1/runs", launchBody("mbp")); code != 503 || !strings.Contains(body, "cannot start a session") {
 		t.Fatalf("%d %s", code, body)
 	}
+	// A launch with no root takes the root of the project.
+	s.pickErr = nil
+	noRoot := strings.Replace(launchBody("mbp"), `"root":"/Users/fritz/Projects/oversire-workspace",`, `"root":"",`, 1)
+	if code, body := send(t, "POST", loop+"/v1/runs", noRoot); code != 409 || !strings.Contains(body, "OVERSIRE has no workspace root") {
+		t.Fatalf("%d %s", code, body)
+	}
+	rooted, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).
+		WithRoots(func(p string) string { return "/ws/" + p }).Routes())
+	if code, _ := send(t, "POST", rooted+"/v1/runs", noRoot); code != 202 || s.launch.Repo != "/ws/OVERSIRE" {
+		t.Fatalf("%d %+v", code, s.launch)
+	}
 	// A dry run does not launch.
 	if code, body := send(t, "POST", loop+"/v1/runs", strings.TrimSuffix(launchBody("mbp"), "}")+`,"dryRun":true}`); code != 400 || !strings.Contains(body, "does not launch") {
 		t.Fatalf("%d %s", code, body)
@@ -159,7 +179,7 @@ func TestRoutesLaunchStartsTheConductorSession(t *testing.T) {
 func TestRoutesLaunchRefusesAnotherMachine(t *testing.T) {
 	e := homeEngine(t)
 	s := &fakeSessions{rt: "orca"}
-	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	loop, _ := serve(t, NewRoutes(e, ci.NewForward(homeIs{}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	// The app sends the launch to the daemon of the conductor machine. Another daemon refuses it.
 	if code, body := send(t, "POST", loop+"/v1/runs", launchBody("mini")); code != 409 || body != `{"error":"Send the launch to the daemon of mini."}` || s.launch != nil {
 		t.Fatalf("%d %s %+v", code, body, s.launch)
@@ -167,7 +187,7 @@ func TestRoutesLaunchRefusesAnotherMachine(t *testing.T) {
 	// A launch does not go to home: the member daemon mbp launches on its own machine for its CLI.
 	home, _ := serve(t, NewRoutes(homeEngine(t), ci.NewForward(homeIs{}, http.DefaultClient), "home-mac", nil).Routes())
 	member := homeEngine(t)
-	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: home}, http.DefaultClient), "mbp", nil).WithLaunch(s, s).Routes())
+	memberLoop, _ := serve(t, NewRoutes(member, ci.NewForward(homeIs{base: home}, http.DefaultClient), "mbp", nil).WithLaunch(s, s, homeIs{}).Routes())
 	if code, body := send(t, "POST", memberLoop+"/v1/runs", launchBody("mbp")); code != 202 || !strings.Contains(body, `"machine":"mbp"`) || s.launch == nil {
 		t.Fatalf("%d %s", code, body)
 	}

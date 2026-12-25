@@ -73,3 +73,17 @@ type WorktreesPage struct {
 	Worktrees []WorktreeInfo `json:"worktrees"`
 	At        time.Time      `json:"at"`
 }
+
+// GroupWorktrees is the worktrees and the bindings of the group (worktree.list).
+type GroupWorktrees struct {
+	Machines []MachineWorktrees `json:"machines"`
+	Bindings []WorktreeBinding  `json:"bindings"`
+}
+
+// MachineWorktrees is the worktrees of one machine. An offline machine and one with an old daemon have none.
+type MachineWorktrees struct {
+	Machine   string         `json:"machine"`
+	Offline   bool           `json:"offline,omitempty"`
+	TooOld    bool           `json:"tooOld,omitempty"`
+	Worktrees []WorktreeInfo `json:"worktrees"`
+}

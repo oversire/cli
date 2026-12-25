@@ -7,7 +7,7 @@ Goal: turn on the Autopilot switch of a project, or pause it, resume it or turn 
 - The app runs the runbooks and merges. For an autopilot item, do not run `oversire ticket work`, `oversire review merge` or `git push`. Do not start a session for it.
 - Do not poll the state after the turn-on. The app does the work. The user sees the progress in the Queue page of the project.
 - The app asks the user to confirm the turn-on of an agent. Do not ask a second time in the chat.
-- Exit 3 means that no daemon or no app answers. Tell the user to open the OverSire app.
+- Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 
 ## 1. Find the project
 
@@ -54,5 +54,5 @@ When the user says pause, resume, off or "stop autopilot", run the command at on
 - Exit 1 with "You said no in OverSire.": tell the user and stop.
 - Exit 1 with "No answer yet": tell the user that the question stays open in the app, and stop.
 - Exit 1 with another text: the app refuses. The cause is one of these: the project reviews code in pull requests, it has no Orca workspace, it has no Ship runbook, or no daemon answers. Show the text and the fix that it names. Do not try another way.
-- Exit 3: tell the user to open the OverSire app.
+- Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 {{end -}}

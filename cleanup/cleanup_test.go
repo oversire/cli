@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,6 +246,45 @@ func TestCleanerRunSafety(t *testing.T) {
 }
 
 // TestRemove lists and removes through the action table, as a CLI does.
+// worktree.list reads each machine. An offline machine and an old daemon do not stop the list.
+func TestWorktreeList(t *testing.T) {
+	tree := wire.WorktreeInfo{Path: "/code/fake/.wt/fake-1", Repo: "/code/fake", Branch: "fake-1", Base: "main", Ahead: 1}
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	bound := func(group string, at time.Time) []wire.WorktreeBinding {
+		return []wire.WorktreeBinding{{Key: "FAKE-1", Machine: "mbp", Root: "/code/fake", Group: group, Branch: "fake-1",
+			Mode: wire.WorktreeOwn, Source: "link", UpdatedAt: at}}
+	}
+	none := []wire.WorktreeInfo{}
+	for _, tc := range []struct {
+		name  string
+		mini  func(*daemon)
+		want  wire.MachineWorktrees
+		group string // the binding that wins
+	}{
+		{"two machines", func(d *daemon) { d.trees, d.bound = []wire.WorktreeInfo{tree}, bound(".wt/new", at.Add(time.Hour)) },
+			wire.MachineWorktrees{Machine: "mini", Worktrees: []wire.WorktreeInfo{tree}}, ".wt/new"},
+		{"one is offline", func(d *daemon) { d.down = true }, wire.MachineWorktrees{Machine: "mini", Offline: true, Worktrees: none}, ".wt/fake-1"},
+		{"one is too old", func(d *daemon) { d.old = true }, wire.MachineWorktrees{Machine: "mini", TooOld: true, Worktrees: none}, ".wt/fake-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.mbp.trees, r.mbp.bound = []wire.WorktreeInfo{tree}, bound(".wt/fake-1", at)
+			tc.mini(r.mini)
+			book := action.NewBook(action.Options{Machine: "mbp"})
+			book.Add(r.cleaner.Actions()...)
+			res, err := book.Do(t.Context(), wire.MemberCall{Action: "worktree.list", Args: json.RawMessage(`{}`), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}})
+			r.must(err)
+			var got wire.GroupWorktrees
+			r.must(json.Unmarshal(res.Data, &got))
+			want := wire.GroupWorktrees{Machines: []wire.MachineWorktrees{{Machine: "mbp", Worktrees: []wire.WorktreeInfo{tree}}, tc.want},
+				Bindings: bound(tc.group, got.Bindings[0].UpdatedAt)}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestRemove(t *testing.T) {
 	r := newRig(t)
 	r.leftovers(r.mbp)
@@ -254,7 +294,7 @@ func TestRemove(t *testing.T) {
 	book.Add(r.cleaner.Actions()...)
 	call := func(id, args, agent string) wire.AppCallResult {
 		t.Helper()
-		res, _, err := book.Take(t.Context(), wire.AppCall{ID: "c-" + wire.RandomHex(4), Action: id, Args: json.RawMessage(args), Agent: agent})
+		res, err := book.Do(t.Context(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
 		r.must(err)
 		return res
 	}
@@ -279,7 +319,7 @@ func TestRemove(t *testing.T) {
 	r.mbp.hold = make(chan struct{})
 	first := make(chan wire.AppCallResult)
 	go func() {
-		res, _, _ := book.Take(context.Background(), wire.AppCall{ID: "c-1", Action: "worktree.remove", Args: json.RawMessage(`{"key":"FAKE-1"}`)})
+		res, _ := book.Do(context.Background(), wire.MemberCall{Action: "worktree.remove", Args: json.RawMessage(`{"key":"FAKE-1"}`), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{}})
 		first <- res
 	}()
 	<-r.mbp.hold
@@ -315,6 +355,9 @@ type daemon struct {
 	removed  []string
 	refuse   string        // the error of a removal
 	hold     chan struct{} // a removal sends two times: when it starts and before it ends
+	trees    []wire.WorktreeInfo
+	bound    []wire.WorktreeBinding
+	old      bool // it has no worktree routes
 }
 
 func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -322,6 +365,10 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	switch path := req.URL.Path; {
+	case path == "/v1/worktrees" && !d.old:
+		server.WriteJSON(w, http.StatusOK, wire.WorktreesPage{Worktrees: d.trees})
+	case path == "/v1/worktree-bindings" && !d.old:
+		server.WriteJSON(w, http.StatusOK, wire.WorktreeBindingsPage{Bindings: d.bound})
 	case path == "/v1/sessions":
 		server.WriteJSON(w, http.StatusOK, wire.DaemonSessionsPage{Sessions: slices.Clone(d.sessions)})
 	case path == "/v1/workspaces":

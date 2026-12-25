@@ -178,6 +178,8 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 	index := binding.NewIndex("mbp", nil)
 	clock := func() time.Time { return r.now }
 	home := func() string { return "mbp" }
+	views := machines.NewStore(filepath.Join(r.data, "views.json"), secrets{}, nil, nil)
+	r.must(views.EnsureCreated(members[0]))
 	for i, member := range members {
 		dir := filepath.Join(r.data, member.Machine)
 		m := &sessionsMachine{}
@@ -192,7 +194,7 @@ func newPilotRig(t *testing.T, other bool) *pilotRig {
 		mux.HandleFunc("GET /v1/runtimes", func(w http.ResponseWriter, _ *http.Request) {
 			server.WriteJSON(w, http.StatusOK, wire.DaemonRuntimesPage{Runtimes: []wire.DaemonRuntime{{ID: "orca", Reachable: true}}})
 		})
-		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), review.NewRoutes(m.reviews, home).Routes()...) {
+		for _, route := range append(runbook.NewRoutes(m.engine, home).Routes(), review.NewRoutes(m.reviews, review.RouteDeps{Machines: views}).Routes()...) {
 			mux.HandleFunc(route.Pattern, func(w http.ResponseWriter, req *http.Request) {
 				req = req.WithContext(server.WithCaller(req.Context(), server.Caller{Loopback: true}))
 				m.mu.Lock()

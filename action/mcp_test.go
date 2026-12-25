@@ -15,11 +15,11 @@ import (
 )
 
 // mcpHandler gives the handler of the routes of a table with one test family for each rule.
-func mcpHandler(owner *fakeOwner, home *fakeHome) http.Handler {
+func mcpHandler(owner *fakeOwner, home string) http.Handler {
 	o := Options{Keeper: owner, Machine: "mbp", Version: "1.2.3", AppHere: func() bool { return false },
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	if home != nil {
-		o.Home = home
+	if home != "" {
+		o.Home = (&fakeHome{}).forward(home, "http://"+home+":7690")
 	}
 	b := NewBook(o)
 	arg := func(name string, t ArgType) Arg { return Arg{Name: name, Type: t, Help: "The " + name + "."} }
@@ -131,7 +131,7 @@ func TestMCP(t *testing.T) {
 		{name: "failed action", body: tool("u", "fail", "{}"), want: []string{`"text":"Plane answered 503."`, failed}},
 		{name: "cut result", body: tool("u", "big", "{}"), want: []string{`Big.\n{`, "items: showing 1 of 2"}, not: []string{"BBBB"}},
 		{name: "daemon does not own", body: tool("t", "send", "{}"), owner: &fakeOwner{},
-			want: []string{"OverSire waits for the state of its app. Run oversire status.", failed}},
+			want: []string{hint, failed}},
 		{name: "not home", body: tool("t", "send", "{}"), home: "mini", want: []string{"from home."}, not: []string{failed}},
 		{name: "paired CLI, not home", body: tool("t", "send", "{}"), home: "mini", caller: paired,
 			want: []string{"This machine is not home.", failed}},
@@ -140,10 +140,6 @@ func TestMCP(t *testing.T) {
 			owner := owned
 			if tc.owner != nil {
 				owner = *tc.owner
-			}
-			var home *fakeHome
-			if tc.home != "" {
-				home = &fakeHome{machine: tc.home}
 			}
 			if tc.caller == (server.Caller{}) {
 				tc.caller = loop
@@ -159,7 +155,7 @@ func TestMCP(t *testing.T) {
 				req.Header.Set(tc.header[i], tc.header[i+1])
 			}
 			rec := httptest.NewRecorder()
-			mcpHandler(&owner, home).ServeHTTP(rec, req.WithContext(server.WithCaller(req.Context(), tc.caller)))
+			mcpHandler(&owner, tc.home).ServeHTTP(rec, req.WithContext(server.WithCaller(req.Context(), tc.caller)))
 			body := rec.Body.String()
 			if rec.Code != tc.code {
 				t.Fatalf("code %d: %s", rec.Code, body)

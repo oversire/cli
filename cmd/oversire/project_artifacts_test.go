@@ -9,7 +9,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-func artifactsAnswer(call wire.AppCall) wire.AppCallResult {
+func artifactsAnswer(call appCall) wire.AppCallResult {
 	target := "claude:btd"
 	b, _ := json.Marshal(map[string]any{"project": "ACME", "target": target, "label": "Claude · BTD"})
 	return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "New artifacts of ACME go to Claude · BTD.", Data: b}

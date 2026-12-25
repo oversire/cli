@@ -1,0 +1,15 @@
+{
+  "id": "need:OVERSIRE-1",
+  "at": "2026-12-24T10:00:00Z",
+  "title": "? Question · OVERSIRE-1",
+  "subtitle": "Fix the build",
+  "body": "Which branch?",
+  "thread": "oversire",
+  "level": "timeSensitive",
+  "sound": true,
+  "route": "needs/daemon:mbp:q1",
+  "buttons": [
+    { "id": "reply", "label": "Reply", "call": { "method": "POST", "path": "/v1/notices/need:OVERSIRE-1/press", "body": { "button": "reply" } }, "input": { "field": "text", "placeholder": "Write an answer" } },
+    { "id": "deny", "label": "Deny", "call": { "method": "POST", "path": "/v1/notices/need:OVERSIRE-1/press", "body": { "button": "deny" } }, "destructive": true }
+  ]
+}

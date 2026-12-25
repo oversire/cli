@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,9 @@ type daemonClient struct {
 	http    *http.Client
 	maxBody int64  // the largest answer; 0 is 1 MiB
 	agent   string // the agent session that runs the command; each call sends it as X-OverSire-Agent
+	machine string // the member that has the artifact of an artifact call; see on
+	// contentType is the type of a body that is not JSON.
+	contentType string
 	// Client mode only: the credential, the paired daemon, the host of the pair and the other bases of the daemon.
 	token  string
 	target string
@@ -123,7 +127,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body []byte) 
 		if rerr != nil {
 			return nil, rerr
 		}
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", cmp.Or(d.contentType, "application/json"))
 		d.authorize(req)
 		var resp *http.Response
 		if resp, err = hc.Do(req); err == nil {
@@ -167,6 +171,24 @@ func (d daemonClient) call(ctx context.Context, method, path string, body, out a
 		}
 	}
 	return nil
+}
+
+// raw sends a body of the type typ as it is, and gives at most 64 MB of the answer. An empty typ is JSON.
+func (d daemonClient) raw(ctx context.Context, method, path, typ string, body []byte) ([]byte, error) {
+	d.contentType = typ
+	resp, err := d.do(ctx, method, path, body)
+	if err != nil {
+		return nil, d.noAnswer()
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, d.statusError(resp, data)
+	}
+	return data, nil
 }
 
 // statusError makes the error of an answer that is not 2xx: the JSON error of the daemon, else

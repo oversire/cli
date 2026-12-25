@@ -66,6 +66,9 @@ type Record struct {
 	Partial      string     `json:"partial,omitempty"`
 }
 
+// Reads tells that the record is of the last message of the session.
+func (r Record) Reads(s wire.DaemonSession) bool { return r.Message == messageHash(s.LastMessage) }
+
 // Reply is the status that the AI gave.
 type Reply struct {
 	State     string   `json:"state"`
@@ -334,6 +337,31 @@ func (j *Status) stored(key string) (r Record, raw json.RawMessage) {
 		_ = json.Unmarshal(raw, &r)
 	}
 	return r, raw
+}
+
+// Decided tells that a person answered or reviewed after the record.
+func (j *Status) Decided(ctx context.Context, r Record) bool {
+	d := j.decisions(ctx, r.Key)
+	return len(d) > 0 && d[len(d)-1].At.After(r.At)
+}
+
+// Active tells that the job reads the sessions with AI now.
+func (j *Status) Active() bool { return j.on() && j.o.AI.Ready() }
+
+// Records gives the kept status of each item.
+func (j *Status) Records() []Record {
+	bodies, err := j.o.Out.Bodies(statusKind)
+	if err != nil {
+		j.o.Log.Warn("ai: status: read", "err", err)
+	}
+	var out []Record
+	for _, b := range bodies {
+		var r Record
+		if json.Unmarshal(b, &r) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // decisions gives the answers and reviews of a person after the last turn of the item, oldest first.

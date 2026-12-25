@@ -64,6 +64,8 @@ func NewDesk(o DeskOptions) *Desk {
 func (d *Desk) Actions() []action.Spec {
 	account := []action.Arg{{Name: "account", Type: action.String, Required: true, Help: "<provider>:<id> or <id>."}}
 	return []action.Spec{
+		{ID: "vendor.catalog", Title: "Vendors that OverSire has", Kind: action.Read, Command: "vendor ls", Run: d.catalog,
+			Help: "Lists each vendor that OverSire has, with its layer and the fields of an account."},
 		{ID: "vendorAccount.list", Title: "List the vendor accounts", Kind: action.Read, Command: "vendor account ls",
 			Help: "Lists the vendor accounts of the home machine with the state of each one. No token.", Run: d.list},
 		{ID: "vendorAccount.check", Title: "Check a vendor account", Kind: action.Read, Command: "vendor account check", Args: account,
@@ -82,6 +84,25 @@ func (d *Desk) Actions() []action.Spec {
 			HumanOnly: true, HostOnly: true, Run: d.remove,
 			Help: "Deletes a tracker account and its token from the home machine. A person only."},
 	}
+}
+
+// layers are the parts of the work that a vendor can give, in the order of the lists.
+var layers = []provider.Layer{provider.LayerTracker, provider.LayerCodeHost, provider.LayerCI}
+
+func (d *Desk) catalog(context.Context, action.Call) (action.Answer, error) {
+	out := wire.VendorCatalog{Vendors: []wire.VendorKind{}}
+	for _, layer := range layers {
+		for _, desc := range d.o.Providers.Descriptors(layer) {
+			kind := wire.VendorKind{Provider: desc.ID, Layer: string(layer), Name: desc.Name,
+				Fields: []wire.VendorField{}, Auth: append([]string{}, desc.Auth...)}
+			for _, f := range desc.Fields {
+				kind.Fields = append(kind.Fields, wire.VendorField{Key: f.Key, Label: f.Label, Kind: string(f.Kind),
+					Choices: f.Choices, Optional: f.Optional, Help: f.Help})
+			}
+			out.Vendors = append(out.Vendors, kind)
+		}
+	}
+	return action.Answer{Summary: fmt.Sprintf("OverSire has %d vendors.", len(out.Vendors)), Data: out}, nil
 }
 
 // Provider gives the adapter of a saved account. It is the same instance until the values or the token change.

@@ -1,0 +1,4 @@
+ok  	github.com/oversire/cli/wire	0.153s
+ok  	github.com/oversire/cli/web	0.031s
+ok  	github.com/oversire/cli/shellcmd	(cached)
+ok  	github.com/oversire/cli/ci	11.862s

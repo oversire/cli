@@ -1,10 +1,16 @@
 package review
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
 )
 
@@ -14,13 +20,22 @@ const maxBody = 1 << 20
 // The agent calls (reply, ready, plan) are only on loopback. A daemon of the group only reads, but the daemon of home
 // sends the state of the pull requests, and its autopilot approves and merges.
 // A merge with a caller is an agent call: only loopback sends it.
+// A request with ?machine=<member> goes to that member (remote.go).
 type Routes struct {
 	engine *Engine
-	home   func() string
+	d      RouteDeps
 }
 
-// NewRoutes gives the routes of the engine. home gives the home machine of the group.
-func NewRoutes(e *Engine, home func() string) *Routes { return &Routes{engine: e, home: home} }
+// RouteDeps are the parts of the routes that the engine does not have.
+type RouteDeps struct {
+	Machines Machines
+	Acts     *action.Book // item.comment and item.setStatus, on the home
+	Settings func() settings.Settings
+	Arbor    func() *wire.ArborInfo // the Arbor hub of this machine, or nil
+}
+
+// NewRoutes gives the routes of the engine.
+func NewRoutes(e *Engine, d RouteDeps) *Routes { return &Routes{engine: e, d: d} }
 
 func (rt *Routes) Routes() []server.Route {
 	member := func(p string, h http.HandlerFunc) server.Route {
@@ -29,25 +44,24 @@ func (rt *Routes) Routes() []server.Route {
 	local := func(p string, h http.HandlerFunc) server.Route {
 		return server.Route{Pattern: p, Access: server.LoopbackOnly, Handle: h}
 	}
-	app := func(h http.HandlerFunc) http.HandlerFunc {
-		return server.RefuseDaemon("Only an app changes a review.", h)
-	}
 	orHome := func(h http.HandlerFunc) http.HandlerFunc {
 		return server.RefuseDaemonUnlessHome(rt.home, "Only an app or the home changes a review.", h)
 	}
+	on := rt.onMachine
 	return []server.Route{
 		member("GET /v1/reviews", rt.list),
 		local("POST /v1/reviews/backfill", rt.backfill),
-		member("GET /v1/reviews/{key}", rt.get),
-		member("GET /v1/reviews/{key}/diff", rt.diff),
-		member("POST /v1/reviews/{key}/comments", app(rt.addComment)),
-		member("PATCH /v1/reviews/{key}/comments/{id}", app(rt.editComment)),
-		member("DELETE /v1/reviews/{key}/comments/{id}", app(rt.deleteComment)),
-		member("PUT /v1/reviews/{key}/viewed", app(rt.viewed)),
+		member("GET /v1/reviews/{key}", on(rt.get)),
+		member("GET /v1/reviews/{key}/diff", on(rt.diff)),
+		member("GET /v1/reviews/{key}/links", on(rt.links)),
+		member("POST /v1/reviews/{key}/comments", orHome(on(rt.addComment))),
+		member("PATCH /v1/reviews/{key}/comments/{id}", orHome(on(rt.editComment))),
+		member("DELETE /v1/reviews/{key}/comments/{id}", orHome(on(rt.deleteComment))),
+		member("PUT /v1/reviews/{key}/viewed", orHome(on(rt.viewed))),
 		member("POST /v1/reviews/{key}/submit", orHome(rt.submit)),
-		member("DELETE /v1/reviews/{key}/approval", app(rt.unapprove)),
+		member("DELETE /v1/reviews/{key}/approval", orHome(on(rt.unapprove))),
 		member("POST /v1/reviews/{key}/merge", orHome(rt.merge)),
-		member("POST /v1/reviews/{key}/fix", app(rt.fix)),
+		member("POST /v1/reviews/{key}/fix", orHome(on(rt.fix))),
 		member("PUT /v1/reviews/{key}/prs", orHome(rt.updatePR)),
 		local("POST /v1/reviews/{key}/comments/{id}/reply", rt.reply),
 		local("POST /v1/reviews/{key}/ready", rt.ready),
@@ -60,11 +74,22 @@ func pathKey(r *http.Request) string { return strings.ToUpper(r.PathValue("key")
 func queryKind(r *http.Request) wire.ReviewKind { return wire.ReviewKind(r.URL.Query().Get("kind")) }
 
 func (rt *Routes) list(w http.ResponseWriter, r *http.Request) {
-	page, err := rt.engine.List(r.Context(), queryKind(r), foldOf(r.URL.Query()))
-	if err == nil && r.URL.Query().Get("merged") == "1" && queryKind(r) != wire.ReviewPlan {
-		page.Reviews = append(page.Reviews, rt.engine.Merged(r.Context())...)
+	q := r.URL.Query()
+	if q.Get("all") == "1" {
+		rt.listAll(w, r)
+		return
 	}
+	page, err := rt.listHere(r.Context(), queryKind(r), foldOf(q), q.Get("merged") == "1")
 	reply(w, http.StatusOK, page, err)
+}
+
+// listHere lists the reviews of this machine, and with merged also the merged code reviews.
+func (rt *Routes) listHere(ctx context.Context, kind wire.ReviewKind, f Fold, merged bool) (wire.ReviewsPage, error) {
+	page, err := rt.engine.List(ctx, kind, f)
+	if err == nil && merged && kind != wire.ReviewPlan {
+		page.Reviews = append(page.Reviews, rt.engine.Merged(ctx)...)
+	}
+	return page, err
 }
 
 func (rt *Routes) backfill(w http.ResponseWriter, r *http.Request) {
@@ -131,8 +156,25 @@ func (rt *Routes) submit(w http.ResponseWriter, r *http.Request) {
 	if !server.Decode(w, r, maxBody, "The body is not valid JSON: ", &s) {
 		return
 	}
-	round, err := rt.engine.Submit(r.Context(), pathKey(r), s)
-	reply(w, http.StatusOK, round, err)
+	// This daemon does the writes: the daemon that has the review must not do them too.
+	write := s.WriteTracker
+	s.WriteTracker = false
+	key := pathKey(r)
+	round, ok := call(rt, w, r, remoteLimit, s, func() (wire.ReviewRound, error) { return rt.engine.Submit(r.Context(), key, s) })
+	if !ok {
+		return
+	}
+	if rt.member(r) != "" {
+		rt.changed(r, wire.EventReviewChanged, s.Kind)
+	}
+	if write {
+		if d, err := rt.detail(r, key, s.Kind, url.Values{}); err != nil {
+			round.TrackerError = err.Error()
+		} else {
+			round.TrackerError = rt.write(r, SubmitWrites(d, round, s.PostToTracker, d.Summary.Machine))
+		}
+	}
+	server.WriteJSON(w, http.StatusOK, round)
 }
 
 func (rt *Routes) unapprove(w http.ResponseWriter, r *http.Request) {
@@ -148,8 +190,66 @@ func (rt *Routes) merge(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusForbidden, "Only an agent on this machine names its session.")
 		return
 	}
-	res, err := rt.engine.Merge(r.Context(), pathKey(r), m)
-	reply(w, http.StatusOK, res, err)
+	done, key := m.SetDone, pathKey(r)
+	m.SetDone = false
+	var before wire.ReviewDetail // the bases and the parts, which the merge changes
+	var beforeErr error
+	if done {
+		before, beforeErr = rt.detail(r, key, wire.ReviewCode, url.Values{"fold": {"1"}})
+	}
+	res, ok := call(rt, w, r, mergeLimit, m, func() (wire.MergeResult, error) { return rt.engine.Merge(r.Context(), key, m) })
+	if !ok {
+		return
+	}
+	if rt.member(r) != "" {
+		event := wire.EventReviewChanged
+		if res.Merged {
+			event = wire.EventReviewMerged
+		} else if slices.ContainsFunc(res.Repos, func(m wire.RepoMerge) bool { return m.Result == wire.MergeStopped }) {
+			event = wire.EventReviewConflict
+		}
+		rt.changed(r, event, wire.ReviewCode)
+	}
+	if done && res.Merged {
+		if beforeErr != nil {
+			res.TrackerError = beforeErr.Error()
+		} else {
+			res.TrackerError = rt.write(r, MergeWrites(before, res, m.Items, before.Summary.Machine))
+		}
+	}
+	server.WriteJSON(w, http.StatusOK, res)
+}
+
+// detail reads the review of key on the machine that r names. q can hold fold=1.
+func (rt *Routes) detail(r *http.Request, key string, kind wire.ReviewKind, q url.Values) (d wire.ReviewDetail, err error) {
+	machine := rt.member(r)
+	if machine == "" {
+		return rt.engine.Get(r.Context(), key, kind, foldOf(q))
+	}
+	if kind != "" {
+		q.Set("kind", string(kind))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), remoteLimit)
+	defer cancel()
+	err = rt.d.Machines.Call(ctx, machine, http.MethodGet, "/v1/reviews/"+url.PathEscape(key)+"?"+q.Encode(), nil, &d)
+	return d, err
+}
+
+// write runs the tracker writes on this machine. Only the home has the actions. It gives the failures as one text.
+func (rt *Routes) write(r *http.Request, writes []Write) string {
+	if home := rt.home(); home != "" && home != rt.d.Machines.Self().Machine {
+		return "Only the home writes to the tracker. The home is " + home + "."
+	}
+	who := server.WhoCalls(r, rt.engine.d.Machine)
+	ctx := context.WithoutCancel(r.Context()) // a closed page does not stop the writes
+	return Apply(writes, func(w Write) error {
+		args, err := json.Marshal(w.Args)
+		if err != nil {
+			return err
+		}
+		_, err = rt.d.Acts.Run(ctx, w.Action, action.Call{Who: who, Door: action.DoorCLI, Args: args})
+		return err
+	})
 }
 
 func (rt *Routes) updatePR(w http.ResponseWriter, r *http.Request) {

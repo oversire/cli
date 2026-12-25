@@ -20,9 +20,8 @@ func (g *Groom) Actions() []action.Spec {
 	lines := arg("lines", action.Objects, "The lines to write: [GroomProposal].")
 	lines.Required = true
 	return []action.Spec{
-		{ID: "groom.apply", Title: "Apply Groom", Kind: action.Change, Run: g.apply,
-			AppOnly: "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
-			Help:    "Writes the lines of a Groom review to the tracker, one item at a time. Returns {outcome, undoable}.",
+		{ID: "groom.apply", Title: "Apply Groom", Kind: action.Change, Command: "groom apply", HumanOnly: true, Run: g.apply,
+			Help: "Writes the lines of a Groom review to the tracker, one item at a time. Returns {outcome, undoable}.",
 			Args: []action.Arg{project(true), lines,
 				arg("intake", action.Object, "The intake item of each intake key: {KEY: IntakeItem}."),
 				arg("begin", action.Bool, "True starts a new journal for Undo when the review is another one. False adds to the last one. Default true."),

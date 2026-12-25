@@ -1,0 +1,8 @@
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/home/oversire/.local/share/oversire/verify/target/slots/oversire/cli/1/web[39m
+ [32m✓[39m src/ui/strip.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m src/shell/keys.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/ui/roving.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/shell/router.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m test/contract.test.ts [2m([22m[2m1035 tests[22m[2m)[22m[32m 178[2mms[22m[39m
+[2m Test Files [22m [1m[32m13 passed[39m[22m[90m (13)[39m
+[2m      Tests [22m [1m[32m233 passed[39m[22m[90m (233)[39m

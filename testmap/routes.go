@@ -35,6 +35,8 @@ type Routes struct {
 	notify func(any)
 	self   func() wire.GroupMember
 	clock  func() time.Time
+	// AI runs an AI task (ai.Client.Run). nil answers 501.
+	AI func(context.Context, wire.AITask) (wire.AIResult, error)
 	// Explain gives the selection of a command with no run (verify.Broker.Explain). nil answers 501.
 	Explain func(ctx context.Context, dir string, argv []string) (wire.VerifySelection, error)
 	// SettingsSet runs after each PUT of the Verify settings through this daemon, also when home writes them (verify.HookInstaller.Poke).
@@ -58,6 +60,7 @@ func (rt *Routes) Routes() []server.Route {
 		{Pattern: "GET /v1/test-maps/revision", Access: server.Member, Handle: home(rt.revision)},
 		{Pattern: "POST /v1/test-maps/restore", Access: server.Member, Handle: home(rt.restore)},
 		{Pattern: "POST /v1/test-maps/proposal", Access: server.Member, Handle: home(rt.propose)},
+		{Pattern: "POST /v1/test-maps/ask", Access: server.Member, Handle: home(rt.ask)},
 		{Pattern: "POST /v1/test-maps/decide", Access: server.Member, Handle: home(rt.decide)},
 		{Pattern: "PUT /v1/test-maps/graph", Access: server.Member, Handle: home(rt.graph)},
 		{Pattern: "PUT /v1/test-maps/unmapped", Access: server.Member, Handle: home(rt.unmapped)},
@@ -108,7 +111,7 @@ func (rt *Routes) human(r *http.Request, project string) Actor {
 	if c.Loopback || m == "" {
 		m = rt.self().Machine
 	}
-	via := c.CLIVia()
+	via := c.Via()
 	if via == "" {
 		via = "app@" + m
 	}
@@ -315,6 +318,11 @@ func (rt *Routes) propose(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, `The mode of a proposal is "draft" or "check".`)
 		return
 	}
+	rt.keep(w, r, repo, p)
+}
+
+// keep saves a proposal of the AI and answers with the map.
+func (rt *Routes) keep(w http.ResponseWriter, r *http.Request, repo string, p wire.TestMapProposal) {
 	old, existed, err := rt.book.Map(repo)
 	if err != nil {
 		fail(w, err)

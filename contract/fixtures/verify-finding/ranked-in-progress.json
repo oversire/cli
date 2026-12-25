@@ -36,5 +36,6 @@
     "Run Verify."
   ],
   "aiAt": "2026-12-07T09:05:00Z",
-  "aiModel": "claude-opus-5-5"
+  "aiModel": "claude-opus-5-5",
+  "prompt": "Add `timeout-minutes` to each job of .github/workflows/release.yml in trebi-ai/trebi-ui."
 }

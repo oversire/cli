@@ -2,7 +2,10 @@ package work_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
 )
 
 // noHealth is a tracker with epics and no epic health.
@@ -241,7 +245,59 @@ func TestProjectWrites(t *testing.T) {
 			{id: "project.addLabel", args: `{"project":"FAKE","name":" ui "}`, summary: "Label ui is in FAKE."},
 			{id: "item.setLabels", args: `{"key":"FAKE-3","labels":["ui"]}`, summary: "FAKE-3 labels: ui."},
 		}, rows: []string{"project.settings_changed  " + user + ": Settings of FAKE changed: labels"}, log: []string{"mark i3 - human", "read"}},
+		{name: "facts", setup: func(r *rig) {
+			ref, _ := json.Marshal(r.project().Ref)
+			err := memory(r).Put("fact-1", map[string]any{"id": "fact-1", "scope": "project", "text": "Tests use fakes.", "source": "user",
+				"updatedAt": "2026-10-01T08:00:00Z", "scopeRef": wire.SubjectRef{Kind: "project", Ref: ref}})
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			note(r, "other", "A record with no project.")
+		}, calls: []actionCall{
+			{id: "project.memory", args: `{"project":"fake"}`, summary: "Facts of FAKE: 1."},
+			{id: "project.setMemory", args: `{"project":"FAKE","text":" \n "}`, status: no, summary: "Give a text."},
+			{id: "project.setMemory", args: `{"project":"FAKE","text":"` + long + `"}`, status: bad,
+				summary: "A fact has at most 500 characters. This one has 501."},
+			{id: "project.setMemory", args: `{"project":"FAKE","id":"other","text":"A"}`, status: no, summary: "FAKE has no fact other."},
+			{id: "project.removeMemory", args: `{"project":"FAKE","id":"other"}`, status: no, summary: "FAKE has no fact other."},
+			{id: "project.setMemory", args: `{"project":"FAKE","id":"fact-1","text":" Tests use real code. "}`, agent: agent,
+				summary: "The fact of FAKE is saved."},
+			{id: "project.setMemory", args: `{"project":"FAKE","text":"Small."}`, summary: "The fact of FAKE is saved."},
+			{id: "project.removeMemory", args: `{"project":"FAKE","id":"fact-1"}`, summary: "The fact of FAKE is deleted."},
+		}, rows: []string{"project.settings_changed  " + agent + ": Settings of FAKE changed: memory",
+			"project.settings_changed  " + user + ": Settings of FAKE changed: memory",
+			"project.settings_changed  " + user + ": Settings of FAKE changed: memory"},
+			check: func(t *testing.T, r *rig) {
+				res, err := r.run(t.Context(), "project.memory", `{"project":"FAKE"}`, "")
+				var m wire.ProjectMemory
+				if err != nil || json.Unmarshal(res.Data, &m) != nil || len(m.Facts) != 1 {
+					t.Fatalf("%s %v", res.Data, err)
+				}
+				if f := m.Facts[0]; !strings.HasPrefix(f.ID, "fact-") || f.Text != "Small." || f.Source != "user" || f.UpdatedAt.IsZero() {
+					t.Errorf("%+v", f)
+				}
+			}},
+		{name: "tracker settings", calls: []actionCall{
+			{id: "project.trackerSettings", args: `{"project":"NOPE"}`, status: no, summary: "OverSire has no loaded project NOPE."},
+			{id: "project.trackerSettings", args: `{"project":"fake"}`, summary: "The settings of FAKE in Fake."},
+		}, rows: []string{}, check: func(t *testing.T, r *rig) {
+			res, err := r.run(t.Context(), "project.trackerSettings", `{"project":"FAKE"}`, "")
+			var got work.TrackerSettings
+			var fixture, again any
+			raw, ferr := os.ReadFile("../contract/fixtures/project-tracker-settings/plane.json")
+			if ferr != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(raw, &fixture) != nil {
+				t.Fatal(ferr)
+			}
+			if raw, ferr = json.Marshal(got); ferr != nil || json.Unmarshal(raw, &again) != nil || !reflect.DeepEqual(fixture, again) {
+				t.Errorf("the fixture and the Go type differ: %s", raw)
+			}
+			got = work.TrackerSettings{}
+			if err != nil || json.Unmarshal(res.Data, &got) != nil || got.Project != "FAKE" || got.Name == "" || len(got.Editable) == 0 {
+				t.Fatalf("%s %v", res.Data, err)
+			}
+		}},
 		{name: "no capability", wrap: asBare, calls: []actionCall{
+			{id: "project.trackerSettings", args: `{"project":"FAKE"}`, status: no, summary: "Fake has no project settings."},
 			{id: "project.updateSettings", args: `{"project":"FAKE","patch":{"name":"N"}}`, status: no, summary: "Fake has no project settings editing."},
 			{id: "project.addLabel", args: `{"project":"FAKE","name":"ui"}`, status: no, summary: "Fake has no labels."},
 		}, rows: []string{}, log: []string{}},

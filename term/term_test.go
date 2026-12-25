@@ -162,9 +162,11 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func noHold(server.Caller, *websocket.Conn) func() { return func() {} }
+
 func newServer(t *testing.T, open Opener, now func() time.Time) *httptest.Server {
 	t.Helper()
-	api := NewAPI(book{"s-1": {ID: "s-1", Runtime: "orca"}}, open, now)
+	api := NewAPI(book{"s-1": {ID: "s-1", Runtime: "orca"}}, open, noHold, now)
 	mux := http.NewServeMux()
 	for _, r := range api.Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
@@ -258,7 +260,13 @@ func (c *client) read(d time.Duration) (frame, error) {
 	case f := <-c.frames:
 		return f, nil
 	case err := <-c.err:
-		return frame{}, err
+		select {
+		case f := <-c.frames: // pump queues each frame before the error
+			c.err <- err
+			return f, nil
+		default:
+			return frame{}, err
+		}
 	case <-time.After(d):
 		return frame{}, errors.New("no frame")
 	}
@@ -505,7 +513,7 @@ func TestTurnFrames(t *testing.T) {
 
 func TestRouteIsMember(t *testing.T) {
 	// The server checks the access: loopback with no token, the tailnet with the group credential.
-	r := NewAPI(book{}, fakeOpener{}, time.Now).Routes()
+	r := NewAPI(book{}, fakeOpener{}, noHold, time.Now).Routes()
 	if len(r) != 2 || r[0].Pattern != "GET /v1/sessions/{id}/stream" || r[1].Pattern != "GET /v1/sessions/{id}/turns" {
 		t.Fatalf("%+v", r)
 	}
@@ -630,4 +638,241 @@ func TestTurnsRouteRefusals(t *testing.T) {
 			t.Fatalf("%s: %d", q, code)
 		}
 	}
+}
+
+// A paired browser uses the stream. A browser that can only read and answer writes nothing into the session.
+func TestStreamReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		access   wire.WebAccess
+		view     wire.StreamView
+		writable bool
+	}{
+		{wire.WebAnswer, wire.ViewTerminal, false},
+		{wire.WebAnswer, wire.ViewChat, false},
+		{"", wire.ViewTerminal, false}, // no level is the lowest level
+		{wire.WebFull, wire.ViewTerminal, true},
+		{wire.WebFull, wire.ViewChat, true},
+	} {
+		t.Run(string(tc.access)+"/"+string(tc.view), func(t *testing.T) {
+			src := newFakeSource(Caps{Source: wire.SourceStream, Writable: true, Resizable: true})
+			chat := &fakeTurns{live: make(chan wire.SessionTurn)}
+			held := make(chan server.Caller, 1)
+			api := NewAPI(book{"s-1": {ID: "s-1"}}, fakeOpener{terminal: func() Source { return src }, chat: chat},
+				func(c server.Caller, _ *websocket.Conn) func() { held <- c; return func() {} }, time.Now)
+			mux := http.NewServeMux()
+			for _, r := range api.Routes() {
+				mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+					c := server.Caller{DeviceID: "W1", Kind: string(wire.DeviceWeb), Access: tc.access}
+					r.Handle(w, req.WithContext(server.WithCaller(req.Context(), c)))
+				})
+			}
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/v1/sessions/s-1/stream",
+				&websocket.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.CloseNow() })
+			c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
+			go c.pump()
+			c.json(wire.StreamAttach{View: tc.view, Cols: 100, Rows: 30})
+
+			at, ok := c.next().msg.(wire.StreamAttached)
+			if !ok || at.Writable != tc.writable || at.Resizable != (tc.writable && tc.view == wire.ViewTerminal) {
+				t.Fatalf("attached %+v", at)
+			}
+			if got := <-held; got.DeviceID != "W1" {
+				t.Fatal("the socket is not held", got)
+			}
+			c.input("rm")
+			writes := []wire.Message{wire.StreamSend{Text: "send"}, wire.StreamInterrupt{}}
+			if tc.view == wire.ViewTerminal {
+				writes = append(writes, wire.StreamControl{Cols: 10, Rows: 10})
+			}
+			// The daemon takes the frames in order. The last frame is one that no view takes.
+			for _, m := range append(writes, wire.StreamAttach{View: tc.view}) {
+				c.json(m)
+			}
+			errs := 0
+			c.until(func(f frame) bool {
+				e, ok := f.msg.(wire.StreamError)
+				if ok {
+					errs++
+				}
+				// A read only browser gets one error for each frame. A full browser gets one for the last frame.
+				return ok && (tc.writable && e.Code == "badFrame" || !tc.writable && errs == len(writes)+2)
+			})
+			_, typed, controls := src.state()
+			chat.mu.Lock()
+			defer chat.mu.Unlock()
+			did := len(typed) + len(controls) + len(chat.sent) + chat.stops
+			switch {
+			case !tc.writable && did != 0:
+				t.Fatal("a read only browser wrote", typed, controls, chat.sent, chat.stops)
+			case tc.writable && did == 0:
+				t.Fatal("a full browser wrote nothing")
+			}
+		})
+	}
+}
+
+type members map[string]string // the address of each other machine
+
+func (members) Self() wire.GroupMember { return wire.GroupMember{Machine: "home"} }
+
+func (m members) MemberEndpoint(machine string) (string, string, bool) {
+	base, ok := m[machine]
+	return base, "tok", ok
+}
+
+// OVERSIRE-1312: the home passes the stream of a session of another machine to its viewer, with the rights of
+// the viewer.
+func TestStreamRelay(t *testing.T) {
+	// relay gives a home with one member and a viewer of the session of the member. held gets the viewer socket.
+	relay := func(t *testing.T, src *fakeSource, access wire.WebAccess, agent string) (*client, chan *websocket.Conn) {
+		t.Helper()
+		member := newServer(t, fakeOpener{terminal: func() Source { return src }}, time.Now)
+		held := make(chan *websocket.Conn, 1)
+		api := NewAPI(book{}, fakeOpener{}, noHold, time.Now)
+		api.Relay = NewRelay(members{"mini": member.URL}, func(_ server.Caller, conn *websocket.Conn) func() {
+			held <- conn
+			return func() {}
+		})
+		mux := http.NewServeMux()
+		for _, r := range api.Routes() {
+			mux.HandleFunc(r.Pattern, func(w http.ResponseWriter, req *http.Request) {
+				c := server.Caller{Loopback: true}
+				if access != "" {
+					c = server.Caller{Kind: string(wire.DeviceWeb), Access: access}
+				}
+				r.Handle(w, req.WithContext(server.WithCaller(req.Context(), c)))
+			})
+		}
+		home := httptest.NewServer(mux)
+		t.Cleanup(home.Close)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		header := http.Header{}
+		if agent != "" {
+			header.Set(server.AgentHeader, agent)
+		}
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(home.URL, "http")+"/v1/sessions/s-1/stream?machine=mini",
+			&websocket.DialOptions{HTTPHeader: header})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.SetReadLimit(4 << 20)
+		t.Cleanup(func() { conn.CloseNow() })
+		c := &client{t: t, conn: conn, frames: make(chan frame, 1024), err: make(chan error, 1)}
+		go c.pump()
+		c.json(wire.StreamAttach{View: wire.ViewTerminal, Cols: 100, Rows: 30})
+		return c, held
+	}
+	caps := Caps{Source: wire.SourceStream, Writable: true, Resizable: true}
+
+	for _, tc := range []struct {
+		name     string
+		access   wire.WebAccess // of a browser; empty: loopback
+		agent    string
+		writable bool
+	}{
+		{"full access", wire.WebFull, "", true},
+		{"read and answer", wire.WebAnswer, "", false},
+		{"an agent", "", "claude", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := newFakeSource(caps)
+			c, _ := relay(t, src, tc.access, tc.agent)
+			if at, ok := c.next().msg.(wire.StreamAttached); !ok || at.Writable != tc.writable || at.Resizable != tc.writable {
+				t.Fatalf("attached %+v", at)
+			}
+			c.until(isLease(wire.HolderNone))
+			c.input("ls")
+			c.json(wire.StreamSend{Text: "go"})
+			c.json(wire.StreamControl{Cols: 10, Rows: 10})
+			if tc.writable {
+				c.until(isLease(wire.HolderYou))
+				if _, typed, controls := src.state(); !slices.Equal(typed, []string{"ls", "go"}) || len(controls) != 1 {
+					t.Fatal("writes", typed, controls)
+				}
+			} else {
+				for range 3 {
+					if e, ok := c.next().msg.(wire.StreamError); !ok || e.Code != "notWritable" {
+						t.Fatalf("error %+v", e)
+					}
+				}
+			}
+			// The ack reaches the member: it sends no more than its credit without one.
+			block := strings.Repeat("x", 64<<10)
+			for range 10 {
+				src.out <- Chunk{Output: []byte(block)}
+			}
+			var last uint64
+			for range 8 {
+				last = c.next().seq
+			}
+			if _, err := c.read(300 * time.Millisecond); err == nil {
+				t.Fatal("the member sent over the credit")
+			}
+			c.json(wire.StreamAck{Seq: last})
+			src.out <- Chunk{Ended: "exited"}
+			c.until(func(f frame) bool { _, ok := f.msg.(wire.StreamEnded); return ok })
+			if _, err := c.read(5 * time.Second); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+				t.Fatal("the close of the member did not pass", err)
+			}
+			if _, typed, controls := src.state(); !tc.writable && len(typed)+len(controls) != 0 {
+				t.Fatal("a viewer with no write rights wrote", typed, controls)
+			}
+		})
+	}
+
+	t.Run("a removed browser", func(t *testing.T) {
+		src := newFakeSource(caps)
+		c, held := relay(t, src, wire.WebFull, "")
+		c.until(isLease(wire.HolderNone))
+		c.json(wire.StreamControl{Cols: 10, Rows: 10})
+		c.until(isLease(wire.HolderYou))
+		go (<-held).Close(server.CloseRevoked, "revoked")
+		if _, err := c.read(5 * time.Second); websocket.CloseStatus(err) != server.CloseRevoked {
+			t.Fatal(err)
+		}
+		// The socket of the member closes too: the member gives the size back.
+		waitFor(t, func() bool { _, _, controls := src.state(); return len(controls) == 2 && controls[1] == nil })
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		member := newServer(t, fakeOpener{}, time.Now)
+		gone := httptest.NewServer(http.NotFoundHandler())
+		gone.Close()
+		old := httptest.NewServer(http.NotFoundHandler())
+		t.Cleanup(old.Close)
+		api := NewAPI(book{}, fakeOpener{}, noHold, time.Now)
+		api.Relay = NewRelay(members{"mini": member.URL, "off": gone.URL, "old": old.URL}, noHold)
+		mux := http.NewServeMux()
+		for _, r := range api.Routes() {
+			mux.HandleFunc(r.Pattern, r.Handle)
+		}
+		home := httptest.NewServer(mux)
+		t.Cleanup(home.Close)
+		for path, want := range map[string]string{
+			"/v1/sessions/s-1/stream?machine=nas":   "404 No machine nas in the group.",
+			"/v1/sessions/s-1/stream?machine=off":   "502 off does not answer.",
+			"/v1/sessions/s-1/stream?machine=old":   "409 Update oversire on old.",
+			"/v1/sessions/nope/stream?machine=mini": "404 no session",
+		} {
+			res, err := http.Get(home.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct{ Error string }
+			_ = json.NewDecoder(res.Body).Decode(&body)
+			res.Body.Close()
+			if got := fmt.Sprintf("%d %s", res.StatusCode, body.Error); got != want {
+				t.Errorf("%s: %q", path, got)
+			}
+		}
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,6 +49,15 @@ func (a *ProjectActions) Actions() []action.Spec {
 	}
 	str := func(name, help string) action.Arg { return action.Arg{Name: name, Type: action.String, Help: help} }
 	return []action.Spec{
+		{ID: "project.setLook", Title: "Set the look of a project", Kind: action.Change, Command: "project look",
+			Help: "Changes how a project shows: the source of its icon, the color of its letter, and if it is hidden or muted. " +
+				"A missing arg stays as it is. Returns the changed fields.",
+			Args: []action.Arg{project,
+				str("icon", "auto, upload, tracker, letter, repo:owner/name or org:name."),
+				str("color", "#RRGGBB, or none."),
+				{Name: "hidden", Type: action.Bool, Help: "True: the sidebar does not show the project."},
+				{Name: "muted", Type: action.Bool, Help: "True: the project sends no notice."}},
+			Run: a.setLook},
 		{ID: "project.artifacts", Title: "Artifact target", Kind: action.Read, Command: "project artifacts", Args: []action.Arg{project},
 			Help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
 			Run:  a.artifacts},
@@ -713,4 +723,89 @@ func (a *ProjectActions) setArtifacts(ctx context.Context, c action.Call) (actio
 		answer.Summary += " Run oversire artifact move --project " + p.Identifier + " --to " + target + " to move the old ones."
 	}
 	return answer, nil
+}
+
+var colorRE = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+// iconChoice gives the stored form of an icon choice: empty is auto.
+func iconChoice(v string) (string, bool) {
+	switch kind, value, _ := strings.Cut(v, ":"); {
+	case v == "auto":
+		return "", true
+	case v == "upload" || v == "tracker" || v == "letter":
+		return v, true
+	case kind == "repo" || kind == "org":
+		g, ok := NormalLink(value)
+		return kind + ":" + g, ok && strings.Contains(g, "/") == (kind == "repo")
+	}
+	return "", false
+}
+
+func (a *ProjectActions) setLook(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string  `json:"project"`
+		Icon    *string `json:"icon"`
+		Color   *string `json:"color"`
+		Hidden  *bool   `json:"hidden"`
+		Muted   *bool   `json:"muted"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	p, err := a.Named(in.Project)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	values := map[string]any{} // nil removes the key
+	if in.Icon != nil {
+		icon, ok := iconChoice(*in.Icon)
+		if !ok {
+			return action.Answer{}, action.NotAllowed("The icon is auto, upload, tracker, letter, repo:owner/name or org:name.")
+		}
+		values["icon"] = nil
+		if icon != "" {
+			values["icon"] = icon
+		}
+	}
+	if in.Color != nil {
+		switch v := *in.Color; {
+		case v == "" || v == "none":
+			values["color"] = nil
+		case colorRE.MatchString(v):
+			values["color"] = v
+		default:
+			return action.Answer{}, action.NotAllowed("The color is #RRGGBB or none.")
+		}
+	}
+	for key, v := range map[string]*bool{"hidden": in.Hidden, "muted": in.Muted} {
+		if v == nil {
+			continue
+		}
+		values[key] = nil
+		if *v {
+			values[key] = true
+		}
+	}
+	if len(values) == 0 {
+		return action.Answer{}, action.NotAllowed("Give a change.")
+	}
+	var fields []string
+	err = a.b.EditProject(ctx, c.Who, p.Identifier, func(project, _ map[string]any) ([]string, error) {
+		for _, key := range []string{"icon", "color", "hidden", "muted"} {
+			v, ok := values[key]
+			if !ok || v == project[key] {
+				continue
+			}
+			delete(project, key)
+			if v != nil {
+				project[key] = v
+			}
+			fields = append(fields, key)
+		}
+		return fields, nil
+	})
+	if err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "The look of " + p.Identifier + " is set.", Data: map[string]any{"project": p.Identifier, "fields": fields}}, nil
 }

@@ -1,0 +1,31 @@
+{
+  "id": "vr_3d4e5f6071829304",
+  "key": "4a0b2d8f6c3e59b71a2f0d8c4b6e3f5a7b9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e",
+  "repo": "oversire/cli",
+  "dir": "/Users/larco/.wt/run/cli",
+  "tool": "go test",
+  "full": true,
+  "machine": "top",
+  "requester": "mbp",
+  "state": "running",
+  "queuedAt": "2026-12-24T10:00:00Z",
+  "startedAt": "2026-12-24T10:00:01Z",
+  "spans": [
+    {
+      "name": "github.com/oversire/cli/ci",
+      "state": "passed",
+      "durationMs": 1230
+    },
+    {
+      "name": "github.com/oversire/cli/wire",
+      "state": "cached"
+    },
+    {
+      "name": "VerifyTests",
+      "state": "running",
+      "startedAt": "2026-12-24T10:00:05Z"
+    }
+  ],
+  "usualMs": 92000,
+  "fromDir": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1308/cli"
+}

@@ -259,6 +259,14 @@ github: gh is not installed. Install gh with Homebrew: ` + "`brew install gh`." 
 	if app.last(t).Action != "vendor.list" {
 		t.Fatal(app.last(t))
 	}
+	out.Reset()
+	answerWith(app, wire.AppCallOK, "1 vendor.", `{"vendors":[{"provider":"plane","layer":"tracker","name":"Plane","fields":[{"key":"workspace"},{"key":"token"}]}]}`)
+	if err := c.dispatch(context.Background(), []string{"vendor", "ls", "--available"}); err != nil {
+		t.Fatal(err)
+	}
+	if app.last(t).Action != "vendor.catalog" || !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "plane tracker Plane workspace token") {
+		t.Fatal(app.last(t).Action, out)
+	}
 }
 
 func TestVendorListOldHint(t *testing.T) {

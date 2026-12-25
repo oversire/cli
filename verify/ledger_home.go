@@ -99,6 +99,7 @@ func (l *Ledger) Claim(ctx context.Context, c wire.VerifyClaim, now time.Time) (
 		return wire.VerifyClaimAnswer{}, err
 	}
 	l.poke()
+	l.report(ctx, "", run)
 	// The read waits for the commit: the pool has one connection.
 	pl, err := l.Placement(ctx)
 	if err != nil {
@@ -119,8 +120,11 @@ func (l *Ledger) Merge(ctx context.Context, r wire.VerifyRun) error {
 		return err
 	}
 	defer tx.Rollback()
-	var old string
-	err = tx.QueryRowContext(ctx, `SELECT state FROM runs WHERE id = ?`, r.ID).Scan(&old)
+	changes := true
+	var old, was string
+	err = tx.QueryRowContext(ctx, `SELECT state, body FROM runs WHERE id = ?`, r.ID).Scan(&old, &was)
+	var had struct{ Machine, EnvFault string }
+	_ = json.Unmarshal([]byte(was), &had) // no row: the zero value
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		_, err = tx.ExecContext(ctx, `INSERT INTO runs (id, key, repo, state, queued, ended, body, synced, heartbeat, claimed) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -129,7 +133,10 @@ func (l *Ledger) Merge(ctx context.Context, r wire.VerifyRun) error {
 		return err
 	case wire.VerifyRunState(old).Done():
 		return nil
-	case rank(r.State) < rank(wire.VerifyRunState(old)):
+	case rank(r.State) < rank(wire.VerifyRunState(old)),
+		// The requester can send the start of a run after the target gave it back.
+		r.State == wire.VerifyRunning && had.EnvFault != "" && r.Machine == had.Machine:
+		changes = false
 		_, err = tx.ExecContext(ctx, `UPDATE runs SET heartbeat = ? WHERE id = ?`, l.beat(r), r.ID)
 	default:
 		_, err = tx.ExecContext(ctx, `UPDATE runs SET state = ?, ended = ?, body = ?, synced = 1, heartbeat = ? WHERE id = ?`,
@@ -142,6 +149,9 @@ func (l *Ledger) Merge(ctx context.Context, r wire.VerifyRun) error {
 		return err
 	}
 	l.poke()
+	if changes {
+		l.report(ctx, was, r)
+	}
 	return nil
 }
 
@@ -202,6 +212,7 @@ func (l *Ledger) Expire(ctx context.Context, now time.Time) (int, error) {
 			string(r.State), now.UnixMilli(), string(body), r.ID); err != nil {
 			return 0, err
 		}
+		l.report(ctx, b, r)
 	}
 	if len(bodies) > 0 {
 		l.poke()

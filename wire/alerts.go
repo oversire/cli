@@ -144,7 +144,7 @@ const (
 	DeviceRoleReporter = "reporter"
 )
 
-// CloudLoginResult is the data of the app action cloud.login (account.json). It holds no token. Role is empty for an old relay.
+// CloudLoginResult is the data of the action cloud.login (account.json). It holds no token. Role is empty for an old relay.
 type CloudLoginResult struct {
 	URL    string `json:"url"`
 	Device string `json:"device"`

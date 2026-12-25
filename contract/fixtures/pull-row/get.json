@@ -1,0 +1,19 @@
+{
+  "repo": "oversire/cli",
+  "number": 129,
+  "title": "Keep the log tail",
+  "state": "MERGED",
+  "url": "https://github.com/oversire/cli/pull/129",
+  "head": "tail",
+  "base": "main",
+  "draft": true,
+  "author": "flarco",
+  "mine": false,
+  "updatedAt": "2026-12-24T11:00:00Z",
+  "additions": 120,
+  "deletions": 8,
+  "body": "The text.",
+  "labels": [
+    "agent"
+  ]
+}

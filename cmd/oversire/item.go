@@ -24,9 +24,9 @@ import (
 )
 
 const itemUsage = `usage:
-  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--limit N]
+  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--created-since DATE] [--updated-since D] [--limit N]
   oversire item search <text> [--project P] [--limit N]
-  oversire item show <KEY> [--project P]
+  oversire item show <KEY> [--project P] [--full]
   oversire item history <KEY> [--limit N]
   oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
                        [--start DATE] [--due DATE] [--estimate E] [--worktree DIR|here] [--share-parent-group] [--make-group]
@@ -46,6 +46,9 @@ const itemUsage = `usage:
   oversire item link <KEY> <URL> [--title T]
   oversire item attach <KEY> <FILE> [--name N]
   oversire item context <KEY>
+  oversire item catch-up <KEY> [--recap]
+  oversire item confirm <KEY> ID
+  oversire item seen <KEY>
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
 ` + itemTimeLine + `
 ` + itemTimeTieLine + `
@@ -61,14 +64,16 @@ The status is an id, a name, or one of todo, progress, review, blocked, done. A 
 An area has at most 32 lower-case letters, digits or hyphens. An item has at most 6 areas.
 A DATE is YYYY-MM-DD. For --start, --due and --estimate, none removes the value. The estimate uses the units of the tracker, for example S, M, L or XL.
 --created-since lists only the loaded items. It leaves out an item with no creation time.
+--updated-since takes a DATE or an RFC 3339 time. --full implies --json and adds the parts of the item page.
+draft writes nothing to the tracker. image takes --intake INTAKE --project P for a picture of an intake item.
 --worktree sets the fixed worktree folder of the item: a path, a template with {key} (default .wt/{key}), or here for the
 working folder. --share-parent-group puts a sub-item in the group of its parent. --make-group makes the folder on this Mac.
 --body-file - reads the text from stdin. The text has at most 1 MB. A file has at most 10 MB.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
-The daemon runs the command, but item epic runs in the app on this Mac.
-Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
+The daemon runs the command.
+Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 const (
 	maxBodyBytes   = 1 << 20
@@ -94,6 +99,7 @@ type itemFlags struct {
 	title, bodyFile, status, priority, parent, epic string
 	group, label, text, name                        string
 	start, due, estimate, createdSince              string
+	updatedSince                                    string
 	labels                                          stringsFlag
 	limit                                           int
 	mine, force, me, none, remove                   bool
@@ -114,6 +120,7 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		fs.StringVar(&it.label, "label", "", "a label name")
 		fs.StringVar(&it.text, "text", "", "words in the key, title or body")
 		fs.StringVar(&it.createdSince, "created-since", "", "only loaded items made on this day or later, as YYYY-MM-DD")
+		fs.StringVar(&it.updatedSince, "updated-since", "", "the items that changed from this day or time on")
 		fs.IntVar(&it.limit, "limit", 0, "at most this many items")
 	case "search":
 		fs.IntVar(&it.limit, "limit", 0, "at most this many results")
@@ -216,7 +223,7 @@ func day(flagName, v string, allowNone bool) error {
 	return nil
 }
 
-// schedule puts the set date and estimate flags into the args of the app call.
+// schedule puts the set date and estimate flags into the args of the action.
 func (it *itemFlags) schedule(a map[string]any, allowNone bool) error {
 	for _, d := range []struct{ flag, arg, v string }{{"start", "startDate", it.start}, {"due", "dueDate", it.due}} {
 		if d.v == "" {
@@ -243,8 +250,14 @@ func (c *cli) item(ctx context.Context, args []string) error {
 		return c.itemShow(ctx, args[1:])
 	case "usage":
 		return c.itemTokens(ctx, args[1:])
+	case "catch-up", "confirm", "seen":
+		return c.itemPage(ctx, args[0], args[1:])
 	case "time":
 		return c.itemTime(ctx, args[1:])
+	case "draft":
+		return c.itemDraft(ctx, args[1:])
+	case "image":
+		return c.itemImage(ctx, args[1:])
 	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "context", "favorite", "read", "epic", "close-sub-items":
 		return c.itemSub(ctx, args[0], args[1:])
 	}
@@ -253,6 +266,7 @@ func (c *cli) item(ctx context.Context, args []string) error {
 
 func (c *cli) itemShow(ctx context.Context, args []string) error {
 	f := c.newAppFlags("item show")
+	full := f.fs.Bool("full", false, "all parts of the item page, as JSON")
 	pos, err := f.parse(args)
 	if err != nil {
 		return f.usage(itemUsage, err)
@@ -264,10 +278,14 @@ func (c *cli) itemShow(ctx context.Context, args []string) error {
 	if err != nil {
 		return f.usage(itemUsage, err)
 	}
-	if !*f.json {
-		return c.runApp(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
+	if !*f.json && !*full {
+		return c.runAction(ctx, f, "item.markdown", map[string]any{"key": key}, c.printMarkdown)
 	}
-	res, err := c.callApp(ctx, f, "item.get", map[string]any{"key": key})
+	a := map[string]any{"key": key}
+	if *full {
+		a["full"] = true
+	}
+	res, err := c.callAction(ctx, f, "item.get", a)
 	if err != nil {
 		return err
 	}
@@ -336,6 +354,9 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			}
 			a["createdSince"] = it.createdSince
 		}
+		if it.updatedSince != "" {
+			a["updatedSince"] = it.updatedSince
+		}
 		if it.limit > 0 {
 			a["limit"] = it.limit
 		}
@@ -396,14 +417,14 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			return bad(err)
 		}
 		if it.makeGroup {
-			res, err := c.callApp(ctx, f, action, a)
+			res, err := c.callAction(ctx, f, action, a)
 			if err != nil {
 				return err
 			}
 			if res.Status == wire.AppCallOK {
 				c.makeGroup(res.Data)
 			}
-			return c.showApp(f, res, show)
+			return c.showAction(f, res, show)
 		}
 	case "bind":
 		if err := want(1, 1); err != nil {
@@ -702,7 +723,7 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 			a["keys"] = keys
 		}
 	}
-	return c.runApp(ctx, f, action, a, show)
+	return c.runAction(ctx, f, action, a, show)
 }
 
 // readBody reads the text of --body-file: a file, or - for stdin.
@@ -781,7 +802,7 @@ func itemKey(arg, project string) (string, error) {
 func (c *cli) printMarkdown(data json.RawMessage) error {
 	var d struct{ Markdown, CommentsNote string }
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	fmt.Fprintf(c.out, "\n%s", d.Markdown)
 	if !strings.HasSuffix(d.Markdown, "\n") {
@@ -855,7 +876,7 @@ func (c *cli) printItems(data json.RawMessage) error {
 		Total int
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil
@@ -903,7 +924,7 @@ func (c *cli) printHistory(data json.RawMessage) error {
 		}
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	tw := tabwriter.NewWriter(c.out, 0, 2, 2, ' ', 0)
 	for _, e := range d.Entries {
@@ -918,7 +939,7 @@ func (c *cli) printSearch(data json.RawMessage) error {
 		Items []struct{ Key, Title, Status string }
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return fmt.Errorf("The app answer is not valid: %w", err)
+		return fmt.Errorf("The answer is not valid: %w", err)
 	}
 	if len(d.Items) == 0 {
 		return nil
@@ -934,9 +955,14 @@ func (c *cli) printSearch(data json.RawMessage) error {
 // itemHelp is the part of the main usage text for item.
 const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [--label L] [--text T] [--limit N]
                                                        list the loaded items
+  oversire item list --updated-since D                 list the items that changed from D, a day or an RFC 3339 time
   oversire item search <text> [--project P] [--limit N]  search the items of the trackers
   oversire item show <KEY> [--project P]               print an item and its comments as Markdown
+  oversire item show <KEY> --full --json               print all parts of the item page
   oversire item history <KEY> [--limit N]              show the history of an item
+  oversire item draft [--title T] [--body-file F|-] [--tidy] [--key KEY] [--project P]
+                                                       with AI, draft a title, fields and project, or tidy a description
+  oversire item image <KEY> ID --out FILE              save a picture of an item
   oversire item create --project P --title T [--body-file F|-] [--status S] [--priority X] [--parent KEY] [--label L]... [--epic E]
                                                        make an item and print its key
   oversire item bind <KEY> [--worktree DIR|here] [--share-parent-group]
@@ -957,6 +983,9 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item link <KEY> <URL> [--title T]           add a web link
   oversire item attach <KEY> <FILE> [--name N]         upload a file (at most 10 MB)
   oversire item context <KEY>                          show all that OverSire knows about the item
+  oversire item catch-up <KEY> [--recap]               show where the item stands; --recap adds AI text
+  oversire item confirm <KEY> ID                       confirm one agent choice of the recap
+  oversire item seen <KEY>                             set your last look at the item
   oversire item usage <KEY> [--tree] [--by phase|agent|model|session|day] [--since D] [--until D] [--cost] [--json]
                                                        show the tokens of an item by phase
 ` + itemTimeLine + `

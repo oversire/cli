@@ -1,0 +1,11 @@
+{
+  "state": "failed",
+  "badge": "cross",
+  "pulse": false,
+  "dot": true,
+  "problem": false,
+  "verifyWait": false,
+  "limit": "",
+  "shots": 0,
+  "label": "Run failed · 1 question"
+}

@@ -37,7 +37,11 @@ type Fixer struct {
 	mu sync.Mutex // one fix at a time: two calls make one item
 }
 
-func NewFixer(o FixOptions) *Fixer { return &Fixer{o: o} }
+func NewFixer(o FixOptions) *Fixer {
+	x := &Fixer{o: o}
+	o.Findings.prompts = x.copyPrompt
+	return x
+}
 
 // Actions gives the entry of the table that fixes a finding.
 func (x *Fixer) Actions() []action.Spec {
@@ -109,6 +113,15 @@ func (x *Fixer) fix(ctx context.Context, call action.Call) (action.Answer, error
 	return answer, failed
 }
 
+// copyPrompt is the text of "Copy prompt", with the review line of the only project that links the repo.
+func (x *Fixer) copyPrompt(ctx context.Context, who server.Who, f wire.VerifyFinding) string {
+	review := ""
+	if linked := x.o.Settings.Now().ProjectsOfRepo(f.Repo); len(linked) == 1 {
+		review = x.o.Review(ctx, who, linked[0])
+	}
+	return prompt(f, f.Item, review)
+}
+
 // create makes the item of the finding in the project arg, else in the only project that links the repo.
 func (x *Fixer) create(ctx context.Context, who server.Who, f wire.VerifyFinding, project string) (string, error) {
 	if project == "" {
@@ -154,7 +167,7 @@ func itemBody(f wire.VerifyFinding, review string) string {
 			fmt.Fprintf(&s, "%d. %s\n", i+1, step)
 		}
 	}
-	fmt.Fprintf(&s, "\n## Task\n\n%s\n", prompt(f, review))
+	fmt.Fprintf(&s, "\n## Task\n\n%s\n", prompt(f, "", review))
 	if review == "" {
 		review = "- Review: unknown."
 	}
@@ -163,7 +176,7 @@ func itemBody(f wire.VerifyFinding, review string) string {
 	return s.String()
 }
 
-// The fix prompts, one for each detector. The app has the same text for "Copy prompt".
+// The fix prompts, one for each detector. The app has the same text.
 var prompts = map[string]string{
 	"passedInputs":      "Make {workflow} in {repo} skip a run on a tree that already passed. Use a path filter or a check of the tree id. Evidence: {evidence}.",
 	"doubleTrigger":     "Make {workflow} in {repo} run one time for each PR push. Limit the push trigger to the main branch, or add a concurrency group. Evidence: {evidence}.",
@@ -185,7 +198,8 @@ const (
 		"Run `oversire verify -- <the test command of the repo>` before you commit."
 )
 
-func prompt(f wire.VerifyFinding, review string) string {
+// prompt fills the template of the detector. item is "" when the finding has no item yet.
+func prompt(f wire.VerifyFinding, item, review string) string {
 	t, ok := prompts[f.Detector]
 	if !ok {
 		t = defaultPrompt
@@ -208,6 +222,9 @@ func prompt(f wire.VerifyFinding, review string) string {
 		t += "\nA proposed change (proposed, not checked):\n```diff\n" + f.Diff + "\n```"
 	}
 	t += "\n" + promptTail
+	if item != "" {
+		t += "\nCommit with an \"Item: " + item + "\" line."
+	}
 	if review != "" {
 		t += "\n" + review
 	}

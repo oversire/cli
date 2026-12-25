@@ -123,7 +123,7 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 
 // accountCode gets a runner code from the cloud account, and the hub of that account.
 func (c *cli) accountCode(ctx context.Context) (code, hubURL string, err error) {
-	res, err := c.callApp(ctx, c.newAppFlags("hub pair"), "cloud.runnerCode", map[string]any{})
+	res, err := c.callAction(ctx, c.newAppFlags("hub pair"), "cloud.runnerCode", map[string]any{})
 	if err != nil {
 		return "", "", err
 	}

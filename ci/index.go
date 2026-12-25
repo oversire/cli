@@ -75,6 +75,8 @@ type Index struct {
 	Log *slog.Logger
 	// DaemonReads tells that this daemon reads the vendors. It can be nil.
 	DaemonReads func() bool
+	// Mark gives a run of a list or a page its item and its marks (*Ops.Mark). It can be nil.
+	Mark func(repo string, r wire.CIRun, v *wire.CIRunView)
 
 	feed   Feed
 	book   *Book
@@ -558,8 +560,42 @@ func (x *Index) Rollup(repo string, t Target, workflows []string) (wire.CIRollup
 	return out, nil
 }
 
-// Runs lists the runs that match q, newest first.
+// row gives the view of a run for a list and a page.
+func (x *Index) row(repo string, r wire.CIRun, history []wire.CIRun) wire.CIRunView {
+	v := x.view(r, history)
+	v.Repo, v.Number, v.Title = repo, r.Number, r.DisplayTitle
+	if x.Mark != nil {
+		x.Mark(repo, r, &v)
+	}
+	return v
+}
+
+// allRuns lists the runs of all tracked repos that match q, newest first.
+func (x *Index) allRuns(q RunQuery) (wire.CIRunsPage, error) {
+	if _, err := x.Repo(""); errors.Is(err, ErrNoCIData) {
+		return wire.CIRunsPage{}, err
+	}
+	out := wire.CIRunsPage{Runs: []wire.CIRunView{}, CIFreshness: x.Freshness("")}
+	for _, s := range x.Repos() {
+		q.Repo = s.Repo
+		page, err := x.Runs(q)
+		if err != nil {
+			return wire.CIRunsPage{}, err
+		}
+		out.Runs = append(out.Runs, page.Runs...)
+	}
+	sort.SliceStable(out.Runs, func(i, j int) bool { return out.Runs[i].UpdatedAt > out.Runs[j].UpdatedAt })
+	if q.Limit > 0 {
+		out.Runs = out.Runs[:min(q.Limit, len(out.Runs))]
+	}
+	return out, nil
+}
+
+// Runs lists the runs that match q, newest first. With no repo, it lists the runs of all tracked repos.
 func (x *Index) Runs(q RunQuery) (wire.CIRunsPage, error) {
+	if q.Repo == "" {
+		return x.allRuns(q)
+	}
 	st, err := x.Repo(q.Repo)
 	if err != nil {
 		return wire.CIRunsPage{}, err
@@ -580,7 +616,7 @@ func (x *Index) Runs(q RunQuery) (wire.CIRunsPage, error) {
 	out := wire.CIRunsPage{Repo: q.Repo, Runs: []wire.CIRunView{}, CIFreshness: x.Freshness(q.Repo)}
 	for _, r := range hist {
 		if q.matches(r) {
-			out.Runs = append(out.Runs, x.view(r, hist))
+			out.Runs = append(out.Runs, x.row(q.Repo, r, hist))
 			if q.Limit > 0 && len(out.Runs) == q.Limit {
 				break
 			}
@@ -611,7 +647,7 @@ func (x *Index) RunAnswer(repo, id string, att int) (wire.CIRunAnswer, error) {
 	if !ok {
 		return wire.CIRunAnswer{}, notFound("OverSire has no run %s in %s.", id, repo)
 	}
-	v := x.view(run, x.repoRuns(repo))
+	v := x.row(repo, run, x.repoRuns(repo))
 	if want := attempt(att, run); want != v.Attempt {
 		d, ok := x.JobsDoc(repo, id, want)
 		if !ok {
@@ -619,6 +655,10 @@ func (x *Index) RunAnswer(repo, id string, att int) (wire.CIRunAnswer, error) {
 		}
 		v.Attempt, v.Status, v.Conclusion, v.URL = d.Attempt, d.Status, d.Conclusion, d.URL
 		v.DurationS, v.ETAS = 0, 0
+		if x.Mark != nil { // the ignore mark is per attempt
+			run.Attempt, run.Status, run.URL = d.Attempt, d.Status, d.URL
+			x.Mark(repo, run, &v)
+		}
 	}
 	return wire.CIRunAnswer{Run: x.withJobs(repo, v), CIFreshness: x.Freshness(repo)}, nil
 }

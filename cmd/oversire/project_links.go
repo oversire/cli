@@ -127,10 +127,10 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 		read["project"] = project
 	}
 	if len(set1) == 0 {
-		return c.runApp(ctx, f, "project.links", read, c.printProjectLinks)
+		return c.runAction(ctx, f, "project.links", read, c.printProjectLinks)
 	}
 	if project == "" {
-		res, err := c.callApp(ctx, f, "project.links", read)
+		res, err := c.callAction(ctx, f, "project.links", read)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (c *cli) projectLinks(ctx context.Context, args []string) error {
 		project = cur.Project
 	}
 	set1["project"] = project
-	return c.runApp(ctx, f, "project.setLinks", set1, c.printProjectLinks)
+	return c.runAction(ctx, f, "project.setLinks", set1, c.printProjectLinks)
 }
 
 // expandHome turns a leading ~/ into the home folder.

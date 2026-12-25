@@ -108,7 +108,7 @@ Goal: one run takes a ticket from its text to {{if eq .Review.Mode "pr"}}a merge
 - S3. The merge has a conflict (exit 4). Nothing is merged. Tell the user the repo and the conflict files. Do not fix it with git on the base. The user picks "Fix with agent" in OverSire, or tells you to rebase the group.
 - S4. The daemon refuses the merge for a reason outside your group: another session works, the primary checkout has changes in files of the branch, no group, or an old daemon. Tell the user the text. Do not change the primary checkout. If the working session is your own session, do not stop it: run `oversire review ready` and hand off.
 - S5. The tests fail in the base after a rebased merge. Do not reset the base. Tell the user. The merge is local and not pushed.
-- S6. An `oversire item` command exits with 3 (no app). Tell the user to open the OverSire app.
+- S6. An `oversire item` command exits with 3 (the daemon does not answer or is not ready). Show the error text.
 {{if eq .Review.Mode "pr" -}}
 - S7. CI still fails after three fix rounds. Tell the user the PR, the failed job and what you tried. The item stays In Review.
 - S8. CI did not finish in the time of the merge command. Tell the user the PR. The PR stays open.
