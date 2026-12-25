@@ -1,15 +1,17 @@
 package link
 
 import (
-	"context"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -21,14 +23,11 @@ import (
 
 // Sockets are the WebSocket clients of the daemon (server.Server).
 type Sockets interface {
+	Screens() []server.Screen
+	SendScreen(id uint64, msg any) bool
 	DeliverTo(match func(server.Caller) bool, msg any) int
 	HasCaller(match func(server.Caller) bool) bool
 	IsOwnAddr(a netip.Addr) bool
-}
-
-// Peers gives the other tailnet nodes (server.Tailnet).
-type Peers interface {
-	Peers(ctx context.Context) ([]server.Peer, error)
 }
 
 // Group gives the roster of this machine (group.Store).
@@ -43,7 +42,7 @@ type Events interface {
 }
 
 var (
-	ErrNoApp          = errors.New("No OverSire app is open.")
+	ErrNoApp          = errors.New("No OverSire app, shim or page is open.")
 	ErrUnknownMachine = errors.New("No machine of the group has this name.")
 )
 
@@ -57,123 +56,107 @@ type NeedsUpdateError struct{ Machine string }
 
 func (e *NeedsUpdateError) Error() string { return "Update OverSire on " + e.Machine + "." }
 
-const peersKeep = time.Minute
+// The most rows of /go/ links in a minute: the route needs no credential.
+const goRows = 30
 
-// Opener sends a route to the app of the Mac of the click.
+// Opener sends a route to a client of the daemon, and sends a /go/ link to the web app.
 type Opener struct {
 	Log *slog.Logger
+	// Home gives the address of the home daemon when this daemon is a member. Nil: this daemon is the home.
+	Home func() (base string, self bool)
 
 	sockets Sockets
 	book    *Book
-	peers   Peers
 	group   Group
 	events  Events
 	now     func() time.Time
 
-	mu       sync.Mutex
-	peerList []server.Peer
-	peersAt  time.Time
-	gate     gate
+	mu   sync.Mutex
+	rows []time.Time // the /go/ rows of the last minute
 }
 
-func NewOpener(s Sockets, b *Book, p Peers, g Group, ev Events, now func() time.Time) *Opener {
-	return &Opener{Log: slog.Default(), sockets: s, book: b, peers: p, group: g, events: ev, now: now, gate: newGate()}
+func NewOpener(s Sockets, b *Book, g Group, ev Events, now func() time.Time) *Opener {
+	return &Opener{Log: slog.Default(), sockets: s, book: b, group: g, events: ev, now: now}
 }
 
-// Open picks the app and sends it the route. click is the remote address of a web click (zero for a command).
-func (o *Opener) Open(ctx context.Context, p Path, click netip.Addr, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
+// receiver is a client that can open a page: a shim, an app or a page.
+type receiver struct {
+	machine string
+	page    bool
+	inputAt time.Time
+	send    func(msg any) bool
+}
+
+// receivers gives the clients that can open a page, the best first: a shim or an app before a page, then the
+// latest input.
+func (o *Opener) receivers(self string) (out []receiver) {
+	for _, s := range o.sockets.Screens() {
+		if !s.Links {
+			continue
+		}
+		machine := s.Caller.Machine
+		if machine == "" && s.Caller.Loopback {
+			machine = self
+		}
+		out = append(out, receiver{cmp.Or(machine, s.Caller.Name), s.Caller.IsWeb(), s.InputAt,
+			func(msg any) bool { return o.sockets.SendScreen(s.ID, msg) }})
+	}
+	for _, p := range o.book.All() {
+		if o.sockets.HasCaller(p.Match) {
+			out = append(out, receiver{p.Machine, false, p.InputAt, func(msg any) bool { return o.sockets.DeliverTo(p.Match, msg) > 0 }})
+		}
+	}
+	page := map[bool]int{true: 1}
+	slices.SortStableFunc(out, func(a, b receiver) int {
+		return cmp.Or(cmp.Compare(page[a.page], page[b.page]), b.inputAt.Compare(a.inputAt))
+	})
+	return out
+}
+
+// Open sends the route to a client: one of the machine on, else the best one.
+func (o *Opener) Open(p Path, on string, src wire.OpenSource, agent string) (wire.OpenResult, error) {
 	g, _ := o.group.Snapshot()
 	self := o.group.Self().Machine
-	live := slices.DeleteFunc(o.book.All(), func(pr Presence) bool { return !o.sockets.HasCaller(pr.Match) })
-	target, how, err := o.pick(ctx, g, self, live, click, on)
-	if err != nil {
-		return wire.OpenResult{}, err
+	if on != "" && !knows(g, self, on) {
+		return wire.OpenResult{}, ErrUnknownMachine
 	}
 	id := newID()
 	frame := wire.OpenRouteFrame{Type: wire.FrameOpenRoute,
 		Open: wire.OpenRoute{ID: id, Path: p.Route, Focus: p.Focus, Source: src, Daemon: self, Agent: agent}}
-	if o.sockets.DeliverTo(target.Match, frame) == 0 {
-		return wire.OpenResult{}, &NotRunningError{target.Machine}
-	}
-	idle := max(0, int(o.now().Sub(target.InputAt).Seconds()))
-	o.Log.Info("link open", "id", id, "route", p.Route, "machine", target.Machine, "how", how, "source", src)
-	o.write(id, p, target.Machine, how, src, agent)
-	return wire.OpenResult{ID: id, Machine: target.Machine, How: how, Idle: &idle, Group: g.Name}, nil
-}
-
-func (o *Opener) pick(ctx context.Context, g wire.Group, self string, live []Presence, click netip.Addr, on string) (Presence, wire.OpenHow, error) {
+	how := wire.OpenByInput
 	if on != "" {
-		if !knows(g, self, on) {
-			return Presence{}, "", ErrUnknownMachine
-		}
-		for _, pr := range live {
-			if strings.EqualFold(pr.Machine, on) {
-				return pr, wire.OpenOn, nil
-			}
-		}
-		if o.sockets.HasCaller(func(c server.Caller) bool { return !c.IsDaemon() && !c.IsWeb() && strings.EqualFold(c.Machine, on) }) {
-			return Presence{}, "", &NeedsUpdateError{on}
-		}
-		return Presence{}, "", &NotRunningError{on}
+		how = wire.OpenOn
 	}
-	if click.IsValid() && !o.sockets.IsOwnAddr(click) {
-		click = click.Unmap()
-		addrs := []netip.Addr{click}
-		var peer server.Peer
-		for _, p := range o.peerNodes(ctx) {
-			if slices.Contains(p.Addrs, click) {
-				peer = p
-				addrs = append(addrs, p.Addrs...)
-			}
+	for _, r := range o.receivers(self) {
+		if on != "" && !strings.EqualFold(r.machine, on) || !r.send(frame) {
+			continue
 		}
-		for _, pr := range live {
-			if pr.Addr.IsValid() && slices.Contains(addrs, pr.Addr.Unmap()) {
-				return pr, wire.OpenByClick, nil
-			}
-		}
-		if peer.Name != "" {
-			for _, pr := range live {
-				if strings.EqualFold(pr.Machine, peer.Name) {
-					return pr, wire.OpenByClick, nil
-				}
-			}
-			if hasApp(g, peer.Name) {
-				return Presence{}, "", &NotRunningError{peer.Name}
-			}
-		}
+		idle := max(0, int(o.now().Sub(r.inputAt).Seconds()))
+		o.Log.Info("link open", "id", id, "route", p.Route, "machine", r.machine, "how", how, "source", src)
+		o.write(id, p, r.machine, how, src, agent)
+		return wire.OpenResult{ID: id, Machine: r.machine, How: how, Idle: &idle, Group: g.Name}, nil
 	}
-	if len(live) == 0 {
-		return Presence{}, "", ErrNoApp
+	switch {
+	case on == "":
+		return wire.OpenResult{}, ErrNoApp
+	case o.sockets.HasCaller(func(c server.Caller) bool { return !c.IsDaemon() && !c.IsWeb() && strings.EqualFold(c.Machine, on) }):
+		return wire.OpenResult{}, &NeedsUpdateError{on}
 	}
-	return live[0], wire.OpenByInput, nil
-}
-
-// peerNodes gives the tailnet peers, kept for a minute.
-func (o *Opener) peerNodes(ctx context.Context) []server.Peer {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.peerList != nil && o.now().Sub(o.peersAt) < peersKeep {
-		return o.peerList
-	}
-	ps, err := o.peers.Peers(ctx)
-	if err != nil {
-		o.Log.Debug("link: tailnet peers", "err", err)
-		return o.peerList
-	}
-	o.peerList, o.peersAt = ps, o.now()
-	return ps
+	return wire.OpenResult{}, &NotRunningError{on}
 }
 
 func (o *Opener) write(id string, p Path, machine string, how wire.OpenHow, src wire.OpenSource, agent string) {
 	if o.events == nil {
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"route": p.Route, "opened": machine, "source": src, "how": how})
-	d := wire.EventDraft{ID: "link:" + id, At: o.now(), Kind: wire.KindLinkOpened, Item: p.Item(), ActorType: wire.ActorHuman,
-		Via: string(src), Summary: fmt.Sprintf("Opened %s on %s", p.Route, machine), Payload: payload}
-	if how == wire.OpenByClick {
-		d.Machine = machine
+	fields := map[string]any{"route": p.Route, "source": src, "how": how}
+	where := "in a browser"
+	if machine != "" {
+		fields["opened"], where = machine, "on "+machine
 	}
+	payload, _ := json.Marshal(fields)
+	d := wire.EventDraft{ID: "link:" + id, At: o.now(), Kind: wire.KindLinkOpened, Item: p.Item(), ActorType: wire.ActorHuman,
+		Via: string(src), Summary: fmt.Sprintf("Opened %s %s", p.Route, where), Payload: payload}
 	if agent != "" {
 		d.ActorType, d.Actor = wire.ActorAgent, agent
 	}
@@ -188,16 +171,55 @@ func knows(g wire.Group, self, machine string) bool {
 		slices.ContainsFunc(g.Devices, func(d wire.GroupDevice) bool { return strings.EqualFold(d.Machine, machine) })
 }
 
-func hasApp(g wire.Group, machine string) bool {
-	return slices.ContainsFunc(g.Devices, func(d wire.GroupDevice) bool {
-		return d.Kind == wire.DeviceApp && strings.EqualFold(d.Machine, machine)
-	})
-}
-
 func newID() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return "o-" + hex.EncodeToString(b)
+}
+
+// serveGo sends a /go/ link to the page of the web app, in the browser of the click. The home serves it: a member
+// redirects to the home, and a browser on the home itself goes to loopback, where it needs no pairing.
+func (o *Opener) serveGo(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	p, err := ParsePath(r.PathValue("path"), r.URL.Query().Get("focus"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	to := "/ui/" + p.Route
+	if p.Focus != "" {
+		to += "?focus=" + url.QueryEscape(p.Focus)
+	}
+	base, self := "", true
+	if o.Home != nil {
+		base, self = o.Home()
+	}
+	click, _ := netip.ParseAddrPort(r.RemoteAddr)
+	switch local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); {
+	case !self:
+		to = base + to
+	case ok && !click.Addr().Unmap().IsLoopback() && o.sockets.IsOwnAddr(click.Addr()):
+		if _, port, err := net.SplitHostPort(local.String()); err == nil {
+			to = "http://127.0.0.1:" + port + to
+		}
+	}
+	if r.Method != http.MethodHead && r.Header.Get("Sec-Purpose") != "prefetch" && o.allowRow() {
+		o.write(newID(), p, "", wire.OpenByClick, wire.OpenWeb, "")
+	}
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+func (o *Opener) allowRow() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.rows = slices.DeleteFunc(o.rows, func(at time.Time) bool { return o.now().Sub(at) >= time.Minute })
+	if len(o.rows) >= goRows {
+		return false
+	}
+	o.rows = append(o.rows, o.now())
+	return true
 }
 
 // Routes gives /go/ (Public), POST /v1/presence (an app) and POST /v1/open (loopback).
@@ -237,7 +259,7 @@ func (o *Opener) serveOpen(w http.ResponseWriter, r *http.Request) {
 		server.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := o.Open(r.Context(), p, netip.Addr{}, req.On, wire.OpenCLI, req.Agent)
+	res, err := o.Open(p, req.On, wire.OpenCLI, req.Agent)
 	if err != nil {
 		server.WriteError(w, openStatus(err), err.Error())
 		return

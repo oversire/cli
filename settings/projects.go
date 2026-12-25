@@ -20,6 +20,7 @@ type ProjectSettings struct {
 	Color          string          `json:"color"` // #RRGGBB
 	Hidden         bool            `json:"hidden"`
 	Muted          bool            `json:"muted"`
+	Notifications  json.RawMessage `json:"notifications,omitempty"` // an override of notices.items
 	Categories     poll.Categories `json:"categories"`
 	GitHub         []string        `json:"github"` // each an org or owner/repo
 	OrcaRoot       string          `json:"orcaRoot"`

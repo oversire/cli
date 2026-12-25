@@ -244,3 +244,13 @@ func (q *Queue) decide(ctx context.Context, id, state string, drop []int) (live 
 	}
 	return live, q.suggestions.Put(id, s)
 }
+
+// PlanLines gives the number of changes that the open plan suggestions propose.
+func (q *Queue) PlanLines() (int, error) {
+	plans, err := q.openPlans()
+	n := 0
+	for _, p := range plans {
+		n += len(p.draft.Order) + len(p.draft.Relations)
+	}
+	return n, err
+}

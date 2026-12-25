@@ -61,6 +61,9 @@ func (c *cli) openSettings(machine string, rows settings.Rows, mirrors *mirror.S
 	if err := book.ImportEngine(app); err != nil {
 		c.log.Warn("settings: import the AI engine", "err", err)
 	}
+	if err := book.ImportNotices(app); err != nil {
+		c.log.Warn("settings: import the notification settings", "err", err)
+	}
 	return h
 }
 

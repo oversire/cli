@@ -231,14 +231,14 @@ func (d *Desk) def(name string) (wire.AgentDef, error) {
 	return wire.AgentDef{}, action.NotAllowed("There is no agent %s.", name)
 }
 
-// savedRoot gives the workspace folder of the project, else "".
-func savedRoot(set settings.Settings, p docs.ProjectSnapshot) string {
+// SavedRoot gives the workspace folder of the project, else "".
+func SavedRoot(set settings.Settings, p docs.ProjectSnapshot) string {
 	return cmp.Or(set.Projects.Orca.Roots[p.Summary.Ref.StoreKey()], set.Project(p.Summary.Identifier).OrcaRoot)
 }
 
 // KeepRoot saves root as the workspace folder of the project, only when the project has none.
 func (d *Desk) KeepRoot(ctx context.Context, who server.Who, p docs.ProjectSnapshot, root string) error {
-	if root == "" || savedRoot(d.o.Settings.Now(), p) != "" {
+	if root == "" || SavedRoot(d.o.Settings.Now(), p) != "" {
 		return nil
 	}
 	_, err := d.o.Settings.Edit(ctx, who, settings.Projects, func(v map[string]any) error {
@@ -263,7 +263,7 @@ func (d *Desk) KeepRoot(ctx context.Context, who server.Who, p docs.ProjectSnaps
 func (d *Desk) Place(ctx context.Context, who server.Who, it work.Item, root, in string) (Place, error) {
 	set := d.o.Settings.Now()
 	id := it.Project.Summary.Identifier
-	root = cmp.Or(root, savedRoot(set, it.Project))
+	root = cmp.Or(root, SavedRoot(set, it.Project))
 	if root == "" {
 		return Place{}, action.NotAllowed("%s has no saved Orca workspace. Give `root`.", id)
 	}

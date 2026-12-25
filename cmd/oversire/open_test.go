@@ -31,9 +31,9 @@ type noEvents struct{}
 
 func (noEvents) AddFor(wire.DaemonSession, wire.EventDraft) {}
 
-// linkDaemon runs a daemon with the link routes. The app of mbp is on loopback and gives its presence.
-// It gives the openRoute frames that the app gets.
-func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
+// linkDaemon runs a daemon with the link routes. The app of mbp is on loopback, and it gives its presence when
+// present is true. It gives the openRoute frames that the app gets.
+func linkDaemon(t *testing.T, c *cli, present bool) <-chan wire.OpenRoute {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -53,7 +53,7 @@ func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
 	srv := server.NewServer(cfg, info, nil, events, sessions.NewBook("mbp", "", events, nil), nil)
 	srv.Log = c.log
 	srv.Web = func() string { return "http://mbp.tail8ed2.ts.net:7690" }
-	o := link.NewOpener(srv, link.NewBook(time.Now), nil, oneGroup{}, noEvents{}, time.Now)
+	o := link.NewOpener(srv, link.NewBook(time.Now), oneGroup{}, noEvents{}, time.Now)
 	o.Log = c.log
 	srv.Handle(o.Routes()...)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -82,8 +82,10 @@ func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
 	}
 	t.Cleanup(func() { conn.CloseNow() })
 	d, _ := c.daemonClient()
-	if err := d.call(ctx, "POST", "/v1/presence", wire.AppPresence{Idle: 14}, nil); err != nil {
-		t.Fatal(err)
+	if present {
+		if err := d.call(ctx, "POST", "/v1/presence", wire.AppPresence{Idle: 14}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	frames := make(chan wire.OpenRoute, 4)
 	go func() {
@@ -103,7 +105,7 @@ func linkDaemon(t *testing.T, c *cli) <-chan wire.OpenRoute {
 
 func TestOpenCommand(t *testing.T) {
 	c, out, _ := testCLI(t, "")
-	frames := linkDaemon(t, c)
+	frames := linkDaemon(t, c, true)
 	ctx := context.Background()
 	if err := c.dispatch(ctx, []string{"open", "oversire-400", "--harness", "claude", "--session", "s-1"}); err != nil {
 		t.Fatal(err)
@@ -152,6 +154,20 @@ func TestOpenCommand(t *testing.T) {
 	}
 	if err := c.dispatch(ctx, []string{"open", "OVERSIRE-1", "--on", "mini"}); err == nil || err.Error() != "OverSire on mini is not running." {
 		t.Fatalf("not running: %v", err)
+	}
+}
+
+func TestOpenWithNoReceiverOpensTheBrowser(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	linkDaemon(t, c, false)
+	var opened []string
+	c.browse = func(u string) error { opened = append(opened, u); return nil }
+	if err := c.dispatch(context.Background(), []string{"open", "OVERSIRE-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || !strings.HasPrefix(opened[0], "http://127.0.0.1:") || !strings.HasSuffix(opened[0], "/go/item/OVERSIRE-1") ||
+		out.String() != "Opened in the browser: "+opened[0]+"\n" {
+		t.Fatalf("opened %v, out %q", opened, out)
 	}
 }
 

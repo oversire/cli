@@ -202,9 +202,21 @@ func TestServeFeatures(t *testing.T) {
 	if info.Listen.Web != base {
 		t.Errorf("listen.web %q", info.Listen.Web)
 	}
-	if resp, err := http.Get(base + "/go/item/OVERSIRE-1"); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if resp, err := noFollow.Get(base + "/go/item/OVERSIRE-1"); err != nil || resp.Header.Get("Location") != "/ui/item/OVERSIRE-1" {
 		t.Errorf("go: %v %v", resp, err)
 	} else {
+		resp.Body.Close()
+	}
+	// The notices, the light and the popover read the stores of the daemon.
+	for _, path := range []string{"/v1/notices", "/v1/status-light", "/v1/popover"} {
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		}
 		resp.Body.Close()
 	}
 	resp, err := http.Get(base + "/v1/ci/status?repo=o/r&ref=main")

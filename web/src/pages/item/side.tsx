@@ -2,7 +2,7 @@
 import { useState } from 'preact/hooks'
 import { get } from '../../api/client'
 import { useResource } from '../../api/resource'
-import { canWrite } from '../../api/session'
+import { canWrite, session } from '../../api/session'
 import type { ReviewLinks, ReviewSummary } from '../../api/wire/review'
 import type { WorktreeBinding } from '../../api/wire/store'
 import type { ItemView } from '../../api/wire/work'
@@ -12,6 +12,7 @@ import { Button } from '../../ui/Button'
 import { Chips } from '../../ui/Chips'
 import { Facts } from '../../ui/Facts'
 import { Link } from '../../ui/Link'
+import { OpenIn } from '../../ui/OpenIn'
 import { Section } from '../../ui/Section'
 import { Select } from '../../ui/Select'
 import { Status } from '../../ui/Status'
@@ -279,6 +280,7 @@ function Worktree({ item, changed }: Props) {
               Copy the path
             </Button>
           )}
+          {binding && binding.machine === session.value?.machine && <OpenIn target={{ key: item.key }} />}
           {links?.changes.map((c) => (
             <a key={c.url} class="btn sm" href={c.url} target="_blank" rel="noopener noreferrer">
               {c.title}

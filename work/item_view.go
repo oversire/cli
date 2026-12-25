@@ -45,18 +45,35 @@ type extras struct {
 }
 
 func (r *Reads) extras(projects []Snap) (extras, error) {
-	x := extras{unread: map[string]bool{}, epics: r.b.shortIDs()}
+	x := extras{epics: r.b.shortIDs()}
 	var err error
 	if x.favorites, err = r.b.pins().All(); err != nil {
 		return x, err
 	}
-	all, err := r.b.o.Docs.Activity("", time.Time{})
+	x.unread, err = r.b.unreadKeys(projects)
+	return x, err
+}
+
+// Unread gives the number of items with activity of another person that the user did not read.
+func (b *Board) Unread() (int, error) {
+	projects, err := b.Projects()
 	if err != nil {
-		return x, err
+		return 0, err
 	}
-	marks, err := store.NewCollection[wire.ReadMark](r.b.o.Store, wire.CollectionReadMarks, r.b.o.Machine).All()
+	keys, err := b.unreadKeys(projects)
+	return len(keys), err
+}
+
+// unreadKeys gives the keys of the unread items of the projects.
+func (b *Board) unreadKeys(projects []Snap) (map[string]bool, error) {
+	out := map[string]bool{}
+	all, err := b.o.Docs.Activity("", time.Time{})
 	if err != nil {
-		return x, err
+		return out, err
+	}
+	marks, err := store.NewCollection[wire.ReadMark](b.o.Store, wire.CollectionReadMarks, b.o.Machine).All()
+	if err != nil {
+		return out, err
 	}
 	loaded := map[string]Snap{}
 	for _, s := range projects {
@@ -66,10 +83,10 @@ func (r *Reads) extras(projects []Snap) (extras, error) {
 		s := loaded[e.ProjectKey]
 		item, ok := s.item(e.ItemID)
 		if ok && !s.mine(e.Actor) && marks[strings.ToUpper(cmp.Or(e.ItemKey, item.Key))].ReadAt == nil {
-			x.unread[item.Key] = true
+			out[item.Key] = true
 		}
 	}
-	return x, nil
+	return out, nil
 }
 
 // mine tells that a person is the user of the tracker.

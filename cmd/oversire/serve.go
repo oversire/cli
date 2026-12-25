@@ -423,17 +423,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	alertReporter := alerts.NewReporter(alerts.ReporterConfig{Machine: cfg.Machine(), Book: alertBook,
 		Checker: alerts.NewChecker(book, store, nil, time.Now), Group: store, Rows: rows, Web: web.Get,
 		StatePath: filepath.Join(data, "alerts.json"), Log: c.log, Now: time.Now,
-		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) {
-			var out []wire.VerifyRun
-			for _, state := range []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning} {
-				page, err := vledger.List(ctx, verify.ListQuery{State: string(state), Limit: 200})
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, page.Runs...)
-			}
-			return out, nil
-		}})
+		Runs: func(ctx context.Context) ([]wire.VerifyRun, error) { return openVerifyRuns(ctx, vledger) }})
 	rows.Subscribe(func(e []wire.Event) {
 		if alertBook.Apply(e) {
 			alertReporter.Kick()
@@ -885,8 +875,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	members.Log = c.log
 	members.Local = acts
 	srv.Handle(members.Routes()...)
-	opener := link.NewOpener(srv, link.NewBook(time.Now), tailnet, store, capt, time.Now)
+	opener := link.NewOpener(srv, link.NewBook(time.Now), store, capt, time.Now)
 	opener.Log = c.log
+	opener.Home = func() (string, bool) { base, _, self := store.MirrorHome(); return base, self }
 	srv.Handle(opener.Routes()...)
 	srv.Web = web.Get
 	ciLimit := ci.NewLimiter(20*time.Second, time.Now)
@@ -923,8 +914,10 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(jobOptions.DigestRoutes(ciFwd.Wrap)...)
 	jobs, status = c.serveJobs(jobOptions, jobsRead)
 	status.WithHooks(aijobs.Hooks{Send: starts.Send, Release: works.Release})
-	srv.Handle(needsServe{machine: cfg.Machine(), acts: acts, runs: runs, starts: starts, keyOf: keyOf, places: places, status: status,
-		board: board, feed: feed, plan: plan, oplog: oplog, device: device, log: c.log}.book().Routes(ciFwd.Wrap)...)
+	needsReads := needsServe{machine: cfg.Machine(), acts: acts, runs: runs, starts: starts, keyOf: keyOf, places: places, status: status,
+		board: board, feed: feed, plan: plan, oplog: oplog, device: device, log: c.log}
+	needsBook := needsReads.book()
+	srv.Handle(needsBook.Routes(ciFwd.Wrap)...)
 	var order review.Order
 	if cfg.Review != nil {
 		order = cfg.Review.Order
@@ -952,15 +945,16 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
 		Runs: runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
+	repoRuns := func() map[string][]wire.CIRun {
+		out := map[string][]wire.CIRun{}
+		for _, repo := range plan().Repos {
+			out[repo.Path], _ = feed.Runs(repo.Path)
+		}
+		return out
+	}
 	auto, memory, flaky, pilot := openAutomations(automation.Deps{Board: board, Settings: prefs.book, Owns: keeper.Owns, Log: c.log},
 		data, c.paths.Dir, automationParts{
-			runs: func() map[string][]wire.CIRun {
-				out := map[string][]wire.CIRun{}
-				for _, repo := range plan().Repos {
-					out[repo.Path], _ = feed.Runs(repo.Path)
-				}
-				return out
-			},
+			runs:    repoRuns,
 			marks:   homestore.NewCollection[wire.AIOutput](oplog, "ai-outputs", device),
 			watched: jobsRead.watched,
 			rerun:   ops.Rerun,
@@ -1236,9 +1230,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if keep := c.keepHooks(installer); keep != nil {
 		tasks = append(tasks, keep)
 	}
-	tasks = append(tasks, c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, store: store, syncer: syncer,
+	prefTasks, problemSet := c.serveWebPrefs(ctx, webPrefs{data: data, cfg: cfg, srv: srv, store: store, syncer: syncer,
 		home: prefs, catalog: cat, accounts: vendorAccounts, desk: desk, poller: poller, cloud: cloudHints, sync: stateSync,
-		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})...)
+		owns: keeper.Owns, alerts: alertReporter, updates: updates, hooks: installer, ai: aiClient, forward: ciFwd})
+	tasks = append(tasks, prefTasks...)
+	tasks = append(tasks, noticesServe{needsServe: needsReads, rows: needsBook, srv: srv, store: store, events: rows,
+		settings: prefs.book.Now, problems: problemSet, joins: joins, verify: vledger, repoRuns: repoRuns, flaky: flaky, queue: works,
+		accounts: accLedger, pace: paceBook, bindings: bindings, artifacts: artifactsDir, data: data, run: c.cmds,
+		wrap: ciFwd.Wrap}.serveNotices())
 	return tasks, nil
 }
 
@@ -1435,4 +1434,16 @@ type orcaHints struct {
 func (h orcaHints) HintPane(pane string) {
 	h.watcher.Hint()
 	h.gate.HintPane(pane)
+}
+
+// openVerifyRuns gives the tests of the ledger that wait or run.
+func openVerifyRuns(ctx context.Context, ledger *verify.Ledger) (out []wire.VerifyRun, _ error) {
+	for _, state := range []wire.VerifyRunState{wire.VerifyQueued, wire.VerifyRunning} {
+		page, err := ledger.List(ctx, verify.ListQuery{State: string(state), Limit: 200})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Runs...)
+	}
+	return out, nil
 }

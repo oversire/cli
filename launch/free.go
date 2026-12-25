@@ -57,7 +57,7 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 		return none, err
 	}
 	key, set := p.Summary.Identifier, d.o.Settings.Now()
-	folder := savedRoot(set, p.ProjectSnapshot)
+	folder := SavedRoot(set, p.ProjectSnapshot)
 	if folder == "" {
 		return none, action.NotAllowed("Set the folder of %s in the project settings.", key)
 	}
@@ -143,7 +143,7 @@ func (d *Desk) New(ctx context.Context, who server.Who, n wire.NewSession) (Star
 func (d *Desk) InCheckout(ctx context.Context, p docs.ProjectSnapshot, title string) (
 	func(ctx context.Context, key, prompt string) (Started, error), error) {
 	set, id := d.o.Settings.Now(), p.Summary.Identifier
-	folder := savedRoot(set, p)
+	folder := SavedRoot(set, p)
 	if folder == "" {
 		return nil, action.NotAllowed("Set the folder of %s in the project settings.", id)
 	}

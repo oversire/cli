@@ -12,10 +12,14 @@ export type FrameType =
   | 'joinResult'
   | 'lease'
   | 'mirror'
+  | 'notice'
+  | 'noticeRemoved'
+  | 'openRoute'
   | 'poke'
   | 'projectLooks'
   | 'review'
   | 'runbookRun'
+  | 'statusLight'
   | 'store'
   | 'testMap'
   | 'verify'
@@ -42,6 +46,7 @@ export class Live {
 
   private readonly frames = new Set<{ type: FrameType; fn: (frame: Frame) => void }>()
   private readonly resyncs = new Set<() => void>()
+  private ws: WebSocket | undefined
   private delay = RETRY_FIRST
   private opened = false
   private started = false
@@ -63,6 +68,11 @@ export class Live {
     return () => this.resyncs.delete(fn)
   }
 
+  // Sends a message of this client. With no open socket, it is lost.
+  send(message: object): void {
+    if (this.state.peek() === 'open') this.ws?.send(JSON.stringify(message))
+  }
+
   start(): void {
     if (this.started) return
     this.started = true
@@ -72,6 +82,7 @@ export class Live {
   private connect(): void {
     this.state.value = 'connecting'
     const ws = new (this.socket())(streamURL('/v1/connect'))
+    this.ws = ws
     let ping: ReturnType<typeof setInterval> | undefined
     ws.onopen = () => {
       this.delay = RETRY_FIRST

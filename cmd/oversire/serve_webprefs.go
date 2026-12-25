@@ -54,8 +54,8 @@ type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }
 
-// serveWebPrefs adds the routes and gives the tasks.
-func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) []func(context.Context) error {
+// serveWebPrefs adds the routes and gives the tasks and the problems.
+func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Context) error, *problems.Set) {
 	self := d.cfg.Machine()
 	isHome := func() bool { _, _, home := d.store.MirrorHome(); return home }
 	if c.logBook != nil {
@@ -136,7 +136,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) []func(context.Cont
 			d.srv.Notify(false, map[string]string{"type": "projectLooks"})
 		}
 	})
-	return []func(context.Context) error{set.Run, icons.Run}
+	return []func(context.Context) error{set.Run, icons.Run}, set
 }
 
 // saveLogLevel keeps the log level in the config.

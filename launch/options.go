@@ -42,7 +42,7 @@ func (d *Desk) options(ctx context.Context, _ action.Call) (action.Answer, error
 		id := p.Summary.Identifier
 		agent := cmp.Or(set.Project(id).Agent, set.Projects.Runtime.Agent)
 		add(agent)
-		out.Projects = append(out.Projects, wire.SessionProject{Key: id, Name: p.Summary.Title, Folder: savedRoot(set, p.ProjectSnapshot),
+		out.Projects = append(out.Projects, wire.SessionProject{Key: id, Name: p.Summary.Title, Folder: SavedRoot(set, p.ProjectSnapshot),
 			Agent: agent, Intake: p.Intake != nil})
 	}
 	for _, m := range d.All(ctx) {

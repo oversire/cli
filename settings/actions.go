@@ -14,7 +14,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const sectionHelp = "repos, ci, projects, linking, agents, aiJobs, sessions, engine or snap."
+const sectionHelp = "repos, ci, projects, linking, agents, aiJobs, sessions, engine, snap or notices."
 
 // Actions gives the entries of the table that read and change the settings.
 func (b *Book) Actions() []action.Spec {

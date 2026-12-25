@@ -29,6 +29,7 @@ import type { LogLine } from '../../ui/log'
 import { Markdown } from '../../ui/Markdown'
 import { Menu, type MenuItem } from '../../ui/Menu'
 import { NavTabs } from '../../ui/NavTabs'
+import { OpenIn } from '../../ui/OpenIn'
 import { Options } from '../../ui/Options'
 import { PageHead } from '../../ui/PageHead'
 import { ProjectMark } from '../../ui/ProjectMark'
@@ -169,6 +170,7 @@ function Buttons() {
         <LinkButton to="catalog">Link button</LinkButton>
         <Link to="catalog">Link</Link>
         <Kbd>Mod+K</Kbd>
+        <OpenIn target={{ logs: true }} />
       </div>
       <div class="f wrap">
         <Button class="focused">Forced focus</Button>

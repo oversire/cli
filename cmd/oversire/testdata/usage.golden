@@ -129,7 +129,7 @@ Usage:
                                                        find the landed range of old merges (the daemon does it at start; --dry-run writes nothing)
   oversire review merge <KEY> [--sub-items] [--remove-group] [--ci-only] [--timeout 30m] [--session ID] [--set-done] [--machine M] [--json]
                                                        merge the group locally, or the PRs after CI (the ship agent runs it; exit 4: stopped, 5: CI failed, 6: CI pending)
-  oversire open <KEY|route> [--on <machine>] [--json]  open a page in the OverSire app where the user is, or on a machine
+  oversire open <KEY|route> [--on <machine>] [--json]  open a page where the user is, or on a machine, else in this browser
   oversire worker start <KEY> (--harness H | --agent A) [--model M] [--dir D] [--plan FILE] [--session ID] [--budget-time 3h] [--run R] [--machine M] [--root PATH]
                                                        start the worker session of an item and oversee it (the overseer runs it; exit 4: held by the pace)
   oversire worker send <id|KEY> "<text>"              give a text to the worker

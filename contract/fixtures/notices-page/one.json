@@ -1,0 +1,33 @@
+{
+  "notices": [
+    {
+      "id": "end-123",
+      "at": "2026-12-24T10:00:00Z",
+      "title": "✕ CI failed · cli",
+      "subtitle": "ci · main",
+      "body": "Failed at test › go test.",
+      "thread": "cli",
+      "level": "active",
+      "sound": false,
+      "route": "run/oversire/cli/123",
+      "buttons": [
+        {
+          "id": "logs",
+          "label": "Open logs",
+          "route": "run/oversire/cli/123"
+        },
+        {
+          "id": "rerun",
+          "label": "Re-run failed",
+          "call": {
+            "method": "POST",
+            "path": "/v1/notices/end-123/press",
+            "body": {
+              "button": "rerun"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

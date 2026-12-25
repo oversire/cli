@@ -35,6 +35,10 @@ This folder owns the types that the daemon (Go), the app (Swift) and the cloud (
   - `logs.json`: `LogLine`, `LogsPage`, `LogsSettings`. The log of the daemon.
   - `problem.json`: `Problem`, `ProblemsPage`. What does not work now.
   - `project-look.json`: `ProjectLook`, `ProjectLooks`, `ProjectTrackerSettings`, `TrackerLogo`, `TrackerStatus`, `TrackerMember`. How a project shows, and its settings at the tracker.
+  - `notice.json`: `Notice`, `NoticeButton`, `NoticeCall`, `NoticePress`, `ClientState`, `Handoff`, `NoticeSettings` and the frames. The notices of the home daemon for the shim and the pages.
+  - `status-light.json`: `StatusLight`, `StatusLightFrame`. The light of the menu bar.
+  - `popover.json`: `Popover`, `PopoverTab`, `PopoverSection`, `PopoverRow`, `PopoverBar`, `PopoverLink`. The rows of the menu bar popover.
+  - `open-in.json`: `OpenInRequest`. A folder in the file manager or a terminal of the daemon machine.
 - `fixtures/<type>/<case>.json`: sample values. The folder name is the type. `fixtures/mirror-read/<word>.json` has no schema: it is the answer of the daemon to one word of `mirror.read`, and the app decodes it.
 - `prompts/<taskKind>.md`: the prompt of each AI task kind. `prompts/README.md` has the format.
 

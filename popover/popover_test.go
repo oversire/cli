@@ -1,0 +1,179 @@
+package popover_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/notices"
+	"github.com/oversire/cli/poll"
+	"github.com/oversire/cli/poll/docs"
+	"github.com/oversire/cli/popover"
+	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/work"
+)
+
+var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+
+func ago(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
+
+// text gives the parts of a tab that a person reads: "title", then "section: row | row".
+func text(t wire.PopoverTab) []string {
+	out := []string{t.Title}
+	for _, s := range t.Sections {
+		rows := []string{}
+		for _, r := range s.Rows {
+			parts := slices.DeleteFunc([]string{r.Chip, r.Title, r.Detail, r.Note}, func(p string) bool { return p == "" })
+			for _, b := range r.Buttons {
+				parts = append(parts, "["+b.Label+"]")
+			}
+			rows = append(rows, strings.Join(parts, " · "))
+		}
+		if len(rows) == 0 {
+			rows = []string{s.Empty}
+		}
+		more := ""
+		if s.More != nil {
+			more = " > " + s.More.Label
+		}
+		out = append(out, s.Title+": "+strings.Join(rows, " | ")+more)
+	}
+	return out
+}
+
+type data struct {
+	rows     []wire.NeedsRow
+	runs     []wire.CIRun
+	sessions []wire.DaemonSession
+	projects []work.Snap
+	lanes    []wire.QueueLane
+	plans    int
+	accounts wire.AgentAccountsPage
+	pace     wire.PacePage
+}
+
+func TestPopover(t *testing.T) {
+	snap := work.Snap{ProjectSnapshot: docs.ProjectSnapshot{Me: "me", TrackerRead: poll.TrackerRead{
+		StatusOptions: []provider.StatusOption{{ID: "1", Name: "Todo", Group: "unstarted"}, {ID: "2", Name: "Done", Group: "completed"}},
+		Items: []provider.Item{
+			{ID: "a", Key: "A-1", Title: "First", StatusOptionID: "1", Assignees: []string{"me"}, ActivityAt: now},
+			{ID: "b", Key: "A-2", Title: "Closed", StatusOptionID: "2", Author: "me"},
+			{ID: "c", Key: "A-3", Title: "Part", StatusOptionID: "1", Author: "me", ParentID: "a"},
+			{ID: "d", Key: "A-4", Title: "Theirs", StatusOptionID: "1", Author: "you"},
+		},
+		Intake: []provider.IntakeItem{{}, {}},
+	}}}
+	reached := wire.AgentAccount{ID: "claude:a", Harness: "claude", Plan: "Max", Machines: []string{"mbp"}, Level: wire.AgentLevelReached,
+		Limits: &wire.AgentLimits{Windows: []wire.AgentLimitWindow{{Key: "5h", Minutes: 300, UsedPercent: 100, Level: wire.AgentLevelReached}}}}
+	full := data{
+		rows: []wire.NeedsRow{{Kind: wire.NeedsInput, Key: "A-1", Title: "First", Reason: "Waits for you", At: now, Page: "session/s-1",
+			Acts: []wire.NeedsAct{{Label: "Resume", Path: "/v1/sessions/s-1/resume"}}}},
+		runs: []wire.CIRun{
+			{ID: "3", Number: 3, WorkflowName: "Test", Status: "in_progress", HeadBranch: "main", CreatedAt: ago(time.Minute), UpdatedAt: ago(0)},
+			{ID: "2", Number: 2, WorkflowName: "Lint", Status: "queued", HeadBranch: "main", CreatedAt: ago(2 * time.Hour), UpdatedAt: ago(2 * time.Hour)},
+			{ID: "1", Number: 1, WorkflowName: "Test", Status: "completed", Conclusion: "success", HeadBranch: "main",
+				CreatedAt: ago(3 * time.Hour), UpdatedAt: ago(3*time.Hour - 90*time.Second)},
+		},
+		sessions: []wire.DaemonSession{
+			{ID: "s-2", Harness: "codex", Cwd: "/code/app", State: wire.PhaseWorking, Auto: &wire.SessionAuto{Allowed: 4, Answered: 1}},
+			{ID: "s-1", Harness: "claude", State: wire.PhaseWaiting, LastMessage: "Which port?\nMore."},
+			{ID: "s-3", State: wire.PhaseFailed},
+		},
+		projects: []work.Snap{snap},
+		lanes:    []wire.QueueLane{{Identifier: "A", Entries: []wire.QueueEntry{{Key: "A-4", Title: "Theirs", Condition: "after A-1"}}}},
+		plans:    2,
+		accounts: wire.AgentAccountsPage{Accounts: []wire.AgentAccount{reached, {ID: "codex:b", Harness: "codex"}}},
+		pace:     wire.PacePage{Settings: wire.PaceSettings{On: true, Reserve: wire.PaceReserve{FiveHour: 20}}},
+	}
+	for _, tc := range []struct {
+		name string
+		in   data
+		want [][]string
+	}{
+		{"empty", data{}, [][]string{
+			{"Now", "Needs you: Nothing waits for you.", "Running: No run is in progress.", "Sessions: No session works now. > All worktrees"},
+			{"Runs", "Stuck: ", "Latest run of each workflow: No runs. > All runs"},
+			{"Work", "My items: Loading projects… > All my items", "Queue next: The queue is empty.", "Intake: Intake · No item waits for triage."},
+			{"Limits", ": No agent account yet.", ": Pacing off"},
+		}},
+		{"full", full, [][]string{
+			{"Now 1", "Needs you: A-1 · First · Waits for you · [Resume] · [Reply]",
+				"Running: Test #3 · o/r · main · A-1 · now",
+				"Sessions: First · A-1 · Waits · Which port? | app · Works · ✓ 4 · 1 answered · [Keep going on] > All worktrees"},
+			{"Runs", "Stuck: Stuck · Lint #2 · o/r · main · queued 120 min · [Cancel run] · [Ignore]",
+				"Latest run of each workflow: Test #3 · o/r · main · A-1 · now | Stuck · Lint #2 · o/r · main · A-1 · 2 h ago > All runs"},
+			{"Work", "My items: First · A-1 · Todo > All my items", "Queue next: A-4 Theirs · A · after A-1", ": Plan: 2 suggestions",
+				"Intake: Intake · 2 items wait for triage."},
+			{"Limits ■", ": Claude · Max · mbp · [Acknowledge] | No numbers · Codex", ": Pacing on · keep 20% for you"},
+		}},
+	} {
+		var calls []string
+		srv := server.NewServer(config.ServeConfig{}, nil, nil, nil, nil, nil)
+		record := func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			calls = append(calls, r.Method+" "+r.URL.Path+" "+string(body))
+		}
+		for _, p := range []string{"POST /v1/actions/{id}", "POST /v1/sessions/{id}/resume", "PUT /v1/sessions/{id}/keep-going",
+			"POST /v1/agent-accounts/ack"} {
+			srv.Handle(server.Route{Pattern: p, Access: server.Member, Handle: record})
+		}
+		desk := notices.NewDesk(notices.Sources{}, srv, func() time.Time { return now })
+		pop := popover.New(popover.Sources{
+			Needs:  func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: tc.in.rows} },
+			Runs:   func() map[string][]wire.CIRun { return map[string][]wire.CIRun{"o/r": tc.in.runs} },
+			ItemOf: func(string, wire.CIRun) string { return "A-1" },
+			Sessions: func(context.Context) []wire.DaemonSession {
+				return slices.Clone(tc.in.sessions)
+			},
+			KeyOf: func(s wire.DaemonSession) string {
+				if s.ID == "s-1" {
+					return "A-1"
+				}
+				return ""
+			},
+			Projects: func() []work.Snap { return tc.in.projects },
+			Lanes:    func() []wire.QueueLane { return tc.in.lanes },
+			Plans:    func() int { return tc.in.plans },
+			Accounts: func() wire.AgentAccountsPage { return tc.in.accounts },
+			Pace:     func() wire.PacePage { return tc.in.pace },
+			Keep:     desk.Keep,
+		}, func() time.Time { return now })
+		page := pop.Read(context.Background(), server.Caller{Loopback: true})
+		for i, want := range tc.want {
+			if got := text(page.Tabs[i]); !slices.Equal(got, want) {
+				t.Errorf("%s: tab %d:\n got %q\nwant %q", tc.name, i, got, want)
+			}
+		}
+		if tc.name != "full" {
+			continue
+		}
+		if r := page.Tabs[0].Sections[1].Rows[0]; r.Expected != 90 || r.Since == nil || r.Route != "run/o/r/3" {
+			t.Errorf("running row: %+v", r)
+		}
+		// Each button of a row runs through the press of its notice id.
+		for _, press := range [][2]string{{"need:A-1", "resume"}, {"need:A-1", "reply"}, {"session:s-2", "keep-going"}, {"stuck:2", "cancel"},
+			{"stuck:2", "ignore"}, {"limit:claude:a", "acknowledge"}} {
+			if err := desk.Press(context.Background(), server.Caller{Loopback: true}, press[0], wire.NoticePress{Button: press[1], Text: "go"}); err != nil {
+				t.Errorf("press %v: %v", press, err)
+			}
+		}
+		want := []string{
+			`POST /v1/sessions/s-1/resume {}`,
+			`POST /v1/actions/session.send {"args":{"key":"A-1","text":"go"}}`,
+			`PUT /v1/sessions/s-2/keep-going {"on":true}`,
+			`POST /v1/actions/ci.cancel {"args":{"repo":"o/r","run":"2"}}`,
+			`POST /v1/actions/run.ignore {"args":{"on":true,"repo":"o/r","runId":"2"}}`,
+			`POST /v1/agent-accounts/ack {"account":"claude:a","undo":false}`,
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("calls %q", calls)
+		}
+	}
+}

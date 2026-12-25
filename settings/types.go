@@ -20,6 +20,7 @@ type Settings struct {
 	Sessions SessionsSettings
 	Engine   EngineSettings
 	Snap     SnapSettings
+	Notices  wire.NoticeSettings
 }
 
 type ReposSettings struct {
@@ -172,6 +173,15 @@ func DefaultRunbooks() []wire.Runbook {
 // Project gives the settings of one project by its identifier.
 func (s Settings) Project(identifier string) ProjectSettings {
 	return s.Projects.Settings[strings.ToUpper(identifier)]
+}
+
+// ItemNotices gives the item notices of a project: the ones of all projects, with the override of the project.
+func (s Settings) ItemNotices(identifier string) wire.ItemNotices {
+	out := s.Notices.Items
+	if raw := s.Project(identifier).Notifications; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out) // a switch that does not decode keeps the value of all projects
+	}
+	return out
 }
 
 // ProjectsOfRepo gives the identifiers of the projects with a GitHub link to repo or to its owner, with no case.
