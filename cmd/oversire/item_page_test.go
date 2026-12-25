@@ -16,6 +16,7 @@ import (
 
 func init() {
 	coverRoute("GET /v1/item-images/{id}", "item image")
+	coverRoute("PUT /v1/item-files/{sha256}", "item attach")
 	coverRoute("GET /v1/ci/digest", "ci digest")
 }
 
