@@ -15,7 +15,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// Git runs git in a folder. review.Git is the real one. The output has no last line end.
+// Git runs git in a folder. proc.Git is the real one. The output has no last line end.
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }

@@ -48,7 +48,7 @@ func (r *Reaper) Run(ctx context.Context) {
 	for {
 		for pid, name := range r.pids {
 			if reaped(pid) {
-				r.log.Debug("reaped an inherited child", "pid", pid, "name", name)
+				r.log.DebugContext(ctx, "reaped an inherited child", "pid", pid, "name", name)
 				delete(r.pids, pid)
 			}
 		}

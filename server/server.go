@@ -21,8 +21,8 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/internal/core/obs"
+	"github.com/oversire/cli/internal/core/proc"
 	webstream "github.com/oversire/cli/internal/server"
-	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/wire"
 )
 

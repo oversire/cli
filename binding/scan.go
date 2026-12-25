@@ -21,7 +21,7 @@ import (
 // Lister gives the linked git worktrees of the machine. *gitwatch.Watcher is the real one.
 type Lister interface{ Worktrees() []gitwatch.Worktree }
 
-// Git runs git in a folder. review.Git is the real one.
+// Git runs git in a folder. proc.Git is the real one.
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }

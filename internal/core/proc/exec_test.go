@@ -38,13 +38,13 @@ func TestExecChild(t *testing.T) {
 	case "pipe": // a child of the child keeps the pipes open
 		c := exec.Command("sleep", "5")
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
-		c.Start()
+		_ = c.Start() // the parent test sees a failure in the output
 		fmt.Print("done")
 	case "term":
-		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM) // the parent test sees a failure in the code
 		time.Sleep(time.Second)
 	case "kill":
-		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL) // the parent test sees a failure in the code
 		time.Sleep(time.Second)
 	}
 	os.Exit(0)
@@ -104,15 +104,16 @@ func TestChildGetsTheTrace(t *testing.T) {
 	t.Setenv(obs.EnvTrace, "")
 	os.Unsetenv(obs.EnvTrace) // t.Setenv puts the value back
 	args := []string{"-c", `printf %s "${OVERSIRE_TRACE-none}"`}
-	for _, c := range []struct {
-		ctx  context.Context
-		want string
-	}{{context.Background(), "none"}, {obs.WithTrace(context.Background(), id), id}} {
-		ran, _, err := Local{}.Run(c.ctx, "/bin/sh", args, nil)
+	for _, c := range []struct{ trace, want string }{{"", "none"}, {id, id}} {
+		ctx := context.Background()
+		if c.trace != "" {
+			ctx = obs.WithTrace(ctx, c.trace)
+		}
+		ran, _, err := Local{}.Run(ctx, "/bin/sh", args, nil)
 		if err != nil || string(ran) != c.want {
 			t.Errorf("Run: %q, %v, want %q", ran, err, c.want)
 		}
-		exit, err := Local{}.Exec(c.ctx, Cmd{Exe: "/bin/sh", Args: args, MaxStdout: 100})
+		exit, err := Local{}.Exec(ctx, Cmd{Exe: "/bin/sh", Args: args, MaxStdout: 100})
 		if err != nil || string(exit.Stdout) != c.want {
 			t.Errorf("Exec: %q, %v, want %q", exit.Stdout, err, c.want)
 		}

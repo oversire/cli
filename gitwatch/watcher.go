@@ -30,7 +30,7 @@ const (
 	expectLife = 10 * time.Minute // how long an expected removal waits for its row
 )
 
-// Git runs git in a folder (review.Git).
+// Git runs git in a folder (proc.Git).
 type Git interface {
 	Run(ctx context.Context, dir string, args ...string) (string, error)
 }

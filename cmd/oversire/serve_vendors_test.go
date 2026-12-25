@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/github"
 	"github.com/oversire/cli/provider/plane"

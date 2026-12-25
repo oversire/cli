@@ -19,7 +19,7 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
@@ -42,7 +42,7 @@ type Options struct {
 	Board    *work.Board
 	Settings *settings.Book // the local folders of the projects
 	Bindings *binding.Index // the worktree group of an item
-	Git      review.Git
+	Git      proc.Git
 	Paths    store.Collection[wire.ChangedPaths]
 	Areas    store.Collection[Candidate]
 	CanPlan  func() bool // a cloud account with the Planner (hub.Account.CanPlan)

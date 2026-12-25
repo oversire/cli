@@ -1,4 +1,4 @@
-package review
+package proc
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Runner runs one child process. proc.Local is the real one.
+// Runner runs one child process. Local is the real one.
 type Runner interface {
 	Run(ctx context.Context, exe string, args []string, stdin []byte) (stdout, stderr []byte, err error)
 }
@@ -76,11 +76,11 @@ func (g Git) Changed(ctx context.Context, repo, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return lines(diff + "\n" + untracked), nil
+	return Lines(diff + "\n" + untracked), nil
 }
 
-// lines gives the lines of s that are not blank, trimmed.
-func lines(s string) []string {
+// Lines gives the lines of s that are not blank, trimmed.
+func Lines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimSpace(l); l != "" {

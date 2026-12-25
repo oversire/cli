@@ -24,7 +24,7 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
-	"github.com/oversire/cli/proc"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/verify"

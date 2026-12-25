@@ -18,7 +18,7 @@ import (
 	agentvisor "github.com/trebi-ai/agent-visor"
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/wire"
 )
 
@@ -610,7 +610,7 @@ func (s *session) reportPaths() {
 	defer s.scan.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	paths, err := review.NewGit(s.rt.git).Changed(ctx, filepath.Clean(repo), s.dir)
+	paths, err := proc.NewGit(s.rt.git).Changed(ctx, filepath.Clean(repo), s.dir)
 	if err != nil {
 		return
 	}

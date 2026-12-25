@@ -49,6 +49,7 @@ import (
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/internal/core/secret"
 	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/keepgoing"
@@ -63,7 +64,6 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/prices"
-	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/questions"
@@ -677,7 +677,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	// The news of the home for the Planner (OVERSIRE-1289).
 	signals = planner.NewSignals(planner.Options{Sessions: book, Board: board, Settings: prefs.book, Bindings: bindings,
-		Git: review.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
+		Git: proc.NewGit(proc.Local{}), CanPlan: cloudHints.account.CanPlan, Owns: keeper.Owns, Now: time.Now, Log: c.log,
 		Paths: homestore.NewCollection[wire.ChangedPaths](oplog, "changed-paths", device),
 		Areas: homestore.NewCollection[planner.Candidate](oplog, "area-candidates", device)})
 	acts.Add(signals.Actions()...)
@@ -942,8 +942,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}
 		return roots
 	}
-	gitRows := gitwatch.NewWatcher(review.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
-	scanner := binding.NewScanner(gitRows, review.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
+	gitRows := gitwatch.NewWatcher(proc.NewGit(c.cmds), book, capt, places, roots, filepath.Join(data, "gitwatch.json"), c.log)
+	scanner := binding.NewScanner(gitRows, proc.NewGit(c.cmds), gitwatch.ReadMark, book, time.Now)
 	cleaner := cleanup.NewCleaner(cleanup.Options{Board: board, Settings: prefs.book, Scanner: scanner, Bindings: bindings, Desk: starts,
 		Runs: runs, Group: store, Reviews: reviews, Watch: gitRows, Cmds: c.cmds, ItemOf: itemOf, Log: c.log})
 	repoRuns := func() map[string][]wire.CIRun {
@@ -1135,7 +1135,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	testMaps.CachePath = filepath.Join(data, "testmaps-cache.json")
 	syncer.WithHomeTaker(testMaps)
-	mapGit := review.NewGit(c.cmds)
+	mapGit := proc.NewGit(c.cmds)
 	mapClient := testmap.NewClient(store, testMaps, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), testMaps.CachePath, &http.Client{})
 	selector := testmap.NewSelector(mapClient, verify.NewUnitStore(vledger, verifyHome), mapGit, testmap.Adapters(proc.Local{}),
 		testmap.NewGraphCache(filepath.Join(data, "testmaps", "graphs"), 10), cfg.Machine(), time.Now)
@@ -1185,7 +1185,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 
 	// Verify findings: the detectors run on home only. The ledger stays empty until the broker gives one.
 	findingRunner := finding.NewRunner(findings, finding.Detectors(), finding.BookInput{Book: ciBook,
-		Workflows: finding.NewGitWorkflows(review.NewGit(c.cmds), roots),
+		Workflows: finding.NewGitWorkflows(proc.NewGit(c.cmds), roots),
 		Machines:  finding.LocalMachine{Machine: cfg.Machine(), Home: userHome, Roots: roots, Exec: c.cmds}.Facts}, capt, findingNotify, time.Now)
 	findingRunner.Home = func() bool { _, _, self := store.MirrorHome(); return self }
 	findingRunner.Log = c.log

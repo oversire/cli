@@ -20,6 +20,7 @@ import (
 	"github.com/oversire/cli/gitrepo"
 	"github.com/oversire/cli/gitwatch"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/launch"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/review"
@@ -46,7 +47,7 @@ type Options struct {
 	Group    *group.Store
 	Reviews  *review.Engine    // removes a worktree group
 	Watch    *gitwatch.Watcher // gets the actor of each removal of a worktree
-	Cmds     review.Runner
+	Cmds     proc.Runner
 	ItemOf   func(repo string, r provider.ChangeRequest) string
 	Log      *slog.Logger
 }
@@ -54,7 +55,7 @@ type Options struct {
 // Cleaner makes the cleanup lines of an item and runs them.
 type Cleaner struct {
 	o   Options
-	git review.Git
+	git proc.Git
 
 	mu    sync.Mutex
 	busy  map[string]bool       // the items with a cleanup that runs
@@ -63,7 +64,7 @@ type Cleaner struct {
 }
 
 func NewCleaner(o Options) *Cleaner {
-	return &Cleaner{o: o, git: review.NewGit(o.Cmds), busy: map[string]bool{}, mains: map[string]bool{}, reads: map[string]remoteRead{}}
+	return &Cleaner{o: o, git: proc.NewGit(o.Cmds), busy: map[string]bool{}, mains: map[string]bool{}, reads: map[string]remoteRead{}}
 }
 
 // machine is one machine of the group. An offline machine has no sessions and no workspaces.

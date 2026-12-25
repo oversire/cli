@@ -15,13 +15,12 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/planner"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
-	"github.com/oversire/cli/proc"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/settings"
@@ -113,7 +112,7 @@ func newRig(t *testing.T, app, cwd, key string, canPlan, owns bool, bound *wire.
 	r := rig{project: p.StoreKey(), paths: store.NewCollection[wire.ChangedPaths](log, "changed-paths", device),
 		areas: store.NewCollection[planner.Candidate](log, "area-candidates", device)}
 	r.signals = planner.NewSignals(planner.Options{Sessions: book, Settings: set, Bindings: bindings,
-		Board: work.NewBoard(work.Options{Docs: feed, Settings: set, Log: quiet}), Git: review.NewGit(proc.Local{}),
+		Board: work.NewBoard(work.Options{Docs: feed, Settings: set, Log: quiet}), Git: proc.NewGit(proc.Local{}),
 		Paths: r.paths, Areas: r.areas, CanPlan: func() bool { return canPlan }, Owns: func() bool { return owns },
 		Now: time.Now, Log: quiet})
 	return r

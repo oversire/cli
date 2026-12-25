@@ -78,11 +78,11 @@ func (Local) Exec(ctx context.Context, c Cmd) (Exit, error) {
 		select {
 		case <-done:
 		case <-time.After(killDelay):
-			cmd.Process.Kill()
+			_ = cmd.Process.Kill() // an error tells that the child ended
 		}
 	}()
 	// The error tells the exit code or an open pipe. ProcessState has the first.
-	cmd.Wait()
+	_ = cmd.Wait() // the error tells what ProcessState tells
 	close(done)
 	code := cmd.ProcessState.ExitCode()
 	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
