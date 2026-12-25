@@ -32,7 +32,7 @@ export function SecretDialog({ title, onSave, onClose }: Props) {
         The value goes to the secret store of the home machine. This page never shows it again.
       </p>
       <form
-        class="fld"
+        class="secret"
         onSubmit={(e) => {
           e.preventDefault()
           if (field.current) void save(field.current)
