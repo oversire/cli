@@ -402,10 +402,6 @@ func TestNotifierResume(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- e.n.Resume(ctx) }()
 	eventually(t, "the text", func() bool { return len(e.sender.sent()) == 1 })
-	eventually(t, "the file", func() bool {
-		b, _ := os.ReadFile(filepath.Join(e.dir, "notify.json"))
-		return !strings.Contains(string(b), "s1")
-	})
 	time.Sleep(30 * time.Millisecond)
 	if len(e.sender.sent()) != 1 {
 		t.Fatalf("%v", e.sender.sent())
@@ -413,6 +409,10 @@ func TestNotifierResume(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	// On Windows, a read at the same time as a save makes the save fail.
+	if b, err := os.ReadFile(filepath.Join(e.dir, "notify.json")); err != nil || strings.Contains(string(b), "s1") {
+		t.Fatalf("notify.json: %s %v", b, err)
 	}
 }
 
