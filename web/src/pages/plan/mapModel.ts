@@ -217,6 +217,18 @@ export type MapDrawing = {
   height: number
 }
 
+// The lanes of one epic, and the items of other projects that have a link to it.
+export function onlyEpic(model: PlanModel, l: Layout, epic: string): Layout {
+  if (!epic) return l
+  const own = new Set(model.plan.items.filter((i) => i.epic === epic).map((i) => i.key))
+  const linked = (k: string) => [...model.blockers(k), ...model.dependents(k)].some((o) => own.has(o))
+  const lanes = l.lanes.map((lane) => ({
+    ...lane,
+    keys: lane.keys.filter((k) => own.has(k) || (model.isOutside(k) && linked(k))),
+  }))
+  return { ...l, lanes: lanes.filter((lane) => lane.keys.length) }
+}
+
 // The lanes that start closed. A large plan shows the lanes of the critical path only.
 export function startClosed(model: PlanModel, l: Layout): Set<string> {
   if (model.openCount <= 300) return new Set()

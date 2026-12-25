@@ -1,0 +1,326 @@
+.plan-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.plan-wrap {
+  flex-wrap: wrap;
+}
+.plan-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The map */
+.plan-map {
+  position: relative;
+  height: max(420px, calc(100dvh - 400px));
+  overflow: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: grab;
+}
+.plan-axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 24px;
+  background: var(--panel);
+}
+.plan-axis span {
+  position: absolute;
+  top: 4px;
+  white-space: nowrap;
+}
+.plan-axis span:first-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+.plan-canvas {
+  position: relative;
+}
+.plan-canvas > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.plan-grid {
+  stroke: var(--line);
+}
+.plan-line {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.25;
+}
+.plan-line.critical {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+.plan-line.cross {
+  stroke-dasharray: 5 4;
+}
+.plan-line.outside {
+  stroke-dasharray: 1.5 4;
+}
+#plan-critical path {
+  fill: var(--ink);
+}
+#plan-link path {
+  fill: var(--edge);
+}
+.plan-map .dim {
+  opacity: 0.2;
+}
+.plan-map .hide {
+  visibility: hidden;
+}
+.plan-lane {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 28px;
+}
+.plan-lane > .f {
+  position: sticky;
+  left: 8px;
+  width: max-content;
+  height: 28px;
+}
+.plan-lane-name {
+  display: flex;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+}
+.plan-nd {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--panel);
+  font: 500 11px / 1 var(--mono);
+  color: var(--mute);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.plan-nd .g {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+.plan-nd.cr {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  height: 62px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: var(--sel);
+  color: var(--ink);
+}
+.plan-nd .kk {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.plan-nd .tt {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 500 12px / 1.25 var(--sans);
+  white-space: normal;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.plan-nd.ext,
+.plan-nd.nospec {
+  border-style: dashed;
+}
+.plan-nd.on {
+  box-shadow: 0 0 0 3px var(--focus);
+}
+.plan-tick {
+  position: absolute;
+  width: 10px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--edge);
+}
+.plan-tick.run {
+  border-radius: 6px;
+  background: var(--sky);
+}
+
+/* The facts of the selection */
+.plan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 22px;
+  min-height: 76px;
+  padding: 10px 0;
+  box-shadow: 0 -1px var(--line);
+}
+.plan-bar > .grow {
+  flex-basis: 240px;
+}
+.plan-bar-title {
+  margin-top: 4px;
+  font-weight: 600;
+}
+.plan-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  margin: 0;
+}
+.plan-facts dt {
+  font-size: 11px;
+  color: var(--mute);
+}
+.plan-facts dd {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* The timeline. A day is --day wide. */
+.plan-tl {
+  --label: 270px;
+  overflow-x: auto;
+}
+.plan-tl-row {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plan-tl-row.epic {
+  min-height: 34px;
+  font-weight: 600;
+}
+.plan-tl-row.head {
+  min-height: 24px;
+  cursor: default;
+}
+.plan-tl-label {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  width: var(--label);
+  padding: 0 10px 0 4px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.plan-tl-label .g {
+  flex: none;
+}
+.plan-tl-sub {
+  font-weight: 400;
+  white-space: nowrap;
+}
+.plan-tl-track {
+  position: relative;
+  flex: none;
+  background:
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(var(--day) * 7)),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 calc(var(--day) * 5),
+      var(--soft) calc(var(--day) * 5) calc(var(--day) * 7)
+    );
+}
+.plan-tl-track > * {
+  position: absolute;
+}
+.plan-tl-today {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ver);
+}
+.plan-tl-tick {
+  top: 4px;
+  white-space: nowrap;
+}
+.plan-tl-bar {
+  top: 5px;
+  height: 20px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--sel);
+}
+.plan-tl-bar.run {
+  background: color-mix(in srgb, var(--sky) 35%, var(--panel));
+}
+.plan-tl-bar.critical {
+  border: 2px solid var(--ink);
+}
+.plan-tl-span {
+  top: 13px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--edge);
+}
+.plan-tl-slack {
+  top: 14px;
+  height: 2px;
+  background: var(--edge);
+}
+.plan-tl-key {
+  top: 8px;
+  font: 500 11px / 14px var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.plan-tl.weeks .plan-tl-key {
+  display: none;
+}
+.plan-tl-due {
+  top: 7px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .plan-map {
+    height: max(360px, calc(100dvh - 460px));
+  }
+  .plan-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    gap: 10px;
+    background: var(--panel);
+  }
+  .plan-tl {
+    --label: 110px;
+  }
+  .plan-tl-sub {
+    display: none;
+  }
+}
