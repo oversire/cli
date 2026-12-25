@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { errorText } from '../api/client'
 import { useKeys } from '../shell/registry'
 import { Icon } from './Icon'
@@ -39,10 +39,12 @@ async function copyLines(lines: LogLine[]): Promise<void> {
   }
 }
 
-function Line({ line, number, query }: { line: LogLine; number: number; query: string }) {
+type LineProps = { line: LogLine; number: number; query: string; at: boolean }
+
+function Line({ line, number, query, at }: LineProps) {
   const glyph = line.kind && GLYPH[line.kind]
   return (
-    <div class={line.kind ? `l k-${line.kind}` : 'l'}>
+    <div class={`l${line.kind ? ` k-${line.kind}` : ''}${at ? ' at' : ''}`} data-line={line.id}>
       <span class="no">
         {line.time === undefined ? number : new Date(line.time).toLocaleTimeString([], { hour12: false })}
         <span class="log-kind">{glyph && <StatusGlyph state={glyph[0]} label={glyph[1]} />}</span>
@@ -60,6 +62,7 @@ type Props = {
   live?: boolean // new lines come. The view follows them until the reader scrolls up
   unit?: string | undefined // show only the lines of this unit
   onClearUnit?(): void
+  goto?: { id: string } | undefined // scroll to this line. A new object scrolls again
 }
 
 // The reader of the log: it follows the end, and it keeps its place while new lines arrive.
@@ -90,13 +93,22 @@ function useReader(lines: LogLine[], live: boolean) {
     setReader({ follow: true })
     box.current?.focus()
   }
-  return { box, reader, view, onScroll, toggle, jump }
+  const stop = () => setReader({ follow: false, mark: last.current })
+  return { box, reader, view, onScroll, toggle, jump, stop }
 }
 
-export function LogView({ label, lines, live = false, unit, onClearUnit }: Props) {
+export function LogView({ label, lines, live = false, unit, onClearUnit, goto }: Props) {
   const [query, setQuery] = useState('')
   const [errors, setErrors] = useState(false)
-  const { box, reader, view, onScroll, toggle, jump } = useReader(lines, live)
+  const { box, reader, view, onScroll, toggle, jump, stop } = useReader(lines, live)
+  const [marked, setMarked] = useState<{ id: string }>()
+  useEffect(() => {
+    if (!goto) return
+    setQuery('')
+    setErrors(false)
+    stop()
+    setMarked(goto)
+  }, [goto])
   useKeys(
     useMemo(
       () => [
@@ -108,7 +120,8 @@ export function LogView({ label, lines, live = false, unit, onClearUnit }: Props
   )
   const numbers = useMemo(() => new Map(lines.map((l, i) => [l.id, i + 1])), [lines])
   const shown = filterLines(lines, { errors, unit, query })
-  const fresh = unseen(lines, shown, reader)
+  // A log that was never live has no new line.
+  const fresh = live || reader.mark ? unseen(lines, shown, reader) : 0
   const many = shown.length > MANY
   // While it follows, the range is at the end, before the scroll event tells it.
   const top = reader.follow ? shown.length * LINE - view.height : view.top
@@ -116,6 +129,17 @@ export function LogView({ label, lines, live = false, unit, onClearUnit }: Props
     ? visibleRange(top, view.height, LINE, shown.length, 20)
     : { start: 0, end: shown.length }
   const timed = lines.some((l) => l.time !== undefined)
+  // It runs after the filters are clear, so the line is in the list.
+  useLayoutEffect(() => {
+    const el = box.current
+    const at = marked ? shown.findIndex((l) => l.id === marked.id) : -1
+    if (!el || at < 0) return
+    const line = el.querySelector<HTMLElement>(`[data-line="${CSS.escape(marked?.id ?? '')}"]`)
+    const top = many || !line ? at * LINE : line.offsetTop - el.offsetTop
+    el.scrollTop = top - el.clientHeight / 2
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ block: 'nearest' })
+  }, [marked])
   return (
     <div class="logw">
       <div class="f logbar">
@@ -162,10 +186,18 @@ export function LogView({ label, lines, live = false, unit, onClearUnit }: Props
         >
           <div style={{ height: `${range.start * LINE}px` }} />
           {shown.slice(range.start, range.end).map((l) => (
-            <Line key={l.id} line={l} number={numbers.get(l.id) ?? 0} query={query} />
+            <Line
+              key={l.id}
+              line={l}
+              number={numbers.get(l.id) ?? 0}
+              query={query}
+              at={l.id === marked?.id}
+            />
           ))}
           <div style={{ height: `${(shown.length - range.end) * LINE}px` }} />
-          {shown.length === 0 && <p class="empty">No line for this filter.</p>}
+          {shown.length === 0 && (
+            <p class="empty">{lines.length ? 'No line for this filter.' : 'No output yet.'}</p>
+          )}
         </div>
         {fresh > 0 && (
           <button type="button" class="pill" onClick={jump}>
