@@ -101,7 +101,7 @@ const trebiCatalogKey = "Av6bL0fDX2i7hUF5ioVDsznuNX6OJE8hzMc82/wj7oM="
 func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string, reg *runtime.Registry, data string, hubHealth func() string, runner *orders.Runner, reports *reports, updates *update.Loop, models agents.Lister, probe *agentwire.Runtime, local *localSessions) ([]func(context.Context) error, error) {
 	serveCfg := cfg.ServeOrDefault()
 	// Before the hints and the listeners: no caller sees the files before the move ends.
-	dbs, err := openDataFiles(ctx, data)
+	dbs, err := openDataFiles(ctx, data, c.log)
 	if err != nil {
 		return nil, err
 	}

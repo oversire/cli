@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -17,7 +18,8 @@ type dataFiles struct {
 	rows            *events.Store
 }
 
-func openDataFiles(ctx context.Context, data string) (_ *dataFiles, err error) {
+// openDataFiles first moves an old events.db to the two files.
+func openDataFiles(ctx context.Context, data string, log *slog.Logger) (_ *dataFiles, err error) {
 	f := &dataFiles{}
 	defer func() {
 		if err != nil {
@@ -25,6 +27,9 @@ func openDataFiles(ctx context.Context, data string) (_ *dataFiles, err error) {
 		}
 	}()
 	if f.core, err = corestore.Open(ctx, filepath.Join(data, "core.db")); err != nil {
+		return nil, err
+	}
+	if err = events.Move(ctx, data, f.core, log); err != nil {
 		return nil, err
 	}
 	if f.telemetry, err = corestore.Open(ctx, filepath.Join(data, "telemetry.db")); err != nil {
