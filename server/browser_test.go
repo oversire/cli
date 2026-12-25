@@ -53,6 +53,7 @@ func newWeb(t *testing.T) web {
 		Route{Pattern: "GET /v1/public", Access: Public, Handle: echo},
 		Route{Pattern: "POST /v1/web/pair", Access: Public, Handle: echo},
 		Route{Pattern: "PUT /v1/picture", Access: Member, Handle: echo, Images: true},
+		Route{Pattern: "PUT /v1/bytes", Access: Member, Handle: echo, Bytes: true},
 		Route{Pattern: "GET /v1/local", Access: LoopbackOnly, Handle: echo},
 		Route{Pattern: "POST /v1/local", Access: LoopbackOnly, Handle: echo},
 		Route{Pattern: "POST /v1/host", Access: HostOnly, Handle: echo},
@@ -235,6 +236,11 @@ func TestBrowserRules(t *testing.T) {
 		expect(t, "picture", 200, "PUT", loop+"/v1/picture", "png", with(w.loopHeader(), "Content-Type", "image/png"))
 		expect(t, "picture of a CLI", 200, "PUT", loop+"/v1/picture", "jpg", []string{"Content-Type", "image/jpeg"})
 		expect(t, "picture of a CLI on another route", 403, "POST", loop+"/v1/thing", "png", []string{"Content-Type", "image/png"})
+		octets := []string{"Content-Type", "application/octet-stream"}
+		expect(t, "bytes", 200, "PUT", loop+"/v1/bytes", "x", with(w.loopHeader(), "Content-Type", "application/octet-stream"))
+		expect(t, "bytes of a CLI", 200, "PUT", loop+"/v1/bytes", "x", octets)
+		expect(t, "bytes on another route", 403, "POST", loop+"/v1/thing", "x", octets)
+		expect(t, "a picture on a bytes route", 403, "PUT", loop+"/v1/bytes", "x", []string{"Content-Type", "image/png"})
 		expect(t, "typed URL", 200, "GET", loop+"/v1/thing", "", []string{"Sec-Fetch-Site", "none"})
 		expect(t, "app", 200, "GET", tail+"/v1/thing", "", []string{"Authorization", "Bearer good"})
 		b = expect(t, "CLI", 200, "POST", loop+"/v1/thing", "{}", []string{"Content-Type", jsonCT})

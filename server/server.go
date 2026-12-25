@@ -459,9 +459,9 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			return
 		}
 		_, pattern := s.loopMux.Handler(r)
-		images := s.takesImages(pattern)
+		route := s.route(pattern)
 		if isAPI(r) && fromBrowser(r, false) {
-			if why := browserRefusal(r, "http", hosts, images); why != "" {
+			if why := browserRefusal(r, "http", hosts, route); why != "" {
 				WriteError(w, http.StatusForbidden, why)
 				return
 			}
@@ -473,7 +473,7 @@ func (s *Server) guard(port int, next http.Handler) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin not allowed")
 		case !slices.Contains(hosts, strings.ToLower(r.Host)):
 			WriteError(w, http.StatusForbidden, "host not allowed")
-		case writes(r.Method) && !takesBody(r, images) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
+		case writes(r.Method) && !takesBody(r, route) && !(r.Method == http.MethodDelete && r.URL.Path == "/v1/mcp"):
 			WriteError(w, http.StatusForbidden, "content type must be application/json")
 		case browserFetch(r.Header.Get("Sec-Fetch-Site")) && !opensLink(r):
 			WriteError(w, http.StatusForbidden, "browser fetch not allowed")
@@ -488,11 +488,14 @@ func opensLink(r *http.Request) bool {
 	return r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/go/") && r.Header.Get("Sec-Fetch-Mode") == "navigate"
 }
 
-// takesImages tells if the route of a pattern takes a picture as its body.
-func (s *Server) takesImages(pattern string) bool {
+// route gives the route of a pattern. No route gives the zero Route.
+func (s *Server) route(pattern string) Route {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(s.routes, func(r Route) bool { return r.Images && r.Pattern == pattern })
+	if n := slices.IndexFunc(s.routes, func(r Route) bool { return r.Pattern == pattern }); n >= 0 {
+		return s.routes[n]
+	}
+	return Route{}
 }
 
 // nullOriginRead tells if a request with Origin: null is a read of the content of a page or of
@@ -533,7 +536,7 @@ func (s *Server) onTailnet(route Route) http.Handler {
 			token = s.SessionToken(req)
 			if fromBrowser(req, token != "") {
 				scheme, hosts := s.remote(req)
-				if why := browserRefusal(req, scheme, hosts, route.Images); why != "" {
+				if why := browserRefusal(req, scheme, hosts, route); why != "" {
 					WriteError(w, http.StatusForbidden, why)
 					return
 				}
