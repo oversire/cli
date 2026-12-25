@@ -28,7 +28,7 @@ cli/web/
   src/api/     client.ts  live.ts  resource.ts  wire/<schema>.ts (generated)   [1192]
   src/shell/   registry.ts  areas.ts  router.ts  keys.ts  prefs.ts  Shell.tsx  Sidebar.tsx  TabBar.tsx  Palette.tsx  Help.tsx  More.tsx  [1192]
   src/ui/      one file for each part (section 7)                              [1192, 1194]
-  src/vendor/  markdown-it, highlight.js, Mermaid: copies of the files of the app. Do not edit  [1194]
+  src/vendor/  markdown-it, highlight.js, Mermaid: third-party files. Do not edit  [1194]
   src/styles/  tokens.css  base.css  shell.css [1192]   parts.css [1192, then 1194]
   src/fonts/   Red Hat Text, Red Hat Mono (woff2)                              [1192]
   public/      icon.svg  licenses/ (fonts and vendored files; OFL.txt is /ui/licenses/OFL.txt)  [1192, 1194]
@@ -147,7 +147,7 @@ Phone bar (fixed by the shell): Home `''`, Work `work`, Runs `runs`, Review `wor
 
 ## 6. Router and focus, `src/shell/router.ts` [1192]
 
-A URL is `/ui/<path>?<query>`. `<path>` uses the grammar of `RoutePath` in `contract/schema/link.json`, the same as the Swift app. Do not invent a second path for a place that the app has.
+A URL is `/ui/<path>?<query>`. `<path>` uses the grammar of `RoutePath` in `contract/schema/link.json`. Do not invent a second path for a place.
 
 ```
 export function navigate(to: string, o?: { replace?: boolean }): void   // to has no "/ui/"
@@ -230,7 +230,7 @@ Common props (`class`, `data-fid`, native attributes) are not listed. CSS classe
 | `Lane` | `label`, `spans: {from, to, kind: 'work'\|'wait'\|'other'}[]`, `from`, `to`, `ended?` |
 | `Strip` | `label`, `lanes: {id, label}[]`, `blocks: {id, lane, start, end?, usualEnd?, state, label}[]`, `marks?: {at, label}[]`, `range: {from, to} \| 'live'`, `selected?`, `onSelect?(id)`, `onOpen?(id)`; pure `layoutStrip()` in `ui/stripLayout.ts` |
 | `LogView` | `label`, `lines: {id, time?, text, kind?: 'cmd'\|'ok'\|'err'\|'ask'\|'note', unit?}[]`, `live?`, `unit?`, `onClearUnit?` (has search, Errors only `e`, Follow `f`, copy) |
-| `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of the app, loaded on first use; raw HTML off; a remote image shows as a link) |
+| `Markdown` | `text`, `image?: (src) => Promise<string \| undefined>` (a blob URL; with no function a picture is a link) (markdown-it, highlight.js, Mermaid: the files of `src/vendor/`, loaded on first use; raw HTML off; a remote image shows as a link) |
 
 Times are epoch milliseconds. `STATE_WORDS` in `ui/StatusGlyph.tsx` gives the word of a state.
 

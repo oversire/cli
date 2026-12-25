@@ -241,7 +241,7 @@ func (c Config) VerifyKeep() time.Duration {
 
 // ReviewConfig sets the review gate.
 type ReviewConfig struct {
-	// Order is the merge order of the repos of a group, for example [agent-binder, cli, oversire, cloud].
+	// Order is the merge order of the repos of a group, for example [cli, oversire, cloud].
 	// Repos that it does not name come after, in alphabetic order.
 	Order []string `json:"order,omitempty"`
 }

@@ -1,12 +1,12 @@
 # oversire autopilot [PROJECT]: run the queue of a project with no stops
 
-Goal: turn on the Autopilot switch of a project, or pause it, resume it or turn it off. When the switch is on, the OverSire app takes the ready items of the project in map order. For each item it plans (only an item with no spec), ships, merges on this Mac and sets Done. This session does none of that work.
+Goal: turn on the Autopilot switch of a project, or pause it, resume it or turn it off. When the switch is on, the OverSire daemon takes the ready items of the project in map order. For each item it plans (only an item with no spec), ships, merges on this machine and sets Done. This session does none of that work.
 
 ## Rules
 
-- The app runs the runbooks and merges. For an autopilot item, do not run `oversire ticket work`, `oversire review merge` or `git push`. Do not start a session for it.
-- Do not poll the state after the turn-on. The app does the work. The user sees the progress in the Queue page of the project.
-- The app asks the user to confirm the turn-on of an agent. Do not ask a second time in the chat.
+- The daemon runs the runbooks and merges. For an autopilot item, do not run `oversire ticket work`, `oversire review merge` or `git push`. Do not start a session for it.
+- Do not poll the state after the turn-on. The daemon does the work. The user sees the progress in the Queue page of the project.
+- OverSire asks the user to confirm the turn-on of an agent. Do not ask a second time in the chat.
 - Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 
 ## 1. Find the project
@@ -34,25 +34,25 @@ When the user says pause, resume, off or "stop autopilot", run the command at on
 {{if eq .Review.Mode "pr" -}}
 ## 4. Pull request mode: stop here
 
-- This project reviews code in pull requests. Autopilot refuses to turn on for this project, because it merges only on this Mac and never pushes. Tell the user: "Autopilot does not run on a project in pull request mode. It merges on this Mac and never pushes." Then stop here. Do not run the dry run.
+- This project reviews code in pull requests. Autopilot refuses to turn on for this project, because it merges only on this machine and never pushes. Tell the user: "Autopilot does not run on a project in pull request mode. It merges on this machine and never pushes." Then stop here. Do not run the dry run.
 {{else -}}
 ## 4. The dry run
 
-- Run `oversire autopilot on --dry-run` with the flags that the user gave: `--slots N`, `--epic E`, `--keys K,K` or `--plans auto|review`. A flag that the user did not give stays out: the app keeps its value.
+- Run `oversire autopilot on --dry-run` with the flags that the user gave: `--slots N`, `--epic E`, `--keys K,K` or `--plans auto|review`. A flag that the user did not give stays out: the daemon keeps its value.
 - Show the plan in short form: the order (the first 5 items and the count of the ready items), the runbook of each item (Plan then Ship for an item with no spec, else Ship), the merge rule, the stop rules and the forecast.
-- Exit 1: the app refuses. Show the text and the fix that it names. Stop. Do not try another way.
+- Exit 1: the daemon refuses. Show the text and the fix that it names. Stop. Do not try another way.
 
 ## 5. Turn it on
 
-- Run `oversire autopilot on` with the same flags. Do not ask the user a second time: the app asks.
-- When the command prints "Waits for your yes in OverSire", tell the user: "OverSire asks you to confirm. Click Turn on in the app." The command waits for the answer, for at most 10 min. Do not stop the command.
+- Run `oversire autopilot on` with the same flags. Do not ask the user a second time: OverSire asks.
+- When the command prints "Waits for your yes in OverSire", tell the user: "OverSire asks you to confirm. Answer Yes on the Queue page of the project." The command waits for the answer, for at most 10 min. Do not stop the command.
 - When the project lets agents turn on autopilot, no question comes and the command ends at once.
 
 ## 6. Read the exit code
 
-- Exit 0: show the state line. Tell the user: "Autopilot is on. The app does the work. You can end this session."
+- Exit 0: show the state line. Tell the user: "Autopilot is on. The daemon does the work. You can end this session."
 - Exit 1 with "You said no in OverSire.": tell the user and stop.
-- Exit 1 with "No answer yet": tell the user that the question stays open in the app, and stop.
-- Exit 1 with another text: the app refuses. The cause is one of these: the project reviews code in pull requests, it has no Orca workspace, it has no Ship runbook, or no daemon answers. Show the text and the fix that it names. Do not try another way.
+- Exit 1 with "No answer yet": tell the user that the question stays open in OverSire, and stop.
+- Exit 1 with another text: the daemon refuses. The cause is one of these: the project reviews code in pull requests, it has no Orca workspace, it has no Ship runbook, or no daemon answers. Show the text and the fix that it names. Do not try another way.
 - Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 {{end -}}

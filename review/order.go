@@ -6,7 +6,7 @@ import (
 )
 
 // Order is the merge order of the repos of a group: the daemon config review.order,
-// for example [agent-binder, oversire, cloud, cli].
+// for example [oversire, cloud, cli].
 type Order []string
 
 // Sort gives names in merge order: the names of o first, in the order of o, then the others in alphabetic order.

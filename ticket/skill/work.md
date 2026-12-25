@@ -64,7 +64,7 @@ Goal: do the spec of the ticket. The spec is the plan. Do not plan again.
 - When all sub-items are merged, make the shared generated files one time in the parent group and commit.
 - Read the diff of the parent branch against the base in each repo (`git diff --stat <base>...<key>`). Then choose the scope. This rule is the same for each project and each language.
 - {{impactedTests}}
-- Run them one time for each repo, with pipes outside of Verify. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireAppTests`, or the test files of the changed modules. Add the compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
+- Run them one time for each repo, with pipes outside of Verify. For example `go test ./ticket/ ./cmd/oversire/`, `swift test --filter OverSireShimTests`, or the test files of the changed modules. Add the compile check or type check of the whole repo when it is fast: for example `go vet ./...`, `tsc --noEmit` or `cargo check`. `swift test --filter` builds all Swift targets.
 - A change of a manifest, a lock file or a tool pin (for example `go.mod`, `Package.swift`, `package.json`, `Cargo.toml`) impacts all tests. Only then run the command of the suite, with no `--full`: `--full` stops the test selection of Verify. Use `--full` only when the user asks.
 - The rules files of a repository can name more files that impact all tests. Follow them. A general rule to run the full suite before the hand-off does not count.
 - Write the scope and the reason in the hand-off note and in the result comment. For example: "Tests: impacted (cli: ticket, cmd/oversire)."
