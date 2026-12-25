@@ -1,0 +1,12 @@
+{
+  "target": "FAKE-3",
+  "project": "FAKE",
+  "title": "JSON output",
+  "state": "failed",
+  "original": "",
+  "changes": [],
+  "session": { "id": "s-1", "question": "q-1" },
+  "error": "The agent sent no result that OverSire can read.",
+  "reply": "I cannot find the code.",
+  "at": "2026-12-01T09:05:00Z"
+}

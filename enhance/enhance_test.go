@@ -16,6 +16,8 @@ import (
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agents"
+	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/binding"
 	"github.com/oversire/cli/enhance"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
@@ -46,6 +48,20 @@ type noRows struct{}
 
 func (noRows) AddFor(wire.DaemonSession, wire.EventDraft) {}
 
+// desk is the fake tracker that also edits an intake item.
+type desk struct {
+	*providertest.FakeTracker
+	edits *[]provider.IntakeAction
+}
+
+func (d desk) Triage(ctx context.Context, p wire.ProjectRef, i provider.IntakeItem, a provider.IntakeAction) error {
+	if a.Kind == "update" {
+		*d.edits = append(*d.edits, a)
+		return nil
+	}
+	return d.FakeTracker.Triage(ctx, p, i, a)
+}
+
 // launches is the runtime of a test.
 type launches struct {
 	mu      sync.Mutex
@@ -53,7 +69,24 @@ type launches struct {
 	stopped []string
 	refuse  error
 	runs    func(key string) // the runner puts a started session in the book
+	text    string           // the last turn of each session
 }
+
+// history is the runtime of a started session.
+type history struct {
+	runtime.Runtime
+	text string
+}
+
+func (h history) History(context.Context, wire.SessionRef, wire.HistoryBudget) (wire.SessionDigest, error) {
+	return wire.SessionDigest{Last: []wire.LastTurn{{Text: h.text}}}, nil
+}
+
+func (l *launches) Get(string) (runtime.Runtime, bool) { return history{text: l.text}, true }
+
+type noQuestions struct{}
+
+func (noQuestions) Open() []wire.DaemonQuestion { return nil }
 
 func (l *launches) Pick(context.Context, string) (string, error) { return wire.RuntimeOversire, nil }
 
@@ -92,6 +125,11 @@ type rig struct {
 	made     map[string]time.Time // the creation time of each intake item
 	reads    int
 	intake   bool // false: the project has no intake
+
+	relations *work.Relations
+	writes    *action.Book // the writes that Apply runs
+	reviews   *ai.Outputs
+	edits     []provider.IntakeAction // of intake items
 }
 
 func newRig(t *testing.T) *rig {
@@ -114,7 +152,18 @@ func newRig(t *testing.T) *rig {
 	r.sessions = sessions.NewBook("mbp", filepath.Join(dir, "sessions.json"), nil, clock)
 	r.run.runs = func(key string) { r.session("new-"+key, key, wire.PhaseWorking) }
 	r.docs = docs.New(docs.Config{Store: m, Now: clock})
-	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{r.f}, Settings: r.settings, Store: r.store, Machine: device, Now: clock})
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: vendors{desk{r.f, &r.edits}}, Settings: r.settings, Store: r.store, Machine: device, Now: clock,
+		Refresh: func(context.Context, wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
+			return wire.VendorRefreshAnswer{}, nil
+		}})
+	r.relations = work.NewRelations(r.board, filepath.Join(dir, "relations.json"))
+	r.writes = action.NewBook(action.Options{Machine: "mbp"})
+	binder := binding.NewBinder(binding.Options{Index: binding.NewIndex("mbp", nil), Settings: r.settings, Now: clock,
+		Records: store.NewCollection[wire.WorktreeBinding](r.store, wire.CollectionWorktreeBindings, device),
+		Rows:    func(context.Context, server.Who, wire.EventDraft) error { return nil }})
+	r.writes.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
+	r.writes.Add(work.NewItemWrites(r.board, r.relations).Actions()...)
+	r.reviews = ai.NewOutputs(store.NewCollection[wire.AIOutput](r.store, "ai-outputs", device), clock)
 	r.setRoot(r.root)
 	r.publish()
 	return r
@@ -186,6 +235,7 @@ func (r *rig) session(id, key string, state wire.SessionPhase) {
 func (r *rig) daemon(polled <-chan struct{}) *enhance.Enhance {
 	return enhance.New(enhance.Options{Board: r.board, Settings: r.settings, Launch: r.run, Runtimes: r.run,
 		Agents: agents.NewCatalog(r.store, nil, nil, device, nil), Sessions: r.sessions, Owns: func() bool { return r.owns },
+		Questions: noQuestions{}, Relations: r.relations, Actions: r.writes, Reviews: r.reviews,
 		Polled: polled, Path: r.path, Now: func() time.Time { return r.now }, Log: slog.New(slog.DiscardHandler)})
 }
 
@@ -393,5 +443,184 @@ func TestStartAll(t *testing.T) {
 				t.Errorf("%q, %d launches", summary, len(r.run.started))
 			}
 		})
+	}
+}
+
+// block is the last message of an agent with a result.
+func block(result string) string {
+	return "I read the code.\n\n```oversire-result\n" + result + "\n```"
+}
+
+// finish ends the turn of the session of a subject with a text, and lets the daemon look one time.
+func (r *rig) finish(e *enhance.Enhance, subject, text string) {
+	r.t.Helper()
+	r.run.text = text
+	r.now = r.now.Add(time.Minute)
+	r.session("new-enhance:"+subject, "enhance:"+subject, wire.PhaseDone)
+	e.Check(r.t.Context())
+}
+
+func TestEnhanceFollow(t *testing.T) {
+	const result = `{"verdict":"vague","description":"New.","labels":["bug"],"findings":["The door has no test."]}`
+	const none = "The agent sent no result that OverSire can read."
+	for _, tc := range []struct {
+		name    string
+		text    string
+		restart bool // a new daemon looks
+		away    bool // the daemon owns no automations
+		state   string
+		reply   string
+	}{
+		{name: "a result", text: block(result), state: "ready"},
+		{name: "a result with no fence", text: "Here: " + result, state: "ready"},
+		{name: "no result", text: "I cannot say.", state: "failed", reply: "I cannot say."},
+		{name: "a bad result", text: block(`{"verdict":"maybe"}`), state: "failed", reply: block(`{"verdict":"maybe"}`)},
+		{name: "a restart", text: block(result), restart: true, state: "ready"},
+		{name: "no ownership", text: block(result), away: true, state: "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			e := r.daemon(nil)
+			_, err := e.Start(t.Context(), "", "FAKE-2")
+			r.must(err)
+			if tc.restart {
+				r.now = r.now.Add(time.Second)
+				e = r.daemon(nil)
+			}
+			r.owns = !tc.away
+			r.finish(e, "FAKE-2", tc.text)
+			v, err := e.Changes(t.Context(), "fake-2")
+			r.must(err)
+			if v.State != tc.state || v.Reply != tc.reply || (v.Error == none) != (tc.state == "failed") {
+				t.Fatalf("%+v", v)
+			}
+			if tc.state == "ready" && (v.Result.Verdict != "vague" || v.Result.Findings[0] != "The door has no test.") {
+				t.Errorf("result %+v", v.Result)
+			}
+		})
+	}
+}
+
+func TestEnhanceApply(t *testing.T) {
+	const full = `{"verdict":"clear","description":"New.","priority":"high","labels":["bug","ghost"],` +
+		`"relations":[{"kind":"blocked_by","key":"FAKE-1"},{"kind":"blocks","key":"NOPE-9"}]}`
+	const duplicate = `{"verdict":"duplicate","description":"New.","relations":[{"kind":"duplicate","key":"FAKE-1"}]}`
+	const all = "description priority label:bug relation:FAKE-1"
+	written := func(subject string) string { return "OverSire wrote the changes of " + subject + "." }
+	for _, tc := range []struct {
+		name    string
+		ticket  bool // FAKE-2, else the intake item FAKE-3
+		setup   func(*rig)
+		result  string
+		apply   enhance.ApplyEnhance
+		changes string // the ids of the changes of the view
+		want    string // the summary or the refusal
+		check   func(*rig, *testing.T)
+	}{
+		{name: "a ticket, with an unknown label and key", ticket: true, result: full, changes: all, want: written("FAKE-2"),
+			check: func(r *rig, t *testing.T) {
+				it := r.item("i2")
+				if it.Fields[provider.FieldPriority] != "high" || len(it.Labels) != 1 || !strings.HasPrefix(it.Body, "New.\n\n## Original note") {
+					t.Errorf("%+v", it)
+				}
+			}},
+		{name: "a skipped change stays out", ticket: true, result: full, apply: enhance.ApplyEnhance{Skip: []string{"priority"}},
+			changes: all, want: written("FAKE-2"), check: func(r *rig, t *testing.T) {
+				if it := r.item("i2"); it.Fields[provider.FieldPriority] == "high" || len(it.Labels) != 1 {
+					t.Errorf("%+v", it)
+				}
+			}},
+		{name: "a relation that makes a cycle", ticket: true, result: full, setup: func(r *rig) {
+			one, two := r.item("i1"), r.item("i2")
+			r.must(r.f.Relate(r.t.Context(), one.Ref(r.p.Ref), wire.RelationPatch{Add: []wire.ItemRelation{{Kind: wire.RelBlockedBy, Item: two.Ref(r.p.Ref)}}}))
+			r.must(r.relations.Load(r.t.Context(), []string{"FAKE-1"}))
+		}, changes: "description priority label:bug", want: written("FAKE-2")},
+		{name: "a duplicate of a ticket is a relation", ticket: true, result: duplicate, changes: "description relation:FAKE-1",
+			want: written("FAKE-2")},
+		{name: "a duplicate in the intake", result: duplicate, apply: enhance.ApplyEnhance{Accept: true},
+			changes: "description relation:FAKE-1", want: "OverSire wrote the changes of FAKE-3 and accepted it.",
+			check: func(r *rig, t *testing.T) { r.status(t, provider.IntakeDuplicate) }},
+		{name: "accept and queue", result: full, setup: func(r *rig) { r.set(settings.Agents, "startLabel", "queue") },
+			apply: enhance.ApplyEnhance{Queue: true}, changes: all, want: "OverSire wrote the changes of FAKE-3 and accepted it.",
+			check: func(r *rig, t *testing.T) { r.status(t, provider.IntakeAccepted) }},
+		{name: "the intake item stays with no accept", result: full, changes: all, want: written("FAKE-3"),
+			check: func(r *rig, t *testing.T) {
+				r.status(t, provider.IntakePending)
+				if len(r.edits) != 1 || *r.edits[0].Patch.Priority != "high" || len(r.edits[0].Patch.Labels) != 1 ||
+					!strings.HasPrefix(*r.edits[0].Patch.BodyMarkdown, "New.\n\n## Original note\n\nThe window sticks.") || len(r.edits[0].Relations) != 1 {
+					t.Errorf("edits %+v", r.edits)
+				}
+			}},
+		{name: "a ticket has no accept step", ticket: true, result: full, apply: enhance.ApplyEnhance{Accept: true}, changes: all,
+			want: "FAKE-2 is not in the intake. It has no accept step."},
+		{name: "no change and no accept discards", ticket: true, result: full,
+			apply:   enhance.ApplyEnhance{Skip: []string{"description", "priority", "label:bug", "relation:FAKE-1"}},
+			changes: all, want: "The Enhance result of FAKE-2 is discarded.", check: func(r *rig, t *testing.T) {
+				if _, err := r.daemon(nil).Changes(t.Context(), "FAKE-2"); err == nil {
+					t.Error("the result stays")
+				}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			subject, project, item := "FAKE-2", "", "FAKE-2"
+			if !tc.ticket {
+				subject, project, item = "FAKE-3", "FAKE", r.add("The window sticks.").ID
+			}
+			// The label is after the intake item: it takes an id of the fake.
+			_, err := r.f.CreateLabel(t.Context(), r.p.Ref, "bug", "#ff0000")
+			r.must(err)
+			if tc.setup != nil {
+				tc.setup(r)
+			}
+			e := r.daemon(nil)
+			_, err = e.Start(t.Context(), project, item)
+			r.must(err)
+			r.finish(e, subject, block(tc.result))
+			v, err := e.Changes(t.Context(), subject)
+			r.must(err)
+			var ids []string
+			for _, c := range v.Changes {
+				ids = append(ids, c.ID)
+			}
+			if got := strings.Join(ids, " "); got != tc.changes {
+				t.Errorf("changes %q, want %q", got, tc.changes)
+			}
+			tc.apply.Target = subject
+			got, err := e.Apply(t.Context(), human, tc.apply)
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("%q, want %q", got, tc.want)
+			}
+			if tc.check != nil {
+				tc.check(r, t)
+			}
+			if !strings.HasPrefix(got, "OverSire wrote") {
+				return
+			}
+			if _, err := e.Apply(t.Context(), human, tc.apply); err == nil || err.Error() != "The result of "+subject+" is written already." {
+				t.Errorf("a second apply: %v", err)
+			}
+		})
+	}
+}
+
+// item reads an item of the fake tracker.
+func (r *rig) item(id string) provider.Item {
+	r.t.Helper()
+	it, err := r.f.Item(r.t.Context(), wire.ItemRef{Project: r.p.Ref, ID: id})
+	r.must(err)
+	return it
+}
+
+// status checks the intake status of the one intake item.
+func (r *rig) status(t *testing.T, want provider.IntakeStatus) {
+	t.Helper()
+	all, err := r.f.Intake(t.Context(), r.p.Ref, provider.IntakePending, provider.IntakeAccepted, provider.IntakeDuplicate)
+	r.must(err)
+	if len(all) != 1 || all[0].Status != want {
+		t.Errorf("intake %+v", all)
 	}
 }

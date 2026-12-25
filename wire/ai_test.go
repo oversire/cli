@@ -12,4 +12,5 @@ func TestAIFixtures(t *testing.T) {
 	roundTrip[GroomReview](t, "groom-review")
 	roundTrip[GroomView](t, "groom-view")
 	roundTrip[IntakeList](t, "intake-list")
+	roundTrip[EnhanceView](t, "enhance-view")
 }

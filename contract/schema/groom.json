@@ -108,16 +108,7 @@
         },
         "project": { "description": "The identifier of the shown project.", "type": "string" },
         "review": { "$ref": "#/$defs/GroomReview" },
-        "session": {
-          "description": "The Groom session of the review.",
-          "type": "object",
-          "properties": {
-            "id": { "type": "string" },
-            "question": { "description": "The id of the open question of the session.", "type": "string" }
-          },
-          "required": ["id"],
-          "additionalProperties": false
-        },
+        "session": { "$ref": "intake.json#/$defs/AskedSession" },
         "scope": {
           "description": "What a run with the given scope reads.",
           "type": "object",

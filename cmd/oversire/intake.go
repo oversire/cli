@@ -24,7 +24,8 @@ const intakeUsage = `usage:
   oversire intake snooze <KEY> --until YYYY-MM-DD | --days N [--comment-file F|-]
   oversire intake duplicate <KEY> --of KEEP [--comment-file F|-]
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER] [--comment-file F|-]
-  oversire intake enhance <ID|KEY> [--project P]
+  oversire intake enhance <ID|KEY> [--project P] [--show]
+  oversire intake apply <ID|KEY> [--project P] [--skip F]... [--accept] [--queue]
   oversire intake triage-all <PROJECT>
   oversire intake delete <KEY>
 <KEY> is the key of the work item, a number with --project, or an intake id with --project.
@@ -35,7 +36,7 @@ Each command takes --json, --harness H and --session ID.
 --body-file - and --comment-file - read the text from stdin. The text has at most 1 MB.
 The app on this Mac runs the command. Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or no app.`
 
-// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|triage-all|delete>`.
+// intake runs `oversire intake <create|list|show|accept|decline|snooze|duplicate|edit|enhance|apply|triage-all|delete>`.
 func (c *cli) intake(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return &exitError{2, errors.New(intakeUsage)}
@@ -45,7 +46,7 @@ func (c *cli) intake(ctx context.Context, args []string) error {
 		return c.intakeCreate(ctx, args[1:])
 	case "triage-all":
 		return c.intakeTriageAll(ctx, args[1:])
-	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "enhance", "delete":
+	case "list", "show", "accept", "decline", "snooze", "duplicate", "edit", "enhance", "apply", "delete":
 		return c.intakeSub(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown intake command %q\n%s", args[0], intakeUsage)}
@@ -109,7 +110,8 @@ func (c *cli) intakeCreate(ctx context.Context, args []string) error {
 type intakeFlags struct {
 	status, commentFile, until, of, bodyFile, priority, parent, title string
 	days, limit                                                       int
-	detail, queue                                                     bool
+	detail, queue, accept, show                                       bool
+	skip                                                              stringList
 	// The relation flags by relation kind.
 	relate map[string]*string
 }
@@ -135,10 +137,17 @@ func (it *intakeFlags) register(fs *flag.FlagSet, sub string) {
 			it.relate[kind] = fs.String(flagName, "", "the key of the other item")
 		}
 	}
-	if sub == "accept" {
+	if sub == "accept" || sub == "apply" {
 		fs.BoolVar(&it.queue, "queue", false, "also set the start label, so the work queue takes the item")
 	}
-	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" {
+	switch sub {
+	case "apply":
+		fs.BoolVar(&it.accept, "accept", false, "also accept the intake item")
+		fs.Var(&it.skip, "skip", "a change of enhance --show that stays out")
+	case "enhance":
+		fs.BoolVar(&it.show, "show", false, "show the result of the last run")
+	}
+	if sub != "list" && sub != "show" && sub != "delete" && sub != "enhance" && sub != "apply" {
 		fs.StringVar(&it.commentFile, "comment-file", "", "a Markdown comment for the work item: a file, or - for stdin")
 	}
 }
@@ -183,6 +192,27 @@ func (c *cli) intakeSub(ctx context.Context, sub string, args []string) error {
 	}
 	if len(pos) != 1 {
 		return bad(nil)
+	}
+	// The result of an Enhance has its own project.
+	if sub == "apply" || sub == "enhance" && it.show {
+		target, err := enhanceTarget(pos[0], *f.project)
+		if err != nil {
+			return bad(err)
+		}
+		a["target"] = target
+		if it.show {
+			return c.runApp(ctx, f, "enhance.show", a, c.printEnhance)
+		}
+		if len(it.skip) > 0 {
+			a["skip"] = it.skip
+		}
+		if it.accept {
+			a["accept"] = true
+		}
+		if it.queue {
+			a["queue"] = true
+		}
+		return c.runApp(ctx, f, "enhance.apply", a, nil)
 	}
 	project, id, err := intakeRef(pos[0], *f.project)
 	if err != nil {
@@ -284,6 +314,50 @@ func (it *intakeFlags) edit(c *cli, a map[string]any, project string) (err error
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
+
+// enhanceTarget gives the target of an Enhance result: the key, else the text as an intake item id.
+func enhanceTarget(arg, project string) (string, error) {
+	arg = strings.TrimSpace(arg)
+	if k, err := keyIn(arg, project); err == nil {
+		return k, nil
+	}
+	if arg == "" || digits.MatchString(arg) {
+		return "", errors.New("give a key, an intake id, or --project with a number")
+	}
+	return arg, nil
+}
+
+// printEnhance prints the result of an Enhance and the changes that apply can write.
+func (c *cli) printEnhance(data json.RawMessage) error {
+	var v wire.EnhanceView
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("The daemon answer is not valid: %w", err)
+	}
+	if v.Error != "" {
+		fmt.Fprintln(c.out, v.Error)
+	}
+	if v.Reply != "" {
+		fmt.Fprintf(c.out, "\n%s\n", v.Reply)
+	}
+	if v.Result != nil {
+		fmt.Fprintf(c.out, "Verdict: %s\n", v.Result.Verdict)
+		for _, finding := range v.Result.Findings {
+			fmt.Fprintf(c.out, "- %s\n", finding)
+		}
+	}
+	for _, ch := range v.Changes {
+		text := ch.Value
+		if ch.Kind == "description" {
+			fmt.Fprintf(c.out, "\n%s:\n%s\n", ch.ID, text)
+			continue
+		}
+		if ch.Old != "" {
+			text = ch.Old + " -> " + text
+		}
+		fmt.Fprintf(c.out, "%s: %s\n", ch.ID, strings.TrimSpace(ch.Relation+" "+text))
+	}
+	return nil
+}
 
 // intakeRef gives the project and the id for the app. A key gives its project and the key. A number with a project gives
 // P-N. Other text with a project is an intake id.
@@ -418,6 +492,9 @@ const intakeHelp = `  oversire intake create --project P --title T [--body-file 
   oversire intake edit <KEY> [--title T] [--body-file F|-] [--priority X] [--parent KEY|none] [--blocks|--blocked-by|--relates-to|--duplicate-of OTHER]
                                                        change an intake item and keep it in the intake
   oversire intake enhance <ID|KEY> [--project P]       start Enhance for one item: an agent writes a better text
+  oversire intake enhance <ID|KEY> --show              show the result and the changes that apply can write
+  oversire intake apply <ID|KEY> [--skip F]... [--accept] [--queue]
+                                                       write the result of Enhance (a human only)
   oversire intake triage-all <PROJECT>                 start Enhance for each pending intake item
   oversire intake delete <KEY>                         delete an intake item and its work item (a human only)
 `

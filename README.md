@@ -470,6 +470,8 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire intake duplicate <KEY> --of KEEP [--comment-file F\|-]` | Close the item as a duplicate of `KEEP`. |
 | `oversire intake edit <KEY> [--title T] [--body-file F\|-] [--priority X] [--parent KEY\|none] [--blocks\|--blocked-by\|--relates-to\|--duplicate-of OTHER] [--comment-file F\|-]` | Change the item and keep it in the intake. |
 | `oversire intake enhance <ID\|KEY> [--project P]` | Start the Enhance agent for one intake item or item. An agent can run it. `ID` needs `--project`. |
+| `oversire intake enhance <ID\|KEY> --show` | Show the result of the last Enhance run and the changes that `intake apply` can write. |
+| `oversire intake apply <ID\|KEY> [--skip F]... [--accept] [--queue]` | Write the result: the description with the original text, the priority, the labels and the relations. F is an id of `--show`. `--accept` also accepts an intake item; `--queue` also sets the start label. With nothing to write and no accept, it discards the result. An agent cannot run it. |
 | `oversire intake triage-all <PROJECT>` | Start an Enhance session for each pending intake item of the project. |
 | `oversire intake delete <KEY>` | Delete the intake item and its work item. A person or an agent runs it. |
 | `oversire people list [--project P] [--json]` | List the people: NAME, LOGIN, SOURCES, MACHINES and ID. Without `--project` the list has all projects, the code host collaborators and the owners of the machines. The email is only in `--json`. |

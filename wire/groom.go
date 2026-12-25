@@ -65,7 +65,7 @@ type GroomView struct {
 	Projects []GroomProject `json:"projects"`
 	Project  string         `json:"project,omitempty"`
 	Review   *GroomReview   `json:"review,omitempty"`
-	Session  *GroomSession  `json:"session,omitempty"`
+	Session  *AskedSession `json:"session,omitempty"`
 	Scope    *GroomScope    `json:"scope,omitempty"`
 	Labels   []string       `json:"labels"`
 	Last     *GroomLast     `json:"last,omitempty"`
@@ -76,11 +76,6 @@ type GroomProject struct {
 	Name   string `json:"name"`
 	Intake bool   `json:"intake"`
 	State  string `json:"state,omitempty"` // running, failed or ready
-}
-
-type GroomSession struct {
-	ID       string `json:"id"`
-	Question string `json:"question,omitempty"` // the open question
 }
 
 // GroomScope is what a run reads.

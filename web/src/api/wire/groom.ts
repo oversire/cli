@@ -1,4 +1,5 @@
 // Generated from contract/schema/groom.json by "go test ./web -run TestWireTypes -update". Do not edit.
+import type * as intake from './intake'
 
 export type GroomKind = string
 
@@ -71,8 +72,5 @@ export type GroomView = {
     max: number
     skipped: string[]
   }
-  session?: {
-    id: string
-    question?: string
-  }
+  session?: intake.AskedSession
 }

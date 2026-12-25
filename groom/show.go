@@ -65,7 +65,7 @@ func (r *Runs) View(ctx context.Context, project string, s Scope) (wire.GroomVie
 	v.Project = p.Summary.Identifier
 	if rec, ok := r.review(p.Summary.Ref.StoreKey()); ok {
 		v.Review = &rec
-		v.Session = r.asked(v.Project, rec)
+		v.Session = r.turns.Asked(startKey(v.Project), rec.At)
 	}
 	intake, backlog, skipped, err := r.Plan(ctx, project, s)
 	if err != nil {
@@ -89,21 +89,6 @@ func (r *Runs) View(ctx context.Context, project string, s Scope) (wire.GroomVie
 		v.Last = &wire.GroomLast{At: last[0].At, Changed: last[0].Changed}
 	}
 	return v, nil
-}
-
-// asked gives the session of the review and its open question.
-func (r *Runs) asked(ident string, rec wire.GroomReview) *wire.GroomSession {
-	s, ok := r.session(ident, rec.At)
-	if !ok {
-		return nil
-	}
-	out := &wire.GroomSession{ID: s.ID}
-	for _, q := range r.o.Questions.Open() {
-		if q.Session == s.ID || s.Terminal != "" && q.Terminal == s.Terminal {
-			out.Question = q.ID
-		}
-	}
-	return out
 }
 
 // Plan gives the count of the items that a run with the scope reads, and the keys that it does not read.

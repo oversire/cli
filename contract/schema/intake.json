@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/intake.json",
   "title": "OverSire intake",
-  "description": "The intake items that the daemon gives to its pages (OVERSIRE-1315): the data of the action intake.list.",
+  "description": "The data of the pages of intake and Enhance (OVERSIRE-1315): the data of the actions intake.list and enhance.show. EnhanceResult is the JSON object in the oversire-result block of the last message of an Enhance session.",
   "x-oversire-schema": 1,
   "$defs": {
     "IntakeRow": {
@@ -39,6 +39,77 @@
         "total": { "description": "The count of the items before the limit.", "type": "integer", "minimum": 0 }
       },
       "required": ["items", "total"],
+      "additionalProperties": false
+    },
+    "AskedSession": {
+      "description": "The session of an AI review (Enhance, Groom).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "question": { "description": "The id of the open question of the session.", "type": "string" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "EnhanceResult": {
+      "type": "object",
+      "properties": {
+        "verdict": { "description": "clear, vague, duplicate, off_vision, reproduced or not_reproduced.", "type": "string" },
+        "description": { "type": "string" },
+        "priority": { "description": "urgent, high, medium or low. Absent: none.", "type": "string" },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "description": "blocked_by, blocks, duplicate or relates_to.", "type": "string" },
+              "key": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": ["kind", "key"],
+            "additionalProperties": false
+          }
+        },
+        "findings": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["verdict", "description", "labels", "relations", "findings"],
+      "additionalProperties": false
+    },
+    "EnhanceChange": {
+      "description": "One change that Apply can write.",
+      "type": "object",
+      "properties": {
+        "id": { "description": "The value of skip of enhance.apply: description, priority, label:<name> or relation:<KEY>.", "type": "string" },
+        "kind": { "enum": ["description", "priority", "label", "relation", "duplicate"] },
+        "value": { "description": "The new description, the priority, the label name, or the key of the other item.", "type": "string" },
+        "old": { "description": "What the value replaces.", "type": "string" },
+        "relation": { "description": "relation: blockedBy, blocks or relatesTo.", "type": "string" },
+        "title": { "description": "The title of the other item.", "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["id", "kind", "value"],
+      "additionalProperties": false
+    },
+    "EnhanceView": {
+      "description": "The data of the action enhance.show: one Enhance and the changes that it can write.",
+      "type": "object",
+      "properties": {
+        "target": { "description": "The subject: the item key, else the intake item id.", "type": "string" },
+        "project": { "type": "string" },
+        "intake": { "description": "The intake item id, while the item is in the intake.", "type": "string" },
+        "title": { "type": "string" },
+        "state": { "enum": ["running", "ready", "failed", "applied"] },
+        "result": { "$ref": "#/$defs/EnhanceResult" },
+        "original": { "description": "The description at the start of the run.", "type": "string" },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/EnhanceChange" } },
+        "queue": { "description": "The item can be accepted and queued.", "type": "boolean" },
+        "session": { "$ref": "#/$defs/AskedSession" },
+        "error": { "description": "failed: the text for the user.", "type": "string" },
+        "reply": { "description": "failed: the last text of the agent.", "type": "string" },
+        "at": { "description": "running: the start of the run. Else its end.", "type": "string", "format": "date-time" }
+      },
+      "required": ["target", "project", "title", "state", "original", "changes", "at"],
       "additionalProperties": false
     }
   }
