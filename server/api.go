@@ -93,6 +93,7 @@ type Route struct {
 	Access  Access
 	Handle  http.HandlerFunc
 	Images  bool // a write also takes a body of image/png or image/jpeg
+	Bytes   bool // a write also takes a body of application/octet-stream
 }
 
 // Peer is one node of `tailscale status --json`.

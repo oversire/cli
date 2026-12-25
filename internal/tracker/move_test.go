@@ -55,7 +55,7 @@ func TestExportImport(t *testing.T) {
 	for name, bad := range map[string]string{
 		"cut":          raw[:len(raw)/2],
 		"wrong counts": strings.Replace(raw, `"items":2`, `"items":3`, 1),
-		"newer schema": strings.Replace(raw, `"schema":1`, `"schema":9`, 1),
+		"newer schema": strings.Replace(raw, `"schema":`, `"schema":9`, 1),
 	} {
 		if _, err := f.s.Import(f.ctx(), strings.NewReader(bad)); err == nil {
 			t.Errorf("%s: no error", name)

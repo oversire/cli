@@ -17,6 +17,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -54,6 +55,9 @@ type builtinRig struct {
 	seen    int64         // the last row that changes gave
 	cursor  func() string // of the live feed
 	intake  string        // the key of the last intake item
+	linked  *stepped      // the tracker of rig.f, as the board has it
+	saved   *receipts
+	late    atomic.Int64 // the clock of the board is this much ahead
 }
 
 func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
@@ -66,7 +70,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		}
 	}
 	dir := t.TempDir()
-	adapter, registry, db, _ := oversiretest.Open(t, keys...)
+	adapter, registry, db, log := oversiretest.Open(t, keys...)
 	telemetry, err := corestore.Open(ctx, filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { telemetry.Close() })
@@ -86,7 +90,9 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	must(err)
 
 	linked := providertest.NewFakeTracker()
-	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked}, tracker: adapter, events: rows}
+	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
+	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
+		saved: saved, linked: &stepped{FakeTracker: linked}}
 	r.docs = docs.New(docs.Config{Store: m, Changed: func() {
 		r.board.Changed()
 		r.frames.Add(1)
@@ -103,11 +109,14 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
 	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 		vr.Wait = 30
+		r.mu.Lock()
+		r.reads = append(r.reads, vr)
+		r.mu.Unlock()
 		return poller.Refresh(ctx, vr)
 	}
 	r.writer = capture.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
-	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
-		Refresh: refresh})
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, r.linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
+		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }})
 	r.actions(dir, time.Now)
 	r.rel = work.NewRelations(r.board, filepath.Join(dir, "epic-relations.json"))
 	r.book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return work.Signals{} }).Actions()...)

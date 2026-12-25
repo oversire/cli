@@ -246,7 +246,7 @@ func (m *mcp) run(r *http.Request, s Spec, input json.RawMessage) mcpResult {
 	}
 	// The table refuses a human-only action. Its args do not matter.
 	if !s.HumanOnly {
-		if err := check(s.Args, input); err != nil {
+		if err := Check(s.Args, input); err != nil {
 			return toolResult(err.Error()+"\n\n"+s.info().Text(), true)
 		}
 	}

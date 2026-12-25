@@ -4,30 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
-	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
-	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
 // ItemParts reads and changes the comments, files and links of an item, and archives, deletes and restores an item.
 // It also finds an item that is not loaded by its key.
 type ItemParts struct {
-	b      *Board
-	x      *Context // the sessions of an item
-	client *http.Client
+	b *Board
+	x *Context // the sessions of an item
 }
 
-func NewItemParts(b *Board, x *Context) *ItemParts {
-	return &ItemParts{b: b, x: x, client: &http.Client{Timeout: 10 * time.Minute}}
-}
+func NewItemParts(b *Board, x *Context) *ItemParts { return &ItemParts{b, x} }
 
 // Actions gives the entries of the table.
 func (p *ItemParts) Actions() []action.Spec {
@@ -67,18 +59,18 @@ func (p *ItemParts) Actions() []action.Spec {
 
 // find gives the item of the key: a loaded one, else one that the tracker of its project knows. With ok false the
 // tracker has no item of the key, and it holds only the project and the key.
-func (p *ItemParts) find(ctx context.Context, key string) (it Item, ok bool, err error) {
-	it, notLoaded := p.b.Item(key)
+func (b *Board) find(ctx context.Context, key string) (it Item, ok bool, err error) {
+	it, notLoaded := b.Item(key)
 	if notLoaded == nil {
 		return it, true, nil
 	}
 	key = strings.ToUpper(strings.TrimSpace(key))
 	prefix, _, _ := strings.Cut(key, "-")
-	s, err := p.b.Project(prefix)
+	s, err := b.Project(prefix)
 	if err != nil {
 		return Item{}, false, notLoaded
 	}
-	t, err := p.b.Tracker(ctx, s.Summary.Ref.Account)
+	t, err := b.Tracker(ctx, s.Summary.Ref.Account)
 	if err != nil {
 		return Item{}, false, err
 	}
@@ -100,7 +92,7 @@ func (p *ItemParts) at(ctx context.Context, c action.Call, in any, key *string) 
 	if err := c.Decode(in); err != nil {
 		return nil, err
 	}
-	it, ok, err := p.find(ctx, *key)
+	it, ok, err := p.b.find(ctx, *key)
 	switch {
 	case err != nil:
 		return nil, err
@@ -356,7 +348,7 @@ func (p *ItemParts) restore(ctx context.Context, c action.Call) (action.Answer, 
 		return action.Answer{}, err
 	}
 	// A deleted item is not found. The tracker then restores it by its key.
-	it, _, err := p.find(ctx, in.Key)
+	it, _, err := p.b.find(ctx, in.Key)
 	if err != nil {
 		return action.Answer{}, err
 	}
@@ -373,81 +365,4 @@ func (p *ItemParts) restore(ctx context.Context, c action.Call) (action.Answer, 
 	}
 	w.kept(ctx, "", nil, nil)
 	return action.Answer{Summary: w.key() + " is restored."}, nil
-}
-
-// Routes gives the download of a file of an item. home sends a call to the machine that reads the trackers.
-func (p *ItemParts) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/item-files/{id}", Access: server.Member, Handle: home(p.download)}}
-}
-
-// download sends a file as an attachment, so a browser does not show it as a page.
-func (p *ItemParts) download(w http.ResponseWriter, r *http.Request) {
-	key, id := r.URL.Query().Get("key"), r.PathValue("id")
-	if key == "" {
-		server.WriteError(w, http.StatusBadRequest, "Give key.")
-		return
-	}
-	body, name, err := p.open(provider.WithUser(r.Context()), key, id)
-	switch {
-	case errors.Is(err, provider.ErrNotFound) || action.Refused(err):
-		server.WriteError(w, http.StatusNotFound, err.Error())
-		return
-	case err != nil:
-		server.WriteError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	defer body.Close()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = io.Copy(w, body) // a cut answer is an error at the caller
-}
-
-// open gives the bytes and the name of a file: from the tracker, or from the signed address that it gives.
-func (p *ItemParts) open(ctx context.Context, key, id string) (io.ReadCloser, string, error) {
-	it, ok, err := p.find(ctx, key)
-	switch {
-	case err != nil:
-		return nil, "", err
-	case !ok:
-		return nil, "", action.NotAllowed("OverSire has no item %s.", key)
-	}
-	t, err := p.b.Tracker(ctx, it.Project.Summary.Ref.Account)
-	if err != nil {
-		return nil, "", err
-	}
-	if opener, ok := t.(provider.FileOpener); ok {
-		body, a, err := opener.OpenFile(ctx, it.Ref(), id)
-		return body, a.Name, err
-	}
-	reader, err := Need[provider.AttachmentReader](p.b, t, "attachments")
-	if err != nil {
-		return nil, "", err
-	}
-	files, err := reader.Attachments(ctx, it.Ref())
-	if err != nil {
-		return nil, "", err
-	}
-	n := slices.IndexFunc(files, func(a provider.Attachment) bool { return a.ID == id })
-	if n < 0 {
-		return nil, "", action.NotAllowed("%s has no file with that id.", key)
-	}
-	address, err := reader.AttachmentURL(ctx, it.Ref(), files[n])
-	if err != nil {
-		return nil, "", err
-	}
-	// The address is signed: the call has no token, and the address is not in an error.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, "", errors.New("The address of the file is not correct.")
-	}
-	res, err := p.client.Do(req)
-	if err != nil {
-		return nil, "", errors.New("The file did not load.")
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		return nil, "", errors.New("The file did not load: " + res.Status)
-	}
-	return res.Body, files[n].Name, nil
 }

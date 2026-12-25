@@ -3,6 +3,7 @@ package tracker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/user"
@@ -28,15 +29,22 @@ type Op interface {
 
 type Batch struct {
 	Ops    []Op
+	Calls  []int  // for each operation, the call of the writer that gave it. nil: none
 	Agent  string // the agent that writes. "": the user
 	DryRun bool   // do all, then roll back
+
+	// Caller and ID name the receipt that keeps the results. An empty ID keeps none. Hash is of the calls. A batch with
+	// an ID and no Ops changes nothing: it gives the results of the receipt, or none.
+	Caller, ID, Hash string
 }
 
-// Result names what an operation changed. ID is the item, epic, project, comment, link or file of the operation.
-// Key is the key of its item, project or epic. Revision is that of the item.
+// Result names what an operation changed. ID is the item, epic, project, comment, link, label or file of the operation.
+// Key is the key of its item, project or epic. Revision is that of the item. Epic is the id of a made or edited epic.
 type Result struct {
-	ID, Key  string
-	Revision int64
+	ID, Key, Project, Epic string
+	Revision               int64
+	Call                   int  // of Batch.Calls
+	Replayed               bool // it is from a receipt: this batch changed nothing
 }
 
 // OpError is the error of the operation at Index.
@@ -55,6 +63,7 @@ type run struct {
 	tx    *store.Tx
 	at    time.Time
 	agent string
+	batch string // the ID of the batch: the corr of its rows
 
 	user      Person
 	names     map[string]Result // by As
@@ -63,27 +72,67 @@ type run struct {
 }
 
 // Apply runs the operations in order in one transaction, and gives one result for each. An error rolls back all of them.
+// A second batch with the Caller and the ID of a receipt changes nothing and gives the stored results. Another Hash
+// gives ErrOtherBatch. A dry run uses no receipt.
 func (s *Store) Apply(ctx context.Context, b Batch) ([]Result, error) {
 	if len(b.Ops) > maxOps {
 		return nil, fmt.Errorf("%w: %d operations, and the limit is %d", ErrInvalid, len(b.Ops), maxOps)
 	}
 	out := make([]Result, 0, len(b.Ops))
+	keep := b.ID != "" && !b.DryRun
 	err := s.db.Tx(ctx, func(tx *store.Tx) error {
-		r := &run{s: s, tx: tx, at: s.now(), agent: b.Agent, names: map[string]Result{}, commented: map[string]bool{}}
+		if keep {
+			old, err := replay(tx, b)
+			if old != nil || err != nil {
+				out = old
+				return err
+			}
+		}
+		r := &run{s: s, tx: tx, at: s.now(), agent: b.Agent, batch: b.ID, names: map[string]Result{}, commented: map[string]bool{}}
 		for i, op := range b.Ops {
 			res, err := op.apply(r)
 			if err != nil {
 				return &OpError{Index: i, Err: err}
+			}
+			if b.Calls != nil {
+				res.Call = b.Calls[i]
 			}
 			out = append(out, res)
 		}
 		if b.DryRun {
 			return errDryRun
 		}
+		if keep && len(out) > 0 {
+			body, _ := json.Marshal(out) // results always marshal
+			if err := saveReceipt(tx, Receipt{Caller: b.Caller, ID: b.ID, Hash: b.Hash, Body: body}, r.at); err != nil {
+				return err
+			}
+		}
 		return r.signal()
 	})
 	if err != nil && !errors.Is(err, errDryRun) {
 		return nil, err
+	}
+	return out, nil
+}
+
+// replay gives the results of the receipt of the batch, or nil when there is no receipt.
+func replay(tx *store.Tx, b Batch) ([]Result, error) {
+	old, err := receipt(tx.Context(), tx, b.Caller, b.ID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case old.Hash != b.Hash:
+		return nil, ErrOtherBatch
+	}
+	var out []Result
+	if err := json.Unmarshal(old.Body, &out); err != nil {
+		return nil, fmt.Errorf("tracker: receipt: %w", err)
+	}
+	for i := range out {
+		out[i].Replayed = true
 	}
 	return out, nil
 }
@@ -135,6 +184,18 @@ func (r *run) id(ref string) (string, error) {
 		return "", fmt.Errorf("%w: no earlier operation has the name %q", ErrNotFound, name)
 	}
 	return res.ID, nil
+}
+
+// ids is id of each reference. nil stays nil.
+func (r *run) ids(refs []string) ([]string, error) {
+	out := slices.Clone(refs)
+	for i, ref := range refs {
+		var err error
+		if out[i], err = r.id(ref); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // name keeps the result of an operation for the operations after it.
@@ -243,7 +304,7 @@ func (r *run) emit(projectKey string, k event.Kind, sub event.Subject) (id strin
 	if sub.ID == "" {
 		sub.ID = provider + ":" + uuid.NewString()
 	}
-	sub.Project, sub.Provider, sub.At = strings.ToLower(projectKey), provider, r.at
+	sub.Project, sub.Provider, sub.At, sub.Corr = strings.ToLower(projectKey), provider, r.at, r.batch
 	if err := event.Emit(r.tx, k, sub); err != nil {
 		return "", fmt.Errorf("tracker: %s: %w", k.Kind(), err)
 	}

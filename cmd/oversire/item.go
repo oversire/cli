@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -53,6 +54,7 @@ const itemUsage = `usage:
   oversire item unlink KEY URL
   oversire item archive KEY... [--undo]
   oversire item delete|restore KEY...
+  oversire item batch [FILE|-] [--id ID] [--dry-run]
   oversire item context <KEY>
   oversire item catch-up <KEY> [--recap]
   oversire item confirm <KEY> ID
@@ -81,6 +83,8 @@ working folder. --share-parent-group puts a sub-item in the group of its parent.
 context shows all that OverSire knows about the item. favorite adds the item to Favorites; --off removes it. read clears the unread mark.
 epic puts the item in an epic (the short ID, id, key or title), or takes it out with none.
 close-sub-items sets the open sub-items to done and keeps the parent open. --only limits the list to these keys. A human runs read and close-sub-items, not an agent.
+batch reads JSON from a file or stdin: a list of calls, or {"id", "calls"}. A call is {"action", "args", "as"}, and "@name"
+in the args of a later call is what the call with that "as" made. Send the same batch with the same id to go on.
 The daemon runs the command.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
@@ -115,8 +119,9 @@ type itemFlags struct {
 	add, set, subItems                              bool
 	worktree                                        string
 	shareParentGroup, makeGroup                     bool
-	off                                             bool
+	off, dryRun                                     bool
 	revision                                        int64
+	id                                              string
 	only                                            stringsFlag
 	// The relate flags by relation kind.
 	relate map[string]*string
@@ -156,6 +161,9 @@ func (it *itemFlags) register(fs *flag.FlagSet, sub string) {
 		it.registerSchedule(fs)
 	case "comment":
 		fs.StringVar(&it.bodyFile, "body-file", "", "the Markdown comment: a file, or - for stdin")
+	case "batch":
+		fs.StringVar(&it.id, "id", "", "the id of the batch, 8 to 64 characters")
+		fs.BoolVar(&it.dryRun, "dry-run", false, "do the checks and change nothing")
 	case "status", "done":
 		fs.BoolVar(&it.force, "force", false, "close a parent that has open sub-items")
 		fs.BoolVar(&it.subItems, "sub-items", false, "set the open sub-items to the same status")
@@ -274,7 +282,7 @@ func (c *cli) item(ctx context.Context, args []string) error {
 		return c.itemDraft(ctx, args[1:])
 	case "image":
 		return c.itemImage(ctx, args[1:])
-	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "context", "favorite", "read", "epic", "close-sub-items":
+	case "list", "search", "history", "create", "bind", "edit", "status", "start", "done", "reopen", "assign", "priority", "label", "areas", "comment", "relate", "parent", "link", "attach", "batch", "context", "favorite", "read", "epic", "close-sub-items":
 		return c.itemSub(ctx, args[0], args[1:])
 	}
 	return &exitError{2, fmt.Errorf("unknown item command %q\n%s", args[0], itemUsage)}
@@ -621,6 +629,25 @@ func (c *cli) itemSub(ctx context.Context, sub string, args []string) error {
 		if a["body"], err = c.readBody(it.bodyFile); err != nil {
 			return err
 		}
+	case "batch":
+		if err := want(0, 1); err != nil {
+			return err
+		}
+		text, err := c.readBody(cmp.Or(strings.Join(pos, ""), "-"))
+		if err != nil {
+			return err
+		}
+		var file struct {
+			ID    string          `json:"id"`
+			Calls json.RawMessage `json:"calls"`
+		}
+		if json.Unmarshal([]byte(text), &file.Calls) != nil || !strings.HasPrefix(strings.TrimSpace(text), "[") {
+			if err := json.Unmarshal([]byte(text), &file); err != nil {
+				return bad(fmt.Errorf("the file is not a list of calls: %w", err))
+			}
+		}
+		action, show = "item.batch", c.printData
+		a["id"], a["calls"], a["dryRun"] = cmp.Or(it.id, file.ID), file.Calls, it.dryRun
 	case "relate":
 		if err := want(1, 1); err != nil {
 			return err
@@ -1017,6 +1044,7 @@ const itemHelp = `  oversire item list [--project P] [--group G[,G]] [--mine] [-
   oversire item unlink KEY URL                         remove a web link
   oversire item archive KEY... [--undo]                hide items from the lists, or bring them back
   oversire item delete|restore KEY...                  delete an item, or bring it back in 30 days
+  oversire item batch [FILE|-] [--id ID] [--dry-run]   make many changes in one call
   oversire item context <KEY>                          show all that OverSire knows about the item
   oversire item catch-up <KEY> [--recap]               show where the item stands; --recap adds AI text
   oversire item confirm <KEY> ID                       confirm one agent choice of the recap

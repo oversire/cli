@@ -110,72 +110,81 @@ func (x extras) row(s Snap, i provider.Item, below map[string]bool) wire.ItemRow
 	return row
 }
 
-// full adds the parts of the item page. A part that does not load stays empty and gets a note.
-func (r *Reads) full(ctx context.Context, it Item, s Snap, comments []provider.Comment, out *wire.ItemView) error {
-	x, err := r.extras([]Snap{s})
-	if err != nil {
-		return err
-	}
-	below := s.OpenBelow()
-	view := x.row(s, it.Item, below)
-	out.Favorite, out.Unread, out.Epic, out.SubDone, out.SubTotal = view.Favorite, view.Unread, view.Epic, view.SubDone, view.SubTotal
-	areas, err := r.b.Areas()
-	if err != nil {
-		return err
-	}
-	out.Areas = areas[strings.ToUpper(it.Item.Key)]
-	out.ParentInfo, out.Siblings = s.family(it.Item, below)
-	out.EpicInfo = s.epicInfo(it.Item.EpicID, out.Epic)
-	note := func(part string) { out.Notes = append(out.Notes, "The "+part+" did not load.") }
+// pageData is what the items of one full read share.
+type pageData struct {
+	x         extras
+	areas     map[string][]string
+	finished  func(key string) (done, known bool)
+	below     map[string]map[string]bool // by store key
+	relations error                      // the load of the relations
+}
 
-	ref := it.Ref()
-	tracker, err := r.b.Tracker(ctx, it.Project.Summary.Ref.Account)
-	if err != nil {
-		note("links, attachments and relations")
-		return nil
-	}
-	user := provider.WithUser(ctx)
-	if lm, ok := tracker.(provider.LinkManager); ok {
-		if out.Links, err = lm.Links(user, ref); err != nil {
-			note("links")
+func (r *Reads) pageData(list []*reading, relations error) (*pageData, error) {
+	p := &pageData{finished: r.b.outside(), below: map[string]map[string]bool{}, relations: relations}
+	var projects []Snap
+	for _, x := range list {
+		if key := x.s.Summary.Ref.StoreKey(); p.below[key] == nil {
+			p.below[key], projects = x.s.OpenBelow(), append(projects, x.s)
 		}
 	}
-	if reader, ok := tracker.(provider.AttachmentReader); ok {
-		out.Attachments = attachments(user, reader, ref, note)
+	var err error
+	if p.x, err = r.extras(projects); err != nil {
+		return nil, err
 	}
-	if ids := pictureIDs(tracker, it.Item.Body, comments); len(ids) > 0 {
+	p.areas, err = r.b.Areas()
+	return p, err
+}
+
+// full adds the parts of the item page. A part that did not load stays empty and gets a note.
+func (r *Reads) full(x *reading, p *pageData, out *wire.ItemView) {
+	it, s := x.it, x.s
+	below := p.below[s.Summary.Ref.StoreKey()]
+	view := p.x.row(s, it.Item, below)
+	out.Favorite, out.Unread, out.Epic, out.SubDone, out.SubTotal = view.Favorite, view.Unread, view.Epic, view.SubDone, view.SubTotal
+	out.Areas = p.areas[strings.ToUpper(it.Item.Key)]
+	out.ParentInfo, out.Siblings = s.family(it.Item, below)
+	out.EpicInfo = s.epicInfo(it.Item.EpicID, out.Epic)
+	out.Links, out.Attachments, out.Notes = x.links, x.files, x.notes
+	if x.tracker == nil {
+		return
+	}
+	if len(x.pictures) > 0 {
 		out.Images = map[string]string{}
-		for _, id := range ids {
+		for _, id := range x.pictures {
 			out.Images[id] = imagePath + id + "?key=" + it.Item.Key
 		}
 	}
-	if err := r.rel.Load(ctx, []string{it.Item.Key}); err != nil {
-		note("relations")
-	}
 	list, loaded := r.rel.Of(it.Item.Key)
-	if !loaded && !slices.Contains(out.Notes, "The relations did not load.") {
-		note("relations")
+	if p.relations != nil || !loaded {
+		out.Notes = append(out.Notes, "The relations did not load.")
 	}
-	finished := r.b.outside()
 	for _, rel := range list {
 		key := strings.ToUpper(rel.Item.Key)
 		other, _ := r.b.Item(key)
-		done, _ := finished(key)
+		done, _ := p.finished(key)
 		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: other.Item.Title, Done: done})
 	}
-	return nil
 }
 
 // attachments reads the files of an item. note gets each part that did not load.
-func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, note func(string)) (out []wire.ItemAttachment) {
+func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, note func(string)) []wire.ItemAttachment {
 	files, err := reader.Attachments(ctx, ref)
 	if err != nil {
 		note("attachments")
 	}
+	return fileRows(ctx, reader, ref, files, note)
+}
+
+// fileRows gives the files with their links. note gets each link that did not load.
+func fileRows(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, files []provider.Attachment,
+	note func(string)) (out []wire.ItemAttachment) {
 	for _, f := range files {
-		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt)}
-		if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
-			note("link of " + f.Name)
+		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt), URL: f.URL}
+		if a.URL == "" {
+			var err error
+			if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
+				note("link of " + f.Name)
+			}
 		}
 		out = append(out, a)
 	}

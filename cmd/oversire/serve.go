@@ -593,7 +593,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
+		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings, dbs.tickets)
 	acts.Add(reads...)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
@@ -790,7 +790,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	parts := work.NewItemParts(board, itemCtx)
 	acts.Add(itemCtx.Actions()...)
 	acts.Add(parts.Actions()...)
-	srv.Handle(parts.Routes(ciFwd.Wrap)...)
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)

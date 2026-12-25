@@ -80,6 +80,26 @@ func (s *Store) PutBytes(ctx context.Context, r io.Reader) (sha string, size int
 	return sha, size, nil
 }
 
+// HasBytes tells that the bytes of the hash are here. It gives them a new time, so the clean keeps them for the AddFile
+// that comes next.
+func (s *Store) HasBytes(ctx context.Context, sha string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !hashPattern.MatchString(sha) {
+		return false, fmt.Errorf("%w: %q is not a hash", ErrInvalid, sha)
+	}
+	now := s.now()
+	err := os.Chtimes(s.Path(sha), now, now)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("tracker: bytes of a file: %w", err)
+	}
+	return true, nil
+}
+
 // Files gives the files of each item by its id.
 func (s *Store) Files(ctx context.Context, items []string) (map[string][]File, error) {
 	out := map[string][]File{}
@@ -146,7 +166,7 @@ func (op AddFile) apply(r *run) (Result, error) {
 	if _, err := r.event(it, k, name); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: id, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, id), r.activity(it)
 }
 
 // RemoveFile takes a file off its item.
@@ -171,16 +191,24 @@ func (op RemoveFile) apply(r *run) (Result, error) {
 	if _, err := r.event(it, ItemUpdated{Fields: []string{"attachments"}}, "attachments"); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: op.ID, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, op.ID), r.activity(it)
 }
 
-// clean removes the items and the file rows that were deleted 30 days ago, and then the bytes that no row names.
+// clean removes the old receipts, the items and the file rows that were deleted 30 days ago, and then the bytes that
+// no row names.
 func (s *Store) clean(ctx context.Context) error {
 	if err := s.purge(ctx, millis(s.now().Add(-retention))); err != nil {
 		return err
 	}
+	err := s.db.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.ExecContext(tx.Context(), "DELETE FROM batches WHERE created_at < ?", millis(s.now().Add(-receiptAge)))
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("tracker: clean the receipts: %w", err)
+	}
 	named := map[string]bool{}
-	err := each(ctx, s.reads(ctx), func(rows *sql.Rows) error {
+	err = each(ctx, s.reads(ctx), func(rows *sql.Rows) error {
 		var sha string
 		err := rows.Scan(&sha)
 		named[sha] = true

@@ -20,7 +20,7 @@ func partsRig(t *testing.T) (r *builtinRig, mux *http.ServeMux, live map[string]
 		Sessions: func(key string) []work.SessionFact { return live[key] }}))
 	r.book.Add(parts.Actions()...)
 	mux = http.NewServeMux()
-	for _, route := range parts.Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
+	for _, route := range work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h }) {
 		mux.HandleFunc(route.Pattern, route.Handle)
 	}
 	r.do("", "item.create", `{"project":"ABC","title":"One"}`)

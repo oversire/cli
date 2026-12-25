@@ -44,7 +44,7 @@ func browserFetch(site string) bool {
 
 // browserRefusal gives why a browser request on /v1 breaks the rules, or "". hosts is the Host list of
 // the listener. A page of another origin, and a name that points at this machine (DNS rebinding), fail here.
-func browserRefusal(r *http.Request, scheme string, hosts []string, images bool) string {
+func browserRefusal(r *http.Request, scheme string, hosts []string, route Route) string {
 	origin, site := r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site")
 	// A page cannot set the Upgrade header of a fetch, and new WebSocket sets no header. So the Origin
 	// guards a WebSocket, and CSRFHeader guards each other request.
@@ -58,16 +58,17 @@ func browserRefusal(r *http.Request, scheme string, hosts []string, images bool)
 		return "browser fetch not allowed"
 	case !upgrade && r.Header.Get(CSRFHeader) != "1":
 		return "the request needs the header " + CSRFHeader
-	case writes(r.Method) && !takesBody(r, images):
+	case writes(r.Method) && !takesBody(r, route):
 		return "content type must be application/json"
 	}
 	return ""
 }
 
-// takesBody tells if a write has a content type that the route takes. images is Route.Images.
-func takesBody(r *http.Request, images bool) bool {
+// takesBody tells if a write has a content type that the route takes.
+func takesBody(r *http.Request, route Route) bool {
 	t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	return err == nil && (t == "application/json" || images && (t == "image/png" || t == "image/jpeg"))
+	return err == nil && (t == "application/json" || route.Images && (t == "image/png" || t == "image/jpeg") ||
+		route.Bytes && t == "application/octet-stream")
 }
 
 // proxied tells if a request has a header of a reverse proxy. The loopback listener refuses it: else a

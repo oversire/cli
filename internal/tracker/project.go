@@ -151,7 +151,7 @@ type (
 		On bool
 	}
 	AddStatus struct{ Project, Name, Group, Color string }
-	AddLabel  struct{ Project, Name, Color string }
+	AddLabel  struct{ Project, As, Name, Color string }
 )
 
 func (r *run) newStatus(project, name, group, color string) (string, error) {
@@ -316,7 +316,10 @@ func (op AddLabel) apply(r *run) (Result, error) {
 		return Result{}, fmt.Errorf("%w: the label has no name", ErrInvalid)
 	}
 	id := uuid.NewString()
-	_, err = r.exec("INSERT INTO labels (id, project_id, name, color) VALUES (?, ?, ?, ?)", id, p.id, name, op.Color)
+	if _, err = r.exec("INSERT INTO labels (id, project_id, name, color) VALUES (?, ?, ?, ?)", id, p.id, name, op.Color); err != nil {
+		return Result{}, err
+	}
 	r.touch(p.id, "")
-	return Result{ID: id, Key: p.key}, err
+	res := Result{ID: id, Key: p.key, Project: p.id}
+	return res, r.name(op.As, res)
 }

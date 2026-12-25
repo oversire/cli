@@ -25,6 +25,12 @@ const (
 	activityRead = 500
 	detailCap    = 50
 	membersKept  = 10 * time.Minute
+
+	keysMost   = 200 // the most keys of one item.get or item.markdown
+	eachMost   = 20  // the most items of one call whose tracker reads one item at a time
+	eachAtOnce = 4
+	eachStart  = 35 * time.Second // no item starts after this, because the caller waits 60 s
+	answerMost = 8 << 20          // the most bytes of the items: a member cuts a forwarded answer at 16 MB
 )
 
 // Reads answers the read actions of items, activity, intake and projects.
@@ -54,6 +60,9 @@ func (r *Reads) Actions() []action.Spec {
 		return action.Arg{Name: name, Type: action.String, Help: help, Required: true}
 	}
 	key := required("key", "The item key, for example OVERSIRE-12.")
+	one := arg("key", action.String, key.Help+" Give key or keys.")
+	keys := arg("keys", action.Strings, fmt.Sprintf("At most %d item keys, in place of key. The answer is {items, missing, more}: "+
+		"give the keys of more in a new call.", keysMost))
 	project := arg("project", action.String, "The project identifier, for example OVERSIRE.")
 	of := required("project", project.Help)
 	read := func(id, title, command, help string, run func(context.Context, action.Call) (action.Answer, error), args ...action.Arg) action.Spec {
@@ -70,7 +79,7 @@ func (r *Reads) Actions() []action.Spec {
 			arg("detail", action.Bool, "Add the body and the labels."), arg("limit", action.Int, "The most rows. Default 50, at most 200.")),
 		read("item.get", "Item", "item show",
 			"Reads one item: title, status, group, priority, assignees, labels, parent, Markdown body, sub-items, comment count and the last comment.",
-			r.get, key, arg("full", action.Bool,
+			r.get, one, keys, arg("full", action.Bool,
 				"Add the comments, links, attachments, relations, areas, pictures, siblings, parent and epic.")),
 		read("item.history", "Item history", "item history",
 			"The timeline of an item: status changes, field changes and comments, oldest first.", r.history,
@@ -86,7 +95,7 @@ func (r *Reads) Actions() []action.Spec {
 			arg("updatedSince", action.String, "Only items that changed on this day or later (YYYY-MM-DD), or at this time (RFC 3339) or later."),
 			arg("limit", action.Int, "At most this many items. Default 50, at most 1000.")),
 		read("item.markdown", "Item as Markdown", "item show",
-			"Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.", r.markdown, key),
+			"Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.", r.markdown, one, keys),
 		read("project.list", "Projects", "project ls",
 			"Lists the tracked projects with their count of open items, items in progress and blocked items. Returns {projects}.", r.projectList),
 		read("project.labels", "Labels", "project labels", "Lists the labels of a project. Returns [{id, name, color}].", r.labels, of),
@@ -128,12 +137,196 @@ func (s Snap) subRows(items []provider.Item) []wire.SubItemRow {
 	return out
 }
 
-func (r *Reads) comments(ctx context.Context, it Item) ([]provider.Comment, error) {
-	t, err := r.b.Tracker(ctx, it.Project.Summary.Ref.Account)
+// itemRead is the args of item.get and item.markdown.
+type itemRead struct {
+	Key  string   `json:"key"`
+	Keys []string `json:"keys"`
+	Full bool     `json:"full"` // item.get only
+}
+
+// manyItems is the data of a read with keys, each list in the order of the keys.
+type manyItems struct {
+	Items   []json.RawMessage `json:"items"`
+	Missing []string          `json:"missing"` // no loaded item has the key
+	More    []string          `json:"more"`    // not read: give them in a new call
+}
+
+// reading is one item of a read, with what its tracker holds.
+type reading struct {
+	key      string // as the call gives it, in upper case
+	it       Item
+	s        Snap
+	tracker  provider.Tracker // nil: there is no tracker to ask
+	read     bool             // false: the read did not start
+	silent   bool             // the comments did not load
+	comments []provider.Comment
+	links    []string
+	files    []wire.ItemAttachment
+	pictures []string
+	notes    []string // the parts that did not load
+}
+
+func (x *reading) note(part string) { x.notes = append(x.notes, "The "+part+" did not load.") }
+
+// take adds what the tracker listed for many items in one call. err is that of the call.
+func (x *reading) take(ctx context.Context, d provider.ItemDetail, err error, full, links bool) {
+	x.read = true
 	if err != nil {
-		return nil, err
+		x.silent = true
+		if links {
+			x.note("links")
+		}
+		if full {
+			x.note("attachments")
+		}
+		return
 	}
-	return t.Comments(provider.WithUser(ctx), it.Ref())
+	x.comments = d.Comments
+	if links {
+		x.links = d.Links
+	}
+	if !full {
+		return
+	}
+	if reader, ok := x.tracker.(provider.AttachmentReader); ok {
+		x.files = fileRows(ctx, reader, x.it.Ref(), d.Files, x.note)
+	}
+	x.pictures = pictureIDs(x.tracker, x.it.Item.Body, x.comments)
+}
+
+// load reads the parts of one item from its tracker. full adds the files and the pictures, links the links.
+func (x *reading) load(ctx context.Context, full, links bool) {
+	ref, t := x.it.Ref(), x.tracker
+	x.read = true
+	var err error
+	if x.comments, err = t.Comments(ctx, ref); err != nil {
+		x.silent, x.comments = true, nil
+	}
+	if lm, ok := t.(provider.LinkManager); ok && links {
+		if x.links, err = lm.Links(ctx, ref); err != nil {
+			x.note("links")
+		}
+	}
+	if !full {
+		return
+	}
+	if reader, ok := t.(provider.AttachmentReader); ok {
+		x.files = attachments(ctx, reader, ref, x.note)
+	}
+	x.pictures = pictureIDs(t, x.it.Item.Body, x.comments)
+}
+
+// find gives the items of the keys of a call. A call with one key fails for an item that is not loaded.
+func (r *Reads) find(in itemRead) (list []*reading, missing []string, err error) {
+	keys := in.Keys
+	switch {
+	case len(keys) == 0:
+		keys = []string{in.Key} // Item refuses an empty key
+	case in.Key != "":
+		return nil, nil, action.NotAllowed("Give key or keys, not both.")
+	case len(keys) > keysMost:
+		return nil, nil, action.NotAllowed("Give at most %d keys.", keysMost)
+	}
+	set := r.b.o.Settings.Now()
+	seen := map[string]bool{}
+	missing = []string{}
+	for _, k := range keys {
+		k = strings.ToUpper(strings.TrimSpace(k))
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		it, err := r.b.Item(k)
+		switch {
+		case err == nil:
+			list = append(list, &reading{key: k, it: it, s: withCategories(it.Project, set)})
+		case len(in.Keys) == 0 || !action.Refused(err):
+			return nil, nil, err
+		default:
+			missing = append(missing, k)
+		}
+	}
+	return list, missing, nil
+}
+
+// fetch reads what the trackers hold of the items. A tracker that lists details gets one call for all its items.
+// Each other tracker gets calls for each item: for at most eachMost items, and none that starts after eachStart.
+func (r *Reads) fetch(ctx context.Context, list []*reading, full, links bool) (relations error) {
+	start := r.b.o.Now()
+	user := provider.WithUser(ctx)
+	batches := map[wire.AccountID][]*reading{}
+	var each []*reading
+	var keys []string
+	for _, x := range list {
+		account := x.it.Project.Summary.Ref.Account
+		t, err := r.b.Tracker(ctx, account)
+		if err != nil {
+			x.read, x.silent = true, true
+			x.note("links, attachments and relations")
+			continue
+		}
+		x.tracker = t
+		if _, ok := t.(provider.DetailLister); ok {
+			batches[account] = append(batches[account], x)
+		} else if len(each) < eachMost {
+			each = append(each, x)
+		} else {
+			continue
+		}
+		keys = append(keys, x.it.Item.Key)
+	}
+	var wg sync.WaitGroup
+	if full && len(keys) > 0 {
+		wg.Go(func() { relations = r.rel.Load(ctx, keys) })
+	}
+	for _, items := range batches {
+		refs := make([]wire.ItemRef, len(items))
+		for n, x := range items {
+			refs[n] = x.it.Ref()
+		}
+		details, err := items[0].tracker.(provider.DetailLister).Details(user, refs)
+		for _, x := range items {
+			x.take(user, details[x.it.Item.Key], err, full, links)
+		}
+	}
+	slots := make(chan struct{}, eachAtOnce)
+	for _, x := range each {
+		slots <- struct{}{}
+		if r.b.o.Now().Sub(start) > eachStart {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			x.load(user, full, links)
+		})
+	}
+	wg.Wait()
+	return relations
+}
+
+// answer gives the data of a call. With one key it is the data of the item. With keys, the items that were not
+// read, and those over the byte limit of the answer, are in more.
+func (r *Reads) answer(in itemRead, list []*reading, missing []string, data func(*reading) any) (action.Answer, error) {
+	if len(in.Keys) == 0 {
+		x := list[0]
+		return action.Answer{Summary: x.it.Item.Key + ": " + x.it.Item.Title, Data: data(x)}, nil
+	}
+	out := manyItems{Items: []json.RawMessage{}, Missing: missing, More: []string{}}
+	size := 0
+	for _, x := range list {
+		if x.read && size <= answerMost {
+			raw, err := json.Marshal(data(x))
+			if err != nil {
+				return action.Answer{}, err
+			}
+			if size += len(raw); size <= answerMost {
+				out.Items = append(out.Items, raw)
+				continue
+			}
+		}
+		out.More = append(out.More, x.key)
+	}
+	return action.Answer{Summary: count(len(out.Items), "item") + ".", Data: out}, nil
 }
 
 // silent is the note of a tracker that did not answer.
@@ -142,68 +335,76 @@ func (r *Reads) silent(it Item) string {
 }
 
 func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Key  string `json:"key"`
-		Full bool   `json:"full"`
+	var in itemRead
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
 	}
-	it, s, err := r.b.open(c, &in, &in.Key)
+	list, missing, err := r.find(in)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision, CommentCount: it.Item.CommentCount,
-		SubItems: s.subRows(s.Children(it.Item.ID))}
-	// The list holds no current comment data, so read the comments now.
+	relations := r.fetch(ctx, list, in.Full, in.Full)
+	var p *pageData
+	if in.Full {
+		if p, err = r.pageData(list, relations); err != nil {
+			return action.Answer{}, err
+		}
+	}
+	return r.answer(in, list, missing, func(x *reading) any { return r.view(x, p) })
+}
+
+// view gives one item of item.get. p is nil with no full.
+func (r *Reads) view(x *reading, p *pageData) any {
+	it, s := x.it, x.s
+	out := wire.ItemView{ItemRow: s.row(it.Item), Body: strings.TrimSpace(it.Item.Body), Revision: it.Item.Revision,
+		CommentCount: it.Item.CommentCount, SubItems: s.subRows(s.Children(it.Item.ID))}
+	// The list holds no current comment data, so the comments come from this read.
 	last := it.Item.LastComment
-	list, err := r.comments(ctx, it)
-	if err != nil {
+	if x.silent {
 		out.CommentsNote = r.silent(it) + " The count is from the last read."
 	} else {
-		out.CommentCount, last = len(list), nil
-		if len(list) > 0 {
-			last = &list[len(list)-1]
+		out.CommentCount, last = len(x.comments), nil
+		if len(x.comments) > 0 {
+			last = &x.comments[len(x.comments)-1]
 		}
 	}
 	if last != nil {
 		out.LastComment = &wire.LastComment{ID: last.ID, Author: last.Author, CreatedAt: stamp(last.CreatedAt), URL: last.URL, Body: last.Body}
 	}
-	limit := action.ReadLimit
-	if in.Full {
-		for _, x := range list {
-			out.Comments = append(out.Comments, wire.ItemComment{ID: x.ID, Author: x.Author, Agent: x.Agent, At: stamp(x.CreatedAt), URL: x.URL, Body: x.Body})
-		}
-		if err := r.full(ctx, it, s, list, &out); err != nil {
-			return action.Answer{}, err
-		}
-		limit = cliLimit
+	if p == nil {
+		return action.Clip(out, action.ReadLimit)
 	}
-	return action.Answer{Summary: it.Item.Key + ": " + it.Item.Title, Data: action.Clip(out, limit)}, nil
+	for _, c := range x.comments {
+		out.Comments = append(out.Comments, wire.ItemComment{ID: c.ID, Author: c.Author, Agent: c.Agent, At: stamp(c.CreatedAt), URL: c.URL,
+			Body: c.Body})
+	}
+	r.full(x, p, &out)
+	return action.Clip(out, cliLimit)
 }
 
 func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, error) {
-	var in struct {
-		Key string `json:"key"`
+	var in itemRead
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
 	}
-	it, s, err := r.b.open(c, &in, &in.Key)
+	list, missing, err := r.find(in)
 	if err != nil {
 		return action.Answer{}, err
 	}
-	data := map[string]any{"key": it.Item.Key}
-	comments, err := r.comments(ctx, it)
-	if err != nil {
-		data["commentsNote"] = r.silent(it) + " The comments are missing."
-		comments = nil
-	}
-	links := ""
-	if t, err := r.b.Tracker(ctx, it.Project.Summary.Ref.Account); err == nil {
-		if lm, ok := t.(provider.LinkManager); ok {
-			if urls, err := lm.Links(provider.WithUser(ctx), it.Ref()); err == nil && len(urls) > 0 {
-				links = "\n## Links\n- " + strings.Join(urls, "\n- ") + "\n"
-			}
+	r.fetch(ctx, list, false, true)
+	return r.answer(in, list, missing, func(x *reading) any {
+		data := map[string]any{"key": x.it.Item.Key}
+		if x.silent {
+			data["commentsNote"] = r.silent(x.it) + " The comments are missing."
 		}
-	}
-	// The links always stay.
-	data["markdown"] = cutLines(s.markdown(it.Item, comments), cliLimit-len(links)) + links
-	return action.Answer{Summary: it.Item.Key + ": " + it.Item.Title, Data: data}, nil
+		links := ""
+		if len(x.links) > 0 {
+			links = "\n## Links\n- " + strings.Join(x.links, "\n- ") + "\n"
+		}
+		// The links always stay.
+		data["markdown"] = cutLines(x.s.markdown(x.it.Item, x.comments), cliLimit-len(links)) + links
+		return data
+	})
 }
 
 // markdown gives the item for a coding agent: title, facts, link, description and the comments, oldest first.

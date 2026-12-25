@@ -422,7 +422,12 @@ func (r *run) activity(it Item) error {
 	return err
 }
 
-func result(it Item) Result { return Result{ID: it.ID, Key: it.Key, Revision: it.Revision} }
+func result(it Item) Result { return part(it, it.ID) }
+
+// part is the result of an operation on a part of the item, as a comment.
+func part(it Item, id string) Result {
+	return Result{ID: id, Key: it.Key, Project: it.Project, Revision: it.Revision}
+}
 
 // ItemDraft is a new item. Status, Epic, Labels and Assignees are ids. Parent and Epic can be "@name".
 type ItemDraft struct {
@@ -527,6 +532,9 @@ func (r *run) checkDraft(id string, p projectRow, d ItemDraft) (ItemDraft, error
 		if d.Parent, err = r.parent(id, p.id, d.Parent); err != nil {
 			return d, err
 		}
+	}
+	if d.Labels, err = r.ids(d.Labels); err != nil {
+		return d, err
 	}
 	if d.Assignees == nil && p.defaultAssignee != "" {
 		d.Assignees = []string{p.defaultAssignee}
@@ -709,6 +717,10 @@ func (e *edit) newParent(p ItemPatch) error {
 
 func (e *edit) sets(p ItemPatch) error {
 	if p.Labels != nil {
+		var err error
+		if p.Labels, err = e.r.ids(p.Labels); err != nil {
+			return err
+		}
 		if err := e.r.owned("labels", e.it.Project, p.Labels); err != nil {
 			return err
 		}
@@ -979,7 +991,7 @@ func (op AddComment) apply(r *run) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{ID: id, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, id), r.activity(it)
 }
 
 // comment gives the item of a comment that is not deleted.
@@ -1005,7 +1017,7 @@ func (op EditComment) apply(r *run) (Result, error) {
 	if strings.TrimSpace(op.Body) == "" {
 		return Result{}, fmt.Errorf("%w: the comment is empty", ErrInvalid)
 	}
-	res := Result{ID: op.ID, Key: it.Key, Revision: it.Revision}
+	res := part(it, op.ID)
 	n, err := r.exec("UPDATE comments SET body = ?, edited_at = ? WHERE id = ? AND body != ?", op.Body, millis(r.at), op.ID, op.Body)
 	if err != nil || n == 0 {
 		return res, err
@@ -1029,7 +1041,7 @@ func (op DeleteComment) apply(r *run) (Result, error) {
 	if _, err := r.event(it, CommentDeleted{Comment: op.ID}, "Comment deleted"); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: op.ID, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, op.ID), r.activity(it)
 }
 
 // AddLink adds a link to the item. A link with the same URL stays as it is.
@@ -1048,7 +1060,7 @@ func (op AddLink) apply(r *run) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Key: it.Key, Revision: it.Revision}
+	res := part(it, "")
 	err = r.tx.QueryRowContext(r.tx.Context(), "SELECT id FROM links WHERE item_id = ? AND url = ?", it.ID, url).Scan(&res.ID)
 	if err != nil {
 		return Result{}, fmt.Errorf("tracker: link: %w", err)
