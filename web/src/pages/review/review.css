@@ -231,6 +231,15 @@
 .rv-targets {
   overflow-wrap: anywhere;
 }
+/* A message of the daemon is long. It wraps. */
+.rv-msg > .st {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The place of a merge is long. It wraps on a phone. */
+.rv-targets p > .k {
+  white-space: normal;
+}
 
 .rv-part {
   margin: 8px 0 4px;

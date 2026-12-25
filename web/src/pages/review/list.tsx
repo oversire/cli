@@ -41,11 +41,12 @@ function ReviewRow({ review }: { review: ReviewSummary }) {
 }
 
 function Unpushed({ entry }: { entry: NotPushed }) {
+  // The path is last: a narrow screen cuts the end of the line.
   const facts = [
-    entry.root,
-    entry.machine,
-    `${count(entry.ahead, 'commit')} ahead of origin/${entry.base}`,
     entry.items?.join(', '),
+    `${count(entry.ahead, 'commit')} ahead of origin/${entry.base}`,
+    entry.machine,
+    entry.root,
   ]
   return (
     <li class="row tall">

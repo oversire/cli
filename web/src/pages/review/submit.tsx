@@ -1,7 +1,7 @@
 // The submit dialog: the notes, a summary and a verdict go to the agent.
 import { useState } from 'preact/hooks'
 import { get } from '../../api/client'
-import { useResource } from '../../api/resource'
+import { type Resource, useResource } from '../../api/resource'
 import type { DaemonRuntimesPage, RuntimeAgentsPage } from '../../api/wire/daemon'
 import type { ReviewDetail, Verdict } from '../../api/wire/review'
 import { announce } from '../../ui/announce'
@@ -29,40 +29,37 @@ import {
   submitLabel,
   submitTargets,
 } from './model'
+import { useDialogFocus } from './parts'
 
-// The agents that can start on this machine.
-async function loadAgents(signal: AbortSignal): Promise<{ value: string; label: string }[]> {
+type Agent = { value: string; label: string }
+
+// The agents that can start on this machine. A runtime that cannot list its agents adds none.
+async function loadAgents(signal: AbortSignal): Promise<Agent[]> {
   const { runtimes } = await get<DaemonRuntimesPage>('/v1/runtimes', { signal })
-  const pages = await Promise.all(
+  const pages = await Promise.allSettled(
     runtimes
       .filter((r) => r.installed && r.reachable)
       .map((r) => get<RuntimeAgentsPage>(`/v1/runtimes/${encodeURIComponent(r.id)}/agents`, { signal })),
   )
-  const agents = new Map(pages.flatMap((p) => p.agents).map((a) => [a.id, a.name]))
-  return [...agents].map(([value, label]) => ({ value, label }))
+  const listed = pages.flatMap((p) => (p.status === 'fulfilled' ? p.value.agents : []))
+  return [...new Map(listed.map((a) => [a.id, a.name]))].map(([value, label]) => ({ value, label }))
 }
 
-type AgentProps = { required: boolean; value: string; onChange(value: string): void }
-
-function AgentSelect({ required, value, onChange }: AgentProps) {
-  const agents = useResource('review:agents', loadAgents, {})
-  const none = { value: '', label: required ? 'Choose an agent' : 'The agent of the last session' }
-  return (
-    <Field label="Agent of the new session" error={agents.error.value?.message}>
-      <Select
-        value={value}
-        options={[none, ...(agents.data.value ?? [])]}
-        onChange={(e) => onChange(e.currentTarget.value)}
-      />
-    </Field>
-  )
+type SessionsProps = {
+  targets: SubmitTarget[]
+  agents: Resource<Agent[]>
+  agent: string
+  onAgent(agent: string): void
 }
-
-type SessionsProps = { targets: SubmitTarget[]; agent: string; onAgent(agent: string): void }
 
 // What each session does now, and the agent of a new session when one can start.
-function Sessions({ targets, agent, onAgent }: SessionsProps) {
+function Sessions({ targets, agents, agent, onAgent }: SessionsProps) {
   const states = targets.map((t) => t.session?.state ?? 'none')
+  const options = agents.data.value
+  const none = {
+    value: '',
+    label: states.includes('none') ? 'Choose an agent' : 'The agent of the last session',
+  }
   return (
     <>
       <ul class="rv-targets">
@@ -74,7 +71,17 @@ function Sessions({ targets, agent, onAgent }: SessionsProps) {
         ))}
       </ul>
       {states.some((x) => x === 'none' || x === 'ended') && (
-        <AgentSelect required={states.includes('none')} value={agent} onChange={onAgent} />
+        <Field
+          label="Agent of the new session"
+          error={agents.error.value?.message}
+          {...(options?.length === 0 ? { hint: 'No runtime of this machine lists its agents.' } : {})}
+        >
+          <Select
+            value={agent}
+            options={[none, ...(options ?? [])]}
+            onChange={(e) => onAgent(e.currentTarget.value)}
+          />
+        </Field>
       )}
     </>
   )
@@ -95,13 +102,21 @@ export function SubmitDialog({ detail, client, initial, onClose, onApproved }: P
   const [summary, setSummary] = useState('')
   const [tracker, setTracker] = useState(false)
   const [agent, setAgent] = useState('')
+  const agents = useResource('review:agents', loadAgents, {})
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Sent>() // after a submit that did not all go
+  const foot = useDialogFocus(result)
 
   const keys = result ? result.failed.map((f) => f.key) : submitKeys(detail, verdict)
   const targets = submitTargets(detail, keys)
   const asks = verdict === 'requestChanges'
-  const needsAgent = asks && !agent && targets.some((t) => (t.session?.state ?? 'none') === 'none')
+  // With no list of agents, the daemon keeps the round and tells that it cannot start a session.
+  const needsAgent =
+    asks &&
+    !agent &&
+    !agents.error.value &&
+    agents.data.value?.length !== 0 &&
+    targets.some((t) => (t.session?.state ?? 'none') === 'none')
   const blocked = asks ? undefined : approveBlocked(detail)
   const empty = asks && !notes && !summary.trim() && !result
 
@@ -141,16 +156,16 @@ export function SubmitDialog({ detail, client, initial, onClose, onApproved }: P
       <Field label="Summary">
         <TextArea value={summary} onInput={(e) => setSummary(e.currentTarget.value)} />
       </Field>
-      {asks && <Sessions targets={targets} agent={agent} onAgent={setAgent} />}
+      {asks && <Sessions targets={targets} agents={agents} agent={agent} onAgent={setAgent} />}
       <Checkbox label="Also post the round on the tracker item" checked={tracker} onChange={setTracker} />
       {blocked && <p class="s m">{blocked}</p>}
       {empty && <p class="s m">Add a note or a summary.</p>}
       {result && (
-        <p class="s" role="alert">
+        <p class="s rv-msg" role="alert">
           <Status state="fail">{sentText(result)}</Status>
         </p>
       )}
-      <div class="f end">
+      <div class="f end" ref={foot}>
         <Button kind="ghost" onClick={onClose}>
           Cancel
         </Button>

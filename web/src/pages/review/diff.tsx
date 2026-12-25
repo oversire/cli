@@ -44,7 +44,7 @@ type LineProps = {
   tabbed: boolean
   picked: boolean
   verb: string
-  onPick(shift: boolean): void
+  onPick(shift: boolean, byKey: boolean): void
   onFocus(): void
 }
 
@@ -59,7 +59,7 @@ function Line({ line, at, id, tabbed, picked, verb, onPick, onFocus }: LineProps
         tabIndex={tabbed ? 0 : -1}
         aria-label={`${verb} ${KINDS[line.kind]}line ${number}${picked ? ', selected' : ''}`}
         aria-describedby={id}
-        onClick={(e) => onPick(e.shiftKey)}
+        onClick={(e) => onPick(e.shiftKey, e.detail === 0)}
         onFocus={onFocus}
       >
         <span>{line.old}</span>
@@ -75,7 +75,7 @@ type LinesProps = {
   diff: FileDiff
   pick: Pick | undefined
   verb: string // what a click on a line does
-  onPick(line: DiffLine, shift: boolean): void
+  onPick(line: DiffLine, shift: boolean, byKey: boolean): void
   onExtend(pick: Pick): void
   under(line: DiffLine): ComponentChildren // the notes of a line
 }
@@ -114,7 +114,7 @@ function Lines({ diff, pick, verb, onPick, onExtend, under }: LinesProps) {
                   tabbed={start + i === tabbed}
                   picked={inPick(pick, line)}
                   verb={verb}
-                  onPick={(shift) => onPick(line, shift)}
+                  onPick={(shift, byKey) => onPick(line, shift, byKey)}
                   onFocus={() => setFocus(start + i)}
                 />
                 {under(line)}
@@ -201,8 +201,9 @@ export function DiffView(props: Props) {
     wantsFocus.current = true
     select(next, true)
   }
-  const onPick = (line: DiffLine, shift: boolean) => {
-    const next = pickLine(pick, line, shift)
+  const onPick = (line: DiffLine, shift: boolean, byKey: boolean) => {
+    // Enter on a selected line keeps the selection.
+    const next = byKey && !shift && pick && inPick(pick, line) ? pick : pickLine(pick, line, shift)
     if (client) openNote(next)
     else select(next, false)
   }

@@ -1,4 +1,5 @@
 // The merge dialog. The daemon of the review merges. The page sends a merge only on a click.
+import type { Ref } from 'preact'
 import { useState } from 'preact/hooks'
 import { errorText } from '../../api/client'
 import type { MergeResult, ReviewDetail } from '../../api/wire/review'
@@ -21,7 +22,7 @@ import {
   pushCommand,
   resultLines,
 } from './model'
-import { copyText } from './parts'
+import { copyText, useDialogFocus } from './parts'
 
 export async function requestFix(client: ReviewClient, key: string): Promise<void> {
   try {
@@ -36,9 +37,15 @@ export async function requestFix(client: ReviewClient, key: string): Promise<voi
 const LOST =
   'The answer did not arrive. The page reads the review again. Look at the state before you merge again.'
 
-type ResultProps = { result: MergeResult; reviewKey: string; client: ReviewClient; onClose(): void }
+type ResultProps = {
+  result: MergeResult
+  reviewKey: string
+  client: ReviewClient
+  foot: Ref<HTMLDivElement>
+  onClose(): void
+}
 
-function Result({ result, reviewKey, client, onClose }: ResultProps) {
+function Result({ result, reviewKey, client, foot, onClose }: ResultProps) {
   const clash = conflictKey(result, reviewKey)
   return (
     <>
@@ -49,7 +56,7 @@ function Result({ result, reviewKey, client, onClose }: ResultProps) {
         ))}
       </ul>
       {result.removed && <p>The worktree group is removed.</p>}
-      {result.error && <p>The worktree group: {result.error}</p>}
+      {result.error && <p>{result.error}</p>}
       {result.trackerError && <p>The tracker: {result.trackerError}</p>}
       {result.notPushed.map((n) => (
         <p key={`${n.root}/${n.repo}`} class="f rv-wrap">
@@ -61,7 +68,7 @@ function Result({ result, reviewKey, client, onClose }: ResultProps) {
           </Button>
         </p>
       ))}
-      <div class="f end">
+      <div class="f end" ref={foot}>
         {clash && (
           <Button
             onClick={() => {
@@ -127,6 +134,7 @@ export function MergeDialog({ detail, client, machine, onClose }: Props) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<MergeResult>()
   const [error, setError] = useState('')
+  const foot = useDialogFocus(result ?? error)
   // A review of one part has no choice: the daemon tells why it cannot merge.
   const picked = parts ? rows.filter((r) => !r.reason && !skipped.includes(r.key)).map((r) => r.key) : [key]
   const done = canSetDone(rows, picked)
@@ -153,7 +161,7 @@ export function MergeDialog({ detail, client, machine, onClose }: Props) {
 
   return (
     <Dialog title={`Merge ${key}`} onClose={close} width={520}>
-      {result && <Result result={result} reviewKey={key} client={client} onClose={onClose} />}
+      {result && <Result result={result} reviewKey={key} client={client} foot={foot} onClose={onClose} />}
       {!result && state === 'merged' && <p>This review is merged.</p>}
       {!result && state !== 'merged' && (
         <>
@@ -171,7 +179,7 @@ export function MergeDialog({ detail, client, machine, onClose }: Props) {
             onChange={setSetDone}
           />
           {notes > 0 && (
-            <p>
+            <p class="rv-msg">
               <Status state="warn">{`${count(notes, 'note')} not sent. The agent never sees them.`}</Status>
             </p>
           )}
@@ -179,12 +187,12 @@ export function MergeDialog({ detail, client, machine, onClose }: Props) {
         </>
       )}
       {error && (
-        <p role="alert">
+        <p class="rv-msg" role="alert">
           <Status state="fail">{error}</Status>
         </p>
       )}
       {!result && (
-        <div class="f end">
+        <div class="f end" ref={foot}>
           <Button kind="ghost" disabled={busy} onClick={close}>
             Cancel
           </Button>

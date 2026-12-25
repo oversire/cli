@@ -40,6 +40,7 @@ export function Writer({ label, yes, text, onText, save, cancel, focus }: Writer
       await save()
     } catch (err) {
       setError(errorText(err))
+      box.current?.querySelector('textarea')?.focus()
     }
     setBusy(false)
   }
@@ -57,7 +58,7 @@ export function Writer({ label, yes, text, onText, save, cancel, focus }: Writer
         }}
       />
       {error && (
-        <p class="s" role="alert">
+        <p class="s rv-msg" role="alert">
           <Status state="fail">{error}</Status>
         </p>
       )}

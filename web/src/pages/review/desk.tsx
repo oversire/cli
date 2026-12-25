@@ -300,7 +300,12 @@ function Desk({ detail, target, others, query, reload }: DeskProps) {
   const repo = query.get('repo') ?? ''
   const full = query.get('full') === '1'
   const wanted = query.get('file')
-  const file = files.find((f) => fileID(f, summary.key) === wanted) ?? files[0]
+  // "?focus=<sub-item>" opens the first file of that part: the link of "oversire review ready".
+  const focus = query.get('focus')?.toUpperCase()
+  const file =
+    files.find((f) => fileID(f, summary.key) === wanted) ??
+    files.find((f) => ownerOf(f, summary.key) === focus) ??
+    files[0]
   const id = file && fileID(file, summary.key)
   const land = useRef<Landing>(undefined)
   const show = (next: string) => setQuery({ file: next, full: undefined })
