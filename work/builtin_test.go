@@ -268,33 +268,75 @@ func TestBuiltinWriteSendsMirrorFrame(t *testing.T) {
 	sent("a comment with no read", before)
 }
 
-func TestRelateRefreshesBothProjects(t *testing.T) {
+// acrossRig has ABC-1 and the free ABC-2 in the epic "Big work". ABC-1 waits on XYZ-1 of another project.
+func acrossRig(t *testing.T) *builtinRig {
 	r := newBuiltinRig(t, "ABC", "XYZ")
 	r.do("", "item.create", `{"project":"ABC","title":"Blocked one"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Free one"}`)
 	r.do("", "item.create", `{"project":"XYZ","title":"Blocker"}`)
 	r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
-	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-1"]}`)
+	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-1","ABC-2"]}`)
 	r.do("", "item.relate", `{"key":"ABC-1","kind":"blockedBy","other":"XYZ-1"}`)
+	return r
+}
 
-	has := func(what string, got any, part string) {
-		t.Helper()
-		raw, err := json.Marshal(got)
-		if err != nil || !strings.Contains(string(raw), part) {
-			t.Errorf("%s: %s has no %s (%v)", what, raw, part, err)
-		}
+// read gives the data of a read as JSON text.
+func (r *builtinRig) read(id, args string) string {
+	r.t.Helper()
+	res, err := r.run(r.t.Context(), id, args, "")
+	if err != nil || res.Status != wire.AppCallOK {
+		r.t.Fatalf("%s %s: %s %s %v", id, args, res.Status, res.Summary, err)
 	}
+	return string(res.Data)
+}
+
+// freed checks a read while XYZ-1 is open, then after it is done.
+func (r *builtinRig) freed(id, args, open, done string) {
+	r.t.Helper()
+	if got := r.read(id, args); !strings.Contains(got, open) {
+		r.t.Errorf("%s with an open blocker: %s has no %s", id, got, open)
+	}
+	r.do("", "item.setStatus", `{"key":"XYZ-1","status":"Done"}`)
+	if got := r.read(id, args); !strings.Contains(got, done) {
+		r.t.Errorf("%s with a done blocker: %s has no %s", id, got, done)
+	}
+	r.do("", "item.setStatus", `{"key":"XYZ-1","status":"Todo"}`)
+}
+
+func TestRelateRefreshesBothProjects(t *testing.T) {
+	r := acrossRig(t)
 	if a, b := r.relations("ABC-1"), r.relations("XYZ-1"); a != "blockedBy XYZ-1 false" || b != "blocks ABC-1 false" {
 		t.Errorf("relations = %q and %q", a, b)
 	}
-	// The blocker of another project holds the item on each surface.
-	has("the plan of the epic", r.do("", "epic.plan", `{"epic":"Big work"}`), `XYZ-1`)
-	has("the scope of the epic", r.do("", "epic.scope", `{"epic":"Big work"}`), `XYZ-1`)
-	has("the next item of the epic", r.do("", "epic.show", `{"epic":"Big work"}`), `"next"`)
+}
 
+func TestItemViewRelationDoneOtherProject(t *testing.T) {
+	r := acrossRig(t)
 	r.do("", "item.setStatus", `{"key":"XYZ-1","status":"Done"}`)
 	if got := r.relations("ABC-1"); got != "blockedBy XYZ-1 true" {
 		t.Errorf("the relation of a done item = %q", got)
 	}
+}
+
+func TestPlanExternalBlocker(t *testing.T) {
+	r := acrossRig(t)
+	r.freed("epic.plan", `{"epic":"Big work"}`, `"waitsOn":["XYZ-1"]`, `"critical":["ABC-1","ABC-2"]`)
+	r.freed("epic.scope", `{"epic":"Big work"}`, `"external":["XYZ-1"]`, `"external":[]`)
+}
+
+func TestEpicNextOtherProject(t *testing.T) {
+	r := acrossRig(t)
+	// The list takes the relations that are loaded. It reads none itself.
+	if err := r.rel.Load(t.Context(), []string{"ABC-1", "ABC-2"}); err != nil {
+		t.Fatal(err)
+	}
+	r.freed("epic.list", `{"project":"ABC"}`, `"next":["ABC-2"]`, `"next":["ABC-1","ABC-2"]`)
+}
+
+func TestContextBlockerOtherProject(t *testing.T) {
+	r := acrossRig(t)
+	addContext(r.rig, contextFacts{})
+	r.freed("work.context", `{"key":"ABC-1"}`, `"blockers":["XYZ-1"]`, `"blockers":[]`)
 }
 
 func TestBuiltinCategories(t *testing.T) {
