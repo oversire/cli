@@ -62,7 +62,7 @@ function Untracked({ projectKey }: { projectKey: string }) {
   const available = useResource(
     'project-available',
     (signal) => read<Available>('project.available', {}, signal),
-    { mirror: true },
+    ['state/feed'],
   )
   const workspace = available.data.value?.workspaces.find((w) =>
     w.projects?.some((p) => p.key === projectKey),

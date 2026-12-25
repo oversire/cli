@@ -191,7 +191,7 @@ function useGlobalKeys(): void {
 
 // An open tab keeps the old files. After a daemon update, offer a reload.
 function useUpdateNotice(): void {
-  const version = useDaemon().data.value?.version
+  const version = live.version.value
   const seen = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!version) return
@@ -270,7 +270,8 @@ export function App() {
   const check = () => {
     setGate({ state: 'wait' })
     loadSession().then(
-      () => {
+      (session) => {
+        if (session.stream) live.prime(session.stream)
         live.start()
         setGate({ state: 'open' })
       },

@@ -16,6 +16,24 @@ export class ApiError extends Error {
 export type Query = Record<string, string | number | boolean | string[] | undefined>
 export type CallOptions = { query?: Query; signal?: AbortSignal }
 
+const hex = (bytes: number): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+// The trace of a load that a change caused, by the signal of the load.
+export const causes = new WeakMap<AbortSignal, string>()
+// The trace of what the user does now.
+let act = hex(16)
+export function newTrace(): void {
+  act = hex(16)
+}
+
+// The headers of each call. The daemon refuses a browser request with no CSRF header: a page of another origin
+// cannot set it.
+export function headers(more?: Record<string, string>, signal?: AbortSignal): Record<string, string> {
+  const trace = (signal && causes.get(signal)) || act
+  return { ...more, 'X-OverSire-CSRF': '1', traceparent: `00-${trace}-${hex(8)}-01` }
+}
+
 export function get<T>(path: `/v1/${string}`, o: CallOptions = {}): Promise<T> {
   return call<T>(path, { method: 'GET' }, o)
 }
@@ -55,8 +73,7 @@ function withQuery(path: string, query: Query = {}): string {
 
 async function call<T>(path: string, init: RequestInit, o: CallOptions): Promise<T> {
   if (o.signal) init.signal = o.signal
-  // The daemon refuses a browser request with no such header. A page of another origin cannot set it.
-  init.headers = { ...(init.headers as Record<string, string>), 'X-OverSire-CSRF': '1' }
+  init.headers = headers(init.headers as Record<string, string>, o.signal)
   let res: Response
   let text: string
   try {

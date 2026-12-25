@@ -93,15 +93,15 @@ export function ProjectSettings({ params }: RouteProps) {
   const project = (params.key ?? '').toUpperCase()
   const section = sectionOf(params.sub)
   const { book, set } = useSettings('projects')
-  const rows = useResource('pset-projects', (signal) => readAction<ProjectList>('project.list', {}, signal), {
-    mirror: true,
-    store: true,
-  })
+  const rows = useResource('pset-projects', (signal) => readAction<ProjectList>('project.list', {}, signal), [
+    'state/feed',
+    'state/store',
+  ])
   const settings = useProjectRead<ProjectTrackerSettings>('project.trackerSettings', project)
   const vendors = useResource(
     'pset-vendors',
     (signal) => readAction<Vendors>('vendor.catalog', {}, signal),
-    {},
+    [],
   )
   const row = rows.data.value?.projects.find((p) => p.identifier === project)
   const tracker = vendors.data.value?.vendors.find((v) => v.provider === row?.vendor)?.name ?? 'the tracker'

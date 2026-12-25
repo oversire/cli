@@ -308,7 +308,7 @@ export function VerifyPage({ params }: RouteProps) {
     resource(
       `runs:verify:${id}`,
       (signal) => get<VerifyRun>(`/v1/verify/runs/${encodeURIComponent(id)}`, { signal }),
-      { verify: (frame) => (frame.run as VerifyRun | undefined)?.id === id },
+      ['state/verify'],
     ),
   )
   const run = r.data.value

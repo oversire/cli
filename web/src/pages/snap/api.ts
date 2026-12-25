@@ -1,10 +1,9 @@
 // The reads and the writes of the Snap basket pages.
 
 import { useEffect, useState } from 'preact/hooks'
-import { ApiError, errorText, get, send } from '../../api/client'
+import { ApiError, errorText, get, headers, send } from '../../api/client'
 import { type Resource, useResource } from '../../api/resource'
 import type { AppCallResult } from '../../api/wire/app-call'
-import type { EventFrame } from '../../api/wire/event'
 import type {
   SnapAdded,
   SnapBasket,
@@ -22,17 +21,11 @@ const PHOTO_SIDE = 2048
 
 const snapPath = (id: string, tail = ''): `/v1/${string}` => `/v1/snaps/${encodeURIComponent(id)}${tail}`
 
-// A new row of the events table that is about a basket.
-const snapRow = (frame: Record<string, unknown>) => {
-  const e = (frame as unknown as EventFrame).event
-  return !e || e.kind.startsWith('snap.')
-}
-
 export const useBaskets = (): Resource<SnapList> =>
-  useResource('snaps', (signal) => get<SnapList>('/v1/snaps', { signal }), { event: snapRow })
+  useResource('snaps', (signal) => get<SnapList>('/v1/snaps', { signal }), ['kind/snap.*'])
 
 export const useBasket = (id: string): Resource<SnapBasket> =>
-  useResource(`snap:${id}`, (signal) => get<SnapBasket>(snapPath(id), { signal }), { event: snapRow })
+  useResource(`snap:${id}`, (signal) => get<SnapBasket>(snapPath(id), { signal }), ['kind/snap.*'])
 
 export const putBasket = (id: string) => (body: SnapSet) => send<SnapBasket>('PUT', snapPath(id), body)
 
@@ -50,7 +43,7 @@ export async function projectKeys(signal: AbortSignal): Promise<string[]> {
 // An <img> or a link sends no CSRF header, so the page reads the bytes.
 export async function picture(basket: string, shot: string, rendered = false): Promise<Blob> {
   const path = snapPath(basket, `/shots/${encodeURIComponent(shot)}/image${rendered ? '?rendered=1' : ''}`)
-  const res = await fetch(path, { headers: { 'X-OverSire-CSRF': '1' } })
+  const res = await fetch(path, { headers: headers() })
   if (!res.ok) throw new ApiError(res.status, 'The picture did not load.')
   return res.blob()
 }
@@ -114,7 +107,7 @@ export async function upload(file: Blob, kind: SnapKind, basket?: string): Promi
   const query = new URLSearchParams({ kind, ...(basket && { basket }) })
   const res = await fetch(`/v1/snaps/shots?${query}`, {
     method: 'POST',
-    headers: { 'Content-Type': body.type, 'X-OverSire-CSRF': '1' },
+    headers: headers({ 'Content-Type': body.type }),
     body,
   })
   const answer = (await res.json().catch(() => undefined)) as SnapAdded & { error?: string }

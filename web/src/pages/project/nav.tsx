@@ -17,11 +17,11 @@ import { write } from '../work-kit/state'
 import { onlyProject } from './model'
 
 // The key and the loader of the dialogs of the work kit.
-const projects = resource('project.list', projectList, { mirror: true })
+const projects = resource('project.list', projectList, ['state/feed'])
 // The entries need only "hidden". The marks read the images with useLooks.
-const looks = resource('project-hidden', (signal) => get<ProjectLooks>('/v1/project-looks', { signal }), {
-  projectLooks: true,
-})
+const looks = resource('project-hidden', (signal) => get<ProjectLooks>('/v1/project-looks', { signal }), [
+  'state/looks',
+])
 
 // Before the browser has access, a read gives 401.
 effect(() => {

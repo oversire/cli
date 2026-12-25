@@ -59,7 +59,7 @@ export function AccountEditor({ id, draft, page, onClose }: Props) {
   const models = useResource(
     `agent-models:${d.harness}`,
     (signal) => get<AgentModels>(`/v1/agents/${encodeURIComponent(d.harness)}/models`, { signal }),
-    {},
+    [],
   )
   const off = !canWrite.value
   const set = (part: Partial<AccountDraft>) => setDraft((old) => ({ ...old, ...part }))

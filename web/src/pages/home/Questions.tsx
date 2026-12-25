@@ -1,5 +1,5 @@
 // The questions of all machines. An answer goes out after 5 s.
-import { errorText } from '../../api/client'
+import { errorText, headers } from '../../api/client'
 import { session } from '../../api/session'
 import type { NeedsRow } from '../../api/wire/work'
 import { Button } from '../../ui/Button'
@@ -22,7 +22,7 @@ async function post(q: Question, choice: string): Promise<void> {
     {
       method: 'POST',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', 'X-OverSire-CSRF': '1' },
+      headers: headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(
         here
           ? { id, items: [{ id: item, choices: [choice] }] }

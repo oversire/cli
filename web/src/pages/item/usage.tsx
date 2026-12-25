@@ -19,9 +19,7 @@ type Filter = { key: string; subs: boolean; account: string; since: string }
 
 function useUsage({ key, subs, account, since }: Filter, by: string) {
   const query = { item: key, tree: subs ? 1 : undefined, account: account || undefined, since, by, cost: 1 }
-  return useResource(`item.usage:${JSON.stringify(query)}`, (signal) => usage(query, signal), {
-    event: true,
-  })
+  return useResource(`item.usage:${JSON.stringify(query)}`, (signal) => usage(query, signal), [`item/${key}`])
 }
 
 type Share = { total: TokenUsageTotal; members: number } | null | undefined
@@ -38,7 +36,7 @@ function useShare(filter: Filter, project: string, epic: { id: string; total: nu
       const query = { item: row.eventKey, account: account || undefined, since, cost: 1 }
       return { total: (await usage(query, signal)).total, members: epic.total }
     },
-    { event: true },
+    ['kind/turn.ended', 'kind/epic.*'],
   ).data.value
 }
 

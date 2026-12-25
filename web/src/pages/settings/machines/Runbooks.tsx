@@ -15,10 +15,10 @@ import { Areas, Cleanup, ProjectQueues, QueueRules } from './Queue'
 export type BookRow = { id: string; name: string; steps: string[]; defaultOf: string[] }
 
 export const useBooks = () =>
-  useResource('runbooks:list', (signal) => read<BookRow[]>('runbook.list', {}, signal), {
-    store: true,
-    mirror: true,
-  })
+  useResource('runbooks:list', (signal) => read<BookRow[]>('runbook.list', {}, signal), [
+    'state/store',
+    'state/feed',
+  ])
 
 export function Runbooks({ query }: RouteProps) {
   // A member daemon has no runbooks: the section read gives the link to the home.

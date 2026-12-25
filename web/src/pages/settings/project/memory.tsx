@@ -96,7 +96,7 @@ export function Memory({ project, row }: SectionProps) {
       })
       return { text: (r.data as { text?: string } | undefined)?.text ?? '' }
     },
-    { store: true, mirror: true },
+    ['state/store', 'state/feed'],
   )
   const facts = useProjectRead<ProjectMemory>('project.memory', project)
   const [editing, setEditing] = useState<string>() // a fact id, or "" for a new fact

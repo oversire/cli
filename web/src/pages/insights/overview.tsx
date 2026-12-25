@@ -41,7 +41,7 @@ type Summary = {
 const summary = resource(
   'insights:summary',
   (signal) => readAction<Summary>('insights.summary', {}, signal),
-  { mirror: true, poke: true },
+  ['state/feed', 'state/sessions'],
 )
 
 // Undefined is no note yet.
@@ -52,7 +52,7 @@ const note = resource(
       if (e instanceof ApiError && e.status === 404) return null
       throw e
     }),
-  { verifyFinding: true },
+  ['kind/verify.finding.*', 'state/findings'],
 )
 
 export function Overview({ query }: RouteProps) {

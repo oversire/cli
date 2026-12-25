@@ -1,7 +1,7 @@
 import { type ReadonlySignal, signal } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
-import { ApiError, errorText } from './client'
-import { type FrameType, onResync, subscribe } from './live'
+import { ApiError, causes, errorText } from './client'
+import { connection, onReset, type Topic, watch } from './live'
 
 export type Resource<T> = {
   data: ReadonlySignal<T | undefined>
@@ -11,7 +11,8 @@ export type Resource<T> = {
   use(): () => void // start; the result releases. For code outside a component (badges)
 }
 
-export type On = Partial<Record<FrameType, true | ((frame: Record<string, unknown>) => boolean)>>
+// The changes that make the data old.
+export type On = readonly Topic[]
 
 class Model<T> implements Resource<T> {
   readonly data = signal<T | undefined>(undefined)
@@ -23,6 +24,7 @@ class Model<T> implements Resource<T> {
   private running: Promise<void> | undefined
   private again = false
   private abort: AbortController | undefined
+  private cause: string | undefined // the trace of the change that the next load is for
 
   constructor(
     private readonly load: (signal: AbortSignal) => Promise<T>,
@@ -51,11 +53,20 @@ class Model<T> implements Resource<T> {
   }
 
   private start(): void {
-    this.stops = [onResync(() => void this.reload())]
-    for (const [type, match] of Object.entries(this.on) as [FrameType, On[FrameType]][]) {
+    let was = connection.peek()
+    this.stops = [
+      onReset(() => void this.reload()),
+      // A load that failed with no connection runs again.
+      connection.subscribe((now) => {
+        if (now === 'open' && was !== 'open' && this.error.peek()) void this.reload()
+        was = now
+      }),
+    ]
+    if (this.on.length) {
       this.stops.push(
-        subscribe(type, (frame) => {
-          if (match === true || match?.(frame)) void this.reload()
+        watch(this.on, (change) => {
+          this.cause = change.trace
+          void this.reload()
         }),
       )
     }
@@ -80,6 +91,8 @@ class Model<T> implements Resource<T> {
     const abort = new AbortController()
     this.abort = abort
     this.loading.value = true
+    if (this.cause) causes.set(abort.signal, this.cause)
+    this.cause = undefined
     try {
       const data = await this.load(abort.signal)
       this.data.value = data

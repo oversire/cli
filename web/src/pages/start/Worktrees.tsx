@@ -56,11 +56,13 @@ async function load(signal: AbortSignal): Promise<Data> {
 type Ask = { kind: 'link' | 'make'; tree: Tree }
 
 export function Worktrees({ query }: RouteProps) {
-  const of = useResource('start.worktrees', load, {
-    poke: true,
-    store: true,
-    event: (frame) => /^(session|git)\./.test((frame.event as { kind?: string } | undefined)?.kind ?? ''),
-  })
+  const of = useResource('start.worktrees', load, [
+    'state/sessions',
+    'state/store',
+    'kind/session.*',
+    'kind/git.*',
+    'kind/worktree.*',
+  ])
   const [asked, setAsked] = useState<Ask>()
   const [busy, setBusy] = useState(false)
   const linked = query.get('linked') === '1'

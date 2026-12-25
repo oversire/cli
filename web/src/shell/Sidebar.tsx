@@ -14,7 +14,7 @@ import { type NavEntry, type NavSection, registry } from './registry'
 import { current } from './router'
 
 export function useDaemon(): Resource<DaemonInfo> {
-  return useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), {})
+  return useResource('whoami', (signal) => get<DaemonInfo>('/v1/whoami', { signal }), [])
 }
 
 const CONNECTION: Record<string, [StatusKind, string]> = {

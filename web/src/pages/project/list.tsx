@@ -45,7 +45,7 @@ export function List({ params, query }: RouteProps) {
   const states = useStates(key)
   const epics = useEpics(key)
   const marks = useMarks(key)
-  const team = useResource(`project-people:${key}`, () => people(key), { mirror: true })
+  const team = useResource(`project-people:${key}`, () => people(key), ['state/feed'])
   const by = query.get('by') === 'epic' ? 'epic' : 'state'
   const show = words(query.get('show'))
   const closed = words(query.get('closed'))

@@ -8,7 +8,7 @@ import type { Badge } from '../../shell/registry'
 import { plural } from '../runs/model'
 import { isOpen } from './model'
 
-const LIVE = { mirror: true, store: true } as const
+const LIVE = ['state/feed', 'state/store'] as const
 
 const read = (id: string, args: object, signal: AbortSignal) =>
   get<AppCallResult>(`/v1/actions/${id}`, { query: { args: JSON.stringify(args) }, signal })

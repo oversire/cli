@@ -14,7 +14,7 @@ const statsOf = ({ org, days }: Range) =>
   resource(
     `insights:load:${days}:${org}`,
     (signal) => get<VerifyStats>('/v1/verify/stats', { query: { days, org: org || undefined }, signal }),
-    { verify: true },
+    ['state/verify'],
   )
 
 export function Load({ query }: RouteProps) {

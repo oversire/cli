@@ -24,12 +24,7 @@ export async function act(id: string, args: object): Promise<AppCallResult> {
   return out
 }
 
-const changes = {
-  poke: true,
-  store: true,
-  event: (frame: Record<string, unknown>) =>
-    /^(wait|question|session)\./.test((frame.event as { kind?: string } | undefined)?.kind ?? ''),
-} as const
+const changes = ['state/sessions', 'state/store', 'kind/wait.*', 'kind/question.*', 'kind/session.*'] as const
 
 export const sessionList = () =>
   resource('sessions.list', (signal) => read<MachineSessions>('session.list', {}, signal), changes)
@@ -43,16 +38,16 @@ export const questionList = () =>
 
 // A daemon with no group gives an error: there is no other machine.
 const group = () =>
-  resource('sessions.group', (signal) => get<Group>('/v1/group', { signal }).catch(() => null), {
-    group: true,
-  })
+  resource('sessions.group', (signal) => get<Group>('/v1/group', { signal }).catch(() => null), [
+    'state/group',
+  ])
 
 export function useData<T>(r: Resource<T>): Resource<T> {
   useEffect(() => r.use(), [r])
   return r
 }
 
-// The home gets no frame for another machine. Thus a visible page reads again each 5 s.
+// The home gets no change for another machine. Thus a visible page reads again each 5 s.
 export function usePoll(...lists: Resource<unknown>[]): void {
   const others = (useData(group()).data.value?.members.length ?? 0) > 1
   const latest = useRef(lists)

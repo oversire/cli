@@ -37,7 +37,7 @@ function useArtifacts(ticket?: string): Resource<ArtifactsPage> {
   const r = useResource(
     `artifacts:${ticket ?? ''}`,
     (signal) => get<ArtifactsPage>('/v1/artifacts', { query: { all: 1, ticket }, signal }),
-    { artifact: true },
+    ['kind/artifact.*', 'state/artifacts'],
   )
   useEffect(() => {
     const again = () => void r.reload()

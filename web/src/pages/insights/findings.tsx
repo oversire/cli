@@ -73,7 +73,7 @@ const listOf = (org: string, filter: Filter) =>
         },
         signal,
       }),
-    { verifyFinding: true },
+    ['kind/verify.finding.*', 'state/findings'],
   )
 
 export function Findings({ query }: RouteProps) {
@@ -157,7 +157,7 @@ const findingOf = (id: string): Resource<VerifyFinding> =>
   resource(
     `insights:finding:${id}`,
     (signal) => get<VerifyFinding>(`/v1/verify/findings/${encodeURIComponent(id)}`, { signal }),
-    { verifyFinding: (frame) => (frame.finding as VerifyFinding | undefined)?.id === id },
+    ['kind/verify.finding.*', 'state/findings'],
   )
 
 export function Finding({ params, query }: RouteProps) {
@@ -321,13 +321,13 @@ function useRun(id: string | undefined): RunbookRun | undefined {
     ? resource(
         `insights:run:${id}`,
         (signal) => get<RunbookRun>(`/v1/runbook-runs/${encodeURIComponent(id)}`, { signal }),
-        { runbookRun: true },
+        ['state/runs'],
       )
     : undefined
   return useLive(run ?? NO_RUN).data.value
 }
 
-const NO_RUN = resource('insights:run:', () => Promise.resolve(undefined as unknown as RunbookRun), {})
+const NO_RUN = resource('insights:run:', () => Promise.resolve(undefined as unknown as RunbookRun), [])
 
 // "OVERSIRE-412 · Fix runbook · step 2 of 4".
 function progress(key: string, run: RunbookRun | undefined): string {

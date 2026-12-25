@@ -21,27 +21,27 @@ export const verifyRuns = () =>
   resource(
     'runs:verify',
     (signal) => get<VerifyRunsPage>('/v1/verify/runs', { query: { limit: LIMIT }, signal }),
-    { verify: true },
+    ['state/verify'],
   )
 
 export const ciRuns = () =>
-  resource('runs:ci', (signal) => get<CIRunsPage>('/v1/ci/runs', { query: { limit: LIMIT }, signal }), {
-    mirror: true,
-    store: true,
-  })
+  resource('runs:ci', (signal) => get<CIRunsPage>('/v1/ci/runs', { query: { limit: LIMIT }, signal }), [
+    'state/feed',
+    'state/store',
+  ])
 
 export const machines = () =>
-  resource('runs:machines', (signal) => get<VerifyMachines>('/v1/verify/machines', { signal }), {
-    verify: true,
-  })
+  resource('runs:machines', (signal) => get<VerifyMachines>('/v1/verify/machines', { signal }), [
+    'state/verify',
+  ])
 
 export const week = () =>
-  resource('runs:week', (signal) => get<VerifyStats>('/v1/verify/stats', { query: { days: 7 }, signal }), {})
+  resource('runs:week', (signal) => get<VerifyStats>('/v1/verify/stats', { query: { days: 7 }, signal }), [])
 
 export const conductRuns = () =>
-  resource('runs:conduct', (signal) => get<ConductRun[]>('/v1/runs', { query: { open: 1 }, signal }), {
-    conductRun: true,
-  })
+  resource('runs:conduct', (signal) => get<ConductRun[]>('/v1/runs', { query: { open: 1 }, signal }), [
+    'state/runs',
+  ])
 
 export const sessions = () =>
   resource(
@@ -50,7 +50,7 @@ export const sessions = () =>
       const answer = await get<AppCallResult>('/v1/actions/session.list', { signal })
       return (answer.data as { sessions?: SessionRow[] } | undefined)?.sessions ?? []
     },
-    { poke: true, store: true },
+    ['state/sessions', 'state/store'],
   )
 
 export function useData<T>(r: Resource<T>): Resource<T> {

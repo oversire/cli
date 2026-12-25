@@ -34,7 +34,7 @@ function Landed({ k }: { k: string }) {
   const links = useResource(
     `epic-links:${k}`,
     (signal) => get<ReviewLinks>(`/v1/reviews/${encodeURIComponent(k)}/links`, { signal }),
-    { review: true },
+    ['state/reviews'],
   )
   return (
     <>
@@ -73,12 +73,12 @@ export const Changes = withEpic(function ChangesBody({ view, query }) {
   const reviews = useResource(
     'epic-reviews',
     (signal) => get<ReviewsPage>('/v1/reviews', { query: { all: 1, merged: 1 }, signal }),
-    { review: true, group: true },
+    ['state/reviews', 'state/group'],
   )
   const pulls = useResource(
     'epic-pulls',
     (signal) => read<{ prs: PullRow[] }>('pr.list', { limit: 200 }, signal),
-    { mirror: true },
+    ['state/feed'],
   )
   const approved = query.get('approved') === '1'
   return (

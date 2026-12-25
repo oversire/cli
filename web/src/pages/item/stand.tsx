@@ -170,7 +170,7 @@ function useBlockedState(item: ItemView) {
   const list = useAction<Awaited<ReturnType<typeof statuses>>>(
     'project.statuses',
     { project: item.project },
-    { mirror: true },
+    ['state/feed'],
   ).data.value
   const vendor = useProjects().data.value?.projects.find((p) => p.identifier === item.project)?.vendor
   const state = list?.find((s) => s.category === 'blocked')

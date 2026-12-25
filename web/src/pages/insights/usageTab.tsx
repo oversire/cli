@@ -81,7 +81,7 @@ const usageOf = (f: Filter) =>
   resource(
     `insights:usage:${f.days}:${f.project}:${f.machine}:${f.segment}`,
     (signal) => loadPages(f, signal),
-    {},
+    [],
   )
 
 // The titles of the projects, items and epics. A part that fails gives the keys.
@@ -99,20 +99,20 @@ const titles = resource(
       epics: new Map(epics?.flatMap((e) => [e.eventKey, e.shortId].map((k) => [k, e]))),
     }
   },
-  { mirror: true },
+  ['state/feed'],
 )
 
 const accounts = resource(
   'insights:accounts',
   (signal) => get<AgentAccountsPage>('/v1/agent-accounts', { signal }),
-  { store: true },
+  ['state/store'],
 )
 
 // The machines that sent rows.
 const machines = resource(
   'insights:machines',
   (signal) => get<TokenUsagePage>('/v1/usage', { query: { by: 'machine', tz: zone() }, signal }),
-  {},
+  [],
 )
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

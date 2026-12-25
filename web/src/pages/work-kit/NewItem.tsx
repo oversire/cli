@@ -128,7 +128,7 @@ export function NewItem({ initial, onClose, made }: Props) {
   const [before, setBefore] = useState<string>() // the goal before Tidy
   const [busy, setBusy] = useState(false)
   const title = useRef<HTMLDivElement>(null)
-  const projects = useResource('project.list', projectList, { mirror: true })
+  const projects = useResource('project.list', projectList, ['state/feed'])
   const choices = useChoices(d.project)
   useHandoff(initial.text, (goal) => set({ goal }))
   useEffect(() => title.current?.querySelector('input')?.focus(), [])

@@ -28,10 +28,9 @@ import { Command, Line, Lines } from './Line'
 import { ago, canHome, type MachineRow, machineRows, onlineText, recoverCommand } from './model'
 
 export const useGroup = () =>
-  useResource('machines:group', (signal) => get<Group>('/v1/group', { query: { devices: 'all' }, signal }), {
-    group: true,
-    lease: true,
-  })
+  useResource('machines:group', (signal) => get<Group>('/v1/group', { query: { devices: 'all' }, signal }), [
+    'state/group',
+  ])
 
 const post = (path: `/v1/${string}`, body: object = {}) => send<unknown>('POST', path, body)
 const at = (machine: string) => encodeURIComponent(machine)
@@ -43,7 +42,7 @@ export function JoinRequests() {
   const requests = useResource(
     'machines:requests',
     (signal) => get<Pending[] | null>('/v1/group/requests', { signal }),
-    { joinRequest: true, joinResult: true, group: true },
+    ['state/group'],
   )
   const decide = async (p: Pending, verb: 'approve' | 'deny') => {
     await write(
@@ -82,7 +81,7 @@ export function MachineList() {
   const loads = useResource(
     'machines:loads',
     (signal) => get<VerifyMachines>('/v1/verify/machines', { signal }),
-    { group: true, verify: true },
+    ['state/group', 'state/verify'],
   )
   const [dialog, setDialog] = useState<'add' | 'join'>()
   const here = session.value?.machine ?? ''
@@ -341,7 +340,7 @@ function JoinDialog({ onClose }: { onClose(): void }) {
   const peers = useResource(
     'machines:peers',
     (signal) => get<DaemonInfo[]>('/v1/group/peers', { signal }),
-    {},
+    [],
   )
   const [asked, setAsked] = useState<{ host: string; confirm: string }>()
   const [offer, setOffer] = useState<GroupInvite>()

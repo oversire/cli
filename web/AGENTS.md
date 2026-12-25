@@ -45,46 +45,46 @@ export function get<T>(path: `/v1/${string}`, o?: CallOptions): Promise<T>
 export function send<T>(method: 'POST'|'PUT'|'PATCH'|'DELETE', path: `/v1/${string}`, body?: unknown, o?: CallOptions): Promise<T>
 export function streamURL(path: `/v1/${string}`, query?: Query): string   // ws(s) URL, for /v1/sessions/{id}/stream
 export function errorText(e: unknown): string
+export function headers(more?: Record<string, string>, signal?: AbortSignal): Record<string, string>  // for a direct fetch
+export const causes: WeakMap<AbortSignal, string>   // the trace of a load that a change caused. resource.ts fills it
+export function newTrace(): void                    // a new action of the user
 ```
 
 - `send` always sets `Content-Type: application/json`. A 204 reply gives `undefined`.
-- Each call sends `X-OverSire-CSRF: 1`. A 401 opens the `pair` page.
+- Each call sends `X-OverSire-CSRF: 1` and `traceparent`. A direct `fetch` uses `headers()` for the two.
+- A 401 opens the `pair` page.
 - An `AbortError` goes to the caller unchanged. Each other failure is an `ApiError`.
 - `GET /v1/sessions` needs `query: {schema: 3}`.
 - Types: `import type { DaemonSession } from '../../api/wire/daemon'`.
 
 ## 4. Live data
 
-`src/api/live.ts` [1192]: one socket, `GET /v1/connect`. It sends `ping` each 30 s. It connects again after 1 s to 30 s.
+`src/api/live.ts` [1192]: one socket, `GET /v1/stream`. It sends `ping` each 30 s. It connects again after 1 s to 30 s, and it continues after the last row that it has.
 
 ```
-export function subscribe(type: FrameType, fn: (frame: { type: FrameType; [k: string]: unknown }) => void): () => void
-export function onResync(fn: () => void): () => void   // after each reconnect
+export function watch(topics: readonly Topic[], fn: (c: Change) => void): () => void
+export function onReset(fn: () => void): () => void   // the daemon started again: all data can be old
+export function onClient(type: 'notice' | 'noticeRemoved' | 'openRoute', fn: (m: FeedClient) => void): () => void
+export function matches(topic: Topic, e: FeedEvent): boolean
 export const connection: ReadonlySignal<'connecting' | 'open' | 'closed'>
-export type FrameType   // the types of the table
+export const version: ReadonlySignal<string | undefined>   // of the daemon
+export type Change = { trace?: string; event?: FeedEvent }
 ```
 
-Frames are hints. The daemon drops a frame when a client is slow. Read the data again with GET. Do not build state from frames.
+A change is a hint. Read the data again with GET. Do not build state from a change. A `Topic` is the rows of the events table or a signal. A signal tells of data that changes with no row.
 
-| `type` | Sent when | Data to read again |
+| Topic | Changes when | Data to read again |
 | --- | --- | --- |
-| `poke` | provider event log grew (also sessions, questions) | sessions, questions, needs you |
-| `event` | new row of the events table | activity, item timeline |
-| `mirror` | vendor feed changed | tracker items, epics, projects, pull requests, CI runs |
-| `store` | home store changed | queue, plan, shared state, settings |
-| `verify`, `verifyPlacement`, `verifyFinding` | Verify run or finding changed | Verify runs, load, findings |
-| `testMap` | test map revision | test map |
-| `projectLooks` | look of a project changed | `GET /v1/project-looks` (`api/looks.ts`) |
-| `conductRun`, `runbookRun` | run changed | conductor run, runbook run |
-| `review` | review changed | review list and page |
-| `artifact` | artifact changed | artifacts |
-| `group`, `lease` | machines or lease changed | machines |
-| `joinRequest`, `joinResult` | pairing (loopback clients only) | join requests |
-| `notice`, `noticeRemoved` | a notice for this client, or its end | `shell/notices.ts` shows it |
-| `openRoute` | a link for this client | `shell/notices.ts` moves the page |
-| `statusLight` | the status light changed | no page uses it |
-
-`appCall`, `memberCall` and `ci` go to apps and daemons. A page does not use them.
+| `item/<KEY>` | a row of the item or of a sub-item | the item page, the epic page |
+| `session/<id>`, `project/<KEY>`, `machine/<name>` | a row of it | plan and project lists |
+| `kind/<kind>`, `kind/<domain>.*`, `kind/*` | a row of the kind (`contract/schema/event-kinds.json`) | the data of that domain |
+| `state/sessions` | session summary, progress, a removed session, questions | sessions, needs you |
+| `state/feed` | a vendor read | tracker items, epics, projects, pull requests, CI runs |
+| `state/store` | a write of the home store | queue, plan, shared state, settings |
+| `state/verify`, `state/findings`, `state/testmap` | a Verify run, a finding text, a test map | Verify runs, load, findings, test map |
+| `state/runs`, `state/reviews`, `state/artifacts` | a run, a review, an artifact draft | the same |
+| `state/group` | members, the lease, join requests | machines |
+| `state/looks` | the look of a project | `GET /v1/project-looks` (`api/looks.ts`) |
 
 `live.send` sends the `client` message. The daemon sends `notice` and `openRoute` to one client that sent it.
 
@@ -96,14 +96,15 @@ export type Resource<T> = {
   reload(): Promise<void>
   use(): () => void          // start; the result releases. For code outside a component (badges)
 }
-export type On = Partial<Record<FrameType, true | ((frame: Record<string, unknown>) => boolean)>>
+export type On = readonly Topic[]
 export function resource<T>(key: string, load: (signal: AbortSignal) => Promise<T>, on: On): Resource<T>
 export function useResource<T>(key: string, load: (signal: AbortSignal) => Promise<T>, on: On): Resource<T>
 export function reloadLive(): Promise<void>   // loads each resource in use again ("Refresh now")
 ```
 
 - The same `key` gives the same object. Thus Back shows the rows at once. Put each parameter in the key.
-- It loads on first use, on a matching frame and after a reconnect. One load runs at a time, plus one queued.
+- It loads on first use, on a change of a topic and after a new start of the daemon. A load that failed also runs after a reconnect. One load runs at a time, plus one queued.
+- A resource that no change makes old has `[]`.
 - A failed reload keeps the old data and sets `error`.
 - After a write, call `reload()`.
 - Draw with `<Loaded of={r}>{(data) => ...}</Loaded>`. It shows the loading, error (with Retry) and stale states.
@@ -268,7 +269,7 @@ Not shared: time bar chart and horizontal bars (1200), map, project timeline (11
 - Page tickets are blocked by 1192, 1193 and 1194.
 - `OnMember` (`cli/server/member.go`, 1193) is the only way from the home to a member for a page. A route takes `?machine=<name>`.
 - The heads `pr`, `session`, `needs`, `groom`, `snap` are in `link.json` from 1192. No page ticket changes that file.
-- Permitted changes outside the own folder: 1201 adds `src/api/looks.ts`; 1203 adds `src/shell/notices.ts`, `src/ui/OpenIn.tsx` and the frame types and `send` of `src/api/live.ts`; 1203 handles the frame `openRoute`.
+- Permitted changes outside the own folder: 1201 adds `src/api/looks.ts`; 1203 adds `src/shell/notices.ts`, `src/ui/OpenIn.tsx` and `send` of `src/api/live.ts`; 1203 handles the message `openRoute`.
 - Reads of the action catalog use `GET /v1/actions/{id}?args=<JSON>` (OVERSIRE-1193). Writes use `POST /v1/actions/{id}`.
 - Area added by OVERSIRE-1203: `snap/...` (folder `pages/snap/`). 1203 also makes `src/ui/OpenIn.tsx` and `src/shell/notices.ts`.
 

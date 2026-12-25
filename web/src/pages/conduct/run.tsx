@@ -40,9 +40,9 @@ function useRun(id: string): Resource<ConductRun> {
   const run = useResource(
     `conduct:${id}`,
     (signal) => get<ConductRun>(`/v1/runs/${encodeURIComponent(id)}`, { signal }),
-    { conductRun: (frame) => (frame.run as ConductRun | undefined)?.id === id },
+    ['state/runs'],
   )
-  // The tokens and the forecast change with no frame.
+  // The tokens and the forecast change with no signal.
   const data = run.data.value
   const open = data ? isOpen(data) : false
   useEffect(() => {

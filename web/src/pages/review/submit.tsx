@@ -102,7 +102,7 @@ export function SubmitDialog({ detail, client, initial, onClose, onApproved }: P
   const [summary, setSummary] = useState('')
   const [tracker, setTracker] = useState(false)
   const [agent, setAgent] = useState('')
-  const agents = useResource('review:agents', loadAgents, {})
+  const agents = useResource('review:agents', loadAgents, [])
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Sent>() // after a submit that did not all go
   const foot = useDialogFocus(result)

@@ -137,15 +137,15 @@ export function EpicsTab({ query }: RouteProps) {
     mine: query.get('mine') === '1',
     done: query.get('done') === '1',
   }
-  const epics = useResource('work.epics', (signal) => epicList({}, signal), {
-    mirror: true,
-    poke: true,
-    store: true,
-  })
+  const epics = useResource('work.epics', (signal) => epicList({}, signal), [
+    'state/feed',
+    'state/sessions',
+    'state/store',
+  ])
   const runs = useResource(
     'work.runs',
     (signal) => get<ConductRun[] | null>('/v1/runs', { query: { open: 1 }, signal }),
-    { conductRun: true },
+    ['state/runs'],
   )
   const items = useItems(false)
   const sessions = useSessions()

@@ -51,7 +51,7 @@ function Part<T, R>({ title, of, rows, end, children }: PartProps<T, R>) {
 const DISMISSED = 'oversire.home.digest'
 
 export function Digest() {
-  const of = useResource<CIDigest>('home.digest', digest, { poke: true, store: true })
+  const of = useResource<CIDigest>('home.digest', digest, ['state/sessions', 'state/store'])
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED))
   const d = of.data.value
   if (!d?.facts.length || d.day === dismissed) return null
@@ -101,10 +101,7 @@ async function lanes(signal: AbortSignal) {
 }
 
 export function Agents() {
-  const of = useResource('home.lanes', lanes, {
-    event: (frame) =>
-      /^(session|turn|wait)\./.test((frame.event as { kind?: string } | undefined)?.kind ?? ''),
-  })
+  const of = useResource('home.lanes', lanes, ['kind/session.*', 'kind/turn.*', 'kind/wait.*'])
   const data = of.data.value
   return (
     <Part title="Agents in time" of={of} rows={(d) => d.tracks}>
@@ -161,14 +158,14 @@ export function Moving() {
   const sessions = useResource(
     'home.sessions',
     (signal) => get<DaemonSessionsPage>('/v1/sessions', { query: { schema: 3 }, signal }),
-    { poke: true, event: true },
+    ['state/sessions', 'kind/session.*', 'kind/wait.*'],
   )
   const ci = useResource(
     'home.ci',
     (signal) => get<CIRunsPage>('/v1/ci/runs', { query: { limit: 100 }, signal }),
-    { poke: true, store: true },
+    ['state/sessions', 'state/store', 'state/feed'],
   )
-  const q = useResource('home.queue', queue, { poke: true, store: true })
+  const q = useResource('home.queue', queue, ['state/sessions', 'state/store'])
   const limited: Move[] = (sessions.data.value?.sessions ?? []).flatMap((s) =>
     s.limit?.resume === 'planned' && s.limit.resumeAt
       ? [
@@ -237,7 +234,7 @@ export function Tests() {
   const of = useResource(
     'home.verify',
     (signal) => get<VerifyRunsPage>('/v1/verify/runs', { query: { state: 'running', limit: 3 }, signal }),
-    { verify: true },
+    ['state/verify'],
   )
   const now = new Date()
   return (
@@ -304,7 +301,7 @@ export function Ready() {
   const of = useResource(
     'home.reviews',
     (signal) => get<ReviewsPage>('/v1/reviews', { query: { all: 1 }, signal }),
-    { review: true, poke: true },
+    ['state/reviews', 'state/sessions'],
   )
   return (
     <Part

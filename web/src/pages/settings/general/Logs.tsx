@@ -147,7 +147,7 @@ export function Logs({ query }: RouteProps) {
   const logs = useResource(
     'settings-logs',
     (signal) => get<LogsPage>('/v1/logs', { query: shown, signal }),
-    {},
+    [],
   )
   useEffect(() => void logs.reload(), [logs, level, q, limit])
   useEffect(() => {

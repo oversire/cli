@@ -7,8 +7,8 @@ import type { AgentSecretList, Group } from '../../../api/wire/daemon'
 import { toast } from '../../../ui/toast'
 import { changedOn } from '../frame/book'
 
-// A write of a record gives a "mirror" frame. A new fact of a machine gives a "group" frame.
-const ON = { store: true, group: true, mirror: true } as const
+// A write of a record changes "state/feed". A new fact of a machine changes "state/group".
+const ON = ['state/store', 'state/group', 'state/feed'] as const
 
 export function useGet<T>(path: `/v1/${string}`): Resource<T> {
   return useResource(path, (signal) => get<T>(path, { signal }), ON)
@@ -52,7 +52,7 @@ export function useMachines(): string[] {
   const group = useResource(
     '/v1/group:machines',
     (signal) => get<Group>('/v1/group', { signal }).catch(() => undefined),
-    { group: true },
+    ['state/group'],
   )
   return group.data.value?.members.map((m) => m.machine) ?? []
 }

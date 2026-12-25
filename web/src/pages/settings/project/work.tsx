@@ -29,7 +29,7 @@ function AgentRows({ project, value }: SectionProps) {
         ...(orca?.agents ?? []).map((a) => ({ value: `orca:${a.id}`, label: `${a.name} (Orca)` })),
       ]
     },
-    { store: true },
+    ['state/store'],
   )
   const agent = sessions.data.value?.agent ?? ''
   const used = agent || value.runtime?.agent || 'claude'
@@ -44,7 +44,7 @@ function AgentRows({ project, value }: SectionProps) {
         { signal },
       )
     },
-    { store: true },
+    ['state/store'],
   )
   const model = sessions.data.value?.model ?? ''
   const setAgent = async (next: string) => {
@@ -91,10 +91,10 @@ function AgentRows({ project, value }: SectionProps) {
 
 export function Work(props: SectionProps) {
   const { project, value, local, set } = props
-  const books = useResource('pset-runbooks', (signal) => readAction<Book[]>('runbook.list', {}, signal), {
-    store: true,
-    mirror: true,
-  })
+  const books = useResource('pset-runbooks', (signal) => readAction<Book[]>('runbook.list', {}, signal), [
+    'state/store',
+    'state/feed',
+  ])
   const picked = useProjectRead<ProjectRunbooks>('project.runbooks', project)
   const pilot = useProjectRead<AutopilotStatus>('autopilot.get', project)
   const setRunbooks = async (change: object) => {

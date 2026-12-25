@@ -59,7 +59,7 @@ function start() {
   const ws = FakeSocket.last()
   ws.open()
   const states = () => ws.sent.filter((m) => m !== 'ping').map((m) => JSON.parse(m))
-  const frame = (f: object) => ws.frame(JSON.stringify(f))
+  const frame = (f: object) => ws.frame(JSON.stringify({ t: 'client', ...f }))
   return { page, told, states, frame }
 }
 

@@ -46,7 +46,7 @@ const useItems = (project: string, group?: string) =>
   useResource(
     `epic-items:${project}:${group ?? ''}`,
     (signal) => itemList({ project, limit: 200, ...(group && { group }) }, signal),
-    { mirror: true },
+    ['state/feed'],
   )
 
 // The open items of the project that are not in the epic.

@@ -88,7 +88,7 @@ function Recent({ channels }: { channels: Record<string, string> }) {
   const history = useResource(
     'action:alerts.history',
     (signal) => readAction<AlertHistoryPage>('alerts.history', { days: 7 }, signal),
-    { store: true },
+    ['state/store'],
   )
   return (
     <Section title="Recent alerts">

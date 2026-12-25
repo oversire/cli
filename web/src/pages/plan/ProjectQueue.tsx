@@ -420,7 +420,7 @@ function Today({ project }: { project: string }) {
   const events = useResource(
     `plan.events:${project}`,
     (signal) => get<EventPage>('/v1/events/rows', { query: todayQuery(project, new Date()), signal }),
-    { event: true },
+    [`project/${project}`],
   )
   const rows = events.data.value?.events ?? []
   if (!rows.length) return null

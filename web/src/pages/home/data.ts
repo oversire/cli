@@ -4,17 +4,16 @@ import { needs, read } from '../work-kit/reads'
 import { Delayed } from './answers'
 import type { Question } from './model'
 
-// The frames that change what waits.
-const changes = {
-  poke: true,
-  store: true,
-  mirror: true,
-  review: true,
-  runbookRun: true,
-  conductRun: true,
-  event: (frame: Record<string, unknown>) =>
-    /^(wait|question)\./.test((frame.event as { kind?: string } | undefined)?.kind ?? ''),
-} as const
+// The changes of what waits.
+const changes = [
+  'state/sessions',
+  'state/store',
+  'state/feed',
+  'state/reviews',
+  'state/runs',
+  'kind/wait.*',
+  'kind/question.*',
+] as const
 
 export const needsNow = resource('needs', needs, changes)
 export const questions = resource(
