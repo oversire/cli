@@ -19,7 +19,7 @@ import (
 )
 
 // copyPort is the port of the daemon of a copy.
-const copyPort = 7699
+const copyPort = 7795
 
 var (
 	// verify.db has the push check of each repository. Without it, the daemon of the copy writes hooks into them.
