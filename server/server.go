@@ -411,7 +411,7 @@ func (s *Server) Hold(c Caller, conn *websocket.Conn) (release func()) {
 
 // staleLocked tells if Drop or DropBrowsers ran for c after the server checked its credential.
 func (s *Server) staleLocked(c Caller) bool {
-	return !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.drops || c.IsWeb() && s.webDropped > c.drops)
+	return !c.Loopback && (c.DeviceID != "" && s.dropped[c.DeviceID] > c.Drops || c.IsWeb() && s.webDropped > c.Drops)
 }
 
 // dropCount gives the number of Drop and DropBrowsers calls until now. A request reads it before its credential check.
@@ -547,7 +547,7 @@ func (s *Server) onTailnet(route Route) http.Handler {
 		if token != "" {
 			c, ok = s.verifyBrowser(token)
 		}
-		c.drops = drops
+		c.Drops = drops
 		if ok && s.verifier != nil {
 			s.verifier.DeviceSeen(c.DeviceID)
 		}

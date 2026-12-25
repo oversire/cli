@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/app"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 func TestWriteJSON(t *testing.T) {
@@ -69,7 +70,7 @@ func TestDecode(t *testing.T) {
 }
 
 func TestRefusalStatus(t *testing.T) {
-	for k, status := range map[RefusalKind]int{NotFound: 404, Conflict: 409, Invalid: 400, Unavailable: 503, 0: 500} {
+	for k, status := range map[app.Kind]int{app.NotFound: 404, app.Conflict: 409, app.Invalid: 400, app.Unavailable: 503, 0: 500} {
 		if s := Status(k); s != status {
 			t.Errorf("%s: status %d", k, s)
 		}
@@ -78,7 +79,7 @@ func TestRefusalStatus(t *testing.T) {
 
 // TestRefusalUnavailable (OVERSIRE-1000): the Unavailable kind answers 503 with the text of the refusal.
 func TestRefusalUnavailable(t *testing.T) {
-	err := Refuse(Unavailable, "An export is running. Try again in a minute.")
+	err := app.Refuse(app.Unavailable, "An export is running. Try again in a minute.")
 	rec := httptest.NewRecorder()
 	Fail(rec, err)
 	if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"An export is running. Try again in a minute."}` {
@@ -87,7 +88,7 @@ func TestRefusalUnavailable(t *testing.T) {
 }
 
 func TestFail(t *testing.T) {
-	r := Refuse(Conflict, "no %s", "way")
+	r := app.Refuse(app.Conflict, "no %s", "way")
 	for _, c := range []struct {
 		err  error
 		code int
@@ -168,7 +169,7 @@ func TestHumanOnlyRefusesAgentHeader(t *testing.T) {
 }
 
 func TestRefuseDaemonUnlessForwarded(t *testing.T) {
-	daemon := Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	daemon := Caller{DeviceID: "d1", Kind: kindDaemon, Machine: "mba"}
 	for _, c := range []struct {
 		name   string
 		caller Caller
@@ -181,7 +182,7 @@ func TestRefuseDaemonUnlessForwarded(t *testing.T) {
 		{"daemon, via without forward", daemon, map[string]string{ViaHeader: "cli@mba"}, false},
 		{"daemon, via of an app", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "app@mba"}, false},
 		{"daemon, its own machine", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, true},
-		{"app", Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mbp"}, nil, true},
+		{"app", Caller{DeviceID: "d2", Kind: "app", Machine: "mbp"}, nil, true},
 		{"loopback", Caller{Loopback: true}, nil, true},
 	} {
 		ran := false
@@ -201,9 +202,9 @@ func TestRefuseDaemonUnlessForwarded(t *testing.T) {
 // TestLocalOrForwarded: loopback, a paired CLI, and a daemon that forwards the call of its CLI pass. Each other
 // caller gets 404, as on a LoopbackOnly route.
 func TestLocalOrForwarded(t *testing.T) {
-	daemon := Caller{DeviceID: "D7", Name: "oversire on mini", Kind: string(wire.DeviceDaemon), Machine: "mini"}
-	cli := Caller{DeviceID: "D3", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
-	app := Caller{DeviceID: "D2", Name: "OverSire on mba", Kind: string(wire.DeviceApp), Machine: "mba"}
+	daemon := Caller{DeviceID: "D7", Name: "oversire on mini", Kind: kindDaemon, Machine: "mini"}
+	cli := Caller{DeviceID: "D3", Name: "oversire CLI on mba", Kind: kindCLI, Machine: "mba"}
+	app := Caller{DeviceID: "D2", Name: "OverSire on mba", Kind: "app", Machine: "mba"}
 	forwarded := map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}
 	for _, c := range []struct {
 		name   string
@@ -238,19 +239,19 @@ func TestLocalOrForwarded(t *testing.T) {
 }
 
 func TestWhoCalls(t *testing.T) {
-	daemon := Caller{DeviceID: "d1", Kind: string(wire.DeviceDaemon), Machine: "mba"}
+	daemon := Caller{DeviceID: "d1", Kind: kindDaemon, Machine: "mba"}
 	for _, c := range []struct {
 		name   string
 		caller Caller
 		header map[string]string
-		want   Who
+		want   event.Actor
 	}{
-		{"cli", Caller{Loopback: true}, nil, Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}},
+		{"cli", Caller{Loopback: true}, nil, event.Actor{Type: event.ActorHuman, Via: "cli", Machine: "mbp"}},
 		{"cli of an agent", Caller{Loopback: true}, map[string]string{AgentHeader: "claude/s1"},
-			Who{Type: wire.ActorAgent, Name: "claude/s1", Via: "cli", Machine: "mbp"}},
-		{"app", Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mini"}, nil, Who{Type: wire.ActorHuman, Via: "app@mini", Machine: "mini"}},
-		{"forwarded cli", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, Who{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}},
-		{"forwarded with a false via", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}, Who{Type: wire.ActorHuman, Via: "app@mba", Machine: "mba"}},
+			event.Actor{Type: event.ActorAgent, Name: "claude/s1", Via: "cli", Machine: "mbp"}},
+		{"app", Caller{DeviceID: "d2", Kind: "app", Machine: "mini"}, nil, event.Actor{Type: event.ActorHuman, Via: "app@mini", Machine: "mini"}},
+		{"forwarded cli", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mba"}, event.Actor{Type: event.ActorHuman, Via: "cli@mba", Machine: "mba"}},
+		{"forwarded with a false via", daemon, map[string]string{ForwardedHeader: "1", ViaHeader: "cli@mini"}, event.Actor{Type: event.ActorHuman, Via: "app@mba", Machine: "mba"}},
 	} {
 		req := httptest.NewRequest("PUT", "/", nil)
 		for k, v := range c.header {
@@ -263,18 +264,18 @@ func TestWhoCalls(t *testing.T) {
 }
 
 func TestWhoCallsNamesTheCLIClient(t *testing.T) {
-	cli := Caller{DeviceID: "d3", Name: "oversire CLI on mba", Kind: string(wire.DeviceCLI), Machine: "mba"}
+	cli := Caller{DeviceID: "d3", Name: "oversire CLI on mba", Kind: kindCLI, Machine: "mba"}
 	req := httptest.NewRequest("POST", "/", nil)
 	req.Header.Set(AgentHeader, "claude/s9")
 	got := WhoCalls(req.WithContext(WithCaller(req.Context(), cli)), "mbp")
-	want := Who{Type: wire.ActorAgent, Name: "claude/s9", Via: "cli@mba", Machine: "mba"}
+	want := event.Actor{Type: event.ActorAgent, Name: "claude/s9", Via: "cli@mba", Machine: "mba"}
 	if got != want {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
 	if !cli.Local() || cli.Loopback || !cli.Trusted() || cli.Via() != "cli@mba" {
 		t.Fatalf("cli caller: %+v", cli)
 	}
-	app := Caller{DeviceID: "d2", Kind: string(wire.DeviceApp), Machine: "mini"}
+	app := Caller{DeviceID: "d2", Kind: "app", Machine: "mini"}
 	if app.Local() || app.Via() != "" {
 		t.Fatal("an app is not local")
 	}

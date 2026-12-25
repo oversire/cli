@@ -3,14 +3,16 @@ package wire
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/oversire/cli/internal/fleet"
 )
 
 // WebAccess is the level of a browser.
-type WebAccess string
+type WebAccess = fleet.WebAccess
 
 const (
-	WebAnswer WebAccess = "answer" // reads each page, answers questions and permission prompts
-	WebFull   WebAccess = "full"   // all but the setup of machines and tokens
+	WebAnswer = fleet.WebAnswer
+	WebFull   = fleet.WebFull
 )
 
 // WebSession says what a browser is. Contract: web.json.

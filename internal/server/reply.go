@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/oversire/cli/internal/core/app"
-	"github.com/oversire/cli/wire"
+	"github.com/oversire/cli/internal/core/event"
 )
 
 // WriteJSON writes v as the JSON body of a reply.
@@ -26,7 +26,7 @@ func WriteError(w http.ResponseWriter, code int, msg string) {
 // ErrTooLarge is the ReadJSON error for a body over the limit.
 var ErrTooLarge = errors.New("the body is too large")
 
-// ReadJSON reads a body of at most limit bytes and decodes it with wire.Decode.
+// ReadJSON reads a body of at most limit bytes and decodes it with app.Decode.
 func ReadJSON(r *http.Request, limit int64, v any) error {
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
@@ -35,7 +35,7 @@ func ReadJSON(r *http.Request, limit int64, v any) error {
 	if int64(len(body)) > limit {
 		return ErrTooLarge
 	}
-	return wire.Decode(body, v)
+	return app.Decode(body, v)
 }
 
 // Decode is ReadJSON. On an error it writes a 400 reply with prefix before the error text and gives false.
@@ -47,31 +47,16 @@ func Decode(w http.ResponseWriter, r *http.Request, limit int64, prefix string, 
 	return true
 }
 
-// The refusals are in internal/core/app.
-type (
-	Refusal     = app.Refusal
-	RefusalKind = app.Kind
-)
-
-const (
-	NotFound    = app.NotFound
-	Conflict    = app.Conflict
-	Invalid     = app.Invalid
-	Unavailable = app.Unavailable
-)
-
-var Refuse = app.Refuse
-
 // Status gives the HTTP status of a refusal of kind k.
 func Status(k app.Kind) int {
 	switch k {
-	case NotFound:
+	case app.NotFound:
 		return http.StatusNotFound
-	case Conflict:
+	case app.Conflict:
 		return http.StatusConflict
-	case Invalid:
+	case app.Invalid:
 		return http.StatusBadRequest
-	case Unavailable:
+	case app.Unavailable:
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
@@ -79,7 +64,7 @@ func Status(k app.Kind) int {
 
 // Fail writes err as a reply: a Refusal gets its status, any other error gets 500.
 func Fail(w http.ResponseWriter, err error) {
-	var e *Refusal
+	var e *app.Refusal
 	if errors.As(err, &e) {
 		WriteError(w, Status(e.Kind), e.Text)
 		return
@@ -118,6 +103,10 @@ const (
 	// ForwardedHeader marks a request that a member daemon sent to home.
 	ForwardedHeader = "X-OverSire-Forwarded"
 )
+
+// CSRFHeader is on each /v1 request of the web app. A page of another origin cannot set it, because the
+// daemon answers no preflight.
+const CSRFHeader = "X-OverSire-CSRF"
 
 // HumanOnly answers 403 with msg when the request has the agent header. Else it calls next.
 func HumanOnly(msg string, next http.HandlerFunc) http.HandlerFunc {
@@ -168,22 +157,15 @@ func LocalOrForwarded(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// maxAgentName is the longest agent name that Who keeps.
+// maxAgentName is the longest agent name that an actor keeps, in runes.
 const maxAgentName = 200
 
-// Who is the caller of a write, for an event row.
-type Who struct {
-	Type    wire.ActorType
-	Name    string // the name of an agent; empty for a person: the writer of the rows names the user
-	Via     string // cli, cli@<machine>, app@<machine>, web or web@<browser>
-	Machine string // the machine of the caller
-}
-
-// WhoCalls tells who made the request. self is the machine of this daemon.
-// A request with the agent header is an agent. This is a declaration of the caller, not a proof.
-func WhoCalls(r *http.Request, self string) Who {
+// WhoCalls tells who made the request. self is the machine of this daemon. The name is empty for a person: the
+// writer of the rows names the user. A request with the agent header is an agent. This is a declaration of the
+// caller, not a proof.
+func WhoCalls(r *http.Request, self string) event.Actor {
 	c, _ := CallerFrom(r.Context())
-	w := Who{Type: wire.ActorHuman, Machine: c.Machine}
+	w := event.Actor{Type: event.ActorHuman, Machine: c.Machine}
 	if w.Machine == "" {
 		w.Machine = c.Name
 	}
@@ -202,7 +184,10 @@ func WhoCalls(r *http.Request, self string) Who {
 		w.Via = "app@" + w.Machine
 	}
 	if v := strings.TrimSpace(r.Header.Get(AgentHeader)); v != "" {
-		w.Type, w.Name = wire.ActorAgent, wire.ClipWithEllipsis(v, maxAgentName)
+		if runes := []rune(v); len(runes) > maxAgentName {
+			v = string(runes[:maxAgentName-1]) + "…"
+		}
+		w.Type, w.Name = event.ActorAgent, v
 	}
 	return w
 }
