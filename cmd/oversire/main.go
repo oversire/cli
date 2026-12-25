@@ -148,6 +148,7 @@ type cli struct {
 	tty     func(io.Writer) bool                                                  // tells if out is a terminal; nil checks the file
 	getenv  func(string) string                                                   // reads the env; nil is os.Getenv
 	atStop  func()                                                                // waits for work that must not stop in the middle; serveTasks sets it
+	atExit  func()                                                                // closes core.db and telemetry.db; serveTasks sets it
 	moved   update.Result                                                         // the move that ended run, with errMoved
 	restart func(exe string) error                                                // starts the new binary; nil is restart
 	updater func(exe string) *update.Updater                                      // makes the updater; nil is the real one

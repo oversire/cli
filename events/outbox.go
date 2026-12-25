@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -38,6 +41,7 @@ type Outbox struct {
 	http  Doer
 	log   *slog.Logger
 	poke  chan struct{}
+	plain bool // the home refuses trace and cause: an old daemon
 }
 
 func NewOutbox(store *Store, home Home, client Doer, log *slog.Logger) *Outbox {
@@ -100,7 +104,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	for {
-		rows, err := o.store.pending(ctx, outboxBatch)
+		rows, err := o.store.log.Uplink(ctx, outboxBatch)
 		if err != nil {
 			return sent, err
 		}
@@ -110,7 +114,7 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 		if err := o.post(ctx, base, token, rows); err != nil {
 			return sent, err
 		}
-		if err := o.store.sent(ctx, rows); err != nil {
+		if err := o.store.log.UplinkTo(ctx, rows[len(rows)-1].Seq); err != nil {
 			return sent, err
 		}
 		sent += len(rows)
@@ -146,16 +150,44 @@ func (o *Outbox) Flush(ctx context.Context) (int, error) {
 	}
 }
 
-func (o *Outbox) post(ctx context.Context, base, token string, rows []wire.Event) error {
+// post sends the event rows. An old home refuses the unknown fields trace and cause with 400, so the rows go
+// again without them.
+func (o *Outbox) post(ctx context.Context, base, token string, rows []event.Row) error {
 	body := wire.EventAppend{Events: make([]wire.EventDraft, len(rows))}
+	traced := false
 	for i, r := range rows {
-		body.Events[i] = r.EventDraft
+		d := toWire(r).EventDraft
+		if o.plain {
+			d.Trace, d.Cause = "", ""
+		}
+		traced = traced || d.Trace != "" || d.Cause != ""
+		body.Events[i] = d
 	}
-	return o.send(ctx, base+"/v1/events", token, body)
+	err := o.send(ctx, base+"/v1/events", token, body)
+	var refused *refusal
+	if !traced || !errors.As(err, &refused) || refused.status != http.StatusBadRequest {
+		return err
+	}
+	for i := range body.Events {
+		body.Events[i].Trace, body.Events[i].Cause = "", ""
+	}
+	err = o.send(ctx, base+"/v1/events", token, body)
+	o.plain = err == nil
+	return err
 }
 
 func (o *Outbox) postUsage(ctx context.Context, base, token string, rows []wire.TokenUsage) error {
 	return o.send(ctx, base+"/v1/usage/rows", token, wire.TokenUsageAppend{Rows: rows})
+}
+
+// refusal is an answer of the home that is not 2xx.
+type refusal struct {
+	status int
+	text   []byte
+}
+
+func (r *refusal) Error() string {
+	return fmt.Sprintf("events: the home answered %d %s", r.status, r.text)
 }
 
 func (o *Outbox) send(ctx context.Context, url, token string, body any) error {
@@ -178,45 +210,29 @@ func (o *Outbox) send(ctx context.Context, url, token string, body any) error {
 	defer resp.Body.Close()
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("events: the home answered %d %s", resp.StatusCode, bytes.TrimSpace(msg))
+		return &refusal{resp.StatusCode, bytes.TrimSpace(msg)}
 	}
 	return nil
 }
 
-func (s *Store) pending(ctx context.Context, limit int) ([]wire.Event, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+" FROM events WHERE seq IN (SELECT seq FROM outbox) ORDER BY seq LIMIT ?", limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []wire.Event
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) sent(ctx context.Context, rows []wire.Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox WHERE seq <= ?", rows[len(rows)-1].Seq)
-	return err
-}
-
+// clearOutbox drops the rows that wait for another home. On the home they are home already.
 func (s *Store) clearOutbox(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM outbox; DELETE FROM usage_outbox; DELETE FROM spans_outbox")
-	return err
+	if err := s.log.UplinkTo(ctx, 0); err != nil {
+		return err
+	}
+	return s.telemetry.Tx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.ExecContext(tx.Context(), "DELETE FROM usage_outbox"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(tx.Context(), "DELETE FROM spans_outbox")
+		return err
+	})
 }
 
-// Pending counts the rows in the outbox.
+// Pending counts the event rows that wait for the home.
 func (s *Store) Pending(ctx context.Context) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM outbox").Scan(&n)
-	return n, err
+	if !s.queued() {
+		return 0, nil
+	}
+	return s.log.UplinkPending(ctx)
 }

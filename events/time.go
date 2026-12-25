@@ -169,7 +169,7 @@ func (s *Store) sessionWindows(ctx context.Context, spans []wire.AgentSpan, keys
 		}
 	}
 	in := func(n int) string { return "(?" + strings.Repeat(", ?", n-1) + ")" }
-	rows, err := s.read.QueryContext(ctx, "SELECT actor, MIN(at), MAX(at) FROM events WHERE actor_type = 'agent' AND actor IN "+
+	rows, err := s.core.Read(ctx).QueryContext(ctx, "SELECT actor, MIN(at), MAX(at) FROM events WHERE actor_type = 'agent' AND actor IN "+
 		in(len(actors))+" AND (item IN "+in(len(keys))+" OR parent_item IN "+in(len(keys))+") GROUP BY actor", args...)
 	if err != nil {
 		return nil, err

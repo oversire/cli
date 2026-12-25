@@ -26,7 +26,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/hub"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
@@ -271,11 +271,7 @@ func TestCloudStatus(t *testing.T) {
 func testAccount(t *testing.T, hubURL string, client *http.Client) *hub.Account {
 	t.Helper()
 	dir := t.TempDir()
-	rows, err := events.Open(filepath.Join(dir, "events.db"), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = rows.Close() })
+	rows := eventstest.Open(t, time.Now)
 	account, err := hub.NewAccount(hub.AccountOptions{
 		Path:  filepath.Join(dir, "cloud.json"),
 		Vault: agentsecret.NewKeychain(nil, "", "oversire.cloud", filepath.Join(dir, "v"), func(string) (string, error) { return "", exec.ErrNotFound }),

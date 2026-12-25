@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/ai"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -159,10 +160,7 @@ func newEnv(t *testing.T, engine map[string]any) *env {
 	values := map[string]any{"enabled": true, "engine": "apiKey", "format": "openai", "baseURL": e.url, "model": "m"}
 	maps.Copy(values, engine)
 	e.set(person, values)
-	if e.rows, err = events.Open(filepath.Join(dir, "events.db"), time.Now); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { e.rows.Close() })
+	e.rows = eventstest.Open(t, time.Now)
 	e.o = ai.Options{Path: filepath.Join(dir, "ai.json"), Settings: e.book, Vault: agentsecret.NewKeychain(nil, "", "oversire.ai", filepath.Join(dir, "secrets"), nil),
 		HTTP: hs.Client(), Start: e.cli, Limits: &limits{}, Usage: e.rows, Machine: func() string { return "mbp" },
 		Now:   func() time.Time { return e.clock },

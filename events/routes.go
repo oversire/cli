@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -76,7 +79,12 @@ func (r *Routes) append(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	rows, err := r.store.Append(req.Context(), body.Events)
+	ctx := req.Context()
+	// The rows of another daemon keep their own trace, or none.
+	if caller, _ := server.CallerFrom(ctx); caller.IsDaemon() {
+		ctx = obs.WithTrace(ctx, "")
+	}
+	rows, err := r.store.Append(ctx, body.Events)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -120,9 +128,13 @@ func (r *Routes) item(w http.ResponseWriter, req *http.Request) {
 }
 
 // rows lists all rows in seq order. `project` keeps the rows of one project, with no regard to case. `since` (RFC 3339)
-// keeps the rows from that time. `at` is Unix milliseconds.
+// keeps the rows from that time. `trace` gives the rows of one trace and takes no other filter.
 func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
+	if q.Has("trace") {
+		r.trace(w, req)
+		return
+	}
 	newest := q.Get("newest") == "1"
 	from := q.Get("after")
 	if newest {
@@ -132,11 +144,11 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	where := "1 = 1"
-	var args []any
-	if p := q.Get("project"); p != "" {
-		where += " AND LOWER(project) = LOWER(?)"
-		args = append(args, p)
+	query := event.Query{Project: q.Get("project"), Kinds: kindList(q.Get("kinds")), Newest: newest, Limit: limit}
+	if newest {
+		query.Before = after
+	} else {
+		query.After = after
 	}
 	if s := q.Get("since"); s != "" {
 		t, err := time.Parse(time.RFC3339, s)
@@ -144,19 +156,43 @@ func (r *Routes) rows(w http.ResponseWriter, req *http.Request) {
 			server.WriteError(w, http.StatusBadRequest, "since must be an RFC 3339 time")
 			return
 		}
-		where += " AND at >= ?"
-		args = append(args, t.UnixMilli())
+		query.Since = t
 	}
-	read := r.store.page
-	if newest {
-		read = r.store.newest
-	}
-	page, err := read(req.Context(), where, args, kindList(q.Get("kinds")), after, limit)
+	page, err := r.store.page(req.Context(), query)
 	if err != nil {
 		server.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	server.WriteJSON(w, http.StatusOK, page)
+}
+
+// trace gives the rows of a trace, oldest first. The answer has no next page.
+func (r *Routes) trace(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	for _, other := range []string{"after", "before", "newest", "project", "since", "kinds"} {
+		if q.Has(other) {
+			server.WriteError(w, http.StatusBadRequest, "trace does not combine with "+other)
+			return
+		}
+	}
+	_, limit, ok := cursor(w, "", q.Get("limit"))
+	if !ok {
+		return
+	}
+	rows, err := r.store.log.ByTrace(req.Context(), q.Get("trace"), limit)
+	if errors.Is(err, event.ErrBadTrace) {
+		server.WriteError(w, http.StatusBadRequest, "trace must be 6 to 32 hex characters")
+		return
+	}
+	var head int64
+	if err == nil {
+		head, err = r.store.Head(req.Context())
+	}
+	if err != nil {
+		server.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	server.WriteJSON(w, http.StatusOK, wire.EventPage{Events: toWireRows(rows), Head: head})
 }
 
 // TakeHome copies all rows of the old home at base (GET /v1/events/rows until more is false). It implements group.HomeTaker.
@@ -189,6 +225,7 @@ func (r *Routes) TakeHome(ctx context.Context, base, token string) (records int,
 }
 
 func (r *Routes) takeEvents(ctx context.Context, base, token string) (records int, offline bool, err error) {
+	ctx = obs.WithTrace(ctx, "") // a copied row does not get the trace of this move
 	var after int64
 	for {
 		page, down, err := r.get(ctx, fmt.Sprintf("%s/v1/events/rows?after=%d&limit=1000", base, after), token)
@@ -203,7 +240,7 @@ func (r *Routes) takeEvents(ctx context.Context, base, token string) (records in
 		for i, e := range page.Events {
 			drafts[i] = e.EventDraft
 		}
-		rows, err := r.store.add(ctx, drafts, false)
+		rows, err := r.store.add(ctx, drafts, true)
 		if err != nil {
 			return records, false, err
 		}

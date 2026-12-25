@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -21,7 +22,7 @@ func (s *Store) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResult, er
 	if phase == nil {
 		return res, nil
 	}
-	rows, err := s.read.QueryContext(ctx, `SELECT session, subagent, COALESCE(subagent_type, ''), COALESCE(subagent_task, ''),
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT session, subagent, COALESCE(subagent_type, ''), COALESCE(subagent_task, ''),
 		COALESCE(role, '') FROM usage WHERE subagent IS NOT NULL AND subagent <> ''
 		GROUP BY session, subagent, COALESCE(subagent_type, ''), COALESCE(subagent_task, ''), COALESCE(role, '')
 		ORDER BY session, subagent, COALESCE(subagent_type, ''), COALESCE(subagent_task, ''), COALESCE(role, '')`)
@@ -67,13 +68,14 @@ func (s *Store) Rephase(ctx context.Context, phase PhaseFunc) (RephaseResult, er
 }
 
 func (s *Store) rephaseSession(ctx context.Context, session string, groups []rephaseGroup, phase PhaseFunc) (usageN, spanN, subagents int, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	defer tx.Rollback()
+	err = s.telemetry.Tx(ctx, func(tx *store.Tx) error {
+		usageN, spanN, subagents, err = rephase(tx, session, groups, phase)
+		return err
+	})
+	return usageN, spanN, subagents, err
+}
+
+func rephase(tx *store.Tx, session string, groups []rephaseGroup, phase PhaseFunc) (usageN, spanN, subagents int, err error) {
 	changed := map[string]bool{}
 	phaseOf := map[string]string{}
 	agree := map[string]bool{}
@@ -87,7 +89,7 @@ func (s *Store) rephaseSession(ctx context.Context, session string, groups []rep
 			phaseOf[g.subagent] = p
 			agree[g.subagent] = true
 		}
-		r, err := tx.ExecContext(ctx, `UPDATE usage SET phase = ? WHERE session = ? AND subagent IS ?
+		r, err := tx.ExecContext(tx.Context(), `UPDATE usage SET phase = ? WHERE session = ? AND subagent IS ?
 			AND COALESCE(subagent_type, '') = ? AND COALESCE(subagent_task, '') = ? AND COALESCE(role, '') = ? AND phase <> ?`,
 			p, session, g.subagent, g.agentType, g.task, g.role, p)
 		if err != nil {
@@ -106,7 +108,7 @@ func (s *Store) rephaseSession(ctx context.Context, session string, groups []rep
 		if !agree[sub] {
 			continue
 		}
-		r, err := tx.ExecContext(ctx, `UPDATE spans SET phase = ? WHERE session = ? AND subagent IS ? AND COALESCE(phase, '') <> ?`,
+		r, err := tx.ExecContext(tx.Context(), `UPDATE spans SET phase = ? WHERE session = ? AND subagent IS ? AND COALESCE(phase, '') <> ?`,
 			p, session, sub, p)
 		if err != nil {
 			return 0, 0, 0, err
@@ -119,9 +121,6 @@ func (s *Store) rephaseSession(ctx context.Context, session string, groups []rep
 			spanN += int(n)
 			changed[sub] = true
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, err
 	}
 	return usageN, spanN, len(changed), nil
 }
