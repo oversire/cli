@@ -87,7 +87,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 
 	linked := providertest.NewFakeTracker()
 	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked}, tracker: adapter, events: rows}
-	r.docs = docs.New(docs.Config{Store: m, Notify: func(wire.MirrorFrame) {
+	r.docs = docs.New(docs.Config{Store: m, Changed: func() {
 		r.board.Changed()
 		r.frames.Add(1)
 	}})
