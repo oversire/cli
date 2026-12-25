@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,7 +76,8 @@ func TestDaemonMovesTheOldEvents(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	cmd := exec.CommandContext(ctx, bin, "daemon", "run")
-	cmd.Env = append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir, "SHELL=")
+	env := append(os.Environ(), "OVERSIRE_DAEMON_HOME="+dir, "HOME="+dir, "USERPROFILE="+dir, "SHELL=")
+	cmd.Env = env
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -108,4 +110,36 @@ func TestDaemonMovesTheOldEvents(t *testing.T) {
 	if len(usage.Rows) != 1 || usage.Rows[0].ID != "claude:old" || usage.Next != 7 {
 		t.Errorf("usage: %+v", usage)
 	}
+
+	t.Run("a command, its row and its log line have one trace", func(t *testing.T) {
+		run := func(args ...string) []byte {
+			t.Helper()
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = env
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+			return out
+		}
+		file := filepath.Join(dir, "applied.json")
+		if err := os.WriteFile(file, []byte(`[{"item":"TREBI-12","summary":"Merged into TREBI-10"}]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run("ticket", "applied", "groom", "--file", file, "--session", "s1")
+		var row wire.Event
+		var page wire.EventPage
+		get("/v1/events/rows?limit=100", &page)
+		for _, e := range page.Events {
+			if e.Kind == wire.KindGroomApplied {
+				row = e
+			}
+		}
+		if len(row.Trace) != 32 {
+			t.Fatalf("the row has the trace %q", row.Trace)
+		}
+		if out := run("logs", "--trace", row.Trace); !strings.Contains(string(out), "/v1/events") {
+			t.Errorf("the log of the trace has no line of the call:\n%s", out)
+		}
+	})
 }
