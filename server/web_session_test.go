@@ -375,7 +375,9 @@ func TestWebSession(t *testing.T) {
 			h.want(h.page("", http.MethodDelete, "/v1/web/session", ""), http.StatusUnauthorized)
 			h.want(h.send(loopHost, http.MethodDelete, "/v1/web/session", ""), http.StatusConflict)
 			r := h.want(h.send(loopHost, http.MethodGet, "/v1/web/session", ""), http.StatusOK)
-			if r.body != `{"machine":"mbp","home":"mbp","local":true,"access":"full"}`+"\n" || r.cookie != nil {
+			// The answer has where the live stream is, so that the app loses no change.
+			if !strings.HasPrefix(r.body, `{"machine":"mbp","home":"mbp","local":true,"access":"full","stream":{"epoch":"`) ||
+				!strings.HasSuffix(r.body, `"head":0,"state":{}}}`+"\n") || r.cookie != nil {
 				h.t.Fatal(r.body)
 			}
 		}},

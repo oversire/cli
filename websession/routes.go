@@ -2,6 +2,7 @@ package websession
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -32,7 +33,18 @@ func (s *Sessions) Routes(srv *server.Server, https *HTTPS) []server.Route {
 				server.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			server.WriteJSON(w, http.StatusOK, s.session(c, https))
+			session := s.session(c, https)
+			// The app reads this before it loads a page, so its cursor is older than each load.
+			if stream := s.srv.Stream; stream != nil {
+				head, err := stream.Head(r.Context())
+				if err == nil {
+					session.Stream, err = json.Marshal(head)
+				}
+				if err != nil {
+					srv.Log.Warn("web session: no head of the stream", "err", err)
+				}
+			}
+			server.WriteJSON(w, http.StatusOK, session)
 		}},
 		{Pattern: "DELETE /v1/web/session", Access: server.Public, Handle: func(w http.ResponseWriter, r *http.Request) {
 			c, _ := server.CallerFrom(r.Context())
