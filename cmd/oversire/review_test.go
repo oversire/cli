@@ -21,9 +21,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/oversire/cli/binding"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/review"
 	"github.com/oversire/cli/server"

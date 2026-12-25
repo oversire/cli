@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"

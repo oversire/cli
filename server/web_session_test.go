@@ -22,8 +22,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/config"
 	webstream "github.com/oversire/cli/internal/server"
 	"github.com/oversire/cli/logbook"
 	"github.com/oversire/cli/server"

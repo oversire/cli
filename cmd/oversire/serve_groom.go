@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/groom"
+	"github.com/oversire/cli/internal/core/config"
 	homestore "github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
 )

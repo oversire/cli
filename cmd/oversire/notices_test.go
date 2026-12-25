@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/handoff"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/openin"
 	"github.com/oversire/cli/popover"

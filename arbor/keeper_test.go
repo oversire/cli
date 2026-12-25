@@ -19,7 +19,7 @@ import (
 
 	"github.com/oversire/arbor/hub"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )

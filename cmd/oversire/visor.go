@@ -18,8 +18,8 @@ import (
 	visorcli "github.com/trebi-ai/agent-visor/cli"
 
 	"github.com/oversire/cli/agentaccount"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hooks"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/runtime/orca"
 	"github.com/oversire/cli/runtime/oversire"

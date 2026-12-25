@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"

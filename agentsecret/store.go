@@ -16,7 +16,7 @@ import (
 
 	agentwire "github.com/trebi-ai/agent-wire"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/secret"
 	"github.com/oversire/cli/wire"
 )

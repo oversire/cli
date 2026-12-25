@@ -2114,13 +2114,13 @@ The layout:
 | `events` | The events table: the store on `core.db` and `telemetry.db`, the move of an old `events.db`, the item links, the outbox to the home, the spool, the retention, the item resolver and the `/v1/events` routes. |
 | `lease` | The leases of the home member: the book in `leases.json` and the `/v1/leases` routes. |
 | `allow` | The allow list. |
-| `config` | The config folder, `config.json` and `state.json`. |
-| `secret` | The token storage. |
-| `agentsecret` | The secret env of the agents: the Keychain store, the `/v1/agent-secrets` routes on home and the resolve at a launch. |
+| `internal/core/config` | The config folder, `config.json` and `state.json`. |
+| `internal/core/secret` | The token storage, and the Keychain store of one service. |
+| `agentsecret` | The secret env of the agents: the index of the keys, the `/v1/agent-secrets` routes on home and the resolve at a launch. |
 | `service` | LaunchAgent, systemd unit and logon task. |
 | `update` | The self-update. |
 | `migrate` | The move from an `oversire-runner` install. |
-| `proc` | The child process runner. |
+| `internal/core/proc` | The child process runner and the git runner. |
 | `provider` | The seams of a tracker, a code host and a CI, the registry and the call gate. |
 | `provider/github` | The one door to GitHub: `gh` calls, kept answers and block rules. |
 

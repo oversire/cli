@@ -16,8 +16,8 @@ import (
 	agentwire "github.com/trebi-ai/agent-wire"
 
 	"github.com/oversire/cli/allow"
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/internal/core/proc"
 	"github.com/oversire/cli/orders"

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/group"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"

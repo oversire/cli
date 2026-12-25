@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 )
 
 // Record is what the daemon keeps for one worker session. Key is the start key, for example work:OVERSIRE-12.

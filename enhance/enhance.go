@@ -19,7 +19,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agents"
 	"github.com/oversire/cli/ai"
-	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/internal/core/config"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/runtime"
 	"github.com/oversire/cli/sessions"
