@@ -11,6 +11,7 @@ Makers: [1192] = shell ticket OVERSIRE-1192. [1194] = design system ticket OVERS
 - Change only `cli/web/src/pages/<area>/`. Change no shared file. Regenerated `src/api/wire/*.ts` is the one exception.
 - A new shared part starts in your own folder. Do not import a different page folder. Use a slot (section 5) to share a page.
 - One exception: `src/pages/work-kit/` has the item row, the item menu, the state menu, the dialogs and the reads of OVERSIRE-1195. It has no route. Only the pages of that ticket import it.
+- One more exception: `src/pages/pulls/` imports the fix dialog, the writes, the data hook, the status words and the `run-*` classes of `src/pages/runs/`. Both folders are pages of OVERSIRE-1196.
 - No new npm package. Only `Markdown` sets `innerHTML`. No CDN. No remote image.
 - Data comes from `/v1` only. Before 1193, run `npm run dev` with `OVERSIRE_DEV_DAEMON=<test daemon>` (the URL of a daemon that you start with its own `OVERSIRE_DAEMON_HOME` and port).
 - A new `/v1` route has a command (CLI parity). A new wire type starts in `cli/contract`. Then run `go test ./web -run TestWireTypes -update` (section 9).
