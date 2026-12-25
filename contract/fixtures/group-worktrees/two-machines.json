@@ -1,0 +1,30 @@
+{
+  "machines": [
+    {
+      "machine": "mbp",
+      "worktrees": [
+        {
+          "path": "/code/fake/.wt/fake-1",
+          "repo": "/code/fake",
+          "branch": "fake-1",
+          "base": "main",
+          "uncommitted": 0,
+          "ahead": 1
+        }
+      ]
+    },
+    { "machine": "mini", "offline": true, "worktrees": [] }
+  ],
+  "bindings": [
+    {
+      "key": "FAKE-1",
+      "machine": "mbp",
+      "root": "/code/fake",
+      "group": ".wt/fake-1",
+      "branch": "fake-1",
+      "mode": "own",
+      "source": "link",
+      "updatedAt": "2026-12-24T10:00:00Z"
+    }
+  ]
+}

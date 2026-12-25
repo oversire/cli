@@ -368,7 +368,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire runtime agents [<runtime>] [--json]` | List the agent kinds that a runtime detects and can start, for example opencode or omp in Orca. The default runtime is orca. An empty list shows its reason. |
 | `oversire workspace ls [--json]` | List the workspaces of the runtimes. A runtime that fails shows as an error line. |
 | `oversire workspace rm <id> [--runtime R] [--force] [--run-hooks] [--json]` | Remove a worktree workspace. This deletes its worktree folder from the disk and closes its terminals and sessions. A folder workspace closes, and its folder stays. The main checkout stays. A worktree with changes stays, unless `--force` deletes the changes. |
-| `oversire worktree ls [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. |
+| `oversire worktree ls [--all] [--json]` | List the git worktrees on this machine, with the changes, the commits ahead and the likely item. `--all` lists those of each machine of the group (`worktree.list`). |
 | `oversire worktree bindings [--key KEY \| --dir DIR] [--json]` | Show the worktree group of each item, or of one key or one folder. |
 | `oversire worktree rm KEY [--force] [--line ID]...` | Remove the finished worktrees of an item, its Orca cards and panes, and its merged branches. The daemon on home does it. Only a human can run it: an agent gets a refusal. `--force` also removes the lines that are not safe. A worktree group goes only when `--line` names it, and only when it is safe, also with `--force`. |
 | `oversire worktree rm KEY --dry-run` | Show each cleanup line with its id, if it is safe, and why. It removes nothing. An agent can run it. |

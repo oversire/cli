@@ -135,3 +135,29 @@ func TestWorktreeRmForceHumanOnly(t *testing.T) {
 		t.Fatalf("agent %q", got.Agent)
 	}
 }
+
+// OVERSIRE-1313: worktree ls --all runs worktree.list and names each machine that gives no worktrees.
+func TestWorktreeListAll(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	app := appDaemon(t, c)
+	data, err := json.Marshal(wire.GroupWorktrees{Machines: []wire.MachineWorktrees{
+		{Machine: "mbp", Worktrees: []wire.WorktreeInfo{{Path: "/code/fake/.wt/fake-1", Repo: "fake", Branch: "fake-1", Ahead: 2}}},
+		{Machine: "mini", Offline: true}, {Machine: "mba", TooOld: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.answer = func(call wire.AppCall) wire.AppCallResult {
+		return wire.AppCallResult{ID: call.ID, Status: wire.AppCallOK, Summary: "Worktrees: 1. Machines: 3.", Data: data}
+	}
+	if err := c.dispatch(t.Context(), []string{"worktree", "ls", "--all"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := app.last(t); call.Action != "worktree.list" {
+		t.Fatal(call.Action)
+	}
+	for _, want := range []string{"mbp ", "/code/fake/.wt/fake-1", "mini is offline.", "The daemon on mba is too old."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %s", want, out)
+		}
+	}
+}

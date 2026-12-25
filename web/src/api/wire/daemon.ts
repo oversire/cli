@@ -300,6 +300,16 @@ export type GroupMember = {
   version?: string
 }
 
+export type GroupWorktrees = {
+  bindings: store.WorktreeBinding[]
+  machines: {
+    machine: MachineName
+    offline?: boolean
+    tooOld?: boolean
+    worktrees: WorktreeInfo[]
+  }[]
+}
+
 export type HarnessHooks = {
   exe?: string
   hooks: "installed" | "missing" | "untrusted" | "outdated" | "unsupported"

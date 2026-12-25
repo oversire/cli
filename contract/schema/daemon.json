@@ -788,6 +788,29 @@
       "required": ["key", "from"],
       "additionalProperties": false
     },
+    "GroupWorktrees": {
+      "description": "The worktrees of each machine of the group and the worktree bindings (the action worktree.list). offline and tooOld: the machine gives no worktrees.",
+      "type": "object",
+      "properties": {
+        "machines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "machine": { "$ref": "#/$defs/MachineName" },
+              "offline": { "type": "boolean" },
+              "tooOld": { "type": "boolean" },
+              "worktrees": { "type": "array", "items": { "$ref": "#/$defs/WorktreeInfo" } }
+            },
+            "required": ["machine", "worktrees"],
+            "additionalProperties": false
+          }
+        },
+        "bindings": { "type": "array", "items": { "$ref": "store.json#/$defs/WorktreeBinding" } }
+      },
+      "required": ["machines", "bindings"],
+      "additionalProperties": false
+    },
     "WorktreeInfo": {
       "description": "One git worktree on the machine of the daemon.",
       "type": "object",

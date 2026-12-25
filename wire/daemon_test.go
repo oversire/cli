@@ -27,6 +27,7 @@ func TestDaemonFixtures(t *testing.T) {
 	roundTrip[CleanupLine](t, "cleanup-line")
 	roundTrip[NewSession](t, "new-session")
 	roundTrip[SessionOptions](t, "session-options")
+	roundTrip[GroupWorktrees](t, "group-worktrees")
 	roundTrip[AppCall](t, "app-call")
 	roundTrip[AppCallResult](t, "app-call-result")
 	roundTrip[AppOpenState](t, "app-open-state")
