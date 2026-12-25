@@ -56,11 +56,6 @@ type forwarder interface {
 	Wrap(http.HandlerFunc) http.HandlerFunc
 }
 
-func (d webPrefs) looksChanged() {
-	d.srv.Notify(false, map[string]string{"type": "projectLooks"})
-	d.signals.Changed(webstream.SignalLooks)
-}
-
 // serveWebPrefs adds the routes and gives the tasks and the problems.
 func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Context) error, *problems.Set) {
 	self := d.cfg.Machine()
@@ -128,7 +123,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 			}
 			return out
 		},
-		Changed: d.looksChanged,
+		Changed: func() { d.signals.Changed(webstream.SignalLooks) },
 	})
 	if isHome() {
 		if err := icons.ImportUploads(filepath.Join(c.paths.Dir, "icons")); err != nil {
@@ -140,7 +135,7 @@ func (c *cli) serveWebPrefs(ctx context.Context, d webPrefs) ([]func(context.Con
 	d.home.book.Watch(func(s []settings.Section) {
 		if slices.Contains(s, settings.Projects) {
 			icons.Kick()
-			d.looksChanged()
+			d.signals.Changed(webstream.SignalLooks)
 		}
 	})
 	return []func(context.Context) error{set.Run, icons.Run}, set

@@ -299,7 +299,7 @@ func TestSetSession(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			before := len(e.frames.got)
+			before := e.changes.count()
 			page, err := e.svc.setLink(context.Background(), "ui-preview", tc.in, you, tc.cause)
 			// A new link sends one frame. The same session again, and a clear with no link, send none.
 			frames := 0
@@ -307,8 +307,8 @@ func TestSetSession(t *testing.T) {
 				frames = 1
 			}
 			if err != nil || page.Artifact == "" || page.Link.Session == nil && tc.want != "" || page.Link.Session != nil && page.Link.Session.ID != tc.want ||
-				len(e.events.of(wire.KindArtifactSessionLinked)) != tc.events || len(e.frames.got) != before+frames {
-				t.Fatalf("%v page %+v events %d frames %d", err, page, len(e.events.of(wire.KindArtifactSessionLinked)), len(e.frames.got)-before)
+				len(e.events.of(wire.KindArtifactSessionLinked)) != tc.events || e.changes.count() != before+frames {
+				t.Fatalf("%v page %+v events %d frames %d", err, page, len(e.events.of(wire.KindArtifactSessionLinked)), e.changes.count()-before)
 			}
 			rec, _ := e.svc.book.ByName("ui-preview")
 			if tc.want == "" && rec.Session != nil || tc.want != "" && (rec.Session == nil || rec.Session.Session != tc.want || rec.Session.By != "you" || rec.Session.Cause != tc.cause) {
@@ -546,32 +546,24 @@ func TestWatchLinksSendsAFrame(t *testing.T) {
 	e := newEnv(t, 0)
 	e.bookSession("pane-1", wire.RuntimeOrca, "claude", "h1", wire.PhaseWorking, "", 0)
 	e.put(wire.ArtifactPut{Dir: bundle(t, map[string]string{"index.html": plainHTML}), Name: "ui-preview", Caller: claudeCaller("h1")})
-	sent := make(chan wire.ArtifactFrame, 4)
-	e.svc.notify = func(m any) {
-		e.frames.add(m)
-		if f, ok := m.(wire.ArtifactFrame); ok {
-			sent <- f
-		}
-	}
+	sent := make(chan struct{}, 4)
+	e.svc.onChange = func() { sent <- struct{}{} }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = e.svc.Feedback().Run(ctx) }()
 	e.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceOrca, At: linkT0.Add(time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonTurnEnd)})
 	select {
-	case f := <-sent:
-		if f.ID == "" || !strings.Contains(f.ID, "ui-preview") {
-			t.Fatalf("frame %+v", f)
-		}
+	case <-sent:
 	case <-time.After(5 * time.Second):
-		t.Fatal("no frame for the artifact")
+		t.Fatal("no change for the artifact")
 	}
 	if det, err := e.svc.Detail("ui-preview"); err != nil || det.Artifact.Session.State != wire.ArtifactSessionLive {
 		t.Fatalf("%v %+v", err, det.Artifact.Session)
 	}
 	e.book.Apply(sessions.Patch{ID: "pane-1", Source: sessions.SourceOrca, At: linkT0.Add(2 * time.Second), State: ptr(wire.PhaseDone), Reason: ptr(wire.ReasonInterrupted)})
 	select {
-	case f := <-sent:
-		t.Fatalf("a second frame for the same state: %+v", f)
+	case <-sent:
+		t.Fatal("a second change for the same state")
 	case <-time.After(200 * time.Millisecond):
 	}
 }

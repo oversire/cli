@@ -41,14 +41,14 @@ func (noCheckouts) Find(context.Context, string) (string, bool) { return "", fal
 type routesRig struct {
 	book   *Book
 	events *fakeEvents
-	frames []any
+	frames int // the changes that the routes told
 	mux    *http.ServeMux
 }
 
 func newRoutesRig(t *testing.T) *routesRig {
 	r := &routesRig{book: openBook(t), events: &fakeEvents{}}
 	rt := NewRoutes(r.book, nil, noCheckouts{}, execGit{}, ci.NewForward(selfHome{}, nil), r.events,
-		func(f any) { r.frames = append(r.frames, f) }, selfHome{}.Self, func() time.Time { return t0 })
+		func() { r.frames++ }, selfHome{}.Self, func() time.Time { return t0 })
 	r.mux = http.NewServeMux()
 	for _, route := range rt.Routes() {
 		h := route.Handle
@@ -82,8 +82,8 @@ func TestRoutesPutEvent(t *testing.T) {
 	if code := r.call(t, "PUT", "/v1/test-maps?repo=o/m", wire.TestMapPut{Base: 0, State: wire.TestMapActive, Suites: goSuite(), Project: "OVERSIRE"}, &m); code != 200 || m.Revision != 1 {
 		t.Fatalf("%d %+v", code, m)
 	}
-	if len(r.events.rows) != 1 || len(r.frames) != 1 {
-		t.Fatalf("rows %+v frames %+v", r.events.rows, r.frames)
+	if len(r.events.rows) != 1 || r.frames != 1 {
+		t.Fatalf("rows %+v frames %d", r.events.rows, r.frames)
 	}
 	row := r.events.rows[0]
 	if row.ID != "testmap:o/m:1" || row.Kind != wire.KindVerifyMapChanged || row.ActorType != wire.ActorHuman || row.Via != "verify" ||

@@ -4,35 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/oversire/cli/wire"
 )
-
-type frames struct {
-	mu   sync.Mutex
-	msgs []map[string]any
-}
-
-func (f *frames) add(m any) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if v, ok := m.(map[string]any); ok {
-		f.msgs = append(f.msgs, v)
-	}
-}
-
-func (f *frames) last(typ string) map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := len(f.msgs) - 1; i >= 0; i-- {
-		if f.msgs[i]["type"] == typ {
-			return f.msgs[i]
-		}
-	}
-	return nil
-}
 
 func joinReq(machine, code string) wire.JoinRequest {
 	return wire.JoinRequest{Code: code, Machine: machine, Host: machine, Kind: wire.DeviceDaemon, Nonce: "0123456789abcdef"}
@@ -94,18 +69,17 @@ func TestInvite(t *testing.T) {
 func TestRequests(t *testing.T) {
 	clock := newClock()
 	s, _ := newTestStore(t, clock, "mbp")
-	var f frames
-	j := NewJoins(s, f.add, clock.Now)
+	changes := 0
+	j := NewJoins(s, func() { changes++ }, clock.Now)
 
 	p, err := j.Request(joinReq("mba", ""))
 	if err != nil || len(p.Confirm) != 4 || !p.ExpiresAt.Equal(clock.Now().Add(RequestTTL)) {
 		t.Fatalf("%+v %v", p, err)
 	}
-	fr := f.last("joinRequest")
-	if fr == nil || fr["request"] != p.Request || fr["confirm"] != p.Confirm || fr["machine"] != "mba" {
-		t.Fatalf("%+v", fr)
+	if changes != 1 {
+		t.Fatalf("changes %d", changes)
 	}
-	if l := j.Pending(); len(l) != 1 || l[0].Request != p.Request || l[0].Confirm != p.Confirm {
+	if l := j.Pending(); len(l) != 1 || l[0].Request != p.Request || l[0].Confirm != p.Confirm || l[0].Machine != "mba" {
 		t.Fatalf("%+v", l)
 	}
 	// The wrong nonce.

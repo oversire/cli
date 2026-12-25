@@ -163,7 +163,7 @@ type placementRig struct {
 	l      *Ledger
 	rows   *placementRows
 	mu     sync.Mutex
-	frames []any
+	frames int // the changes that the routes told
 }
 
 // placementHome is a home daemon (mbp) with the member mini.
@@ -173,9 +173,9 @@ func placementHome(t *testing.T) *placementRig {
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	g.addMember("mini", "http://127.0.0.1:1")
 	rig := &placementRig{l: l, rows: &placementRows{}}
-	pr := NewPlacementRoutes(l, ci.NewForward(g, http.DefaultClient), g, rig.rows, func(m any) {
+	pr := NewPlacementRoutes(l, ci.NewForward(g, http.DefaultClient), g, rig.rows, func() {
 		rig.mu.Lock()
-		rig.frames = append(rig.frames, m)
+		rig.frames++
 		rig.mu.Unlock()
 	}, func() time.Time { return t0 })
 	rig.base = serve(t, pr.Routes()).URL
@@ -203,16 +203,13 @@ func TestPlacementPutWritesTheRowAndFrame(t *testing.T) {
 		!strings.HasPrefix(row.ID, "verifyplacement:") || payload.Section != "verify" || !slices.Equal(payload.Keys, []string{"order"}) || payload.From != "mbp" {
 		t.Fatalf("%+v %+v", row, payload)
 	}
-	if len(rig.frames) != 1 {
-		t.Fatalf("frames %v", rig.frames)
-	}
-	if f, ok := rig.frames[0].(wire.VerifyPlacementFrame); !ok || f.Type != "verifyPlacement" || !slices.Equal(f.Placement.Order, in.Order) {
-		t.Fatalf("%#v", rig.frames[0])
+	if rig.frames != 1 {
+		t.Fatalf("frames %d", rig.frames)
 	}
 	// The same PUT again changes nothing.
 	call(t, "PUT", rig.base+"/v1/verify/placement", "", in, &out)
-	if len(rig.rows.rows) != 1 || len(rig.frames) != 1 {
-		t.Fatalf("rows %d frames %d", len(rig.rows.rows), len(rig.frames))
+	if len(rig.rows.rows) != 1 || rig.frames != 1 {
+		t.Fatalf("rows %d frames %d", len(rig.rows.rows), rig.frames)
 	}
 	// A new place from a daemon gives a place row.
 	in.Place = wire.VerifyPlaceAll
@@ -243,7 +240,7 @@ func TestPlacementPutRefusesUnknownMachine(t *testing.T) {
 	if resp.StatusCode != 400 || body["error"] != "devbox is not a machine of the group." {
 		t.Fatalf("%d %v", resp.StatusCode, body)
 	}
-	if p, _ := rig.l.Placement(context.Background()); p.UpdatedAt != nil || len(rig.rows.rows) != 0 || len(rig.frames) != 0 {
+	if p, _ := rig.l.Placement(context.Background()); p.UpdatedAt != nil || len(rig.rows.rows) != 0 || rig.frames != 0 {
 		t.Fatalf("a refused PUT changed state: %+v", p)
 	}
 }

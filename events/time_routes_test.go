@@ -30,7 +30,7 @@ func TestItemTimeRouteForwardsToHome(t *testing.T) {
 	addSpans(t, member, tspan("claude:m", wire.SpanModel, 0, time.Second, "s1", "", "OVERSIRE-5"))
 	var gotAuth, gotFwd, gotQuery string
 	homeMux := http.NewServeMux()
-	for _, r := range NewRoutes(homeStore, nil, nil).WithHome(fakeHome{self: true}).Routes() {
+	for _, r := range NewRoutes(homeStore, nil).WithHome(fakeHome{self: true}).Routes() {
 		homeMux.HandleFunc(r.Pattern, r.Handle)
 	}
 	homeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

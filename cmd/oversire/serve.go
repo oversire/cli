@@ -225,7 +225,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 			browsers.GroupChanged() // a session of a browser works only on the home
 		}
 		if srv != nil {
-			srv.Notify(false, map[string]string{"type": "group"})
+			srv.NotifyShim(map[string]string{"type": "group"})
 		}
 		pageSignals.Changed(webstream.SignalGroup)
 	})
@@ -255,13 +255,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	if err := store.EnsureCreated(self); err != nil {
 		return nil, err
 	}
-	joins := group.NewJoins(store, func(m any) {
-		if srv != nil {
-			// A browser on this Mac approves a request too.
-			srv.DeliverTo(func(c server.Caller) bool { return c.Loopback }, m)
-		}
-		pageSignals.Changed(webstream.SignalGroup)
-	}, time.Now)
+	joins := group.NewJoins(store, func() { pageSignals.Changed(webstream.SignalGroup) }, time.Now)
 	joins.Rows = capt
 	syncer := group.NewSyncer(store, tailnet.Peers, c.log)
 	syncer.Rows = capt
@@ -341,11 +335,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	boundOps := followBindings(bindings, syncer.Share("/v1/worktree-bindings", bindings.Page))
 	var stateSync *homestore.CloudSync
 	// OnApply keeps one callback.
-	oplog.OnApply(func(ops []wire.StoreOp, head int) {
-		// The apps pull on this frame, also for a write of this daemon.
-		if srv != nil {
-			srv.Notify(false, map[string]any{"type": "store", "head": head})
-		}
+	oplog.OnApply(func(ops []wire.StoreOp, _ int) {
 		pageSignals.Changed(webstream.SignalStore)
 		secretHome.Forget(ops)
 		boundOps(ops)
@@ -394,7 +384,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(keeper)
 	storeRoutes := homestore.NewRoutes(oplog, store, c.log)
 	syncer.WithHomeTaker(storeRoutes)
-	eventRoutes := events.NewRoutes(rows, func(m any) { srv.Notify(false, m) }, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
+	eventRoutes := events.NewRoutes(rows, c.log).WithHome(store).WithAccountLinks(accLedger).WithCoster(pricesBook).
 		WithMachine(cfg.Machine(), capt.Human())
 	syncer.WithHomeTaker(eventRoutes)
 	syncer.WithHomeTaker(accLedger)
@@ -489,7 +479,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	leases.OnChange = func(l wire.Lease) {
 		keeper.Changed(l)
 		handover.Wake()
-		srv.Notify(false, map[string]any{"type": "lease", "lease": l})
 		pageSignals.Changed(webstream.SignalGroup)
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
@@ -515,9 +504,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	var works *queue.Queue
 	queued := newQueueJob(func() *queue.Queue { return works }, isHome, c.log)
 	polled := make(chan struct{}, 1) // a doc changed; Enhance reads the intake
-	feedChanged := func(m any) {
+	feedChanged := func() {
 		board.Changed()
-		srv.Notify(false, m)
 		pageSignals.Changed(webstream.SignalFeed)
 		ciIndex.Wake()
 		queued.Kick()
@@ -527,7 +515,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		default:
 		}
 	}
-	feed = docs.New(docs.Config{Store: mirrors, Notify: func(f wire.MirrorFrame) { feedChanged(f) },
+	feed = docs.New(docs.Config{Store: mirrors, Changed: feedChanged,
 		May: func() bool { return !handover.AppReads() }, Log: c.log})
 	vendorAccounts, err = vendors.NewAccounts(vendors.Options{
 		Vault: agentsecret.NewKeychain(proc.Local{}, goos, vendors.Service, filepath.Join(data, "vendor-secrets"), exec.LookPath),
@@ -851,10 +839,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Group:    store,
 		Loopback: "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())),
 		Web:      web.Get, Link: ticketLink(acts, cfg.Machine()), Events: capt, Accounts: accounts, Clock: time.Now, Shares: shares,
-		Notify: func(m any) {
-			srv.Notify(false, m)
-			pageSignals.Changed(webstream.SignalArtifacts)
-		},
+		Changed:  func() { pageSignals.Changed(webstream.SignalArtifacts) },
 		Sessions: book, Sender: asker, Comments: artComments})
 	if err != nil {
 		return nil, err
@@ -895,10 +880,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	explainer := ci.NewExplainer(ciIndex, oplog, acts, cause, ci.NewLimiter(10*time.Minute, time.Now), store.Self)
 	acts.Add(explainer.Actions()...)
 	srv.Handle(explainer.Routes(ciFwd)...)
-	findingNotify := func(f wire.VerifyFinding) {
-		srv.Notify(false, wire.VerifyFindingFrame{Type: wire.FrameVerifyFinding, Finding: f})
-		pageSignals.Changed(webstream.SignalFindings)
-	}
+	findingNotify := func(wire.VerifyFinding) { pageSignals.Changed(webstream.SignalFindings) }
 	jobsRead := jobsServe{sessions: sessionHost{machine: cfg.Machine(), reg: reg, book: book, group: store, settings: prefs.book, log: c.log},
 		feed: feed, plan: plan, ci: ciBook, oplog: oplog, device: device, explain: explainer.Auto, findings: findings, changed: findingNotify,
 		acts: acts, board: board, rows: rows}
@@ -917,7 +899,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	reviews := review.NewEngine(review.Deps{Store: reviewStore, Git: review.NewGit(c.cmds),
 		Repos: reg, Sessions: book, Sender: asker, Launcher: runner, Picker: reg, Machine: cfg.Machine(), Order: order,
 		Notify: func(ev wire.ReviewEvent) {
-			srv.Notify(false, ev)
 			pageSignals.Changed(webstream.SignalReviews)
 			auto.Wake()
 			if arborKeeper != nil {
@@ -1016,7 +997,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	streams.Log = c.log
 	streams.Relay = term.NewRelay(store, srv.Hold)
 	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
-	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
+	direct := orders.NewDirect(runner, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)
 	claims := orders.NewClaims(runner, capture.NewClaimRows(capt).OnClaim)
@@ -1027,7 +1008,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	runbookRows := capture.NewRunbookRows(capt)
 	runbooks = runbook.NewEngine(runbook.NewStore(filepath.Join(data, "runbooks")), runner, reg, book, cfg.Machine(), func(ctx context.Context, r wire.RunbookRun) {
 		runbookRows.OnChange(ctx, r)
-		srv.Notify(false, map[string]any{"type": "runbookRun", "run": r})
 		pageSignals.Changed(webstream.SignalRuns)
 		auto.Wake()
 	}, time.Now)
@@ -1050,7 +1030,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	conductRows := capture.NewConductRows(capt)
 	conducts := conduct.NewEngine(conduct.NewStore(filepath.Join(data, "conduct")), paceBook, func(r wire.ConductRun) {
 		conductRows.OnChange(r)
-		srv.Notify(false, map[string]any{"type": "conductRun", "run": r})
 		pageSignals.Changed(webstream.SignalRuns)
 	}, time.Now)
 	conducts.Log = c.log
@@ -1107,7 +1086,6 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		capture.NewVerifyRows(capt), book, time.Now, c.log, verifyHome, verifyPlacer, verifyOutbox)
 	broker.Turns = rows
 	vledger.OnChange = func(r wire.VerifyRun) {
-		srv.Notify(false, wire.VerifyFrame{Type: "verify", Run: r.Summary()})
 		pageSignals.Changed(webstream.SignalVerify)
 	}
 	verifyTarget = verify.NewTarget(filepath.Join(data, "verify", "target"), broker, verify.NewGit(), c.log)
@@ -1120,10 +1098,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(verifyTarget.Routes()...)
 	srv.Handle(verifyMachine.Routes()...)
 	srv.Handle(verify.NewLedgerRoutes(vledger, ciFwd, cfg.Machine, time.Now).Routes()...)
-	placed := func(m any) {
-		srv.Notify(false, m)
-		pageSignals.Changed(webstream.SignalVerify)
-	}
+	placed := func() { pageSignals.Changed(webstream.SignalVerify) }
 	srv.Handle(verify.NewPlacementRoutes(vledger, ciFwd, store, capt, placed, time.Now).Routes()...)
 	syncer.WithHomeTaker(vledger)
 	testMaps, err := testmap.Open(filepath.Join(data, "testmaps.db"), time.Now)
@@ -1139,10 +1114,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	selector.Log = c.log
 	broker.Selector = selector
 	mapRoutes := testmap.NewRoutes(testMaps, selector, testmap.NewCheckouts(reg.Repos, mapGit), mapGit, ciFwd, capt,
-		func(m any) {
-			srv.Notify(false, m)
-			pageSignals.Changed(webstream.SignalTestMap)
-		}, store.Self, time.Now)
+		func() { pageSignals.Changed(webstream.SignalTestMap) }, store.Self, time.Now)
 	mapRoutes.Explain, mapRoutes.AI = broker.Explain, aiClient.Run
 	srv.Handle(mapRoutes.Routes()...)
 	srv.Handle(verify.NewUnitPassRoutes(vledger, ciFwd).Routes()...)

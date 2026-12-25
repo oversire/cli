@@ -27,14 +27,14 @@ const (
 	awayAfter = 24 * time.Hour
 )
 
-// Config is what a Book needs. A nil Notify, May, Now or Log does nothing, is true, or is the default.
-// Notify must be safe for concurrent calls.
+// Config is what a Book needs. A nil Changed, May, Now or Log does nothing, is true, or is the default.
+// Changed must be safe for concurrent calls.
 type Config struct {
-	Store  *mirror.Store
-	Notify func(wire.MirrorFrame)
-	May    func() bool // false: an app reads for itself, and nothing is written
-	Now    func() time.Time
-	Log    *slog.Logger
+	Store   *mirror.Store
+	Changed func()      // the feed has new docs, or it is complete now
+	May     func() bool // false: an app reads for itself, and nothing is written
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 // Book is the stored state of the poller in the mirror. It implements poll.Docs.
@@ -53,8 +53,8 @@ type repoPoll struct {
 var _ poll.Docs = (*Book)(nil)
 
 func New(c Config) *Book {
-	if c.Notify == nil {
-		c.Notify = func(wire.MirrorFrame) {}
+	if c.Changed == nil {
+		c.Changed = func() {}
 	}
 	if c.May == nil {
 		c.May = func() bool { return true }
@@ -208,7 +208,7 @@ func (b *Book) put(ctx context.Context, docs []wire.MirrorDoc) error {
 			return err
 		}
 		if res.Applied > 0 {
-			b.notify(res.Head)
+			b.c.Changed()
 		}
 		from = to
 	}
@@ -222,16 +222,12 @@ func (b *Book) write(ctx context.Context, w batch) error {
 	return b.put(ctx, w.docs)
 }
 
-func (b *Book) notify(h wire.MirrorHead) {
-	b.c.Notify(wire.MirrorFrame{Type: wire.FrameMirror, Head: h.Head, Epoch: h.Epoch})
-}
-
 // MarkReady says that the feed is complete. Clients keep a new feed aside until then.
 func (b *Book) MarkReady() error {
 	was := b.c.Store.Head().Ready
-	res, err := b.c.Store.PutDaemon(nil, true, b.c.May)
+	_, err := b.c.Store.PutDaemon(nil, true, b.c.May)
 	if err == nil && !was {
-		b.notify(res.Head)
+		b.c.Changed()
 	}
 	return err
 }

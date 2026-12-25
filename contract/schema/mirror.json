@@ -90,17 +90,6 @@
       },
       "required": ["epoch", "head", "docs"],
       "additionalProperties": false
-    },
-    "MirrorFrame": {
-      "description": "The WebSocket frame that tells the clients to read the feed. head is the new head.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "mirror" },
-        "head": { "type": "integer", "minimum": 0 },
-        "epoch": { "type": "string", "minLength": 1 }
-      },
-      "required": ["type", "head", "epoch"],
-      "additionalProperties": false
     }
   }
 }

@@ -95,7 +95,6 @@ type Server struct {
 	port    int
 	nets    map[netip.Addr]*http.Server
 	clients map[*client]struct{}
-	joined  chan struct{} // closed and replaced when a client connects
 
 	lastClient uint64 // the id of the newest client
 	onScreen   []func(Screen)
@@ -113,7 +112,7 @@ func NewServer(cfg config.ServeConfig, info func() wire.DaemonInfo, v Verifier, 
 		Log: slog.Default(), cfg: cfg, info: info, verifier: v, events: events, sessions: sessions, hooks: hooks,
 		tailnet: NewTailnet(proc.Local{}), now: time.Now,
 		loopMux: http.NewServeMux(), netMux: http.NewServeMux(),
-		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{}, joined: make(chan struct{}),
+		nets: map[netip.Addr]*http.Server{}, clients: map[*client]struct{}{},
 		held: map[*websocket.Conn]Caller{}, dropped: map[string]uint64{},
 	}
 	s.started = s.now()
@@ -172,62 +171,18 @@ func (s *Server) isWeb(path string) bool {
 	return false
 }
 
-// Notify sends msg as a JSON text frame to each WebSocket client. loopbackOnly skips the Tailscale clients.
-func (s *Server) Notify(loopbackOnly bool, msg any) { s.Deliver(loopbackOnly, msg) }
-
-// Deliver is Notify, and gives the number of clients that took the frame. A client with a full buffer drops it.
-func (s *Server) Deliver(loopbackOnly bool, msg any) int {
-	return s.DeliverTo(func(c Caller) bool { return !loopbackOnly || c.isLocalApp() }, msg)
-}
-
-// DeliverTo sends msg to each client of /v1/connect whose caller matches. It gives the number of clients that took
-// the frame.
-func (s *Server) DeliverTo(match func(Caller) bool, msg any) int {
+// NotifyShim sends msg as a JSON text frame to each client of /v1/connect. A client with a full buffer drops it.
+func (s *Server) NotifyShim(msg any) {
 	b, err := json.Marshal(msg)
 	if err != nil {
 		s.Log.Error("notify", "err", err)
-		return 0
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
 	for c := range s.clients {
-		if c.stream == nil && match(c.caller) && c.send(b) {
-			n++
-		}
-	}
-	return n
-}
-
-// HasClient tells if a WebSocket client is connected. loopbackOnly counts only the app of this Mac: a client on
-// loopback that is no browser.
-func (s *Server) HasClient(loopbackOnly bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.clients {
-		if !loopbackOnly || c.caller.isLocalApp() {
-			return true
-		}
-	}
-	return false
-}
-
-// WaitClient waits until a WebSocket client is connected, or ctx ends. loopbackOnly counts as in HasClient.
-func (s *Server) WaitClient(ctx context.Context, loopbackOnly bool) bool {
-	for {
-		s.mu.Lock()
-		for c := range s.clients {
-			if !loopbackOnly || c.caller.isLocalApp() {
-				s.mu.Unlock()
-				return true
-			}
-		}
-		joined := s.joined
-		s.mu.Unlock()
-		select {
-		case <-joined:
-		case <-ctx.Done():
-			return false
+		if c.stream == nil {
+			c.send(b)
 		}
 	}
 }
@@ -306,7 +261,6 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		})
 	}
-	wg.Go(func() { s.pokeLoop(ctx) })
 	if s.verifier != nil {
 		wg.Go(func() { s.revokeLoop(ctx) })
 	}
@@ -384,22 +338,6 @@ func (s *Server) rebind(addrs []netip.Addr) {
 			_ = srv.Close()
 			delete(s.nets, a)
 			s.Log.Info("tailnet close", "addr", a)
-		}
-	}
-}
-
-func (s *Server) pokeLoop(ctx context.Context) {
-	pokes, cancel := s.events.Subscribe()
-	defer cancel()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case _, ok := <-pokes:
-			if !ok {
-				return
-			}
-			s.Notify(false, map[string]any{"type": "poke", "head": s.events.Page(0, 1).Head})
 		}
 	}
 }
@@ -767,9 +705,8 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, answer)
 }
 
-// connect is the WebSocket of the app. It speaks the frames of the cloud hub: "ping" gets "pong", and JSON frames
-// {"type":"poke"} and {"type":"store"} tell the client to read again. The frame {"type":"ci","event":"watches","watches":[…]}
-// gives the source app the full list of CI watches.
+// connect is the socket of the shim. It gets the frames statusLight, notice, noticeRemoved, openRoute and group,
+// and it gets "pong" for "ping".
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	caller, _ := CallerFrom(r.Context())
 	conn, err := websocket.Accept(w, r, nil)
@@ -833,8 +770,6 @@ func (s *Server) join(c *client) bool {
 	s.lastClient++
 	c.id = s.lastClient
 	s.clients[c] = struct{}{}
-	close(s.joined)
-	s.joined = make(chan struct{})
 	return true
 }
 
@@ -855,8 +790,8 @@ type client struct {
 	screen *Screen // nil until the client sends its state
 }
 
-// send gives the frame b to the client. False: the buffer is full. /v1/connect drops the frame then: a poke in the
-// buffer already tells the client to read. /v1/stream closes the socket.
+// send gives the frame b to the client. False: the buffer is full. /v1/connect drops the frame then.
+// /v1/stream closes the socket.
 func (c *client) send(b []byte) bool {
 	if c.stream != nil {
 		return c.stream.Send(b)

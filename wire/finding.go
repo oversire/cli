@@ -177,11 +177,3 @@ type VerifyNote struct {
 	Since *time.Time `json:"since,omitempty"`
 	Until *time.Time `json:"until,omitempty"`
 }
-
-// FrameVerifyFinding is the type of the WebSocket frame for a finding that changed.
-const FrameVerifyFinding = "verifyFinding"
-
-type VerifyFindingFrame struct {
-	Type    string        `json:"type"`
-	Finding VerifyFinding `json:"finding"`
-}

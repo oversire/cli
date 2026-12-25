@@ -704,28 +704,6 @@
       ],
       "additionalProperties": false
     },
-    "TestMapFrame": {
-      "description": "A frame of GET /v1/connect: a test map changed on home.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "testMap"
-        },
-        "repo": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "type",
-        "repo",
-        "revision"
-      ],
-      "additionalProperties": false
-    },
     "TestMapExport": {
       "description": "The answer of GET /v1/test-maps/export, for a new home.",
       "type": "object",

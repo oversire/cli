@@ -545,11 +545,7 @@ func TestWaitMakesTheChipLive(t *testing.T) {
 	rec := putPage(t, e, "ui-preview")
 	e.bookSession("cli:h1", wire.RuntimeCLI, "claude", "h1", wire.PhaseDone, wire.ReasonTurnEnd, 0)
 	linkTo(t, e, "cli:h1")
-	frames := func() int {
-		e.frames.mu.Lock()
-		defer e.frames.mu.Unlock()
-		return len(e.frames.got)
-	}
+	frames := e.changes.count
 	view := func() wire.ArtifactSessionLink {
 		rec, _ := e.svc.book.Get(rec.ID)
 		return e.svc.links.view(rec.ID, rec.Session)

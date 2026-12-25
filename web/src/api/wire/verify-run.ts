@@ -32,11 +32,6 @@ export type VerifyClaimAnswer = {
   state: "cached" | "running" | "claimed"
 }
 
-export type VerifyFrame = {
-  run: VerifyRun
-  type: "verify"
-}
-
 export type VerifyJobCover = {
   commands: string[]
   job: string
@@ -84,11 +79,6 @@ export type VerifyPlacement = {
   place: VerifyPlace
   updatedAt?: Date
   updatedBy?: string
-}
-
-export type VerifyPlacementFrame = {
-  placement: VerifyPlacement
-  type: "verifyPlacement"
 }
 
 export type VerifyPushCheck = "warn" | "block" | "off"

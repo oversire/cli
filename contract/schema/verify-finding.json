@@ -293,23 +293,6 @@
         "findings"
       ],
       "additionalProperties": false
-    },
-    "VerifyFindingFrame": {
-      "description": "A frame of GET /v1/connect: a finding that changed. The daemon sends it to the apps. Daemon feature: verify-findings.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "verifyFinding"
-        },
-        "finding": {
-          "$ref": "#/$defs/VerifyFinding"
-        }
-      },
-      "required": [
-        "type",
-        "finding"
-      ],
-      "additionalProperties": false
     }
   }
 }

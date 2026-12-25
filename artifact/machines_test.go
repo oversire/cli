@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -93,7 +92,7 @@ func TestOtherMachines(t *testing.T) {
 			if tc.agent {
 				req.Header.Set(server.AgentHeader, "claude s1")
 			}
-			home.frames.got = nil
+			before := home.changes.count()
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -108,9 +107,8 @@ func TestOtherMachines(t *testing.T) {
 					t.Errorf("no %s in %s", want, body)
 				}
 			}
-			frame := slices.ContainsFunc(home.frames.got, func(f wire.ArtifactFrame) bool { return f.ID == theirs })
-			if frame != tc.frame {
-				t.Errorf("frames %+v", home.frames.got)
+			if n := home.changes.count() - before; (n > 0) != tc.frame {
+				t.Errorf("changes %d", n)
 			}
 		})
 	}

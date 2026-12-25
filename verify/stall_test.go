@@ -101,7 +101,7 @@ func (s *stallRig) frameCount() int {
 	defer s.mu.Unlock()
 	n := 0
 	for _, f := range s.frames {
-		if _, ok := f.(wire.VerifyFrame); ok {
+		if _, ok := f.(wire.VerifyRun); ok {
 			n++
 		}
 	}

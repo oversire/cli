@@ -366,30 +366,3 @@ func TestWebRights(t *testing.T) {
 		expect(t, "no sessions", 401, "GET", tail+"/v1/thing", "", w.tailHeader("full"))
 	})
 }
-
-func TestWebIsNotTheApp(t *testing.T) {
-	w := newWeb(t)
-	f := w.fixture
-	browser := dial(t, f.loop.URL, http.Header{"Origin": {"http://127.0.0.1:" + w.port}, "Sec-Fetch-Site": {"same-origin"}})
-	waitClients(t, f.s, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "appCall"}) != 0 || f.s.WaitClient(ctx, true) {
-		t.Fatal("a browser tab counts as the app of this Mac")
-	}
-	if !f.s.HasClient(false) {
-		t.Fatal("the browser has no socket")
-	}
-	f.s.Notify(false, map[string]string{"type": "poke"})
-	if m := read(t, browser); m != `{"type":"poke"}` {
-		t.Fatal(m)
-	}
-	app := dial(t, f.loop.URL, nil)
-	waitClients(t, f.s, 2)
-	if !f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "appCall"}) != 1 {
-		t.Fatal("no app")
-	}
-	if m := read(t, app); m != `{"type":"appCall"}` {
-		t.Fatal(m)
-	}
-}

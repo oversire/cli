@@ -94,7 +94,7 @@ func newPlanRig(t *testing.T, now func() time.Time, home func() bool, sig work.S
 	}
 	r := &planRig{tracker: &relTracker{FakeTracker: providertest.NewFakeTracker(), by: map[string][]string{}, out: map[string][]string{}, fail: map[string]bool{}},
 		path: filepath.Join(dir, "relations.json")}
-	r.docs = docs.New(docs.Config{Store: m, Now: now, Notify: func(wire.MirrorFrame) {
+	r.docs = docs.New(docs.Config{Store: m, Now: now, Changed: func() {
 		if r.board != nil {
 			r.board.Changed()
 		}

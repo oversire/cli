@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/conduct.json",
   "title": "OverSire conductor runs",
-  "description": "A run is one scope of work on one integration branch: an epic or a parent item, with one worker for each leaf ticket. A conductor session drives the run with the oversire conduct commands. The home daemon keeps the record (/v1/runs), and sends a conductRun frame on each change. The run branch is epic-<short id> or <key in lower case>, from main. Each worker has its own branch from the run branch. Nothing is pushed. Dates are ISO 8601 UTC.",
+  "description": "A run is one scope of work on one integration branch: an epic or a parent item, with one worker for each leaf ticket. A conductor session drives the run with the oversire conduct commands. The home daemon keeps the record (/v1/runs). The run branch is epic-<short id> or <key in lower case>, from main. Each worker has its own branch from the run branch. Nothing is pushed. Dates are ISO 8601 UTC.",
   "x-oversire-schema": 1,
   "$defs": {
     "Date": { "type": "string", "format": "date-time" },
@@ -225,7 +225,7 @@
       "additionalProperties": false
     },
     "ConductRun": {
-      "description": "The record of a run: the answer of the /v1/runs routes, and the run of a conductRun frame on the event stream. The daemon keeps one file for each run in <data>/conduct/<run>.json, so a run goes on after a restart.",
+      "description": "The record of a run: the answer of the /v1/runs routes. The daemon keeps one file for each run in <data>/conduct/<run>.json, so a run goes on after a restart.",
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/RunID" },

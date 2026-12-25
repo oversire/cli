@@ -15,7 +15,6 @@ func TestArtifactFixtures(t *testing.T) {
 	roundTrip[ArtifactSharesPage](t, "artifact-shares-page")
 	roundTrip[ArtifactPut](t, "artifact-put")
 	roundTrip[ArtifactAnswer](t, "artifact-answer")
-	roundTrip[ArtifactFrame](t, "artifact-frame")
 	roundTrip[ArtifactTargets](t, "artifact-targets")
 	roundTrip[ArtifactLink](t, "artifact-link")
 	roundTrip[ArtifactPending](t, "artifact-pending")

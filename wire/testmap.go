@@ -210,13 +210,6 @@ type TestMapExplain struct {
 	Argv []string `json:"argv"`
 }
 
-// TestMapFrame is a frame of GET /v1/connect: a map changed on home.
-type TestMapFrame struct {
-	Type     string `json:"type"` // testMap
-	Repo     string `json:"repo"`
-	Revision int    `json:"revision"`
-}
-
 // TestMapExport is all that a new home copies from the old home.
 type TestMapExport struct {
 	Maps      []TestMap            `json:"maps"`

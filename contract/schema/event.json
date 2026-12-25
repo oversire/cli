@@ -113,16 +113,6 @@
       "required": ["accepted", "head"],
       "additionalProperties": false
     },
-    "EventFrame": {
-      "description": "The WebSocket frame {type: event} of the daemon: one new row. The home daemon sends each row; another daemon sends its own rows.",
-      "type": "object",
-      "properties": {
-        "type": { "const": "event" },
-        "event": { "$ref": "#/$defs/Event" }
-      },
-      "required": ["type", "event"],
-      "additionalProperties": false
-    },
     "ItemLink": {
       "type": "object",
       "properties": {

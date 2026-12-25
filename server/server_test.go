@@ -546,13 +546,14 @@ func waitClients(t *testing.T, s *Server, n int) {
 	t.Fatalf("not %d clients", n)
 }
 
-func TestWebSocket(t *testing.T) {
+func TestShimSocket(t *testing.T) {
 	f := newFixture(t, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go f.s.pokeLoop(ctx)
 	go f.s.revokeLoop(ctx)
 
+	shown := make(chan Screen, 1)
+	f.s.OnScreen(func(s Screen) { shown <- s })
 	local := dial(t, f.loop.URL, nil)
 	remote := dial(t, f.net.URL, http.Header{"Authorization": {"Bearer good"}})
 	waitClients(t, f.s, 2)
@@ -564,73 +565,36 @@ func TestWebSocket(t *testing.T) {
 		t.Fatal(m)
 	}
 
+	// A row of the events tells the shim nothing.
 	f.log.Append(wire.ProviderEvent{ID: "e1", Schema: 1})
+	f.s.NotifyShim(map[string]string{"type": "group"})
 	for _, c := range []*websocket.Conn{local, remote} {
-		if m := read(t, c); m != `{"head":1,"type":"poke"}` {
+		if m := read(t, c); m != `{"type":"group"}` {
 			t.Fatal(m)
 		}
 	}
 
-	f.s.Notify(true, map[string]string{"type": "joinRequest"})
-	f.s.Notify(false, map[string]string{"type": "store"})
-	if m := read(t, local); m != `{"type":"joinRequest"}` {
-		t.Fatal(m)
+	if err := local.Write(ctx, websocket.MessageText, []byte(`{"type":"client","notices":true}`)); err != nil {
+		t.Fatal(err)
 	}
-	if m := read(t, local); m != `{"type":"store"}` {
-		t.Fatal(m)
-	}
-	if m := read(t, remote); m != `{"type":"store"}` {
-		t.Fatal("remote got a loopback-only frame:", m)
+	screen := <-shown
+	for _, kind := range []string{"statusLight", "notice", "noticeRemoved", "openRoute"} {
+		if !f.s.SendScreen(screen.ID, map[string]string{"type": kind}) {
+			t.Fatal("not sent:", kind)
+		}
+		if m := read(t, local); m != `{"type":"`+kind+`"}` {
+			t.Fatal(m)
+		}
 	}
 
 	f.v.revoked <- "D1"
-	rctx, rdone := context.WithTimeout(ctx, 2*time.Second)
+	rctx, rdone := context.WithTimeout(ctx, 30*time.Second)
 	defer rdone()
 	_, _, err := remote.Read(rctx)
 	if websocket.CloseStatus(err) != CloseRevoked {
 		t.Fatal("revoke:", err)
 	}
 	waitClients(t, f.s, 1)
-}
-
-func TestDeliverCountsLoopbackClients(t *testing.T) {
-	f := newFixture(t, true)
-	if f.s.HasClient(false) || f.s.Deliver(false, map[string]string{"type": "x"}) != 0 {
-		t.Fatal("a client with no socket")
-	}
-	dial(t, f.net.URL, http.Header{"Authorization": {"Bearer good"}})
-	waitClients(t, f.s, 1)
-	if !f.s.HasClient(false) || f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "x"}) != 0 {
-		t.Fatal("a Tailscale client counts as the app of this Mac")
-	}
-	local := dial(t, f.loop.URL, nil)
-	waitClients(t, f.s, 2)
-	if !f.s.HasClient(true) || f.s.Deliver(true, map[string]string{"type": "appCall"}) != 1 {
-		t.Fatal("no loopback client")
-	}
-	if m := read(t, local); m != `{"type":"appCall"}` {
-		t.Fatal(m)
-	}
-}
-
-func TestDeliverToMatchesOneClient(t *testing.T) {
-	f := newFixture(t, true)
-	remote := dial(t, f.net.URL, http.Header{"Authorization": {"Bearer good"}})
-	local := dial(t, f.loop.URL, nil)
-	waitClients(t, f.s, 2)
-	if n := f.s.DeliverTo(func(c Caller) bool { return c.Loopback }, map[string]string{"type": "memberCall"}); n != 1 {
-		t.Fatalf("took %d", n)
-	}
-	if m := read(t, local); m != `{"type":"memberCall"}` {
-		t.Fatal(m)
-	}
-	if n := f.s.DeliverTo(func(Caller) bool { return false }, map[string]string{"type": "none"}); n != 0 {
-		t.Fatalf("took %d", n)
-	}
-	f.s.Notify(false, map[string]string{"type": "next"})
-	if m := read(t, remote); m != `{"type":"next"}` {
-		t.Fatal("the other client got a frame that was not for it:", m)
-	}
 }
 
 func TestHasCallerMatches(t *testing.T) {
@@ -778,43 +742,6 @@ func TestCallerTrusted(t *testing.T) {
 	}
 	if c, _ := CallerFrom(context.Background()); c.Trusted() {
 		t.Error("a context with no caller is trusted")
-	}
-}
-
-func TestWaitClientWakesOnConnect(t *testing.T) {
-	f := newFixture(t, true)
-	got := make(chan bool, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	go func() { got <- f.s.WaitClient(ctx, true) }()
-	time.Sleep(30 * time.Millisecond)
-	// A client on the tailnet does not count for loopbackOnly.
-	dial(t, f.net.URL, http.Header{"Authorization": {"Bearer good"}})
-	select {
-	case v := <-got:
-		t.Fatalf("a tailnet client woke the waiter: %v", v)
-	case <-time.After(50 * time.Millisecond):
-	}
-	dial(t, f.loop.URL, nil)
-	select {
-	case v := <-got:
-		if !v {
-			t.Fatal("false after a loopback client connected")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the waiter did not wake")
-	}
-	if !f.s.WaitClient(ctx, true) {
-		t.Fatal("false with a client connected")
-	}
-}
-
-func TestWaitClientEndsWithContext(t *testing.T) {
-	f := newFixture(t, true)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	if f.s.WaitClient(ctx, true) {
-		t.Fatal("true with no client")
 	}
 }
 

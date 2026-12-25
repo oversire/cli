@@ -238,7 +238,7 @@ func (f *flaky) Do(r *http.Request) (*http.Response, error) {
 
 func serve(t *testing.T, s *Store) *httptest.Server {
 	mux := http.NewServeMux()
-	for _, r := range NewRoutes(s, nil, nil).Routes() {
+	for _, r := range NewRoutes(s, nil).Routes() {
 		mux.HandleFunc(r.Pattern, r.Handle)
 	}
 	srv := httptest.NewServer(mux)
@@ -392,7 +392,7 @@ func TestTakeHomeCopiesTheRows(t *testing.T) {
 	srv := serve(t, old)
 	next.QueueWhen(func() bool { return true })
 	next.Append(ctx, []wire.EventDraft{drafts[0]})
-	n, offline, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, "")
+	n, offline, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, "")
 	if err != nil || offline || n != 1499 {
 		t.Fatalf("%d %v %v", n, offline, err)
 	}
@@ -400,7 +400,7 @@ func TestTakeHomeCopiesTheRows(t *testing.T) {
 		t.Fatalf("the copy went to the outbox: %d", p)
 	}
 	srv.Close()
-	if _, offline, err := NewRoutes(next, nil, nil).TakeHome(ctx, srv.URL, ""); !offline || err != nil {
+	if _, offline, err := NewRoutes(next, nil).TakeHome(ctx, srv.URL, ""); !offline || err != nil {
 		t.Fatalf("%v %v", offline, err)
 	}
 }
@@ -562,7 +562,7 @@ func TestCopiedRowsKeepTheirTrace(t *testing.T) {
 	if got := traces(t, main); got != want {
 		t.Fatalf("home: %s", got)
 	}
-	if _, _, err := NewRoutes(next, nil, nil).TakeHome(obs.WithTrace(ctx, reqTrace), srv.URL, ""); err != nil {
+	if _, _, err := NewRoutes(next, nil).TakeHome(obs.WithTrace(ctx, reqTrace), srv.URL, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := traces(t, next); got != want {

@@ -7,19 +7,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
-	"github.com/oversire/cli/config"
-	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/internal/core/obs"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -92,12 +86,11 @@ type rig struct {
 	srv    *httptest.Server
 	mu     sync.Mutex
 	caller server.Caller
-	frames []wire.Message
 }
 
 func newRig(t *testing.T) *rig {
 	g := &rig{rts: &fakeRuntimes{}, jr: &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}, caller: server.Caller{Loopback: true}}
-	g.d = NewDirect(NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now }), g.notify, func() time.Time { return now }, func() string { return "mbp" })
+	g.d = NewDirect(NewRunner(g.rts, fakeAllow{agent: "claude"}, g.jr, func() time.Time { return now }), func() time.Time { return now }, func() string { return "mbp" })
 	g.d.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
 	for _, r := range g.d.Routes() {
@@ -118,28 +111,6 @@ func (g *rig) setCaller(c server.Caller) {
 	g.mu.Lock()
 	g.caller = c
 	g.mu.Unlock()
-}
-
-func (g *rig) notify(m any) {
-	msg, err := wire.DecodeMessage(m.(json.RawMessage))
-	if err != nil {
-		panic(err)
-	}
-	g.mu.Lock()
-	g.frames = append(g.frames, msg)
-	g.mu.Unlock()
-}
-
-func (g *rig) results() []wire.Result {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	var out []wire.Result
-	for _, m := range g.frames {
-		if r, ok := m.(wire.Result); ok {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 func (g *rig) post(t *testing.T, path string, body any) (int, []byte) {
@@ -183,13 +154,6 @@ func TestDirectOrder(t *testing.T) {
 	if code != 200 || st.State != wire.StateDone || st.Result == nil || st.Result.Session.ID != "s-1" {
 		t.Fatalf("state: %d %+v", code, st)
 	}
-	res := g.results()
-	if len(res) != 1 || res[0].Order != "wo-1" || res[0].State != wire.ResultDone {
-		t.Fatalf("frames: %+v", g.frames)
-	}
-	if _, ok := g.frames[0].(wire.Ack); !ok {
-		t.Fatalf("first frame: %#v", g.frames[0])
-	}
 	if !g.jr.sent["wo-1"] {
 		t.Fatal("result not marked sent")
 	}
@@ -213,9 +177,6 @@ func TestDirectRepeatID(t *testing.T) {
 	if g.rts.count() != 1 {
 		t.Fatal("runs:", g.rts.count())
 	}
-	if len(g.results()) != 2 {
-		t.Fatal("the stored result goes out again:", g.results())
-	}
 }
 
 func TestDirectExpired(t *testing.T) {
@@ -225,7 +186,7 @@ func TestDirectExpired(t *testing.T) {
 	if _, st := g.state(t, "wo-1"); st.State != wire.StateExpired {
 		t.Fatal(st)
 	}
-	if g.rts.count() != 0 || g.results()[0].State != wire.ResultExpired {
+	if g.rts.count() != 0 {
 		t.Fatal("expired order ran")
 	}
 }
@@ -388,83 +349,6 @@ func TestDirectAnswer(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
-
-// The result frame goes to a WebSocket client of the real server.
-func TestDirectResultFrame(t *testing.T) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	off := false
-	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp"} },
-		nil, eventlog.New(10), noSessions{}, nil)
-	srv.Log = slog.New(slog.DiscardHandler)
-	jr := &memJournal{res: map[string]wire.Result{}, sent: map[string]bool{}}
-	d := NewDirect(NewRunner(&fakeRuntimes{}, fakeAllow{agent: "claude"}, jr, func() time.Time { return now }),
-		func(m any) { srv.Notify(false, m) }, func() time.Time { return now }, func() string { return "mbp" })
-	d.Log = srv.Log
-	srv.Handle(d.Routes()...)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
-	defer func() {
-		cancel()
-		<-done
-	}()
-
-	base := "127.0.0.1:" + strconv.Itoa(port)
-	var conn *websocket.Conn
-	for i := 0; i < 200; i++ {
-		if conn, _, err = websocket.Dial(ctx, "ws://"+base+"/v1/connect", nil); err == nil {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.CloseNow()
-	// The pong tells that the server has the client.
-	read := func() string {
-		rctx, done := context.WithTimeout(ctx, 5*time.Second)
-		defer done()
-		_, data, err := conn.Read(rctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
-	if err := conn.Write(ctx, websocket.MessageText, []byte("ping")); err != nil || read() != "pong" {
-		t.Fatal("no pong", err)
-	}
-
-	b, _ := json.Marshal(order("wo-1", "claude", now.Add(time.Hour)))
-	resp, err := http.Post("http://"+base+"/v1/orders", "application/json", bytes.NewReader(b))
-	if err != nil || resp.StatusCode != http.StatusAccepted {
-		t.Fatal(err, resp)
-	}
-	resp.Body.Close()
-	for {
-		m, err := wire.DecodeMessage([]byte(read()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, ok := m.(wire.Result); ok {
-			if r.Order != "wo-1" || r.State != wire.ResultDone || r.Result.Session.ID != "s-1" {
-				t.Fatalf("%+v", r)
-			}
-			break
-		}
-	}
-	d.Wait()
-}
-
-type noSessions struct{}
-
-func (noSessions) All() []wire.DaemonSession             { return nil }
-func (noSessions) Get(string) (wire.DaemonSession, bool) { return wire.DaemonSession{}, false }
 
 type lockedBuf struct {
 	mu sync.Mutex

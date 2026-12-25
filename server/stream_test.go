@@ -110,7 +110,7 @@ func TestStreamScreens(t *testing.T) {
 		t.Fatalf("the shim is not first: %+v", screens)
 	}
 	// The page gets a notice and a link as client frames, and no frame of the shim.
-	f.s.Notify(false, map[string]string{"type": "old"})
+	f.s.NotifyShim(map[string]string{"type": "old"})
 	if m := read(t, shim); m != `{"type":"old"}` {
 		t.Fatal(m)
 	}

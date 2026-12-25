@@ -100,8 +100,8 @@ func (s *Service) onMember(next http.HandlerFunc) http.HandlerFunc {
 		}
 		status := &statusWriter{ResponseWriter: w}
 		forward(status, r)
-		if status.code/100 == 2 && id != "" && s.notify != nil {
-			s.notify(wire.ArtifactFrame{Type: "artifact", ID: id, Tickets: []string{}})
+		if status.code/100 == 2 && id != "" {
+			s.onChange()
 		}
 	}
 }

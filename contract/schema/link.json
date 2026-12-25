@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/link.json",
   "title": "OverSire links",
-  "description": "Links that open a page of the web UI on the Mac of the click (OVERSIRE-593). GET /go/<RoutePath>?focus=<Focus> on a daemon (Public) finds the Mac of the click from the remote address, sends OpenRouteFrame on the WebSocket /v1/connect of a client of that Mac that opens links (the shim or a page), and answers with a small HTML page. When the Mac of the click is not known, the daemon picks the client with the latest user input. POST /v1/open (loopback) does the same push for the command oversire open. The daemon advertises the feature links in DaemonInfo.features, and the base of the web links in DaemonInfo.listen.web.",
+  "description": "Links that open a page of the web UI on the Mac of the click (OVERSIRE-593). GET /go/<RoutePath>?focus=<Focus> on a daemon (Public) finds the Mac of the click from the remote address, sends OpenRouteFrame to a client of that Mac that opens links: the shim on /v1/connect, or a page on /v1/stream, and answers with a small HTML page. When the Mac of the click is not known, the daemon picks the client with the latest user input. POST /v1/open (loopback) does the same push for the command oversire open. The daemon advertises the feature links in DaemonInfo.features, and the base of the web links in DaemonInfo.listen.web.",
   "x-oversire-schema": 2,
   "$defs": {
     "RouteHead": {

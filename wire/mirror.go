@@ -96,12 +96,3 @@ type MirrorIndex struct {
 	Head  int64              `json:"head"`
 	Docs  []MirrorIndexEntry `json:"docs"`
 }
-
-// FrameMirror is the type of the WebSocket frame that tells the clients to read the feed.
-const FrameMirror = "mirror"
-
-type MirrorFrame struct {
-	Type  string `json:"type"`
-	Head  int64  `json:"head"`
-	Epoch string `json:"epoch"`
-}

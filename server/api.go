@@ -13,7 +13,6 @@ import (
 // Events is the event log (eventlog.Log).
 type Events interface {
 	Page(after, limit int) wire.EventsPage
-	Subscribe() (<-chan struct{}, func()) // a poke for each append
 }
 
 // Sessions is the session book (sessions.Book).
@@ -78,9 +77,6 @@ func (c Caller) Via() string {
 	}
 	return ""
 }
-
-// isLocalApp is true for a client on loopback that can be the app of this Mac.
-func (c Caller) isLocalApp() bool { return c.Loopback && !c.IsWeb() }
 
 type Access int
 

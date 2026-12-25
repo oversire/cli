@@ -90,22 +90,11 @@ func (e *fakeEvents) of(kind string) []wire.EventDraft {
 	return out
 }
 
-// fakeFrames keeps the frames that the service sends.
-type fakeFrames struct {
-	mu    sync.Mutex
-	got   []wire.ArtifactFrame
-	other []any
-}
+// fakeChanges counts the changes that the service tells.
+type fakeChanges struct{ n atomic.Int64 }
 
-func (f *fakeFrames) add(m any) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if fr, ok := m.(wire.ArtifactFrame); ok {
-		f.got = append(f.got, fr)
-		return
-	}
-	f.other = append(f.other, m)
-}
+func (f *fakeChanges) add()       { f.n.Add(1) }
+func (f *fakeChanges) count() int { return int(f.n.Load()) }
 
 // env is a service with its store, its host, its session book and the fakes.
 type env struct {
@@ -115,7 +104,7 @@ type env struct {
 	book     *sessions.Book
 	app      *fakeApp
 	events   *fakeEvents
-	frames   *fakeFrames
+	changes  *fakeChanges
 	comments *CommentStore
 	sender   *fakeSender
 }
@@ -203,7 +192,7 @@ func (c *fakeClock) advance(d time.Duration) { c.at.Add(int64(d)) }
 func newEnv(t *testing.T, maxBytes int64) *env {
 	t.Helper()
 	root := t.TempDir()
-	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, frames: &fakeFrames{}, book: sessions.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
+	e := &env{t: t, root: root, app: &fakeApp{}, events: &fakeEvents{}, changes: &fakeChanges{}, book: sessions.NewBook("mbp", "", nil, nil), sender: &fakeSender{}}
 	// The daemon drops a row that events.Normalize refuses, so each test fails on such a row.
 	t.Cleanup(func() {
 		if bad := e.events.badRows(); len(bad) != 0 {
@@ -237,7 +226,7 @@ func newEnv(t *testing.T, maxBytes int64) *env {
 		t.Fatal(err)
 	}
 	e.svc, err = NewService(Deps{Root: root, Machine: "mbp", Store: store, Host: host, Web: func() string { return webBase }, Loopback: webBase,
-		Link: e.app.link, Events: e.events, Notify: e.frames.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
+		Link: e.app.link, Events: e.events, Changed: e.changes.add, MaxBytes: maxBytes, Shares: shares, Sessions: e.book, Sender: e.sender, Comments: e.comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +503,7 @@ func TestPutNotABundleStoresNothing(t *testing.T) {
 	if _, err := e.svc.Detail("b.txt"); err == nil {
 		t.Fatal("the folder was stored")
 	}
-	if len(e.events.rows) != 0 || len(e.frames.got) != 0 || len(e.app.links()) != 0 {
+	if len(e.events.rows) != 0 || e.changes.count() != 0 || len(e.app.links()) != 0 {
 		t.Fatal("a failed put wrote something")
 	}
 }
@@ -622,8 +611,8 @@ func TestPutWritesEventsAndFrame(t *testing.T) {
 	if len(published) != 1 || published[0].ActorType != wire.ActorSystem || published[0].Actor != "mbp" || published[0].Via != "daemon" || published[0].Machine != "mbp" {
 		t.Fatalf("published %+v", published)
 	}
-	if len(e.frames.got) != 1 || e.frames.got[0].Type != "artifact" || e.frames.got[0].Tickets[0] != "ACME-142" || e.frames.got[0].ID == "" || len(e.frames.other) != 0 {
-		t.Fatalf("frames %+v other %v", e.frames.got, e.frames.other)
+	if e.changes.count() != 1 {
+		t.Fatalf("changes %d", e.changes.count())
 	}
 }
 

@@ -35,23 +35,21 @@ type Keeper interface {
 
 // Log is a ring of events with a seq that increases.
 type Log struct {
-	mu      sync.Mutex
-	ring    []entry
-	start   int // index of the oldest entry when the ring is full
-	head    int64
-	epoch   string
-	subs    map[int]chan struct{}
-	nextSub int
-	cap     int
-	keeper  Keeper
-	keep    chan Hint // hints that wait for the keeper
+	mu     sync.Mutex
+	ring   []entry
+	start  int // index of the oldest entry when the ring is full
+	head   int64
+	epoch  string
+	cap    int
+	keeper Keeper
+	keep   chan Hint // hints that wait for the keeper
 }
 
 func New(capacity int) *Log {
 	if capacity <= 0 {
 		capacity = DefaultCapacity
 	}
-	return &Log{cap: capacity, epoch: wire.RandomHex(8), subs: map[int]chan struct{}{}, keep: make(chan Hint, keepQueue)}
+	return &Log{cap: capacity, epoch: wire.RandomHex(8), keep: make(chan Hint, keepQueue)}
 }
 
 // Keep reads the last hints of k into the log and writes each new event to k.
@@ -89,12 +87,6 @@ func (l *Log) Append(e wire.ProviderEvent) {
 		case l.keep <- Hint{Seq: en.seq, Event: e}:
 		default:
 			slog.Warn("eventlog: the hint queue is full; a hint is dropped", "seq", en.seq)
-		}
-	}
-	for _, c := range l.subs {
-		select {
-		case c <- struct{}{}:
-		default:
 		}
 	}
 	l.mu.Unlock()
@@ -178,18 +170,3 @@ func (l *Log) addLocked(en entry) {
 }
 
 func (l *Log) at(i int) entry { return l.ring[(l.start+i)%len(l.ring)] }
-
-// Subscribe gives a channel that gets a poke after each append, and a cancel func.
-func (l *Log) Subscribe() (<-chan struct{}, func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	id := l.nextSub
-	l.nextSub++
-	c := make(chan struct{}, 1)
-	l.subs[id] = c
-	return c, func() {
-		l.mu.Lock()
-		delete(l.subs, id)
-		l.mu.Unlock()
-	}
-}

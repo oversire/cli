@@ -70,7 +70,7 @@ func reviewDaemonWith(t *testing.T, c *cli, x *binding.Index) (*sessions.Book, <
 	srv.Web = func() string { return "http://mbp:7690" }
 	deps := review.Deps{Store: review.NewStore(filepath.Join(t.TempDir(), "reviews")), Git: review.NewGit(proc.Local{}),
 		Repos: noRepos{}, Sessions: book, Launcher: &bookLauncher{book: book}, Picker: onePicker{}, Machine: "mbp",
-		Notify: func(ev wire.ReviewEvent) { srv.Notify(false, ev) }}
+		Notify: func(ev wire.ReviewEvent) { srv.NotifyShim(ev) }}
 	if x != nil {
 		deps.Bindings = x
 		srv.Handle(x.Routes()...)

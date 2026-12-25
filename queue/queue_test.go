@@ -88,7 +88,7 @@ func serve(t *testing.T) *daemon {
 	t.Helper()
 	d := &daemon{}
 	book := sessions.NewBook("mbp", filepath.Join(t.TempDir(), "sessions.json"), eventlog.New(10), clock)
-	direct := orders.NewDirect(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), func(any) {}, clock, device)
+	direct := orders.NewDirect(orders.NewRunner(d, d, &journal{}, clock).WithKeys(book).WithEnv(d), clock, device)
 	direct.Log = slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
 	for _, r := range direct.Routes() {
