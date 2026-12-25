@@ -8,7 +8,17 @@ import { toast } from '../../../ui/toast'
 import { outcome } from './book'
 import type { PageId } from './pages'
 
-export type Section = 'repos' | 'ci' | 'projects' | 'linking' | 'agents' | 'aiJobs' | 'sessions' | 'engine'
+export type Section =
+  | 'repos'
+  | 'ci'
+  | 'projects'
+  | 'linking'
+  | 'agents'
+  | 'aiJobs'
+  | 'sessions'
+  | 'engine'
+  | 'notices'
+  | 'snap'
 export type Shown = { value: Record<string, unknown>; hash: string }
 
 async function read(section: Section, signal: AbortSignal): Promise<Shown> {

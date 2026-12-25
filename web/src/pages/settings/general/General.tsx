@@ -13,7 +13,7 @@ import { act, useGet } from '../agents/api'
 import { options } from '../agents/model'
 import { PickRow, PromptRow, SwitchRow } from '../agents/parts'
 import { SettingRow } from '../frame/SettingRow'
-import { SettingsBody, type Section as SettingsSection, useSettings } from '../frame/useSettings'
+import { SettingsBody, useSettings } from '../frame/useSettings'
 import { read, type Workflow, workflowOf, workflowValues } from './model'
 
 const FIRST_PAGES = [
@@ -197,7 +197,7 @@ function Capture() {
 }
 
 function Snap() {
-  const snap = useSettings('snap' as SettingsSection)
+  const snap = useSettings('snap')
   return (
     <Section title="Snap basket">
       <SettingsBody of={snap.book} page="general">

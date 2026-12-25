@@ -150,6 +150,14 @@ export function MachineList() {
 function Machine({ row, group }: { row: MachineRow; group: string }) {
   const sessions = useSettings('sessions')
   const chosen = (sessions.book.data.value?.value.sessions as string | undefined) ?? ''
+  const notices = useSettings('notices')
+  const mutedList = (notices.book.data.value?.value.mutedMachines as string[] | undefined) ?? []
+  // The daemon compares the names with no case.
+  const others = mutedList.filter((m) => m.toLowerCase() !== row.name.toLowerCase())
+  const muted = others.length < mutedList.length
+  const mute = notices.book.data.value
+    ? () => void notices.set({ mutedMachines: muted ? others : [...others, row.name] })
+    : undefined
   return (
     <Line
       title={row.name}
@@ -158,6 +166,7 @@ function Machine({ row, group }: { row: MachineRow; group: string }) {
           {row.here && <Tag>this machine</Tag>}
           {row.home && <Tag>HOME</Tag>}
           {(chosen ? chosen === row.name : row.home) && <Tag>SESSIONS</Tag>}
+          {muted && <Tag>MUTED</Tag>}
         </>
       }
       sub={
@@ -182,14 +191,16 @@ function Machine({ row, group }: { row: MachineRow; group: string }) {
               Update
             </Button>
           )}
-          <MachineMenu row={row} group={group} />
+          <MachineMenu row={row} group={group} muted={muted} mute={mute} />
         </>
       )}
     </Line>
   )
 }
 
-function MachineMenu({ row, group }: { row: MachineRow; group: string }) {
+type MenuProps = { row: MachineRow; group: string; muted: boolean; mute: (() => void) | undefined }
+
+function MachineMenu({ row, group, muted, mute }: MenuProps) {
   const home = canHome(session.value)
   const makeHome = async () => {
     const yes = await ask({
@@ -223,6 +234,12 @@ function MachineMenu({ row, group }: { row: MachineRow; group: string }) {
       items={[
         { label: 'Update the daemon', icon: 'down', disabled: !row.online, run: () => void update(row) },
         ...(row.here ? [log] : []),
+        {
+          label: muted ? 'Send notices again' : 'Mute notices',
+          icon: 'bell',
+          disabled: !mute,
+          run: () => mute?.(),
+        },
         { label: 'Make home', icon: 'home', disabled: !home || row.home, run: () => void makeHome() },
         'separator',
         {

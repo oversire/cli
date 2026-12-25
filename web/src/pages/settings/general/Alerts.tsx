@@ -10,7 +10,7 @@ import { Tag } from '../../../ui/Tag'
 import { act, runAction } from '../agents/api'
 import { Item, List, PickRow, SwitchRow } from '../agents/parts'
 import { SettingRow } from '../frame/SettingRow'
-import { SettingsBody, type Section as SettingsSection, useSettings } from '../frame/useSettings'
+import { SettingsBody, useSettings } from '../frame/useSettings'
 import { ChipSet } from './Chipset'
 import { CloudAlerts } from './CloudAlerts'
 import { type Pick, pickOf, pickValues, read, type Top } from './model'
@@ -73,7 +73,7 @@ function Allow() {
 }
 
 function Notices() {
-  const book = useSettings('notices' as SettingsSection)
+  const book = useSettings('notices')
   const test = () => void act('Sent a test notice', () => send('POST', '/v1/notices/test', {}))
   return (
     <SettingsBody of={book.book} page="alerts">
