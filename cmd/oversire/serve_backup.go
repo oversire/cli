@@ -24,7 +24,7 @@ func (c *cli) openBackup(data, machine string, db *corestore.DB, book func() set
 		Machine: machine, Version: version,
 		Folder:   func() string { return book().Backup.Folder },
 		KeepDays: func() int { return book().Backup.KeepDays },
-		Counts:   tracker.CountFile, Schema: c.programSchema, Now: time.Now,
+		Read:     tracker.ReadCopy, Schema: c.programSchema, Now: time.Now,
 	})
 }
 
@@ -100,7 +100,11 @@ func backupActions(b *backup.Backup) []action.Spec {
 }
 
 func backupText(r backup.Report) string {
-	return fmt.Sprintf("%s, %d items, %d files, %d MB.", r.Name, r.Counts["items"], r.Files, (r.Bytes+1<<20-1)>>20)
+	text := fmt.Sprintf("%s, %d items, %d files, %d MB.", r.Name, r.Counts["items"], r.Files, (r.Bytes+1<<20-1)>>20)
+	if r.Lost > 0 {
+		text += fmt.Sprintf(" Files with no bytes: %d.", r.Lost)
+	}
+	return text
 }
 
 // fromDaemon lets only another daemon of the group call h.

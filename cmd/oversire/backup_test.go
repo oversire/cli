@@ -93,7 +93,7 @@ func TestBackupCommand(t *testing.T) {
 	if !strings.Contains(out.String(), filepath.Join(data, "core.db.before-")) {
 		t.Errorf("output %q", out.String())
 	}
-	after, err := tracker.CountFile(t.Context(), filepath.Join(data, "core.db"))
+	after, _, err := tracker.ReadCopy(t.Context(), filepath.Join(data, "core.db"))
 	if err != nil || after["items"] != 1 {
 		t.Errorf("%v %v", after, err)
 	}

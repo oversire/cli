@@ -70,7 +70,7 @@ func failure(err error) error {
 		return err
 	case errors.Is(err, tracker.ErrNotFound):
 		kind = provider.ErrNotFound
-	case errors.Is(err, tracker.ErrStale):
+	case errors.Is(err, tracker.ErrStale), errors.Is(err, tracker.ErrFrozen): // a conflict
 		kind = provider.ErrStale
 	default:
 		kind = provider.ErrVendor

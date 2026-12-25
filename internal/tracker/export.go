@@ -138,6 +138,16 @@ func (s *Store) Import(ctx context.Context, r io.Reader) (Counts, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tracker: import: %w", err)
 	}
+	if len(rows["items"]) == 0 {
+		has, err := s.HasItems(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if has {
+			return nil, fmt.Errorf("tracker: import: %w: the old home has no tickets, and this machine has some. This "+
+				"machine can hold the only copy, for example after a restore. Nothing changed", ErrState)
+		}
+	}
 	got := Counts{}
 	err = s.db.DB.Tx(ctx, func(tx *store.Tx) error {
 		if err := removeAccount(tx); err != nil {
@@ -272,21 +282,33 @@ func (s *Store) OpenBytes(sha string) (io.ReadCloser, error) {
 	return f, err
 }
 
-// CountFile counts the projects, items, comments, relations, epics and files of the database at path. A backup
-// compares a copy with these counts.
-func CountFile(ctx context.Context, path string) (map[string]int, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1")
+// ReadCopy counts the projects, items, comments, relations, epics and files of the database at path, and gives the
+// hashes of the files. A backup compares a copy with these.
+func ReadCopy(ctx context.Context, path string) (map[string]int, []string, error) {
+	db, err := sql.Open("sqlite", store.URI(path)+"?mode=ro&immutable=1")
 	if err != nil {
-		return nil, fmt.Errorf("tracker: count: %w", err)
+		return nil, nil, fmt.Errorf("tracker: copy: %w", err)
 	}
 	defer db.Close()
-	out := map[string]int{}
+	counts := map[string]int{}
 	for _, t := range []string{"projects", "items", "comments", "relations", "epics", "files"} {
 		var n int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+t).Scan(&n); err != nil {
-			return nil, fmt.Errorf("tracker: count %s: %w", t, err)
+			return nil, nil, fmt.Errorf("tracker: count %s: %w", t, err)
 		}
-		out[t] = n
+		counts[t] = n
 	}
-	return out, nil
+	var hashes []string
+	err = each(ctx, db, func(rows *sql.Rows) error {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			return err
+		}
+		hashes = append(hashes, sha)
+		return nil
+	}, "SELECT DISTINCT sha256 FROM files")
+	if err != nil {
+		return nil, nil, fmt.Errorf("tracker: copy: files: %w", err)
+	}
+	return counts, hashes, nil
 }

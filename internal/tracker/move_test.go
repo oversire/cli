@@ -65,6 +65,15 @@ func TestExportImport(t *testing.T) {
 		same(t, name+": items", titles(items), []string{"stale"})
 	}
 
+	empty := newFixture(t)
+	none, _, _ := empty.export()
+	if _, err := f.s.Import(f.ctx(), strings.NewReader(none)); !errors.Is(err, tracker.ErrState) {
+		t.Errorf("an export with no item: %v", err)
+	}
+	kept, err := f.s.Items(f.ctx(), tracker.ItemFilter{})
+	f.ok(err)
+	same(t, "items after an export with no item", titles(kept), []string{"stale"})
+
 	before := len(f.rows(""))
 	got, err := f.s.Import(f.ctx(), strings.NewReader(raw))
 	f.ok(err)

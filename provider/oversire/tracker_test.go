@@ -6,13 +6,17 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -143,6 +147,24 @@ func TestWrites(t *testing.T) {
 		if listed() != c.want {
 			t.Fatalf("%s: listed = %t", c.name, !c.want)
 		}
+	}
+}
+
+// A write while the home moves is a conflict with its own text.
+func TestFrozenWrite(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	log, err := event.New(t.Context(), db)
+	must(t, err)
+	s := tracker.New(db, log, t.TempDir(), time.Now)
+	must(t, db.Migrate(t.Context(), "tracker", s.Module().Schema))
+	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account}, provider.Env{})
+	must(t, err)
+	must(t, s.Freeze(t.Context(), time.Minute))
+	_, err = p.(provider.ProjectMaker).CreateProject(t.Context(), provider.ProjectDraft{Key: "ABC", Name: "a"})
+	if !errors.Is(err, provider.ErrStale) || err.Error() != tracker.ErrFrozen.Error() {
+		t.Fatalf("got %v", err)
 	}
 }
 

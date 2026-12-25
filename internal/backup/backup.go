@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -66,8 +67,8 @@ type Options struct {
 	Machine, Version string
 	Folder           func() string // "": no backup
 	KeepDays         func() int
-	// Counts gives the count of the rows of a copy by table.
-	Counts func(ctx context.Context, path string) (map[string]int, error)
+	// Read gives the count of the rows of a copy by table, and the hashes of the files that it names.
+	Read func(ctx context.Context, path string) (counts map[string]int, hashes []string, err error)
 	// Schema gives the count of the schema steps of each owner that this program knows.
 	Schema func(ctx context.Context) (map[string]int, error)
 	Now    func() time.Time
@@ -90,6 +91,7 @@ type Report struct {
 	Counts  map[string]int `json:"counts,omitempty"`
 	Files   int            `json:"files"`
 	Bytes   int64          `json:"bytes"`
+	Lost    int            `json:"lost,omitempty"`    // files of the database with no bytes in the copy
 	Problem string         `json:"problem,omitempty"` // why the manifest does not read
 	Aside   string         `json:"aside,omitempty"`   // where Restore put the database from before
 }
@@ -113,6 +115,7 @@ type state struct {
 	Hashed   time.Time `json:"hashed,omitzero"` // the last time that each hash was computed again
 	Fault    string    `json:"fault,omitempty"`
 	SameDisk bool      `json:"sameDisk,omitempty"`
+	Lost     int       `json:"lost,omitempty"` // of the last good copy
 }
 
 // Status is the state of the backup of the present folder.
@@ -122,6 +125,7 @@ type Status struct {
 	LastGood time.Time
 	Fault    string
 	SameDisk bool // the folder is on the disk of the data
+	Lost     int  // files of the last good copy with no bytes
 }
 
 // Problem gives what a person must do, or "". items tells if the tickets have an item.
@@ -134,6 +138,8 @@ func (s Status) Problem(now time.Time, items bool) string {
 		return "The backup failed: " + s.Fault
 	case !s.LastGood.IsZero() && now.Sub(s.LastGood) > stale:
 		return "The last good backup is more than 48 hours old."
+	case s.Lost > 0:
+		return fmt.Sprintf("Files of the tickets with no bytes: %d. The backup does not have them.", s.Lost)
 	case s.SameDisk:
 		return "The backup folder is on the disk of the data. Set a folder on another disk."
 	}
@@ -143,7 +149,7 @@ func (s Status) Problem(now time.Time, items bool) string {
 // Status reads the result of the last run. It does not touch the folder.
 func (b *Backup) Status() Status {
 	s := b.load(b.o.Folder())
-	return Status{Folder: s.Folder, LastName: s.Name, LastGood: s.Good, Fault: s.Fault, SameDisk: s.SameDisk}
+	return Status{Folder: s.Folder, LastName: s.Name, LastGood: s.Good, Fault: s.Fault, SameDisk: s.SameDisk, Lost: s.Lost}
 }
 
 // Daily makes a copy when the last good copy is older than a day, or when the last run failed. Without a folder it
@@ -169,7 +175,7 @@ func (b *Backup) Run(ctx context.Context) (Report, error) {
 	if err != nil {
 		return r, b.failed(ctx, s, r.Name, err)
 	}
-	s.Name, s.Good, s.Fault = r.Name, r.At, ""
+	s.Name, s.Good, s.Fault, s.Lost = r.Name, r.At, "", r.Lost
 	if err := b.save(s); err != nil {
 		return r, err
 	}
@@ -231,15 +237,15 @@ func (b *Backup) copy(ctx context.Context, s *state) (r Report, err error) {
 		return r, err
 	}
 	s.SameDisk = sameDisk(s.Folder, filepath.Dir(b.o.State))
-	files, err := b.source()
+	info, err := os.Stat(filepath.Join(filepath.Dir(b.o.State), dbName))
 	if err != nil {
-		return r, err
+		return r, fmt.Errorf("backup: the database: %w", err)
 	}
-	if err := b.space(s.Folder, files); err != nil {
+	if err := room(s.Folder, info.Size()); err != nil {
 		return r, err
 	}
 	at := b.o.Now().UTC()
-	r = Report{Name: freeName(s.Folder, at), At: at, Version: b.o.Version, Machine: b.o.Machine, Files: len(files)}
+	r = Report{Name: freeName(s.Folder, at), At: at, Version: b.o.Version, Machine: b.o.Machine}
 	tmp := filepath.Join(s.Folder, r.Name+tmpSuffix)
 	// Mkdir and not MkdirAll: a folder of a disk that went away is not made on the system disk.
 	if err := errors.Join(os.RemoveAll(tmp), os.Mkdir(tmp, 0o700)); err != nil {
@@ -250,11 +256,11 @@ func (b *Backup) copy(ctx context.Context, s *state) (r Report, err error) {
 			err = errors.Join(err, os.RemoveAll(tmp))
 		}
 	}()
-	m, err := b.fill(ctx, s.Folder, tmp, r, files)
+	m, err := b.fill(ctx, s.Folder, tmp, r)
 	if err != nil {
 		return r, err
 	}
-	if err := b.inspect(ctx, s, tmp, m); err != nil {
+	if err := b.inspect(ctx, s, tmp, m, b.o.Files); err != nil {
 		return m.Report, fmt.Errorf("backup: the check of the new copy failed: %w", err)
 	}
 	if err := os.Rename(tmp, filepath.Join(s.Folder, r.Name)); err != nil {
@@ -263,9 +269,10 @@ func (b *Backup) copy(ctx context.Context, s *state) (r Report, err error) {
 	return m.Report, nil
 }
 
-// fill writes the database, the new files and the manifest of the copy r into dir.
-func (b *Backup) fill(ctx context.Context, folder, dir string, r Report, files []stored) (manifest, error) {
-	m := manifest{Report: r, Stored: files}
+// fill writes the database, the new files and the manifest of the copy r into dir. It lists the files after the copy
+// of the database: the bytes of a file are there before its row.
+func (b *Backup) fill(ctx context.Context, folder, dir string, r Report) (manifest, error) {
+	m := manifest{Report: r}
 	path := filepath.Join(dir, dbName)
 	if err := b.o.DB.Backup(ctx, path); err != nil {
 		return m, err
@@ -278,23 +285,48 @@ func (b *Backup) fill(ctx context.Context, folder, dir string, r Report, files [
 		return m, err
 	}
 	m.Bytes = info.Size()
-	for _, f := range files {
-		m.Bytes += f.Size
-		if err := copyBytes(filepath.Join(folder, filesDir), b.o.Files, f); err != nil {
-			return m, err
-		}
-	}
-	if m.Counts, err = b.o.Counts(ctx, path); err != nil {
+	var hashes []string
+	if m.Counts, hashes, err = b.o.Read(ctx, path); err != nil {
 		return m, err
 	}
+	to := filepath.Join(folder, filesDir)
+	files, err := b.listed(to, hashes)
+	if err != nil {
+		return m, err
+	}
+	var need int64
+	for _, f := range files {
+		if _, err := os.Stat(bytesPath(to, f.SHA)); err != nil {
+			need += f.Size
+		}
+	}
+	if err := room(folder, need); err != nil {
+		return m, err
+	}
+	for _, f := range files {
+		if err := copyBytes(to, b.o.Files, f); err != nil {
+			if sum, bad := sumOf(bytesPath(b.o.Files, f.SHA)); bad == nil && sum == f.SHA {
+				return m, err // the source is good, so the fault is at the folder
+			}
+			info, gone := os.Stat(bytesPath(to, f.SHA))
+			if gone != nil {
+				continue // there are no bytes for this hash
+			}
+			f.Size = info.Size() // the bytes of an older copy
+		}
+		m.Stored = append(m.Stored, f)
+		m.Bytes += f.Size
+	}
+	m.Files, m.Lost = len(m.Stored), len(without(hashes, m.Stored))
 	if m.Schema, err = Schema(ctx, path); err != nil {
 		return m, err
 	}
 	return m, writeJSON(filepath.Join(dir, manifestName), m)
 }
 
-// source gives the files of the tickets, sorted by hash.
-func (b *Backup) source() ([]stored, error) {
+// listed gives the files of the tickets, sorted by hash. A file of the database that the data folder lost stays
+// listed while the backup folder has its bytes, so they are not removed with the old copies.
+func (b *Backup) listed(folder string, hashes []string) ([]stored, error) {
 	var out []stored
 	err := walkFiles(b.o.Files, func(_ string, sha string, size int64) error {
 		out = append(out, stored{SHA: sha, Size: size})
@@ -303,7 +335,22 @@ func (b *Backup) source() ([]stored, error) {
 	if err != nil {
 		return nil, fmt.Errorf("backup: read the files of the tickets: %w", err)
 	}
+	for _, sha := range without(hashes, out) {
+		if info, err := os.Stat(bytesPath(folder, sha)); err == nil {
+			out = append(out, stored{SHA: sha, Size: info.Size()})
+		}
+	}
+	slices.SortFunc(out, func(a, b stored) int { return strings.Compare(a.SHA, b.SHA) })
 	return out, nil
+}
+
+// without gives the hashes that are not in files.
+func without(hashes []string, files []stored) []string {
+	have := map[string]bool{}
+	for _, f := range files {
+		have[f.SHA] = true
+	}
+	return slices.DeleteFunc(slices.Clone(hashes), func(sha string) bool { return have[sha] })
 }
 
 // walkFiles calls fn for each file <2 hex>/<sha256> below dir. A dir that is not there has no file.
@@ -325,18 +372,9 @@ func walkFiles(dir string, fn func(path, sha string, size int64) error) error {
 	return err
 }
 
-// space tells if the disk of folder can take the database and the files that it does not have.
-func (b *Backup) space(folder string, files []stored) error {
-	info, err := os.Stat(filepath.Join(filepath.Dir(b.o.State), dbName))
-	if err != nil {
-		return fmt.Errorf("backup: the database: %w", err)
-	}
-	need := uint64(info.Size()) + spare
-	for _, f := range files {
-		if _, err := os.Stat(bytesPath(filepath.Join(folder, filesDir), f.SHA)); err != nil {
-			need += uint64(f.Size)
-		}
-	}
+// room tells if the disk of folder can take size bytes more and keep the spare space.
+func room(folder string, size int64) error {
+	need := uint64(size) + spare
 	free, err := store.Free(folder)
 	if err != nil {
 		return err
@@ -360,26 +398,23 @@ func copyBytes(to, from string, f stored) error {
 			return fmt.Errorf("backup: the folder is not writable: %w", err)
 		}
 	}
-	sum, err := copyFile(target, bytesPath(from, f.SHA))
-	if err != nil {
+	if err := copyFile(target, bytesPath(from, f.SHA), f.SHA); err != nil {
 		return fmt.Errorf("backup: copy the file %s: %w", f.SHA, err)
-	}
-	if sum != f.SHA {
-		return errors.Join(fmt.Errorf("backup: the file %s is damaged at its source", f.SHA), os.Remove(target))
 	}
 	return nil
 }
 
-// copyFile writes the bytes of from to a temporary file, syncs it and renames it to to. It gives the hash.
-func copyFile(to, from string) (sum string, err error) {
+// copyFile writes the bytes of from to a temporary file, syncs it and renames it to to. With a hash, bytes of
+// another hash do not replace to.
+func copyFile(to, from, hash string) (err error) {
 	in, err := os.Open(from)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer in.Close()
 	out, err := os.OpenFile(to+tmpSuffix, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() {
 		if err != nil {
@@ -389,9 +424,12 @@ func copyFile(to, from string) (sum string, err error) {
 	h := sha256.New()
 	_, err = io.Copy(io.MultiWriter(out, h), in)
 	if err := errors.Join(err, out.Sync(), out.Close()); err != nil {
-		return "", err
+		return err
 	}
-	return hex.EncodeToString(h.Sum(nil)), os.Rename(to+tmpSuffix, to)
+	if hash != "" && hex.EncodeToString(h.Sum(nil)) != hash {
+		return errors.New("the bytes are damaged at their source")
+	}
+	return os.Rename(to+tmpSuffix, to)
 }
 
 func syncFile(path string) error {
@@ -471,7 +509,7 @@ func (b *Backup) Check(ctx context.Context, name string) (Report, error) {
 	if err != nil {
 		return m.Report, err
 	}
-	if err := b.inspect(ctx, &s, filepath.Join(s.Folder, m.Name), m); err != nil {
+	if err := b.inspect(ctx, &s, filepath.Join(s.Folder, m.Name), m, b.o.Files); err != nil {
 		return m.Report, b.failed(ctx, s, m.Name, fmt.Errorf("backup: the check of the copy %s failed: %w", m.Name, err))
 	}
 	return m.Report, b.save(s)
@@ -512,18 +550,31 @@ func readManifest(folder, name string) (manifest, error) {
 }
 
 // inspect compares the copy in dir with its manifest. A week after the last time it computes each hash again. A
-// damaged file goes away, so the next run copies it again.
-func (b *Backup) inspect(ctx context.Context, s *state, dir string, m manifest) error {
+// damaged file goes away, so the next run copies it again. With a source, the copy must have each file of the
+// database that the source has.
+func (b *Backup) inspect(ctx context.Context, s *state, dir string, m manifest, source string) error {
 	path := filepath.Join(dir, dbName)
 	if err := integrity(ctx, path); err != nil {
 		return fmt.Errorf("the database is damaged: %w", err)
 	}
-	counts, err := b.o.Counts(ctx, path)
+	counts, hashes, err := b.o.Read(ctx, path)
 	if err != nil {
 		return fmt.Errorf("the database does not read: %w", err)
 	}
 	if !maps.Equal(counts, m.Counts) {
 		return fmt.Errorf("the counts differ: the database has %v and the manifest has %v", counts, m.Counts)
+	}
+	lost := without(hashes, m.Stored)
+	if len(lost) != m.Lost {
+		return fmt.Errorf("the database has %d files that the copy lacks, and the manifest has %d", len(lost), m.Lost)
+	}
+	for _, sha := range lost {
+		if source == "" {
+			break
+		}
+		if sum, err := sumOf(bytesPath(source, sha)); err == nil && sum == sha {
+			return fmt.Errorf("the copy lacks the file %s", sha)
+		}
 	}
 	full := b.o.Now().Sub(s.Hashed) >= weekly
 	if err := checkFiles(filepath.Join(filepath.Dir(dir), filesDir), m.Stored, full); err != nil {
@@ -571,7 +622,7 @@ func sumOf(path string) (string, error) {
 
 // readOnly opens a copy and makes no file next to it.
 func readOnly(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1")
+	return sql.Open("sqlite", store.URI(path)+"?mode=ro&immutable=1")
 }
 
 func integrity(ctx context.Context, path string) error {

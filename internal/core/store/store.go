@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,19 +44,25 @@ type DB struct {
 
 type watch struct{ fn func() }
 
+// URI gives path as a file URI of SQLite. The driver reads a "?" as the start of the options, and SQLite reads a
+// "#" and a "%" as syntax.
+func URI(path string) string {
+	return "file:" + strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
+}
+
 // Open opens or makes the file at path.
 func Open(ctx context.Context, path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
 	// One writer connection puts the writers in a row. synchronous stays at full.
-	write, err := sql.Open("sqlite", "file:"+path+busy+"&_pragma=journal_mode(WAL)&_txlock=immediate")
+	write, err := sql.Open("sqlite", URI(path)+busy+"&_pragma=journal_mode(WAL)&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
 	write.SetMaxOpenConns(1)
 	// mmap: the connections share the pages of the file, and a read copies no page into its own cache.
-	read, err := sql.Open("sqlite", "file:"+path+busy+"&_pragma=query_only(1)&_pragma=mmap_size(1073741824)")
+	read, err := sql.Open("sqlite", URI(path)+busy+"&_pragma=query_only(1)&_pragma=mmap_size(1073741824)")
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("store: open %s: %w", path, err), write.Close())
 	}
@@ -276,7 +283,7 @@ func (db *DB) Backup(ctx context.Context, path string) error {
 		return fmt.Errorf("store: backup to %s: %w", path, err)
 	}
 	// The read pool is query_only, and the writer must stay free.
-	conn, err := sql.Open("sqlite", "file:"+db.path+busy)
+	conn, err := sql.Open("sqlite", URI(db.path)+busy)
 	if err != nil {
 		return fmt.Errorf("store: backup to %s: %w", path, err)
 	}
