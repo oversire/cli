@@ -14,10 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, hosted: macos-latest, runner: '["self-hosted","macOS","ARM64"]' }
-          - { os: linux, hosted: ubuntu-latest, runner: '"ubuntu-latest"' }
-          - { os: windows, hosted: windows-latest, runner: '"windows-latest"' }
-    name: test (${{ matrix.os }})
+          - { os: macos, hosted: macos-latest, runner: '["self-hosted","macOS","ARM64"]', shard: 0, shards: 1 }
+          - { os: linux, hosted: ubuntu-latest, runner: '"ubuntu-latest"', shard: 0, shards: 1 }
+          # Windows is slow: three jobs share the packages.
+          - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 0, shards: 3 }
+          - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 1, shards: 3 }
+          - { os: windows, hosted: windows-latest, runner: '"windows-latest"', shard: 2, shards: 3 }
+    name: test (${{ matrix.os }}${{ matrix.shards > 1 && format(' {0}', matrix.shard) || '' }})
     # A pull request from a fork runs on a GitHub runner, never on our machines.
     runs-on: ${{ github.event.pull_request.head.repo.fork && matrix.hosted || fromJSON(matrix.runner) }}
     timeout-minutes: 15
@@ -27,8 +30,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go version
-      - run: go vet ./...
-      - run: go test ./...
+      - name: list the packages
+        shell: bash
+        run: echo "PACKAGES=$(go list ./... | awk 'NR % ${{ matrix.shards }} == ${{ matrix.shard }}' | tr -d '\r' | tr '\n' ' ')" >> "$GITHUB_ENV"
+      - shell: bash
+        run: go vet $PACKAGES
+      - shell: bash
+        run: go test -timeout 6m $PACKAGES
 
   web:
     runs-on: ubuntu-latest
