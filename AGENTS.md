@@ -20,6 +20,8 @@ Each operation that a user or an agent does must have an `oversire` command. The
 
 ### Add a command
 
+This section holds only for the old tree in `cmd/oversire`. A new area in `internal/cli` has no `init()`.
+
 Each family of commands has its own file in `cmd/oversire/`. A new family changes no shared file.
 
 1. Make `<family>.go`. Add a usage const and a `func init()` that calls `addFamily(family{name, order, usage, run})`. `run` is a method of `*cli`, for example `(*cli).session`. `main.go` finds it by `name`. Take a free `order` (see the comment of `family` in `main.go`). `usageText()` joins the usage of the families by `order`.
@@ -33,6 +35,8 @@ Test a command with `testCLI`, `appDaemon` and `fakeApp`. See `epic_test.go` and
 
 
 ## Types, methods, functions
+
+The sections from here to the end hold for `internal/`. The old tree keeps its form until its module replaces it.
 
 - If several functions share the same first argument of type `T` / `*T`, they belong on `T` as methods.
 - If the shared first argument is an interface (e.g. `Connection`), do not force a method. Put shared behavior on the embedded base struct (e.g. `BaseConn`), or keep the function package-level.
@@ -138,10 +142,58 @@ return fmt.Errorf("save user %s: %w", id, err)
 - Prefer fakes injected via constructors over monkey-patching or package-level setters.
 - Assert behavior, not log text, unless the log line is the API.
 - External test package (`package foo_test`) only when testing the public API as a client.
-- Test only the packages that you changed: `scripts/test.changed.sh`. Add `--deps` when you change an exported name or the behavior of a package that other packages use. Add `-- -race -count=3` when you change a test that waits or a package that starts goroutines.
+- Test only the packages that you changed: `oversire verify -- go test ./<pkg>/`. Also test the packages that use a changed exported name or behavior. Add `-race -count=3` for a package that starts goroutines.
 - Do not run `go test ./...` for one change. CI runs all packages.
-- Race-detect the packages that you changed and that start goroutines: `scripts/test.changed.sh -- -race`.
-- When `oversire` is on `PATH`, run each test and build command through its Verify broker: `oversire verify -- scripts/test.changed.sh`, `oversire verify -- go build ./...`.
-- A test waits with `waittest.Until` or `waittest.UntilWake` (`internal/waittest`). A timeout or a wall-time bound uses `waittest.D`. A test never sets a fixed deadline of its own. The base deadline is 30 s. A race build doubles it, and `TREBI_TEST_SCALE` scales it.
-- A test never touches the real `~/.trebi`, the real user home, or a real vendor program. Each package whose tests reach `internal/home` has `func TestMain(m *testing.M) { hometest.Main(m) }`. It sets a temporary `HOME` and `TREBI_HOME`, puts failing stubs of the vendor programs first on `PATH`, and fails the run when `home.Base()` is the real Trebi home. The `live` and `live_tui` tags turn this off.
+- When `oversire` is on `PATH`, run each test and build command through its Verify broker, for example `oversire verify -- go build ./...`.
+- A test waits for a condition with a limit of 30 s. It has no fixed sleep.
+- A test with no file and no network uses `testing/synctest`.
+- A test uses `t.TempDir()`. A test daemon gets its own `OVERSIRE_DAEMON_HOME`, `HOME` and `USERPROFILE`.
+- A test never touches `~/.config/oversire`, `~/.local/share/oversire`, the real user home, or a real vendor program.
 
+## Import order
+
+`internal/imports_test.go` holds these rules:
+
+- A file in `internal/` imports from this module only `internal/`.
+- In `core`, the order is `obs`, `store`, `event`, `app`. A package imports only the packages before it. `core` imports no module.
+- `core/config`, `core/secret`, `core/proc`, `core/shellcmd` and `core/gitremote` import only `core/obs` and each other. `store`, `event` and `app` do not import them.
+- The order of the modules is `settings`, `fleet`, `vendors`, `agent`, `session`, `ai`, `tracker`, `code`, `checks`, `usage`, `artifact`, `flow`, `notify`. A module imports only `core` and the modules before it.
+- `adapter`, `server` and `cli` import `core` and modules, and not each other.
+- From outside `internal/`, only `cmd/oversire` imports `internal/adapter/...`.
+- A new folder needs its name in the list of the test.
+
+## Lint
+
+Run `oversire verify -- golangci-lint run ./internal/...`. The config is `.golangci.yaml`, and `mise.toml` pins the version. CI runs the job `lint`. Each `//nolint` names its linter and gives a reason.
+
+## Backend design patterns
+
+### API
+
+`internal/server` is a thin layer: decode, check, call a service, write JSON. The business rules are in the service.
+
+- One file for each route area: `routes_<area>.go`. The top of the file has the route table of the area: the method and pattern, the access level and the handler. `server.go` composes the tables. Add a route to the file of its area. Do not add a file for each handler.
+- Use the patterns of `net/http` (`"POST /v1/questions/{id}/answer"`) and `r.PathValue("id")`. No router library.
+- Use plural nouns. An action that is not create, read, change or delete is `POST /v1/{resource}/{id}/{verb}`. Nest a sub-resource one level only.
+- A `GET` route changes nothing and gives no secret value.
+- A handler reads a body with a size limit and refuses an unknown field.
+- One helper writes each reply. Do not write a bare string body.
+- The error answer is `{"error": "<text>"}`, because old clients read it. A stable `code` can come next to it.
+- The error table of the server gives the status. A handler does not select a status for a service error.
+
+| Error | Status |
+|---|---|
+| The thing does not exist | 404 |
+| The state does not permit the call | 409 |
+| The input is not valid | 400 |
+| A part of the machine is missing, or the daemon is busy | 503 |
+| Each other error | 500 |
+
+- Keep a handler short. Put the parse of a request in a small function in the same file.
+- A check for all routes is middleware around the mux: the guard against web pages, the access log, the reply headers.
+- Each route states its access level: `Public`, `Member`, `LoopbackOnly` or `HostOnly`. A handler does not check a credential. A rule for one kind of caller is a wrapper of the handler, for example `HumanOnly`.
+- A write that can lose the change of a different writer takes the revision that the caller read. An old revision is 409.
+- A list route pages with `?after=&limit=`. A bad value is 400, not a read from the start.
+- `cmd/oversire` makes each service one time and gives it to the server. A handler does not make a service for a request.
+- Times are RFC 3339 in UTC. Keys are camelCase. A duration key ends with its unit, for example `waitedSec`. The server calculates derived values. A client does not calculate them again.
+- Each route has a command, or it is internal (see "CLI parity").
