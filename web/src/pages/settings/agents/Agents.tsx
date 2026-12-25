@@ -142,14 +142,19 @@ function Programs({ clis }: { clis: Resource<CLI[]> }) {
   )
 }
 
-type Editing = { opened?: AgentDef; draft: AgentDraft; round: number }
+type Editing = { opened?: AgentDef; draft: AgentDraft; round: number; note?: string }
 
 function Named({ agents, clis }: { agents: Resource<AgentViews>; clis: CLI[] }) {
   const accounts = useGet<AgentAccountsPage>('/v1/agent-accounts')
   const prices = useGet<PricesPage>('/v1/prices')
   const [editing, setEditing] = useState<Editing>()
-  const open = (draft: AgentDraft, opened?: AgentDef) =>
-    setEditing((e) => ({ draft, round: (e?.round ?? 0) + 1, ...(opened && { opened }) }))
+  const open = (draft: AgentDraft, opened?: AgentDef, note?: string) =>
+    setEditing((e) => ({
+      draft,
+      round: (e?.round ?? 0) + 1,
+      ...(opened && { opened }),
+      ...(note && { note }),
+    }))
   const off = !canWrite.value
   const price = (name: string) => {
     const p = prices.data.value?.agents.find((a) => a.agent === name)
@@ -241,10 +246,10 @@ type EditorProps = Editing & {
   accounts: AgentAccountsPage | undefined
   agents: Resource<AgentViews>
   onClose(): void
-  onOpen(draft: AgentDraft, opened?: AgentDef): void
+  onOpen(draft: AgentDraft, opened?: AgentDef, note?: string): void
 }
 
-function AgentEditor({ opened, draft, clis, accounts, agents, onClose, onOpen }: EditorProps) {
+function AgentEditor({ opened, draft, note, clis, accounts, agents, onClose, onOpen }: EditorProps) {
   const [d, setDraft] = useState(draft)
   const [error, setError] = useState<string>()
   const [secretKey, setSecretKey] = useState<string>()
@@ -291,8 +296,10 @@ function AgentEditor({ opened, draft, clis, accounts, agents, onClose, onOpen }:
     // A new secret row has no value yet: the form stays open for it.
     const saved = agents.data.peek()?.agents.find((a) => a.def.name === body.name)?.def
     const known = ofAgent(secrets.data.peek()?.secrets ?? [], body.name)
-    const missing = secretKeys(saved).some((key) => !known.some((s) => s.key === key))
-    if (saved && missing) onOpen(agentDraft(saved), saved)
+    const before = secretKeys(opened)
+    const missing = secretKeys(saved).some((k) => !before.includes(k) && !known.some((s) => s.key === k))
+    // The toast is under the dialog, so the form tells that the save worked.
+    if (saved && missing) onOpen(agentDraft(saved), saved, 'Saved. Now set the value of each new secret.')
     else onClose()
   }
 
@@ -424,6 +431,11 @@ function AgentEditor({ opened, draft, clis, accounts, agents, onClose, onOpen }:
             </p>
           )}
           <FormError text={error} />
+          {note && !error && (
+            <p class="s" role="status">
+              {note}
+            </p>
+          )}
           <div class="f end">
             {opened && (
               <>

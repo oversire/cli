@@ -52,6 +52,7 @@ export function AccountEditor({ id, draft, page, onClose }: Props) {
   const opened: AgentAccountDef | undefined = view?.def
   const [d, setDraft] = useState(draft)
   const [error, setError] = useState<string>()
+  const [note, setNote] = useState<string>()
   const [secretKey, setSecretKey] = useState<string>()
   const clis = useAction<{ harness: string; name: string }[]>('ai.clis')
   const machines = useMachines()
@@ -94,10 +95,16 @@ export function AccountEditor({ id, draft, page, onClose }: Props) {
     if (failed) return setError(failed)
     // A new secret has no value yet: the form stays open for it.
     const saved = page.data.peek()?.defined?.find((a) => a.def.id === body.id)
-    if (saved && secretKeys(saved.def).some((k) => !saved.secrets.some((s) => s.key === k))) {
+    const before = secretKeys(opened)
+    const missing = secretKeys(saved?.def).some(
+      (k) => !before.includes(k) && !saved?.secrets.some((s) => s.key === k),
+    )
+    if (saved && missing) {
       setView(saved)
       setDraft(accountDraft(saved.def))
       setError(undefined)
+      // The toast is under the dialog, so the form tells that the save worked.
+      setNote('Saved. Now set the secret.')
     } else onClose()
   }
 
@@ -222,6 +229,11 @@ export function AccountEditor({ id, draft, page, onClose }: Props) {
           />
           {view && <Preview view={view} />}
           <FormError text={error} />
+          {note && !error && (
+            <p class="s" role="status">
+              {note}
+            </p>
+          )}
           <div class="f end">
             {opened && (
               <>
