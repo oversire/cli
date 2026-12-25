@@ -39,6 +39,30 @@
   flex-direction: column;
   gap: 12px;
 }
+.intake-review {
+  max-width: 1100px;
+}
+.intake-findings {
+  padding-left: 18px;
+}
+.intake-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.intake-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.intake-changes p {
+  padding-left: 26px;
+}
+.intake-reply {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
 .intake-pick {
   max-height: 50vh;
   overflow-y: auto;
@@ -49,7 +73,8 @@
 }
 
 @media (max-width: 760px) {
-  .intake-cols {
+  .intake-cols,
+  .intake-sides {
     grid-template-columns: minmax(0, 1fr);
   }
   /* A phone shows the list first, then one item. */
