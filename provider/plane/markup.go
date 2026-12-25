@@ -1,6 +1,7 @@
 package plane
 
 import (
+	"bytes"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,12 +12,16 @@ import (
 
 // This is a port of PlaneMarkup.swift. The app and the daemon write the same docs, so the output is byte-equal.
 
-// Markdown is markdown for cmd/plane-move, and goes away with that tool.
-func Markdown(html string, name func(id string) string) string { return markdown(html, name) }
+// Markdown is markdown for cmd/plane-move, and goes away with that tool. Its text does not go back to Plane, so it
+// keeps each line that Plane shows: a break is a hard break, and a paragraph of a list item stays a paragraph.
+func Markdown(html string, name func(id string) string) string {
+	return (&writer{move: true}).read(html, name)
+}
 
 // markdown turns the editor HTML of Plane into Markdown. name gives the name of a mentioned user, or "".
-func markdown(html string, name func(id string) string) string {
-	var w writer
+func markdown(html string, name func(id string) string) string { return (&writer{}).read(html, name) }
+
+func (w *writer) read(html string, name func(id string) string) string {
 	for i := 0; i < len(html); {
 		if html[i] == '<' {
 			end := strings.IndexByte(html[i:], '>')
@@ -88,11 +93,17 @@ func parseTag(raw string) tag {
 type listLevel struct {
 	ordered bool
 	n       int
+	width   int // of the marker of the last item
 }
 
 type table struct{ row, cells int }
 
+// hardBreak marks a line that ends with a break of the text, until finish knows the next line.
+const hardBreak = "\x03"
+
 type writer struct {
+	move     bool // the text does not go back to Plane
+	span     bool // in inline code
 	out      []byte
 	lists    []listLevel
 	links    []string
@@ -120,7 +131,14 @@ func (w *writer) newLine() {
 	}
 }
 
-func (w *writer) indent() string { return strings.Repeat("  ", max(0, len(w.lists)-1)) }
+// column is the indent below the markers of the first n lists.
+func (w *writer) column(n int) string {
+	width := 0
+	for _, l := range w.lists[:n] {
+		width += l.width
+	}
+	return strings.Repeat(" ", width)
+}
 
 // isSpace is CharacterSet.whitespaces of Swift. It has the zero width space.
 func isSpace(r rune) bool { return r == '\t' || r == '\u200b' || unicode.Is(unicode.Zs, r) }
@@ -132,7 +150,7 @@ func trimAll(s string) string {
 
 func (w *writer) text(t string) {
 	if w.pre {
-		w.add(t)
+		w.add(strings.ReplaceAll(t, "\n", "\n"+w.column(len(w.lists))))
 		return
 	}
 	flat := strings.ReplaceAll(t, "\n", " ")
@@ -187,7 +205,10 @@ func (w *writer) tag(t tag) {
 		case open && w.itemOpen:
 		case open && len(w.lists) > 0:
 			w.newLine()
-			w.add(w.indent(), "  ")
+			if w.move {
+				w.add("\n")
+			}
+			w.add(w.column(len(w.lists)))
 		case open:
 			w.block()
 		case len(w.lists) == 0:
@@ -202,30 +223,39 @@ func (w *writer) tag(t tag) {
 			w.add("\n\n")
 		}
 	case "br":
-		if len(w.lists) == 0 {
-			w.add("\n")
-		} else {
-			w.add("\n", w.indent(), "  ")
+		if w.move && !w.pre && !w.span {
+			w.add(hardBreak)
 		}
+		w.add("\n", w.column(len(w.lists)))
 	case "strong", "b", "em", "i", "s", "del", "strike":
 		w.add(marks[t.name])
 	case "code":
 		if !w.pre {
 			w.add("`")
+			w.span = open
 		}
 	case "pre":
 		if open {
-			w.block()
+			// The fence of an item with no text yet goes after its marker. After a check box it is no fence.
+			if !w.itemOpen || len(w.lists) == 0 || w.ends("] ") {
+				w.block()
+				w.add(w.column(len(w.lists)))
+			}
 			lang, ok := strings.CutPrefix(t.attrs["class"], "language-")
 			if !ok {
 				lang = ""
 			}
-			w.add("```", lang, "\n")
-			w.pre = true
-		} else {
-			w.pre = false
-			w.newLine()
-			w.add("```\n\n")
+			w.add("```", lang, "\n", w.column(len(w.lists)))
+			w.pre, w.itemOpen = true, false
+			return
+		}
+		w.pre = false
+		w.out = bytes.TrimRight(w.out, " ")
+		w.newLine()
+		w.add(w.column(len(w.lists)), "```\n")
+		// In a list, a blank line ends the list for html.
+		if len(w.lists) == 0 {
+			w.add("\n")
 		}
 	case "a":
 		if open {
@@ -296,6 +326,7 @@ func (w *writer) listItem(t tag) {
 	if l.ordered {
 		marker = strconv.Itoa(l.n) + ". "
 	}
+	l.width = len(marker)
 	if checked, ok := t.attrs["data-checked"]; ok {
 		if checked == "true" {
 			marker += "[x] "
@@ -303,7 +334,7 @@ func (w *writer) listItem(t tag) {
 			marker += "[ ] "
 		}
 	}
-	w.add(w.indent(), marker)
+	w.add(w.column(len(w.lists)-1), marker)
 	w.itemOpen = true
 }
 
@@ -348,8 +379,15 @@ var (
 
 func (w *writer) finish() string {
 	lines := strings.Split(string(w.out), "\n")
+	blank := func(line string) bool { return strings.Trim(line, " >"+hardBreak) == "" }
 	for i, l := range lines {
-		lines[i] = strings.TrimRight(l, " ")
+		l, broken := strings.CutSuffix(strings.TrimRight(l, " "), hardBreak)
+		l = strings.TrimRight(l, " ")
+		// A break at the end of a block shows nothing.
+		if broken && !blank(l) && i+1 < len(lines) && !blank(lines[i+1]) {
+			l += "  "
+		}
+		lines[i] = l
 	}
 	out := strings.Join(lines, "\n")
 	for blankRun.MatchString(out) {
@@ -376,17 +414,10 @@ func blocks(lines []string) string {
 			i++
 			continue
 		}
-		if fence, ok := strings.CutPrefix(trimmed, "```"); ok {
-			var code []string
-			for i++; i < len(lines) && !strings.HasPrefix(trim(lines[i]), "```"); i++ {
-				code = append(code, lines[i])
-			}
-			i++
-			class := ""
-			if lang := trim(fence); lang != "" {
-				class = ` class="language-` + escape(lang) + `"`
-			}
-			out.WriteString("<pre><code" + class + ">" + escape(strings.Join(code, "\n")) + "</code></pre>")
+		if info, ok := strings.CutPrefix(trimmed, "```"); ok {
+			code, end := codeBlock(lines, i, info, 0)
+			out.WriteString(code)
+			i = end + 1
 			continue
 		}
 		if level, text, ok := heading(trimmed); ok {
@@ -420,11 +451,26 @@ func blocks(lines []string) string {
 			var items []listLine
 			for ; i < len(lines); i++ {
 				if item, ok := parseListLine(lines[i]); ok {
+					if info, fenced := strings.CutPrefix(item.text, "```"); fenced {
+						item.after, i = codeBlock(lines, i, info, len(lines[i])-len(item.text))
+						item.text = ""
+					}
 					items = append(items, item)
-				} else if trim(lines[i]) != "" && strings.HasPrefix(lines[i], " ") {
-					items[len(items)-1].text += "\n" + trim(lines[i])
-				} else {
+					continue
+				}
+				t := trim(lines[i])
+				if t == "" || !strings.HasPrefix(lines[i], " ") {
 					break
+				}
+				last := &items[len(items)-1]
+				if info, fenced := strings.CutPrefix(t, "```"); fenced {
+					var code string
+					code, i = codeBlock(lines, i, info, strings.Index(lines[i], "```"))
+					last.after += code
+				} else if last.after != "" {
+					last.after += "<p>" + inline(t) + "</p>"
+				} else {
+					last.text += "\n" + t
 				}
 			}
 			writeList(&out, items)
@@ -443,6 +489,21 @@ func blocks(lines []string) string {
 		out.WriteString("<p>" + strings.Join(para, "<br>") + "</p>")
 	}
 	return out.String()
+}
+
+// codeBlock reads the fenced code whose fence is on lines[i], at the column of a list item. It gives the HTML and the
+// line of the closing fence.
+func codeBlock(lines []string, i int, info string, column int) (string, int) {
+	var code []string
+	for i++; i < len(lines) && !strings.HasPrefix(trim(lines[i]), "```"); i++ {
+		spaces := len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
+		code = append(code, lines[i][min(column, spaces):])
+	}
+	class := ""
+	if lang := trim(info); lang != "" {
+		class = ` class="language-` + escape(lang) + `"`
+	}
+	return "<pre><code" + class + ">" + escape(strings.Join(code, "\n")) + "</code></pre>", i
 }
 
 // cells gives the cells of a table row such as "| a | b |", else nil. A "\|" stays in its cell.
@@ -496,6 +557,7 @@ type listLine struct {
 	ordered bool
 	checked string // "true" or "false" for a task, else ""
 	text    string
+	after   string // the HTML below the text
 }
 
 var listRE = regexp.MustCompile(`^([ \t]*)(?:[-*+]|(\p{N}{1,9})[.)]) (.*)$`)
@@ -548,7 +610,7 @@ func writeList(out *strings.Builder, items []listLine) {
 			}
 			out.WriteString(inline(part))
 		}
-		out.WriteString("</p>")
+		out.WriteString("</p>" + items[i].after)
 		if i+1 < next {
 			writeList(out, items[i+1:next])
 		}

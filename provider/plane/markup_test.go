@@ -1,16 +1,28 @@
 package plane_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/oversire/cli/provider/plane"
 )
 
 func TestMarkdownExport(t *testing.T) {
-	const in = `<h2>Plan</h2><p>Ask <mention-component entity_identifier="u1" entity_name="user_mention"></mention-component></p>` +
-		`<ul data-type="taskList"><li data-checked="true"><p>done</p></li></ul><image-component src="a1"></image-component>`
-	const want = "## Plan\n\nAsk @Ann\n\n- [x] done\n\n![](a1)"
-	if got := plane.Markdown(in, func(string) string { return "Ann" }); got != want {
-		t.Errorf("Markdown = %q, want %q", got, want)
+	for _, c := range []struct{ name, html, want string }{
+		{"blocks", `<h2>Plan</h2><p>Ask <mention-component entity_identifier="u1" entity_name="user_mention"></mention-component></p>` +
+			`<ul data-type="taskList"><li data-checked="true"><p>done</p></li></ul><image-component src="a1"></image-component>`,
+			"## Plan\n\nAsk @Ann\n\n- [x] done\n\n![](a1)"},
+		{"hard breaks", `<p>a<br>b<br></p><ul><li><p>c<br>d</p></li></ul><blockquote><p>e<br>f<br></p></blockquote>`,
+			"a  \nb\n\n- c  \n  d\n\n> e  \n> f"},
+		{"no hard break in a table or in code", `<table><tr><td><p>a<br>b</p></td></tr></table><pre><code>c<br>d</code></pre><p><code>e<br>f</code></p>`,
+			"| a b |\n| --- |\n\n```\nc\nd\n```\n\n`e\nf`"},
+		{"the indent of a marker", "<ol>" + strings.Repeat("<li><p>a</p></li>", 9) + "<li><p>b</p><p>c</p><ul><li><p>d</p></li></ul></li></ol>",
+			"1. a\n2. a\n3. a\n4. a\n5. a\n6. a\n7. a\n8. a\n9. a\n10. b\n\n    c\n    - d"},
+		{"code in a list item", "<ol><li><p>a</p><pre><code>b\n\nc\n</code></pre></li><li><pre class=\"language-go\"><code>d</code></pre></li></ol>",
+			"1. a\n   ```\n   b\n\n   c\n   ```\n2. ```go\n   d\n   ```"},
+	} {
+		if got := plane.Markdown(c.html, func(string) string { return "Ann" }); got != c.want {
+			t.Errorf("%s: Markdown = %q, want %q", c.name, got, c.want)
+		}
 	}
 }
