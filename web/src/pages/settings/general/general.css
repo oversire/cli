@@ -1,0 +1,113 @@
+.gen-bar {
+  flex-wrap: wrap;
+}
+.gen-bar > .inp {
+  min-width: 200px;
+}
+.gen-acts {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.gen-set {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+/* The two time fields go below the label on a narrow page. */
+.fr:has(.gen-quiet) > .grow {
+  flex-basis: 210px;
+}
+.gen-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* A list in a dialog or a filtered list */
+.gen-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.gen-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.gen-group legend {
+  font-weight: 600;
+  padding: 0 0 6px;
+}
+.gen-repo {
+  flex-wrap: wrap;
+}
+.gen-repo .ctl {
+  overflow-wrap: anywhere;
+}
+.gen-alert {
+  flex-wrap: wrap;
+}
+
+.gen-grid {
+  border-collapse: collapse;
+  text-align: left;
+}
+.gen-grid th,
+.gen-grid td {
+  padding: 6px 16px 6px 0;
+  font-weight: 400;
+}
+.gen-grid thead th {
+  color: var(--mute);
+  font-size: 12px;
+}
+
+/* A log line that opens */
+.gen-log {
+  margin-top: 8px;
+}
+.gen-log button {
+  width: 100%;
+  border: 0;
+  padding-block: 0;
+  padding-left: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  cursor: pointer;
+}
+.gen-log button:focus-visible {
+  outline-offset: -2px;
+}
+.gen-log button[aria-expanded="true"] {
+  background: var(--sel);
+}
+.gen-attrs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  padding: 4px 14px 8px 90px;
+  overflow-wrap: anywhere;
+}
+.gen-attr {
+  display: contents;
+}
+.gen-attrs dt {
+  color: var(--mute);
+}
+.gen-attrs dd {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .gen-attrs {
+    padding-left: 14px;
+  }
+}
