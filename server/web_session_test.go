@@ -101,6 +101,7 @@ func newHome(t *testing.T) *home {
 		*group.Syncer
 	}{h.store, joins, syncer}, srv, clock)
 	srv.Browsers = sessions
+	srv.Stream = server.NewTestStream(t)
 	h.srv = srv
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -587,7 +588,10 @@ func alive(t *testing.T, conn *websocket.Conn) (bool, websocket.StatusCode) {
 	defer cancel()
 	_ = conn.Write(ctx, websocket.MessageText, []byte("ping"))
 	_, data, err := conn.Read(ctx)
-	return string(data) == "pong", websocket.CloseStatus(err)
+	if strings.HasPrefix(string(data), `{"t":"hello"`) { // /v1/stream
+		_, data, err = conn.Read(ctx)
+	}
+	return string(data) == "pong" || strings.HasPrefix(string(data), `{"t":"pong"`), websocket.CloseStatus(err)
 }
 
 func TestRevokeClosesSockets(t *testing.T) {
@@ -649,7 +653,8 @@ func TestRevokeClosesSockets(t *testing.T) {
 				}
 				return
 			}
-			sockets := []*websocket.Conn{h.socket(ts.URL, "/v1/connect", one.token), h.socket(ts.URL, "/v1/held", one.token)}
+			sockets := []*websocket.Conn{h.socket(ts.URL, "/v1/connect", one.token), h.socket(ts.URL, "/v1/held", one.token),
+				h.socket(ts.URL, "/v1/stream", one.token)}
 			kept := h.socket(ts.URL, "/v1/connect", other.token)
 			for _, conn := range append(sockets, kept) {
 				if ok, code := alive(t, conn); !ok {

@@ -148,7 +148,8 @@ func TestRouteTable(t *testing.T) {
 	f := newFixture(t, true)
 	want := map[string]Access{
 		"GET /v1/whoami": Public, "GET /v1/health": Member, "GET /v1/connect": Member, "GET /v1/events": Member,
-		"POST /v1/ack": Member, "GET /v1/sessions": Member, "GET /v1/sessions/{id}": Member,
+		"GET /v1/stream": Member,
+		"POST /v1/ack":   Member, "GET /v1/sessions": Member, "GET /v1/sessions/{id}": Member,
 		"POST /v1/hooks/{harness}": HostOnly,
 	}
 	if len(f.s.routes) != len(want) {
