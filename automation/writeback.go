@@ -329,7 +329,7 @@ func (w *WriteBack) item(ctx context.Context, cfg settings.WriteBackSettings, s 
 			errs = append(errs, err)
 		case live.StatusOptionID == it.Item.StatusOptionID: // else the feed is old: the next poll tells the state
 			who := server.Who{Type: wire.ActorSystem, Name: "write-back", Via: "daemon"}
-			why := work.Cause{Reason: "pull-request", Text: "a pull request is open"}
+			why := provider.Cause{Reason: "pull-request", Text: "a pull request is open"}
 			errs = append(errs, w.d.Board.SetStatusFor(ctx, who, it, *need.review, false, why))
 		}
 	}

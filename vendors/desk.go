@@ -158,6 +158,12 @@ func (d *Desk) Name(vendor string) string {
 	return cmp.Or(desc.Name, vendor)
 }
 
+// Emitted tells that the vendor writes the rows of the kind itself.
+func (d *Desk) Emitted(vendor, kind string) bool {
+	desc, _ := d.o.Providers.Descriptor(vendor)
+	return desc.Emitted(kind)
+}
+
 // Layer gives the layer of the vendor of an account.
 func (d *Desk) Layer(id wire.AccountID) provider.Layer {
 	desc, _ := d.o.Providers.Descriptor(id.Provider)

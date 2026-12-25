@@ -31,7 +31,8 @@ type oneTracker struct{ p provider.Provider }
 func (v oneTracker) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
 	return v.p, nil
 }
-func (oneTracker) Name(string) string { return "Fake" }
+func (oneTracker) Name(string) string          { return "Fake" }
+func (oneTracker) Emitted(string, string) bool { return false }
 
 // Send makes the launcher of the step test a launcher of Groom.
 func (*bookLauncher) Send(context.Context, string, runtime.Order, wire.SendPayload) error { return nil }

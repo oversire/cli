@@ -184,7 +184,7 @@ func (w *write) row(kind, summary string, payload map[string]any) *wire.EventDra
 	return d
 }
 
-func (w *write) stateRow(to provider.StatusOption, why Cause) *wire.EventDraft {
+func (w *write) stateRow(to provider.StatusOption, why provider.Cause) *wire.EventDraft {
 	payload, from := map[string]any{"to": to.Name}, "None"
 	if o, ok := w.s.option(w.item.Item.StatusOptionID); ok {
 		from, payload["from"] = o.Name, o.Name
@@ -236,17 +236,15 @@ func (w *write) read(ctx context.Context) {
 	w.b.Wrote(ctx, w.who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{w.project()}})
 }
 
-// Cause tells why a status changes with no command for it. It goes into the row of the item.
-type Cause struct{ Reason, Text string }
-
 // SetStatus sets the status of a loaded item, and with subItems of each open sub-item at all levels, parents first. A
 // failure stops no other write. It does not refuse a parent with open sub-items: see Snap.CloseRefusal.
 func (b *Board) SetStatus(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool) error {
-	return b.SetStatusFor(ctx, who, i, to, subItems, Cause{})
+	return b.SetStatusFor(ctx, who, i, to, subItems, provider.Cause{})
 }
 
 // SetStatusFor is SetStatus with a cause.
-func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool, why Cause) error {
+func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to provider.StatusOption, subItems bool, why provider.Cause) error {
+	ctx = b.caller(ctx, who)
 	w, err := b.write(ctx, who, i)
 	if err != nil {
 		return err
@@ -259,11 +257,11 @@ func (b *Board) SetStatusFor(ctx context.Context, who server.Who, i Item, to pro
 	var last error
 	for n, id := range ids {
 		// The daemon writes the row of the item. The read writes the row of each sub-item.
-		marked := ""
+		marked, call := "", ctx
 		if n == 0 {
-			marked = to.ID
+			marked, call = to.ID, provider.WithCause(ctx, why)
 		}
-		if err := w.setState(ctx, w.s.ref(id, i.Item.URL), to.ID, marked); err != nil {
+		if err := w.setState(call, w.s.ref(id, i.Item.URL), to.ID, marked); err != nil {
 			failed, last = failed+1, err
 			continue
 		}
@@ -513,11 +511,14 @@ func emptyPatch(p wire.ItemPatch) bool {
 	return string(raw) == "{}"
 }
 
-// relationRefusal tells why the tracker cannot relate the items: they are in two accounts.
+// builtin tells that the account is the ticket store of the daemon.
+func builtin(a wire.AccountID) bool { return a.Provider == provider.BuiltinID }
+
+// relationRefusal tells why the items cannot relate: they are in two accounts of linked trackers.
 func relationRefusal(item wire.ItemRef, add []wire.ItemRelation) error {
 	a := item.Project.Account
 	for _, r := range add {
-		if b := r.Item.Project.Account; b != a {
+		if b := r.Item.Project.Account; b != a && !builtin(a) && !builtin(b) {
 			return action.NotAllowed("Relations work only inside one tracker workspace. %s is in %s:%s, %s is in %s:%s.",
 				item.Key, a.Provider, a.ID, r.Item.Key, b.Provider, b.ID)
 		}
@@ -525,14 +526,77 @@ func relationRefusal(item wire.ItemRef, add []wire.ItemRelation) error {
 	return nil
 }
 
+// relationCall is the write to the relations of one item at its tracker.
+type relationCall struct {
+	rm    provider.RelationManager
+	at    wire.ItemRef
+	patch wire.RelationPatch
+}
+
+// relationCalls gives the writes of p, or why they cannot run. A relation of a linked item with a built-in item goes
+// to the built-in item as the inverse kind: the linked tracker gets no write.
+func (w *ItemWrites) relationCalls(ctx context.Context, wr *write, p wire.RelationPatch) ([]relationCall, error) {
+	if err := relationRefusal(wr.ref(), p.Add); err != nil {
+		return nil, err
+	}
+	var out []relationCall
+	add := func(r wire.ItemRelation, remove bool) error {
+		at, t := wr.ref(), wr.t
+		if !builtin(at.Project.Account) && builtin(r.Item.Project.Account) {
+			at, r = r.Item, wire.ItemRelation{Kind: r.Kind.Inverse(), Item: at}
+		}
+		n := slices.IndexFunc(out, func(c relationCall) bool { return c.at.ID == at.ID })
+		if n < 0 {
+			var err error
+			if at.Project.Account != wr.ref().Project.Account {
+				if t, err = w.b.Tracker(ctx, at.Project.Account); err != nil {
+					return err
+				}
+			}
+			rm, err := Need[provider.RelationManager](w.b, t, "relations")
+			if err != nil {
+				return err
+			}
+			n, out = len(out), append(out, relationCall{rm: rm, at: at})
+		}
+		if remove {
+			out[n].patch.Remove = append(out[n].patch.Remove, r)
+		} else {
+			out[n].patch.Add = append(out[n].patch.Add, r)
+		}
+		return nil
+	}
+	for _, r := range p.Add {
+		if err := add(r, false); err != nil {
+			return nil, err
+		}
+	}
+	for _, r := range p.Remove {
+		if err := add(r, true); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // apply writes relations and drops the kept relations of each item of them.
-func (w *ItemWrites) apply(ctx context.Context, wr *write, rm provider.RelationManager, p wire.RelationPatch) error {
+func (w *ItemWrites) apply(ctx context.Context, wr *write, p wire.RelationPatch, calls []relationCall) error {
 	keys := []string{wr.key()}
+	var others []wire.ProjectRef // the other built-in projects show the change too
 	for _, r := range append(slices.Clone(p.Add), p.Remove...) {
 		keys = append(keys, r.Item.Key)
+		if builtin(r.Item.Project.Account) && r.Item.Project.ID != wr.project().ID {
+			others = append(others, r.Item.Project)
+		}
 	}
-	err := rm.Relate(ctx, wr.ref(), p)
+	var err error
+	for _, c := range calls {
+		if err = c.rm.Relate(ctx, c.at, c.patch); err != nil {
+			break
+		}
+	}
 	w.rel.Forget(keys...) // a failed call can leave a part of the change in the tracker
+	w.b.Wrote(ctx, wr.who, "", nil, wire.VendorRefresh{Projects: others})
 	return err
 }
 
@@ -578,22 +642,18 @@ func (w *ItemWrites) update(ctx context.Context, c action.Call) (action.Answer, 
 			return action.Answer{}, action.NotAllowed("%s", why)
 		}
 	}
-	var rm provider.RelationManager
-	if len(in.Relations) > 0 {
-		if rm, err = Need[provider.RelationManager](w.b, wr.t, "relations"); err != nil {
-			return action.Answer{}, err
-		}
-		if err := relationRefusal(wr.ref(), in.Relations); err != nil {
-			return action.Answer{}, err
-		}
+	relations := wire.RelationPatch{Add: in.Relations}
+	calls, err := w.relationCalls(ctx, wr, relations)
+	if err != nil {
+		return action.Answer{}, err
 	}
 	if !emptyPatch(patch) {
 		if err := wr.t.Update(ctx, wr.ref(), patch); err != nil {
 			return action.Answer{}, err
 		}
 	}
-	if rm != nil {
-		err = w.apply(ctx, wr, rm, wire.RelationPatch{Add: in.Relations})
+	if calls != nil {
+		err = w.apply(ctx, wr, relations, calls)
 	}
 	wr.kept(ctx, "", nil, patched(patch))
 	if err != nil {
@@ -756,7 +816,7 @@ func (w *ItemWrites) start(ctx context.Context, c action.Call) (action.Answer, e
 		if err := wr.setState(ctx, wr.ref(), to.ID, to.ID); err != nil {
 			return action.Answer{}, err
 		}
-		w.b.Wrote(ctx, c.Who, "state", wr.stateRow(to, Cause{}), wire.VendorRefresh{})
+		w.b.Wrote(ctx, c.Who, "state", wr.stateRow(to, provider.Cause{}), wire.VendorRefresh{})
 	}
 	if err := wr.assignMeTo(ctx); err != nil {
 		wr.read(ctx)
@@ -844,10 +904,6 @@ func (w *ItemWrites) relate(ctx context.Context, c action.Call) (action.Answer, 
 	if n < 0 {
 		return action.Answer{}, action.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
 	}
-	rm, err := Need[provider.RelationManager](w.b, wr.t, "relations")
-	if err != nil {
-		return action.Answer{}, err
-	}
 	other, err := w.other(ctx, wr, in.Other)
 	if err != nil {
 		return action.Answer{}, err
@@ -857,10 +913,11 @@ func (w *ItemWrites) relate(ctx context.Context, c action.Call) (action.Answer, 
 	if in.Remove {
 		patch = wire.RelationPatch{Remove: rel}
 	}
-	if err := relationRefusal(wr.ref(), patch.Add); err != nil {
+	calls, err := w.relationCalls(ctx, wr, patch)
+	if err != nil {
 		return action.Answer{}, err
 	}
-	err = w.apply(ctx, wr, rm, patch)
+	err = w.apply(ctx, wr, patch, calls)
 	wr.kept(ctx, "", nil, nil)
 	if err != nil {
 		return action.Answer{}, err

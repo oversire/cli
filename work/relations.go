@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/wire"
 )
@@ -26,13 +28,16 @@ type relationRecord struct {
 	Relations     []wire.ItemRelation `json:"relations"`
 	At            time.Time           `json:"at"`
 	ItemUpdatedAt time.Time           `json:"itemUpdatedAt"`
+	// Item is set when the tracker lists the relations of a project. Its relations with items of other accounts show
+	// on those items too.
+	Item *wire.ItemRef `json:"item,omitempty"`
 }
 
 func (r relationRecord) stale(i provider.Item, now time.Time) bool {
 	return now.Sub(r.At) > relationsAge || i.UpdatedAt.After(r.ItemUpdatedAt)
 }
 
-// Relations keeps which item waits for which. A tracker needs one call for each item, so the records stay on disk.
+// Relations keeps which item waits for which. Most trackers need one call for each item, so the records stay on disk.
 // The file is a cache: a lost file only costs new reads.
 type Relations struct {
 	b    *Board
@@ -44,11 +49,12 @@ type Relations struct {
 	failed  map[string]failedRead     // the last failed read of each key
 	reading map[string]chan struct{}  // closed at the end of the read
 	queue   []string                  // the keys that Run reads
+	listed  map[string]time.Time      // by store key, the read of the project whose relations the tracker listed
 }
 
 func NewRelations(b *Board, path string) *Relations {
 	r := &Relations{b: b, path: path, wake: make(chan struct{}, 1), records: map[string]relationRecord{},
-		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}}
+		failed: map[string]failedRead{}, reading: map[string]chan struct{}{}, listed: map[string]time.Time{}}
 	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &r.records) != nil {
 		r.records = map[string]relationRecord{}
 	}
@@ -59,8 +65,30 @@ func NewRelations(b *Board, path string) *Relations {
 func (r *Relations) Of(key string) (list []wire.ItemRelation, loaded bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rec, ok := r.records[strings.ToUpper(key)]
-	return rec.Relations, ok
+	key = strings.ToUpper(key)
+	rec, ok := r.records[key]
+	return append(slices.Clone(rec.Relations), r.reversed()[key]...), ok
+}
+
+// reversed gives the relations that a listed item has with an item of another account, seen from that item: its
+// tracker does not know them. The caller holds the lock.
+func (r *Relations) reversed() map[string][]wire.ItemRelation {
+	out := map[string][]wire.ItemRelation{}
+	for _, rec := range r.records {
+		if rec.Item == nil {
+			continue
+		}
+		for _, rel := range rec.Relations {
+			if rel.Item.Project.Account != rec.Item.Project.Account {
+				key := strings.ToUpper(rel.Item.Key)
+				out[key] = append(out[key], wire.ItemRelation{Kind: rel.Kind.Inverse(), Item: *rec.Item})
+			}
+		}
+	}
+	for _, list := range out {
+		slices.SortFunc(list, func(a, b wire.ItemRelation) int { return strings.Compare(a.Item.Key, b.Item.Key) })
+	}
+	return out
 }
 
 type failedRead struct {
@@ -83,7 +111,54 @@ func (r *Relations) all() map[string][]wire.ItemRelation {
 	for k, rec := range r.records {
 		out[k] = rec.Relations
 	}
+	for k, list := range r.reversed() {
+		out[k] = append(slices.Clone(out[k]), list...)
+	}
 	return out
+}
+
+// list writes the records of all loaded items of a project with one call, when its tracker can list them. It gives
+// false for a tracker that needs one call for each item. A project that did not change gets no call.
+func (r *Relations) list(ctx context.Context, p docs.ProjectSnapshot) bool {
+	ref := p.Summary.Ref
+	place := ref.StoreKey()
+	r.mu.Lock()
+	at, ok := r.listed[place]
+	r.mu.Unlock()
+	if ok && at.Equal(p.FetchedAt) {
+		return true
+	}
+	t, err := r.b.Tracker(ctx, ref.Account)
+	if err != nil {
+		return false
+	}
+	lister, ok := t.(provider.RelationLister)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, relationsRead)
+	defer cancel()
+	all, err := lister.ProjectRelations(ctx, ref)
+	now := r.b.o.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		for _, i := range p.Items {
+			r.failed[strings.ToUpper(i.Key)] = failedRead{now, err}
+		}
+		r.b.o.Log.Debug("work: relations", "project", p.Summary.Identifier, "err", err)
+		return true
+	}
+	// An item that is gone takes its record with it.
+	maps.DeleteFunc(r.records, func(_ string, rec relationRecord) bool { return rec.Item != nil && rec.Item.Project.ID == ref.ID })
+	for _, i := range p.Items {
+		key, item := strings.ToUpper(i.Key), i.Ref(ref)
+		delete(r.failed, key)
+		r.records[key] = relationRecord{Relations: all[i.Key], At: now, ItemUpdatedAt: i.UpdatedAt, Item: &item}
+	}
+	r.listed[place] = p.FetchedAt
+	r.save()
+	return true
 }
 
 // Load reads the first keys with no record now and waits for them, at most 20 s. The other keys with no record or an
@@ -93,6 +168,15 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 	if err != nil {
 		return err
 	}
+	listed := map[string]bool{} // by store key
+	for _, k := range keys {
+		if i, known := items[strings.ToUpper(k)]; known {
+			place := i.Project.Summary.Ref.StoreKey()
+			if _, done := listed[place]; !done {
+				listed[place] = r.list(provider.WithUser(ctx), i.Project)
+			}
+		}
+	}
 	now := r.b.o.Now()
 	var first, later []string
 	r.mu.Lock()
@@ -100,7 +184,7 @@ func (r *Relations) Load(ctx context.Context, keys []string) error {
 	for _, k := range keys {
 		k = strings.ToUpper(k)
 		i, known := items[k]
-		if !known || seen[k] {
+		if !known || seen[k] || listed[i.Project.Summary.Ref.StoreKey()] {
 			continue
 		}
 		seen[k] = true
@@ -163,19 +247,20 @@ func (r *Relations) Forget(keys ...string) {
 		delete(r.records, strings.ToUpper(k))
 		delete(r.failed, strings.ToUpper(k))
 	}
+	clear(r.listed)
 	r.save()
 }
 
 // Run reads the queued keys, one at a time. At the start and after each change of the projects it queues the open
 // items with no record or an old record. A daemon that is not home reads none.
 func (r *Relations) Run(ctx context.Context) error {
-	r.scan()
+	r.scan(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-r.b.changed:
-			r.scan()
+			r.scan(ctx)
 			continue
 		default:
 		}
@@ -195,13 +280,13 @@ func (r *Relations) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-r.b.changed:
-			r.scan()
+			r.scan(ctx)
 		case <-r.wake:
 		}
 	}
 }
 
-func (r *Relations) scan() {
+func (r *Relations) scan(ctx context.Context) {
 	if r.b.o.Home != nil && !r.b.o.Home() {
 		return
 	}
@@ -210,6 +295,7 @@ func (r *Relations) scan() {
 		r.b.o.Log.Warn("work: relations", "err", err)
 		return
 	}
+	projects = slices.DeleteFunc(projects, func(s Snap) bool { return r.list(ctx, s.ProjectSnapshot) })
 	now := r.b.o.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()

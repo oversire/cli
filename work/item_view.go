@@ -156,11 +156,12 @@ func (r *Reads) full(ctx context.Context, it Item, s Snap, comments []provider.C
 	if !loaded && !slices.Contains(out.Notes, "The relations did not load.") {
 		note("relations")
 	}
-	finished := s.finishedKeys()
+	finished := r.b.outside()
 	for _, rel := range list {
 		key := strings.ToUpper(rel.Item.Key)
 		other, _ := r.b.Item(key)
-		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: other.Item.Title, Done: finished[key]})
+		done, _ := finished(key)
+		out.Relations = append(out.Relations, wire.ItemRelated{Kind: rel.Kind, Key: key, Title: other.Item.Title, Done: done})
 	}
 	return nil
 }

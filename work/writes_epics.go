@@ -117,6 +117,7 @@ func (w *EpicWrites) target(ctx context.Context, c action.Call, in any, of *epic
 
 // CloseEpic sets an epic to done. The poll writes its row with who.
 func (b *Board) CloseEpic(ctx context.Context, who server.Who, p wire.ProjectRef, t provider.EpicTracker, e provider.Epic) error {
+	ctx = b.caller(ctx, who)
 	done := provider.EpicDone
 	e, err := t.UpdateEpic(ctx, e, provider.EpicPatch{State: &done})
 	if err != nil {

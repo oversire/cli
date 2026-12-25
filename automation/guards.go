@@ -148,7 +148,7 @@ func (g *ParentGuard) reopen(ctx context.Context, s work.Snap, i provider.Item, 
 		are, them = "sub-item is", "it"
 	}
 	who := server.Who{Type: wire.ActorSystem, Name: "parent-guard", Via: "daemon"}
-	why := work.Cause{Reason: "open-sub-items", Text: fmt.Sprintf("%d %s open", n, are)}
+	why := provider.Cause{Reason: "open-sub-items", Text: fmt.Sprintf("%d %s open", n, are)}
 	if err := g.d.Board.SetStatusFor(ctx, who, it, to, false, why); err != nil {
 		if refused(err) {
 			delete(m.Reopened, i.ID)

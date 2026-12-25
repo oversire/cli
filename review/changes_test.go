@@ -89,7 +89,8 @@ func (v vendorSet) Provider(_ context.Context, id wire.AccountID) (provider.Prov
 	return v.tracker, nil
 }
 
-func (vendorSet) Name(vendor string) string { return vendor }
+func (vendorSet) Name(vendor string) string   { return vendor }
+func (vendorSet) Emitted(string, string) bool { return false }
 
 // written keeps the event rows.
 type written struct {

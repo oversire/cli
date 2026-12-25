@@ -83,7 +83,12 @@ func (w *Writer) WithTokens(f TokenFiller) *Writer {
 }
 
 // Human is the actor of the human rows.
-func (w *Writer) Human() string { return w.human }
+func (w *Writer) Human() string {
+	if w == nil {
+		return ""
+	}
+	return w.human
+}
 
 // Add completes d from the session of the book with that id (it can be "") and queues it.
 // Each empty field gets a value: session, repo, item, parent, machine, actor, on_behalf and the trace of ctx.

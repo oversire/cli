@@ -286,7 +286,7 @@ func (x *IntakeWrites) merge(ctx context.Context, c action.Call, p Snap, i Intak
 	return a, nil
 }
 
-func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, _ IntakeHit) (provider.IntakeAction, error) {
+func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, hit IntakeHit) (provider.IntakeAction, error) {
 	var in struct {
 		Body      *string             `json:"body"`
 		Priority  *string             `json:"priority"`
@@ -362,6 +362,16 @@ func (x *IntakeWrites) edit(ctx context.Context, c action.Call, p Snap, _ Intake
 			return none, action.NotAllowed("No relation kind %s. Use: blockedBy, blocks, relatesTo, duplicate.", in.Kind)
 		}
 		relations = append(relations, wire.ItemRelation{Kind: relationKinds[n], Item: other})
+	}
+	at := wire.ItemRef{Project: p.Summary.Ref, ID: hit.Item.WorkItemID, Key: hit.Key}
+	if err := relationRefusal(at, relations); err != nil {
+		return none, err
+	}
+	for _, r := range relations {
+		// The store of OverSire has such a relation at the built-in item. Its item.relate action writes it.
+		if !builtin(at.Project.Account) && builtin(r.Item.Project.Account) {
+			return none, action.NotAllowed("%s is an item of OverSire. Add this relation with oversire item relate %s.", r.Item.Key, r.Item.Key)
+		}
 	}
 	return provider.IntakeAction{Kind: "update", Patch: patch, Relations: relations}, nil
 }

@@ -25,6 +25,8 @@ import (
 type Vendors interface {
 	Provider(ctx context.Context, id wire.AccountID) (provider.Provider, error)
 	Name(vendor string) string
+	// Emitted tells that the vendor writes the rows of the kind itself.
+	Emitted(vendor, kind string) bool
 }
 
 // Options are the parts of a Board. A nil Rows writes none. A nil Now or Log is the default.
@@ -330,11 +332,25 @@ func Need[T any](b *Board, p provider.Provider, what string) (T, error) {
 	return t, nil
 }
 
+// emitted tells that the tracker of the project of the row writes this row itself.
+func (b *Board) emitted(row *wire.EventDraft) bool {
+	if row.Project == "" {
+		return false
+	}
+	p, err := b.Project(row.Project)
+	return err == nil && b.o.Vendors.Emitted(p.Summary.Ref.Account.Provider, row.Kind)
+}
+
+// caller puts who into ctx for a write with no action call: the automations and the groom pass.
+func (b *Board) caller(ctx context.Context, who server.Who) context.Context {
+	return action.WithCaller(ctx, who, b.o.Rows.Human())
+}
+
 // Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
-// A row with no id gets one: verb makes it unique with the time.
+// A row with no id gets one: verb makes it unique with the time. A row that the tracker writes itself is not added.
 func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
-	if row != nil {
+	if row != nil && !b.emitted(row) {
 		d, at := *row, b.o.Now()
 		d.At, d.Machine = at, b.o.Machine()
 		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person

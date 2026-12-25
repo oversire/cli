@@ -388,7 +388,7 @@ func (l *Landing) setDone(ctx context.Context, ln *landing) error {
 		}
 	}
 	who := server.Who{Type: wire.ActorSystem, Name: "pr-landing", Via: "daemon"}
-	return l.o.Board.SetStatusFor(ctx, who, it, to, true, work.Cause{Reason: "pr-merged", Text: fmt.Sprintf("%s#%d merged", pr.Repo, pr.Number)})
+	return l.o.Board.SetStatusFor(ctx, who, it, to, true, provider.Cause{Reason: "pr-merged", Text: fmt.Sprintf("%s#%d merged", pr.Repo, pr.Number)})
 }
 
 // cleanup is the setting of the project of key that removes the work folder. The default is on.

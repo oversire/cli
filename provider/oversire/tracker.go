@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	id = "oversire"
+	id = provider.BuiltinID
 	// The signals of the live feed come from the process, so a silent feed is not a fault.
 	silence = 24 * time.Hour
 )

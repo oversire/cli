@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -468,6 +469,10 @@ func TestFinish(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-read
+		// The write goes on after the caller left. The first read can come before the row.
+		for end := time.Now().Add(30 * time.Second); len(r.written()) == 0 && time.Now().Before(end); {
+			runtime.Gosched()
+		}
 		if got := r.written(); len(got) != 1 {
 			t.Errorf("rows: %q", got)
 		}

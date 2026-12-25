@@ -19,6 +19,8 @@ const (
 const (
 	// AuthBuiltin is the auth of a vendor that is a part of the daemon: it has no token and no form.
 	AuthBuiltin = "builtin"
+	// BuiltinID is the id of the ticket store of the daemon.
+	BuiltinID = "oversire"
 	// BuiltinAccount is the id of the one account of such a vendor. It always exists.
 	BuiltinAccount = "home"
 )

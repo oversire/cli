@@ -465,6 +465,9 @@ func (r *reading) readProject(ctx context.Context) error {
 	// old nil: the intake rows are in the list above.
 	rows = append(rows, TrackerRows(c, comments, nil, read, commentMarks)...)
 	rows = append(rows, EpicRows(c, old, read, marks, r.me.Name)...)
+	// Some vendors write their rows themselves, in the transaction of the change.
+	vendor, _ := r.p.c.Registry.Descriptor(r.account.Provider)
+	rows = slices.DeleteFunc(rows, func(d wire.EventDraft) bool { return vendor.Emitted(d.Kind) })
 	if err := r.write(ctx, rows); err != nil {
 		return err
 	}
