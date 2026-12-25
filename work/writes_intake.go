@@ -25,7 +25,7 @@ var triageWords = map[provider.IntakeActionKind]string{
 // IntakeWrites makes and triages intake items (OVERSIRE-1266).
 type IntakeWrites struct {
 	b      *Board
-	binder *binding.Binder
+	binder folderBinder
 }
 
 func NewIntakeWrites(b *Board, binder *binding.Binder) *IntakeWrites { return &IntakeWrites{b, binder} }

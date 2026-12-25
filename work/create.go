@@ -12,10 +12,16 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
+// folderBinder sets the worktree folders of items (binding.Binder). A draft has one that sets none.
+type folderBinder interface {
+	Bind(context.Context, server.Who, binding.Subject, binding.Request, string) (wire.WorktreeBinding, error)
+	Ensure(context.Context, server.Who, binding.Subject, string) (wire.WorktreeBinding, error)
+}
+
 // Creates makes new items and binds their worktrees (OVERSIRE-1264).
 type Creates struct {
 	b      *Board
-	binder *binding.Binder
+	binder folderBinder
 }
 
 func NewCreates(b *Board, binder *binding.Binder) *Creates { return &Creates{b, binder} }

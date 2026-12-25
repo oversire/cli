@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -27,13 +28,19 @@ type fixture struct {
 	log                  *event.Log
 	now                  time.Time
 	known                map[string]int // nil: the schema of the database
-	countFault           error
+	readFault            error
 	b                    *backup.Backup
 }
 
-func newFixture(t *testing.T) *fixture {
+// newFixture puts the data folder and the backup folder in folders with the name sub, when it is set.
+func newFixture(t *testing.T, sub ...string) *fixture {
 	t.Helper()
-	f := &fixture{t: t, data: t.TempDir(), folder: t.TempDir(), now: time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)}
+	dir := func() string {
+		d := filepath.Join(append([]string{t.TempDir()}, sub...)...)
+		must(t, os.MkdirAll(d, 0o700))
+		return d
+	}
+	f := &fixture{t: t, data: dir(), folder: dir(), now: time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)}
 	f.chosen = f.folder
 	f.open()
 	must(t, f.db.Migrate(t.Context(), "tickets", []store.Step{{Name: "tables",
@@ -41,18 +48,23 @@ func newFixture(t *testing.T) *fixture {
 	f.b = backup.New(backup.Options{
 		DB: f.db, Files: f.files(), State: filepath.Join(f.data, "backup.json"), Machine: "mbp", Version: "1.0.0",
 		Folder: func() string { return f.chosen }, KeepDays: func() int { return 14 },
-		Counts: func(ctx context.Context, path string) (map[string]int, error) {
-			if f.countFault != nil {
-				return nil, f.countFault
+		Read: func(_ context.Context, path string) (map[string]int, []string, error) {
+			if f.readFault != nil {
+				return nil, nil, f.readFault
 			}
-			return map[string]int{"items": len(query(t, path, "SELECT name FROM items")),
-				"files": len(query(t, path, "SELECT sha256 FROM files"))}, nil
+			hashes := query(t, path, "SELECT sha256 FROM files")
+			return map[string]int{"items": len(query(t, path, "SELECT name FROM items")), "files": len(hashes)}, hashes, nil
 		},
 		Schema: func(context.Context) (map[string]int, error) {
 			if f.known != nil {
 				return f.known, nil
 			}
 			return map[string]int{"tickets": 1, "event": 1}, nil
+		},
+		HasItems: func(ctx context.Context) (bool, error) {
+			var has bool
+			err := f.db.Read(ctx).QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM items)").Scan(&has)
+			return has, err
 		},
 		Now: func() time.Time { return f.now },
 	})
@@ -120,7 +132,7 @@ func must(t *testing.T, err error) {
 
 func query(t *testing.T, path, q string) []string {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1")
+	db, err := sql.Open("sqlite", store.URI(path)+"?mode=ro&immutable=1")
 	must(t, err)
 	defer db.Close()
 	rows, err := db.Query(q)
@@ -145,7 +157,19 @@ const (
 
 func TestRestoreRoundTrip(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	odd := "a b #1 %41 ?x=1"
+	if runtime.GOOS == "windows" {
+		odd = "a b #1 %41" // no "?" in a name there
+	}
+	for name, sub := range map[string]string{"plain": "", "odd folder names": odd} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			restoreRoundTrip(t, newFixture(t, sub))
+		})
+	}
+}
+
+func restoreRoundTrip(t *testing.T, f *fixture) {
 	sha := f.add("one")
 	r := f.run()
 	if r.Counts["items"] != 1 || r.Files != 1 || r.Bytes == 0 {
@@ -312,13 +336,55 @@ func TestBackupCheckFails(t *testing.T) {
 	}
 }
 
+// A file of the database with no bytes at the source does not stop the backup. Bytes that an older copy has stay.
+func TestBackupLostFile(t *testing.T) {
+	t.Parallel()
+	for name, harm := range map[string]func(path string) error{
+		"gone":    os.Remove,
+		"damaged": func(path string) error { return os.WriteFile(path, []byte("other"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			kept := f.add("one")
+			f.run()
+			lost := f.add("two")
+			must(t, harm(filepath.Join(f.files(), kept[:2], kept)))
+			must(t, harm(filepath.Join(f.files(), lost[:2], lost)))
+			f.now = f.now.Add(time.Hour)
+			r := f.run()
+			if r.Lost != 1 || r.Files != 1 {
+				t.Fatalf("report %+v", r)
+			}
+			if problem := f.b.Status().Problem(f.now, true); !strings.Contains(problem, "no bytes: 1.") {
+				t.Errorf("problem %q", problem)
+			}
+			if _, err := os.Stat(f.copied(kept)); err != nil {
+				t.Errorf("the bytes of the older copy: %v", err)
+			}
+			if _, err := f.b.Check(t.Context(), r.Name); err != nil {
+				t.Errorf("check: %v", err)
+			}
+			// The bytes come back at the source: the check of this copy fails, and the next copy has them.
+			must(t, os.WriteFile(filepath.Join(f.files(), lost[:2], lost), []byte("bytes of two"), 0o600))
+			if _, err := f.b.Check(t.Context(), r.Name); err == nil || !strings.Contains(err.Error(), "lacks the file") {
+				t.Errorf("check: %v", err)
+			}
+			f.now = f.now.Add(time.Hour)
+			if r := f.run(); r.Lost != 0 || r.Files != 2 {
+				t.Errorf("report %+v", r)
+			}
+		})
+	}
+}
+
 func TestFailedRunKeepsTheCopies(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.add("one")
 	first := f.run()
 	f.now = f.now.Add(30 * 24 * time.Hour)
-	f.countFault = errors.New("the tables do not read")
+	f.readFault = errors.New("the tables do not read")
 	for range 2 {
 		if _, err := f.b.Run(t.Context()); err == nil {
 			t.Fatal("no error")
@@ -396,6 +462,24 @@ func TestBackupProblem(t *testing.T) {
 }
 
 // A copy of each of 14 days and one of each of 8 weeks stay, with the files that they name.
+// A new home that gets the folder of the old home must not add its empty copy.
+func TestDailyOfEmptyHome(t *testing.T) {
+	old := newFixture(t)
+	old.add("a")
+	old.run()
+	fresh := newFixture(t)
+	fresh.chosen, fresh.now = old.folder, old.now.Add(time.Hour)
+	must(t, fresh.b.Daily(t.Context()))
+	if got := fresh.names(); len(got) != 1 {
+		t.Fatalf("copies after the daily run of an empty home: %v", got)
+	}
+	fresh.add("b")
+	must(t, fresh.b.Daily(t.Context()))
+	if got := fresh.names(); len(got) != 2 {
+		t.Fatalf("copies after the daily run with an item: %v", got)
+	}
+}
+
 func TestKeeps(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -405,6 +489,10 @@ func TestKeeps(t *testing.T) {
 	for i := range 70 {
 		if i == 5 { // the copies of the first week have the file
 			must(t, os.Remove(filepath.Join(f.files(), old[:2], old)))
+			must(t, f.db.Tx(t.Context(), func(tx *store.Tx) error {
+				_, err := tx.ExecContext(tx.Context(), "DELETE FROM files WHERE sha256 = ?", old)
+				return err
+			}))
 			f.add("new")
 		}
 		f.now = f.now.Add(25 * time.Hour)

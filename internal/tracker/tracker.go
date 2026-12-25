@@ -40,6 +40,7 @@ var (
 	ErrOtherProject = errors.New("tracker: it is of another project")
 	ErrKeyTaken     = errors.New("tracker: the key is taken")
 	ErrTooLarge     = errors.New("tracker: the file is too large")
+	ErrOtherBatch   = errors.New("tracker: the id is that of a batch with other calls")
 	// ErrFrozen refuses a write while a new home copies the tickets. A person reads the text as it is.
 	ErrFrozen = errors.New("The home moves now. Try again in a minute.") //nolint:staticcheck // a person reads the text
 )
@@ -111,7 +112,7 @@ func New(db *store.DB, log *event.Log, dir string, now func() time.Time) *Store 
 func (s *Store) Module() app.Module {
 	return app.Module{
 		Name:   "tracker",
-		Schema: []store.Step{{Name: "tables", SQL: schema}},
+		Schema: []store.Step{{Name: "tables", SQL: schema}, {Name: "batches", SQL: receiptSchema}},
 		Jobs:   []app.Job{{Name: "clean", Every: 24 * time.Hour, Run: s.clean}},
 	}
 }

@@ -2,19 +2,30 @@ package work_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/ai"
+	"github.com/oversire/cli/config"
+	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
+	"github.com/oversire/cli/server"
+	"github.com/oversire/cli/sessions"
 	"github.com/oversire/cli/wire"
 	"github.com/oversire/cli/work"
 )
@@ -223,5 +234,266 @@ func TestItemImages(t *testing.T) {
 				t.Errorf("%v %q", w.Header(), w.Body)
 			}
 		})
+	}
+}
+
+// readData is the data of a read with keys.
+type readData struct {
+	Items         []map[string]any
+	Missing, More []string
+}
+
+func (d readData) keys() (out []string) {
+	for _, i := range d.Items {
+		out = append(out, i["key"].(string))
+	}
+	return out
+}
+
+// many runs a read with keys.
+func many(t *testing.T, r *rig, id string, full bool, keys ...string) (d readData, size int) {
+	t.Helper()
+	args := map[string]any{"keys": keys}
+	if full {
+		args["full"] = true
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := r.call(id, string(raw))
+	if res.Status != wire.AppCallOK {
+		t.Fatalf("%s: %s %s", id, res.Status, res.Summary)
+	}
+	if err := json.Unmarshal(res.Data, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d, len(res.Data)
+}
+
+// lister gives the details of many items with one call, and counts each call for a detail of an item.
+type lister struct {
+	*providertest.FakeTracker
+	calls *atomic.Int64
+	text  *string // the comment of each item
+}
+
+func (l lister) Details(_ context.Context, items []wire.ItemRef) (map[string]provider.ItemDetail, error) {
+	l.calls.Add(1)
+	out := map[string]provider.ItemDetail{}
+	for _, i := range items {
+		out[i.Key] = provider.ItemDetail{Comments: []provider.Comment{{ID: "c1", Body: *l.text}},
+			Files: []provider.Attachment{{ID: "f1", Name: "a.txt", URL: "https://x.test/a.txt"}}}
+	}
+	return out, nil
+}
+
+func (l lister) Comments(context.Context, wire.ItemRef) ([]provider.Comment, error) {
+	l.calls.Add(1)
+	return nil, nil
+}
+
+func (l lister) Links(context.Context, wire.ItemRef) ([]string, error) {
+	l.calls.Add(1)
+	return nil, nil
+}
+
+func (l lister) Attachments(context.Context, wire.ItemRef) ([]provider.Attachment, error) {
+	l.calls.Add(1)
+	return nil, nil
+}
+
+func (l lister) AttachmentURL(context.Context, wire.ItemRef, provider.Attachment) (string, error) {
+	l.calls.Add(1)
+	return "", nil
+}
+
+// counted runs hook in each read of the comments.
+type counted struct {
+	*providertest.FakeTracker
+	hook *func()
+}
+
+func (c counted) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comment, error) {
+	(*c.hook)()
+	return c.FakeTracker.Comments(ctx, i)
+}
+
+// fill adds items to the fake tracker until the project has total items, and gives their keys.
+func fill(t *testing.T, r *rig, total int) (keys []string) {
+	t.Helper()
+	list := func() []wire.ItemRow { return strict[wire.ItemList](t, r, "item.list", `{"limit":1000}`).Items }
+	for n := len(list()); n < total; n++ {
+		if _, err := r.f.Create(t.Context(), r.project().Ref, provider.ItemDraft{Title: "More"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.load(now)
+	for _, row := range list() {
+		keys = append(keys, row.Key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func TestItemsByKeys(t *testing.T) {
+	t.Run("built-in", func(t *testing.T) {
+		r := newBuiltinRig(t, "ABC")
+		for _, title := range []string{"One", "Two", "Three"} {
+			r.do("", "item.create", `{"project":"ABC","title":"`+title+`"}`)
+		}
+		r.do("", "item.comment", `{"key":"ABC-1","body":"Look at the hinge."}`)
+		r.do("", "item.link", `{"key":"ABC-2","url":"https://example.com/pr/1"}`)
+		r.do("", "item.attach", `{"key":"ABC-2","name":"a.txt","data":"aGk="}`)
+		r.do("", "item.relate", `{"key":"ABC-1","kind":"blockedBy","other":"ABC-2"}`)
+
+		keys := []string{"abc-2", "NOPE-1", "ABC-1", "ABC-2"}
+		for _, full := range []bool{false, true} {
+			d, _ := many(t, r.rig, "item.get", full, keys...)
+			if !slices.Equal(d.keys(), []string{"ABC-2", "ABC-1"}) || !slices.Equal(d.Missing, []string{"NOPE-1"}) || len(d.More) != 0 {
+				t.Fatalf("full %v: %v, missing %v, more %v", full, d.keys(), d.Missing, d.More)
+			}
+			// Each item is the same as with one key.
+			for _, item := range d.Items {
+				one := r.do("", "item.get", fmt.Sprintf(`{"key":%q,"full":%v}`, item["key"], full))
+				if !reflect.DeepEqual(one, item) {
+					t.Errorf("full %v:\nmany %v\none %v", full, item, one)
+				}
+			}
+		}
+		if v := r.view("ABC-2"); len(v.Links) != 1 || len(v.Attachments) != 1 || v.Attachments[0].URL == "" || len(v.Relations) != 1 {
+			t.Errorf("view %+v", v)
+		}
+		d, _ := many(t, r.rig, "item.markdown", false, keys...)
+		if !slices.Equal(d.keys(), []string{"ABC-2", "ABC-1"}) || !strings.Contains(d.Items[0]["markdown"].(string), "## Links") ||
+			!strings.Contains(d.Items[1]["markdown"].(string), "Look at the hinge.") {
+			t.Errorf("markdown %v", d.Items)
+		}
+	})
+
+	t.Run("one call for all details", func(t *testing.T) {
+		calls, text := &atomic.Int64{}, "short"
+		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return lister{f, calls, &text} })
+		keys := fill(t, r, 50)
+		for _, n := range []int{2, 50} {
+			calls.Store(0)
+			d, _ := many(t, r, "item.get", true, keys[:n]...)
+			if len(d.Items) != n || calls.Load() != 1 || !strings.Contains(fmt.Sprint(d.Items[n-1]["attachments"]), "https://x.test/a.txt") {
+				t.Errorf("%d items with %d calls, want %d with 1: %v", len(d.Items), calls.Load(), n, d.Items[n-1]["attachments"])
+			}
+		}
+		// The items over 8 MB go into more.
+		text = strings.Repeat("0123456789\n", 30_000)
+		d, size := many(t, r, "item.markdown", false, keys...)
+		if len(d.Items) < 25 || len(d.More) == 0 || size > 8<<20+10_000 || !slices.Equal(slices.Concat(d.keys(), d.More), keys) {
+			t.Errorf("%d items, %d more, %d bytes", len(d.Items), len(d.More), size)
+		}
+	})
+
+	t.Run("one call for each item", func(t *testing.T) {
+		hook := func() {}
+		r := newRig(t, func(f *providertest.FakeTracker) provider.Provider { return counted{f, &hook} })
+		keys := fill(t, r, 25)
+		if d, _ := many(t, r, "item.get", false, keys...); !slices.Equal(d.keys(), keys[:20]) || !slices.Equal(d.More, keys[20:]) {
+			t.Errorf("%v, more %v", d.keys(), d.More)
+		}
+
+		// The first four reads run at the same time, and take longer than 35 s. No other read starts.
+		var reads atomic.Int64
+		all := make(chan struct{})
+		hook = func() {
+			if reads.Add(1) == 4 {
+				r.at = r.at.Add(36 * time.Second)
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-time.After(30 * time.Second):
+				t.Error("fewer than 4 reads at the same time")
+			}
+		}
+		if d, _ := many(t, r, "item.get", false, keys[:10]...); reads.Load() != 4 || !slices.Equal(d.keys(), keys[:4]) || !slices.Equal(d.More, keys[4:10]) {
+			t.Errorf("%d reads: %v, more %v", reads.Load(), d.keys(), d.More)
+		}
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		r := newRig(t, nil)
+		for _, tc := range []struct{ args, summary string }{
+			{`{}`, "Give the key of an item, for example OVERSIRE-12."},
+			{`{"keys":[]}`, "Give the key of an item, for example OVERSIRE-12."},
+			{`{"key":"FAKE-1","keys":["FAKE-2"]}`, "Give key or keys, not both."},
+			{`{"keys":[` + strings.Repeat(`"a",`, 200) + `"a"]}`, "Give at most 200 keys."},
+			{`{"key":"FAKE-99"}`, "OverSire has no loaded item FAKE-99."},
+		} {
+			for _, id := range []string{"item.get", "item.markdown"} {
+				if res, _ := r.call(id, tc.args); res.Status != wire.AppCallNotAllowed || res.Summary != tc.summary {
+					t.Errorf("%s %.40s: %s %s", id, tc.args, res.Status, res.Summary)
+				}
+			}
+		}
+	})
+}
+
+func TestPutFile(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := ln.Addr().String()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	info := func() wire.DaemonInfo { return wire.DaemonInfo{Machine: "mbp", Contract: wire.DaemonContract} }
+	log := eventlog.New(1)
+	srv := server.NewServer(config.ServeConfig{Port: port, Tailscale: &off}, info, nil, log, sessions.NewBook("mbp", "", log, nil), nil)
+	srv.Log = slog.New(slog.DiscardHandler)
+	srv.Handle(work.NewImages(r.board).Routes(func(h http.HandlerFunc) http.HandlerFunc { return h })...)
+	done := make(chan struct{})
+	go func() { _ = srv.Run(t.Context()); close(done) }() // it gives the error of the context
+	t.Cleanup(func() { <-done })
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		conn, err := net.Dial("tcp4", address)
+		if err == nil {
+			_ = conn.Close() // only a probe
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal(err)
+		}
+	}
+
+	const content = "the bytes of a file"
+	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	large := strings.Repeat("0", 100<<20+1)
+	const octets = "application/octet-stream"
+	for _, tc := range []struct {
+		name, hash, kind, body string
+		status                 int
+	}{
+		{"a new file", sum(content), octets, content, 201},
+		{"the same file again", sum(content), octets, content, 204},
+		{"a different hash", sum("other"), octets, content + "!", 422},
+		{"a name that is no hash", "ABC", octets, content, 400},
+		{"too large", sum(large), octets, large, 413},
+		{"a different content type", sum(content), "image/png", content, 403},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://"+address+"/v1/item-files/"+tc.hash, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", tc.kind)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		text, _ := io.ReadAll(res.Body) // only for the message
+		_ = res.Body.Close()            // read in full
+		if res.StatusCode != tc.status {
+			t.Errorf("%s: %d %s, want %d", tc.name, res.StatusCode, text, tc.status)
+		}
 	}
 }

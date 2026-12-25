@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -135,23 +136,26 @@ func (b *Board) epicWrote(ctx context.Context, who server.Who, p wire.ProjectRef
 	b.Wrote(ctx, who, "epic-update", row, wire.VendorRefresh{Projects: []wire.ProjectRef{p}, Marks: []wire.VendorMark{m}})
 }
 
-// move puts the items in the epic, or takes them out with an empty id. Each item gets its mark. The project is read
-// one time, also after a failure.
-func (w *EpicWrites) move(ctx context.Context, who server.Who, s Snap, t provider.EpicTracker, items []provider.Item, epicID string) error {
+// move puts the items in the epic, or takes them out with an empty id. A built-in project moves all of them or none.
+// Each item gets its mark. The project is read one time, also after a failure.
+func (w *EpicWrites) move(ctx context.Context, who server.Who, s Snap, t epicTracker, items []provider.Item, epicID string) error {
 	p := s.Summary.Ref
 	var failed error
-	for n, i := range items {
-		if err := t.SetEpic(ctx, i.Ref(p), epicID); err != nil {
-			failed = fmt.Errorf("%s did not move. %w", i.Key, err)
-			if n > 0 {
-				failed = fmt.Errorf("%w %d before it moved.", failed, n)
+	err := Atomic(ctx, t, func(at provider.Tracker, follow func(func())) error {
+		for n, i := range items {
+			if err := at.(provider.EpicTracker).SetEpic(ctx, i.Ref(p), epicID); err != nil {
+				failed = fmt.Errorf("%s did not move. %w", i.Key, err)
+				if n > 0 {
+					failed = fmt.Errorf("%w %d before it moved.", failed, n)
+				}
+				break
 			}
-			break
+			follow(func() { w.b.marked(ctx, p, i.Key, mark(who, i.ID, ""), func(i *provider.Item) { i.EpicID = epicID }) })
 		}
-		w.b.marked(ctx, p, i.Key, mark(who, i.ID, ""), func(i *provider.Item) { i.EpicID = epicID })
-	}
+		return nil
+	})
 	w.b.Wrote(ctx, who, "", nil, wire.VendorRefresh{Projects: []wire.ProjectRef{p}})
-	return failed
+	return cmp.Or(failed, err)
 }
 
 func (w *EpicWrites) setEpic(ctx context.Context, c action.Call) (action.Answer, error) {

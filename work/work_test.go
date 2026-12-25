@@ -63,6 +63,7 @@ type rig struct {
 	settings *settings.Book
 
 	f        *providertest.FakeTracker
+	receipts work.Receipts // of the linked batches
 	board    *work.Board
 	docs     *docs.Book
 	writer   *capture.Writer
@@ -184,12 +185,15 @@ func (r *rig) actions(dir string, clock func() time.Time) {
 			return nil
 		}})
 	r.book = action.NewBook(action.Options{Machine: "mbp", Human: "fritz@example.com"})
-	r.book.Add(work.NewCreates(r.board, binder).Actions()...)
+	writes := work.Writes{Items: work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))),
+		Epics: work.NewEpicWrites(r.board), Intake: work.NewIntakeWrites(r.board, binder), Creates: work.NewCreates(r.board, binder)}
+	r.book.Add(work.NewBatches(r.board, writes, r.receipts).Actions()...)
+	r.book.Add(writes.Creates.Actions()...)
 	r.book.Add(work.NewReads(r.board, work.NewRelations(r.board, filepath.Join(dir, "read-relations.json"))).Actions()...)
-	r.book.Add(work.NewEpicWrites(r.board).Actions()...)
+	r.book.Add(writes.Epics.Actions()...)
 	r.book.Add(work.NewProjectWrites(r.board).Actions()...)
-	r.book.Add(work.NewIntakeWrites(r.board, binder).Actions()...)
-	r.book.Add(work.NewItemWrites(r.board, work.NewRelations(r.board, filepath.Join(dir, "relations.json"))).Actions()...)
+	r.book.Add(writes.Intake.Actions()...)
+	r.book.Add(writes.Items.Actions()...)
 	machines := func() []wire.GroupMember { return []wire.GroupMember{{Machine: "mbp"}, {Machine: "mba"}} }
 	r.book.Add(work.NewPeople(r.board, repos{providertest.NewFakeCI(), providertest.NewFakeCodeHost()}, machines).Actions()...)
 }

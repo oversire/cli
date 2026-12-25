@@ -19,6 +19,9 @@ var (
 	ErrDecoding     = errors.New("Bad answer")
 	ErrVendor       = errors.New("The vendor refused the call")
 	ErrStale        = errors.New("The item changed after you read it")
+	ErrTooLarge     = errors.New("The file is too large")
+	ErrHash         = errors.New("The bytes have a different hash")
+	ErrOtherBatch   = errors.New("The id is that of a batch with other calls")
 )
 
 const (

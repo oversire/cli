@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,7 @@ func (i Item) Ref() wire.ItemRef { return i.Item.Ref(i.Project.Summary.Ref) }
 type Board struct {
 	o       Options
 	changed chan struct{} // a signal for Relations.Run
+	base    *Board        // set: this is the draft of a batch, see Board.draft
 
 	mu      sync.Mutex
 	gen     int
@@ -101,7 +103,11 @@ func (b *Board) snapshot(key string) (docs.ProjectSnapshot, bool) {
 	if ok {
 		return s, true
 	}
-	if s, ok = b.o.Docs.Snapshot(key); ok {
+	read := b.o.Docs.Snapshot
+	if b.base != nil {
+		read = b.base.snapshot
+	}
+	if s, ok = read(key); ok {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		s = b.withUnread(key, s)
@@ -349,13 +355,28 @@ func (b *Board) caller(ctx context.Context, who server.Who) context.Context {
 // Wrote records a write to a vendor: it adds the row, then reads the changed places again. A nil row writes none. A
 // refresh with no project and no repo does no read. With Wait 0 the read starts and Wrote does not wait for it.
 // A row with no id gets one: verb makes it unique with the time. A row that the tracker writes itself is not added.
+// A draft records nothing. In a batch at a linked tracker, the rows name the batch and the read comes at its end.
 func (b *Board) Wrote(ctx context.Context, who server.Who, verb string, row *wire.EventDraft, r wire.VendorRefresh) {
+	if b.base != nil {
+		return
+	}
+	run, _ := ctx.Value(linkedKey{}).(*linkedRun)
 	if row != nil && !b.emitted(row) {
 		d, at := *row, b.o.Now()
 		d.At, d.Machine = at, b.o.Machine()
 		d.ActorType, d.Actor, d.Via = who.Type, who.Name, who.Via // the writer names a person
 		d.ID = cmp.Or(d.ID, fmt.Sprintf("app:%s:%s:%s:%d", d.Machine, cmp.Or(d.Item, "-"), verb, at.UnixMilli()))
+		if run != nil { // two calls of one batch can come in the same millisecond
+			d.Corr, d.ID = run.id, d.ID+":"+strconv.Itoa(run.call)
+		}
 		b.o.Rows.Add(ctx, "", d)
+	}
+	if run != nil {
+		run.later(r.Projects)
+		if len(r.Marks) == 0 {
+			return
+		}
+		r.Hint = true // the read keeps the marks
 	}
 	if len(r.Projects) == 0 && len(r.Repos) == 0 {
 		return

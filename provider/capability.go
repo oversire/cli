@@ -60,6 +60,9 @@ const (
 	CapItemRemove          Capability = "itemRemove"
 	CapRelationList        Capability = "relationList"
 	CapProjectCreate       Capability = "projectCreate"
+	CapBatch               Capability = "batch"
+	CapDetails             Capability = "details"
+	CapBytes               Capability = "bytes"
 )
 
 var interfaces = map[Capability]func(Provider) bool{
@@ -101,6 +104,9 @@ var interfaces = map[Capability]func(Provider) bool{
 	CapItemRemove:          is[ItemRemover],
 	CapRelationList:        is[RelationLister],
 	CapProjectCreate:       is[ProjectMaker],
+	CapBatch:               is[BatchWriter],
+	CapDetails:             is[DetailLister],
+	CapBytes:               is[BytesKeeper],
 }
 
 func is[T any](p Provider) bool {

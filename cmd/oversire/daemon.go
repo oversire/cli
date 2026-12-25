@@ -34,6 +34,7 @@ type daemonClient struct {
 	machine string // the member that has the artifact of an artifact call; see on
 	// contentType is the type of a body that is not JSON.
 	contentType string
+	stream      *io.SectionReader // a body that is read while it is sent, in place of the bytes of a call
 	// Client mode only: the credential, the paired daemon, the host of the pair and the other bases of the daemon.
 	token  string
 	target string
@@ -122,12 +123,18 @@ func (d daemonClient) do(ctx context.Context, method, path string, body []byte) 
 	var err error
 	for i, base := range append([]string{d.base}, d.alts...) {
 		var rd io.Reader
-		if body != nil {
+		switch {
+		case d.stream != nil:
+			rd = io.NewSectionReader(d.stream, 0, d.stream.Size())
+		case body != nil:
 			rd = bytes.NewReader(body)
 		}
 		req, rerr := http.NewRequestWithContext(ctx, method, base+path, rd)
 		if rerr != nil {
 			return nil, rerr
+		}
+		if d.stream != nil && d.stream.Size() > 0 {
+			req.ContentLength = d.stream.Size() // the type of the reader does not tell it
 		}
 		req.Header.Set("Content-Type", cmp.Or(d.contentType, "application/json"))
 		d.authorize(req)

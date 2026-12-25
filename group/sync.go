@@ -458,7 +458,7 @@ func (s *Syncer) takeHome(ctx context.Context, machine string, force bool) (home
 			return out, fmt.Errorf("group: copy the state of %s: %w", old.Machine, err)
 		}
 		if offline && i == 0 && s.required != nil && !force {
-			return out, server.Refuse(server.Conflict, "%s does not answer, and its tickets are only there. Wait for it, or use --force if %s is lost and restore a backup.", old.Machine, old.Machine)
+			return out, server.Refuse(server.Conflict, "%s does not answer. The tickets of OverSire, if there are any, are only on that machine. Wait for it. If %s is lost, use --force and restore a backup of the tickets.", old.Machine, old.Machine)
 		}
 		out.Records += n
 		out.Offline = out.Offline || offline

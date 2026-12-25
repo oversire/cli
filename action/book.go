@@ -445,6 +445,9 @@ func (s Spec) timeoutText(who string, args json.RawMessage) string {
 	if s.Kind == Read {
 		return who + " did not answer in time. Try again."
 	}
+	if s.ID == "item.batch" {
+		return who + " did not answer in time. Send the same batch again: it makes no change two times."
+	}
 	return who + " did not answer in time. The change can be made already. " +
 		"Check it before you try again, for example with: " + s.checkHint(args) + "."
 }

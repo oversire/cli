@@ -87,7 +87,7 @@ func (f *Forward) send(w http.ResponseWriter, req *http.Request, base, token, ho
 		server.WriteError(w, http.StatusBadGateway, f.noRoute(home))
 		return
 	}
-	for _, h := range []string{"Content-Type", "Retry-After"} {
+	for _, h := range []string{"Content-Type", "Content-Disposition", "Retry-After"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
 		}

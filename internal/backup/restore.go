@@ -33,7 +33,7 @@ func (b *Backup) Restore(ctx context.Context, name, data string) (Report, error)
 	if err != nil {
 		return m.Report, err
 	}
-	if err := b.inspect(ctx, &state{}, filepath.Join(folder, name), m); err != nil {
+	if err := b.inspect(ctx, &state{}, filepath.Join(folder, name), m, ""); err != nil {
 		return m.Report, fmt.Errorf("backup: the check of the copy %s failed: %w", name, err)
 	}
 	if err := b.known(ctx, filepath.Join(folder, name, dbName)); err != nil {
@@ -78,7 +78,7 @@ func Unused(ctx context.Context, path string) error {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(1000)")
+	db, err := sql.Open("sqlite", store.URI(path)+"?_pragma=busy_timeout(1000)")
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func stage(ctx context.Context, path, from string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if _, err := copyFile(path, from); err != nil {
+	if err := copyFile(path, from, ""); err != nil {
 		return fmt.Errorf("backup: copy the database: %w", err)
 	}
 	db, err := store.Open(ctx, path)

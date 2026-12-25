@@ -3,12 +3,16 @@ package work
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -16,17 +20,126 @@ import (
 
 const imageMost = 20 << 20
 
-// Images serves the bytes of the pictures of the items, so a page holds no address of the tracker.
+var fileHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Images serves the bytes of the pictures and the files of the items, so a page holds no address of the tracker. It
+// also takes the bytes of a new file.
 type Images struct {
 	b      *Board
-	client *http.Client
+	client *http.Client // its limit is that of a file; a picture has a shorter one
 }
 
-func NewImages(b *Board) *Images { return &Images{b, &http.Client{Timeout: time.Minute}} }
+func NewImages(b *Board) *Images { return &Images{b, &http.Client{Timeout: 10 * time.Minute}} }
 
-// Routes gives the picture route. home sends a call to the machine that reads the trackers.
+// Routes gives the picture route and the file routes. home sends a call to the machine that reads the trackers.
 func (m *Images) Routes(home func(http.HandlerFunc) http.HandlerFunc) []server.Route {
-	return []server.Route{{Pattern: "GET /v1/item-images/{id}", Access: server.Member, Handle: home(m.get)}}
+	return []server.Route{
+		{Pattern: "GET /v1/item-images/{id}", Access: server.Member, Handle: home(m.get)},
+		{Pattern: "GET /v1/item-files/{id}", Access: server.Member, Handle: home(m.download)},
+		{Pattern: "PUT /v1/item-files/{sha256}", Access: server.Member, Handle: home(m.put), Bytes: true},
+	}
+}
+
+// keeper gives the store of the file bytes of the home. A draft has that of its board.
+func (b *Board) keeper(ctx context.Context) (provider.BytesKeeper, error) {
+	for b.base != nil {
+		b = b.base
+	}
+	return adapter[provider.BytesKeeper](ctx, b, wire.AccountID{Provider: provider.BuiltinID, ID: provider.BuiltinAccount})
+}
+
+// put keeps the bytes of a file under their hash in the ticket store, for an item.attach that comes next.
+func (m *Images) put(w http.ResponseWriter, r *http.Request) {
+	sha := r.PathValue("sha256")
+	if !fileHash.MatchString(sha) {
+		server.WriteError(w, http.StatusBadRequest, "Give the SHA-256 hash of the file: 64 characters, 0 to 9 and a to f.")
+		return
+	}
+	keeper, err := m.b.keeper(r.Context())
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	has, err := keeper.HasBytes(r.Context(), sha)
+	if err != nil {
+		server.Fail(w, err)
+		return
+	}
+	if has {
+		_, _ = io.Copy(io.Discard, r.Body) // the caller sends the whole file before it reads the answer
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch err := keeper.PutBytes(r.Context(), sha, r.Body); {
+	case errors.Is(err, provider.ErrTooLarge):
+		server.WriteError(w, http.StatusRequestEntityTooLarge, "The file is larger than 100 MB.")
+	case errors.Is(err, provider.ErrHash):
+		server.WriteError(w, http.StatusUnprocessableEntity, "The bytes have a different hash.")
+	case err != nil:
+		server.Fail(w, err)
+	default:
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+// download sends a file as an attachment, so a browser does not show it as a page.
+func (m *Images) download(w http.ResponseWriter, r *http.Request) {
+	key, id := r.URL.Query().Get("key"), r.PathValue("id")
+	if key == "" {
+		server.WriteError(w, http.StatusBadRequest, "Give key.")
+		return
+	}
+	body, name, err := m.open(provider.WithUser(r.Context()), key, id)
+	switch {
+	case errors.Is(err, provider.ErrNotFound) || action.Refused(err):
+		server.WriteError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		server.WriteError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer body.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(w, body) // a cut answer is an error at the caller
+}
+
+// open gives the bytes and the name of a file: from the tracker, or from the signed address that it gives.
+func (m *Images) open(ctx context.Context, key, id string) (io.ReadCloser, string, error) {
+	it, ok, err := m.b.find(ctx, key)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case !ok:
+		return nil, "", action.NotAllowed("OverSire has no item %s.", key)
+	}
+	t, err := m.b.Tracker(ctx, it.Project.Summary.Ref.Account)
+	if err != nil {
+		return nil, "", err
+	}
+	if opener, ok := t.(provider.FileOpener); ok {
+		body, a, err := opener.OpenFile(ctx, it.Ref(), id)
+		return body, a.Name, err
+	}
+	reader, err := Need[provider.AttachmentReader](m.b, t, "attachments")
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := reader.Attachments(ctx, it.Ref())
+	if err != nil {
+		return nil, "", err
+	}
+	n := slices.IndexFunc(files, func(a provider.Attachment) bool { return a.ID == id })
+	if n < 0 {
+		return nil, "", action.NotAllowed("%s has no file with that id.", key)
+	}
+	address, err := reader.AttachmentURL(ctx, it.Ref(), files[n])
+	if err != nil {
+		return nil, "", err
+	}
+	body, err := m.signed(ctx, "file", address)
+	return body, files[n].Name, err
 }
 
 func (m *Images) get(w http.ResponseWriter, r *http.Request) {
@@ -147,24 +260,36 @@ func (m *Images) asset(ctx context.Context, assets provider.AssetResolver, id st
 	return m.fetch(ctx, address)
 }
 
-// fetch reads a signed address. It sends no token. No address gives no bytes.
+// fetch reads a picture from a signed address. No address gives no bytes.
 func (m *Images) fetch(ctx context.Context, address string) ([]byte, error) {
 	if address == "" {
 		return nil, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	body, err := m.signed(ctx, "picture", address)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return limited(body)
+}
+
+// signed reads a signed address. It sends no token, and the address is not in an error.
+func (m *Images) signed(ctx context.Context, what, address string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, errors.New("The address of the picture is not correct.")
+		return nil, fmt.Errorf("The address of the %s is not correct.", what)
 	}
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, errors.New("The picture did not load.") // the address is signed, so it is not in the text
+		return nil, fmt.Errorf("The %s did not load.", what)
 	}
-	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("The picture did not load: " + res.Status)
+		res.Body.Close()
+		return nil, fmt.Errorf("The %s did not load: %s", what, res.Status)
 	}
-	return limited(res.Body)
+	return res.Body, nil
 }
 
 // picture reads a file that the tracker opened.

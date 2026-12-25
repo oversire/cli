@@ -21,6 +21,8 @@ The agent runtimes are not providers. See `adding-a-runtime.md`.
 
 `TestImports` in `provider` checks the import rules.
 
+The ticket store of the daemon is the built-in tracker (`provider/oversire`). It alone can import `internal/tracker` and `internal/core`. It has no account form and no token, it writes its own event rows, and it does not do the steps 7 and 8. Do not copy it for a vendor.
+
 ## 2. Make the package
 
 Make `provider/<vendor>/`. The package has one exported `Descriptor` and one type for the adapter.
@@ -71,6 +73,13 @@ An optional part is an interface. The type of the adapter gives the capability: 
 | `collaborators`, `commitChecks`, `changeFiles` | `CollaboratorLister`, `CommitChecker`, `ChangeFilesReader` |
 | `rerunJob`, `dispatch`, `gates`, `commitPolling`, `logs` | `JobRerunner`, `Dispatcher`, `GateApprover`, `CommitPoller`, `LogReader` |
 | `block` | `BlockWriter`: one marked part at the end of the body of an item, for the write-back. The rest of the body stays byte for byte. |
+| `attachmentRemove`, `fileOpen`, `bytes` | `AttachmentRemover`, `FileOpener`, `BytesKeeper` |
+| `commentEdit`, `linkRemove`, `itemRemove` | `CommentEditor`, `LinkRemover`, `ItemRemover` (archive, delete, restore) |
+| `relationList`, `details`, `batch` | `RelationLister`, `DetailLister`, `BatchWriter`: one call for many items |
+| `projectCreate` | `ProjectMaker`: projects and statuses |
+| `owners`, `repoWebhooks` | `OwnerLister`, `RepoWebhookManager` |
+
+A file list can give `Attachment.URL`. Then no `AttachmentURL` call follows. An action whose capability is missing answers "<Vendor> has no X".
 
 A capability with no interface is a flag: `priority`, `subItems`, `dates`, `estimate`, `changeActions`, `rerun`, `cancel` and `annotations`. Give the flags in `Flags`. Do not put a capability that has an interface in `Flags`. Without `changeActions`, `rerun` or `cancel`, `Perform` gives `Unsupported` of that capability.
 

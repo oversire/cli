@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, causes, errorText, get, newTrace, send, streamURL } from './client'
+import { ApiError, batch, causes, errorText, get, newTrace, send, streamURL } from './client'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -16,6 +16,22 @@ describe('get and send', () => {
       n: 1,
     })
     expect(fetch.mock.calls[0]?.[0]).toBe('/v1/a?x=1&y=a&y=b&t=true')
+  })
+
+  it('sends a batch again with the same id while the home has more', async () => {
+    let more = true
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => {
+      const body = JSON.stringify({ status: 'ok', data: { more } })
+      more = false
+      return new Response(body)
+    })
+    vi.stubGlobal('fetch', fetch)
+    await expect(batch([{ action: 'item.start', args: { key: 'A-1' } }])).resolves.toMatchObject({
+      status: 'ok',
+    })
+    const [first, second] = fetch.mock.calls.map((c) => c[1].body)
+    expect(second).toBe(first)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('sends JSON and reads a 204', async () => {

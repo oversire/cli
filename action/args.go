@@ -10,9 +10,10 @@ import (
 	"strings"
 )
 
-// check finds an unknown name, a missing arg, a wrong type and a value that is not in the enum, also in the fields.
-// Only MCP uses it. The other doors keep the checks of the methods, because an old app can send an arg that is gone.
-func check(args []Arg, input json.RawMessage) error {
+// Check finds an unknown name, a missing arg, a wrong type and a value that is not in the enum, also in the fields.
+// MCP and item.batch use it. The other doors keep the checks of the methods, because an old app can send an arg that
+// is gone.
+func Check(args []Arg, input json.RawMessage) error {
 	var v any = map[string]any{}
 	if len(input) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(input))

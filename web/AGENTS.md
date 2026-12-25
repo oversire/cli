@@ -45,6 +45,7 @@ export function get<T>(path: `/v1/${string}`, o?: CallOptions): Promise<T>
 export function send<T>(method: 'POST'|'PUT'|'PATCH'|'DELETE', path: `/v1/${string}`, body?: unknown, o?: CallOptions): Promise<T>
 export function streamURL(path: `/v1/${string}`, query?: Query): string   // ws(s) URL, for /v1/sessions/{id}/stream
 export function errorText(e: unknown): string
+export function batch(calls: BatchCall[]): Promise<AppCallResult>   // item.batch: { as?, action, args }. It sends the rest itself
 export function headers(more?: Record<string, string>, signal?: AbortSignal): Record<string, string>  // for a direct fetch
 export const causes: WeakMap<AbortSignal, string>   // the trace of a load that a change caused. resource.ts fills it
 export function newTrace(): void                    // a new action of the user

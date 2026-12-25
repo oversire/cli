@@ -55,7 +55,7 @@ func TestExportImport(t *testing.T) {
 	for name, bad := range map[string]string{
 		"cut":          raw[:len(raw)/2],
 		"wrong counts": strings.Replace(raw, `"items":2`, `"items":3`, 1),
-		"newer schema": strings.Replace(raw, `"schema":1`, `"schema":9`, 1),
+		"newer schema": strings.Replace(raw, `"schema":`, `"schema":9`, 1),
 	} {
 		if _, err := f.s.Import(f.ctx(), strings.NewReader(bad)); err == nil {
 			t.Errorf("%s: no error", name)
@@ -64,6 +64,15 @@ func TestExportImport(t *testing.T) {
 		f.ok(err)
 		same(t, name+": items", titles(items), []string{"stale"})
 	}
+
+	empty := newFixture(t)
+	none, _, _ := empty.export()
+	if _, err := f.s.Import(f.ctx(), strings.NewReader(none)); !errors.Is(err, tracker.ErrState) {
+		t.Errorf("an export with no item: %v", err)
+	}
+	kept, err := f.s.Items(f.ctx(), tracker.ItemFilter{})
+	f.ok(err)
+	same(t, "items after an export with no item", titles(kept), []string{"stale"})
 
 	before := len(f.rows(""))
 	got, err := f.s.Import(f.ctx(), strings.NewReader(raw))

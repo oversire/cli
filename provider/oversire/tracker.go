@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -70,8 +71,12 @@ func failure(err error) error {
 		return err
 	case errors.Is(err, tracker.ErrNotFound):
 		kind = provider.ErrNotFound
-	case errors.Is(err, tracker.ErrStale):
+	case errors.Is(err, tracker.ErrStale), errors.Is(err, tracker.ErrFrozen): // a conflict
 		kind = provider.ErrStale
+	case errors.Is(err, tracker.ErrTooLarge):
+		kind = provider.ErrTooLarge
+	case errors.Is(err, tracker.ErrOtherBatch):
+		kind = provider.ErrOtherBatch
 	default:
 		kind = provider.ErrVendor
 	}
@@ -324,6 +329,37 @@ func (a *adapter) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comm
 	return out, nil
 }
 
+func (a *adapter) Details(ctx context.Context, items []wire.ItemRef) (map[string]provider.ItemDetail, error) {
+	ids := make([]string, len(items))
+	for n, i := range items {
+		ids[n] = i.ID
+	}
+	comments, err := a.s.Comments(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	links, err := a.s.Links(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	files, err := a.s.Files(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	out := map[string]provider.ItemDetail{}
+	for _, i := range items {
+		d := provider.ItemDetail{Comments: []provider.Comment{}, Links: []string{}, Files: a.attachments(i.Key, files[i.ID])}
+		for _, c := range comments[i.ID] {
+			d.Comments = append(d.Comments, a.comment(i.Key, c))
+		}
+		for _, l := range links[i.ID] {
+			d.Links = append(d.Links, l.URL)
+		}
+		out[i.Key] = d
+	}
+	return out, nil
+}
+
 func draft(d provider.ItemDraft) tracker.ItemDraft {
 	return tracker.ItemDraft{Title: d.Title, Body: d.BodyMarkdown, Status: d.Status, Priority: *storedPriority(&d.Priority),
 		Estimate: d.Estimate, StartDay: d.StartDate, DueDay: d.DueDate, Parent: d.Parent, Labels: d.Labels}
@@ -338,12 +374,14 @@ func (a *adapter) Create(ctx context.Context, p wire.ProjectRef, d provider.Item
 }
 
 func (a *adapter) Update(ctx context.Context, i wire.ItemRef, patch wire.ItemPatch) error {
-	_, err := a.apply(ctx, tracker.EditItem{Item: i.ID, ItemPatch: tracker.ItemPatch{
-		Title: patch.Title, Body: patch.BodyMarkdown, Status: patch.Status, Priority: storedPriority(patch.Priority),
-		Estimate: patch.Estimate, StartDay: patch.StartDate, DueDay: patch.DueDate, Parent: patch.Parent,
-		Labels: patch.Labels, Assignees: patch.Assignees, Revision: patch.Revision, Cause: tracker.Cause(provider.CauseOf(ctx)),
-	}})
+	_, err := a.apply(ctx, tracker.EditItem{Item: i.ID, ItemPatch: itemPatch(patch, provider.CauseOf(ctx))})
 	return err
+}
+
+func itemPatch(p wire.ItemPatch, why provider.Cause) tracker.ItemPatch {
+	return tracker.ItemPatch{Title: p.Title, Body: p.BodyMarkdown, Status: p.Status, Priority: storedPriority(p.Priority),
+		Estimate: p.Estimate, StartDay: p.StartDate, DueDay: p.DueDate, Parent: p.Parent, Labels: p.Labels,
+		Assignees: p.Assignees, Revision: p.Revision, Cause: tracker.Cause(why)}
 }
 
 func (a *adapter) AssignMe(ctx context.Context, i wire.ItemRef) error {
@@ -394,7 +432,15 @@ func (a *adapter) DeleteItem(ctx context.Context, i wire.ItemRef) error {
 	return err
 }
 
+// RestoreItem takes a ref with no ID too: no other read gives the id of a deleted item.
 func (a *adapter) RestoreItem(ctx context.Context, i wire.ItemRef) error {
+	if i.ID == "" {
+		it, err := a.s.DeletedItem(ctx, i.Key)
+		if err != nil {
+			return failure(err)
+		}
+		i.ID = it.ID
+	}
 	_, err := a.apply(ctx, tracker.RestoreItem{Item: i.ID})
 	return err
 }
@@ -514,15 +560,19 @@ func (a *adapter) Relations(ctx context.Context, i wire.ItemRef) ([]wire.ItemRel
 }
 
 func (a *adapter) Relate(ctx context.Context, i wire.ItemRef, p wire.RelationPatch) error {
-	op := tracker.Relate{Item: i.ID}
+	_, err := a.apply(ctx, relate(i.ID, p))
+	return err
+}
+
+func relate(item string, p wire.RelationPatch) tracker.Relate {
+	op := tracker.Relate{Item: item}
 	for _, r := range p.Add {
 		op.Add = append(op.Add, stored(r))
 	}
 	for _, r := range p.Remove {
 		op.Remove = append(op.Remove, stored(r))
 	}
-	_, err := a.apply(ctx, op)
-	return err
+	return op
 }
 
 func (a *adapter) ProjectRelations(ctx context.Context, p wire.ProjectRef) (map[string][]wire.ItemRelation, error) {
@@ -641,19 +691,25 @@ func attachment(f tracker.File) provider.Attachment {
 		MimeType: cmp.Or(f.Mime, "application/octet-stream")}
 }
 
-// Attachments leaves out the pictures of the bodies and the comments.
+// attachments leaves out the pictures of the bodies and the comments.
+func (a *adapter) attachments(itemKey string, files []tracker.File) []provider.Attachment {
+	out := []provider.Attachment{}
+	for _, f := range files {
+		if !f.Inline {
+			listed := attachment(f)
+			listed.URL = a.fileURL(itemKey, f.ID)
+			out = append(out, listed)
+		}
+	}
+	return out
+}
+
 func (a *adapter) Attachments(ctx context.Context, i wire.ItemRef) ([]provider.Attachment, error) {
 	list, err := a.s.Files(ctx, []string{i.ID})
 	if err != nil {
 		return nil, failure(err)
 	}
-	out := []provider.Attachment{}
-	for _, f := range list[i.ID] {
-		if !f.Inline {
-			out = append(out, attachment(f))
-		}
-	}
-	return out, nil
+	return a.attachments(i.Key, list[i.ID]), nil
 }
 
 // open gives the bytes of a file of the item, or of each item when itemID is "".
@@ -674,22 +730,26 @@ func (a *adapter) OpenFile(ctx context.Context, i wire.ItemRef, fileID string) (
 	return r, attachment(f), err
 }
 
-// fileURL is the address of the bytes on this disk.
-func (a *adapter) fileURL(ctx context.Context, itemID, fileID string) (string, error) {
-	r, f, err := a.open(ctx, itemID, fileID)
+// fileURL is the address of the route of the daemon that sends the bytes.
+func (a *adapter) fileURL(itemKey, fileID string) string {
+	return a.web() + "/v1/item-files/" + url.PathEscape(fileID) + "?key=" + url.QueryEscape(itemKey)
+}
+
+func (a *adapter) AttachmentURL(_ context.Context, i wire.ItemRef, f provider.Attachment) (string, error) {
+	return a.fileURL(i.Key, f.ID), nil
+}
+
+func (a *adapter) AssetURL(ctx context.Context, fileID string) (string, error) {
+	r, f, err := a.open(ctx, "", fileID)
 	if err != nil {
 		return "", err
 	}
 	r.Close()
-	return (&url.URL{Scheme: "file", Path: a.s.Path(f.SHA256)}).String(), nil
-}
-
-func (a *adapter) AttachmentURL(ctx context.Context, i wire.ItemRef, f provider.Attachment) (string, error) {
-	return a.fileURL(ctx, i.ID, f.ID)
-}
-
-func (a *adapter) AssetURL(ctx context.Context, fileID string) (string, error) {
-	return a.fileURL(ctx, "", fileID)
+	it, err := a.s.Item(ctx, f.Item)
+	if err != nil {
+		return "", failure(err)
+	}
+	return a.fileURL(it.Key, fileID), nil
 }
 
 func (a *adapter) AssetIDs(markdown string) []string {
@@ -707,6 +767,37 @@ func (a *adapter) Attach(ctx context.Context, i wire.ItemRef, f provider.Upload)
 	}
 	res, err := a.apply(ctx, tracker.AddFile{Item: i.ID, Name: f.Name, Mime: f.MimeType, SHA256: sha})
 	return res.ID, err
+}
+
+func (a *adapter) HasBytes(ctx context.Context, sha256 string) (bool, error) {
+	has, err := a.s.HasBytes(ctx, sha256)
+	return has, failure(err)
+}
+
+// PutBytes keeps bytes of a different hash too: the daily clean removes them.
+func (a *adapter) PutBytes(ctx context.Context, sha256 string, r io.Reader) error {
+	got, _, err := a.s.PutBytes(ctx, r)
+	if err != nil {
+		return failure(err)
+	}
+	if got != sha256 {
+		return &provider.Error{Kind: provider.ErrHash}
+	}
+	return nil
+}
+
+func (a *adapter) OpenBytes(ctx context.Context, sha256 string) (io.ReadCloser, error) {
+	switch has, err := a.HasBytes(ctx, sha256); {
+	case err != nil:
+		return nil, err
+	case !has:
+		return nil, &provider.Error{Kind: provider.ErrNotFound, Message: "The store has no bytes with that hash."}
+	}
+	f, err := os.Open(a.s.Path(sha256))
+	if err != nil {
+		return nil, failure(err)
+	}
+	return f, nil
 }
 
 func (a *adapter) RemoveAttachment(ctx context.Context, i wire.ItemRef, fileID string) error {
@@ -817,9 +908,12 @@ func (a *adapter) Triage(ctx context.Context, p wire.ProjectRef, i provider.Inta
 		}
 		return a.Relate(ctx, item, wire.RelationPatch{Add: act.Relations})
 	}
-	_, err := a.apply(ctx, tracker.Triage{Item: i.WorkItemID, TriageAction: tracker.TriageAction{
-		Kind: string(act.Kind), Until: act.Until, DuplicateOf: act.DuplicateOf}})
+	_, err := a.apply(ctx, tracker.Triage{Item: i.WorkItemID, TriageAction: triageAction(act)})
 	return err
+}
+
+func triageAction(a provider.IntakeAction) tracker.TriageAction {
+	return tracker.TriageAction{Kind: string(a.Kind), Until: a.Until, DuplicateOf: a.DuplicateOf}
 }
 
 func day(s string) time.Time {
@@ -872,29 +966,33 @@ func (a *adapter) madeEpic(ctx context.Context, p wire.ProjectRef, epicID string
 }
 
 func (a *adapter) CreateEpic(ctx context.Context, p wire.ProjectRef, d provider.EpicDraft) (provider.Epic, error) {
-	res, err := a.apply(ctx, tracker.CreateEpic{Project: p.ID, EpicDraft: tracker.EpicDraft{
-		Title: d.Title, Goal: d.Goal, Lead: d.Lead, State: string(d.State),
-		StartDay: dayText(d.StartDate), TargetDay: dayText(d.TargetDate)}})
+	res, err := a.apply(ctx, tracker.CreateEpic{Project: p.ID, EpicDraft: epicDraft(d)})
 	if err != nil {
 		return provider.Epic{}, err
 	}
 	return a.madeEpic(ctx, p, res.ID)
 }
 
+func epicDraft(d provider.EpicDraft) tracker.EpicDraft {
+	return tracker.EpicDraft{Title: d.Title, Goal: d.Goal, Lead: d.Lead, State: string(d.State),
+		StartDay: dayText(d.StartDate), TargetDay: dayText(d.TargetDate)}
+}
+
+func epicPatch(p provider.EpicPatch, why provider.Cause) tracker.EpicPatch {
+	out := tracker.EpicPatch{Title: p.Title, Goal: p.Goal, Lead: p.Lead, State: (*string)(p.State), Cause: tracker.Cause(why)}
+	if p.StartDate != nil {
+		text := dayText(*p.StartDate)
+		out.StartDay = &text
+	}
+	if p.TargetDate != nil {
+		text := dayText(*p.TargetDate)
+		out.TargetDay = &text
+	}
+	return out
+}
+
 func (a *adapter) UpdateEpic(ctx context.Context, e provider.Epic, patch provider.EpicPatch) (provider.Epic, error) {
-	change := tracker.EpicPatch{Title: patch.Title, Goal: patch.Goal, Lead: patch.Lead,
-		Cause: tracker.Cause(provider.CauseOf(ctx))}
-	if patch.State != nil {
-		change.State = (*string)(patch.State)
-	}
-	if patch.StartDate != nil {
-		text := dayText(*patch.StartDate)
-		change.StartDay = &text
-	}
-	if patch.TargetDate != nil {
-		text := dayText(*patch.TargetDate)
-		change.TargetDay = &text
-	}
+	change := epicPatch(patch, provider.CauseOf(ctx))
 	if _, err := a.apply(ctx, tracker.EditEpic{Epic: e.ID, EpicPatch: change}); err != nil {
 		return provider.Epic{}, err
 	}

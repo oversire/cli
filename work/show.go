@@ -70,6 +70,14 @@ func (b *Board) showEpicChange(p wire.ProjectRef, e provider.Epic) {
 	})
 }
 
+// showIntake shows a made intake item until a read has it.
+func (b *Board) showIntake(p wire.ProjectRef, i provider.IntakeItem) {
+	is := func(x provider.IntakeItem) bool { return x.ID == i.ID }
+	b.keep(p, func(s docs.ProjectSnapshot, at time.Time) bool {
+		return slices.ContainsFunc(s.Intake, is) || s.FetchedAt.Sub(at) >= madeKept
+	}, func(s *docs.ProjectSnapshot) { s.Intake = append(s.Intake, i) })
+}
+
 // HideIntake hides a triaged intake item until a read started after the write.
 func (b *Board) HideIntake(p wire.ProjectRef, intakeID string) {
 	b.keep(p, after, func(s *docs.ProjectSnapshot) {
@@ -78,9 +86,21 @@ func (b *Board) HideIntake(p wire.ProjectRef, intakeID string) {
 }
 
 func (b *Board) keep(p wire.ProjectRef, read func(docs.ProjectSnapshot, time.Time) bool, apply func(*docs.ProjectSnapshot)) {
+	key := p.StoreKey()
+	if b.base != nil { // no read ends the write of a draft: the cache holds it
+		s, ok := b.snapshot(key)
+		if !ok {
+			return
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s = cloned(s)
+		apply(&s)
+		b.cache[key] = s
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	key := p.StoreKey()
 	b.unread[key] = append(b.unread[key], unread{b.o.Now(), read, apply})
 	b.gen++
 	delete(b.cache, key)
@@ -93,10 +113,16 @@ func (b *Board) withUnread(key string, s docs.ProjectSnapshot) docs.ProjectSnaps
 	if len(list) == 0 {
 		return s
 	}
-	s.Items, s.Index = slices.Clone(s.Items), slices.Clone(s.Index)
-	s.Epics, s.Intake = slices.Clone(s.Epics), slices.Clone(s.Intake)
+	s = cloned(s)
 	for _, w := range list {
 		w.apply(&s)
 	}
+	return s
+}
+
+// cloned gives s with its own lists, for a change of them.
+func cloned(s docs.ProjectSnapshot) docs.ProjectSnapshot {
+	s.Items, s.Index = slices.Clone(s.Items), slices.Clone(s.Index)
+	s.Epics, s.Intake = slices.Clone(s.Epics), slices.Clone(s.Intake)
 	return s
 }

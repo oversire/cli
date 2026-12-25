@@ -129,11 +129,8 @@ func (s *Store) ItemByRef(ctx context.Context, ref string) (Item, error) {
 	ref = strings.TrimSpace(ref)
 	q := s.reads(ctx)
 	where, args := "i.id = ?", []any{ref}
-	if m := keyRefPattern.FindStringSubmatch(ref); m != nil {
-		n, _ := strconv.Atoi(m[2]) // the pattern has only digits
-		key := strings.ToUpper(m[1])
-		where = "i.number = ? AND (p.key = ? OR EXISTS(SELECT 1 FROM json_each(p.old_keys) WHERE value = ?))"
-		args = []any{n, key, key}
+	if byKey, keys := keyWhere(ref); byKey != "" {
+		where, args = byKey, keys
 	}
 	it, err := s.one(ctx, q, ref, where, args...)
 	if !errors.Is(err, ErrNotFound) {
@@ -145,6 +142,33 @@ func (s *Store) ItemByRef(ctx context.Context, ref string) (Item, error) {
 	}
 	return s.one(ctx, q, ref, `i.id IN (SELECT item_id FROM origins WHERE kind = 'item'
 		AND (old_id = ? OR old_key = ? OR url IN (?, ?)))`, ref, ref, url, url+"/")
+}
+
+// keyWhere selects the item of a key or an old key. It gives "" when ref is not a key.
+func keyWhere(ref string) (string, []any) {
+	m := keyRefPattern.FindStringSubmatch(ref)
+	if m == nil {
+		return "", nil
+	}
+	n, _ := strconv.Atoi(m[2]) // the pattern has only digits
+	key := strings.ToUpper(m[1])
+	return "i.number = ? AND (p.key = ? OR EXISTS(SELECT 1 FROM json_each(p.old_keys) WHERE value = ?))", []any{n, key, key}
+}
+
+// DeletedItem gives the deleted item of a key, for a restore.
+func (s *Store) DeletedItem(ctx context.Context, key string) (Item, error) {
+	where, args := keyWhere(key)
+	if where == "" {
+		return Item{}, fmt.Errorf("%w: item %s", ErrNotFound, key)
+	}
+	items, err := s.queryItems(ctx, s.reads(ctx), false, "i.deleted_at != 0 AND "+where, args...)
+	if err != nil {
+		return Item{}, err
+	}
+	if len(items) == 0 {
+		return Item{}, fmt.Errorf("%w: no deleted item %s", ErrNotFound, key)
+	}
+	return items[0], nil
 }
 
 // one gives the first item of where that is not deleted, with all its data.
@@ -398,7 +422,12 @@ func (r *run) activity(it Item) error {
 	return err
 }
 
-func result(it Item) Result { return Result{ID: it.ID, Key: it.Key, Revision: it.Revision} }
+func result(it Item) Result { return part(it, it.ID) }
+
+// part is the result of an operation on a part of the item, as a comment.
+func part(it Item, id string) Result {
+	return Result{ID: id, Key: it.Key, Project: it.Project, Revision: it.Revision}
+}
 
 // ItemDraft is a new item. Status, Epic, Labels and Assignees are ids. Parent and Epic can be "@name".
 type ItemDraft struct {
@@ -503,6 +532,9 @@ func (r *run) checkDraft(id string, p projectRow, d ItemDraft) (ItemDraft, error
 		if d.Parent, err = r.parent(id, p.id, d.Parent); err != nil {
 			return d, err
 		}
+	}
+	if d.Labels, err = r.ids(d.Labels); err != nil {
+		return d, err
 	}
 	if d.Assignees == nil && p.defaultAssignee != "" {
 		d.Assignees = []string{p.defaultAssignee}
@@ -685,6 +717,10 @@ func (e *edit) newParent(p ItemPatch) error {
 
 func (e *edit) sets(p ItemPatch) error {
 	if p.Labels != nil {
+		var err error
+		if p.Labels, err = e.r.ids(p.Labels); err != nil {
+			return err
+		}
 		if err := e.r.owned("labels", e.it.Project, p.Labels); err != nil {
 			return err
 		}
@@ -955,7 +991,7 @@ func (op AddComment) apply(r *run) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{ID: id, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, id), r.activity(it)
 }
 
 // comment gives the item of a comment that is not deleted.
@@ -981,7 +1017,7 @@ func (op EditComment) apply(r *run) (Result, error) {
 	if strings.TrimSpace(op.Body) == "" {
 		return Result{}, fmt.Errorf("%w: the comment is empty", ErrInvalid)
 	}
-	res := Result{ID: op.ID, Key: it.Key, Revision: it.Revision}
+	res := part(it, op.ID)
 	n, err := r.exec("UPDATE comments SET body = ?, edited_at = ? WHERE id = ? AND body != ?", op.Body, millis(r.at), op.ID, op.Body)
 	if err != nil || n == 0 {
 		return res, err
@@ -1005,7 +1041,7 @@ func (op DeleteComment) apply(r *run) (Result, error) {
 	if _, err := r.event(it, CommentDeleted{Comment: op.ID}, "Comment deleted"); err != nil {
 		return Result{}, err
 	}
-	return Result{ID: op.ID, Key: it.Key, Revision: it.Revision}, r.activity(it)
+	return part(it, op.ID), r.activity(it)
 }
 
 // AddLink adds a link to the item. A link with the same URL stays as it is.
@@ -1024,7 +1060,7 @@ func (op AddLink) apply(r *run) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Key: it.Key, Revision: it.Revision}
+	res := part(it, "")
 	err = r.tx.QueryRowContext(r.tx.Context(), "SELECT id FROM links WHERE item_id = ? AND url = ?", it.ID, url).Scan(&res.ID)
 	if err != nil {
 		return Result{}, fmt.Errorf("tracker: link: %w", err)

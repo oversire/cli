@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { get } from '../../api/client'
+import { type BatchCall, batch, get } from '../../api/client'
 import { useResource } from '../../api/resource'
 import { canWrite } from '../../api/session'
 import type { ItemDraft } from '../../api/wire/work'
@@ -68,33 +68,47 @@ export async function base64(file: File): Promise<string> {
   return url.slice(url.indexOf(',') + 1)
 }
 
-// Makes the item, then assigns it and uploads its files. A later step that fails shows its text.
+// A call body has at most 16 MB, and base64 makes the files a third larger.
+const BATCH_FILES = 11 << 20
+
+// Makes the item, assigns it and adds its files in one call. A step that fails shows its text.
 async function create(d: Draft, files: File[]): Promise<string | undefined> {
-  const made = await write(io, 'item.create', {
+  const calls: BatchCall[] = [
+    {
+      as: 'item',
+      action: 'item.create',
+      args: {
+        project: d.project,
+        title: d.title.trim(),
+        body: d.goal,
+        ...(d.priority && { priority: d.priority }),
+        ...(d.labels.length && { labels: d.labels }),
+        ...(d.epic && { epic: d.epic }),
+        ...(d.parent.trim() && { parent: d.parent.trim() }),
+      },
+    },
+  ]
+  if (d.assignee) calls.push({ action: 'item.assign', args: { key: '@item', people: [d.assignee] } })
+  const attach = async (key: string, file: File) => ({
+    key,
     project: d.project,
-    title: d.title.trim(),
-    body: d.goal,
-    ...(d.priority && { priority: d.priority }),
-    ...(d.labels.length && { labels: d.labels }),
-    ...(d.epic && { epic: d.epic }),
-    ...(d.parent.trim() && { parent: d.parent.trim() }),
+    name: file.name,
+    mimeType: file.type,
+    data: await base64(file),
   })
-  if (!made) return undefined
-  const { key, id, url } = made.data as { key: string; id: string; url: string }
-  if (d.assignee) await write(io, 'item.assign', { key, people: [d.assignee] })
-  for (const file of files) {
-    await write(io, 'item.attach', {
-      key,
-      id,
-      url,
-      project: d.project,
-      name: file.name,
-      mimeType: file.type,
-      data: await base64(file),
-    })
+  const together = files.reduce((n, f) => n + f.size, 0) <= BATCH_FILES
+  if (together) {
+    for (const file of files) calls.push({ action: 'item.attach', args: await attach('@item', file) })
   }
-  toast({ title: made.summary })
-  return key
+  const r = await batch(calls)
+  if (r.status !== 'ok') toast({ title: r.summary, state: 'fail' })
+  const made = (r.data as { results?: { status: string; key: string; note?: string }[] })?.results?.[0]
+  if (made?.status !== 'ok') return undefined
+  if (!together) {
+    for (const file of files) await write(io, 'item.attach', await attach(made.key, file))
+  }
+  toast({ title: [`${made.key} is made.`, made.note].filter(Boolean).join(' ') })
+  return made.key
 }
 
 // The text of the shim is read one time. It is never in a URL.

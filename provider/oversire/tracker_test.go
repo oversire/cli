@@ -6,13 +6,17 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oversire/cli/internal/core/event"
+	"github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire"
 	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/wire"
@@ -94,6 +98,36 @@ func TestWrites(t *testing.T) {
 	if _, _, err := b.(provider.FileOpener).OpenFile(ctx, other, id); !errors.Is(err, provider.ErrNotFound) {
 		t.Fatalf("a file by another item: %v", err)
 	}
+	bytesOf := b.(provider.BytesKeeper)
+	sha := "277089d91c0bdf4f2e6862ba7e4a07605119431f5d13f726dd352b06f1b206a9" // of "bytes"
+	if err := bytesOf.PutBytes(ctx, sha, strings.NewReader("other")); !errors.Is(err, provider.ErrHash) {
+		t.Fatalf("bytes of a different hash: %v", err)
+	}
+	must(t, bytesOf.PutBytes(ctx, sha, strings.NewReader("bytes")))
+	if has, err := bytesOf.HasBytes(ctx, sha); err != nil || !has {
+		t.Fatalf("has = %t, %v", has, err)
+	}
+	must(t, b.Comment(ctx, i, "kept"))
+	must(t, b.(provider.LinkManager).AddLink(ctx, i, "https://x.test/0", "zero"))
+	details, err := b.(provider.DetailLister).Details(ctx, []wire.ItemRef{i, other})
+	must(t, err)
+	if d, e := details[i.Key], details[other.Key]; len(d.Comments) != 1 || d.Comments[0].Body != "kept" ||
+		!slices.Equal(d.Links, []string{"https://x.test/0"}) || len(d.Files) != 1 || d.Files[0].ID != id ||
+		len(e.Comments)+len(e.Links)+len(e.Files) != 0 {
+		t.Fatalf("details = %+v", details)
+	}
+	address, err := b.(provider.AttachmentReader).AttachmentURL(ctx, i, details[i.Key].Files[0])
+	if err != nil || details[i.Key].Files[0].URL != address {
+		t.Fatalf("url %q, want %q, %v", details[i.Key].Files[0].URL, address, err)
+	}
+	kept, err := bytesOf.OpenBytes(ctx, sha)
+	must(t, err)
+	got, err := io.ReadAll(kept)
+	must(t, errors.Join(err, kept.Close()))
+	if _, err := bytesOf.OpenBytes(ctx, strings.Repeat("0", 64)); string(got) != "bytes" || !errors.Is(err, provider.ErrNotFound) {
+		t.Fatalf("bytes %q, of an unknown hash %v", got, err)
+	}
+	must(t, b.(provider.LinkRemover).RemoveLink(ctx, i, "https://x.test/0"))
 	must(t, b.(provider.AttachmentRemover).RemoveAttachment(ctx, i, id))
 
 	links := b.(provider.LinkManager)
@@ -143,6 +177,24 @@ func TestWrites(t *testing.T) {
 		if listed() != c.want {
 			t.Fatalf("%s: listed = %t", c.name, !c.want)
 		}
+	}
+}
+
+// A write while the home moves is a conflict with its own text.
+func TestFrozenWrite(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "core.db"))
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	log, err := event.New(t.Context(), db)
+	must(t, err)
+	s := tracker.New(db, log, t.TempDir(), time.Now)
+	must(t, db.Migrate(t.Context(), "tracker", s.Module().Schema))
+	p, err := oversire.Descriptor(s, func() string { return "" }).Make(provider.Account{ID: oversiretest.Account}, provider.Env{})
+	must(t, err)
+	must(t, s.Freeze(t.Context(), time.Minute))
+	_, err = p.(provider.ProjectMaker).CreateProject(t.Context(), provider.ProjectDraft{Key: "ABC", Name: "a"})
+	if !errors.Is(err, provider.ErrStale) || err.Error() != tracker.ErrFrozen.Error() {
+		t.Fatalf("got %v", err)
 	}
 }
 

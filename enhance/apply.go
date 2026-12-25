@@ -2,6 +2,7 @@ package enhance
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type target struct {
 	changes  []change
 	labelIDs []string // of the labels that the item has
 	revision int64    // of the text that the changes start from; 0: the tracker has none
+	atomic   bool     // the tracker makes a batch all or nothing
 }
 
 // Changes gives the Enhance of an item key or an intake item id, and the changes that Apply can write.
@@ -131,7 +133,7 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 		patch.Labels = append(slices.Clone(t.labelIDs), added...)
 	}
 	edit := patch.BodyMarkdown != nil || patch.Priority != nil || patch.Labels != nil || len(relations) > 0
-	run := func(id string, args map[string]any) error {
+	run := func(id string, args any) error {
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return err
@@ -149,18 +151,31 @@ func (e *Enhance) write(ctx context.Context, who server.Who, rec review, t targe
 		more["project"], more["id"] = rec.Project, t.view.Intake
 		return more
 	}
+	type one struct {
+		Action string         `json:"action"`
+		Args   map[string]any `json:"args"`
+	}
+	var calls []one
 	if edit {
-		if err := run("intake.edit", of(map[string]any{"patch": patch, "relations": relations})); err != nil {
-			return err
-		}
+		calls = append(calls, one{"intake.edit", of(map[string]any{"patch": patch, "relations": relations})})
 	}
 	switch {
 	case !a.Accept:
-		return nil
 	case duplicate != "":
-		return run("intake.merge", of(map[string]any{"of": duplicate}))
+		calls = append(calls, one{"intake.merge", of(map[string]any{"of": duplicate})})
+	default:
+		calls = append(calls, one{"intake.accept", of(map[string]any{"queue": a.Queue})})
 	}
-	return run("intake.accept", of(map[string]any{"queue": a.Queue}))
+	// The edit and the step after it are made together when the tracker can do that.
+	if t.atomic && len(calls) > 1 {
+		return run("item.batch", map[string]any{"id": rand.Text(), "calls": calls})
+	}
+	for _, c := range calls {
+		if err := run(c.Action, c.Args); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // lookup finds the record of an item key or an intake item id.
@@ -216,6 +231,7 @@ func (e *Enhance) target(ctx context.Context, rec review, skip []string) (target
 	if err != nil {
 		return t, err
 	}
+	_, t.atomic = tracker.(provider.BatchWriter)
 	result := rec.Result
 	add := func(c change) {
 		if !slices.Contains(skip, c.ID) && !slices.ContainsFunc(t.changes, func(o change) bool { return o.ID == c.ID }) {

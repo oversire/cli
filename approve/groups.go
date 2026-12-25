@@ -77,8 +77,11 @@ func groupsOf(c Command, env Env) []wire.AskGroup {
 			add(wire.GroupDeploy)
 		}
 	case "oversire":
-		if at(0) == "review" && at(1) == "merge" {
+		switch {
+		case at(0) == "review" && at(1) == "merge":
 			add(wire.GroupMerge)
+		case at(0) == "item" && at(1) == "delete":
+			add(wire.GroupDeleteWork)
 		}
 	case "rm", "rmdir", "unlink":
 		for _, p := range positionals(args) {

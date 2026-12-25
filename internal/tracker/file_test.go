@@ -65,9 +65,9 @@ func TestAddFileOnePerHash(t *testing.T) {
 	}
 	body, file, err := f.s.OpenFile(f.ctx(), r[0].ID)
 	f.ok(err)
-	defer body.Close()
 	got, err := io.ReadAll(body)
 	f.ok(err)
+	f.ok(body.Close())
 	if string(got) != "same bytes" || file.Name != "one.txt" || file.Size != 10 || file.Item != a.ID {
 		t.Errorf("file = %+v %q", file, got)
 	}
@@ -105,6 +105,27 @@ func TestAddFileOnePerHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.refused(tracker.ErrNotFound, tracker.RestoreItem{Item: b.ID})
+}
+
+// HasBytes keeps old bytes with no row for another day.
+func TestHasBytes(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	sha := f.put("no file names these yet")
+	old := f.now.Add(-25 * time.Hour)
+	f.ok(os.Chtimes(f.s.Path(sha), old, old))
+	has, err := f.s.HasBytes(f.ctx(), sha)
+	f.ok(err)
+	f.ok(f.s.Module().Jobs[0].Run(f.ctx()))
+	if !has || f.stored() != 1 {
+		t.Errorf("has = %t with %d files", has, f.stored())
+	}
+	if has, err := f.s.HasBytes(f.ctx(), strings.Repeat("0", 64)); has || err != nil {
+		t.Errorf("an unknown hash: %t, %v", has, err)
+	}
+	if _, err := f.s.HasBytes(f.ctx(), ".."); !errors.Is(err, tracker.ErrInvalid) {
+		t.Errorf("a bad hash: %v", err)
+	}
 }
 
 type zeros struct{}

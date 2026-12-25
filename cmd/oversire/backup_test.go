@@ -40,7 +40,7 @@ func TestBackupCommand(t *testing.T) {
 	project := write(tracker.CreateProject{ProjectDraft: tracker.ProjectDraft{Key: "ABC", Name: "ABC"}})[0].ID
 	item := tracker.CreateItem{Project: project, ItemDraft: tracker.ItemDraft{Title: "one"}}
 	write(item)
-	backups := c.openBackup(data, "mbp", dbs.core, book.Now)
+	backups := c.openBackup(data, "mbp", dbs.core, dbs.tickets.HasItems, book.Now)
 	acts := action.NewBook(action.Options{Machine: "mbp", Log: c.log})
 	acts.Add(book.Actions()...)
 	acts.Add(backupActions(backups)...)
@@ -93,7 +93,7 @@ func TestBackupCommand(t *testing.T) {
 	if !strings.Contains(out.String(), filepath.Join(data, "core.db.before-")) {
 		t.Errorf("output %q", out.String())
 	}
-	after, err := tracker.CountFile(t.Context(), filepath.Join(data, "core.db"))
+	after, _, err := tracker.ReadCopy(t.Context(), filepath.Join(data, "core.db"))
 	if err != nil || after["items"] != 1 {
 		t.Errorf("%v %v", after, err)
 	}

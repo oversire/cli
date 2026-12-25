@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/action"
+	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/wire"
@@ -30,6 +31,14 @@ func (b *Book) Actions() []action.Spec {
 			Run: b.availableProjects},
 		{ID: "project.catalogRefresh", Title: "Refresh the project list", Kind: action.Change, Command: "project catalog-refresh",
 			Args: []action.Arg{workspace}, Help: "Fetches the projects of a tracker workspace again, or of all.", Run: b.refreshProjects},
+		{ID: "project.create", Title: "Make a project", Kind: action.Change, Command: "project create", Run: b.createProject,
+			Help: "Makes a project in the ticket store of OverSire and tracks it.", Args: []action.Arg{
+				{Name: "key", Type: action.String, Help: "1 to 12 letters and digits. It starts with a letter.", Required: true},
+				{Name: "name", Type: action.String, Help: "The project name.", Required: true}}},
+		{ID: "project.archive", Title: "Archive a project", Kind: action.Change, Command: "project archive", Run: b.archiveProject,
+			Help: "Takes a project of the ticket store out of the lists, or brings it back.", Args: []action.Arg{
+				{Name: "project", Type: action.String, Help: "The project key.", Required: true},
+				{Name: "on", Type: action.Bool, Help: "False brings the project back. Default true."}}},
 		{ID: "project.track", Title: "Track a project", Kind: action.Settings, Command: "project track", Args: project,
 			Help: "Adds a project, or all projects of a tracker account, to the tracked projects.", Run: b.pickProject(true)},
 		{ID: "project.untrack", Title: "Untrack a project", Kind: action.Settings, Command: "project untrack", Args: project,
@@ -186,6 +195,99 @@ func (b *Book) refreshRepos(ctx context.Context, c action.Call) (action.Answer, 
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: "Fetched the repos of " + name + "."}, nil
+}
+
+// maker gives the tracker account that makes projects: the ticket store.
+func (b *Book) maker(ctx context.Context) (wire.AccountID, provider.ProjectMaker, error) {
+	for _, id := range b.trackers("") {
+		p, err := b.o.Vendors.Provider(ctx, id)
+		if err != nil {
+			continue // a linked account with a fault does not stop the ticket store
+		}
+		if m, ok := p.(provider.ProjectMaker); ok {
+			return id, m, nil
+		}
+	}
+	return wire.AccountID{}, nil, action.NotAllowed("No tracker of this daemon makes projects.")
+}
+
+// relist reads the projects of an account again and publishes the lists.
+func (b *Book) relist(ctx context.Context, id wire.AccountID) error {
+	err := b.readProjects(ctx, []wire.AccountID{id})
+	b.Publish(ctx)
+	return err
+}
+
+func (b *Book) createProject(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Key  string `json:"key"`
+		Name string `json:"name"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	account, maker, err := b.maker(ctx)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	// Two projects with one key would give two items with one key.
+	for _, p := range b.Tracked() {
+		if strings.EqualFold(p.Identifier, in.Key) {
+			return action.Answer{}, action.NotAllowed("%s tracks a project with the key %s already.", p.Ref.Account.ID, p.Identifier)
+		}
+	}
+	made, err := maker.CreateProject(ctx, provider.ProjectDraft{Key: in.Key, Name: in.Name})
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if err := b.relist(ctx, account); err != nil {
+		return action.Answer{}, err
+	}
+	err = b.edit(ctx, c.Who, settings.Projects, func(v map[string]any) error {
+		if !slices.Contains(texts(v["allOf"]), account.ID) {
+			v["picked"] = list(append(texts(v["picked"]), made.Ref.StoreKey()))
+		}
+		return nil
+	})
+	if err != nil {
+		return action.Answer{}, err
+	}
+	b.Publish(ctx)
+	return action.Answer{Summary: "Made and tracked " + made.Identifier + ".", Data: map[string]any{"key": made.Identifier}}, nil
+}
+
+func (b *Book) archiveProject(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct {
+		Project string `json:"project"`
+		On      *bool  `json:"on"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	account, maker, err := b.maker(ctx)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	// An archived project is in no list of the catalog, so the tracker gives it.
+	projects, err := maker.(provider.Tracker).Projects(ctx)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	n := slices.IndexFunc(projects, func(p provider.Project) bool { return strings.EqualFold(p.Identifier, in.Project) })
+	if n < 0 {
+		return action.Answer{}, action.NotAllowed("The ticket store has no project %s.", in.Project)
+	}
+	on := in.On == nil || *in.On
+	if err := maker.ArchiveProject(ctx, projects[n].Ref, on); err != nil {
+		return action.Answer{}, err
+	}
+	if err := b.relist(ctx, account); err != nil {
+		return action.Answer{}, err
+	}
+	if on {
+		return action.Answer{Summary: projects[n].Identifier + " is archived."}, nil
+	}
+	return action.Answer{Summary: projects[n].Identifier + " is back from the archive."}, nil
 }
 
 func (b *Book) pickProject(track bool) func(context.Context, action.Call) (action.Answer, error) {

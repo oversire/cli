@@ -394,7 +394,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	syncer.WithHomeTaker(prefs.book)
 	tickets := oversire.NewHome(dbs.tickets)
 	syncer.WithRequiredTaker(tickets)
-	backups := c.openBackup(data, cfg.Machine(), dbs.core, prefs.book.Now)
+	backups := c.openBackup(data, cfg.Machine(), dbs.core, dbs.tickets.HasItems, prefs.book.Now)
 	prefs.book.Watch(func(changed []settings.Section) {
 		if slices.Contains(changed, settings.Backup) && isHome() {
 			go func() {
@@ -593,7 +593,7 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		Home: func() bool { _, _, self := store.MirrorHome(); return self },
 		Refresh: func(ctx context.Context, r wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 			return poller.Refresh(ctx, r)
-		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings)
+		}, Sessions: book.All}, data, func() work.Signals { return work.SignalsOf(book.All(), asks.Open()) }, bindings, dbs.tickets)
 	acts.Add(reads...)
 	enhancer = openEnhance(enhance.Options{Board: board, Settings: prefs.book, Launch: runner, Runtimes: reg,
 		Agents: agentCatalog, Sessions: book, Questions: asks, Relations: relations, Actions: acts, Owns: keeper.Owns,
@@ -785,8 +785,11 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 		}})
 	acts.Add(autopilot.Actions()...)
 	acts.Add(works.Actions()...)
-	acts.Add(itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
-		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store).Actions()...)
+	itemCtx := itemContext(work.ContextOptions{Board: board, Relations: relations, Repos: poller, Bindings: bindings, Queue: works.Place,
+		Orders: homestore.NewCollection[wire.WorkOrder](oplog, "work-orders", device)}, starts, asked, keyOf, places, store)
+	parts := work.NewItemParts(board, itemCtx)
+	acts.Add(itemCtx.Actions()...)
+	acts.Add(parts.Actions()...)
 	starter := runbook.NewStarter(runbook.StartOptions{Desk: starts, Board: board, Books: runbookBooks})
 	runs = runbook.NewRuns(store, starter, runbookBooks)
 	acts.Add(runs.Actions()...)
@@ -795,6 +798,9 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	keeper.WithStart(func(ctx context.Context) {
 		if err := runbookBooks.Seed(ctx); err != nil {
 			c.log.Warn("runbooks: seed the defaults", "err", err)
+		}
+		if err := prefs.book.RenewPrompts(ctx, server.Who{Type: wire.ActorSystem, Machine: cfg.Machine()}); err != nil {
+			c.log.Warn("settings: renew the default prompts", "err", err)
 		}
 	})
 	prefs.book.Watch(func(s []settings.Section) {

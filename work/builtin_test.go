@@ -2,12 +2,14 @@ package work_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/oversire/cli/events"
 	"github.com/oversire/cli/internal/core/event"
 	corestore "github.com/oversire/cli/internal/core/store"
+	"github.com/oversire/cli/internal/tracker"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -54,6 +57,9 @@ type builtinRig struct {
 	seen    int64         // the last row that changes gave
 	cursor  func() string // of the live feed
 	intake  string        // the key of the last intake item
+	linked  *stepped      // the tracker of rig.f, as the board has it
+	saved   *receipts
+	late    atomic.Int64 // the clock of the board is this much ahead
 }
 
 func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
@@ -66,7 +72,7 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		}
 	}
 	dir := t.TempDir()
-	adapter, registry, db, _ := oversiretest.Open(t, keys...)
+	adapter, registry, db, log := oversiretest.Open(t, keys...)
 	telemetry, err := corestore.Open(ctx, filepath.Join(dir, "telemetry.db"))
 	must(err)
 	t.Cleanup(func() { telemetry.Close() })
@@ -86,7 +92,9 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 	must(err)
 
 	linked := providertest.NewFakeTracker()
-	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked}, tracker: adapter, events: rows}
+	saved := &receipts{Store: tracker.New(db, log, dir, time.Now)}
+	r := &builtinRig{rig: &rig{t: t, store: oplog, settings: set, f: linked, receipts: saved}, tracker: adapter, events: rows,
+		saved: saved, linked: &stepped{FakeTracker: linked}}
 	r.docs = docs.New(docs.Config{Store: m, Changed: func() {
 		r.board.Changed()
 		r.frames.Add(1)
@@ -103,11 +111,14 @@ func newBuiltinRig(t *testing.T, keys ...string) *builtinRig {
 		Docs: r.docs, Rows: rows, Cursors: cursors, Machine: device})
 	refresh := func(ctx context.Context, vr wire.VendorRefresh) (wire.VendorRefreshAnswer, error) {
 		vr.Wait = 30
+		r.mu.Lock()
+		r.reads = append(r.reads, vr)
+		r.mu.Unlock()
 		return poller.Refresh(ctx, vr)
 	}
 	r.writer = capture.NewWriter(rows, nil, nil, "mbp", "fritz@example.com", nil)
-	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
-		Refresh: refresh})
+	r.board = work.NewBoard(work.Options{Docs: r.docs, Vendors: linkedDesk{desk, r.linked}, Settings: set, Store: oplog, Rows: r.writer, Machine: device,
+		Refresh: refresh, Now: func() time.Time { return time.Now().Add(time.Duration(r.late.Load())) }})
 	r.actions(dir, time.Now)
 	r.rel = work.NewRelations(r.board, filepath.Join(dir, "epic-relations.json"))
 	r.book.Add(work.NewEpicReads(r.board, r.rel, func() work.Signals { return work.Signals{} }).Actions()...)
@@ -487,4 +498,96 @@ func TestLinkedBlockerStates(t *testing.T) {
 	if got := blockers(); got != "FAKE-99" {
 		t.Errorf("a blocker that is not loaded: %q", got)
 	}
+}
+
+func TestAttachFiles(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	keeper := r.tracker.(provider.BytesKeeper)
+	put := func(content string) string {
+		t.Helper()
+		sha := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+		if err := keeper.PutBytes(t.Context(), sha, strings.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	one, two, large := put("one"), put("two"), put(strings.Repeat("0", 10<<20+1))
+	files := func(shas ...string) string {
+		var out []string
+		for n, sha := range shas {
+			out = append(out, fmt.Sprintf(`{"name":"f%d.txt","sha256":%q}`, n, sha))
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}
+	attached := func(key string) (out []string) {
+		for _, a := range r.view(key).Attachments {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+
+	r.do("", "item.create", `{"project":"ABC","title":"One"}`)
+	ids := r.do("", "item.attach", `{"key":"ABC-1","files":`+files(one, two, large)+`}`)["ids"].([]any)
+	if got := attached("ABC-1"); len(ids) != 3 || ids[0] == "" || !slices.Equal(got, []string{"f0.txt", "f1.txt", "f2.txt"}) {
+		t.Errorf("ids %v, files %v", ids, got)
+	}
+	for _, tc := range []struct{ args, summary string }{
+		{`{"key":"ABC-1","files":` + files(strings.Repeat("0", 64)) + `}`, "OverSire does not have the bytes of f0.txt. Upload them first."},
+		{`{"key":"ABC-1","name":"a","data":"aGk=","files":` + files(one) + `}`, "Give name and data, or files, not both."},
+		{`{"key":"ABC-1"}`, "Give the file name."},
+	} {
+		if res, _ := r.call("item.attach", tc.args); res.Status != wire.AppCallNotAllowed || res.Summary != tc.summary {
+			t.Errorf("%s: %s %s", tc.args, res.Status, res.Summary)
+		}
+	}
+
+	out := r.done("files-in-a-batch", named("a", "item.create", `{"project":"ABC","title":"Two"}`),
+		call("item.attach", `{"key":"@a","files":`+files(one, two)+`}`))
+	if got := attached(out.Results[0].Key); !slices.Equal(got, []string{"f0.txt", "f1.txt"}) {
+		t.Errorf("files of the batch %v", got)
+	}
+
+	// A linked tracker gets the bytes, at most 10 MB in each file.
+	r.load(now)
+	if res, _ := r.call("item.attach", `{"key":"FAKE-1","files":`+files(one, large)+`}`); res.Summary != "f1.txt has 11 MB. The limit is 10 MB." {
+		t.Errorf("a large file: %s %s", res.Status, res.Summary)
+	}
+	r.do("", "item.attach", `{"key":"FAKE-1","files":`+files(two)+`}`)
+	item := r.item("FAKE-1")
+	sent, err := r.f.Attachments(t.Context(), wire.ItemRef{ID: item.ID})
+	if err != nil || len(sent) != 1 || sent[0].Name != "f0.txt" || sent[0].Size != len("two") {
+		t.Errorf("sent %+v, %v", sent, err)
+	}
+}
+
+// One action that writes many items works alone and in a batch.
+func TestBuiltinSubItems(t *testing.T) {
+	r := newBuiltinRig(t, "ABC")
+	r.do("", "item.create", `{"project":"ABC","title":"Parent"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"One","parent":"ABC-1"}`)
+	r.do("", "item.create", `{"project":"ABC","title":"Two","parent":"ABC-2"}`)
+	r.do("", "epic.create", `{"project":"ABC","title":"Big work"}`)
+	all := func(what string, want func(wire.ItemView) bool) {
+		t.Helper()
+		for _, key := range []string{"ABC-2", "ABC-3"} {
+			if v := r.view(key); !want(v) {
+				t.Errorf("%s: %s is %s in %q with %d comments", what, key, v.Status, v.Epic, len(v.Comments))
+			}
+		}
+	}
+
+	r.do("", "epic.addItems", `{"epic":"Big work","keys":["ABC-2","ABC-3"]}`)
+	all("add", func(v wire.ItemView) bool { return v.Epic != "" })
+	r.do("", "item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`)
+	all("status", func(v wire.ItemView) bool { return v.Status == "Done" })
+	r.do("", "item.setStatus", `{"key":"ABC-1","status":"todo","subItems":false}`)
+	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
+	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
+	r.done("close-and-move", call("item.setStatus", `{"key":"ABC-1","status":"done","subItems":true}`),
+		call("epic.removeItems", `{"project":"ABC","keys":["ABC-2","ABC-3"]}`))
+	all("batch", func(v wire.ItemView) bool { return v.Status == "Done" && v.Epic == "" })
+	r.do("", "item.setStatus", `{"key":"ABC-2","status":"todo"}`)
+	r.do("", "item.setStatus", `{"key":"ABC-3","status":"todo"}`)
+	r.do("", "item.closeSubItems", `{"key":"ABC-1"}`)
+	all("close", func(v wire.ItemView) bool { return v.Status == "Done" && len(v.Comments) == 1 })
 }

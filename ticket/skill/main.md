@@ -7,7 +7,7 @@ The `oversire` skill makes, plans, works and closes tracker tickets. The user do
 | Command | Use |
 | --- | --- |
 | `new [text]` | Make a planned ticket from the work of this session. |
-| `epic [goal]` | Make an epic (a Plane module) for one goal and break the goal into planned tickets. |
+| `epic [goal]` | Make an epic (on Plane, a module) for one goal and break the goal into planned tickets. |
 | `plan [KEY...]` | Plan an existing ticket that has no full spec, or a batch of them (no key: choose by date). |
 | `work <KEY> [--slots N]` | Work a ticket, in this session or in a new session. Each sub-item gets its own group from a parent branch. N subagents run at one time (default 3). |
 | `delegate <KEY> [--harness codex]` | Give the work of a planned ticket to a worker agent on the daemon. A background Overseer drives it to ready for review. |
@@ -47,11 +47,12 @@ Then run `oversire ticket skill <command>` and do its steps.
 
 ## Rules for all commands
 
-- Use `oversire item`, `oversire project` and `oversire intake` for the items and the intake of each tracker (Plane, Big Timer). Run `oversire item` with no arguments to see the commands. Put long text in a file: `--body-file <file>`, or `--body-file -` for stdin. Exit 3 means that the daemon does not answer or is not ready. Show the error text.
+- Use `oversire item`, `oversire project` and `oversire intake` for the items and the intake of each tracker (OverSire, Plane, Big Timer). Run `oversire item` with no arguments to see the commands. Put long text in a file: `--body-file <file>`, or `--body-file -` for stdin. Exit 3 means that the daemon does not answer or is not ready. Show the error text.
 - When a command answers "<Tracker> has no X", the tracker does not have that feature. Skip the step and tell the user.
 - Use `oversire` commands first.
 - For each other thing in OverSire (CI runs, pull requests, the queue, sessions, runbooks, settings), run `oversire help` one time, then `oversire help <command>` for the arguments.
-- For tracker work that no `oversire` command does (for example the list and delete of attachments), use the pass-through: `oversire vendor run --project <PROJECT> -- <command> [flags]`. The daemon runs the CLI of the tracker of the project with its own token. Put the command first, then its flags. Do not give a host or a token flag.
+- `oversire item` also lists, saves and removes the files of an item (`item attachment ls|get|rm`), changes its comments and links, and archives, deletes and restores it. When `oversire item show` gives a revision and you write a new description, add `--revision N`. When the write fails because the item changed, read it again.
+- For work of a linked tracker (Plane, Big Timer) that no `oversire` command does, use the pass-through: `oversire vendor run --project <PROJECT> -- <command> [flags]`. The daemon runs the CLI of the tracker of the project with its own token. Put the command first, then its flags. Do not give a host or a token flag.
 - `oversire vendor ls` shows the vendor CLIs, their accounts and projects. Before the first `vendor run` for a vendor, run `oversire vendor skill <vendor>` (<vendor> is the PROVIDER of `oversire vendor ls`: plane, bigtimer or github). Do not run a vendor CLI directly.
 - The pass-through sends no stdin. For files, give a path in your folder. The output has at most 1 MB.
 - For the epics and the north star of a project, use `oversire epic` and `oversire project north-star`. Run `oversire epic` with no arguments to see the commands.

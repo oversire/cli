@@ -266,10 +266,12 @@ func TestPlanBodyUsesCreatedSinceAndIntake(t *testing.T) {
 	}
 }
 
-func TestDoneBodyUsesVendorRun(t *testing.T) {
+// The vendor run delete is only for Plane, which the OverSire command cannot do.
+func TestDoneBodyReplacesTheTranscript(t *testing.T) {
 	b, _ := NewSkill().Body("done", Context{})
 	last := -1
-	for _, want := range []string{"oversire vendor run", "attachment list", "attachment delete", "oversire item attach"} {
+	for _, want := range []string{"oversire item attachment ls", "oversire item attachment rm", "Plane has no delete", "oversire vendor run",
+		"wi attachment delete", "oversire item attach <KEY> <path>..."} {
 		i := strings.Index(b, want)
 		if i < 0 || i < last {
 			t.Fatalf("done body has %q missing or out of order", want)

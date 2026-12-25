@@ -613,7 +613,8 @@ func TestMoveHomeOldHomeSilent(t *testing.T) {
 
 	code, body := postRecover(t, b, "a", false)
 	var e homeRefusal
-	want := "a does not answer, and its tickets are only there. Wait for it, or use --force if a is lost and restore a backup."
+	want := "a does not answer. The tickets of OverSire, if there are any, are only on that machine. Wait for it. " +
+		"If a is lost, use --force and restore a backup of the tickets."
 	if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Error != want || b.group(t).Home != "a" || other.calls != 0 {
 		t.Fatalf("%d %s, home %s", code, body, b.group(t).Home)
 	}

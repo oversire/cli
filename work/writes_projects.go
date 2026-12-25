@@ -51,6 +51,9 @@ func (w *ProjectWrites) Actions() []action.Spec {
 		spec("project.addLabel", "Add label", "project labels", "Makes a label in the tracker project. Returns {id}.", w.addLabel,
 			required("name", action.String, "The label name."),
 			action.Arg{Name: "color", Type: action.String, Help: "The color. Default #3B82F6."}),
+		spec("project.addStatus", "Add status", "project statuses", "Makes a status in a project.", w.addStatus,
+			required("name", action.String, "The status name."),
+			required("group", action.String, "backlog, unstarted, started, completed or cancelled.")),
 		spec("project.refresh", "Refresh project", "project refresh", "Loads a project again from the tracker.", w.refresh),
 		{ID: "project.trackerSettings", Title: "Project settings in the tracker", Kind: action.Read, Command: "project settings",
 			Help: "Gives the settings of a project in its tracker, and the fields that OverSire can change.",
@@ -227,6 +230,32 @@ func (w *ProjectWrites) addLabel(ctx context.Context, c action.Call) (action.Ans
 	}
 	w.changed(ctx, c.Who, s, map[string]any{"label": name}, []string{"labels"}, wire.VendorRefresh{})
 	return action.Answer{Summary: fmt.Sprintf("Label %s is in %s.", name, s.Summary.Identifier), Data: map[string]any{"id": id}}, nil
+}
+
+func (w *ProjectWrites) addStatus(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ Project, Name, Group string }
+	s, err := w.open(c, &in, &in.Project)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return action.Answer{}, action.NotAllowed("Give a name.")
+	}
+	t, err := w.b.Tracker(ctx, s.Summary.Ref.Account)
+	if err != nil {
+		return action.Answer{}, err
+	}
+	maker, err := Need[provider.ProjectMaker](w.b, t, "new statuses")
+	if err != nil {
+		return action.Answer{}, err
+	}
+	if err := maker.AddStatus(ctx, s.Summary.Ref, name, in.Group); err != nil {
+		return action.Answer{}, err
+	}
+	w.changed(ctx, c.Who, s, map[string]any{"status": name}, []string{"statuses"},
+		wire.VendorRefresh{Projects: []wire.ProjectRef{s.Summary.Ref}})
+	return action.Answer{Summary: fmt.Sprintf("Status %s is in %s.", name, s.Summary.Identifier)}, nil
 }
 
 func (w *ProjectWrites) refresh(ctx context.Context, c action.Call) (action.Answer, error) {

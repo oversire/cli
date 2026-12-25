@@ -40,6 +40,7 @@ func TestAnalyze(t *testing.T) {
 		{name: "git -C push", in: "git -C /x push origin main", groups: []wire.AskGroup{wire.GroupPush}},
 		{name: "pr merge", in: "gh pr merge 3", groups: []wire.AskGroup{wire.GroupMerge}},
 		{name: "review merge", in: "oversire review merge", groups: []wire.AskGroup{wire.GroupMerge}},
+		{name: "item delete", in: "oversire item delete OVERSIRE-12", groups: []wire.AskGroup{wire.GroupDeleteWork}},
 		{name: "terraform", in: "terraform apply", groups: []wire.AskGroup{wire.GroupDeploy}},
 		{name: "npx wrangler", in: "npx wrangler deploy", groups: []wire.AskGroup{wire.GroupDeploy}},
 		{name: "publish", in: "npm publish", groups: []wire.AskGroup{wire.GroupPush}},
