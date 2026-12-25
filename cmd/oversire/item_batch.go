@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -87,10 +88,7 @@ func (c *cli) itemBatch(ctx context.Context, f *appFlags, path, id string, dryRu
 			}
 		}
 	}
-	if id == "" {
-		id = file.ID
-	}
-	if id == "" {
+	if id = cmp.Or(id, file.ID); id == "" {
 		// The same command of the same session has the same id, so a second send after a time limit changes nothing.
 		b, err := json.Marshal(file.Calls)
 		if err != nil {
@@ -154,11 +152,9 @@ func (c *cli) sendBatch(ctx context.Context, f *appFlags, id string, calls []bat
 			if key == "" && i < len(calls) {
 				key, _ = calls[i].Args["key"].(string)
 			}
-			note := r.Error
-			for _, more := range []string{r.Note, r.As} {
-				if note == "" {
-					note = more
-				}
+			note := cmp.Or(r.Error, r.Note)
+			if r.As != "" {
+				note = strings.TrimSuffix(r.As+": "+note, ": ")
 			}
 			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i+1, r.Action, r.Status, key, strings.ReplaceAll(note, "\n", " "))
 		}
