@@ -365,6 +365,17 @@
     order: 1;
     width: 100%;
   }
+  /* A queue row with buttons gives its title one line. */
+  .plan-queue .row:has(> .act) {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+  .plan-queue .row:has(> .act) > .lk {
+    flex: 1 0 calc(100% - 28px);
+  }
+  .plan-queue .row:has(> .act) > .grow {
+    display: none;
+  }
   .plan-tl {
     --label: 110px;
   }

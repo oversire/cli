@@ -139,5 +139,5 @@ export const slotText = (p: QueueProject): string =>
 // The events of the queue of a project, from the start of today.
 export function todayQuery(project: string, now: Date): Record<string, string | number> {
   const since = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
-  return { project, since, kinds: 'queue.*,autopilot.*,plan.*', limit: 200 }
+  return { project, since, kinds: 'queue.*,autopilot.*,plan.*', limit: 200, newest: 1 }
 }
