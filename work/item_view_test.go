@@ -47,7 +47,7 @@ func (pictured) AssetIDs(markdown string) []string { return picturesOf(markdown)
 // strict decodes the data of an action into the contract type: no unknown field.
 func strict[T any](t *testing.T, r *rig, id, args string) (v T) {
 	t.Helper()
-	res, _ := r.call(id, args, false)
+	res, _ := r.call(id, args)
 	if res.Status != wire.AppCallOK {
 		t.Fatalf("%s: %s %s", id, res.Status, res.Summary)
 	}
@@ -76,7 +76,7 @@ func TestPageReads(t *testing.T) {
 		Item: wire.ItemRef{Project: p, ID: "i1", Key: "FAKE-1"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	r.call("item.favorite", `{"key":"FAKE-3"}`, false)
+	r.call("item.favorite", `{"key":"FAKE-3"}`)
 
 	view := strict[wire.ItemView](t, r, "item.get", `{"key":"fake-3","full":true}`)
 	got, err := json.Marshal([]any{view.Favorite, len(view.Comments), view.Images, view.Notes, view.Relations,
@@ -117,7 +117,7 @@ func TestPageReads(t *testing.T) {
 			t.Errorf("%s: %v", tc.args, keys)
 		}
 	}
-	if res, _ := r.call("item.list", `{"updatedSince":"soon"}`, false); res.Status != wire.AppCallNotAllowed {
+	if res, _ := r.call("item.list", `{"updatedSince":"soon"}`); res.Status != wire.AppCallNotAllowed {
 		t.Errorf("status %s", res.Status)
 	}
 
@@ -155,7 +155,7 @@ func TestItemDraft(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine.reply, engine.err, engine.got = tc.reply, tc.err, nil
-			res, _ := r.call("item.draft", tc.args, false)
+			res, _ := r.call("item.draft", tc.args)
 			if res.Status != cmpStatus(tc.status) {
 				t.Fatalf("%s %s", res.Status, res.Summary)
 			}

@@ -247,7 +247,7 @@ func (rt *Routes) write(r *http.Request, writes []Write) string {
 		if err != nil {
 			return err
 		}
-		_, err = rt.d.Acts.Run(ctx, w.Action, action.Call{Who: who, Door: action.DoorCLI, Args: args})
+		_, err = rt.d.Acts.Run(ctx, w.Action, action.Call{Who: who, Args: args})
 		return err
 	})
 }

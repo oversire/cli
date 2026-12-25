@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	// cliLimit is the byte limit of item.markdown and item.list for a command. MCP cuts each answer itself.
+	// cliLimit is the byte limit of item.markdown and item.list. MCP cuts each answer itself.
 	cliLimit     = 256_000
-	listMost     = 1000 // the most rows of item.list for a command and the web
+	listMost     = 1000 // the most rows of item.list
 	historyKept  = 200
 	activityRead = 500
 	detailCap    = 50
@@ -83,7 +83,7 @@ func (r *Reads) Actions() []action.Spec {
 			arg("text", action.String, "Words in the key, title or body."),
 			arg("createdSince", action.String, "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
 			arg("updatedSince", action.String, "Only items that changed on this day or later (YYYY-MM-DD), or at this time (RFC 3339) or later."),
-			arg("limit", action.Int, "At most this many items. Default 50, at most 200, and 1000 for a command.")),
+			arg("limit", action.Int, "At most this many items. Default 50, at most 1000.")),
 		read("item.markdown", "Item as Markdown", "item show",
 			"Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.", r.markdown, key),
 		read("project.list", "Projects", "project ls",
@@ -173,9 +173,7 @@ func (r *Reads) get(ctx context.Context, c action.Call) (action.Answer, error) {
 		if err := r.full(ctx, it, s, list, &out); err != nil {
 			return action.Answer{}, err
 		}
-		if c.Door == action.DoorCLI {
-			limit = cliLimit
-		}
+		limit = cliLimit
 	}
 	return action.Answer{Summary: it.Item.Key + ": " + it.Item.Title, Data: action.Clip(out, limit)}, nil
 }
@@ -202,12 +200,8 @@ func (r *Reads) markdown(ctx context.Context, c action.Call) (action.Answer, err
 			}
 		}
 	}
-	limit := action.ReadLimit
-	if c.Door == action.DoorCLI {
-		limit = cliLimit
-	}
 	// The links always stay.
-	data["markdown"] = cutLines(s.markdown(it.Item, comments), limit-len(links)) + links
+	data["markdown"] = cutLines(s.markdown(it.Item, comments), cliLimit-len(links)) + links
 	return action.Answer{Summary: it.Item.Key + ": " + it.Item.Title, Data: data}, nil
 }
 
@@ -395,12 +389,9 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 		}
 		return slices.ContainsFunc([]string{i.Key, i.Title, i.Body}, func(field string) bool { return strings.Contains(strings.ToLower(field), text) })
 	}
-	most, limit := action.ReadLimit, limitOf(in.Limit, 50)
-	if c.Door == action.DoorCLI {
-		most = cliLimit
-		if in.Limit != nil {
-			limit = min(listMost, max(1, *in.Limit))
-		}
+	limit := 50
+	if in.Limit != nil {
+		limit = min(listMost, max(1, *in.Limit))
 	}
 	extra, err := r.extras(projects)
 	if err != nil {
@@ -422,7 +413,7 @@ func (r *Reads) list(_ context.Context, c action.Call) (action.Answer, error) {
 	if total == 1 {
 		summary = "1 item."
 	}
-	return action.Answer{Summary: summary, Data: action.Clip(wire.ItemList{Items: rows, Total: total}, most)}, nil
+	return action.Answer{Summary: summary, Data: action.Clip(wire.ItemList{Items: rows, Total: total}, cliLimit)}, nil
 }
 
 // projects gives the named project, or all loaded projects for no name.

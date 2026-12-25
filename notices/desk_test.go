@@ -73,6 +73,7 @@ type rig struct {
 	now       time.Time
 	set       settings.Settings
 	home      bool
+	state     wire.StateOwner
 	rows      []wire.NeedsRow
 	questions []wire.QuestionRow
 	problems  []wire.Problem
@@ -108,6 +109,7 @@ func newRig(t *testing.T) *rig {
 	)
 	r.desk = notices.NewDesk(notices.Sources{
 		Home:      func() bool { return r.home },
+		State:     func() wire.StateOwner { return r.state },
 		Settings:  func() settings.Settings { return r.set },
 		Needs:     func(context.Context) wire.NeedsList { return wire.NeedsList{Rows: r.rows} },
 		Questions: func(context.Context) []wire.QuestionRow { return r.questions },
@@ -216,6 +218,18 @@ func TestNotices(t *testing.T) {
 		t.Fatalf("quiet: %+v", n)
 	}
 	r.set.Notices.Quiet = wire.QuietHours{}
+
+	// A home with no state of the automatic work tells it until the state is there.
+	r.state = wire.StateOwner{Owner: wire.OwnerNone, Text: "Automations: run oversire group take-state on mbp."}
+	r.step()
+	if n = r.srv.last(t, "state"); n.Title != "⚠ Automations are off" || n.Body != r.state.Text || n.Route != "settings/machines" {
+		t.Fatalf("state: %+v", n)
+	}
+	r.state = wire.StateOwner{Owner: wire.OwnerDaemon}
+	r.step()
+	if !slices.Contains(r.srv.removed, "state") {
+		t.Fatalf("state stays: %v", r.srv.removed)
+	}
 
 	// With no client the notice waits, and the first client that shows notices gets it. A browser that reads and
 	// answers gets no button that does a different thing.

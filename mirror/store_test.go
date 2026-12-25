@@ -52,29 +52,29 @@ func tomb(kind wire.MirrorKind, id string) wire.MirrorDoc {
 	return wire.MirrorDoc{Kind: kind, ID: id, V: 1, At: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), Deleted: true}
 }
 
-func put(s *Store, docs ...wire.MirrorDoc) wire.MirrorPut {
-	return wire.MirrorPut{Epoch: s.Head().Epoch, Source: "app-1", SourceName: "mbp", AppVersion: "1.0", Docs: docs}
+func write(s *Store, docs ...wire.MirrorDoc) (PutResult, error) {
+	return s.PutDaemon(docs, false, yes)
 }
 
 func TestPutSameHashIsNoop(t *testing.T) {
 	s, _ := newStore(t)
 	d := doc(wire.MirrorItem, "p/A-1", `{"a": 1}`)
-	res, err := s.Put(put(s, d), Source{})
+	res, err := write(s, d)
 	if err != nil || res.Applied != 1 || res.Same != 0 || res.Head.Head != 1 {
 		t.Fatalf("first: %+v %v", res, err)
 	}
 	// The whitespace of the body does not change the hash.
 	d.Body = json.RawMessage(`{"a":1}`)
-	res, err = s.Put(put(s, d), Source{})
+	res, err = write(s, d)
 	if err != nil || res.Applied != 0 || res.Same != 1 || res.Head.Head != 1 {
 		t.Fatalf("second: %+v %v", res, err)
 	}
 	d.V = 2
-	if res, _ = s.Put(put(s, d), Source{}); res.Applied != 1 || res.Head.Head != 2 {
+	if res, _ = write(s, d); res.Applied != 1 || res.Head.Head != 2 {
 		t.Fatalf("a new v: %+v", res)
 	}
 	d.Body = json.RawMessage(`{"a":2}`)
-	if res, _ = s.Put(put(s, d), Source{}); res.Applied != 1 || res.Head.Head != 3 {
+	if res, _ = write(s, d); res.Applied != 1 || res.Head.Head != 3 {
 		t.Fatalf("a new body: %+v", res)
 	}
 	idx := s.Index(false)
@@ -83,48 +83,9 @@ func TestPutSameHashIsNoop(t *testing.T) {
 	}
 }
 
-func TestPutRecordsTheSource(t *testing.T) {
-	s, _ := newStore(t)
-	if _, ok := s.Source(); ok || s.Head().Ready || s.Head().PublishedAt != nil {
-		t.Fatal("a source before the first put")
-	}
-	p := put(s)
-	p.Ready = true
-	res, err := s.Put(p, Source{Device: "D1", Name: "OverSire on mbp", Machine: "mbp"})
-	if err != nil || res.Applied != 0 || !res.Head.Ready || res.Head.Source != "app-1" || res.Head.SourceName != "mbp" ||
-		res.Head.SourceMachine != "mbp" || res.Head.AppVersion != "1.0" || res.Head.PublishedAt == nil {
-		t.Fatalf("%+v %v", res, err)
-	}
-	src, ok := s.Source()
-	if !ok || src != (Source{App: "app-1", Device: "D1", Name: "OverSire on mbp", Machine: "mbp"}) {
-		t.Fatalf("%+v", src)
-	}
-	// Ready stays for the same source, and goes for a new source.
-	p.Ready = false
-	if res, _ = s.Put(p, Source{}); !res.Head.Ready {
-		t.Fatal("ready went away")
-	}
-	p.Source = "app-2"
-	if res, _ = s.Put(p, Source{}); res.Head.Ready {
-		t.Fatal("a new source is ready before it says so")
-	}
-}
-
-func TestPutEpoch(t *testing.T) {
-	s, _ := newStore(t)
-	p := put(s, doc(wire.MirrorItem, "p/A-1", `{}`))
-	p.Epoch = "other"
-	if _, err := s.Put(p, Source{}); !errors.Is(err, ErrEpoch) {
-		t.Fatal(err)
-	}
-	if s.Head().Head != 0 {
-		t.Fatal("a refused put wrote")
-	}
-}
-
 func TestPageAfterCursor(t *testing.T) {
 	s, _ := newStore(t)
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{"n":1}`), doc(wire.MirrorItem, "p/A-2", `{"n":2}`), doc(wire.MirrorRuns, "o/r", `{"n":3}`)), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorItem, "p/A-1", `{"n":1}`), doc(wire.MirrorItem, "p/A-2", `{"n":2}`), doc(wire.MirrorRuns, "o/r", `{"n":3}`)); err != nil {
 		t.Fatal(err)
 	}
 	epoch := s.Head().Epoch
@@ -157,7 +118,7 @@ func TestPageStopsAfterManyBytes(t *testing.T) {
 		docs = append(docs, doc(wire.MirrorProject, id, big))
 	}
 	for _, chunk := range [][]wire.MirrorDoc{docs[:5], docs[5:]} {
-		if _, err := s.Put(put(s, chunk...), Source{}); err != nil {
+		if _, err := write(s, chunk...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,10 +130,10 @@ func TestPageStopsAfterManyBytes(t *testing.T) {
 
 func TestPageResetBehindFloor(t *testing.T) {
 	s, clock := newStore(t)
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{}`), doc(wire.MirrorItem, "p/A-2", `{}`)), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorItem, "p/A-1", `{}`), doc(wire.MirrorItem, "p/A-2", `{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Put(put(s, tomb(wire.MirrorItem, "p/A-1")), Source{}); err != nil {
+	if _, err := write(s, tomb(wire.MirrorItem, "p/A-1")); err != nil {
 		t.Fatal(err)
 	}
 	epoch := s.Head().Epoch
@@ -204,7 +165,7 @@ func TestPageResetBehindFloor(t *testing.T) {
 
 func TestPageResetOnOtherEpoch(t *testing.T) {
 	s, _ := newStore(t)
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{}`)), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorItem, "p/A-1", `{}`)); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := s.Page(0, 500, "other", Filter{})
@@ -225,24 +186,24 @@ func TestPutLimits(t *testing.T) {
 	for i := 0; i < MaxDocs+1; i++ {
 		docs = append(docs, doc(wire.MirrorItem, "p/"+string(rune('A'+i%26))+strings.Repeat("x", i/26), `{}`))
 	}
-	if _, err := s.Put(put(s, docs[:MaxDocs]...), Source{}); err != nil {
+	if _, err := write(s, docs[:MaxDocs]...); err != nil {
 		t.Fatalf("500 docs: %v", err)
 	}
-	if _, err := s.Put(put(s, docs...), Source{}); !errors.Is(err, ErrTooLarge) {
+	if _, err := write(s, docs...); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("501 docs: %v", err)
 	}
 	pad := func(n int) string { return `{"x":"` + strings.Repeat("a", n-8) + `"}` }
-	if _, err := s.Put(put(s, doc(wire.MirrorProject, "ok", pad(MaxDocBytes))), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorProject, "ok", pad(MaxDocBytes))); err != nil {
 		t.Fatalf("1 MiB: %v", err)
 	}
-	if _, err := s.Put(put(s, doc(wire.MirrorProject, "big", pad(MaxDocBytes+1))), Source{}); !errors.Is(err, ErrTooLarge) {
+	if _, err := write(s, doc(wire.MirrorProject, "big", pad(MaxDocBytes+1))); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("1 MiB + 1: %v", err)
 	}
 	var many []wire.MirrorDoc
 	for i := 0; i < 9; i++ {
 		many = append(many, doc(wire.MirrorProject, string(rune('a'+i)), pad(MaxDocBytes)))
 	}
-	if _, err := s.Put(put(s, many...), Source{}); !errors.Is(err, ErrTooLarge) {
+	if _, err := write(s, many...); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("9 MiB: %v", err)
 	}
 }
@@ -257,29 +218,29 @@ func TestPutBadDoc(t *testing.T) {
 		"array body": doc(wire.MirrorItem, "x", `[1]`),
 		"tombstone":  {Kind: wire.MirrorItem, ID: "x", V: 1, Deleted: true, Body: json.RawMessage(`{}`)},
 	} {
-		if _, err := s.Put(put(s, d), Source{}); !errors.Is(err, ErrBadDoc) {
+		if _, err := write(s, d); !errors.Is(err, ErrBadDoc) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// One bad doc rejects the batch.
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "ok", `{}`), doc("nope", "x", `{}`)), Source{}); !errors.Is(err, ErrBadDoc) || s.Head().Head != 0 {
+	if _, err := write(s, doc(wire.MirrorItem, "ok", `{}`), doc("nope", "x", `{}`)); !errors.Is(err, ErrBadDoc) || s.Head().Head != 0 {
 		t.Fatalf("a batch with a bad doc: %v", err)
 	}
 }
 
 func TestDeleteMakesATombstone(t *testing.T) {
 	s, _ := newStore(t)
-	if _, err := s.Put(put(s, tomb(wire.MirrorItem, "p/none")), Source{}); err != nil || s.Head().Head != 0 {
+	if _, err := write(s, tomb(wire.MirrorItem, "p/none")); err != nil || s.Head().Head != 0 {
 		t.Fatalf("a delete of a doc that is not there: %v", err)
 	}
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{}`)), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorItem, "p/A-1", `{}`)); err != nil {
 		t.Fatal(err)
 	}
-	res, _ := s.Put(put(s, tomb(wire.MirrorItem, "p/A-1")), Source{})
+	res, _ := write(s, tomb(wire.MirrorItem, "p/A-1"))
 	if res.Applied != 1 {
 		t.Fatalf("%+v", res)
 	}
-	if res, _ = s.Put(put(s, tomb(wire.MirrorItem, "p/A-1")), Source{}); res.Same != 1 {
+	if res, _ = write(s, tomb(wire.MirrorItem, "p/A-1")); res.Same != 1 {
 		t.Fatalf("a second delete: %+v", res)
 	}
 	p, _ := s.Page(1, 500, s.Head().Epoch, Filter{})
@@ -290,16 +251,15 @@ func TestDeleteMakesATombstone(t *testing.T) {
 		t.Fatal("a tombstone is in the index")
 	}
 	// The doc comes back with a new seq.
-	if res, _ = s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{}`)), Source{}); res.Applied != 1 || res.Head.Head != 3 {
+	if res, _ = write(s, doc(wire.MirrorItem, "p/A-1", `{}`)); res.Applied != 1 || res.Head.Head != 3 {
 		t.Fatalf("%+v", res)
 	}
 }
 
 func TestTakeHomeResets(t *testing.T) {
 	s, _ := newStore(t)
-	p := put(s, doc(wire.MirrorItem, "p/A-1", `{}`))
-	p.Ready = true
-	if _, err := s.Put(p, Source{Device: "D1"}); err != nil {
+	seedSource(t, s)
+	if _, err := s.PutDaemon([]wire.MirrorDoc{doc(wire.MirrorItem, "p/A-1", `{}`)}, true, yes); err != nil {
 		t.Fatal(err)
 	}
 	s.Seen(wire.MirrorReader{Machine: "mba", Head: 1})
@@ -317,10 +277,6 @@ func TestTakeHomeResets(t *testing.T) {
 	}
 	if len(s.Index(false).Docs) != 0 {
 		t.Fatal("docs after a reset")
-	}
-	// The old epoch does not fit any more.
-	if _, err := s.Put(p, Source{}); !errors.Is(err, ErrEpoch) {
-		t.Fatal(err)
 	}
 }
 
@@ -347,7 +303,7 @@ func TestStateSurvivesAReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Put(put(s, doc(wire.MirrorItem, "p/A-1", `{}`)), Source{}); err != nil {
+	if _, err := write(s, doc(wire.MirrorItem, "p/A-1", `{}`)); err != nil {
 		t.Fatal(err)
 	}
 	h := s.Head()
@@ -364,7 +320,7 @@ func TestStateSurvivesAReopen(t *testing.T) {
 
 func putCI(t *testing.T, s *Store) {
 	t.Helper()
-	_, err := s.Put(put(s, doc(wire.MirrorRuns, "o/r", `{"runs":[]}`), doc(wire.MirrorCIJobs, "o/r/1/1", `{"repo":"o/r"}`)), Source{})
+	_, err := write(s, doc(wire.MirrorRuns, "o/r", `{"runs":[]}`), doc(wire.MirrorCIJobs, "o/r/1/1", `{"repo":"o/r"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,13 +373,21 @@ func TestIndexWithCI(t *testing.T) {
 
 func TestPutAcceptsCIKinds(t *testing.T) {
 	s, _ := newStore(t)
-	res, err := s.Put(put(s, doc(wire.MirrorCIState, "home", `{"repos":[]}`)), Source{})
+	res, err := write(s, doc(wire.MirrorCIState, "home", `{"repos":[]}`))
 	if err != nil || res.Applied != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
 
 func yes() bool { return true }
+
+// seedSource puts the source of an app of an older version in the store.
+func seedSource(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec("UPDATE meta SET source = 'app-1', source_device = 'd1', source_loopback = 1, app_version = '1.0'"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestPutDaemon(t *testing.T) {
 	item := doc(wire.MirrorItem, "p/A-1", `{"a":1}`)
@@ -448,8 +412,8 @@ func TestPutDaemon(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			src := Source{Device: "d1", Loopback: true}
-			if _, err := s.Put(put(s, item), src); err != nil {
+			seedSource(t, s)
+			if _, err := write(s, item); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.PutDaemon(nil, true, yes); err != nil {
@@ -465,7 +429,7 @@ func TestPutDaemon(t *testing.T) {
 			}
 			defer s.Close()
 			h := s.Head()
-			if h.Head != c.head || h.Ready != c.is || h.Epoch != epoch || h.Source != "app-1" || h.AppVersion != "1.0" {
+			if h.Head != c.head || h.Ready != c.is || h.Epoch != epoch || h.Source != "app-1" || h.AppVersion != "1.0" || h.PublishedAt == nil {
 				t.Fatalf("head %+v", h)
 			}
 			if got, ok := s.Source(); !ok || got.Device != "d1" || !got.Loopback {

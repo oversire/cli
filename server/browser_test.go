@@ -283,7 +283,7 @@ func TestWebRights(t *testing.T) {
 		{"GET", "/v1/actions/item.show", read, read, read},
 		{"GET", "/v1/actions/ci.explain", read, read, denied},
 		{"GET", "/v1/actions/account.check", read, read, denied},
-		{"GET", "/v1/actions/app.refresh", read, read, denied},
+		{"GET", "/v1/actions/ci.refresh", read, read, denied},
 		{"POST", "/v1/questions/q1/answer", read, read, read},
 		{"POST", "/v1/questions/q1/hold", read, read, read},
 		{"POST", "/v1/runner-sessions/s1/answer", read, read, read},

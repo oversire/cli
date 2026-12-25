@@ -1,6 +1,0 @@
-{
-  "accounts": [
-    { "account": { "provider": "plane", "id": "example" }, "values": { "workspace": "example" } }
-  ],
-  "projects": []
-}

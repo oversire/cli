@@ -350,14 +350,13 @@ func TestCloudCommandsOfTheDaemon(t *testing.T) {
 	if paired["code"] != "runner99" || app.count() != 0 {
 		t.Error(paired, app.count())
 	}
-	// A click on a client Mac reads and sets, but it does not repair.
+	// A command from another machine reads and sets, but it does not repair.
 	for id, want := range map[string]string{
 		"cloud.hooks":        "This Mac is not connected to the cloud.", // the sign-out of the last row
-		"cloud.repairHooks":  "This Mac is a client. Run it on the home Mac mbp.",
+		"cloud.repairHooks":  "cloud.repairHooks runs only from a CLI on mbp.",
 		"cloud.setRetention": "This Mac is not connected to the cloud.",
 	} {
-		res, err := acts.Do(context.Background(), wire.MemberCall{ID: "m", Action: id, Args: json.RawMessage(`{"hours":1}`),
-			From: wire.MemberCaller{Machine: "mba"}})
+		res, err := acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mba"}, id, wire.ActionRequest{Args: json.RawMessage(`{"hours":1}`)})
 		if err != nil || !strings.HasPrefix(res.Summary, want) {
 			t.Error(id, res.Summary, err)
 		}

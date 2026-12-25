@@ -17,40 +17,39 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// frames records the frames that deliver gets, and tells whether the source app matched.
-type frames struct {
-	mu      sync.Mutex
-	got     []wire.CIFrame
-	matched bool
+// lists records the watch lists that the reader gets.
+type lists struct {
+	fakeReader
+	mu  sync.Mutex
+	got [][]wire.CIWatch
 }
 
-func (f *frames) deliver(match func(server.Caller) bool, msg any) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.matched = match(server.Caller{Loopback: true}) && !match(server.Caller{DeviceID: "other"})
-	f.got = append(f.got, msg.(wire.CIFrame))
-	return 1
+func (l *lists) Watch(ws []wire.CIWatch) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got = append(l.got, ws)
 }
 
-func (f *frames) count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.got)
+func (l *lists) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.got)
 }
 
-func (f *frames) last() wire.CIFrame {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.got[len(f.got)-1]
+func (l *lists) last() []wire.CIWatch {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.got[len(l.got)-1]
 }
 
-func newWatches(t *testing.T) (*api, *Watches, *frames) {
+func newWatches(t *testing.T) (*api, *Watches, *lists) {
 	t.Helper()
 	a := seeded(t)
 	a.put(mdoc(wire.MirrorPRs, "o/r", wire.CIPRsDoc{PRs: []wire.CIPullRef{{Number: 212, HeadRefName: "feat", HeadSha: sha1}}}))
-	f := &frames{}
-	w := NewWatches(a.x, f.deliver, a.feed, a.clk.now)
+	f := &lists{}
+	w := NewWatches(a.x, a.clk.now)
 	w.Self = func() string { return "mbp" }
+	w.Reader = f
 	return a, w, f
 }
 
@@ -65,8 +64,8 @@ func TestWatchesAddResolves(t *testing.T) {
 		!x.ExpiresAt.Equal(t0.Add(1800*time.Second)) || ans.Rollup == nil || ans.Rollup.Ref != "#212" {
 		t.Fatalf("%+v", ans)
 	}
-	if f.count() != 1 || !f.matched || len(f.last().Watches) != 1 || f.last().Type != "ci" || f.last().Event != "watches" {
-		t.Fatalf("frames: %+v", f.got)
+	if f.count() != 1 || len(f.last()) != 1 {
+		t.Fatalf("lists: %+v", f.got)
 	}
 }
 
@@ -78,7 +77,7 @@ func TestWatchesDoneGivesNoWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ans.Done || ans.Watch != nil || ans.Rollup == nil || ans.Rollup.State != wire.CISuccess || f.count() != 0 || len(w.List()) != 0 {
-		t.Fatalf("%+v frames %d", ans, f.count())
+		t.Fatalf("%+v lists %d", ans, f.count())
 	}
 }
 
@@ -89,7 +88,7 @@ func TestWatchesUnknownRunGivesNoWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ans.Done || ans.Watch != nil || ans.Rollup == nil || ans.Rollup.State != wire.CINone || ans.Rollup.Ref != "9002" || f.count() != 0 || len(w.List()) != 0 {
-		t.Fatalf("%+v frames %d", ans, f.count())
+		t.Fatalf("%+v lists %d", ans, f.count())
 	}
 	if _, err := w.Add(wire.CIWatchRequest{Repo: "o/x", Ref: "9002"}, "mba"); !errors.Is(err, ErrUntracked) {
 		t.Fatal(err)
@@ -113,12 +112,12 @@ func TestWatchesDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := w.List()[0]; !got.ExpiresAt.Equal(*second.Watch.ExpiresAt) || got.TTL != 600 || f.count() != 3 {
-		t.Fatalf("%+v frames %d", got, f.count())
+		t.Fatalf("%+v lists %d", got, f.count())
 	}
 }
 
 func TestWatchesTTL(t *testing.T) {
-	_, w, f := newWatches(t)
+	_, w, _ := newWatches(t)
 	for _, ttl := range []int{9000, 30, -5} {
 		if _, err := w.Add(wire.CIWatchRequest{Repo: "o/r", Ref: "main", TTL: ttl}, "mba"); err != ErrBadTTL {
 			t.Fatalf("ttl %d: %v", ttl, err)
@@ -130,7 +129,7 @@ func TestWatchesTTL(t *testing.T) {
 	if w.List()[0].TTL != 7200 {
 		t.Fatalf("%+v", w.List())
 	}
-	w2 := NewWatches(w.index, f.deliver, w.source, w.now)
+	w2 := NewWatches(w.index, w.now)
 	if ans, _ := w2.Add(wire.CIWatchRequest{Repo: "o/r", Ref: "main"}, "mba"); ans.Watch.TTL != 1800 {
 		t.Fatalf("%+v", ans.Watch)
 	}
@@ -144,15 +143,12 @@ func TestWatchesSweepSendsEmptyList(t *testing.T) {
 	n := f.count()
 	w.sweep()
 	if f.count() != n {
-		t.Fatal("the sweep sent a frame with no change")
+		t.Fatal("the sweep sent a list with no change")
 	}
 	a.clk.add(61 * time.Second)
 	w.sweep()
-	if f.count() != n+1 || len(f.last().Watches) != 0 || len(w.List()) != 0 {
+	if f.count() != n+1 || len(f.last()) != 0 || len(w.List()) != 0 {
 		t.Fatalf("%+v", f.last())
-	}
-	if b, _ := json.Marshal(f.last()); !strings.Contains(string(b), `"watches":[]`) {
-		t.Fatalf("the empty list must encode as []: %s", b)
 	}
 }
 
@@ -204,11 +200,11 @@ func TestWatchesRunDropsEnded(t *testing.T) {
 	}
 	for f.count() < 2 {
 		if time.Now().After(deadline) {
-			t.Fatal("no frame")
+			t.Fatal("no list")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(f.last().Watches) != 0 {
+	if len(f.last()) != 0 {
 		t.Fatalf("%+v", f.last())
 	}
 }
@@ -272,7 +268,7 @@ func TestWatchesRoutesForwardBody(t *testing.T) {
 	}
 	hs := httptest.NewServer(s.wrap(mux))
 	t.Cleanup(hs.Close)
-	mem := NewWatches(home.index, nil, home.source, home.now)
+	mem := NewWatches(home.index, home.now)
 	m := httptest.NewServer(NewForward(homeIs{machine: "mba", home: "mbp", base: hs.URL, token: "tok"}, &http.Client{Timeout: 5 * time.Second}).Wrap(mem.post))
 	t.Cleanup(m.Close)
 	resp, err := http.Post(m.URL+"/v1/ci/watches", "application/json", strings.NewReader(`{"repo":"o/r","ref":"main"}`))

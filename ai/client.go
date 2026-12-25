@@ -91,7 +91,6 @@ type Client struct {
 	state  saved
 	key    string // the read key; "" reads the vault again
 	failed map[string]failedTest
-	tasks  map[string]*task // of ai.task, by id
 }
 
 type saved struct {
@@ -142,7 +141,7 @@ type Day struct {
 func New(o Options) *Client {
 	o.Log = cmp.Or(o.Log, slog.Default())
 	c := &Client{o: o, guard: &planGuard{limits: o.Limits}, auto: make(chan struct{}, autoAtOnce),
-		failed: map[string]failedTest{}, tasks: map[string]*task{}}
+		failed: map[string]failedTest{}}
 	data, err := os.ReadFile(o.Path)
 	if err == nil {
 		err = json.Unmarshal(data, &c.state)
@@ -394,16 +393,15 @@ func (c *Client) count(kind string, auto bool) error {
 
 // Run runs a task that a person asked for.
 func (c *Client) Run(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
-	return c.run(ctx, t, false, nil)
+	return c.run(ctx, t, false)
 }
 
 // RunAuto runs a task that a job started.
 func (c *Client) RunAuto(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
-	return c.run(ctx, t, true, nil)
+	return c.run(ctx, t, true)
 }
 
-// run runs a task. again tells if somebody still waits for the second try; nil: always.
-func (c *Client) run(ctx context.Context, t wire.AITask, auto bool, again func() bool) (wire.AIResult, error) {
+func (c *Client) run(ctx context.Context, t wire.AITask, auto bool) (wire.AIResult, error) {
 	cfg := c.config()
 	if !cfg.Enabled {
 		return wire.AIResult{}, ErrNotConfigured
@@ -432,7 +430,7 @@ func (c *Client) run(ctx context.Context, t wire.AITask, auto bool, again func()
 	if cfg.Engine != settingCLI || cfg.Fallback != fallbackWait || !errors.As(err, &cannot) {
 		return res, err
 	}
-	if serr := c.o.Sleep(ctx, retryDelay); serr != nil || again != nil && !again() {
+	if serr := c.o.Sleep(ctx, retryDelay); serr != nil {
 		return res, err
 	}
 	if err := c.count(t.Kind, auto); err != nil {

@@ -831,7 +831,7 @@ func TestTicketNewClaimsThePane(t *testing.T) {
 	if s, ok := book.ByKey(wire.RuntimeOrca, "work:A-1"); !ok || s.ID != "t1:l1" {
 		t.Fatalf("book key: %+v %v", s, ok)
 	}
-	if !strings.Contains(out.String(), "A-1: Work in the app uses this session (key work:A-1).\n") {
+	if !strings.Contains(out.String(), "A-1: Work in OverSire uses this session (key work:A-1).\n") {
 		t.Fatal(out)
 	}
 }
@@ -946,9 +946,9 @@ func TestTicketBindClaimFailsSoft(t *testing.T) {
 		serve func(t *testing.T, c *cli)
 		want  string
 	}{
-		{"no daemon", func(t *testing.T, c *cli) { closedPort(t, c) }, "A-1: no daemon answers, so the app does not link this session.\n"},
+		{"no daemon", func(t *testing.T, c *cli) { closedPort(t, c) }, "A-1: no daemon answers, so OverSire does not link this session.\n"},
 		{"unknown session", func(t *testing.T, c *cli) { fakeDaemon(t, c, jsonNotFound) },
-			"A-1: the daemon does not know this session yet, so the app does not link it.\n"},
+			"A-1: the daemon does not know this session yet, so OverSire does not link it.\n"},
 		{"old daemon", func(t *testing.T, c *cli) { fakeDaemon(t, c, http.NotFoundHandler()) },
 			"A-1: the daemon is too old to link this session. Run: oversire update\n"},
 		{"old daemon with the sessions route", func(t *testing.T, c *cli) {
@@ -960,7 +960,7 @@ func TestTicketBindClaimFailsSoft(t *testing.T) {
 			fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				server.WriteError(w, http.StatusConflict, "OverSire cannot type into this terminal.")
 			}))
-		}, "A-1: the app does not link this session: OverSire cannot type into this terminal.\n"},
+		}, "A-1: OverSire does not link this session: OverSire cannot type into this terminal.\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, out := ticketTest(t)

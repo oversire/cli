@@ -703,7 +703,7 @@ The budget of the order has caps: 50 earlier turns, 10 last turns and 20000 char
 | `oversire version` | Show the version. |
 
 `digest` reads a session id (the newest transcript with that id) or the path of a transcript file.
-It gives the same JSON as `oversire/scripts/digest.py`, and it needs no Python and no pairing.
+It needs no pairing.
 The defaults are `--source file`, `--earlier 12`, `--full 3` and `--max-chars 4000`.
 With `--markers`, it prints `OVERSIRE-DIGEST-BEGIN`, the gzip and base64 of the JSON in lines of 76 characters, then `OVERSIRE-DIGEST-END`.
 On an error with `--markers`, it prints `OVERSIRE-DIGEST-ERROR <message>` and the exit code is 1.

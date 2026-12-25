@@ -30,7 +30,7 @@ picks that option. --item names the item when the question has more than one ite
 question, so it also answers a question of another machine. --machine M answers a question on machine M of the group and needs --item. Add --harness H and --session ID to name the agent that runs the command.
 dismiss hides an open question in OverSire. The agent still waits.
 hold stops Keep going for this one question. The question waits for you.
-The dismiss command and the --all and --app flags need the home daemon, not the app.
+The dismiss command and the --all and --app flags need the home daemon.
 Exit codes: 0 ok, 1 failed or not allowed, 2 usage, 3 no daemon or the daemon is not ready.`
 
 func questionUsageErr(err error) error {
@@ -181,7 +181,7 @@ func (c *cli) questionAnswer(ctx context.Context, args []string) error {
 	f := c.newAppFlags("question answer")
 	item := f.fs.String("item", "", "the id of the item to answer; needed when the question has more than one item")
 	note := f.fs.String("note", "", "a note for the agent")
-	viaApp := f.fs.Bool("app", false, "answer through the app, also for a question of another machine")
+	viaApp := f.fs.Bool("app", false, "also answer a question of another machine")
 	machine := f.fs.String("machine", "", "answer a question on this machine of the group; needs --item")
 	var choices stringList
 	f.fs.Var(&choices, "choice", "an option label of the item; repeat it for more")

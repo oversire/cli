@@ -33,7 +33,7 @@ jobs:
 
 Set the repo variable `OVERSIRE_VERIFY_LOGINS` to the GitHub logins whose statuses count, for example `alice,bob`.
 
-In OverSire, add a cover entry for each job: `oversire verify repo --cover test="go test ./..."`, or the Tests page of the app. For a matrix, give each case its own job name, for example `job: test-${{ matrix.os }}`, and add a cover entry for each name.
+In OverSire, add a cover entry for each job: `oversire verify repo --cover test="go test ./..."`, or the Tests section of the project settings in the web UI. For a matrix, give each case its own job name, for example `job: test-${{ matrix.os }}`, and add a cover entry for each name.
 
 ## Inputs
 

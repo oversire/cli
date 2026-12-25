@@ -358,7 +358,7 @@ func (r *rig) read() {
 // call runs the action as a CLI does.
 func (r *rig) call(id, args, agent string) wire.AppCallResult {
 	r.t.Helper()
-	res, err := r.acts.Do(r.t.Context(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
+	res, err := r.acts.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -2,15 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oversire.dev/contract/link.json",
   "title": "OverSire links",
-  "description": "Links that open a page of the app on the Mac of the click (OVERSIRE-593). GET /go/<RoutePath>?focus=<Focus> on a daemon (Public) finds the Mac of the click from the remote address, sends OpenRouteFrame on the WebSocket /v1/connect of the app of that Mac, and answers with a small HTML page. When the Mac of the click is not known, the daemon picks the app with the latest user input. Each app posts AppPresence to POST /v1/presence (Member). POST /v1/open (loopback) does the same push for the command oversire open. The daemon advertises the feature links in DaemonInfo.features, and the base of the web links in DaemonInfo.listen.web.",
-  "x-oversire-schema": 1,
+  "description": "Links that open a page of the web UI on the Mac of the click (OVERSIRE-593). GET /go/<RoutePath>?focus=<Focus> on a daemon (Public) finds the Mac of the click from the remote address, sends OpenRouteFrame on the WebSocket /v1/connect of a client of that Mac that opens links (the shim or a page), and answers with a small HTML page. When the Mac of the click is not known, the daemon picks the client with the latest user input. POST /v1/open (loopback) does the same push for the command oversire open. The daemon advertises the feature links in DaemonInfo.features, and the base of the web links in DaemonInfo.listen.web.",
+  "x-oversire-schema": 2,
   "$defs": {
     "RouteHead": {
-      "description": "The first segment of a route path. These are the heads that the app router accepts.",
+      "description": "The first segment of a route path. These are the heads that the router accepts.",
       "enum": ["home", "inbox", "intake", "activity", "work", "mine", "sessions", "agents", "queue", "plan", "runs", "run", "prs", "insights", "settings", "project", "item", "epic", "artifacts", "pr", "session", "needs", "groom", "snap"]
     },
     "RoutePath": {
-      "description": "A route of the app without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The first segment is a RouteHead, in any case.",
+      "description": "A route of the web UI without the scheme, for example item/OVERSIRE-400/changes or run/oversire/oversire/123. The first segment is a RouteHead, in any case.",
       "type": "string",
       "maxLength": 256,
       "pattern": "^[A-Za-z]+(/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}){0,4}$"
@@ -35,22 +35,13 @@
       "additionalProperties": false
     },
     "OpenRouteFrame": {
-      "description": "The frame of the daemon on the WebSocket of the app. The app brings its window to the front and shows the route.",
+      "description": "The frame of the daemon on the WebSocket of a client that opens links. The client shows the route.",
       "type": "object",
       "properties": {
         "type": { "const": "openRoute" },
         "open": { "$ref": "#/$defs/OpenRoute" }
       },
       "required": ["type", "open"],
-      "additionalProperties": false
-    },
-    "AppPresence": {
-      "description": "The body of POST /v1/presence. idle is the number of seconds since the last user input on the Mac. The daemon keeps the receive time minus idle, so the clocks of the Macs do not need to agree. An app that posts presence accepts OpenRouteFrame.",
-      "type": "object",
-      "properties": {
-        "idle": { "type": "integer", "minimum": 0 }
-      },
-      "required": ["idle"],
       "additionalProperties": false
     },
     "OpenRequest": {

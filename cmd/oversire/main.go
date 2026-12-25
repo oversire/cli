@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oversire/cli/appopen"
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/hooks"
@@ -155,8 +154,8 @@ type cli struct {
 	clock   func() time.Time                                                      // the clock of the CI printer; nil is time.Now
 	zone    *time.Location                                                        // the zone of printed clock times; nil is time.Local
 	browse  func(url string) error                                                // opens a web page; nil runs open (macOS) or xdg-open (Linux)
-	apps    []string                                                              // the places of the OverSire app; nil is appopen.Paths
-	bundle  appopen.Runner                                                        // runs the binary of the app; nil is proc.Local
+	apps    []string                                                              // the places of OverSire.app; nil is the Applications folders
+	bundle  bundleRunner                                                          // runs the binary of the app; nil is proc.Local
 }
 
 // newUpdater makes the updater of this binary. On a Mac, it moves to ~/.local/bin when the folder is not writable.

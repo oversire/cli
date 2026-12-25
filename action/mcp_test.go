@@ -16,7 +16,7 @@ import (
 
 // mcpHandler gives the handler of the routes of a table with one test family for each rule.
 func mcpHandler(owner *fakeOwner, home string) http.Handler {
-	o := Options{Keeper: owner, Machine: "mbp", Version: "1.2.3", AppHere: func() bool { return false },
+	o := Options{Keeper: owner, Machine: "mbp", Version: "1.2.3",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if home != "" {
 		o.Home = (&fakeHome{}).forward(home, "http://"+home+":7690")

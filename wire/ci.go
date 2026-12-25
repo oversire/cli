@@ -361,7 +361,7 @@ type CIExplanation struct {
 	Source     string    `json:"source"`
 }
 
-// CIWatch is one commit that an agent waits on. The home daemon keeps the list and sends it to the source app.
+// CIWatch is one commit that an agent waits on. The home daemon keeps the list.
 type CIWatch struct {
 	Repo      string     `json:"repo"`
 	Ref       string     `json:"ref"`
@@ -437,11 +437,4 @@ type CIWatchAnswer struct {
 	Rollup *CIRollup `json:"rollup,omitempty"`
 	Done   bool      `json:"done"`
 	Notify string    `json:"notify,omitempty"`
-}
-
-// CIFrame is a frame of GET /v1/connect with the full watch list.
-type CIFrame struct {
-	Type    string    `json:"type"`
-	Event   string    `json:"event"`
-	Watches []CIWatch `json:"watches"`
 }

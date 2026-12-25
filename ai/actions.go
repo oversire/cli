@@ -17,20 +17,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-const (
-	taskKeep   = 10 * time.Minute
-	maxKeyBody = 16 << 10
-)
-
-// task is one ai.task by its id. It stays after its end, so a client that got no answer in time asks again with
-// the same id and nobody pays two times.
-type task struct {
-	done    chan struct{}
-	res     wire.AIResult
-	err     error
-	waiters int
-	at      time.Time // the end
-}
+const maxKeyBody = 16 << 10
 
 // CLI is one agent CLI of the machine. Jobs tells if it can do a short job.
 type CLI struct {
@@ -84,16 +71,6 @@ func (c *Client) Actions() []action.Spec {
 		{ID: "ai.test", Title: "Test AI", Kind: action.Settings, Command: "ai test", HumanOnly: true, Run: c.testAction,
 			Help: "Sends a short call to an AI engine. A pass turns the engine on and tells the daemon to trust the address of the AI service.",
 			Args: []action.Arg{{Name: "engine", Type: action.String, Enum: []string{engineKey, engineCLI}, Help: "The engine. Default the first one of the settings."}}},
-		{ID: "ai.task", Title: "AI task", Kind: action.Change, AppOnly: "internal: a client of the daemon asks for a text", Run: c.taskAction,
-			Help: "Runs one AI task and gives its text.",
-			Args: []action.Arg{
-				{Name: "schema", Type: action.Int, Required: true, Help: "The number 1."},
-				{Name: "id", Type: action.String, Required: true, Help: "The id of the task. The same id joins the task, or gets its result."},
-				{Name: "kind", Type: action.String, Required: true, Help: "The kind of the prompt."},
-				{Name: "subject", Type: action.Object, Help: "The subject of the task."},
-				{Name: "input", Type: action.Object, Required: true, Help: "The text and the context of the prompt."},
-				{Name: "deadline", Type: action.String, Help: "Not used."},
-			}},
 	}
 }
 
@@ -176,65 +153,4 @@ func (c *Client) testAction(ctx context.Context, call action.Call) (action.Answe
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: fmt.Sprintf("The Test passed in %d ms.", took.Milliseconds()), Data: map[string]int64{"ms": took.Milliseconds()}}, nil
-}
-
-func (c *Client) taskAction(ctx context.Context, call action.Call) (action.Answer, error) {
-	var t wire.AITask
-	if err := call.Decode(&t); err != nil {
-		return action.Answer{}, err
-	}
-	if t.Schema != 1 || t.ID == "" || t.Kind == "" {
-		return action.Answer{}, action.NotAllowed("The AI task is not valid.")
-	}
-	res, err := c.join(ctx, t)
-	if errors.Is(err, ErrNotConfigured) {
-		return action.Answer{}, action.NotAllowed("%s", err)
-	}
-	if err != nil {
-		return action.Answer{}, err
-	}
-	return action.Answer{Summary: res.Text, Data: res}, nil
-}
-
-// join starts the task of the id, or waits for the one that runs, or gives the kept result.
-func (c *Client) join(ctx context.Context, t wire.AITask) (wire.AIResult, error) {
-	c.mu.Lock()
-	for id, old := range c.tasks {
-		if !old.at.IsZero() && c.o.Now().Sub(old.at) >= taskKeep {
-			delete(c.tasks, id)
-		}
-	}
-	run, known := c.tasks[t.ID]
-	if !known {
-		run = &task{done: make(chan struct{})}
-		c.tasks[t.ID] = run
-	}
-	run.waiters++
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		run.waiters--
-		c.mu.Unlock()
-	}()
-	if !known {
-		// The second try of the fallback "wait" starts only when a call waits for it.
-		waited := func() bool {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return run.waiters > 0
-		}
-		go func() {
-			res, err := c.run(context.WithoutCancel(ctx), t, false, waited)
-			c.mu.Lock()
-			run.res, run.err, run.at = res, err, c.o.Now()
-			c.mu.Unlock()
-			close(run.done)
-		}()
-	}
-	select {
-	case <-run.done:
-		return run.res, run.err
-	case <-ctx.Done():
-		return wire.AIResult{}, ctx.Err()
-	}
 }

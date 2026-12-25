@@ -9,7 +9,7 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-// testdata/prompts.json holds the inputs of PromptGoldenTests of the app and their text in Golden/prompts.json.
+// testdata/prompts.json holds fixed inputs and the text of each prompt for them.
 func TestRender(t *testing.T) {
 	type golden struct {
 		Kind         string

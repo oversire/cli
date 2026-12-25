@@ -54,7 +54,7 @@ func TestLogMissThenHit(t *testing.T) {
 func TestLogSingleFlight(t *testing.T) {
 	a := logAPI(t, "completed")
 	data := okData(logView(true, 3))
-	a.calls.reply = func(c wire.MemberCall) (wire.AppCallResult, error) {
+	a.calls.reply = func(c ran) (wire.AppCallResult, error) {
 		time.Sleep(150 * time.Millisecond)
 		return data(c)
 	}
@@ -135,8 +135,8 @@ func TestLogFreshOnce(t *testing.T) {
 
 func TestLogAppFailed(t *testing.T) {
 	a := logAPI(t, "in_progress")
-	a.calls.reply = func(c wire.MemberCall) (wire.AppCallResult, error) {
-		return wire.AppCallResult{ID: c.ID, Status: wire.AppCallFailed, Summary: "GitHub gives a log after the job ends."}, nil
+	a.calls.reply = func(c ran) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: wire.AppCallFailed, Summary: "GitHub gives a log after the job ends."}, nil
 	}
 	if e := a.errText("/v1/ci/jobs/70001/log?repo=o/r", 502); e != "GitHub gives a log after the job ends." {
 		t.Fatal(e)

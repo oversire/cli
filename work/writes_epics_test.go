@@ -85,7 +85,7 @@ func TestEpicWrites(t *testing.T) {
 			{id: "epic.create", args: `{"project":"fake","title":"New epic","goal":"G","startDate":"2026-11-01"}`, summary: "Epic New epic is made."},
 		}, rows: []string{}, log: []string{"mark e10 - human", "read"},
 			check: func(t *testing.T, r *rig) {
-				_, data := r.call("epic.create", `{"project":"FAKE","title":"Next"}`, false)
+				_, data := r.call("epic.create", `{"project":"FAKE","title":"Next"}`)
 				if !holds(map[string]any{"id": "e11", "shortId": "e11"}, data) {
 					t.Errorf("data: %v", data)
 				}
@@ -203,7 +203,7 @@ func TestProjectWrites(t *testing.T) {
 		}
 	}
 	northStar := func(t *testing.T, r *rig, want string) {
-		if res, _ := r.call("project.northStar", `{"project":"FAKE"}`, false); res.Summary != want {
+		if res, _ := r.call("project.northStar", `{"project":"FAKE"}`); res.Summary != want {
 			t.Errorf("north star: %q, want %q", res.Summary, want)
 		}
 	}

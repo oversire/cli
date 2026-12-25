@@ -85,9 +85,9 @@ type world struct {
 	environ map[string]string
 }
 
-func secretRow(name, token string, values map[string]string) wire.VendorAccountSecret {
+func secretRow(name, token string, values map[string]string) secret {
 	a := acct(name, "", token)
-	a.Values = values
+	a.values = values
 	return a
 }
 
@@ -96,8 +96,8 @@ func link(identifier, name string) wire.VendorProjectLink {
 	return wire.VendorProjectLink{Identifier: identifier, Account: wire.AccountID{Provider: p, ID: id}}
 }
 
-func defaultRows() []wire.VendorAccountSecret {
-	return []wire.VendorAccountSecret{
+func defaultRows() []secret {
+	return []secret{
 		secretRow("plane:ocral", planeToken, map[string]string{"workspace": "ocral"}),
 		secretRow("github:oversire", "", nil),
 		secretRow("github-actions:oversire", "", nil),
@@ -118,23 +118,23 @@ func writeBinary(t *testing.T, path, version string) {
 	}
 }
 
-// newWorld has plane-cli and gh in the PATH folder. It syncs the tracker accounts. The plan has the links and the owners
-// of the GitHub rows.
-func newWorld(t *testing.T, accounts []wire.VendorAccountSecret, links *[]wire.VendorProjectLink) *world {
+// newWorld has plane-cli and gh in the PATH folder. It saves the tracker accounts. The plan has the links and the
+// owners of the GitHub rows.
+func newWorld(t *testing.T, accounts []secret, links *[]wire.VendorProjectLink) *world {
 	t.Helper()
 	w := &world{env: newEnv(t), run: &fakeRunner{exit: proc.Exit{Stdout: []byte("[]\n"), Took: 840 * time.Millisecond}},
 		rows: &fakeRows{}, paths: t.TempDir(), root: t.TempDir(),
 		environ: map[string]string{"HOME": "/home/me", "TMPDIR": "/tmp/me", "GH_CONFIG_DIR": "/cfg", "AWS_SECRET": "no"}}
 	w.plan.Owners = map[string][]string{}
 	for _, a := range accounts {
-		if a.Account.Provider == "github" {
-			w.plan.Owners[a.Account.ID] = nil
+		if a.account.Provider == "github" {
+			w.plan.Owners[a.account.ID] = nil
 		}
 	}
 	if links != nil {
 		w.plan.Links = *links
 	}
-	w.sync(wire.VendorAccountsSync{Accounts: accounts})
+	w.seed(accounts...)
 	writeBinary(t, filepath.Join(w.paths, "plane-cli"), "0.2.2")
 	writeBinary(t, filepath.Join(w.paths, "gh"), "2.102.0")
 	w.newCalls(nil)
@@ -156,20 +156,20 @@ func (w *world) newCalls(install *Installer) {
 	w.book.Add(calls.Actions()...)
 }
 
-func vendorCall(action string, args any) wire.MemberCall {
+func vendorCall(action string, args any) vcall {
 	b, _ := json.Marshal(args)
-	return wire.MemberCall{ID: "c-1", Action: action, Args: b, From: wire.MemberCaller{Machine: "mba"}, CLI: &wire.MemberCLI{Agent: "claude s1"}}
+	return vcall{from: "mba", action: action, args: b, agent: "claude s1"}
 }
 
-func runCall(project, account string, args ...string) wire.MemberCall {
+func runCall(project, account string, args ...string) vcall {
 	return vendorCall("vendor.run", wire.VendorRunArgs{Project: project, Account: account, Args: args})
 }
 
 // take wants an answer of the daemon.
-func (w *world) take(c wire.MemberCall) wire.AppCallResult {
+func (w *world) take(c vcall) wire.AppCallResult {
 	w.t.Helper()
-	res, err := w.book.Do(context.Background(), c)
-	if err != nil || res.ID != c.ID {
+	res, err := c.send(context.Background(), w.book)
+	if err != nil {
 		w.t.Fatal(err, res)
 	}
 	return res
@@ -191,20 +191,20 @@ func TestTakeDecides(t *testing.T) {
 	skill := vendorCall("vendor.skill", wire.VendorSkillArgs{Vendor: "plane"})
 	install := vendorCall("vendor.install", wire.VendorActionArgs{Vendor: "github"})
 	remove := vendorCall("vendor.remove", wire.VendorActionArgs{Vendor: "plane"})
-	remote := func(c wire.MemberCall) wire.MemberCall {
-		c.From.Machine = "mbp"
+	remote := func(c vcall) vcall {
+		c.from = "mbp"
 		return c
 	}
-	noToken := []wire.VendorAccountSecret{secretRow("plane:ocral", "", map[string]string{"workspace": "ocral"}), secretRow("github:oversire", "", nil)}
+	noToken := []secret{secretRow("plane:ocral", "", map[string]string{"workspace": "ocral"}), secretRow("github:oversire", "", nil)}
 	ownCopy := func(version string) func(*world) {
 		return func(w *world) { writeBinary(w.t, filepath.Join(w.root, "plane", version, "plane-cli"), version) }
 	}
 	for _, tc := range []struct {
 		name    string
-		call    wire.MemberCall
+		call    vcall
 		setup   func(*world)
 		noLinks bool
-		rows    []wire.VendorAccountSecret
+		rows    []secret
 		status  wire.AppCallStatus // "": ok
 		summary string
 		data    string // a part of the data of the answer
@@ -269,15 +269,6 @@ func TestTakeDecides(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("a member app", func(t *testing.T) {
-		w := newWorld(t, defaultRows(), defaultLinks())
-		res, err := w.book.Do(context.Background(), wire.MemberCall{ID: "m-1", Action: "vendor.run",
-			Args: planeRun.Args, From: wire.MemberCaller{Machine: "mbp"}})
-		if err != nil || res.Status != wire.AppCallNotAllowed || len(w.run.ran()) != 0 {
-			t.Fatal(err, res)
-		}
-	})
 }
 
 func TestRun(t *testing.T) {
@@ -347,7 +338,7 @@ func TestRun(t *testing.T) {
 	t.Run("a paired CLI gives no folder, and a human", func(t *testing.T) {
 		before, rowsBefore := len(w.run.ran()), len(w.rows.all())
 		call := vendorCall("vendor.run", wire.VendorRunArgs{Project: "OVERSIRE", Args: []string{"wi"}, Cwd: "/other"})
-		call.CLI.Agent, call.From.Machine = "", "mbp"
+		call.agent, call.from = "", "mbp"
 		w.take(call)
 		e := w.rows.all()[rowsBefore]
 		if w.run.ran()[before].Dir != "" || e.Via != "cli@mbp" || e.ActorType != wire.ActorHuman || e.Project != "oversire" {
@@ -452,10 +443,10 @@ func TestRunOneAtATime(t *testing.T) {
 	w := newWorld(t, defaultRows(), defaultLinks())
 	w.run.started, w.run.hold = make(chan struct{}, 8), make(chan struct{})
 	type end struct{ err error }
-	take := func(ctx context.Context, c wire.MemberCall) chan end {
+	take := func(ctx context.Context, c vcall) chan end {
 		done := make(chan end, 1)
 		go func() {
-			_, err := w.book.Do(ctx, c)
+			_, err := c.send(ctx, w.book)
 			done <- end{err}
 		}()
 		return done

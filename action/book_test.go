@@ -22,24 +22,12 @@ import (
 	"github.com/oversire/cli/wire"
 )
 
-type fakeOwner struct {
-	owns, holds bool
-	opens       bool // Wait ends with the daemon as the owner
-}
+type fakeOwner struct{ owns bool }
 
-const hint = "Update OverSire on mbp and open it one time, or run oversire group take-state."
+const hint = "Run oversire group take-state."
 
-func (o *fakeOwner) Owns() bool     { return o.owns }
-func (o *fakeOwner) AppHolds() bool { return o.holds }
-func (o *fakeOwner) Hint() string   { return hint }
-func (o *fakeOwner) Wait(ctx context.Context) error {
-	if o.opens {
-		o.owns = true
-		return nil
-	}
-	<-ctx.Done()
-	return ctx.Err()
-}
+func (o *fakeOwner) Owns() bool   { return o.owns }
+func (o *fakeOwner) Hint() string { return hint }
 
 // fakeGroup is the group of mbp with an other machine as home. An empty base: there is no route to home.
 type fakeGroup struct{ home, base string }
@@ -94,8 +82,6 @@ func TestBook(t *testing.T) {
 		cli       = server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}
 		agent     = server.Who{Type: wire.ActorAgent, Name: "claude s1", Via: "cli", Machine: "mbp"}
 		paired    = server.Who{Type: wire.ActorHuman, Via: "cli@mba", Machine: "mba"}
-		click     = server.Who{Type: wire.ActorHuman, Via: "app@mba", Machine: "mba"}
-		mbaAgent  = server.Who{Type: wire.ActorAgent, Name: "codex s2", Via: "cli@mba", Machine: "mba"}
 		loop      = server.Caller{Loopback: true}
 		mbaCLI    = server.Caller{Kind: string(wire.DeviceCLI), Machine: "mba", DeviceID: "D1"}
 		member    = server.Caller{Kind: string(wire.DeviceDaemon), Machine: "mba", DeviceID: "D2"}
@@ -104,7 +90,6 @@ func TestBook(t *testing.T) {
 		owned     = fakeOwner{owns: true}
 		big       = `{"do":"","blob":"` + strings.Repeat("A", 14<<20) + `"}`
 		late      = " did not answer in time. The change can be made already. Check it before you try again, for example with: "
-		notGiven  = "OverSire on mbp did not give its state to the daemon yet. Try again in a minute."
 		notFailed = "Plane answered 503."
 		noRoute   = "mbp cannot reach mini (home)."
 		offline   = "mini (home) is offline."
@@ -112,18 +97,14 @@ func TestBook(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name   string
-		door   string // route (the default) or member (Do)
 		id     string // default t.run
 		do     string // what the method does
 		args   string
 		agent  string
-		caller server.Caller // of the route; default loopback
-		from   string        // the machine of a member call
-		cli    bool          // the member call has a command
+		caller server.Caller // default loopback
 		owner  *fakeOwner    // default owned
-		noApp  bool
-		home   string // the home machine; empty: mbp, this one
-		base   string // of home; "none": no route
+		home   string        // the home machine; empty: mbp, this one
+		base   string        // of home; "none": no route
 		answer func(*http.Request) (*http.Response, error)
 		noHome string
 
@@ -131,8 +112,7 @@ func TestBook(t *testing.T) {
 		status wire.AppCallStatus
 		text   string
 		who    server.Who // of the method; zero: it did not run
-		err    error
-		sent   string // the request to home
+		sent   string     // the request to home
 	}{
 		{name: "route", code: 200, status: "ok", text: "done.", who: cli},
 		{name: "agent", agent: "claude s1", code: 200, status: "ok", text: "done.", who: agent},
@@ -142,15 +122,12 @@ func TestBook(t *testing.T) {
 		{name: "too slow", do: "wait", code: 504, text: "The daemon" + late + "oversire item list.", who: cli},
 		{name: "large body", args: big, code: 200, status: "ok", text: "done.", who: cli},
 		{name: "human only", id: "t.human", agent: "claude s1", code: 200, status: "notAllowed", text: agentNo},
-		{name: "app only", id: "t.app", code: 200, status: "notAllowed", text: "The app does not run t.app from the CLI."},
+		{name: "app only", id: "t.app", code: 200, status: "notAllowed", text: "t.app does not run from the CLI (a page)."},
 		{name: "unknown id", id: "t.none", code: 404, text: "no such action"},
 		{name: "paired CLI", caller: mbaCLI, code: 200, status: "ok", text: "done.", who: paired},
 		{name: "host only from a paired CLI", id: "t.host", caller: mbaCLI, code: 200, status: "notAllowed", text: hostNo},
 		{name: "host only", id: "t.host", code: 200, status: "ok", text: "done.", who: cli},
-		{name: "an app holds the lease", owner: &fakeOwner{holds: true}, code: 503, text: hint},
-		{name: "no app", owner: &fakeOwner{}, noApp: true, code: 503, text: hint},
-		{name: "the new app gives its state", owner: &fakeOwner{opens: true}, code: 200, status: "ok", text: "done.", who: cli},
-		{name: "the app gives no state", owner: &fakeOwner{}, code: 503, text: notGiven},
+		{name: "no state", owner: &fakeOwner{}, code: 503, text: hint},
 		{name: "a Windows home", noHome: wire.NoWindowsHome, code: 200, status: "notAllowed", text: wire.NoWindowsHome},
 
 		{name: "not home", home: "mini", code: 200, status: "ok", text: "from home.", sent: toHome + `|{"args":{"do":"","note":"s3cret"}}`},
@@ -174,15 +151,6 @@ func TestBook(t *testing.T) {
 			text: "mini (home)" + late + `oversire item list --project SLING --text "Fix x".`, sent: "POST|/v1/actions/item.create|"},
 		{name: "home too slow to read", id: "t.read", home: "mini", args: "{}", answer: hold, code: 504,
 			text: "mini (home) did not answer in time. Try again.", sent: "POST|/v1/actions/t.read|"},
-
-		{name: "click", door: "member", from: "mba", status: "ok", text: "done.", who: click},
-		{name: "click, app only", door: "member", id: "t.app", from: "mba", status: "ok", text: "done.", who: click},
-		{name: "click, unknown id", door: "member", id: "t.none", from: "mba", status: "notAllowed", text: "Update OverSire on this Mac."},
-		{name: "click, an app holds the lease", door: "member", from: "mba", owner: &fakeOwner{holds: true}, status: "failed", text: hint},
-		{name: "click, not home", door: "member", from: "mba", home: "mini", err: ErrNotHome},
-		{name: "member command, agent", door: "member", from: "mba", cli: true, agent: "codex s2", status: "ok", text: "done.", who: mbaAgent},
-		{name: "member command, app only", door: "member", id: "t.app", from: "mba", cli: true, status: "notAllowed", text: "The app does not run t.app from the CLI."},
-		{name: "member command, not home, host only", door: "member", id: "t.host", from: "mba", cli: true, home: "mini", status: "notAllowed", text: "t.host runs only from a CLI on mini."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -191,7 +159,7 @@ func TestBook(t *testing.T) {
 				if tc.owner != nil {
 					owner = *tc.owner
 				}
-				o := Options{Keeper: &owner, AppHere: func() bool { return !tc.noApp }, NoHome: tc.noHome, Machine: "mbp",
+				o := Options{Keeper: &owner, NoHome: tc.noHome, Machine: "mbp",
 					Log: slog.New(slog.NewTextHandler(logs, nil))}
 				if tc.home != "" {
 					base := "http://" + tc.home + ":7690"
@@ -228,40 +196,28 @@ func TestBook(t *testing.T) {
 				args := cmp.Or(tc.args, `{"do":"`+tc.do+`","note":"s3cret"}`)
 				id := cmp.Or(tc.id, "t.run")
 
-				var res wire.AppCallResult
-				var err error
-				code, text := 0, ""
-				if tc.door == "member" {
-					c := wire.MemberCall{ID: "m-1", Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: tc.from}}
-					if tc.cli {
-						c.CLI = &wire.MemberCLI{Agent: tc.agent}
-					}
-					res, err = b.Do(t.Context(), c)
-				} else {
-					body, _ := json.Marshal(wire.ActionRequest{Args: json.RawMessage(args), Agent: tc.agent})
-					req := httptest.NewRequest(http.MethodPost, "/v1/actions/"+id, bytes.NewReader(body))
-					if tc.caller == member {
-						req.Header.Set(server.ForwardedHeader, "1")
-						req.Header.Set(server.ViaHeader, "cli@mba")
-					}
-					if tc.caller == (server.Caller{}) {
-						tc.caller = loop
-					}
-					rec := serve(b, req, tc.caller)
-					code = rec.Code
-					var out struct {
-						wire.AppCallResult
-						Error string `json:"error"`
-					}
-					_ = json.Unmarshal(rec.Body.Bytes(), &out)
-					res, text = out.AppCallResult, out.Error
+				body, _ := json.Marshal(wire.ActionRequest{Args: json.RawMessage(args), Agent: tc.agent})
+				req := httptest.NewRequest(http.MethodPost, "/v1/actions/"+id, bytes.NewReader(body))
+				if tc.caller == member {
+					req.Header.Set(server.ForwardedHeader, "1")
+					req.Header.Set(server.ViaHeader, "cli@mba")
 				}
+				if tc.caller == (server.Caller{}) {
+					tc.caller = loop
+				}
+				rec := serve(b, req, tc.caller)
+				var out struct {
+					wire.AppCallResult
+					Error string `json:"error"`
+				}
+				_ = json.Unmarshal(rec.Body.Bytes(), &out)
+				code, res, text := rec.Code, out.AppCallResult, out.Error
 				if text == "" {
 					text = res.Summary
 				}
 				if code != tc.code || res.Status != tc.status || !strings.HasPrefix(text, tc.text) ||
-					tc.text == "" && text != "" || who != tc.who || !errors.Is(err, tc.err) {
-					t.Errorf("code %d, status %q, text %q, who %+v, err %v", code, res.Status, text, who, err)
+					tc.text == "" && text != "" || who != tc.who {
+					t.Errorf("code %d, status %q, text %q, who %+v", code, res.Status, text, who)
 				}
 				if sent := strings.Join(home.sent, "\n"); !strings.HasPrefix(sent, tc.sent) || tc.sent == "" && sent != "" {
 					t.Errorf("to home: %s", sent)
@@ -285,38 +241,20 @@ func serve(b *Book, req *http.Request, caller server.Caller) *httptest.ResponseR
 	return rec
 }
 
-// The click of a client app, and the routes that an older oversire calls.
-func TestMemberAndOldRoutes(t *testing.T) {
-	phone := server.Caller{DeviceID: "D1", Kind: string(wire.DeviceApp), Machine: "mba"}
-	daemon := server.Caller{DeviceID: "D2", Kind: string(wire.DeviceDaemon), Machine: "mba"}
-	const call = `{"action":"t.run","args":{},"from":{"machine":"mbp"}}`
+// The routes that an older app and an older oversire call.
+func TestOldRoutes(t *testing.T) {
 	const old = `{"error":"This oversire is older than the daemon. Run: oversire update"}`
 	for _, tc := range []struct {
-		name, method, path, body string
-		caller                   server.Caller
-		home                     string // the home machine; empty: this one
-		code                     int
-		want                     string
+		name, method, path string
+		want               string
 	}{
-		{name: "a click", method: "POST", path: "/v1/member-calls", body: call, caller: phone, code: 200, want: `"summary":"app@mba"`},
-		{name: "a click on this Mac", method: "POST", path: "/v1/member-calls", body: call, caller: server.Caller{Loopback: true}, code: 200, want: `"summary":"app@mbp"`},
-		{name: "a daemon", method: "POST", path: "/v1/member-calls", body: call, caller: daemon, code: 403, want: "only an app sends member calls"},
-		{name: "not home", method: "POST", path: "/v1/member-calls", body: call, caller: phone, home: "mini", code: 409, want: `{"error":"mini is home","home":"mini"}`},
-		{name: "no action", method: "POST", path: "/v1/member-calls", body: `{}`, caller: phone, code: 400, want: "no action"},
-		{name: "args that are no object", method: "POST", path: "/v1/member-calls", body: `{"action":"t.run","args":[1]}`, caller: phone, code: 400, want: "args must be a JSON object"},
-		{name: "old app call", method: "POST", path: "/v1/app-calls", body: call, caller: daemon, code: 503, want: old},
-		{name: "old auto-open", method: "PUT", path: "/v1/app/settings", body: `{"autoOpen":true}`, caller: server.Caller{Loopback: true}, code: 503, want: old},
+		{"the click of an old app", "POST", "/v1/member-calls", `{"error":"Update OverSire on this Mac."}`},
+		{"old app call", "POST", "/v1/app-calls", old},
+		{"old auto-open", "PUT", "/v1/app/settings", old},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := Options{Machine: "mbp"}
-			if tc.home != "" {
-				o.Home = (&fakeHome{}).forward(tc.home, "http://home:7690")
-			}
-			b := NewBook(o)
-			b.Add(Spec{ID: "t.run", Title: "Test", Help: "Tests.", Kind: Change, Command: "item status",
-				Run: func(_ context.Context, c Call) (Answer, error) { return Answer{Summary: c.Who.Via}, nil }})
-			rec := serve(b, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)), tc.caller)
-			if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.want) {
+			rec := serve(NewBook(Options{Machine: "mbp"}), httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`)), server.Caller{Loopback: true})
+			if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != tc.want {
 				t.Errorf("%d %s", rec.Code, rec.Body)
 			}
 		})

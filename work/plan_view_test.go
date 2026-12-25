@@ -42,7 +42,7 @@ func TestProjectPlanView(t *testing.T) {
 	} {
 		t.Run(tc.project, func(t *testing.T) {
 			r.t = t
-			res, _ := r.call("project.plan", `{"project":"`+tc.project+`"}`, false)
+			res, _ := r.call("project.plan", `{"project":"`+tc.project+`"}`)
 			var view wire.ProjectPlan
 			if res.Status != wire.AppCallOK {
 				t.Fatal(res.Summary)

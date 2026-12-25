@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
@@ -34,12 +33,7 @@ type RollupIndex interface {
 	Changed() <-chan struct{}
 }
 
-// SourceFinder gives the source app of the mirror (mirror.Store).
-type SourceFinder interface {
-	Source() (mirror.Source, bool)
-}
-
-// Watches is the watch book of the home daemon. The daemon reader or the source app polls the commits in it.
+// Watches is the watch book of the home daemon. The daemon reader polls the commits in it.
 // The book is in memory only.
 type Watches struct {
 	// Self names this machine for a request from loopback.
@@ -48,8 +42,6 @@ type Watches struct {
 	Reader Reader
 
 	index   RollupIndex
-	deliver func(match func(server.Caller) bool, msg any) int
-	source  SourceFinder
 	now     func() time.Time
 	sweepAt time.Duration
 
@@ -57,11 +49,11 @@ type Watches struct {
 	list map[string]wire.CIWatch
 }
 
-func NewWatches(index RollupIndex, deliver func(match func(server.Caller) bool, msg any) int, source SourceFinder, clock func() time.Time) *Watches {
+func NewWatches(index RollupIndex, clock func() time.Time) *Watches {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Watches{index: index, deliver: deliver, source: source, now: clock, sweepAt: watchSweep, list: map[string]wire.CIWatch{}}
+	return &Watches{index: index, now: clock, sweepAt: watchSweep, list: map[string]wire.CIWatch{}}
 }
 
 // Add adds or extends the watch of a ref. A rollup that has ended gives done and no watch.
@@ -86,7 +78,7 @@ func (w *Watches) Add(req wire.CIWatchRequest, machine string) (wire.CIWatchAnsw
 		return wire.CIWatchAnswer{}, err
 	}
 	t, err := w.index.Resolve(st.Repo, ref)
-	// The app can poll a new run or PR later. Give no watch yet: the app cannot poll a ref that names no commit.
+	// A new run or PR can come later. Give no watch yet: the reader cannot poll a ref that names no commit.
 	pending := server.NotFound.Of(err)
 	if err != nil && !pending {
 		return wire.CIWatchAnswer{}, err
@@ -120,9 +112,9 @@ func (w *Watches) Add(req wire.CIWatchRequest, machine string) (wire.CIWatchAnsw
 		w.dropFirstToExpire()
 	}
 	w.list[nw.ID] = nw
-	frame := w.frame()
+	list := w.live()
 	w.mu.Unlock()
-	w.send(frame)
+	w.send(list)
 	return wire.CIWatchAnswer{Watch: &nw, Rollup: &roll}, nil
 }
 
@@ -164,21 +156,10 @@ func (w *Watches) live() []wire.CIWatch {
 	return out
 }
 
-func (w *Watches) frame() wire.CIFrame {
-	return wire.CIFrame{Type: "ci", Event: "watches", Watches: w.live()}
-}
-
-// send gives the full list to the reader, and to the source app when the reader is not active. The reader keeps
-// the list for its next start. Without an app it does nothing: the app reads the list when it connects.
-func (w *Watches) send(f wire.CIFrame) {
+// send gives the full list to the reader. The reader keeps it for its next start.
+func (w *Watches) send(list []wire.CIWatch) {
 	if w.Reader != nil {
-		w.Reader.Watch(f.Watches)
-		if w.Reader.Active() {
-			return
-		}
-	}
-	if src, ok := w.source.Source(); ok {
-		w.deliver(src.Match, f)
+		w.Reader.Watch(list)
 	}
 }
 
@@ -193,10 +174,10 @@ func (w *Watches) sweep() {
 			changed = true
 		}
 	}
-	frame := w.frame()
+	list := w.live()
 	w.mu.Unlock()
 	if changed {
-		w.send(frame)
+		w.send(list)
 	}
 }
 
@@ -221,9 +202,9 @@ func (w *Watches) dropEnded() {
 	for _, id := range ended {
 		delete(w.list, id)
 	}
-	frame := w.frame()
+	list := w.live()
 	w.mu.Unlock()
-	w.send(frame)
+	w.send(list)
 }
 
 // ended tells if the rollup of a watch has ended. An error keeps the watch.

@@ -199,14 +199,10 @@ func (r *rig) track(repo string) {
 	}
 }
 
-// call runs the action as a CLI does, or as a click in the app.
-func (r *rig) call(id, args string, app bool) (wire.AppCallResult, any) {
+// call runs the action as a CLI does.
+func (r *rig) call(id, args string) (wire.AppCallResult, any) {
 	r.t.Helper()
-	c := wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mba"}}
-	if !app {
-		c.From.Machine, c.CLI = "mbp", &wire.MemberCLI{}
-	}
-	res, err := r.book.Do(r.t.Context(), c)
+	res, err := r.book.Command(r.t.Context(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args)})
 	if err != nil {
 		r.t.Fatalf("%s: %v", id, err)
 	}
@@ -386,7 +382,7 @@ func TestReads(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(r)
 			}
-			res, data := r.call(tc.id, tc.args, false)
+			res, data := r.call(tc.id, tc.args)
 			if res.Status != cmpStatus(tc.status) || res.Summary != tc.summary {
 				t.Fatalf("got %s %q, want %s %q", res.Status, res.Summary, cmpStatus(tc.status), tc.summary)
 			}
@@ -405,19 +401,6 @@ func TestReads(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("the CLI gets a longer Markdown", func(t *testing.T) {
-		r := newRig(t, nil)
-		for _, tc := range []struct {
-			app bool
-			end string
-		}{{false, "\n## Comments\n_None_\n"}, {true, "\n\n_The text is cut at 24000 bytes._\n"}} {
-			_, data := r.call("item.markdown", `{"key":"FAKE-1"}`, tc.app)
-			if text := data.(map[string]any)["markdown"].(string); !strings.HasSuffix(text, tc.end) {
-				t.Errorf("app %v: the end is %q", tc.app, text[len(text)-60:])
-			}
-		}
-	})
 }
 
 func cmpStatus(s wire.AppCallStatus) wire.AppCallStatus {

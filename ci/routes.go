@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
@@ -46,51 +47,52 @@ func (e tooSoonError) Error() string {
 }
 func (tooSoonError) Is(target error) bool { return target == ErrTooSoon }
 
-// appError is a result of the app that is not ok.
-type appError struct {
+// refusedError is the result of an action that is not ok.
+type refusedError struct {
 	status  wire.AppCallStatus
 	summary string
 }
 
-func (e *appError) Error() string { return e.summary }
+func (e *refusedError) Error() string { return e.summary }
 
-// Caller runs a member call (action.Book).
+// Caller runs an action (action.Book).
 type Caller interface {
-	Do(ctx context.Context, call wire.MemberCall) (wire.AppCallResult, error)
+	Command(ctx context.Context, who server.Who, id string, in wire.ActionRequest) (wire.AppCallResult, error)
 }
 
-// app runs the member calls of the CI routes.
-type app struct {
+// actions runs the actions of the CI routes.
+type actions struct {
 	calls Caller
 	self  func() wire.GroupMember
 }
 
-// call runs one member call and gives the data of an ok result.
-func (a app) call(ctx context.Context, action string, args any) (json.RawMessage, error) {
-	return a.callAs(ctx, action, args, "")
+// call runs one action for this machine and gives the data of an ok result.
+func (a actions) call(ctx context.Context, id string, args any) (json.RawMessage, error) {
+	return a.callAs(ctx, id, args, "")
 }
 
 // callAs is call for an agent ("<harness> <session>"). An empty agent means a human.
-func (a app) callAs(ctx context.Context, action string, args any, agent string) (json.RawMessage, error) {
+func (a actions) callAs(ctx context.Context, id string, args any, agent string) (json.RawMessage, error) {
 	b, err := json.Marshal(args)
 	if err != nil {
 		return nil, err
 	}
-	return a.send(ctx, wire.MemberCall{Action: action, Args: b, From: wire.MemberCaller{Machine: a.self().Machine}, CLI: &wire.MemberCLI{Agent: agent}})
+	who := server.Who{Type: wire.ActorHuman, Via: "cli", Machine: a.self().Machine}
+	return a.send(ctx, who, id, wire.ActionRequest{Args: b, Agent: agent})
 }
 
-// send sends a member call and gives the data of an ok result. A result that is not ok is an *appError.
-func (a app) send(ctx context.Context, call wire.MemberCall) (json.RawMessage, error) {
-	res, err := a.calls.Do(ctx, call)
+// send runs an action and gives the data of an ok result. A result that is not ok is a *refusedError.
+func (a actions) send(ctx context.Context, who server.Who, id string, in wire.ActionRequest) (json.RawMessage, error) {
+	res, err := a.calls.Command(ctx, who, id, in)
 	if err != nil {
 		return nil, err
 	}
 	if res.Status != wire.AppCallOK {
 		text := res.Summary
 		if text == "" {
-			text = "OverSire could not do " + call.Action + "."
+			text = "OverSire could not do " + id + "."
 		}
-		return nil, &appError{status: res.Status, summary: text}
+		return nil, &refusedError{status: res.Status, summary: text}
 	}
 	return res.Data, nil
 }
@@ -109,7 +111,7 @@ func active(r Reader) bool { return r != nil && r.Active() }
 
 // Routes serves /v1/ci: the reads, the wait and the writes.
 type Routes struct {
-	app
+	actions
 	x    *Index
 	logs *Logs
 	read Reader
@@ -122,7 +124,7 @@ type Routes struct {
 }
 
 func NewRoutes(x *Index, logs *Logs, calls Caller, read Reader, lim *Limiter, fwd *Forward, self func() wire.GroupMember, findings func(repo string) int) *Routes {
-	return &Routes{app: app{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
+	return &Routes{actions: actions{calls: calls, self: self}, x: x, logs: logs, read: read, lim: lim, fwd: fwd, findings: findings, freshWait: freshWait}
 }
 
 // Routes gives the routes. A member daemon sends each request to home.
@@ -193,7 +195,8 @@ func (r *Routes) fail(w http.ResponseWriter, err error) { failWith(w, err, r.x.S
 // failWith writes the status of an error. source is the machine of the source app.
 func failWith(w http.ResponseWriter, err error, source string) {
 	var soon tooSoonError
-	var app *appError
+	var refused *refusedError
+	var call *action.CallError
 	var vendor *provider.Error
 	switch {
 	case errors.Is(err, provider.ErrNotFound):
@@ -213,10 +216,12 @@ func failWith(w http.ResponseWriter, err error, source string) {
 		server.WriteError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		server.WriteError(w, http.StatusGatewayTimeout, "The daemon on "+source+" did not answer in time. Try again.")
-	case errors.As(err, &app) && app.status == wire.AppCallNotAllowed:
-		server.WriteError(w, http.StatusUnprocessableEntity, app.summary)
-	case errors.As(err, &app):
-		server.WriteError(w, http.StatusBadGateway, app.summary)
+	case errors.As(err, &refused) && refused.status == wire.AppCallNotAllowed:
+		server.WriteError(w, http.StatusUnprocessableEntity, refused.summary)
+	case errors.As(err, &refused):
+		server.WriteError(w, http.StatusBadGateway, refused.summary)
+	case errors.As(err, &call):
+		server.WriteError(w, call.Status, call.Text)
 	default:
 		server.Fail(w, err)
 	}
@@ -234,7 +239,7 @@ func (r *Routes) limited(key, what string, fetch func() error) error {
 	return nil
 }
 
-// refresh reads the runs of the repo once, in the daemon or in the app. It then waits for the next change of the index.
+// refresh reads the runs of the repo once, from the vendor or with an action. It then waits for the next change of the index.
 func (r *Routes) refresh(ctx context.Context, repo string) error {
 	return r.limited("refresh:"+repo, "repo", func() error {
 		changed := r.x.Changed()
@@ -257,7 +262,7 @@ func (r *Routes) refresh(ctx context.Context, repo string) error {
 	})
 }
 
-// fetchJobs reads the jobs of one attempt, in the daemon or in the app.
+// fetchJobs reads the jobs of one attempt, from the vendor or with an action.
 func (r *Routes) fetchJobs(ctx context.Context, repo, run string, attempt int, fresh bool) (doc wire.CIJobsDoc, err error) {
 	err = r.limited("run:"+repo+"/"+run, "run", func() error {
 		if active(r.read) {
@@ -269,7 +274,7 @@ func (r *Routes) fetchJobs(ctx context.Context, repo, run string, attempt int, f
 			return err
 		}
 		if err := json.Unmarshal(data, &doc); err != nil {
-			return &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no jobs for run " + run + "."}
+			return &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no jobs for run " + run + "."}
 		}
 		return nil
 	})
@@ -445,7 +450,7 @@ func (r *Routes) workflows(w http.ResponseWriter, req *http.Request) {
 					return err
 				}
 				if err := json.Unmarshal(data, &wf); err != nil {
-					return &appError{status: wire.AppCallFailed, summary: "The OverSire app sent no workflows."}
+					return &refusedError{status: wire.AppCallFailed, summary: "OverSire sent no workflows."}
 				}
 			}
 			wf.Repo = st.Repo

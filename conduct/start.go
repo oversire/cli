@@ -249,7 +249,7 @@ func (st *starter) scope(ctx context.Context, c action.Call, a startArgs) (Scope
 	if err != nil {
 		return s, err
 	}
-	res, err := st.d.Book.Run(ctx, "epic.scope", action.Call{Who: c.Who, Door: c.Door, Args: args})
+	res, err := st.d.Book.Run(ctx, "epic.scope", action.Call{Who: c.Who, Args: args})
 	if err != nil {
 		return s, err
 	}

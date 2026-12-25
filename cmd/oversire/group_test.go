@@ -227,7 +227,7 @@ func TestGroupShowPrintsRolesAndAutomations(t *testing.T) {
 	}
 	daemonOS = "linux"
 	// Nobody holds the lease, and the daemon does not have the state of the app.
-	if s := show(); !strings.HasSuffix(s, "automations: wait for the OverSire app on mbp\n") {
+	if s := show(); !strings.HasSuffix(s, "automations: run oversire group take-state on mbp\n") {
 		t.Fatal(s)
 	}
 	if _, err := book.Acquire("automations", wire.LeaseRequest{Holder: "app-mbp", HolderName: "OverSire on mbp", TTLSeconds: 90}); err != nil {

@@ -243,7 +243,7 @@ func TestIndexResetOnEpoch(t *testing.T) {
 func TestIndexUntracked(t *testing.T) {
 	e := newEnv(t)
 	_, err := e.x.Repo("o/x")
-	if !errors.Is(err, ErrNoCIData) || !strings.Contains(err.Error(), "sends no CI data") {
+	if !errors.Is(err, ErrNoCIData) || !strings.Contains(err.Error(), "has no CI data") {
 		t.Fatalf("no ciState: %v", err)
 	}
 	e.put(state("o/r"))

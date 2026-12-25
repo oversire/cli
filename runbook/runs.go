@@ -175,10 +175,6 @@ func (r *Runs) Actions() []action.Spec {
 	stop := control("stop", "Stop runbook", action.Outward,
 		"Stops the run of the item for good. The session of the live step stops too.")
 	stop.HumanOnly = true
-	done := control("markDone", "Mark step done", action.Change, "Ends the step for the agent, as `oversire step done` does. "+
-		"`verdict`: pass or gaps for a review, done for the other steps, blocked to pause the run. `note`: one line.",
-		step, str("verdict", "pass, gaps, done or blocked."), str("note", "One line."))
-	done.Command, done.AppOnly = "", "copy of `step done`"
 	return []action.Spec{
 		{ID: "runbook.start", Title: "Run runbook", Kind: action.Outward, Command: "runbook start", HumanOnly: true, Run: r.begin,
 			Help: "Starts a runbook run on the item, on the sessions machine. `id`: the runbook (default: the default of the " +
@@ -193,11 +189,10 @@ func (r *Runs) Actions() []action.Spec {
 		stop,
 		control("retry", "Retry step", action.Change, "Runs the step again in a new session. `step`: default the current step.", step),
 		control("skip", "Skip step", action.Change, "Skips the step and goes on with the next one. `step`: default the current step.", step),
-		done,
 	}
 }
 
-type runArgs struct{ Key, ID, At, In, Root, Step, Verdict, Note string }
+type runArgs struct{ Key, ID, At, In, Root, Step string }
 
 func decodeRun(c action.Call) (in runArgs, err error) {
 	if err := c.Decode(&in); err != nil {
@@ -256,32 +251,24 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 		if !ok || !run.State.Open() {
 			return none, action.NotAllowed("%s has no open runbook run.", in.Key)
 		}
-		path, body := "/v1/runbook-runs/"+url.PathEscape(run.ID)+"/"+verb, any(nil)
-		if verb == "retry" || verb == "skip" || verb == "markDone" {
+		path := "/v1/runbook-runs/" + url.PathEscape(run.ID) + "/" + verb
+		if verb == "retry" || verb == "skip" {
 			id := in.Step
 			if id == "" {
 				id = run.Current
 			}
-			step := run.Runbook.Step(id)
-			if step == nil {
+			if run.Runbook.Step(id) == nil {
 				if id == "" {
 					id = "that runs now"
 				}
 				return none, action.NotAllowed("%s has no step %s.", run.Runbook.Name, id)
 			}
 			path = "/v1/runbook-runs/" + url.PathEscape(run.ID) + "/steps/" + url.PathEscape(id) + "/" + verb
-			if verb == "markDone" {
-				done, err := stepDone(step.Review != nil, in.Verdict, in.Note)
-				if err != nil {
-					return none, err
-				}
-				path, body = strings.TrimSuffix(path, verb)+"done", done
-			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, actWait)
 		defer cancel()
 		var next wire.RunbookRun
-		err = r.g.Call(ctx, run.Machine, http.MethodPost, path, body, &next)
+		err = r.g.Call(ctx, run.Machine, http.MethodPost, path, nil, &next)
 		remote, answered := errors.AsType[*group.RemoteError](err)
 		switch {
 		case errors.Is(err, group.ErrOffline):
@@ -295,26 +282,6 @@ func (r *Runs) control(verb string) func(context.Context, action.Call) (action.A
 		r.remember(next)
 		return runAnswer(next), nil
 	}
-}
-
-// stepDone checks the verdict of a step that a person ends.
-func stepDone(review bool, verdict, note string) (wire.StepDone, error) {
-	v := wire.Verdict(strings.ToLower(verdict))
-	if v == "" && !review {
-		v = wire.VerdictDone
-	}
-	switch {
-	case !slices.Contains([]wire.Verdict{wire.VerdictPass, wire.VerdictGaps, wire.VerdictDone, wire.VerdictBlocked}, v):
-		if review {
-			return wire.StepDone{}, action.NotAllowed("Give the verdict of the review: pass, gaps or blocked.")
-		}
-		return wire.StepDone{}, action.NotAllowed("The verdict must be done or blocked.")
-	case review && v == wire.VerdictDone:
-		return wire.StepDone{}, action.NotAllowed("A review ends with pass, gaps or blocked.")
-	case !review && (v == wire.VerdictPass || v == wire.VerdictGaps):
-		return wire.StepDone{}, action.NotAllowed("Only a review ends with pass or gaps.")
-	}
-	return wire.StepDone{Verdict: v, Note: note}, nil
 }
 
 type briefStep struct {

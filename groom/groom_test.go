@@ -298,7 +298,7 @@ func (r *rig) relations(key string) string {
 
 func (r *rig) run(id, args string, into any) error {
 	r.t.Helper()
-	a, err := r.acts.Run(r.t.Context(), id, action.Call{Who: server.Who{Type: wire.ActorHuman, Via: "app@mbp"}, Door: action.DoorApp, Args: []byte(args)})
+	a, err := r.acts.Run(r.t.Context(), id, action.Call{Who: server.Who{Type: wire.ActorHuman, Via: "web"}, Args: []byte(args)})
 	if err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func TestGroom(t *testing.T) {
 					t.Error(comments[0].Body)
 				}
 				d := r.rows.got[0]
-				if d.ActorType != wire.ActorAgent || d.Actor != "groom" || d.Via != "app@mbp" || d.Project != "fake" ||
+				if d.ActorType != wire.ActorAgent || d.Actor != "groom" || d.Via != "web" || d.Project != "fake" ||
 					string(d.Payload) != `{"evidence":["commit a1","PR 2"],"kind":"done"}` {
 					t.Errorf("%+v %s", d, d.Payload)
 				}

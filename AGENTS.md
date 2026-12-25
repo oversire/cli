@@ -6,7 +6,7 @@ Rules for coding agents in this repository. Also read the AGENTS.md of the works
 
 - Run `go vet ./...` and only the impacted tests: the packages that you change and the packages that call a changed exported name. Do not run `go test ./...`. CI runs it.
 - The web app is in `web/`. Read `web/AGENTS.md`. Run `oversire verify -- sh -c 'cd web && npm ci && npm run lint && npm test && npm run build'`. CI runs the job `web`. A contract change can make `web/src/api/wire` stale: `go test ./web/` tells it.
-- `contract/` owns the wire contract. Edit it here first, then copy it to `oversire/Contract/` and `cloud/src/contract/`. Run `scripts/contract-check.sh`. See `contract/README.md`.
+- `contract/` owns the wire contract. Edit it here first, then copy it to `cloud/src/contract/`. Run `scripts/contract-check.sh`. See `contract/README.md`.
 - A `GET` route of `/v1` changes nothing and gives no secret value. A web page calls it with the session of a browser.
 
 ## CLI parity

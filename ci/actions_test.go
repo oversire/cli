@@ -75,12 +75,12 @@ func (w *writeEnv) postErr(path string, body any, want int) string {
 	return e.Error
 }
 
-func (w *writeEnv) last() (wire.MemberCall, map[string]any) {
+func (w *writeEnv) last() (ran, map[string]any) {
 	w.t.Helper()
 	w.calls.mu.Lock()
 	defer w.calls.mu.Unlock()
 	if len(w.calls.calls) == 0 {
-		w.t.Fatal("no member call")
+		w.t.Fatal("no action call")
 	}
 	c := w.calls.calls[len(w.calls.calls)-1]
 	var args map[string]any
@@ -95,7 +95,7 @@ func actionResult(noop bool, attempt int) wire.CIActionResult {
 		Run: &wire.CIRunView{ID: "9", Attempt: attempt, Workflow: "test", Status: "completed", Conclusion: "failure"}}
 }
 
-func TestRerunOnHomeSendsMemberCall(t *testing.T) {
+func TestRerunOnHomeRunsTheAction(t *testing.T) {
 	w := writesAPI(t)
 	w.as(server.Caller{Loopback: true})
 	w.calls.reply = okData(actionResult(false, 2))
@@ -108,8 +108,8 @@ func TestRerunOnHomeSendsMemberCall(t *testing.T) {
 	if c.Action != "ci.rerun" || args["run"] != "9" || args["failedOnly"] != true || args["repo"] != "o/r" || args["agent"] != nil {
 		t.Fatalf("%s %v", c.Action, args)
 	}
-	if c.From.Machine != "mbp" || c.CLI == nil || c.CLI.Agent != "claude" {
-		t.Fatalf("%+v %+v", c.From, c.CLI)
+	if c.Who.Machine != "mbp" || c.Agent != "claude" {
+		t.Fatalf("%+v %q", c.Who, c.Agent)
 	}
 }
 
@@ -164,9 +164,9 @@ func TestUntrackedRepoIs404(t *testing.T) {
 	}
 }
 
-func appStatus(status wire.AppCallStatus, summary string) func(wire.MemberCall) (wire.AppCallResult, error) {
-	return func(c wire.MemberCall) (wire.AppCallResult, error) {
-		return wire.AppCallResult{ID: c.ID, Status: status, Summary: summary}, nil
+func appStatus(status wire.AppCallStatus, summary string) func(ran) (wire.AppCallResult, error) {
+	return func(ran) (wire.AppCallResult, error) {
+		return wire.AppCallResult{Status: status, Summary: summary}, nil
 	}
 }
 
@@ -230,7 +230,7 @@ func TestRerunExpectsNextAttempt(t *testing.T) {
 
 func TestTimeoutIs504(t *testing.T) {
 	w := writesAPI(t)
-	w.calls.reply = func(wire.MemberCall) (wire.AppCallResult, error) {
+	w.calls.reply = func(ran) (wire.AppCallResult, error) {
 		return wire.AppCallResult{}, context.DeadlineExceeded
 	}
 	if e := w.postErr("/v1/ci/dispatch", wire.CIActionRequest{Repo: "o/r", Workflow: "ci.yml", Ref: "main"}, 504); !strings.Contains(e, "did not answer") {
@@ -238,15 +238,15 @@ func TestTimeoutIs504(t *testing.T) {
 	}
 }
 
-func TestMemberCallerFromCredential(t *testing.T) {
+func TestCallerFromCredential(t *testing.T) {
 	w := writesAPI(t)
 	w.as(server.Caller{DeviceID: "dev-1", Name: "Fritz's MBA", Kind: string(wire.DeviceApp), Machine: "mba"})
 	w.calls.reply = okData(actionResult(false, 2))
 	if code, b := w.post("/v1/ci/runs/9/rerun", wire.CIActionRequest{Repo: "o/r"}); code != 200 {
 		t.Fatalf("%d %s", code, b)
 	}
-	if c, _ := w.last(); c.From != (wire.MemberCaller{Machine: "mba", Name: "Fritz's MBA", Device: "dev-1"}) {
-		t.Fatalf("%+v", c.From)
+	if c, _ := w.last(); c.Who.Machine != "mba" {
+		t.Fatalf("%+v", c.Who)
 	}
 }
 
@@ -257,8 +257,8 @@ func TestDaemonCredentialAcceptedOnHome(t *testing.T) {
 	if code, b := w.post("/v1/ci/runs/9/cancel", wire.CIActionRequest{Repo: "o/r", Agent: "codex s2"}); code != 200 {
 		t.Fatalf("%d %s", code, b)
 	}
-	if c, _ := w.last(); c.From.Machine != "mini" || c.CLI.Agent != "codex s2" {
-		t.Fatalf("%+v %+v", c.From, c.CLI)
+	if c, _ := w.last(); c.Who.Machine != "mini" || c.Agent != "codex s2" {
+		t.Fatalf("%+v %q", c.Who, c.Agent)
 	}
 }
 

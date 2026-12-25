@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/agentsecret"
 	"github.com/oversire/cli/hub"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/wire"
 )
 
@@ -152,7 +153,7 @@ func newSettingsRig(t *testing.T, signedIn bool) *settingsRig {
 
 func (g *settingsRig) run(t *testing.T, id, args, agent string) wire.AppCallResult {
 	t.Helper()
-	res, err := g.acts.Do(context.Background(), wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
+	res, err := g.acts.Command(context.Background(), server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 	if err != nil {
 		t.Fatal(err)
 	}

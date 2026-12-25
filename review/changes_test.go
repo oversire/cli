@@ -22,6 +22,7 @@ import (
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/review"
+	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
 	"github.com/oversire/cli/store"
 	"github.com/oversire/cli/wire"
@@ -241,7 +242,7 @@ func (p *pulls) written() []string {
 }
 
 func (p *pulls) run(ctx context.Context, id, args, agent string) (wire.AppCallResult, error) {
-	return p.book.Do(ctx, wire.MemberCall{Action: id, Args: json.RawMessage(args), From: wire.MemberCaller{Machine: "mbp"}, CLI: &wire.MemberCLI{Agent: agent}})
+	return p.book.Command(ctx, server.Who{Type: wire.ActorHuman, Via: "cli", Machine: "mbp"}, id, wire.ActionRequest{Args: json.RawMessage(args), Agent: agent})
 }
 
 const (

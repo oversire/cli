@@ -54,7 +54,7 @@ func (r *rig) open() {
 }
 
 func (r *rig) run(who server.Who, id, args string) (action.Answer, error) {
-	return r.acts.Run(context.Background(), id, action.Call{Who: who, Door: action.DoorCLI, Args: json.RawMessage(args)})
+	return r.acts.Run(context.Background(), id, action.Call{Who: who, Args: json.RawMessage(args)})
 }
 
 // section gives the value and the hash of a section, as settings.show gives them.

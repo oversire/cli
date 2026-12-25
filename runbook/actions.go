@@ -63,22 +63,20 @@ func (d *Definitions) Actions() []action.Spec {
 			Help: "Fixes a problem of a saved runbook in one step. With `step`: fix `pick` (default 0) of the problem of that step, " +
 				"for example Use claude-sonnet for a typo of an agent name, or Make claude-max (opus · max) for the strong agent. " +
 				"With `all`: the first fix of each problem that has one. runbook.validate lists the fixes. Returns {fixed, problems}."},
-		{ID: "runbook.restore", Title: "Restore default runbooks", Kind: action.Change, AppOnly: "use `runbook create`", Run: d.restore,
-			Help: "Puts back each default runbook that is not in the list."},
 		{ID: "project.runbooks", Title: "Project runbooks", Kind: action.Read, Command: "project runbooks", Run: d.projectRunbooks,
 			Args: []action.Arg{str("project", "The project identifier. Optional."),
 				{Name: "dirs", Type: action.Strings, Help: "Folders of the caller. The workspace folder that holds one of them picks the project."}},
 			Help: "Gives the runbooks of a project: `plan` and `ship` (the runbooks that plan and ship an item), `noSpec` (plan: an item with no spec " +
 				"is planned first; hold: it waits) and `agent` (the agent of one session). Give `project`, or `dirs` (folders) to find the project. " +
-				"Returns {project, plan, ship, noSpec, agent}. No plan, ship or agent is the default of the app."},
+				"Returns {project, plan, ship, noSpec, agent}. No plan, ship or agent is the default of OverSire."},
 		{ID: "project.setRunbooks", Title: "Set the project runbooks", Kind: action.Change, Command: "project runbooks", Run: d.setRunbooks,
 			Args: []action.Arg{need(project),
 				str("plan", "The runbook that plans an item. Empty: the runbook Plan."),
 				str("ship", "The runbook that ships an item. Empty: the runbook Ship."),
 				str("noSpec", "plan: an item with no spec is planned first. hold: it waits."),
-				str("agent", "The agent of one session. Empty: the default agent of the app.")},
-			Help: "Changes the runbooks of a project. A missing arg stays. `plan` and `ship`: a runbook id, or \"\" for the default of the app. " +
-				"`noSpec`: plan or hold. `agent`: an agent name, or \"\" for the default agent of the app. Returns the new runbooks, as project.runbooks does."},
+				str("agent", "The agent of one session. Empty: the default agent of OverSire.")},
+			Help: "Changes the runbooks of a project. A missing arg stays. `plan` and `ship`: a runbook id, or \"\" for the default of OverSire. " +
+				"`noSpec`: plan or hold. `agent`: an agent name, or \"\" for the default agent of OverSire. Returns the new runbooks, as project.runbooks does."},
 	}
 }
 
@@ -641,31 +639,4 @@ func fixPlan(b wire.Runbook, problems []CheckProblem, agents []string, in idArgs
 		return list[in.Pick : in.Pick+1], nil
 	}
 	return nil, action.NotAllowed("%s has no problem with a fix.", in.Step)
-}
-
-func (d *Definitions) restore(ctx context.Context, c action.Call) (action.Answer, error) {
-	defaults := d.defaults()
-	var ids, names []string
-	for _, b := range defaults {
-		if indexOf(d.books(), b.ID) < 0 {
-			ids, names = append(ids, b.ID), append(names, b.Name)
-		}
-	}
-	if len(ids) == 0 {
-		return action.Answer{Summary: "The default runbooks are there already."}, nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	err := d.change(ctx, c.Who, "Default runbooks", &event{id: strings.Join(ids, ", "), action: "restored"}, func(s *state) error {
-		for _, b := range defaults {
-			if indexOf(s.books, b.ID) < 0 {
-				s.books = append(s.books, b)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return action.Answer{}, err
-	}
-	return action.Answer{Summary: "Restored: " + strings.Join(names, ", ") + "."}, nil
 }
