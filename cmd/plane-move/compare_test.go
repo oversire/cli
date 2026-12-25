@@ -16,7 +16,8 @@ func comparePulls(t *testing.T) folder {
 	t.Helper()
 	f := fullPulls(t)
 	f.put("FRITZ/intake-v1/0002.json", v1List(
-		obj{"id": "in6", "issue": fid(6), "status": -1, "issue_detail": v1Item(fid(6), 6, "FRITZ-triage")},
+		obj{"id": "in6", "issue": fid(6), "status": -1, "issue_detail": v1Item(fid(6), 6, "FRITZ-triage",
+			"description_html", "<p>Write [title](url) for a link</p>")},
 		obj{"id": "in7", "issue": fid(7), "status": 0, "issue_detail": v1Item(fid(7), 7, "FRITZ-triage")},
 	))
 	f.put("FRITZ/item/"+fid(3)+"/relations.json", obj{"duplicate": []any{fid(4)}, "relates_to": []any{tid}})

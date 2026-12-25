@@ -600,12 +600,13 @@ func (p *planePull) plain(source string) string {
 }
 
 func plainMarkdown(source string) string {
-	source = mdTargetRE.ReplaceAllString(mdOnlyRE.ReplaceAllString(source, " "), "]")
-	return html.UnescapeString(source)
+	return html.UnescapeString(mdOnlyRE.ReplaceAllString(source, " "))
 }
 
-// fingerprint tells the words of a text. Addresses and item keys do not count: load writes them in a new form.
+// fingerprint tells the words of a text. Addresses and item keys do not count: load writes them in a new form. Link
+// targets do not count on both sides, because a text of Plane can have Markdown as plain words.
 func fingerprint(plain string) string {
+	plain = mdTargetRE.ReplaceAllString(plain, "]")
 	words := wordRE.FindAllString(strings.ToLower(itemKeyRE.ReplaceAllString(urlRE.ReplaceAllString(plain, " "), " ")), -1)
 	sum := sha256.Sum256([]byte(strings.Join(words, " ")))
 	return fmt.Sprintf("%d words %x", len(words), sum[:4])
