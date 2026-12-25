@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import type { ItemRow } from '../../api/wire/work'
+import { columns, groups, listRows, neighbor, onlyProject, words } from './model'
+
+const item = (key: string, more: Partial<ItemRow> = {}): ItemRow => ({
+  key,
+  title: key,
+  url: '',
+  project: 'A',
+  group: 'todo',
+  assignees: [],
+  labels: [],
+  updatedAt: '2026-01-01T00:00:00Z',
+  ...more,
+})
+
+const rows = [
+  item('A-1', { statusId: 'todo', assignees: ['Me'], epic: 'e1' }),
+  item('A-2', { statusId: 'doing', parent: 'A-1' }),
+  item('A-3', { statusId: 'done', group: 'done' }),
+]
+const states = [
+  { id: 'todo', name: 'Todo' },
+  { id: 'doing', name: 'Doing' },
+  { id: 'done', name: 'Done' },
+]
+const facts = { me: 'Me', sessions: new Set(['A-1']), failing: new Set(['A-2']) }
+
+describe('listRows', () => {
+  it.each([
+    [null, ['A-1']],
+    ['sub,done', ['A-1', 'A-2', 'A-3']],
+    ['mine', ['A-1']],
+    ['session', ['A-1']],
+    ['ci', []],
+    ['ci,sub', ['A-2']],
+  ])('show=%s', (show, keys) => {
+    expect(listRows(rows, words(show), facts).map((r) => r.key)).toEqual(keys)
+  })
+})
+
+it('groups by state and by epic', () => {
+  expect(groups(rows.slice(0, 1), states).map((g) => g.title)).toEqual(['Todo'])
+  expect(groups(rows, states, [{ id: 'e1', name: 'One' }]).map((g) => [g.title, g.rows.length])).toEqual([
+    ['One', 1],
+    ['No epic', 2],
+  ])
+})
+
+describe('board moves', () => {
+  it('has one column for each state', () => {
+    expect(columns(states, rows.slice(0, 1)).map((c) => c.rows.length)).toEqual([1, 0, 0])
+  })
+
+  it.each([
+    ['todo', 1, 'doing'],
+    ['doing', -1, 'todo'],
+    ['todo', -1, undefined],
+    ['done', 1, undefined],
+    ['gone', 1, undefined],
+  ] as const)('%s %d', (from, step, to) => {
+    expect(neighbor(states, from, step)?.id).toBe(to)
+  })
+})
+
+it.each([
+  ['work', 'work?project=A'],
+  ['project/B', 'work/items?project=A'],
+])('only this project from %s', (path, to) => {
+  expect(onlyProject(path, 'A')).toBe(to)
+})
