@@ -25,6 +25,7 @@ import (
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/eventlog"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/orders"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/sessions"
@@ -421,11 +422,7 @@ func TestTicketAppliedSpoolsWhenNoDaemon(t *testing.T) {
 			t.Fatalf("%+v", d)
 		}
 	}
-	store, err := events.Open(filepath.Join(t.TempDir(), "events.db"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
+	store := eventstest.Open(t, nil)
 	if n, err := events.NewSpool(events.SpoolPath(dataDir)).Drain(context.Background(), store); n != 2 || err != nil {
 		t.Fatal(n, err)
 	}

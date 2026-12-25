@@ -29,8 +29,12 @@ import (
 	"github.com/oversire/cli/wtgroup"
 )
 
-// stopWait is the wait after a refused token or hello, so that the service does not retry fast.
-const stopWait = time.Hour
+const (
+	// stopWait is the wait after a refused token or hello, so that the service does not retry fast.
+	stopWait = time.Hour
+	// tasksStop is the longest wait for the tasks before the data files close.
+	tasksStop = 10 * time.Second
+)
 
 // registry has ov when it is not nil, and orca when its CLI is on this machine. local gives the
 // visor to the orca driver; nil keeps the driver on the Orca CLI only. The registry makes the worktree
@@ -104,6 +108,12 @@ func (c *cli) run(ctx context.Context) error {
 	// agent processes that a daemon from before the visor left behind.
 	agents := agentwire.New(agentwire.Options{ClientName: "oversire", ClientVersion: version, LedgerPath: filepath.Join(data, "agents.json"), Logger: c.log})
 	_ = agents.Reconcile()
+	// The first defer runs last: the tasks and the sessions write to the data files.
+	defer func() {
+		if c.atExit != nil {
+			c.atExit()
+		}
+	}()
 	var client *hub.Client
 	reps := &reports{}
 	local, err := c.openSessions(ctx, cfg, data, reps)
@@ -190,6 +200,16 @@ func (c *cli) run(ctx context.Context) error {
 		}
 		return errRestart
 	case err = <-done:
+		cancel()
+		late := time.After(tasksStop)
+		for left := len(tasks) - 1; left > 0; left-- {
+			select {
+			case <-done:
+			case <-late:
+				c.log.Warn("stop: tasks still run", "tasks", left)
+				left = 0
+			}
+		}
 	}
 	cancel()
 	if ctx.Err() != nil && err == nil {

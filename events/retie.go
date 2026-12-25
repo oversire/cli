@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oversire/cli/agenttie"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -31,7 +33,7 @@ func (s *Store) retieData(ctx context.Context) (*retieData, error) {
 		return nil, err
 	}
 	d := &retieData{ep: ep, projects: map[string]string{}}
-	rows, err := s.read.QueryContext(ctx, `SELECT item, COALESCE(project, ''),
+	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT item, COALESCE(project, ''),
 		COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.epic') END, '') FROM events
 		WHERE kind IN ('epic.created', 'epic.updated') AND item IS NOT NULL ORDER BY at, seq`)
 	if err != nil {
@@ -108,7 +110,7 @@ func (s *Store) Retie(ctx context.Context, sessions []string) (RetieResult, erro
 // RetieAll runs Retie over each session within Keep with a span that is not exact, or a usage row with no item.
 func (s *Store) RetieAll(ctx context.Context) (RetieResult, error) {
 	cut := s.clock().Add(-Keep).UnixMilli()
-	rows, err := s.read.QueryContext(ctx, `SELECT session FROM spans GROUP BY session HAVING MAX(end_ms) >= ?
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT session FROM spans GROUP BY session HAVING MAX(end_ms) >= ?
 		AND SUM(item IS NULL OR tie IN ('parent', 'epic', 'action', 'keys', 'created', 'orchestrator', 'carry', 'manual')) > 0
 		UNION SELECT session FROM usage WHERE item IS NULL AND at >= ?`, cut, cut)
 	if err != nil {
@@ -241,41 +243,29 @@ func holder(spans []wire.AgentSpan, final map[string]tieChange, u usageTie) tieC
 }
 
 func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieChange) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
+	err := s.telemetry.Tx(ctx, func(tx *store.Tx) error {
+		for _, table := range []struct {
+			name string
+			rows []tieChange
+		}{{"spans", spans}, {"usage", usage}} {
+			q := "UPDATE " + table.name + " SET item = ?, parent_item = ?, project = ?, tie = ? WHERE id = ?"
+			for _, c := range table.rows {
+				var parent, project string
+				if c.item != "" {
+					parent, project = d.ep.ParentOf(c.item), d.project(c.item)
+				}
+				if parent == c.item {
+					parent = ""
+				}
+				if _, err := tx.ExecContext(tx.Context(), q, null(c.item), null(parent), null(project), null(string(c.tie)), c.id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, table := range []struct {
-		name string
-		rows []tieChange
-	}{{"spans", spans}, {"usage", usage}} {
-		if len(table.rows) == 0 {
-			continue
-		}
-		stmt, err := tx.PrepareContext(ctx, "UPDATE "+table.name+" SET item = ?, parent_item = ?, project = ?, tie = ? WHERE id = ?")
-		if err != nil {
-			return err
-		}
-		for _, c := range table.rows {
-			var parent, project string
-			if c.item != "" {
-				parent, project = d.ep.ParentOf(c.item), d.project(c.item)
-			}
-			if parent == c.item {
-				parent = ""
-			}
-			if _, err := stmt.ExecContext(ctx, null(c.item), null(parent), null(project), null(string(c.tie)), c.id); err != nil {
-				stmt.Close()
-				return err
-			}
-		}
-		stmt.Close()
-	}
-	if err := tx.Commit(); err != nil {
-		return err
+		return fmt.Errorf("events: write the ties: %w", err)
 	}
 	if len(usage) > 0 {
 		s.usageChanged()
@@ -285,7 +275,7 @@ func (s *Store) writeTies(ctx context.Context, d *retieData, spans, usage []tieC
 
 // sessionActions gives the agent item rows of the actor "<harness> <session>".
 func (s *Store) sessionActions(ctx context.Context, actor string) ([]agenttie.Action, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT at, kind, item, COALESCE(parent_item, '') FROM events
+	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, item, COALESCE(parent_item, '') FROM events
 		WHERE actor = ? AND actor_type = 'agent' AND item IS NOT NULL AND item <> '' ORDER BY at, seq`, actor)
 	if err != nil {
 		return nil, err
@@ -316,7 +306,7 @@ type manualPayload struct {
 
 // sessionManual gives the manual tie rows of the session in row order.
 func (s *Store) sessionManual(ctx context.Context, session string) ([]agenttie.Manual, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT at, kind, COALESCE(item, ''), payload FROM events
+	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT at, kind, COALESCE(item, ''), payload FROM events
 		WHERE kind IN ('item.time_tied', 'item.time_untied') AND json_valid(payload) AND json_extract(payload, '$.session') = ?
 		ORDER BY seq`, session)
 	if err != nil {
@@ -343,7 +333,7 @@ func (s *Store) sessionManual(ctx context.Context, session string) ([]agenttie.M
 }
 
 func (s *Store) sessionUsage(ctx context.Context, session string) ([]usageTie, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT id, at, COALESCE(subagent, ''), COALESCE(subagent_task, ''), COALESCE(item, ''),
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT id, at, COALESCE(subagent, ''), COALESCE(subagent_task, ''), COALESCE(item, ''),
 		COALESCE(tie, '') FROM usage WHERE session = ?`, session)
 	if err != nil {
 		return nil, err

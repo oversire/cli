@@ -14,6 +14,7 @@ import (
 
 	"github.com/oversire/cli/config"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/group"
 	"github.com/oversire/cli/notices"
 	"github.com/oversire/cli/server"
@@ -119,11 +120,7 @@ func newRig(t *testing.T) *rig {
 		Runs:      func(context.Context) []wire.VerifyRun { return r.runs },
 		Flaky:     func(_, run string) bool { return run == "9" },
 	}, r.srv, clock)
-	r.events, err = events.Open(filepath.Join(t.TempDir(), "events.db"), clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = r.events.Close() })
+	r.events = eventstest.Open(t, clock)
 	r.events.Subscribe(r.desk.Events)
 	return r
 }

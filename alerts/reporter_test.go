@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/wire"
 )
 
@@ -72,11 +73,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := events.Open(filepath.Join(dir, "events.db"), clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := eventstest.Open(t, clock)
 	g := &fakeGroup{self: "mbp", home: "mbp"}
 	b := NewBook(clock)
 	r := NewReporter(ReporterConfig{Machine: "mbp", Book: b, Checker: NewChecker(localBook{{ID: "s1"}}, g, nil, clock), Group: g, Rows: st,

@@ -104,9 +104,25 @@ func TestEventsListProjectAndSince(t *testing.T) {
 	}
 }
 
+func TestEventsLsTrace(t *testing.T) {
+	c, out, _ := testCLI(t, "")
+	var got string
+	fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + "?" + r.URL.RawQuery
+		writeJSON(w, wire.EventPage{Events: []wire.Event{eventRow(4, "item.viewed", "X-1", "fritz", "Viewed")}, Head: 9})
+	}))
+	if err := c.events(context.Background(), []string{"ls", "--trace", "a1b2c3", "--limit", "5"}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "/v1/events/rows?limit=5&trace=a1b2c3" || !strings.Contains(out.String(), "item.viewed  X-1") {
+		t.Fatalf("%s\n%s", got, out.String())
+	}
+}
+
 func TestEventsLsUsage(t *testing.T) {
 	cases := [][]string{nil, {"x"}, {"ls", "--tree"}, {"ls", "extra"}, {"ls", "--limit", "5000"}, {"ls", "--after", "-1"}, {"ls", "--before", "3"}, {"ls", "--newest", "--item", "X-1"},
-		{"ls", "--since", "yesterday"}, {"ls", "--item", "X-1", "--project", "CAR"}, {"ls", "--item", "X-1", "--since", "2026-10-30T09:00:00Z"}}
+		{"ls", "--since", "yesterday"}, {"ls", "--item", "X-1", "--project", "CAR"}, {"ls", "--item", "X-1", "--since", "2026-10-30T09:00:00Z"},
+		{"ls", "--trace", "a1b2c3", "--item", "X-1"}, {"ls", "--trace", "a1b2c3", "--newest"}, {"ls", "--trace", "a1b2c3", "--after", "1"}}
 	for _, args := range cases {
 		c, _, _ := testCLI(t, "")
 		fakeDaemon(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("daemon call") }))

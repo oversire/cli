@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/oversire/cli/eventlog"
+	"github.com/oversire/cli/internal/core/store"
 	"github.com/oversire/cli/wire"
 )
 
@@ -17,20 +18,21 @@ func (s *Store) SaveHint(ctx context.Context, seq int64, e wire.ProviderEvent) e
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO hints (seq, body) VALUES (?, ?)`, seq, string(body)); err != nil {
+	return s.core.Tx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.ExecContext(tx.Context(), `INSERT OR REPLACE INTO hints (seq, body) VALUES (?, ?)`, seq, string(body)); err != nil {
+			return err
+		}
+		if seq%100 != 0 {
+			return nil
+		}
+		_, err := tx.ExecContext(tx.Context(), `DELETE FROM hints WHERE seq <= ?`, seq-keepHints)
 		return err
-	}
-	if seq%100 == 0 {
-		_, err = s.db.ExecContext(ctx, `DELETE FROM hints WHERE seq <= ?`, seq-keepHints)
-	}
-	return err
+	})
 }
 
 // Hints gives the last limit hints in seq order.
 func (s *Store) Hints(ctx context.Context, limit int) ([]eventlog.Hint, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, body FROM (SELECT seq, body FROM hints ORDER BY seq DESC LIMIT ?) ORDER BY seq`, limit)
+	rows, err := s.core.Read(ctx).QueryContext(ctx, `SELECT seq, body FROM (SELECT seq, body FROM hints ORDER BY seq DESC LIMIT ?) ORDER BY seq`, limit)
 	if err != nil {
 		return nil, err
 	}

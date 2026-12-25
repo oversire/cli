@@ -18,6 +18,7 @@ import (
 	"github.com/oversire/cli/action"
 	"github.com/oversire/cli/aijobs"
 	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/mirror"
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
@@ -60,15 +61,12 @@ func newStatusHome(t *testing.T, used int) *statusHome {
 	h.reply = func(string) string { return blockedReply }
 	dir, quiet := t.TempDir(), slog.New(slog.DiscardHandler)
 	h.book = sessions.NewBook("mbp", filepath.Join(dir, "sessions.json"), noHints{}, h.Now)
-	rows, err := events.Open(filepath.Join(dir, "events.db"), h.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := eventstest.Open(t, h.Now)
 	mirrors, err := mirror.Open(filepath.Join(dir, "mirror.db"), h.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rows.Close(); mirrors.Close() })
+	t.Cleanup(func() { mirrors.Close() })
 	h.rows = rows
 	feed := docs.New(docs.Config{Store: mirrors, Notify: func(wire.MirrorFrame) {}, May: func() bool { return true }, Log: quiet})
 	item := func(id, key, status string) provider.Item {

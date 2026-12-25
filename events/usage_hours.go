@@ -36,7 +36,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 		SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m), SUM(cache_write_1h), SUM(reasoning) FROM usage
 		WHERE at >= ? AND at < ? AND ` + match + `
 		GROUP BY 1, 2, 3, 4, 5`
-	rows, err := s.read.QueryContext(ctx, query, since.UnixMilli(), until.UnixMilli(), arg)
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, query, since.UnixMilli(), until.UnixMilli(), arg)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *Store) accountCells(ctx context.Context, account string, links AccountL
 // LoginHarnesses gives the harnesses with rows in [since, until) and no defined account, sorted. It skips
 // api-key: the calls of the daemon with the API key have no login on a Mac.
 func (s *Store) LoginHarnesses(ctx context.Context, links AccountLinks, since, until time.Time) ([]string, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT DISTINCT harness, COALESCE(observed_account, '') FROM usage
+	rows, err := s.telemetry.Read(ctx).QueryContext(ctx, `SELECT DISTINCT harness, COALESCE(observed_account, '') FROM usage
 		WHERE at >= ? AND at < ? AND COALESCE(account, '') = '' AND harness <> 'api-key'`, since.UnixMilli(), until.UnixMilli())
 	if err != nil {
 		return nil, err

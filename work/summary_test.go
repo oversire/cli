@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/oversire/cli/events"
+	"github.com/oversire/cli/events/eventstest"
 	"github.com/oversire/cli/provider"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/sessions"
@@ -163,11 +162,7 @@ func TestInsights(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			log, err := events.Open(filepath.Join(t.TempDir(), "events.db"), func() time.Time { return tc.now })
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { log.Close() })
+			log := eventstest.Open(t, func() time.Time { return tc.now })
 			friday := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 			span := func(id string, from, to time.Duration) wire.AgentSpan {
 				return wire.AgentSpan{ID: id, Start: friday.Add(from), End: friday.Add(to), Machine: "mbp", Harness: "claude",
