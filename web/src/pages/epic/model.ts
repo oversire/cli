@@ -1,0 +1,162 @@
+// The pure parts of the epic page.
+import type { PullRow } from '../../api/wire/ci'
+import type { Event } from '../../api/wire/event'
+import type { ReviewSummary } from '../../api/wire/review'
+import type { EpicMember, EpicView } from '../../api/wire/work'
+import type { StatusKind } from '../../ui/StatusGlyph'
+
+export const day = (iso: string): string =>
+  new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+  })
+
+type Ends = Pick<EpicView, 'state' | 'forecast' | 'targetDate' | 'lateDays'>
+
+export function endText(v: Ends): string {
+  if (v.state === 'done') return 'Done.'
+  if (!v.forecast.end) return v.targetDate ? `Due ${day(v.targetDate)}.` : 'No end date.'
+  const late = v.lateDays ?? v.forecast.lateBy ?? 0
+  const text = `Ends about ${day(v.forecast.end)}`
+  return late > 0 ? `${text}, ${late} ${late === 1 ? 'day' : 'days'} late.` : `${text}.`
+}
+
+const GLYPHS: Record<string, StatusKind> = {
+  done: 'pass',
+  working: 'run',
+  input: 'you',
+  waits: 'wait',
+  nospec: 'plan',
+  ready: 'queue',
+}
+
+export const memberGlyph = (state = ''): StatusKind => GLYPHS[state] ?? 'idle'
+
+export const nowMembers = (members: EpicMember[]): EpicMember[] =>
+  members.filter((m) => m.state === 'working' || m.state === 'input')
+
+export type BurnPoint = { at: number; scope: number; done: number }
+
+type Burn = { total: number; done: number; start?: string; ended: boolean; now: number }
+
+const CLOSED = new Set(['completed', 'cancelled', 'canceled', 'done'])
+
+// The members and the done members at each minute, from the event rows. The last point is the rollup.
+export function burnup(rows: Event[], epicKey: string, o: Burn): BurnPoint[] {
+  const members = new Set<string>()
+  const closed = new Set<string>()
+  const points: BurnPoint[] = []
+  const sorted = [...rows].sort((a, b) => a.at.localeCompare(b.at))
+  for (const row of sorted) {
+    if (!apply(row, epicKey, members, closed)) continue
+    const at = Math.floor(Date.parse(row.at) / 60_000) * 60_000
+    push(points, { at, scope: members.size, done: [...members].filter((k) => closed.has(k)).length })
+  }
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
+  const end = o.ended && last ? Date.parse(last.at) : o.now
+  const start = Math.min(
+    first ? Date.parse(first.at) : end,
+    o.start ? Date.parse(o.start) : end,
+    end - 3_600_000,
+  )
+  return [
+    { at: start, scope: 0, done: 0 },
+    ...points,
+    { at: end, scope: o.total, done: Math.min(o.done, o.total) },
+  ]
+}
+
+function apply(row: Event, epicKey: string, members: Set<string>, closed: Set<string>): boolean {
+  const item = row.item
+  if (!item) return false
+  if (row.kind === 'item.state_changed') {
+    if (CLOSED.has(String(row.payload?.group))) closed.add(item)
+    else closed.delete(item)
+    return members.has(item)
+  }
+  if (row.parentItem !== epicKey) return false
+  if (row.kind === 'epic.item_added') members.add(item)
+  else if (row.kind === 'epic.item_removed') members.delete(item)
+  else return false
+  return true
+}
+
+function push(points: BurnPoint[], p: BurnPoint): void {
+  const last = points[points.length - 1]
+  if (last?.at === p.at) points.pop()
+  const before = points[points.length - 1]
+  if (before ? before.scope === p.scope && before.done === p.done : p.scope === 0) return
+  points.push(p)
+}
+
+// The points of a step line in a box of the width and height.
+export function stepLine(points: BurnPoint[], of: 'scope' | 'done', width: number, height: number): string {
+  const first = points[0]
+  const last = points[points.length - 1]
+  if (!first || !last) return ''
+  const top = Math.max(1, ...points.map((p) => p.scope))
+  const x = (at: number) => Math.round(((at - first.at) / Math.max(1, last.at - first.at)) * width)
+  const y = (n: number) => Math.round(height - (n / top) * height)
+  const out: string[] = []
+  let before = first
+  for (const p of points) {
+    out.push(`${x(p.at)},${y(before[of])}`, `${x(p.at)},${y(p[of])}`)
+    before = p
+  }
+  return out.join(' ')
+}
+
+export type Change = {
+  key: string
+  title: string
+  review?: ReviewSummary
+  pulls: PullRow[]
+  approved: boolean // a fresh approval
+  merged: boolean
+}
+
+function change(m: EpicMember, review: ReviewSummary | undefined, pulls: PullRow[]): Change {
+  const all = (test: (p: PullRow) => boolean) => pulls.length > 0 && pulls.every(test)
+  return {
+    key: m.key,
+    title: m.title,
+    ...(review && { review }),
+    pulls,
+    approved: review
+      ? Boolean(review.approval && !review.approval.stale)
+      : all((p) => p.review?.toUpperCase() === 'APPROVED'),
+    merged: review ? review.state === 'merged' : all((p) => p.state.toLowerCase() === 'merged'),
+  }
+}
+
+// The members that have a review or a pull request. An approved one shows only with showApproved.
+export function changes(
+  members: EpicMember[],
+  reviews: ReviewSummary[],
+  pulls: PullRow[],
+  showApproved: boolean,
+): Change[] {
+  return members
+    .map((m) =>
+      change(
+        m,
+        reviews.find((r) => r.key === m.key && r.kind === 'code'),
+        pulls.filter((p) => p.item === m.key),
+      ),
+    )
+    .filter((c) => (c.review || c.pulls.length > 0) && (showApproved || !c.approved))
+}
+
+export function duration(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  const hours = Math.floor(minutes / 60)
+  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`
+}
+
+export function count(n: number): string {
+  if (n < 1000) return String(n)
+  return n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`
+}
+
+export const money = (usd: number): string => `$${usd.toFixed(2)}`
