@@ -1,0 +1,60 @@
+/* The intake pages: the item with the list of all at the side. */
+.intake-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 44px;
+  align-items: start;
+}
+.intake-item {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 640px;
+  min-width: 0;
+}
+.intake-title {
+  font-size: 20px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.intake-meta {
+  flex-wrap: wrap;
+}
+.intake-age {
+  white-space: nowrap;
+}
+.intake-suggest p {
+  margin-top: 6px;
+}
+.intake-tags,
+.intake-decide,
+.intake-more {
+  flex-wrap: wrap;
+}
+.intake-tags {
+  margin-top: 12px;
+}
+.intake-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.intake-pick {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.intake-pick button.lk {
+  padding: 0;
+  text-align: left;
+}
+
+@media (max-width: 760px) {
+  .intake-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A phone shows the list first, then one item. */
+  .intake-cols.all > article,
+  .intake-cols.one > aside {
+    display: none;
+  }
+}
