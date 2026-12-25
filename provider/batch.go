@@ -95,8 +95,10 @@ type DetailLister interface {
 }
 
 // BytesKeeper keeps the bytes of a file before an operation names them. PutBytes gives ErrTooLarge over the limit of
-// the tracker, and ErrHash when the bytes have a different hash. The hash is SHA-256 in lowercase hex.
+// the tracker, and ErrHash when the bytes have a different hash. The hash is SHA-256 in lowercase hex. OpenBytes gives
+// the bytes, for an upload to another tracker: the caller closes them.
 type BytesKeeper interface {
 	HasBytes(ctx context.Context, sha256 string) (bool, error)
 	PutBytes(ctx context.Context, sha256 string, r io.Reader) error
+	OpenBytes(ctx context.Context, sha256 string) (io.ReadCloser, error)
 }

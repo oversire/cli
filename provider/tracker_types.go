@@ -313,6 +313,7 @@ type Attachment struct {
 	Size      int       `json:"size"`
 	MimeType  string    `json:"mimeType"`
 	CreatedAt time.Time `json:"createdAt"`
+	URL       string    `json:"url,omitempty"` // "": AttachmentReader.AttachmentURL gives it
 }
 
 type Upload struct {

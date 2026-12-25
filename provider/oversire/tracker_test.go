@@ -112,6 +112,17 @@ func TestWrites(t *testing.T) {
 		len(e.Comments)+len(e.Links)+len(e.Files) != 0 {
 		t.Fatalf("details = %+v", details)
 	}
+	address, err := b.(provider.AttachmentReader).AttachmentURL(ctx, i, details[i.Key].Files[0])
+	if err != nil || details[i.Key].Files[0].URL != address {
+		t.Fatalf("url %q, want %q, %v", details[i.Key].Files[0].URL, address, err)
+	}
+	kept, err := bytesOf.OpenBytes(ctx, sha)
+	must(t, err)
+	got, err := io.ReadAll(kept)
+	must(t, errors.Join(err, kept.Close()))
+	if _, err := bytesOf.OpenBytes(ctx, strings.Repeat("0", 64)); string(got) != "bytes" || !errors.Is(err, provider.ErrNotFound) {
+		t.Fatalf("bytes %q, of an unknown hash %v", got, err)
+	}
 	must(t, b.(provider.LinkRemover).RemoveLink(ctx, i, "https://x.test/0"))
 	must(t, b.(provider.AttachmentRemover).RemoveAttachment(ctx, i, id))
 

@@ -179,10 +179,12 @@ func attachments(ctx context.Context, reader provider.AttachmentReader, ref wire
 func fileRows(ctx context.Context, reader provider.AttachmentReader, ref wire.ItemRef, files []provider.Attachment,
 	note func(string)) (out []wire.ItemAttachment) {
 	for _, f := range files {
-		var err error
-		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt)}
-		if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
-			note("link of " + f.Name)
+		a := wire.ItemAttachment{ID: f.ID, Name: f.Name, Size: int64(f.Size), MimeType: f.MimeType, At: stamp(f.CreatedAt), URL: f.URL}
+		if a.URL == "" {
+			var err error
+			if a.URL, err = reader.AttachmentURL(ctx, ref, f); err != nil {
+				note("link of " + f.Name)
+			}
 		}
 		out = append(out, a)
 	}

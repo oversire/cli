@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -347,7 +348,7 @@ func (a *adapter) Details(ctx context.Context, items []wire.ItemRef) (map[string
 	}
 	out := map[string]provider.ItemDetail{}
 	for _, i := range items {
-		d := provider.ItemDetail{Comments: []provider.Comment{}, Links: []string{}, Files: attachments(files[i.ID])}
+		d := provider.ItemDetail{Comments: []provider.Comment{}, Links: []string{}, Files: a.attachments(files[i.ID])}
 		for _, c := range comments[i.ID] {
 			d.Comments = append(d.Comments, a.comment(i.Key, c))
 		}
@@ -683,11 +684,13 @@ func attachment(f tracker.File) provider.Attachment {
 }
 
 // attachments leaves out the pictures of the bodies and the comments.
-func attachments(files []tracker.File) []provider.Attachment {
+func (a *adapter) attachments(files []tracker.File) []provider.Attachment {
 	out := []provider.Attachment{}
 	for _, f := range files {
 		if !f.Inline {
-			out = append(out, attachment(f))
+			listed := attachment(f)
+			listed.URL = a.address(f.SHA256)
+			out = append(out, listed)
 		}
 	}
 	return out
@@ -698,7 +701,7 @@ func (a *adapter) Attachments(ctx context.Context, i wire.ItemRef) ([]provider.A
 	if err != nil {
 		return nil, failure(err)
 	}
-	return attachments(list[i.ID]), nil
+	return a.attachments(list[i.ID]), nil
 }
 
 // open gives the bytes of a file of the item, or of each item when itemID is "".
@@ -719,14 +722,18 @@ func (a *adapter) OpenFile(ctx context.Context, i wire.ItemRef, fileID string) (
 	return r, attachment(f), err
 }
 
-// fileURL is the address of the bytes on this disk.
+// address is that of the bytes of a hash on this disk.
+func (a *adapter) address(sha string) string {
+	return (&url.URL{Scheme: "file", Path: a.s.Path(sha)}).String()
+}
+
 func (a *adapter) fileURL(ctx context.Context, itemID, fileID string) (string, error) {
 	r, f, err := a.open(ctx, itemID, fileID)
 	if err != nil {
 		return "", err
 	}
 	r.Close()
-	return (&url.URL{Scheme: "file", Path: a.s.Path(f.SHA256)}).String(), nil
+	return a.address(f.SHA256), nil
 }
 
 func (a *adapter) AttachmentURL(ctx context.Context, i wire.ItemRef, f provider.Attachment) (string, error) {
@@ -769,6 +776,20 @@ func (a *adapter) PutBytes(ctx context.Context, sha256 string, r io.Reader) erro
 		return &provider.Error{Kind: provider.ErrHash}
 	}
 	return nil
+}
+
+func (a *adapter) OpenBytes(ctx context.Context, sha256 string) (io.ReadCloser, error) {
+	switch has, err := a.HasBytes(ctx, sha256); {
+	case err != nil:
+		return nil, err
+	case !has:
+		return nil, &provider.Error{Kind: provider.ErrNotFound, Message: "The store has no bytes with that hash."}
+	}
+	f, err := os.Open(a.s.Path(sha256))
+	if err != nil {
+		return nil, failure(err)
+	}
+	return f, nil
 }
 
 func (a *adapter) RemoveAttachment(ctx context.Context, i wire.ItemRef, fileID string) error {

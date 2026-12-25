@@ -282,7 +282,8 @@ func (l lister) Details(_ context.Context, items []wire.ItemRef) (map[string]pro
 	l.calls.Add(1)
 	out := map[string]provider.ItemDetail{}
 	for _, i := range items {
-		out[i.Key] = provider.ItemDetail{Comments: []provider.Comment{{ID: "c1", Body: *l.text}}}
+		out[i.Key] = provider.ItemDetail{Comments: []provider.Comment{{ID: "c1", Body: *l.text}},
+			Files: []provider.Attachment{{ID: "f1", Name: "a.txt", URL: "https://x.test/a.txt"}}}
 	}
 	return out, nil
 }
@@ -300,6 +301,11 @@ func (l lister) Links(context.Context, wire.ItemRef) ([]string, error) {
 func (l lister) Attachments(context.Context, wire.ItemRef) ([]provider.Attachment, error) {
 	l.calls.Add(1)
 	return nil, nil
+}
+
+func (l lister) AttachmentURL(context.Context, wire.ItemRef, provider.Attachment) (string, error) {
+	l.calls.Add(1)
+	return "", nil
 }
 
 // counted runs hook in each read of the comments.
@@ -371,8 +377,9 @@ func TestItemsByKeys(t *testing.T) {
 		keys := fill(t, r, 50)
 		for _, n := range []int{2, 50} {
 			calls.Store(0)
-			if d, _ := many(t, r, "item.get", true, keys[:n]...); len(d.Items) != n || calls.Load() != 1 {
-				t.Errorf("%d items with %d calls, want %d with 1", len(d.Items), calls.Load(), n)
+			d, _ := many(t, r, "item.get", true, keys[:n]...)
+			if len(d.Items) != n || calls.Load() != 1 || !strings.Contains(fmt.Sprint(d.Items[n-1]["attachments"]), "https://x.test/a.txt") {
+				t.Errorf("%d items with %d calls, want %d with 1: %v", len(d.Items), calls.Load(), n, d.Items[n-1]["attachments"])
 			}
 		}
 		// The items over 8 MB go into more.
