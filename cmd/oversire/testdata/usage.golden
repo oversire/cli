@@ -196,12 +196,12 @@ Usage:
   oversire testmap show [--repo OWNER/NAME] [--json]   show the test map of a repo
   oversire testmap explain [--json] -- CMD             show the tests that the map selects for a command
   oversire testmap refresh [--repo OWNER/NAME]         read the build graphs of this checkout again
-  oversire session keep-going <id|KEY> [on|off] [--json]
+  oversire session keep-going <id|KEY> [on|off] [--machine M] [--json]
                                                        turn Keep going on or off for a session, or show its counts
-  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--json]
+  oversire session resume <id|KEY> [--at <HH:MM|RFC 3339>] [--machine M] [--json]
                                                        resume a limited session now, or plan a resume at a time
   oversire session account <id> [<name>]             record or show the Claude account of a session (an optional override for a hand-started session)
-  oversire question hold <id> [--json]                 stop Keep going for one question (it waits for you)
+  oversire question hold <id> [--machine M] [--json]   stop Keep going for one question (it waits for you)
   oversire conduct status [RUN] [--json]              show a run, or list the open runs
   oversire conduct pause|resume|stop [RUN]            hold the new starts of a run, go on, or end the run
   oversire conduct start <epic|KEY> [--conductor HARNESS[:MODEL]] [--machine M] [--slots N] [--workers subagent|session] [--agent A] [--worker-machines M,...]

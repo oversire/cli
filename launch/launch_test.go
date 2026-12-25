@@ -72,6 +72,9 @@ func (d *daemon) Do(_ context.Context, o wire.WorkOrder) (*wire.WorkOrderResult,
 	case wire.ReadPayload:
 		d.did("read %s %d", p.Session.ID, p.Lines)
 		return &wire.WorkOrderResult{Lines: []string{"$ go test", "ok"}}, nil
+	case wire.StopPayload:
+		d.did("stop %s", p.Session.ID)
+		return &wire.WorkOrderResult{}, nil
 	case wire.HistoryPayload:
 		d.did("history %s", p.Session.ID)
 		return &wire.WorkOrderResult{Digest: &wire.SessionDigest{Turns: 3}}, nil

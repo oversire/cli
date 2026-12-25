@@ -384,6 +384,11 @@ export type LeaseRequest = {
 
 export type MachineName = string
 
+export type MachineSessions = {
+  offline?: OfflineMachine[]
+  sessions: SessionRow[]
+}
+
 export type NewSession = {
   agent?: string
   files?: string[]
@@ -392,6 +397,37 @@ export type NewSession = {
   project: string
   prompt?: string
   title?: string
+}
+
+export type OfflineMachine = {
+  lastSeen?: Date
+  machine: MachineName
+}
+
+export type QuestionRow = {
+  answerable: boolean
+  askedAt: Date
+  expiresAt?: Date
+  harness: string
+  id: string
+  items: QuestionRowItem[]
+  keepGoing?: KeepGoingPlan
+  key: string | null
+  machine: MachineName
+  session: string
+  state: "open" | "sending" | "answered" | "raced" | "gone"
+  via: "form" | "permission" | "turn" | "waiting" | "askReply"
+}
+
+export type QuestionRowItem = {
+  allowsOther: boolean
+  details?: string[]
+  header?: string
+  id: string
+  kind: "single" | "multi" | "free" | "approve"
+  options: string[]
+  text: string
+  why?: string
 }
 
 export type QuestionView = {
@@ -495,6 +531,35 @@ export type SessionProject = {
 }
 
 export type SessionReason = "question" | "permission" | "turnEnd" | "interrupted" | "error" | "monitoring"
+
+export type SessionRow = {
+  account?: agentAccount.AgentAccountID
+  agent: string
+  auto?: SessionAuto
+  branch?: string
+  id: string
+  key?: string
+  kind?: string
+  limit?: SessionLimit
+  local: boolean
+  machine: MachineName
+  message?: string
+  repo?: string
+  runtime: string
+  since: Date
+  state: string
+  title?: string
+  view?: SessionView
+  workspace?: string
+}
+
+export type SessionSummary = {
+  at: Date
+  decisions: string[]
+  done: string[]
+  files: string[]
+  questions: string[]
+}
 
 export type SessionView = "chat" | "terminal"
 

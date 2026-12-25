@@ -19,7 +19,7 @@ import (
 const runtimeUsage = `usage:
   oversire runtime ls [--json]
   oversire runtime repos [--json]
-  oversire runtime retry <id>
+  oversire runtime retry <id> [--machine M]
   oversire runtime models <agent> [--runtime R] [--repo DIR] [--json]
   oversire runtime agents [<runtime>] [--json]
 The daemon of this machine answers. A runtime is an agent runtime on this machine, for example orca or oversire.
@@ -75,8 +75,11 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 		return &exitError{2, errors.New(runtimeUsage)}
 	}
 	sub := args[0]
-	var rt, repo string
+	var rt, repo, machine string
 	pos, asJSON, err := c.runtimeFlags("runtime "+sub, runtimeUsage, args[1:], func(fs *flag.FlagSet) {
+		if sub == "retry" {
+			fs.StringVar(&machine, "machine", "", "the machine of the runtime; the default is this machine")
+		}
 		if sub == "models" {
 			fs.StringVar(&rt, "runtime", "", "the runtime that lists the models of an agent kind")
 			fs.StringVar(&repo, "repo", "", "the repo whose Orca workspace lists the models")
@@ -106,7 +109,7 @@ func (c *cli) runtime(ctx context.Context, args []string) error {
 		return c.printRuntimes(page, asJSON)
 	case "retry":
 		var rt wire.DaemonRuntime
-		if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(pos[0])+"/retry", nil, &rt); err != nil {
+		if err := d.call(ctx, "POST", "/v1/runtimes/"+url.PathEscape(pos[0])+"/retry"+machineQuery(machine), nil, &rt); err != nil {
 			return err
 		}
 		if asJSON {
@@ -313,7 +316,7 @@ func (c *cli) printWorkspaces(page wire.DaemonWorkspacesPage, asJSON bool) error
 
 // runtimeHelp is the part of the main usage text for runtime and workspace.
 const runtimeHelp = `  oversire runtime ls | repos [--json]                 list the agent runtimes or the repos of this machine
-  oversire runtime retry <id>                          connect the live view of a runtime again
+  oversire runtime retry <id> [--machine M]            connect the live view of a runtime again
   oversire runtime models <agent> [--json]             list the models of an agent CLI, or of an agent kind with --runtime
   oversire runtime agents [<runtime>] [--json]         list the agent kinds that a runtime can start, for example in Orca
 `

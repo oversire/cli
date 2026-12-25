@@ -123,12 +123,10 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 	}) {
 		return errors.Join(change(func(m *writeBackMemory) { m.item(key, n.d.Now()).Commented = true }), finish())
 	}
-	earlier, full, chars := 100, wire.DefaultFull, noteInput
-	digest, err := n.history(ctx, s, wire.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
+	text, err := SessionText(ctx, n.history, s)
 	if err != nil {
 		return errors.Join(err, finish())
 	}
-	text := transcript(digest)
 	if text == "" {
 		return finish()
 	}
@@ -170,6 +168,17 @@ func (n *SessionNote) note(ctx context.Context, s wire.DaemonSession, it work.It
 		return err
 	}
 	return nil
+}
+
+// SessionText gives the history of a session as the text of an AI task, or "" for a session with no turn.
+func SessionText(ctx context.Context, history func(context.Context, wire.DaemonSession, wire.HistoryBudget) (wire.SessionDigest, error),
+	s wire.DaemonSession) (string, error) {
+	earlier, full, chars := 100, wire.DefaultFull, noteInput
+	digest, err := history(ctx, s, wire.HistoryBudget{Earlier: &earlier, Full: &full, MaxChars: &chars})
+	if err != nil {
+		return "", err
+	}
+	return transcript(digest), nil
 }
 
 // transcript gives the first lines of a history and as many of the last lines as fit.

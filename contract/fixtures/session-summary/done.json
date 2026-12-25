@@ -1,0 +1,7 @@
+{
+  "done": ["Added the relay of the session stream."],
+  "files": ["term/relay.go"],
+  "decisions": ["The relay keeps no data, so the ack still limits the member."],
+  "questions": [],
+  "at": "2026-10-22T09:33:20Z"
+}

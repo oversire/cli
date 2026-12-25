@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,10 +169,10 @@ func (d needsServe) mentions() (out []needs.Mention) {
 	return out
 }
 
-// onMember lets the button of a row of a different machine reach that machine with ?machine=.
-func onMember(members server.Members, routes []server.Route, pattern string) []server.Route {
+// onMember lets a call about a row of a different machine reach that machine with ?machine=.
+func onMember(members server.Members, routes []server.Route, patterns ...string) []server.Route {
 	for i, r := range routes {
-		if r.Pattern == pattern {
+		if slices.Contains(patterns, r.Pattern) {
 			routes[i].Handle = server.OnMember(members, 30*time.Second, r.Handle)
 		}
 	}

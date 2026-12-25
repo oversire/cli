@@ -497,8 +497,8 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	}
 	srv.Handle(lease.NewRoutes(leases, store).Routes()...)
 	srv.Handle(keeper.Routes(store)...)
-	srv.Handle(asks.Routes()...)
-	srv.Handle(kg.Routes()...)
+	srv.Handle(onMember(store, asks.Routes(), "GET /v1/questions/{id}/given")...)
+	srv.Handle(onMember(store, kg.Routes(), "POST /v1/questions/{id}/hold", "PUT /v1/sessions/{id}/keep-going")...)
 	srv.Handle(onMember(store, res.Routes(), "POST /v1/sessions/{id}/resume")...)
 	appCalls := appcall.New(srv.Deliver, func() bool { return srv.HasClient(true) }, appcall.Wait)
 	appCalls.Log = c.log
@@ -994,6 +994,18 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	ciWatches.Reader = ciRead
 	srv.Handle(ciWatches.Routes(ciFwd)...)
 	srv.Handle(asker.Routes()...)
+	summaries := ask.NewSummaries(ask.SummaryOptions{Book: book, History: jobsRead.sessions.history, Chats: reg,
+		Screen: jobsRead.sessions.screen, AI: jobOptions.AI, Out: jobOptions.Out, Group: store, Now: time.Now,
+		Item: func(s wire.DaemonSession) (string, string) {
+			key := keyOf(s)
+			it, err := board.Item(key)
+			if err != nil {
+				return key, ""
+			}
+			return key, it.Item.Title
+		}})
+	acts.Add(summaries.Actions()...)
+	srv.Handle(summaries.Routes()...)
 	ciHome := ci.NewHomeClient(store, "http://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(serveCfg.ListenPort())), ciClient)
 	ciNotify := ci.NewNotifier(book, asker, ciHome, ciHome, filepath.Join(data, "ci"), time.Now)
 	ciNotify.Log = c.log
@@ -1002,13 +1014,14 @@ func (c *cli) serveTasks(ctx context.Context, cfg config.Config, hubToken string
 	srv.Handle(updates.Routes(ciFwd.Wrap)...)
 	runtimeAPI := runtime.NewAPI(reg, filepath.Join(data, "files"), time.Now)
 	runtimeAPI.Log = c.log
-	srv.Handle(runtimeAPI.Routes()...)
+	srv.Handle(onMember(store, runtimeAPI.Routes(), "POST /v1/sessions/{id}/handover", "POST /v1/runtimes/{id}/retry")...)
 	agentAPI := agents.NewAPI(models)
 	agentAPI.Log = c.log
 	srv.Handle(agentAPI.Routes()...)
 	streams := term.NewAPI(book, reg, srv.Hold, time.Now)
 	streams.Log = c.log
-	srv.Handle(streams.Routes()...)
+	streams.Relay = term.NewRelay(store, srv.Hold)
+	srv.Handle(onMember(store, streams.Routes(), "GET /v1/sessions/{id}/turns")...)
 	direct := orders.NewDirect(runner, func(m any) { srv.Notify(false, m) }, time.Now, func() string { _, home := store.Info(); return home })
 	direct.Log = c.log
 	srv.Handle(direct.Routes()...)

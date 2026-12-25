@@ -143,6 +143,65 @@
       "required": ["sessions"],
       "additionalProperties": false
     },
+    "SessionRow": {
+      "description": "One row of session.list.",
+      "type": "object",
+      "properties": {
+        "machine": { "$ref": "#/$defs/MachineName" },
+        "id": { "$ref": "#/$defs/DaemonSession/properties/id" },
+        "key": { "description": "The item key, when OverSire knows it.", "type": "string" },
+        "kind": { "description": "The start of the session key: work, plan, enhance or groom. Open set.", "type": "string" },
+        "title": { "description": "The title of the item, else the first line of the last prompt.", "type": "string" },
+        "local": { "description": "On the machine of the caller.", "type": "boolean" },
+        "agent": { "$ref": "#/$defs/DaemonSession/properties/harness" },
+        "runtime": { "$ref": "#/$defs/DaemonSession/properties/runtime" },
+        "account": { "$ref": "#/$defs/DaemonSession/properties/account" },
+        "view": { "$ref": "#/$defs/SessionView" },
+        "state": { "description": "A SessionPhase, or needsInput for a session that waits for an answer.", "type": "string" },
+        "since": { "description": "The start of the current state.", "$ref": "#/$defs/Date" },
+        "repo": { "type": "string" },
+        "branch": { "type": "string" },
+        "workspace": { "type": "string" },
+        "message": { "description": "The start of the last agent message.", "type": "string" },
+        "auto": { "$ref": "#/$defs/SessionAuto" },
+        "limit": { "$ref": "#/$defs/SessionLimit" }
+      },
+      "required": ["machine", "id", "local", "agent", "runtime", "state", "since"],
+      "additionalProperties": false
+    },
+    "SessionSummary": {
+      "description": "The AI summary of a session: GET and POST /v1/sessions/{id}/summary. The machine of the session keeps it.",
+      "type": "object",
+      "properties": {
+        "done": { "type": "array", "items": { "type": "string" } },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "decisions": { "type": "array", "items": { "type": "string" } },
+        "questions": { "type": "array", "items": { "type": "string" } },
+        "at": { "description": "The time of the summary.", "$ref": "#/$defs/Date" }
+      },
+      "required": ["done", "files", "decisions", "questions", "at"],
+      "additionalProperties": false
+    },
+    "OfflineMachine": {
+      "description": "A machine of the group that did not answer.",
+      "type": "object",
+      "properties": {
+        "machine": { "$ref": "#/$defs/MachineName" },
+        "lastSeen": { "$ref": "#/$defs/Date" }
+      },
+      "required": ["machine"],
+      "additionalProperties": false
+    },
+    "MachineSessions": {
+      "description": "The data of session.list: the sessions of each machine of the group.",
+      "type": "object",
+      "properties": {
+        "sessions": { "type": "array", "items": { "$ref": "#/$defs/SessionRow" } },
+        "offline": { "type": "array", "items": { "$ref": "#/$defs/OfflineMachine" } }
+      },
+      "required": ["sessions"],
+      "additionalProperties": false
+    },
     "EventsPage": {
       "description": "The answer of GET /v1/events?after=<seq>, on the cloud hub and on a daemon. The app reads it as CloudEventsPage.",
       "type": "object",
@@ -493,6 +552,42 @@
       "type": "object",
       "properties": { "questions": { "type": "array", "items": { "$ref": "#/$defs/DaemonQuestion" } } },
       "required": ["questions"],
+      "additionalProperties": false
+    },
+    "QuestionRowItem": {
+      "description": "An item of a QuestionRow. options has the labels. details has one text for each option.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/DaemonQuestionItem/properties/id" },
+        "text": { "$ref": "#/$defs/DaemonQuestionItem/properties/text" },
+        "kind": { "$ref": "#/$defs/DaemonQuestionItem/properties/kind" },
+        "options": { "type": "array", "items": { "type": "string" } },
+        "allowsOther": { "type": "boolean" },
+        "header": { "type": "string" },
+        "why": { "type": "string" },
+        "details": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "text", "kind", "options", "allowsOther"],
+      "additionalProperties": false
+    },
+    "QuestionRow": {
+      "description": "One row of question.list. id is daemon:<machine>:<the id on that machine>.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "machine": { "$ref": "#/$defs/MachineName" },
+        "session": { "$ref": "#/$defs/DaemonQuestion/properties/session" },
+        "harness": { "$ref": "#/$defs/DaemonQuestion/properties/harness" },
+        "key": { "description": "The item key. null: not known.", "type": ["string", "null"] },
+        "state": { "$ref": "#/$defs/QuestionView/properties/state" },
+        "via": { "$ref": "#/$defs/DaemonQuestion/properties/via" },
+        "answerable": { "$ref": "#/$defs/DaemonQuestion/properties/answerable" },
+        "askedAt": { "$ref": "#/$defs/DaemonQuestion/properties/askedAt" },
+        "expiresAt": { "$ref": "#/$defs/DaemonQuestion/properties/expiresAt" },
+        "keepGoing": { "$ref": "#/$defs/DaemonQuestion/properties/keepGoing" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/QuestionRowItem" } }
+      },
+      "required": ["id", "machine", "session", "harness", "key", "state", "via", "answerable", "askedAt", "items"],
       "additionalProperties": false
     },
     "DaemonAnswerResult": {

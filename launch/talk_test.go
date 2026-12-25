@@ -148,6 +148,17 @@ func TestTalk(t *testing.T) {
 			status: wire.AppCallNotAllowed, summary: "The text is empty."},
 		{name: "an agent sends", setup: home(session("a", "work:FAKE-1")), id: "session.send", args: send, agent: "claude",
 			status: wire.AppCallNotAllowed, summary: "An agent cannot run session.send. Ask the user to run it."},
+		{name: "stop a session at home", setup: home(session("a", "work:FAKE-1")), id: "session.stop", args: `{"id":"a"}`,
+			summary: "The session stops.", self: []string{"stop a"}},
+		{name: "stop a session of another machine", setup: there(session("b", "")), id: "session.stop",
+			args: `{"machine":"Mini","id":"b"}`, summary: "The session stops.", mini: []string{"stop b"}},
+		{name: "stop no session", id: "session.stop", args: `{"machine":"mini","id":"zz"}`,
+			status: wire.AppCallNotAllowed, summary: "No session with this id on mini."},
+		{name: "stop an ended session", setup: home(session("a", "", ended)), id: "session.stop", args: `{"id":"a"}`,
+			status: wire.AppCallNotAllowed, summary: "The session ended already."},
+		{name: "an agent stops", setup: home(session("a", "")), id: "session.stop", args: `{"id":"a"}`, agent: "claude",
+			status: wire.AppCallNotAllowed, summary: "An agent cannot run session.stop. Ask the user to run it."},
+
 		{name: "the list of all machines", id: "session.list", args: `{}`,
 			setup: func(r *rig) {
 				r.self.live = []wire.DaemonSession{session("a", "work:FAKE-1")}
@@ -155,7 +166,8 @@ func TestTalk(t *testing.T) {
 					s.Cwd, s.Reason = "/code/fake/.wt/fake-4", wire.ReasonQuestion
 				})}
 			},
-			summary: "2 sessions.", data: `"machine":"mini","key":"FAKE-4","local":false,"agent":"claude","state":"needsInput"`},
+			summary: "2 sessions.", data: `"machine":"mini","id":"b","key":"FAKE-4","title":"Paint it","local":false,"agent":"claude","runtime":"oversire",` +
+				`"state":"needsInput","since":"0001-01-01T00:00:00Z","workspace":"w1"}],"offline":[{"machine":"gone"}]`},
 
 		{name: "the sessions of a machine", setup: there(session("b", "work:FAKE-1")), id: "machine.sessions", args: `{"machine":"Mini"}`,
 			summary: "1 session.", data: `"machine":"mini"`},

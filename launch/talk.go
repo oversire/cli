@@ -254,6 +254,9 @@ func (d *Desk) talk() []action.Spec {
 		{ID: "session.send", Title: "Send to session", Kind: action.Outward, Command: "session send", HumanOnly: true, Run: d.send,
 			Help: "Types the text into the agent terminal of the item and presses Return.",
 			Args: []action.Arg{key, need("text", "The text.")}},
+		{ID: "session.stop", Title: "Stop session", Kind: action.Change, Command: "session stop", HumanOnly: true, Run: d.stop,
+			Help: "Stops the agent of a session. The worktree and the turns stay.",
+			Args: []action.Arg{need("id", "The session id from session.list."), arg("machine", "The machine of the session. Default: this machine.")}},
 		{ID: "session.history", Title: "Session history", Kind: action.Read, Command: "session history", Run: d.history,
 			Help: "Reads the turns of the agent session of the item: the first prompt, earlier turns and the last turn.",
 			Args: []action.Arg{key}},
@@ -261,8 +264,8 @@ func (d *Desk) talk() []action.Spec {
 			Help: "Reads the last lines of the agent terminal of the item.",
 			Args: []action.Arg{key, lines("The number of lines, at most 200. Default 40.")}},
 		{ID: "session.list", Title: "Sessions", Kind: action.Read, Command: "session ls", Run: d.list,
-			Help: "Lists the agent sessions of each machine of the group. Returns {sessions}, each with the item key when " +
-				"OverSire knows it."},
+			Help: "Lists the agent sessions of each machine of the group. Returns {sessions, offline}, each session with " +
+				"its id and the item key when OverSire knows it."},
 		{ID: "session.reveal", Title: "Show terminal", Kind: action.Change, Command: "session reveal", Run: d.reveal,
 			Help: "Shows the agent terminal of the item in Orca. Only on the machine of the session.",
 			Args: []action.Arg{arg("key", key.Help), arg("card", "An Orca card id, in place of a key.")}},
@@ -303,6 +306,33 @@ func (d *Desk) send(ctx context.Context, c action.Call) (action.Answer, error) {
 		return action.Answer{}, err
 	}
 	return action.Answer{Summary: "Sent to the session of " + strings.ToUpper(strings.TrimSpace(in.Key)) + "."}, nil
+}
+
+func (d *Desk) stop(ctx context.Context, c action.Call) (action.Answer, error) {
+	var in struct{ ID, Machine string }
+	if err := c.Decode(&in); err != nil {
+		return action.Answer{}, err
+	}
+	name := cmp.Or(in.Machine, d.o.Group.Self().Machine)
+	m, ok := d.member(name)
+	if !ok {
+		return action.Answer{}, action.NotAllowed("%s is not in the group.", name)
+	}
+	list, err := d.sessionsOf(ctx, m.Machine)
+	if err != nil {
+		return action.Answer{}, errors.New(d.offline(m.Machine, m.LastSeen))
+	}
+	i := slices.IndexFunc(list, func(s wire.DaemonSession) bool { return s.ID == in.ID })
+	switch {
+	case i < 0:
+		return action.Answer{}, action.NotAllowed("No session with this id on %s.", m.Machine)
+	case !ticket.Live(list[i]):
+		return action.Answer{}, action.NotAllowed("The session ended already.")
+	}
+	if _, err := d.Order(ctx, m.Machine, wire.StopPayload{Session: list[i].Ref()}, sendWait); err != nil {
+		return action.Answer{}, err
+	}
+	return action.Answer{Summary: "The session stops."}, nil
 }
 
 func (d *Desk) history(ctx context.Context, c action.Call) (action.Answer, error) {
@@ -356,22 +386,21 @@ func (d *Desk) tail(ctx context.Context, c action.Call) (action.Answer, error) {
 	return action.Answer{Summary: cmp.Or(strings.Join(lines, "\n"), "The screen is empty.")}, nil
 }
 
-type sessionRow struct {
-	Machine   string    `json:"machine"`
-	Key       string    `json:"key,omitempty"`
-	Local     bool      `json:"local"` // on the machine of the caller
-	Agent     string    `json:"agent"`
-	State     string    `json:"state"`
-	Since     time.Time `json:"since"`
-	Repo      string    `json:"repo,omitempty"`
-	Branch    string    `json:"branch,omitempty"`
-	Workspace string    `json:"workspace,omitempty"`
-	Message   string    `json:"message,omitempty"`
+// firstLine gives the first line of text, at most n runes.
+func firstLine(text string, n int) string {
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	if r := []rune(text); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return text
 }
 
 func (d *Desk) list(ctx context.Context, c action.Call) (action.Answer, error) {
-	rows := []sessionRow{}
+	data := wire.MachineSessions{Sessions: []wire.SessionRow{}}
 	for _, m := range d.All(ctx) {
+		if m.Offline {
+			data.Offline = append(data.Offline, wire.OfflineMachine{Machine: m.Machine, LastSeen: m.LastSeen})
+		}
 		for _, s := range m.Sessions {
 			state := string(s.State)
 			if s.Reason == wire.ReasonQuestion {
@@ -381,11 +410,22 @@ func (d *Desk) list(ctx context.Context, c action.Call) (action.Answer, error) {
 			if r := []rune(message); len(r) > 300 {
 				message = string(r[:300]) + "…"
 			}
-			rows = append(rows, sessionRow{Machine: m.Machine, Key: d.KeyOf(s), Local: m.Machine == c.Who.Machine, Agent: s.Harness,
-				State: state, Since: s.StateSince, Repo: s.Repo, Branch: s.Branch, Workspace: s.Workspace, Message: message})
+			row := wire.SessionRow{Machine: m.Machine, ID: s.ID, Key: d.KeyOf(s), Local: m.Machine == c.Who.Machine,
+				Agent: s.Harness, Runtime: s.Runtime, Account: s.Account, View: s.View, State: state, Since: s.StateSince,
+				Repo: s.Repo, Branch: s.Branch, Workspace: s.Workspace, Message: message, Auto: s.Auto, Limit: s.Limit,
+				Title: firstLine(s.Prompt, 100)}
+			if kind, _, found := strings.Cut(s.Key, ":"); found {
+				row.Kind = kind
+			}
+			if d.o.Board != nil && row.Key != "" {
+				if it, err := d.o.Board.Item(row.Key); err == nil {
+					row.Title = it.Item.Title
+				}
+			}
+			data.Sessions = append(data.Sessions, row)
 		}
 	}
-	return action.Answer{Summary: count(len(rows), "session"), Data: map[string]any{"sessions": rows}}, nil
+	return action.Answer{Summary: count(len(data.Sessions), "session"), Data: data}, nil
 }
 
 func count(n int, word string) string {
