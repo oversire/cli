@@ -1,5 +1,6 @@
 // The words of an item: the description with its editor, and the comments.
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { pictures } from '../../api/blobs'
 import { canWrite } from '../../api/session'
 import type { ItemDraft, ItemView } from '../../api/wire/work'
 import { Avatar } from '../../ui/Avatar'
@@ -12,7 +13,7 @@ import { toast } from '../../ui/toast'
 import { io } from '../work-kit/ItemMenu'
 import { age } from '../work-kit/item'
 import { base64 } from '../work-kit/NewItem'
-import { itemView, pictures } from '../work-kit/reads'
+import { itemView } from '../work-kit/reads'
 import { write } from '../work-kit/state'
 import { run } from './data'
 
