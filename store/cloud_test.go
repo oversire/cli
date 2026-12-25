@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -26,6 +27,7 @@ type cloudRig struct {
 	t           *testing.T
 	home, cloud *OpLog
 	handler     http.Handler
+	mu          sync.Mutex // calls and down, which Run reads on its own goroutine
 	path        string
 	device      string // "": no account
 	token       string
@@ -62,12 +64,15 @@ func (r *cloudRig) RoundTrip(req *http.Request) (*http.Response, error) {
 		body, _ = io.ReadAll(req.Body)
 		req.Body = io.NopCloser(bytes.NewReader(body))
 	}
+	r.mu.Lock()
 	if req.Method == http.MethodGet {
 		r.calls = append(r.calls, "GET "+req.URL.Query().Get("after"))
 	} else {
 		r.calls = append(r.calls, "POST")
 	}
-	if r.down {
+	down := r.down
+	r.mu.Unlock()
+	if down {
 		return nil, errors.New("no network")
 	}
 	w := httptest.NewRecorder()
@@ -316,6 +321,13 @@ func TestCloudSyncWaits(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		// set changes what a later round reads. A timer starts that round, and a timer gives the race detector no
+		// order after the writes of the test. The lock gives it.
+		set := func(change func()) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			change()
+		}
 		// after gives the number of calls after d.
 		after := func(d time.Duration, want int) {
 			t.Helper()
@@ -324,7 +336,7 @@ func TestCloudSyncWaits(t *testing.T) {
 			if len(r.calls) != want {
 				t.Fatalf("got %q, want %d calls", r.calls, want)
 			}
-			r.calls = nil
+			set(func() { r.calls = nil })
 		}
 		answer = http.StatusUnauthorized
 		go func() { defer close(done); _ = r.sync.Run(ctx) }()
@@ -338,10 +350,10 @@ func TestCloudSyncWaits(t *testing.T) {
 		r.sync.Kick()
 		after(cloudSoon, 1)
 		after(2*time.Minute-time.Second, 0)
-		answer, r.down = 0, true
+		set(func() { answer, r.down = 0, true })
 		after(time.Second, 1)
 		after(2*time.Second-time.Millisecond, 0) // the second error in a row waits longer
-		r.down = false
+		set(func() { r.down = false })
 		after(time.Millisecond, 1)
 		r.sync.Kick()
 		r.sync.Kick()
