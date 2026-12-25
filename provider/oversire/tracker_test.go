@@ -94,6 +94,25 @@ func TestWrites(t *testing.T) {
 	if _, _, err := b.(provider.FileOpener).OpenFile(ctx, other, id); !errors.Is(err, provider.ErrNotFound) {
 		t.Fatalf("a file by another item: %v", err)
 	}
+	bytesOf := b.(provider.BytesKeeper)
+	sha := "277089d91c0bdf4f2e6862ba7e4a07605119431f5d13f726dd352b06f1b206a9" // of "bytes"
+	if err := bytesOf.PutBytes(ctx, sha, strings.NewReader("other")); !errors.Is(err, provider.ErrHash) {
+		t.Fatalf("bytes of a different hash: %v", err)
+	}
+	must(t, bytesOf.PutBytes(ctx, sha, strings.NewReader("bytes")))
+	if has, err := bytesOf.HasBytes(ctx, sha); err != nil || !has {
+		t.Fatalf("has = %t, %v", has, err)
+	}
+	must(t, b.Comment(ctx, i, "kept"))
+	must(t, b.(provider.LinkManager).AddLink(ctx, i, "https://x.test/0", "zero"))
+	details, err := b.(provider.DetailLister).Details(ctx, []wire.ItemRef{i, other})
+	must(t, err)
+	if d, e := details[i.Key], details[other.Key]; len(d.Comments) != 1 || d.Comments[0].Body != "kept" ||
+		!slices.Equal(d.Links, []string{"https://x.test/0"}) || len(d.Files) != 1 || d.Files[0].ID != id ||
+		len(e.Comments)+len(e.Links)+len(e.Files) != 0 {
+		t.Fatalf("details = %+v", details)
+	}
+	must(t, b.(provider.LinkRemover).RemoveLink(ctx, i, "https://x.test/0"))
 	must(t, b.(provider.AttachmentRemover).RemoveAttachment(ctx, i, id))
 
 	links := b.(provider.LinkManager)

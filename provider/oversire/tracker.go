@@ -72,6 +72,8 @@ func failure(err error) error {
 		kind = provider.ErrNotFound
 	case errors.Is(err, tracker.ErrStale):
 		kind = provider.ErrStale
+	case errors.Is(err, tracker.ErrTooLarge):
+		kind = provider.ErrTooLarge
 	default:
 		kind = provider.ErrVendor
 	}
@@ -320,6 +322,37 @@ func (a *adapter) Comments(ctx context.Context, i wire.ItemRef) ([]provider.Comm
 	out := []provider.Comment{}
 	for _, c := range list[i.ID] {
 		out = append(out, a.comment(i.Key, c))
+	}
+	return out, nil
+}
+
+func (a *adapter) Details(ctx context.Context, items []wire.ItemRef) (map[string]provider.ItemDetail, error) {
+	ids := make([]string, len(items))
+	for n, i := range items {
+		ids[n] = i.ID
+	}
+	comments, err := a.s.Comments(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	links, err := a.s.Links(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	files, err := a.s.Files(ctx, ids)
+	if err != nil {
+		return nil, failure(err)
+	}
+	out := map[string]provider.ItemDetail{}
+	for _, i := range items {
+		d := provider.ItemDetail{Comments: []provider.Comment{}, Links: []string{}, Files: attachments(files[i.ID])}
+		for _, c := range comments[i.ID] {
+			d.Comments = append(d.Comments, a.comment(i.Key, c))
+		}
+		for _, l := range links[i.ID] {
+			d.Links = append(d.Links, l.URL)
+		}
+		out[i.Key] = d
 	}
 	return out, nil
 }
@@ -641,19 +674,23 @@ func attachment(f tracker.File) provider.Attachment {
 		MimeType: cmp.Or(f.Mime, "application/octet-stream")}
 }
 
-// Attachments leaves out the pictures of the bodies and the comments.
+// attachments leaves out the pictures of the bodies and the comments.
+func attachments(files []tracker.File) []provider.Attachment {
+	out := []provider.Attachment{}
+	for _, f := range files {
+		if !f.Inline {
+			out = append(out, attachment(f))
+		}
+	}
+	return out
+}
+
 func (a *adapter) Attachments(ctx context.Context, i wire.ItemRef) ([]provider.Attachment, error) {
 	list, err := a.s.Files(ctx, []string{i.ID})
 	if err != nil {
 		return nil, failure(err)
 	}
-	out := []provider.Attachment{}
-	for _, f := range list[i.ID] {
-		if !f.Inline {
-			out = append(out, attachment(f))
-		}
-	}
-	return out, nil
+	return attachments(list[i.ID]), nil
 }
 
 // open gives the bytes of a file of the item, or of each item when itemID is "".
@@ -707,6 +744,23 @@ func (a *adapter) Attach(ctx context.Context, i wire.ItemRef, f provider.Upload)
 	}
 	res, err := a.apply(ctx, tracker.AddFile{Item: i.ID, Name: f.Name, Mime: f.MimeType, SHA256: sha})
 	return res.ID, err
+}
+
+func (a *adapter) HasBytes(ctx context.Context, sha256 string) (bool, error) {
+	has, err := a.s.HasBytes(ctx, sha256)
+	return has, failure(err)
+}
+
+// PutBytes keeps bytes of a different hash too: the daily clean removes them.
+func (a *adapter) PutBytes(ctx context.Context, sha256 string, r io.Reader) error {
+	got, _, err := a.s.PutBytes(ctx, r)
+	if err != nil {
+		return failure(err)
+	}
+	if got != sha256 {
+		return &provider.Error{Kind: provider.ErrHash}
+	}
+	return nil
 }
 
 func (a *adapter) RemoveAttachment(ctx context.Context, i wire.ItemRef, fileID string) error {
