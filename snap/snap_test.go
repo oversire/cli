@@ -31,6 +31,7 @@ import (
 	"github.com/oversire/cli/poll"
 	"github.com/oversire/cli/poll/docs"
 	"github.com/oversire/cli/provider"
+	"github.com/oversire/cli/provider/oversire/oversiretest"
 	"github.com/oversire/cli/provider/providertest"
 	"github.com/oversire/cli/server"
 	"github.com/oversire/cli/settings"
@@ -52,6 +53,7 @@ type tracker struct {
 	*providertest.FakeTracker
 	fail     map[string]bool
 	none     bool
+	home     provider.Tracker // the built-in tracker
 	attached []string
 	comments []string
 }
@@ -71,7 +73,10 @@ func (t *tracker) Comment(_ context.Context, i wire.ItemRef, body string) error 
 
 type vendors struct{ t *tracker }
 
-func (v vendors) Provider(context.Context, wire.AccountID) (provider.Provider, error) {
+func (v vendors) Provider(_ context.Context, id wire.AccountID) (provider.Provider, error) {
+	if id == oversiretest.Account {
+		return v.t.home, nil
+	}
 	if v.t.none {
 		return struct {
 			provider.Tracker
@@ -113,6 +118,7 @@ type rig struct {
 	t       *testing.T
 	book    *snap.Book
 	set     *settings.Book
+	docs    *docs.Book
 	tracker *tracker
 	desk    *desk
 	now     time.Time
@@ -147,6 +153,7 @@ func newRig(t *testing.T) *rig {
 	must(err)
 	t.Cleanup(func() { m.Close() })
 	d := docs.New(docs.Config{Store: m, Now: clock})
+	r.docs = d
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: fake, FetchedAt: r.now, Intake: []provider.IntakeItem{},
 		Items: []provider.Item{{ID: "i1", Key: "FAKE-1", Title: "Fix the door", URL: "https://x/FAKE-1"}}}, nil))
 	must(d.PutProject(t.Context(), poll.TrackerRead{Summary: other, FetchedAt: r.now}, nil))
@@ -497,6 +504,57 @@ func TestSnapSend(t *testing.T) {
 				tc.check(t, r, k)
 			}
 		})
+	}
+}
+
+// The built-in tracker takes a basket as each other tracker does.
+func TestSendToBuiltin(t *testing.T) {
+	home, _, _, _ := oversiretest.Open(t, "APP")
+	r := newRig(t)
+	r.tracker.home = home
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	projects, err := home.Projects(t.Context())
+	must(err)
+	app := projects[0].Ref
+	old, err := home.Create(t.Context(), app, provider.ItemDraft{Title: "Fix the door"})
+	must(err)
+	items, err := home.Items(t.Context(), app, time.Time{}, 10)
+	must(err)
+	must(r.docs.PutProject(t.Context(), poll.TrackerRead{Summary: projects[0], FetchedAt: r.now, Items: items,
+		Intake: []provider.IntakeItem{}}, nil))
+
+	for _, req := range []wire.SnapSend{{To: wire.SnapToIntake}, {To: wire.SnapToItem, Key: old.Key}} {
+		added := r.add(400, 300, url.Values{"project": {"APP"}})
+		k := r.basket(added.Basket)
+		r.call("PUT", "/v1/snaps/"+k.ID, wire.SnapSet{Revision: k.Revision, Project: "APP",
+			Shots: []wire.SnapShotEdit{{ID: added.Shot, Note: "Wrong total"}}}, nil)
+		var res wire.SnapSendResult
+		if code, text := r.call("POST", "/v1/snaps/"+k.ID+"/send", req, &res); code != 200 || res.Basket.State != wire.SnapSent {
+			t.Fatal(req.To, code, text)
+		}
+	}
+
+	intake, err := home.(provider.IntakeTriager).Intake(t.Context(), app)
+	must(err)
+	if len(intake) != 1 {
+		t.Fatalf("intake: %+v", intake)
+	}
+	for _, id := range []string{intake[0].WorkItemID, old.ID} {
+		files, err := home.(provider.AttachmentReader).Attachments(t.Context(), wire.ItemRef{Project: app, ID: id})
+		must(err)
+		if len(files) != 2 {
+			t.Errorf("files of %s: %+v", id, files)
+		}
+	}
+	comments, err := home.Comments(t.Context(), old)
+	must(err)
+	if len(comments) != 1 || !strings.Contains(comments[0].Body, "Wrong total") {
+		t.Errorf("comments: %+v", comments)
 	}
 }
 
